@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import subprocess
 from unittest.mock import patch
 
 import portable_backup_run as panel
@@ -27,6 +28,7 @@ class BackupRunTest(DesktopFixture):
         self.commands = []
         self.enterContext(patch.object(panel.targets, "build_controller"))
         self.enterContext(patch.object(panel.shutil, "which", return_value="/tool"))
+        self.real_call = panel.call
         self.enterContext(patch.object(panel, "call", side_effect=self.call))
 
     def call(self, executable, command, env):
@@ -55,6 +57,32 @@ class BackupRunTest(DesktopFixture):
         self.assertEqual(env["BACKUP_CONTROLLER_RETENTION_MINIMUM_AGE"], "720h")
         self.assertNotIn("AWS_PROFILE", env)
         self.assertNotIn("BACKUP_CONTROLLER_REPOSITORY_CREDENTIALS_FILE", env)
+
+    def test_retention_failure_preserves_verified_backup_and_blocks_recreation(self):
+        fields = self.fields_for(panel.BACKUP)
+        plan = panel.execute("review", fields)
+        partial = dict(status=panel.PARTIAL, digest=REVISION, backupId=BACKUP)
+        def run(executable, command, env):
+            if command != panel.BACKUP:
+                return self.call(executable, command, env)
+            return self.real_call(executable, command, env)
+
+        process = subprocess.CompletedProcess([], 1, json.dumps(partial).encode(), b"private-error")
+        with patch.object(panel, "call", side_effect=run), patch.object(subprocess, "run", return_value=process) as start:
+            result = panel.execute("apply", fields, plan)
+            self.assertIsInstance(result, panel.Pending)
+            for message in (result, panel.execute("receipt", fields)):
+                self.assertIn(BACKUP, message)
+                self.assertIn(panel.PARTIAL_NOTICE, message)
+                self.assertNotIn("private", message)
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("apply", fields, plan)
+            self.assertEqual(start.call_count, 1)
+            for code, status in ((1, "UNKNOWN"), (0, panel.PARTIAL), (2, panel.PARTIAL)):
+                process.returncode = code
+                process.stdout = json.dumps(dict(partial, status=status)).encode()
+                with self.assertRaises(panel.wizard.Rejected):
+                    self.real_call(self.root / "controller", panel.BACKUP, {})
 
     def test_pins_catalog_and_rejects_receipt_mismatch_before_second_write(self):
         fields = self.fields_for("retain-reviewed")

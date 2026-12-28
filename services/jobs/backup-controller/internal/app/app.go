@@ -179,10 +179,7 @@ func runOnce(ctx context.Context, controller *runner.Runner, config Config, comm
 			return json.NewEncoder(os.Stdout).Encode(result)
 		}
 		id, err := controller.ApplyReviewed(operation, scope, config.ReviewedRetentionSHA256)
-		if err != nil {
-			return err
-		}
-		return json.NewEncoder(os.Stdout).Encode(map[string]string{"backupId": id, "digest": config.ReviewedRetentionSHA256})
+		return writeReviewedResult(json.NewEncoder(os.Stdout), id, config.ReviewedRetentionSHA256, err)
 	case "backup":
 		if err := controller.Check(operation); err != nil {
 			return err
@@ -403,4 +400,17 @@ func runBackupLoop(controller backupCycleController, metrics *serviceobservabili
 			}
 		}
 	}
+}
+
+// writeReviewedResult exposes the verified ID even when retention fails and keeps the command unsuccessful.
+// RU: writeReviewedResult возвращает проверенный ID даже при сбое хранения и сохраняет ошибку команды.
+func writeReviewedResult(encoder *json.Encoder, id, digest string, operationErr error) error {
+	if operationErr != nil && id == "" {
+		return operationErr
+	}
+	response := map[string]string{"backupId": id, "digest": digest}
+	if operationErr != nil {
+		response["status"] = "BACKUP_VERIFIED_RETENTION_UNCONFIRMED"
+	}
+	return errors.Join(operationErr, encoder.Encode(response))
 }

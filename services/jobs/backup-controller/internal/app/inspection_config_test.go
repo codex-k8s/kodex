@@ -1,6 +1,8 @@
 package app
 
 import (
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -101,5 +103,28 @@ func TestReviewedControllerCommands(t *testing.T) {
 	t.Setenv("BACKUP_CONTROLLER_REVIEWED_MANIFEST_SHA256", "sha256:"+strings.Repeat("d", 64))
 	if _, err := loadConfig("restore-drill-reviewed"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestReviewedResultPreservesPartialBackup verifies that failures stay failures without leaking the underlying storage error.
+// RU: TestReviewedResultPreservesPartialBackup проверяет сохранение ошибки и ID без выдачи диагностики хранилища.
+func TestReviewedResultPreservesPartialBackup(t *testing.T) {
+	t.Parallel()
+	var output strings.Builder
+	failure := errors.New("private storage error")
+	encoder := json.NewEncoder(&output)
+	if err := writeReviewedResult(encoder, "", "review", failure); !errors.Is(err, failure) || output.Len() != 0 {
+		t.Fatal("unverified receipt published")
+	}
+	if err := writeReviewedResult(encoder, "verified", "review", failure); !errors.Is(err, failure) {
+		t.Fatal("partial result marked successful")
+	}
+	if strings.TrimSpace(output.String()) != `{"backupId":"verified","digest":"review","status":"BACKUP_VERIFIED_RETENTION_UNCONFIRMED"}` {
+		t.Fatal("incorrect partial receipt")
+	}
+	output.Reset()
+	if err := writeReviewedResult(encoder, "verified", "review", nil); err != nil ||
+		strings.TrimSpace(output.String()) != `{"backupId":"verified","digest":"review"}` {
+		t.Fatal("successful response changed")
 	}
 }

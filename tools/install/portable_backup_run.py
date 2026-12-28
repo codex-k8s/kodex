@@ -12,7 +12,7 @@ import tempfile
 import portable_backup_catalog as catalog
 import portable_restore_targets as targets
 import portable_wizard as wizard
-from portable_operation import Scope, digest, INVALID, OperationPanel, Review, perform, prior, receipt, workspace
+from portable_operation import Scope, digest, INVALID, OperationPanel, Pending, Review, perform, prior, receipt, workspace
 
 INTRO = ("Выберите файл 0400 в личном каталоге 0700. Сверьте все ID в списке удаления и разрешение "
          "владельца. Для восстановления нужен отдельный стенд и действующий допуск.")
@@ -22,6 +22,9 @@ STEPS = {"backup-reviewed": "Создать копию и применить п�
 ACTIONS = {"review": "Проверить план", "apply": "Выполнить…", "receipt": "Последняя попытка"}
 RESTORE = "restore-drill-reviewed"
 BACKUP = "backup-reviewed"
+PARTIAL = "BACKUP_VERIFIED_RETENTION_UNCONFIRMED"
+PARTIAL_NOTICE = ("Копия проверена. Завершение правил хранения не подтверждено. "
+                  "Сверьте каталог по ID и проверьте список удаления отдельно. Не повторяйте создание копии.")
 PREVIEWS = {BACKUP: "inspect-backup-policy", "retain-reviewed": "inspect-retention"}
 
 
@@ -35,9 +38,15 @@ def call(executable, command, env):
                                "fingerprint-targets", "inspect-restore-drill"), INVALID)
     result = subprocess.run([str(executable), command], env=env, cwd=executable.parent,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            timeout=21720 if command in STEPS else 180, check=True, umask=0o077)
+                            timeout=21720 if command in STEPS else 180, check=False, umask=0o077)
     wizard.require(len(result.stdout) <= targets.LIMIT, INVALID)
-    return json.loads(result.stdout, object_pairs_hook=wizard.unique_fields) if result.stdout else None
+    data = json.loads(result.stdout, object_pairs_hook=wizard.unique_fields) if result.stdout else None
+    if result.returncode:
+        wizard.require(command == BACKUP and result.returncode == 1 and isinstance(data, dict)
+                       and data.get("status") == PARTIAL, INVALID)
+    else:
+        wizard.require(command != BACKUP or not isinstance(data, dict) or "status" not in data, INVALID)
+    return data
 
 
 def environment(step, fields, home):
@@ -126,15 +135,19 @@ def apply(plan, executable, env, group):
         backup = snapshot.backup_id
     else:
         response = call(executable, plan.action, env)
-        catalog.exact(response, "digest", "backupId")
+        partial = plan.action == BACKUP and response.get("status") == PARTIAL
+        catalog.exact(response, "digest", "backupId", *(("status",) if partial else ()))
         backup = response["backupId"]
         wizard.require(response["digest"] == plan.binding[2] and
                        (targets.BACKUP.fullmatch(backup) if plan.action == BACKUP else backup == ""), INVALID)
-        outcome = ("Копия проверена. " if backup else "") + "Правила хранения проверены. Состав каталога подтверждён."
-    wizard.require(source_id == targets.metadata(source_id[0], 0o400), INVALID)
+        outcome = (Pending(PARTIAL_NOTICE) if partial else
+                   ("Копия проверена. " if backup else "") + "Правила хранения проверены. Состав каталога подтверждён.")
     record = prior(folder, group)
     wizard.write_json(folder / f"{group}-{record['attempt']}.result.json", {"backupId": backup})
-    return outcome + ("\nID копии · " + backup if backup else "")
+    wizard.sync_directory(folder)
+    wizard.require(source_id == targets.metadata(source_id[0], 0o400), INVALID)
+    message = outcome + ("\nID копии · " + backup if backup else "")
+    return Pending(message) if isinstance(outcome, Pending) else message
 
 
 def execute(action, fields, approved=None):
@@ -148,8 +161,13 @@ def execute(action, fields, approved=None):
     if action == "receipt":
         text = receipt(folder, group, STEPS)
         record = prior(folder, group)
-        if record and record["state"] == "VERIFIED":
-            backup = wizard.read_json(folder / f"{group}-{record['attempt']}.result.json")["backupId"]
+        if record:
+            path = folder / f"{group}-{record['attempt']}.result.json"
+            if record["state"] == "STARTED" and not os.path.lexists(path):
+                return text
+            backup = wizard.read_json(path)["backupId"]
+            if step == BACKUP and record["state"] == "PENDING":
+                text += "\n" + PARTIAL_NOTICE
             if backup:
                 wizard.require(targets.BACKUP.fullmatch(backup), INVALID)
                 text += "\nID копии · " + backup
