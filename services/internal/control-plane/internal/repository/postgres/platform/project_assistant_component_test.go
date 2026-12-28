@@ -97,7 +97,7 @@ func assertProjectAssistantPurgeGraph(t *testing.T, ctx context.Context, pool *p
 	}
 	t.Logf("project purge graph: nodes=%d digest=%s edges=%d digest=%s", nodes, nodeDigest, edges, edgeDigest)
 	switch version {
-	case chatSharesFixtureVersion:
+	case chatSharesFixtureVersion, chatOverviewFixtureVersion, privateFilesFixtureVersion:
 		if nodes != 154 || nodeDigest != "ae41e4be227bf48737de3a15a049c61d" ||
 			edges != 400 || edgeDigest != "8593dca0782a988fbe0c89db3ab0c7a5" {
 			t.Fatal("chat sharing project purge graph differs from its verified catalog")
