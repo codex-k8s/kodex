@@ -74,7 +74,7 @@ func (r *Repository) supportAccess(ctx context.Context, p value.Principal, allow
 		return value.Principal{}, errs.ErrUnavailable
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	s, err := r.loadSupport(ctx, tx, original)
+	s, err := r.loadSupport(ctx, tx, original, nil)
 	if err != nil {
 		return value.Principal{}, err
 	}

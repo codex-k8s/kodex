@@ -278,9 +278,9 @@ func (repository *Repository) resolveStandardOIDCIdentityOnce(ctx context.Contex
 }
 
 // RevokeStandardOIDCSession irreversibly revokes only the exact owner-resolved actor/tenant/revision tuple.
-// It closes any support view in the same transaction. Lost responses are reconciled on the same tuple.
+// It closes only a support view bound to the revoked revision in the same transaction. Lost responses are reconciled on the same tuple.
 // RevokeStandardOIDCSession необратимо отзывает лишь точный owner-resolved actor/tenant/revision tuple.
-// Та же транзакция закрывает просмотр. Потерянный ответ сверяется по прежнему набору идентификаторов.
+// Та же транзакция закрывает только просмотр, связанный с отозванной ревизией. Потерянный ответ сверяется по прежнему набору идентификаторов.
 func (repository *Repository) RevokeStandardOIDCSession(ctx context.Context, organizationID, actorID string, revision uint64) error {
 	if !canonicalOIDCIdentifier(organizationID) || !canonicalOIDCIdentifier(actorID) || revision == 0 || revision > 1<<53-1 {
 		return errs.ErrForbidden
@@ -312,8 +312,8 @@ func (repository *Repository) RevokeStandardOIDCSession(ctx context.Context, org
 	if err := session.latest(ctx, tx); err != nil {
 		return err
 	}
-	if session.view.State == "ACTIVE" {
-		if err := session.close(ctx, tx, "REVOKED"); err != nil {
+	if session.view.State == "ACTIVE" && session.viewRevision == revision {
+		if err := session.close(ctx, tx, "REVOKED", revision); err != nil {
 			return err
 		}
 	}

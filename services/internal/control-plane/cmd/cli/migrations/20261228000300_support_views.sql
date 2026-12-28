@@ -15,6 +15,7 @@ CREATE TABLE control_plane.support_views (
     actor_id uuid NOT NULL REFERENCES control_plane.subjects(id),
     subject_id uuid NOT NULL REFERENCES control_plane.subjects(id),
     session_digest text NOT NULL CHECK (session_digest ~ '^[0-9a-f]{64}$'),
+    credential_revision bigint NOT NULL CHECK (credential_revision BETWEEN 1 AND 9007199254740991),
     request_digest text NOT NULL CHECK (request_digest ~ '^[0-9a-f]{64}$'),
     reason text NOT NULL CHECK (char_length(btrim(reason)) BETWEEN 1 AND 500),
     state text NOT NULL DEFAULT 'ACTIVE' CHECK (state IN ('ACTIVE','STOPPED','EXPIRED','REVOKED')),

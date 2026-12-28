@@ -173,6 +173,13 @@ func TestSupportViewsComponent(t *testing.T) {
 		}
 	}
 	start(owner, "owner", aliceRef, reason, errs.ErrConflict)
+	otherLogin := owner
+	otherLogin.CredentialRevision++
+	start(otherLogin, "owner", aliceRef, "changed", errs.ErrConflict)
+	start(otherLogin, "different-revision", bobRef, reason, errs.ErrFreshAuthenticationRequired)
+	if _, err := service.StopSupportView(ctx, otherLogin, stop, view.Ref); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("replayed stop under a different revision: %v", err)
+	}
 	for _, read := range []bool{false, true} {
 		if _, err := r.SupportPrincipal(ctx, owner, read, view.Ref); !errors.Is(err, errs.ErrSupportViewChanged) {
 			t.Fatalf("request became operator after stop: %v", err)
@@ -231,8 +238,8 @@ func TestSupportViewsComponent(t *testing.T) {
 	}
 	check(admin, "REVOKED", false)
 	_, err = pool.Exec(ctx, `INSERT INTO control_plane.support_views
- (ref,organization_id,actor_id,subject_id,session_digest,request_digest,reason,started_at,expires_at)
- SELECT 'sv_expired',organization_id,actor_id,subject_id,$2,request_digest,reason,statement_timestamp()-interval '11 minutes',statement_timestamp()-interval '1 minute'
+ (ref,organization_id,actor_id,subject_id,session_digest,credential_revision,request_digest,reason,started_at,expires_at)
+ SELECT 'sv_expired',organization_id,actor_id,subject_id,$2,credential_revision,request_digest,reason,statement_timestamp()-interval '11 minutes',statement_timestamp()-interval '1 minute'
  FROM control_plane.support_views WHERE ref=$1`, view.Ref, second.CredentialSessionDigest)
 	if err != nil {
 		t.Fatal(err)
@@ -278,6 +285,15 @@ func supportOIDCLogout(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := value.Principal{ActorID: binding.ActorID, AuthorityTenant: binding.OrganizationID, CredentialRevision: binding.Revision, CredentialSessionDigest: value.SessionDigest(identity.SessionID), CredentialAuthenticatedAt: binding.AuthenticatedAt, CredentialACR: "1", CredentialAMR: []string{"pwd"}, CallerWorkload: identity.CallerWorkload, Permission: "platform.command.support-view.start", CorrelationRef: "support-oidc-logout"}
+	previous := owner
+	identity.AuthenticatedAt = identity.AuthenticatedAt.Add(30 * time.Second)
+	identity.IssuedAt = identity.IssuedAt.Add(time.Second)
+	identity.TokenID = "40000000-0000-4000-8000-000000000002"
+	renewed, err := r.ResolveStandardOIDCIdentity(ctx, identity)
+	if err != nil || renewed.ActorID != binding.ActorID || renewed.SessionID != binding.SessionID || renewed.Revision == binding.Revision {
+		t.Fatalf("second authentication in the same provider session: %v", err)
+	}
+	owner.CredentialRevision, owner.CredentialAuthenticatedAt = renewed.Revision, renewed.AuthenticatedAt
 	identity.Subject, identity.SessionID, identity.DisplayName = "20000000-0000-4000-8000-000000000022", "30000000-0000-4000-8000-000000000022", "Synthetic support user"
 	if _, err := r.ResolveStandardOIDCIdentity(ctx, identity); !errors.Is(err, errs.ErrOIDCAccessPending) {
 		t.Fatal("expected pending user")
@@ -305,6 +321,43 @@ func supportOIDCLogout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("separate revisions of one sid", func(t *testing.T) {
+		if _, err := r.ReadStandardOIDCSession(ctx, previous.AuthorityTenant, previous.ActorID, previous.CredentialRevision, false); err != nil {
+			t.Fatalf("previous credential must still be valid: %v", err)
+		}
+		if v, err := service.GetSupportView(ctx, previous); !errors.Is(err, errs.ErrSupportViewChanged) || v != (entity.SupportView{}) {
+			t.Fatalf("view status under previous credential: %v", err)
+		}
+		bootstrap := previous
+		bootstrap.Permission = "platform.query.bootstrap.get"
+		if actor, err := r.SupportPrincipal(ctx, bootstrap, true, ""); !errors.Is(err, errs.ErrSupportViewChanged) || actor.ActorID != "" {
+			t.Fatalf("bootstrap under previous credential: %v", err)
+		}
+		if actor, err := r.SupportPrincipal(ctx, previous, true, view.Ref); !errors.Is(err, errs.ErrSupportViewChanged) || actor.ActorID != "" {
+			t.Fatalf("read under previous credential: %v", err)
+		}
+		late := p
+		late.CredentialRevision = previous.CredentialRevision
+		if err := r.CheckSupportResponse(ctx, late, true); !errors.Is(err, errs.ErrSupportViewChanged) {
+			t.Fatalf("disclosure under previous credential: %v", err)
+		}
+		key := value.Mutation{IdempotencyKey: "support-oidc-session"}
+		if v, err := service.StartSupportView(ctx, previous, key, subjects[0].Ref, "Synthetic reason"); !errors.Is(err, errs.ErrSupportViewChanged) || v != (entity.SupportView{}) {
+			t.Fatalf("replayed start under previous credential: %v", err)
+		}
+		if v, err := service.StopSupportView(ctx, previous, value.Mutation{IdempotencyKey: "support-previous-stop"}, view.Ref); !errors.Is(err, errs.ErrSupportViewChanged) || v != (entity.SupportView{}) {
+			t.Fatalf("stop under previous credential: %v", err)
+		}
+		if err := r.RevokeStandardOIDCSession(ctx, previous.AuthorityTenant, previous.ActorID, previous.CredentialRevision); err != nil {
+			t.Fatal(err)
+		}
+		if v, err := service.StartSupportView(ctx, owner, key, subjects[0].Ref, "Synthetic reason"); err != nil || v != view {
+			t.Fatalf("replayed admission after previous credential logout: %v", err)
+		}
+		if err := r.CheckSupportResponse(ctx, p, true); err != nil {
+			t.Fatalf("active download after previous credential logout: %v", err)
+		}
+	})
 	for range 2 {
 		if err := r.RevokeStandardOIDCSession(ctx, owner.AuthorityTenant, owner.ActorID, owner.CredentialRevision); err != nil {
 			t.Fatal(err)

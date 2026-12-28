@@ -49,6 +49,7 @@ type supportSession struct {
 	actor                                         scope
 	digest, operation, subjectID, request, reason string
 	view                                          entity.SupportView
+	viewRevision                                  uint64
 	endedAt, boundAuth                            *time.Time
 	startTarget                                   *string
 }
@@ -104,9 +105,9 @@ func (s *supportSession) finish(ctx context.Context, tx pgx.Tx, err error) error
 
 // close ends the current interval and records the transition in the same transaction.
 // close завершает текущий интервал и фиксирует переход в той же транзакции.
-func (s *supportSession) close(ctx context.Context, tx pgx.Tx, state string) error {
+func (s *supportSession) close(ctx context.Context, tx pgx.Tx, state string, revision uint64) error {
 	var ref string
-	if err := tx.QueryRow(ctx, supportClose, s.actor.organizationID, s.actor.actorID, s.digest, s.view.Ref, state).Scan(&ref); err != nil || ref != s.view.Ref {
+	if err := tx.QueryRow(ctx, supportClose, s.actor.organizationID, s.actor.actorID, s.digest, s.view.Ref, state, revision).Scan(&ref); err != nil || ref != s.view.Ref {
 		return errs.ErrUnavailable
 	}
 	s.view.State = state
@@ -150,7 +151,7 @@ func (s *supportSession) latest(ctx context.Context, tx pgx.Tx) error {
 	var expiry time.Time
 	var expired bool
 	v := &s.view
-	err := tx.QueryRow(ctx, supportLatest, s.actor.organizationID, s.actor.actorID, s.digest).Scan(&v.Ref, &s.subjectID, &v.SubjectRef, &v.SubjectName, &v.State, &expiry, &expired, &s.request, &s.reason, &s.endedAt)
+	err := tx.QueryRow(ctx, supportLatest, s.actor.organizationID, s.actor.actorID, s.digest).Scan(&v.Ref, &s.subjectID, &v.SubjectRef, &v.SubjectName, &v.State, &expiry, &expired, &s.request, &s.reason, &s.endedAt, &s.viewRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		v.State = "IDLE"
 		return nil
@@ -160,7 +161,7 @@ func (s *supportSession) latest(ctx context.Context, tx pgx.Tx) error {
 	}
 	if v.State == "ACTIVE" {
 		if expired {
-			return s.close(ctx, tx, "EXPIRED")
+			return s.close(ctx, tx, "EXPIRED", s.viewRevision)
 		}
 		v.ExpiresAt = expiry.UTC().Format(time.RFC3339Nano)
 	}
@@ -169,11 +170,11 @@ func (s *supportSession) latest(ctx context.Context, tx pgx.Tx) error {
 
 // loadSupport serializes session transitions, rechecking active roles and expiration with the database clock.
 // loadSupport упорядочивает переходы сессии, сверяя действующие роли и срок по часам базы.
-func (r *Repository) loadSupport(ctx context.Context, tx pgx.Tx, p value.Principal) (*supportSession, error) {
-	if !lowerHexDigest(p.CredentialSessionDigest) || p.SupportViewRef != "" || p.SupportActorID != "" || p.Permission == "" {
+func (r *Repository) loadSupport(ctx context.Context, tx pgx.Tx, p value.Principal, startTarget *string) (*supportSession, error) {
+	if p.CredentialRevision == 0 || p.CredentialRevision > 1<<53-1 || !lowerHexDigest(p.CredentialSessionDigest) || p.SupportViewRef != "" || p.SupportActorID != "" || p.Permission == "" {
 		return nil, errs.ErrForbidden
 	}
-	s := &supportSession{digest: p.CredentialSessionDigest, operation: p.Permission}
+	s := &supportSession{digest: p.CredentialSessionDigest, operation: p.Permission, startTarget: startTarget}
 	a := &s.actor
 	a.correlationRef = p.CorrelationRef
 	if err := s.lock(ctx, tx); err != nil {
@@ -209,13 +210,19 @@ func (r *Repository) loadSupport(ctx context.Context, tx pgx.Tx, p value.Princip
 	if v.State != "ACTIVE" {
 		return s, nil
 	}
+	// Одна сессия поставщика может одновременно содержать несколько входов.
+	// Блокировка и время завершения общие, допуск относится только к одному входу.
+	if s.viewRevision != p.CredentialRevision {
+		s.view.Ref, s.subjectID = "", ""
+		return nil, s.finish(ctx, tx, errs.ErrSupportViewChanged)
+	}
 	var id string
 	err = tx.QueryRow(ctx, supportTarget, a.organizationID, v.SubjectRef, a.actorID).Scan(&id, &v.SubjectName, nil)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, errs.ErrUnavailable
 	}
 	if !v.CanStart || id != s.subjectID {
-		return s, s.close(ctx, tx, "REVOKED")
+		return s, s.close(ctx, tx, "REVOKED", p.CredentialRevision)
 	}
 	return s, nil
 }
@@ -237,14 +244,13 @@ func (s *supportSession) publicView() entity.SupportView {
 // GetSupportView returns only the caller's session and commits observed expiration or revocation before readback.
 // GetSupportView возвращает только собственный режим сессии и фиксирует истечение либо отзыв до ответа.
 func (r *Repository) GetSupportView(ctx context.Context, p value.Principal) (entity.SupportView, error) {
-	return r.manageSupport(ctx, p, nil)
+	return r.manageSupport(ctx, p, nil, nil)
 }
 
 // StartSupportView requires a current interactive login and never renews a replayed start.
 // StartSupportView требует свежий интерактивный вход и не продлевает срок при повторе команды.
 func (r *Repository) StartSupportView(ctx context.Context, p value.Principal, m value.Mutation, subject, reason string) (entity.SupportView, error) {
-	return r.manageSupport(ctx, p, func(s *supportSession, tx pgx.Tx) error {
-		s.startTarget = &subject
+	return r.manageSupport(ctx, p, &subject, func(s *supportSession, tx pgx.Tx) error {
 		reason = strings.TrimSpace(reason)
 		if !s.view.CanStart {
 			return errs.ErrForbidden
@@ -255,6 +261,9 @@ func (r *Repository) StartSupportView(ctx context.Context, p value.Principal, m 
 		sum := sha256.Sum256([]byte(m.IdempotencyKey))
 		key := hex.EncodeToString(sum[:])
 		if key == s.request {
+			if s.viewRevision != p.CredentialRevision {
+				return errs.ErrConflict
+			}
 			if s.view.SubjectRef != subject || s.reason != reason {
 				return errs.ErrIdempotencyReuse
 			}
@@ -294,7 +303,7 @@ func (r *Repository) StartSupportView(ctx context.Context, p value.Principal, m 
 			return errs.ErrUnavailable
 		}
 		var expires time.Time
-		err = tx.QueryRow(ctx, supportOpen, ref, a.organizationID, a.actorID, id, s.digest, key, reason).Scan(&expires)
+		err = tx.QueryRow(ctx, supportOpen, ref, a.organizationID, a.actorID, id, s.digest, key, reason, p.CredentialRevision).Scan(&expires)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.ErrConflict
 		}
@@ -316,24 +325,24 @@ func validSupportKey(m value.Mutation) bool {
 // StopSupportView accepts a repeated stop for the same view without affecting a new interval.
 // StopSupportView допускает повтор выхода из того же просмотра без влияния на следующий интервал.
 func (r *Repository) StopSupportView(ctx context.Context, p value.Principal, m value.Mutation, ref string) (entity.SupportView, error) {
-	return r.manageSupport(ctx, p, func(s *supportSession, tx pgx.Tx) error {
+	return r.manageSupport(ctx, p, nil, func(s *supportSession, tx pgx.Tx) error {
 		if !validSupportKey(m) || ref == "" {
 			return errs.ErrInvalid
 		}
-		if s.view.Ref != ref {
+		if s.view.Ref != ref || s.viewRevision != p.CredentialRevision {
 			s.view.Ref, s.subjectID = "", ""
 			return errs.ErrNotFound
 		}
 		if s.view.State != "ACTIVE" {
 			return nil
 		}
-		return s.close(ctx, tx, "STOPPED")
+		return s.close(ctx, tx, "STOPPED", p.CredentialRevision)
 	})
 }
 
 // manageSupport runs session commands only for the verified, non-project web identity.
 // manageSupport допускает команды сеанса только для подтверждённого веб-пользователя без проектной области.
-func (r *Repository) manageSupport(ctx context.Context, p value.Principal, action func(*supportSession, pgx.Tx) error) (entity.SupportView, error) {
+func (r *Repository) manageSupport(ctx context.Context, p value.Principal, startTarget *string, action func(*supportSession, pgx.Tx) error) (entity.SupportView, error) {
 	if p.CallerWorkload != "control-api-gateway" || p.ProjectRef != "" {
 		return entity.SupportView{}, errs.ErrForbidden
 	}
@@ -342,7 +351,7 @@ func (r *Repository) manageSupport(ctx context.Context, p value.Principal, actio
 		return entity.SupportView{}, errs.ErrUnavailable
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	s, err := r.loadSupport(ctx, tx, p)
+	s, err := r.loadSupport(ctx, tx, p, startTarget)
 	if err != nil {
 		return entity.SupportView{}, err
 	}
