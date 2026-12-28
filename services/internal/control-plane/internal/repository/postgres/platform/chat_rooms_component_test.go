@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -112,18 +114,54 @@ func TestChatRoomsComponent(t *testing.T) {
 	send := func(key, reply string) (entity.ChatRoomReceipt, error) {
 		return service.SendChatRoomMessage(ctx, owner, mutation(key), room.Ref, "Please check", reply, []string{agent.Ref}, "")
 	}
-	receipt, err := send("direct", "")
-	if err != nil {
-		t.Fatalf("direct mention: %v", err)
+	// One lost acknowledgement races a retry and a different participant using the same client key.
+	// Потерянное подтверждение приводит к повтору одновременно с отправкой другим участником с тем же ключом клиента.
+	var receipts [3]entity.ChatRoomReceipt
+	var failures [3]error
+	var writers sync.WaitGroup
+	start := make(chan struct{})
+	for i := range receipts {
+		writers.Go(func() {
+			<-start
+			if i == 2 {
+				receipts[i], failures[i] = service.SendChatRoomMessage(ctx, member, mutation("direct"), room.Ref, "Another sender", "", nil, "")
+				return
+			}
+			receipts[i], failures[i] = send("direct", "")
+		})
+	}
+	close(start)
+	writers.Wait()
+	for i, failure := range failures {
+		if failure != nil || receipts[i].Ref == "" {
+			t.Fatalf("concurrent send %d: %v", i, failure)
+		}
+	}
+	receipt := receipts[0]
+	if receipt.Ref != receipts[1].Ref || receipt.Ref == receipts[2].Ref {
+		t.Fatal("concurrent delivery did not isolate the sender or deduplicate the retry")
 	}
 	again, err := send("direct", "")
 	if err != nil || again.Ref != receipt.Ref {
 		t.Fatalf("duplicate dispatch: %v", err)
 	}
 	history, err = service.ReadChatRoom(ctx, member, room.Ref, "")
-	if err != nil || len(history.Items) != 4 || !history.Items[0].FromAgent || history.Items[0].AuthorRef != agent.Ref {
-		t.Fatalf("one employee: %d %v", len(history.Items), err)
+	if err != nil || len(history.Items) != 5 || !slices.ContainsFunc(history.Items, func(item entity.ChatRoomMessage) bool {
+		return item.Ref == receipts[2].Ref && item.AuthorRef == memberRef && item.Text == "Another sender"
+	}) {
+		t.Fatalf("concurrent messages: %d %v", len(history.Items), err)
 	}
+	answer := func(items []entity.ChatRoomMessage) entity.ChatRoomMessage {
+		t.Helper()
+		index := slices.IndexFunc(items, func(item entity.ChatRoomMessage) bool {
+			return item.FromAgent && item.AuthorRef == agent.Ref
+		})
+		if index < 0 {
+			t.Fatal("employee answer not found")
+		}
+		return items[index]
+	}
+	original := answer(history.Items).Ref
 	runs, total, _, err := service.ListRuns(ctx, owner, query.Filter{ProjectRef: project.Ref, Page: query.Page{Size: 10}})
 	if err != nil || len(runs) != 1 || total != 1 {
 		t.Fatalf("expected one launch: %v %d", err, total)
@@ -153,7 +191,7 @@ func TestChatRoomsComponent(t *testing.T) {
 		LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: lease["generation"].(int64),
 		Message: &entity.RunMessage{Ref: "msg_room_previous", Phase: "FINAL", Revision: 1, Text: "Previous attempt."},
 	})
-	if pending, err := service.ReadChatRoom(ctx, member, room.Ref, ""); err != nil || len(pending.Items) == 0 || pending.Items[0].Text != "" {
+	if pending, err := service.ReadChatRoom(ctx, member, room.Ref, ""); err != nil || len(pending.Items) == 0 || answer(pending.Items).Text != "" {
 		t.Fatalf("uncommitted final was visible: %v", err)
 	}
 	execute(command.ReportExecutionProgress, progress, "final", nil, command.LeaseInput{
@@ -162,19 +200,19 @@ func TestChatRoomsComponent(t *testing.T) {
 	})
 	completeClaimedExecution(t, ctx, service, worker, lease, "room-complete", true)
 	history, err = service.ReadChatRoom(ctx, member, room.Ref, "")
-	if err != nil || len(history.Items) != 4 || history.Items[0].Text != publicAnswer {
+	if err != nil || len(history.Items) != 5 || answer(history.Items).Text != publicAnswer {
 		t.Fatalf("agent answer: %d %v", len(history.Items), err)
 	}
 	sent, err := service.ReadChatRoom(ctx, owner, room.Ref, "")
-	if err != nil || len(sent.Items) != 4 || len(sent.Items[0].Artifacts) != 1 {
+	if err != nil || len(sent.Items) != 5 || len(answer(sent.Items).Artifacts) != 1 {
 		t.Fatalf("missing published result: %v", err)
 	}
-	output, err := service.GetArtifact(ctx, owner, sent.Items[0].Artifacts[0])
+	output, err := service.GetArtifact(ctx, owner, answer(sent.Items).Artifacts[0])
 	if err != nil || output.FileName != "customer-response.txt" {
 		t.Fatalf("unexpected published result: %v", err)
 	}
-	if len(history.Items[0].Artifacts) != 1 || history.Items[0].Artifacts[0] != output.Ref {
-		t.Fatalf("member did not receive published result: %d", len(history.Items[0].Artifacts))
+	if len(answer(history.Items).Artifacts) != 1 || answer(history.Items).Artifacts[0] != output.Ref {
+		t.Fatalf("member did not receive published result: %d", len(answer(history.Items).Artifacts))
 	}
 	shared, err := service.GetArtifact(ctx, member, output.Ref)
 	if err != nil {
@@ -189,7 +227,6 @@ func TestChatRoomsComponent(t *testing.T) {
 	if _, _, _, err := service.ListRunEvents(ctx, member, query.Filter{ResourceRef: runs[0].Ref, Page: query.Page{Size: 10}}); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("shared answer exposed private run: %v", err)
 	}
-	original := history.Items[0].Ref
 	if _, err := send("combined", original); err != nil {
 		t.Fatalf("reply and mention: %v", err)
 	}
@@ -216,14 +253,14 @@ func TestChatRoomsComponent(t *testing.T) {
 	replacement := claimComponentExecution(t, ctx, service, worker, stringMap(lost, "runRef"), "replacement")
 	completeClaimedExecution(t, ctx, service, worker, replacement, "replacement", false)
 	recovered, err := service.ReadChatRoom(ctx, member, room.Ref, "")
-	if err != nil || len(recovered.Items) != 6 || !recovered.Items[0].FromAgent || recovered.Items[0].Text != "" {
+	if err != nil || len(recovered.Items) != 7 || !recovered.Items[0].FromAgent || recovered.Items[0].Text != "" {
 		t.Fatalf("response leaked across writer replacement: %v", err)
 	}
 	if _, err := service.SendChatRoomMessage(ctx, member, mutation("quote"), room.Ref, "Next", original, nil, ""); err != nil {
 		t.Fatalf("reply only: %v", err)
 	}
 	history, err = service.ReadChatRoom(ctx, owner, room.Ref, "")
-	if err != nil || len(history.Items) != 8 {
+	if err != nil || len(history.Items) != 9 {
 		t.Fatalf("reply dispatches: %d %v", len(history.Items), err)
 	}
 	image := avatarPNG(t)
@@ -249,14 +286,14 @@ func TestChatRoomsComponent(t *testing.T) {
 		t.Fatalf("ten images: %v", err)
 	}
 	history, err = service.ReadChatRoom(ctx, member, room.Ref, "")
-	if err != nil || len(history.Items) != 9 || len(history.Items[0].Artifacts) != 10 {
+	if err != nil || len(history.Items) != 10 || len(history.Items[0].Artifacts) != 10 {
 		t.Fatalf("image-only message: %v", err)
 	}
 	if _, err := service.SendChatRoomMessage(ctx, owner, mutation("two-agents"), room.Ref, "Review", "", staff, ""); err != nil {
 		t.Fatalf("two employees: %v", err)
 	}
 	history, err = service.ReadChatRoom(ctx, member, room.Ref, "")
-	if err != nil || len(history.Items) != 12 || !history.Items[0].FromAgent || !history.Items[1].FromAgent || history.Items[0].AuthorRef == history.Items[1].AuthorRef {
+	if err != nil || len(history.Items) != 13 || !history.Items[0].FromAgent || !history.Items[1].FromAgent || history.Items[0].AuthorRef == history.Items[1].AuthorRef {
 		t.Fatalf("expected two employees: %v", err)
 	}
 	ownRuns, _, _, err := service.ListRuns(ctx, member, query.Filter{ProjectRef: project.Ref, Page: query.Page{Size: 10}})
