@@ -104,7 +104,7 @@ sys.stdout.buffer.write(payload)
 
 
 class ObservationSandbox(NetworkTools):
-    def sandbox(self, script, case, client_script, mounts=()):
+    def sandbox(self, script, case, client_script, mounts=(), *, release_files=()):
         display = re.fullmatch(r":([0-9]+)(?:\.0)?", os.environ["DISPLAY"])
         self.assertIsNotNone(display, "Local Xvfb required")
         socket = "/tmp/.X11-unix/X" + display[1]
@@ -118,6 +118,13 @@ class ObservationSandbox(NetworkTools):
                     selected = path.suffix in (".mjs", ".py") or path.name.endswith("-schema-manifest.json")
                     if selected and path.is_file() and not path.is_symlink():
                         shutil.copyfile(path, target / path.name)
+            for name in release_files:
+                self.assertFalse(Path(name).is_absolute() or ".." in Path(name).parts)
+                path = image.wizard.ROOT / "tools/release" / name
+                self.assertTrue(path.is_file() and path.resolve() == path)
+                target = Path(snapshot, "release", name)
+                target.parent.mkdir(exist_ok=True)
+                shutil.copyfile(path, target)
             config = Path(temp, "fixture")
             config.write_text(json.dumps(session.CONNECTION))
             config.chmod(0o600)

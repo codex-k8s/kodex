@@ -53,6 +53,18 @@ class Maintenance(DesktopFixture):
     def approved(self):
         return panel.execute("apply", self.fields, panel.execute("review", self.fields))
 
+    def test_unknown_effect_warning_only_for_recorded_attempts(self):
+        window = panel.MaintenancePanel.__new__(panel.MaintenancePanel)
+        for key, label in panel.MODES.items():
+            fields = dict(tool=panel.TOOLS["migration"][0], profile="legacy", mode=label)
+            message = window.apply_failure(fields)
+            if key in ("status", "inspect"):
+                self.assertIn("повторите сверку", message)
+            elif key == "plan" or key.startswith("plan-"):
+                self.assertIn("План не подтверждён", message)
+            else:
+                self.assertEqual(message, common.UNKNOWN)
+
     def test_exact_native_profiles_and_modes(self):
         def registry(name, marker):
             source = (panel.wizard.ROOT / "tools/release" / name).read_text().split(marker, 1)[1].split("\n};", 1)[0]

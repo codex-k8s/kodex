@@ -439,6 +439,10 @@ def observations(tool, value, plan):
         yield "resume", "VERIFIED"
 
 
+def changes_state(mode):
+    return mode not in ("plan", "inspect", "status") and not mode.startswith("plan-")
+
+
 def execute(action, fields, approved=None):
     wizard.require(action in ACTIONS, INVALID)
     tool, profile, mode = parse(fields)
@@ -491,7 +495,7 @@ def execute(action, fields, approved=None):
             if journal.exists() and "evidence" not in pins:
                 pins["implicit"] = wizard.checksum(wizard.read_file(journal, LIMIT, private=True))
             summary.append("Журнал · " + journal.name)
-        change = mode not in ("plan", "inspect", "status") and not mode.startswith("plan-")
+        change = changes_state(mode)
         if change:
             summary.append("Подтвердите окно работ. Шаг может прервать обслуживание или изменить схему.")
         review = Review(mode, "\n".join(summary), (identity, command, pins, folder.stat().st_ino, name))
@@ -607,6 +611,16 @@ class MaintenancePanel(DocumentPanel):
                      if widget.grid_info()["row"] >= start}
         self.document_list()
         self.bind(ACTIONS, execute, INTRO)
+
+    def apply_failure(self, fields):
+        _, _, mode = parse(fields)
+        if changes_state(mode):
+            return super().apply_failure(fields)
+        if mode in ("status", "inspect"):
+            return ("Результат не подтверждён. Проверьте доступ и повторите сверку с теми же документами. "
+                    "Не повторяйте исходное изменение.")
+        return ("План не подтверждён. Проверьте доступ, параметры и файлы в личном каталоге. "
+                "Затем заново проверьте шаг.")
 
     def invalidate(self, *_):
         tool, profile, mode = parse(self.fields())

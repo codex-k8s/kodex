@@ -1718,7 +1718,24 @@ ARCHIVE = "test_portable_archive_equivalence.ArchiveEquivalence."
 OBSERVATIONS = "test_portable_observations_equivalence.Observations."
 TRUST = "test_portable_trust_equivalence.TrustEquivalence."
 CATALOG = "test_portable_catalog_equivalence.CatalogEquivalence."
+MAINTENANCE = "test_portable_control_equivalence.ControlEquivalence."
 PAIRS = {
+    "пауза почты": (RESULT, "План приостановки обработчика с двумя репликами, включая отпечаток целевой спецификации",
+                     (MAINTENANCE + "test_worker",)),
+    "остановка резерва": (RESULT, "План остановки перед миграцией истории файлов с проверкой состава Pod и привязки БД",
+                           (MAINTENANCE + "test_stop",)),
+    "отмена остановки": (RESULT, "План отмены закрытия API до изоляции по исходному журналу и состоянию схемы",
+                          (MAINTENANCE + "test_cancel",)),
+    "управление миграцией": (RESULT, "План legacy и сверка RESERVATION_NOT_APPLIED после намерения без создания Job",
+                               (MAINTENANCE + "test_migration", MAINTENANCE + "test_inspect")),
+    "миграция профиля": (PREFLIGHT, "Только план sentry-observability до отказа на чтении кластера. Без запуска Job",
+                          (MAINTENANCE + "test_bounded",)),
+    "миграция с резервом": (PREFLIGHT, "Только план workspace-backup до отказа на чтении кластера. Без проверки прав БД",
+                             (MAINTENANCE + "test_backup",)),
+    "ремонт миграции": (PREFLIGHT, "Подготовка плана исправления каталога прав артефактов до отказа в доступе",
+                         (MAINTENANCE + "test_repair",)),
+    "подготовка миграции": (PREFLIGHT, "Отказ при незавершённой строке журнала миграции и смене документа после проверки",
+                             (MAINTENANCE + "test_archive",)),
     "чтение резерва": (RESULT, "Список, метаданные и повторное чтение версий на локальной модели S3 по HTTPS, отмена и повреждённое содержимое",
                         (CATALOG + "test_backup",)),
     "чтение пробы": (RESULT, "Квитанция в локальной модели S3 по HTTPS и отказ при чужом отпечатке целей. Без восстановления БД",
@@ -1785,7 +1802,7 @@ for group, modes in MODE_PROFILES["tools/install/portable_components.py"].items(
     if group not in ("состав установки", "подготовка хоста", "сброс хоста"):
         PAIRS[group] = PREFLIGHT, ", ".join(modes), tuple(COMPONENTS + "test_" + mode.replace("-", "_") for mode in modes)
 PAIRS["состав установки"] = PREFLIGHT, "Все варианты для существующего Kubernetes по отдельности", tuple(
-    case for level, _, cases in PAIRS.values() if level == PREFLIGHT for case in cases)
+    case for level, _, cases in PAIRS.values() if level == PREFLIGHT for case in cases if case.startswith(COMPONENTS))
 
 
 def comparison_index():
@@ -1823,7 +1840,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.37.0", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.38.0", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -2027,6 +2044,11 @@ def report():
         "поля, кроме заново назначаемого идентификатора намерения. Отпечаток каждого плана проверяется целиком. "
         "Состояния заданий, журнал, отпечатки программ и правила сети предоставляет оснастка. Изменения в кластере, "
         "ротация и запуск программ внутри Pod не выполняются. "
+        "В группе `--group control` в той же изоляции открывается окно «Миграции и остановка служб». "
+        "Сверяются параметры программ, отмена, отказы и результаты подготовки планов или чтения состояния. "
+        "Для независимых планов отдельно проверяются новые идентификаторы, пути и отпечатки. "
+        "Метаданные Kubernetes и ответы БД синтетические. Выполнения SQL, запуска Job, остановки служб "
+        "или изменения числа реплик нет. "
         "Из корня репозитория выполните "
         "`timeout 630s xvfb-run -a -s '-screen 0 1600x1200x24' python3 -B tools/dev/test_operation_equivalence.py`. "
         "Для отдельной группы добавьте `--group` и её имя, например `--group tunnel` для локального туннеля. "

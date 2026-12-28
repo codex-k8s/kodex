@@ -1,0 +1,463 @@
+"""Сверка шагов обслуживания через настоящий мастер и CLI без записи в инфраструктуру."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import time
+import unittest
+from unittest.mock import patch
+
+import portable_maintenance as panel
+from test_portable_gui import descendants
+from test_portable_observations_equivalence import BASE, CONFIG, CONTEXT, ObservationSandbox
+from test_portable_trust_equivalence import SOURCE, uid, write
+
+MIGRATION = Path("services/internal/control-plane/cmd/cli/migrations/20260908000300_email_legacy_package_admission.sql")
+FILES = "workflow-file-provenance-backup"
+CASES = {
+    "stop": ("backup-stop", FILES, "plan", ("target",)),
+    "archive": ("archive", "—", "inspect", ("migration-plan", "migration-evidence", "restore-plan", "restore-evidence")),
+    "worker": ("worker", "—", "plan", ()),
+    "migration": ("migration", "legacy", "plan", ()),
+    "inspect": ("migration", "legacy", "inspect", ("plan", "evidence")),
+    "bounded": ("migration", "sentry-observability", "plan", ("base-render", "component-publication", "portable-target")),
+    "backup": ("migration", "workspace-backup", "plan", ("base-render", "publication-plan", "publication-evidence")),
+    "repair": ("migration", "personal-integrations-backup", "plan-artifact-grant-catalog", ("plan",)),
+    "cancel": ("api-cancel", FILES, "plan", ("target", "closed-plan", "closed-evidence")),
+}
+
+
+POSTGRES = Path("deploy/k8s/base/platform-state/postgresql.yaml")
+RELEASE_FILES = ("workflow-file-provenance-backup-migration.sql", "fixtures/backup-controller-maintenance-synthetic.mjs",
+                 "fixtures/authority-catalog-synthetic.mjs", "fixtures/authority106-key-delivery-targets.yaml",
+                 "fixtures/authority-policy-revision105.json", "fixtures/authority-policy-revision106.json")
+# Существующая модель исполнителя задаёт состав потребителей и ожидаемые поля Pod.
+# Зафиксированы только метаданные PostgreSQL, настоящего подключения и исполнения SQL нет.
+BACKUP_STATE = """
+import { backupMaintenanceFixture } from './tools/release/fixtures/backup-controller-maintenance-synthetic.mjs';
+import { canonicalPostgresBackupSpec } from './tools/release/backup-postgres-boundary.mjs';
+const f = backupMaintenanceFixture(), pg = canonicalPostgresBackupSpec(), name = 'kodex-postgresql';
+const labels = {'app.kubernetes.io/name':name}, namespace = 'kodex-system';
+const owner = {kind:'StatefulSet',uid:f.postgres.ownerUID,controller:true};
+console.log(JSON.stringify({deployment:f.deployment,postgres:f.postgres,installation:f.observed.installation,
+  target:f.target,namespaceUID:f.target.namespaceUID,rs:f.rs,pods:f.state.pods,extra:[],effects:0,
+  backend:{systemIdentifier:'9007199254740993',databaseOID:'16384',database:'control_plane',port:'5432',
+    serverAddress:null,serverPort:null},
+  pgStatefulSet:{kind:'StatefulSet',metadata:{name,namespace,uid:owner.uid,labels},spec:{template:{spec:pg}}},
+  pgPod:{kind:'Pod',metadata:{name:name+'-0',namespace,uid:f.postgres.uid,labels,ownerReferences:[owner]},
+    spec:{...pg,volumes:[...pg.volumes,{name:'data',persistentVolumeClaim:{claimName:'data-kodex-postgresql-0'}}]}}}));
+"""
+
+
+CLOSED_API = """
+import { fixture } from './tools/release/fixtures/authority-catalog-synthetic.mjs';
+import { planComponentAPIMaintenance } from './tools/release/component-api-maintenance.mjs';
+const {api,service,installation,profile:target} = fixture();
+const [source,context,clusterUID] = process.argv.slice(1);
+Object.assign(target,{context,clusterUID});
+const observed = {context,clusterUID,namespaceUID:target.namespaceUID,installation,resources:{items:[]}};
+const plan = planComponentAPIMaintenance(api,target,observed,source,'close',undefined,undefined,service);
+api.spec = plan.afterSpec;
+api.metadata.annotations = plan.afterAnnotations;
+api.status = {observedGeneration:1,replicas:0,updatedReplicas:0,readyReplicas:0,availableReplicas:0};
+console.log(JSON.stringify({deployment:api,service,installation,target,plan}));
+"""
+
+
+# Клиент допускает только согласованное чтение. Отказ происходит в самой программе,
+# после независимой проверки подключения мастером.
+CLIENT = r'''#!/usr/bin/python3 -IS
+import json, os, sys
+from pathlib import Path
+
+root = Path(__file__).parent
+config = Path("/home/s/.kube/config")
+fixture = json.loads((root / "responses").read_bytes())
+mode = (root / "mode").read_text()
+a = sys.argv[1:]
+
+
+def fail():
+    (root / "unexpected").write_text(a[0] if a else "missing")
+    sys.exit(2)
+
+
+def emit(value):
+    print(value if isinstance(value, str) else json.dumps(value), end="")
+    sys.exit(0)
+
+
+path = Path(a[1]) if a[0] == "--kubeconfig" else Path(os.environ["KUBECONFIG"])
+if a[0] == "--kubeconfig":
+    a = a[2:]
+if path.read_bytes() != config.read_bytes() or path.stat().st_mode & 0o777 != 0o600 or a[:2] != ["--context", "k3d-kodex"]:
+    fail()
+a = a[2:]
+if a[0] in ("--request-timeout=12s", "--request-timeout=15s", "--request-timeout=25s", "--request-timeout=30s"):
+    a = a[1:]
+if a == ["config", "view", "--minify", "--flatten", "--raw", "-o", "json"]:
+    emit(config.read_text())
+if a == ["get", "namespace", "kube-system", "--ignore-not-found", "-o", "json"]:
+    emit(fixture["cluster"])
+ns = ["-n", "kodex-system"]
+cluster = ["get", "namespace", "kube-system", "-o", "json"]
+worker = ns + ["get", "deployment", "integration-gateway", "-o", "json"]
+if a in (worker, cluster):
+    if mode == "deny":
+        (root / "denied").touch()
+        print("private-diagnostic", file=sys.stderr)
+        sys.exit(1)
+    emit(fixture["worker"] if a == worker else fixture["cluster"])
+if "cancel" in fixture:
+    f = fixture["cancel"]
+    if a == ["get", "namespace", "kodex-system", "-o", "json"]:
+        emit({"metadata":{"uid":f["target"]["namespaceUID"]}})
+    if a == ns + ["get", "configmap", "kodex-installation-profile", "-o", "json"]:
+        emit(f["installation"])
+    if a in (ns + ["get", kind, "control-api-gateway", "-o", "json"] for kind in ("service", "deployment")):
+        emit(f[a[3]])
+    if a == ns + ["get", "job", "control-plane-migrate-20261121000200", "--ignore-not-found=true", "-o", "json"]:
+        emit("")
+    if a[:3] == ns + ["get"] and a[-1].startswith("jsonpath="):
+        if a[3] in ("replicasets,pods,jobs", "pods"):
+            emit("")
+        if a[3:5] == ["pod", "kodex-postgresql-0"]:
+            emit(f["target"]["clusterUID"] + "|StatefulSet|kodex-postgresql|" +
+                 f["target"]["namespaceUID"] + "|kodex-postgresql|Running|")
+    if a[:3] == ns + ["exec"] and "--host=/var/run/postgresql" in a and "--no-password" in a:
+        sql = sys.stdin.read()
+        if "pg_catalog.pg_control_system()" in sql:
+            emit(dict(database="control_plane", databaseOID="16384", systemIdentifier="9007199254740993",
+                      port="5432", serverAddress=None, serverPort=None))
+        if "WORKFLOW_FILE_PROVENANCE_BACKUP_051" in sql:
+            emit(dict(profile="WORKFLOW_FILE_PROVENANCE_BACKUP_051", database="control_plane", readOnly="on",
+                      gooseVersion=20261121000100, serverVersionNum=180003, backupQualification="CANONICAL_BACKUP",
+                      publicSequenceSafe=True, schemaMatches=True, historyMatches=True, artifactPredecessorApplied=True,
+                      schemaCatalog={"catalogDigest":"58532c2f03d49c8499e9113ce9e6d5a687c92d41581641885bf98396d4ec6ab2"}))
+    fail()
+if "backup" in fixture:
+    if a == ["get", "namespace", "kodex-system", "-o", "json"]:
+        emit({"metadata":{"uid":fixture["backup"]["namespaceUID"]}})
+    if a[:2] != ns or a[2] not in ("get", "exec"):
+        fail()
+    if a[2] == "exec":
+        sql = sys.stdin.read()
+        if "pg_control_system" not in sql:
+            fail()
+        emit(fixture["backup"]["backend"])
+    js = """
+import { backupMaintenanceKube } from './tools/release/fixtures/backup-controller-maintenance-synthetic.mjs';
+import { readFileSync } from 'node:fs';
+const state = JSON.parse(readFileSync('/fixture/responses')).backup;
+process.stdout.write(backupMaintenanceKube(state, process.argv.slice(1), ''));
+"""
+    os.execvp("node", ["node", "--input-type=module", "-e", js, "--", *a])
+if a == ns + cluster:
+    emit(fixture["cluster"])
+if a in [ns + ["get", "job", "control-plane-migrate"] + opt + ["-o", "json"] for opt in ([], ["--ignore-not-found=true"])]:
+    emit(fixture["job"])
+if a == ns + ["get", "job", "control-plane-migrate-20260908000300", "--ignore-not-found=true", "-o", "json"]:
+    emit("")
+fail()
+'''
+
+
+def responses():
+    labels = {"app.kubernetes.io/part-of": "kodex", "kodex.dev/environment": "staging"}
+    name = "integration-gateway"
+    worker = dict(metadata=dict(name=name, namespace="kodex-system", uid=uid(4), resourceVersion="10", labels=labels),
+                  spec=dict(replicas=2, template=dict(spec=dict(containers=[
+                      dict(name=name, image="registry.invalid/gateway@sha256:" + "a" * 64)]))),
+                  status=dict(availableReplicas=2))
+    labels = labels | {"app.kubernetes.io/name": "control-plane", "app.kubernetes.io/component": "migration",
+                       "kodex.dev/local-profile": "hot-reload"}
+    container = dict(name="migrate", image="registry.invalid/migrate@sha256:" + "b" * 64,
+                     command=["/workspace/tools/dev/run-go-command.sh"], args=["services/internal/control-plane", "./cmd/cli", "up"],
+                     securityContext=dict(readOnlyRootFilesystem=True, allowPrivilegeEscalation=False),
+                     env=[dict(name="CONTROL_PLANE_POSTGRES_ADMIN_DSN_FILE",
+                               value="/var/run/secrets/kodex/control-plane/postgres-migration/dsn")],
+                     volumeMounts=[dict(name="dev-source", mountPath="/workspace", readOnly=True)])
+    pod = dict(serviceAccountName="control-plane-migrator", automountServiceAccountToken=False, restartPolicy="Never",
+               containers=[container], volumes=[dict(name="dev-source", hostPath=dict(path=str(SOURCE))),
+                   dict(name="postgres-migration", secret=dict(secretName="control-plane-postgres-migration"))])
+    job = dict(kind="Job", apiVersion="batch/v1",
+               metadata=dict(name="control-plane-migrate", namespace="kodex-system", labels=labels, uid=uid(2), resourceVersion="8"),
+               spec=dict(template=dict(metadata=dict(labels={"controller-uid": "old"}), spec=pod)),
+               status=dict(succeeded=1, conditions=[dict(type="Complete", status="True")]))
+    return dict(cluster=dict(kind="Namespace", metadata=dict(name="kube-system", uid=uid(1))), worker=worker, job=job)
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY"), "Xvfb required")
+class ControlEquivalence(ObservationSandbox, unittest.TestCase):
+    actions = panel.ACTIONS | {"choose": "Выбрать файл…"}
+
+    def isolated(self, case):
+        mounts = ["--tmpfs", "/srv", "--ro-bind", panel.wizard.ROOT / MIGRATION, BASE / "source.sql"]
+        if case == "stop":
+            mounts += ["--ro-bind", panel.wizard.ROOT / POSTGRES, Path("/src") / POSTGRES,
+                       "--symlink", sys.executable, BASE / "python3"]
+        self.sandbox(__file__, case, CLIENT, mounts, release_files=RELEASE_FILES if case in ("stop", "cancel") else ())
+
+    def test_stop(self):
+        self.isolated("stop")
+
+    def test_archive(self):
+        self.isolated("archive")
+
+    def test_worker(self):
+        self.isolated("worker")
+
+    def test_migration(self):
+        self.isolated("migration")
+
+    def test_inspect(self):
+        self.isolated("inspect")
+
+    def test_bounded(self):
+        self.isolated("bounded")
+
+    def test_backup(self):
+        self.isolated("backup")
+
+    def test_repair(self):
+        self.isolated("repair")
+
+    def test_cancel(self):
+        self.isolated("cancel")
+
+    def prepare(self, case):
+        self.init_release()
+        self.case = case
+        self.tool, self.profile, self.phase, keys = CASES[case]
+        self.directory = BASE / "desktop"
+        self.directory.mkdir(mode=0o700)
+        self.plan = BASE / "cli-plan.json"
+        self.inputs = {key: write(BASE / key, dict(role=key)) for key in keys}
+        self.fixture = responses()
+        if case == "stop":
+            self.cli(["git", "add", "deploy"])
+            self.cli(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                      "commit", "-qm", "Манифест PostgreSQL"])
+            backup = json.loads(self.cli(["node", "--input-type=module", "-e", BACKUP_STATE]))
+            backup["target"].update(context=CONTEXT, clusterUID=uid(1))
+            self.fixture["backup"] = backup
+            write(self.inputs["target"], backup["target"])
+        if case == "cancel":
+            revision = self.cli(["git", "rev-parse", "HEAD"]).strip()
+            api = json.loads(self.cli(["node", "--input-type=module", "-e", CLOSED_API, revision, CONTEXT, uid(1)]))
+            plan = api.pop("plan")
+            self.fixture["cancel"] = api
+            write(self.inputs["target"], api["target"])
+            write(self.inputs["closed-plan"], plan)
+            events = [dict(type="HEADER", schema="kodex.component-api-maintenance-evidence/v1",
+                           planSHA256=panel.fingerprint(plan), maintenanceID=plan["maintenanceID"]),
+                      dict(type="INTENT", step="apply"),
+                      dict(type="OBSERVED", state="CLOSED", deploymentUID=plan["deploymentUID"], maintenanceID=plan["maintenanceID"])]
+            self.inputs["closed-evidence"].write_text("".join(json.dumps(row) + "\n" for row in events))
+        write(BASE / "responses", self.fixture)
+        self.mode("read")
+        if self.tool == "migration":
+            (SOURCE / MIGRATION).parent.mkdir(parents=True)
+            shutil.copyfile(BASE / "source.sql", SOURCE / MIGRATION)
+            SOURCE.chmod(0o755)
+            for args in (["init", "-q"], ["config", "remote.origin.url", "https://github.com/codex-k8s/kodex.git"],
+                         ["add", "services"], ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                               "commit", "-qm", "Макет миграции"]):
+                self.cli(["git", "-C", SOURCE, *args])
+            self.revision = self.cli(["git", "-C", SOURCE, "rev-parse", "HEAD"]).strip()
+        if case == "repair":
+            write(self.inputs["plan"], dict(kind="CONTROL_PLANE_MIGRATION", clusterUID=uid(1), profile=self.profile,
+                                             migrationVersion="20261121000200", source=dict(revision=self.revision)))
+        if case == "inspect":
+            self.cli(self.migration_plan())
+            self.inputs["plan"] = self.plan
+            header = dict(type="HEADER", version=1, kind="CONTROL_PLANE_MIGRATION",
+                          planSHA256=panel.fingerprint(json.loads(self.plan.read_bytes())))
+            self.journal = json.dumps(header) + '\n{"type":"RESERVE_INTENT"}\n'
+            self.inputs["evidence"].write_text(self.journal)
+
+    def migration_plan(self):
+        return ["node", "tools/release/control-plane-migration.mjs", "plan", "--context", CONTEXT,
+                "--kubeconfig", CONFIG, "--source", SOURCE, "--revision", self.revision,
+                "--profile", self.profile, "--plan", self.plan]
+
+    def command(self):
+        if self.tool == "worker":
+            return ["node", "tools/release/mailbox-worker-pause.mjs", "plan", "--context", CONTEXT, "--plan", self.plan]
+        if self.case == "archive":
+            args = ["node", "tools/release/component-migration-archive.mjs", CONTEXT, CONFIG]
+            for path in self.inputs.values():
+                args += [path, hashlib.sha256(path.read_bytes()).hexdigest()]
+            return args
+        if self.case == "stop":
+            args = ["node", "tools/release/backup-controller-maintenance-cli.mjs", "plan", "--context", CONTEXT,
+                    "--kubeconfig", CONFIG, "--action", "stop", "--migration-profile", FILES,
+                    "--plan", self.plan, "--evidence", str(self.plan) + ".jsonl"]
+        elif self.case == "cancel":
+            args = ["node", "tools/release/component-api-maintenance.mjs", "plan", "--context", CONTEXT,
+                    "--kubeconfig", CONFIG, "--action", "cancel", "--plan", self.plan]
+        elif self.phase == "plan":
+            args = self.migration_plan()
+        else:
+            args = ["node", "tools/release/control-plane-migration.mjs", self.phase, "--context", CONTEXT,
+                    "--kubeconfig", CONFIG, "--profile", self.profile]
+            if self.case == "repair":
+                args += ["--evidence", str(self.inputs["plan"]) + ".jsonl"]
+        for key, path in self.inputs.items():
+            args += ["--" + key, path]
+        return args
+
+    def choose(self):
+        from tkinter import ttk
+        self.fill("Операция", panel.TOOLS[self.tool][0])
+        self.window.update()
+        self.fill("Профиль", self.profile)
+        self.fill("Шаг", panel.MODES[self.phase])
+        self.window.update()
+        self.fill("Личный каталог (0700)", self.directory)
+        if self.tool == "migration" and self.phase == "plan":
+            self.fill("Каталог исходников", SOURCE)
+            self.fill("Коммит исходников", self.revision)
+        table = next(w for w in descendants(self.frame) if isinstance(w, ttk.Treeview))
+        for key, path in self.inputs.items():
+            table.selection_set(key)
+            table.see(key)
+            self.window.update()
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(path)):
+                self.button("choose").invoke()
+            self.assertEqual(table.set(key, "file"), path.name)
+
+    def invoke(self, action, confirm=None):
+        button = self.button(action)
+        self.assertTrue(button.winfo_viewable() and button.instate(("!disabled",)), action)
+        with patch("tkinter.messagebox.askokcancel", return_value=bool(confirm)) as dialog:
+            button.invoke()
+            self.assertEqual(dialog.call_count, int(confirm is not None))
+            if confirm is not None:
+                self.assertEqual(dialog.call_args.kwargs["default"], "cancel")
+                self.assertIn(uid(1), dialog.call_args.args[1])
+                self.assertIn(panel.TOOLS[self.tool][0], dialog.call_args.args[1])
+                if not confirm:
+                    return
+            self.assertTrue(button.instate(("disabled",)))
+            deadline = time.monotonic() + 30
+            while button.instate(("disabled",)) and self.button("review").instate(("disabled",)):
+                self.assertLess(time.monotonic(), deadline)
+                self.window.update()
+                time.sleep(0.01)
+            self.window.update()
+            message = self.status.cget("text")
+            self.safe(message)
+            self.assertFalse((BASE / "unexpected").exists())
+            return message
+
+    def check_arguments(self, argv):
+        expected = [str(value) for value in self.command()]
+        self.assertEqual(argv[:2], ["node", str(Path.cwd() / expected[1])])
+        if self.case == "archive":
+            self.assertEqual(argv[2:], expected[2:])
+            return
+        self.assertEqual(argv[2], expected[2])
+        flags = dict(zip(argv[3::2], argv[4::2], strict=True))
+        self.assertEqual(len(argv), 3 + 2 * len(flags))
+        reference = dict(zip(expected[3::2], expected[4::2], strict=True))
+        if self.phase == "plan":
+            output = Path(flags["--plan"])
+            self.assertEqual(output.parent, self.directory)
+            reference["--plan"] = str(output)
+            if self.case == "stop":
+                reference["--evidence"] = str(output) + ".jsonl"
+        self.assertEqual(flags, reference)
+
+    def exercise(self):
+        self.choose()
+        self.mode("deny")
+        error = self.cli(self.command(), ok=False)
+        if self.case == "archive":
+            self.assertEqual(error.strip(), "MIGRATION_ARCHIVE_INPUT_PIN_MISMATCH")
+        else:
+            self.assertTrue((BASE / "denied").exists())
+        self.mode("deny")
+        review = self.invoke("review")
+        self.assertIn(uid(1), review)
+        # Сверяем границу исполнителя, оставляя настоящий запуск программы.
+        with patch.object(panel, "invoke", wraps=panel.invoke) as runner:
+            self.invoke("apply", False)
+            runner.assert_not_called()
+            self.assertFalse((BASE / "denied").exists())
+            self.assertEqual(list(self.directory.iterdir()), [])
+            message = self.invoke("apply", True)
+            runner.assert_called_once()
+            self.check_arguments(runner.call_args.args[0])
+        self.assertEqual((BASE / "denied").exists(), self.case != "archive")
+        self.assertIn("Результат не подтверждён" if self.phase == "inspect" else "План не подтверждён", message)
+        self.assertNotIn("Повтор этой попытки заблокирован", message)
+        self.assertEqual(list(self.directory.glob("*.json")), [])
+        self.mode("read")
+        if self.case in ("bounded", "backup", "repair", "archive"):
+            self.assertIn(uid(1), self.invoke("review"))
+            first = next(iter(self.inputs.values()))
+            first.write_text(first.read_text() + " ")
+            self.mode("deny")
+            with patch.object(panel, "invoke", wraps=panel.invoke) as runner:
+                self.assertIn("не подтверждён", self.invoke("apply", True))
+                runner.assert_not_called()
+            self.assertFalse((BASE / "denied").exists())
+            return
+        raw = self.cli(self.command())
+        if self.case == "inspect":
+            observed = json.loads(raw)
+            self.assertEqual(observed["status"], "RESERVATION_NOT_APPLIED")
+            self.inputs["evidence"].write_text(self.journal)
+            self.assertIn(uid(1), self.invoke("review"))
+            self.assertIn(observed["status"], self.invoke("apply", True))
+            event = json.loads(self.inputs["evidence"].read_text().splitlines()[-1])
+            self.assertTrue(event.pop("at"))
+            self.assertEqual(event, dict(type="RESERVATION_READBACK", **observed))
+            return
+        plan = json.loads(self.plan.read_bytes())
+        if self.case == "worker":
+            self.assertEqual(raw.strip(), "Mailbox worker pause plan ready")
+            self.assertEqual(plan["pausedSpecSHA256"], panel.fingerprint(self.fixture["worker"]["spec"] | dict(replicas=0)))
+        elif self.case == "cancel":
+            self.assertEqual(json.loads(raw), dict(status="PLAN_ONLY", action="cancel", planSHA256=panel.fingerprint(plan)))
+            self.assertEqual(plan["afterSpec"]["replicas"], 3)
+            self.assertEqual(plan["previousClosePlanSHA256"], panel.fingerprint(json.loads(self.inputs["closed-plan"].read_bytes())))
+        elif self.case == "stop":
+            self.assertEqual(json.loads(raw), dict(status="PLAN_ONLY", action="stop", planSHA256=panel.fingerprint(plan)))
+            self.assertEqual(plan["afterSpec"]["replicas"], 0)
+            self.assertEqual(plan["postgresBackend"], self.fixture["backup"]["backend"])
+        else:
+            self.assertEqual(json.loads(raw)["planSHA256"], panel.fingerprint(plan))
+            self.assertEqual(plan["migrationVersion"], "20260908000300")
+            self.assertEqual(plan["migrationFileSHA256"], hashlib.sha256((SOURCE / MIGRATION).read_bytes()).hexdigest())
+        self.assertIn(uid(1), self.invoke("review"))
+        message = self.invoke("apply", True)
+        self.assertIn("План сохранён", message)
+        output, = self.directory.glob("*.json")
+        self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+        actual = json.loads(output.read_bytes())
+        self.assertIn(panel.fingerprint(actual), message)
+        if self.case == "migration":
+            self.assertNotEqual(actual.pop("id"), plan.pop("id"))
+        if self.case == "stop":
+            self.assertNotEqual(plan["maintenanceID"], actual["maintenanceID"])
+            for record, path in ((plan, self.plan), (actual, output)):
+                self.assertEqual(record.pop("planPath"), str(path))
+                self.assertEqual(record.pop("evidencePath"), str(path) + ".jsonl")
+                note = json.loads(record["afterAnnotations"].pop("kodex.dev/backup-controller-maintenance"))
+                self.assertEqual(note.pop("maintenanceID"), record.pop("maintenanceID"))
+                record["note"] = note
+        self.assertEqual(plan, actual)
+
+
+if __name__ == "__main__":
+    if Path.cwd() != Path("/src") or not (BASE / "fixture").samefile(CONFIG):
+        raise SystemExit("Isolated fixture required")
+    case = ControlEquivalence()
+    case.prepare(sys.argv[1])
+    case.open_tool("Миграции и остановка служб…", CONTEXT, CONFIG, case.exercise, "Выпуск")
+    print("PASS")
