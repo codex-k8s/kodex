@@ -46,7 +46,9 @@ def unique_object(pairs):
 
 
 def configuration(path):
-    with Path(path).open("rb") as source:
+    # Проекция ConfigMap может быть ссылкой. Тип проверяем по открытому
+    # дескриптору и не ждём отправителя при ошибочном выборе канала.
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as source:
         if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
             raise ValueError()
         raw = source.read(CONFIGURATION_MAX_BYTES + 1)
@@ -397,7 +399,7 @@ def render(config, path, default_model, *, preserve_catalog_volume_mode=False):
 
 def prepare_auth(config, input_path, output_path):
     path = Path(input_path)
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
         if not path.is_absolute() or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid() or info.st_mode & 0o077:
@@ -411,7 +413,7 @@ def prepare_auth(config, input_path, output_path):
         if not target.is_absolute() or not stat.S_ISDIR(parent.st_mode) or parent.st_mode & 0o077 or parent.st_uid != os.getuid():
             raise ValueError()
         if target.exists():
-            existing = os.open(target, os.O_RDONLY | os.O_NOFOLLOW)
+            existing = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             try:
                 info = os.fstat(existing)
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size > 32768:

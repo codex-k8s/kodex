@@ -73,7 +73,7 @@ def auth_valid(raw):
 
 def read_private_auth(path):
     file = Path(path)
-    fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         mode = os.fstat(fd)
         require(file.is_absolute() and stat.S_ISREG(mode.st_mode) and mode.st_uid == os.getuid()

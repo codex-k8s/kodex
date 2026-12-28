@@ -3,6 +3,9 @@
 import copy
 import importlib.util
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -53,7 +56,7 @@ class Current(Context, cli.Memory):
     metadata = cli.p.Operator.metadata
 
 
-class Provider(DesktopFixture):
+class ProviderFixture(DesktopFixture):
     def setUp(self):
         super().setUp()
         self.catalog = self.root / "base.json"
@@ -74,6 +77,14 @@ class Provider(DesktopFixture):
         self.kubectl = kubectl.start()
         self.addCleanup(kubectl.stop)
 
+    def model_command(self, action, *options, accepted=True):
+        command = [sys.executable, "-B", panel.model.__file__, action, "--configuration", self.catalog, *options]
+        result = subprocess.run(command, cwd=self.root, timeout=10, capture_output=True, check=False)
+        self.assertNotIn(self.api.read_bytes(), result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0 if accepted else 1)
+
+
+class Provider(ProviderFixture):
     def test_validate_auth_rejects_replaced_key_and_private_permissions(self):
         message, _ = panel.catalog("validate", self.fields)
         self.assertIn(fixture()["default_model"], message)
@@ -216,3 +227,17 @@ class Provider(DesktopFixture):
             window.actions["verify-metadata"].invoke()
             self.idle(window)
             self.assertEqual(window.status.get(), panel.FAILED)
+
+    def test_catalog_rejects_pipe_without_writer(self):
+        fifo = self.root / "pipe"
+        os.mkfifo(fifo, 0o600)
+        # Ни одна проверка формата файла не должна ожидать отправителя.
+        with self.assertRaises((ValueError, panel.wizard.Rejected)):
+            panel.catalog("validate", dict(self.fields, catalog=str(fifo)))
+        self.model_command("prepare-auth", "--api-key-file", fifo, "--output", self.root / "absent", accepted=False)
+        self.assertFalse((self.root / "absent").exists())
+        self.model_command("prepare-auth", "--api-key-file", self.api, "--output", fifo, accepted=False)
+        with self.assertRaises(panel.bootstrap.Rejected):
+            panel.bootstrap.read_private_auth(fifo)
+        self.catalog = fifo
+        self.model_command("validate", accepted=False)
