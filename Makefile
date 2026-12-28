@@ -168,6 +168,10 @@ test-install-contract:
 	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_kubernetes.py'
 	@timeout 180s python3 -B -m unittest discover -s tools/install -p 'test_portable_keys.py'
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_diagnostics.py'
+	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_session_watch.py'
+	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_image_evidence.py'
+	@timeout 90s node --test tools/diagnostics/watch-session-archive.test.mjs
+	@timeout 90s python3 -B -m unittest discover -s tools/diagnostics -p 'test_read_image_vulnerabilities.py'
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_capacity.py'
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_runtime.py'
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_database.py'

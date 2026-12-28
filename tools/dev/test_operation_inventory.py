@@ -378,6 +378,13 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertEqual(self.entries[desk, "api-cancel"], self.entries["tools/release/component-api-maintenance.mjs", "cancel"])
         self.assertEqual(self.entries[desk, "cancel-stop"], self.entries["tools/release/backup-controller-maintenance-cli.mjs", "cancel-stop"])
 
+    def test_operator_diagnostics_share_their_cli_profiles(self):
+        for panel, mode, cli in (("session_watch", "watch", "watch-session-archive.mjs"),
+                                 ("image_evidence", "verify", "read-image-vulnerabilities.py")):
+            key = self.entries[f"tools/install/portable_{panel}.py", mode]
+            self.assertEqual(key, self.paths[f"tools/diagnostics/{cli}"])
+            self.assertIn("Мастер → Доступность", PROFILES[key][2])
+
     def test_teleport_access_is_distinct_from_disposable_cluster_start(self):
         desk = "tools/install/portable_teleport.py"
         self.assertEqual(self.entries[desk, "route"], self.entries["tools/dev/remote-dev.sh", "teleport"])

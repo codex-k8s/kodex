@@ -277,6 +277,44 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
                 tk.Tk, 'mainloop', lambda root: loop(root, children, ttk, filedialog, messagebox)):
             desktop.main()
 
+    def test_notebook_reserves_each_page_height_including_initial_tab(self):
+        def loop(root, children, ttk, filedialog, messagebox):
+            tabs = next(item for item in children(root) if isinstance(item, ttk.Notebook))
+            root.update()
+            for page in tabs.winfo_children():
+                tabs.select(page)
+                root.update()
+                self.assertGreater(page.winfo_reqheight(), 1)
+                self.assertEqual(int(tabs.cget("height")), page.winfo_reqheight(), tabs.tab(page, "text"))
+
+        self.run_hidden(loop)
+
+    def test_operator_diagnostics_use_current_target_and_only_the_selected_panel(self):
+        def loop(root, children, ttk, filedialog, messagebox):
+            tabs = next(item for item in children(root) if isinstance(item, ttk.Notebook))
+            pages = {tabs.tab(item, "text"): item for item in tabs.winfo_children()}
+            entries = {item.grid_info()["row"]: item for item in pages["Установка"].winfo_children()
+                       if isinstance(item, ttk.Entry)}
+            for row, value in ((3, "k3d-kodex"), (4, "/private/config")):
+                entries[row].delete(0, "end")
+                entries[row].insert(0, value)
+            page = pages["Доступность"]
+            tabs.select(page)
+            root.update()
+            buttons = {item.cget("text"): item for item in children(page) if isinstance(item, ttk.Button)}
+            with patch("portable_session_watch.SessionWatchPanel") as archive, patch(
+                    "portable_image_evidence.ImageEvidencePanel") as scanner:
+                buttons["Проверить архив сессии…"].invoke()
+                archive.assert_called_once_with(root, "k3d-kodex", "/private/config")
+                scanner.assert_not_called()
+                entries[3].delete(0, "end")
+                entries[3].insert(0, "unrelated")
+                buttons["Сверить отчёт сканера…"].invoke()
+                scanner.assert_called_once_with(root, "unrelated", "/private/config")
+                archive.assert_called_once()
+
+        self.run_hidden(loop)
+
     def test_local_deployment_editor_validates_before_comparison(self):
         import time
         import tkinter as tk

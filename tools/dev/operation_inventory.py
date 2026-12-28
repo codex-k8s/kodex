@@ -40,11 +40,11 @@ PROFILES = {
               "Параметр включения канала задаётся при подготовке профиля. Переключение веб-панели, проверка служб и заявки владельца на копию или подготовку служб. При сбое bootstrap после перезагрузки доступны подготовка служб и команды копирования с повторной проверкой прав. При полном отключении шлюза только проверка связи",
               "test_maintenance_channel.py, TestInstallationMaintenanceComponent, platform-views.synthetic.spec.ts"),
     "отчёт образа": ("Просмотр отчёта о рисках конкретной ревизии",
-              "Владелец или администратор с доступом к рецепту и артефакту",
-              "Образы → рецепт → Отчёт об уязвимостях (#vulnerability-report)",
-              "getImageVulnerabilityReport и версия уровня организации",
-              "Веб для опубликованного отчёта. Чтение исходных данных сканера остаётся операцией установки",
-              "vulnerability-api.test.ts, vulnerability-report-store.test.ts"),
+              "Владелец или администратор с доступом к рецепту и артефакту. Для исходных материалов нужен локальный оператор с доступом к Pod реестра",
+              "Образы → рецепт → Отчёт об уязвимостях (#vulnerability-report). Мастер → Доступность → Сверить отчёт сканера",
+              "getImageVulnerabilityReport и версия уровня организации. portable_image_evidence → read-image-vulnerabilities.py",
+              "Веб показывает опубликованный отчёт. Мастер сверяет исходные материалы в k3d-kodex по ведомости владельца без изменения допуска",
+              "vulnerability-api.test.ts, vulnerability-report-store.test.ts, test_portable_image_evidence.py, test_read_image_vulnerabilities.py"),
     "сборка образа": ("Сборка, допуск и публикация образа сотрудника",
               "Автор рецепта в пределах предоставленных прав. Сборку и проверку выполняют отдельные системные роли",
               "Образы → рецепт → Пересобрать и История",
@@ -54,17 +54,17 @@ PROFILES = {
     "архив сессии": ("Перенос и подготовка восстановления сессии",
               "Контроллер и исполнитель архива с ограниченным доступом к целевой версии",
               "Продолжение сессии в чате", "session-archive → controller, worker, prepare-restore",
-              "Фоновый вызов. Для подробной диагностики архива пока требуется доступ к кластеру",
+              "Фоновый вызов. Подробная диагностика в мастере требует доступа к Pod исполнителя",
               "test-session-archive-seaweedfs-e2e"),
     "обслуживание": ("Изоляция API, ротация ключей, смена проекции и возврат трафика", "Оператор выпуска, права Kubernetes на целевые объекты",
                      "Администрирование → Режим обслуживания → Проверить состояние и включить. Мастер → Политика RPC. После возврата проверить службы и снять паузу в Control Center", "GET /api/v1/administration, PUT /api/v1/administration/maintenance, GET /maintenance/v1/check. Шаги перехода через portable_policy",
                      "Control Center запускает сервис, проверяет связь и права, передаёт панель и восстанавливает её после перезагрузки. Переходы 125 и 126 на 127, 126 и 127 на 128, 128 на 129 и 129 на 130 выполняет мастер оператора. Веб пока не запускает смену политики", "test_portable_policy.py, authority-catalog-transition.cli.test.mjs"),
     "проверка архива": ("Состояние хранилища и последняя операция текущей сессии",
-                    "Веб требует доступа к запуску и выбранной сессии. Режим отладки доступен владельцу и администратору",
-                    "Чат → выбрать одну сессию → Режим отладки → Хранение сессии",
-                    "GET /api/v1/runs/{runRef} → sessionReadiness.latestArchiveTask",
-                    "Веб показывает ход, попытки, номер задачи и причину ошибки. Классификация строк журналов Pod до регистрации результата остаётся диагностикой оператора",
-                    "chat-navigation.synthetic.spec.ts и тесты watch-session-archive"),
+                    "Веб требует доступа к запуску и выбранной сессии. Режим отладки доступен владельцу и администратору. В мастере нужны права чтения Pod и их журналов",
+                    "Чат → выбрать одну сессию → Режим отладки → Хранение сессии. Мастер → Доступность → Проверить архив сессии",
+                    "GET /api/v1/runs/{runRef} → sessionReadiness.latestArchiveTask. portable_session_watch → watch-session-archive.mjs",
+                    "Веб показывает ход, попытки, номер задачи и причину ошибки. В k3d-kodex мастер проверяет выполнение до регистрации результата без показа исходных журналов. Отсутствие наблюдений не означает успех",
+                    "chat-navigation.synthetic.spec.ts, test_portable_session_watch.py и тесты watch-session-archive"),
     "диагностика": ("Исследование состава образа в BuildKit на стенде разработки", "Локальный оператор k3d-kodex с доступом к BuildKit",
                     "Состав опубликованного образа доступен в карточке образа сотрудника", "image-inventory-probe.sh",
                     "Отладка произвольного локального исполняемого файла до публикации образа требует доступа разработчика к хосту и не передаётся веб-клиенту",
@@ -683,6 +683,8 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_session_watch.py": {"проверка архива": ("watch",)},
+    "tools/install/portable_image_evidence.py": {"отчёт образа": ("verify",)},
     "tools/install/portable_teleport.py": {
         "доступ к хосту": ("host", "route", "client", "login", "review", "apply", "readback"),
     },
@@ -1490,6 +1492,7 @@ def javascript_modes(source):
 
 
 DESKTOP_ACTIONS = {
+    "tools/install/portable_session_watch.py", "tools/install/portable_image_evidence.py",
     "tools/install/portable_change_delivery.py", "tools/install/portable_upgrade_delivery.py",
     "tools/install/portable_local_transition.py", "tools/install/portable_ssh.py", "tools/install/portable_api_access.py",
     "tools/install/portable_public_edge.py", "tools/install/portable_runner_delivery.py", "tools/install/portable_teleport.py",
@@ -1697,7 +1700,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.24.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.25.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "

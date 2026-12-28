@@ -212,6 +212,54 @@ def execute(action, fields, approved=None, storage_class=None):
         return result.get("status", "OK")
 
 
+def scrollable_page(root):
+    """Держим низ формы и результаты проверки доступными при небольшой высоте экрана."""
+    import tkinter as tk
+    from tkinter import ttk
+
+    viewport = tk.Canvas(root, borderwidth=0, highlightthickness=0, takefocus=False)
+    bar = ttk.Scrollbar(root, orient="vertical", command=viewport.yview)
+    viewport.configure(yscrollcommand=bar.set)
+    viewport.pack(side="left", fill="both", expand=True)
+    frame = ttk.Frame(viewport, padding=18)
+    page = viewport.create_window(0, 0, window=frame, anchor="nw")
+
+    def fit(*_):
+        width = frame.winfo_reqwidth()
+        height = frame.winfo_reqheight()
+        limit = root.winfo_screenheight() - 112
+        viewport.configure(width=width, height=min(height, limit), scrollregion=(0, 0, width, height))
+        viewport.itemconfigure(page, width=viewport.winfo_width())
+        if height > viewport.winfo_height():
+            if not bar.winfo_manager():
+                bar.pack(side="right", fill="y", before=viewport)
+        else:
+            bar.pack_forget()
+
+    def scroll(event):
+        if isinstance(event.widget, ttk.Combobox):
+            return
+        up = event.num == 4 or event.delta > 0
+        viewport.yview_scroll(-1 if up else 1, "units")
+
+    def reveal(event):
+        widget = event.widget
+        if widget in (root, viewport, bar) or widget != root.focus_get():
+            return
+        top = widget.winfo_rooty() - viewport.winfo_rooty()
+        bottom = top + (28 if isinstance(widget, ttk.Notebook) else widget.winfo_height())
+        if top < 0 or bottom > viewport.winfo_height():
+            shift = top - 8 if top < 0 else bottom - viewport.winfo_height() + 8
+            viewport.yview_moveto((viewport.canvasy(0) + shift) / max(frame.winfo_height(), 1))
+
+    for signature in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+        root.bind(signature, scroll, add="+")
+    root.bind("<FocusIn>", reveal, add="+")
+    frame.bind("<Configure>", fit)
+    viewport.bind("<Configure>", fit)
+    return frame, viewport
+
+
 def main():
     import tkinter as tk
     from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -220,8 +268,7 @@ def main():
     root = tk.Tk()
     root.title("Kodex · Установка и восстановление")
     root.minsize(720, 550)
-    frame = ttk.Frame(root, padding=18)
-    frame.pack(fill="both", expand=True)
+    frame, viewport = scrollable_page(root)
     tabs = ttk.Notebook(frame)
     tabs.pack(fill="x")
     values, buttons = {}, {}
@@ -500,6 +547,25 @@ def main():
         button = ttk.Button(readiness, text=label, command=lambda key=action: run(key))
         health_buttons[action] = button
         button.grid(row=4+index//2, column=index%2, padx=4, pady=8, sticky="ew")
+
+    def open_session_watch():
+        if not busy:
+            import portable_session_watch
+            portable_session_watch.SessionWatchPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    def open_image_evidence():
+        if not busy:
+            import portable_image_evidence
+            portable_image_evidence.ImageEvidencePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    diagnostic_tools = ttk.LabelFrame(readiness, text="Диагностика k3d-kodex", padding=6)
+    diagnostic_tools.grid(row=readiness.grid_size()[1], column=0, columnspan=2, sticky="ew", pady=6)
+    for index, (label, callback) in enumerate((("Проверить архив сессии…", open_session_watch),
+                                               ("Сверить отчёт сканера…", open_image_evidence))):
+        diagnostic_tools.columnconfigure(index, weight=1)
+        button = ttk.Button(diagnostic_tools, text=label, command=callback)
+        button.grid(row=0, column=index, sticky="ew", padx=4)
+        controls.append(button)
 
     copies = tab("Копия базы")
     ttk.Label(copies, text="Локальная копия Control Plane перед миграцией", font="TkHeadingFont").grid(
@@ -1175,6 +1241,10 @@ def main():
     area = ttk.Frame(frame, padding=(0, 10))
     area.pack(fill="x")
     def select_tab(*_):
+        # Иначе высоту всех вкладок задаёт самая длинная страница выпуска.
+        selected = tabs.nametowidget(tabs.select())
+        tabs.configure(height=selected.winfo_reqheight())
+        viewport.yview_moveto(0)
         if tabs.select() == str(release):
             area.pack_forget()
             show_release(release_review)
@@ -1203,7 +1273,6 @@ def main():
             area.pack(fill="x",after=tabs)
             summary.set(reviewed.details() if reviewed else "")
             status.set("Проверьте параметры установки.")
-    tabs.bind("<<NotebookTabChanged>>",select_tab)
     storage = ttk.Combobox(area, state="readonly", width=22)
     ttk.Label(area, text="Класс хранения").grid(row=0, column=3, sticky="w")
     storage.grid(row=1, column=3, sticky="ew")
@@ -1221,6 +1290,9 @@ def main():
     for value in values.values():
         value.trace_add("write", change)
     toggle()
+    root.update_idletasks()
+    tabs.bind("<<NotebookTabChanged>>", select_tab)
+    select_tab()
     root.protocol("WM_DELETE_WINDOW", lambda: None if busy else root.destroy())
     root.mainloop()
 
