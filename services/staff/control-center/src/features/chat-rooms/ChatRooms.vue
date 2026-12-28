@@ -170,6 +170,8 @@ async function readPage(more: boolean, scroll: boolean) {
       if (signal.aborted || !current) return;
       const viewport = feed.value;
       const oldHeight = viewport?.scrollHeight ?? 0;
+      const oldTop = viewport?.scrollTop ?? 0;
+      if (more) scrollState.remember();
       const atBottom =
         !viewport ||
         oldHeight - viewport.scrollTop - viewport.clientHeight < 60;
@@ -179,12 +181,18 @@ async function readPage(more: boolean, scroll: boolean) {
       cursor.value = page.cursor;
 
       issue.value = undefined;
+      // Последняя страница убирает индикатор над лентой. Измеряем положение
+      // записи уже после этого изменения, вместе с добавленными сообщениями.
+      if (more) busy.value = false;
       await nextTick();
       signal.throwIfAborted();
       const view = feed.value;
       if (view) {
         if (more) {
-          view.scrollTop += view.scrollHeight - oldHeight;
+          // Карточки файлов могли уже восстановить позицию после обновления DOM.
+          // Если запись исчезла, отсчитываем прирост от исходного положения.
+          if (!scrollState.reconcileScroll(view))
+            view.scrollTop = oldTop + view.scrollHeight - oldHeight;
           readPosition();
         } else if (first || atBottom || scroll) {
           following.value = true;

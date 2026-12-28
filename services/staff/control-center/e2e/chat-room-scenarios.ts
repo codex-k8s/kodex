@@ -60,6 +60,7 @@ export async function chatRoomScenario(
   const messages = [answer];
   let removed = false;
   let deniedPreview = "";
+  let archive: ChatRoomMessage[] = [];
   let historyRequested = false;
   let continueHistory!: () => void;
   const historyReady = new Promise<void>((resolve) => {
@@ -71,6 +72,12 @@ export async function chatRoomScenario(
     continuePreview = resolve;
   });
   let galleryRevoked = false;
+  let checkingGallery = false;
+  let continueGallery!: () => void;
+  const galleryReady = new Promise<void>((resolve) => {
+    continueGallery = resolve;
+  });
+  let previews = 0;
   let historyUnavailable = false;
   let created = false;
   const sent: { payload: SendChatRoomMessageInput; key: string }[] = [];
@@ -123,6 +130,26 @@ export async function chatRoomScenario(
           status: 503,
           json: { status: 503, code: "UNAVAILABLE", retryable: true },
         });
+      if (galleryRevoked) {
+        checkingGallery = true;
+        await galleryReady;
+      }
+      if (archive.length) {
+        const cursor = url.searchParams.get("cursor");
+        const start = cursor
+          ? archive.findIndex((row) => row.ref === cursor) + 1
+          : 0;
+        if (cursor) expect(start).toBeGreaterThan(0);
+        const items = archive.slice(start, start + 30);
+        return route.fulfill({
+          json: {
+            room,
+            items,
+            nextCursor:
+              start + items.length < archive.length ? items.at(-1)?.ref : "",
+          },
+        });
+      }
       const older = url.searchParams.get("cursor") === answer.ref;
       if (older && width === 1440) {
         historyRequested = true;
@@ -172,6 +199,7 @@ export async function chatRoomScenario(
     if (path.startsWith("/artifacts/artifact_pic_")) {
       const ref = path.split("/")[2] ?? "";
       if (path.endsWith("/content")) {
+        previews++;
         expect(url.searchParams.get("purpose")).toBe("PREVIEW");
         if (ref === "artifact_pic_late3") {
           previewRequested = true;
@@ -241,6 +269,9 @@ export async function chatRoomScenario(
   const path = "/projects/" + projectRef + "/runs";
   await page.setViewportSize({ width, height: width > 600 ? 900 : 740 });
   if (width > 600) {
+    // В широком профиле перед сменой роли загружается главная страница.
+    // Дожидаемся и содержимого, чтобы переход не оборвал загрузку её стилей.
+    await expect(page.locator(".home-dashboard")).toBeAttached();
     await page.goto(path);
     const sidebar = page.locator("#primary-navigation");
     await expect(sidebar).toBeVisible();
@@ -334,6 +365,40 @@ export async function chatRoomScenario(
   await expect(previous.locator(".room-files")).toHaveCount(0);
   deniedPreview = "";
   historyUnavailable = false;
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(previous.locator(".thumbnails img")).toHaveCount(10);
+  await thumb.click();
+  await expect(gallery.locator(".original")).toBeVisible();
+  // Галерея вынесена в body. При возврате до ответа сервера должны оставаться
+  // скрытыми и история, и открытая фотография. За время ожидания доступ отозван.
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", {
+      value: true,
+      configurable: true,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(gallery).toHaveCount(0);
+  await expect(previous).toHaveCount(0);
+  galleryRevoked = true;
+  try {
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect.poll(() => checkingGallery).toBe(true);
+    await expect(page.locator(".original")).toHaveCount(0);
+    await expect(previous).toHaveCount(0);
+  } finally {
+    continueGallery();
+  }
+  await expect(previous).toContainText(original.text);
+  await expect(previous.locator(".room-files")).toHaveCount(0);
+  // При отзыве в видимой вкладке старая галерея ещё смонтирована.
+  // История должна закрыть её даже без предварительного скрытия страницы.
+  galleryRevoked = false;
   await page.evaluate(() =>
     document.dispatchEvent(new Event("visibilitychange")),
   );
@@ -472,6 +537,50 @@ export async function chatRoomScenario(
     attachmentSetRef: "aset_gallery",
   });
   await expect(modal.locator('[data-message="message_6"] img')).toHaveCount(1);
+  // Догружаем историю обычной прокруткой, без перехода по цитате.
+  // В уже показанной части есть миниатюры, их карточки обновятся с новой страницей.
+  const previewsBeforePaging = previews;
+  archive = [
+    ...messages,
+    { ...original, artifacts: [] },
+    ...Array.from({ length: 48 - messages.length - 1 }, (_, index) => ({
+      ...original,
+      ref: "archived_" + String(index),
+      artifacts: [],
+      text: "Запись " + String(index),
+    })),
+  ];
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  const feed = modal.locator(".feed");
+  const rows = feed.locator("article[data-message]");
+  await expect(rows).toHaveCount(30);
+  const position = await feed.evaluate((log) => {
+    log.scrollTop = 64;
+    const row = log.querySelector<HTMLElement>("article[data-message]");
+    if (!row) throw new Error("Missing first row");
+    return {
+      ref: row.dataset.message,
+      offset: row.getBoundingClientRect().top - log.getBoundingClientRect().top,
+    };
+  });
+  await expect(rows).toHaveCount(archive.length);
+  await expect(feed.locator(".scroll-loader")).toHaveCount(0);
+  expect(
+    await rows.evaluateAll((elements) =>
+      elements.map((row) => row.getAttribute("data-message")),
+    ),
+  ).toEqual(archive.map((row) => row.ref).reverse());
+  const offset = await feed.evaluate((log, ref) => {
+    const row = Array.from(
+      log.querySelectorAll<HTMLElement>("article[data-message]"),
+    ).find((item) => item.dataset.message === ref);
+    if (!row) throw new Error("Reading position was lost");
+    return row.getBoundingClientRect().top - log.getBoundingClientRect().top;
+  }, position.ref);
+  expect(Math.abs(offset - position.offset)).toBeLessThanOrEqual(2);
+  expect(previews).toBe(previewsBeforePaging);
   await button("Состав беседы").click();
   await modal.getByRole("checkbox", { name: peer.name }).uncheck();
   await button("Сохранить").click();
