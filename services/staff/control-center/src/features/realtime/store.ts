@@ -1380,6 +1380,21 @@ export const useRealtimeStore = defineStore("realtime", () => {
         session.socket.readyState === WebSocket.OPEN)
     )
       return;
+    // Короткое скрытие сохраняет открытый сокет. Если он уже потерян,
+    // фоновая вкладка не запрашивает новый билет и снимки до показа.
+    if (
+      session.attempt > 0 &&
+      typeof document !== "undefined" &&
+      document.visibilityState === "hidden" &&
+      !releaseUpdate &&
+      !telegramChannel
+    ) {
+      clearHiddenTimer();
+      hiddenPaused = true;
+      platformSnapshotReady = false;
+      platformBootstrapCursor = undefined;
+      return;
+    }
     if (!navigator.onLine) {
       // Долгая потеря сети не должна блокировать следующее событие online.
       scheduleReconnect(true);

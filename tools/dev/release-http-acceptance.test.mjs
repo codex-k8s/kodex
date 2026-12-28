@@ -8,7 +8,7 @@ const storage = { origins: [], cookies: [
   { name: "__Host-kodex-csrf", value: "c".repeat(43), domain: "control.disposable.invalid", path: "/", secure: true, httpOnly: false, sameSite: "Strict", expires: -1 },
 ] };
 
-async function run({ failedProbe = false, failedRefresh = false, failedHTML = false } = {}) {
+async function run({ failedProbe = false, failedRefresh = false, failedHTML = false, earlyStop = false, wrongType = false } = {}) {
   let clock = Date.now(), sessionReads = 0;
   const rows = [];
   const fetchAPI = async (url, options) => {
@@ -17,7 +17,7 @@ async function run({ failedProbe = false, failedRefresh = false, failedHTML = fa
     if (url.pathname === "/") {
       const accepted = requested.get("accept") === "text/html" && !failedHTML;
       return new Response(accepted ? "<!doctype html><title>Fixture</title>" : "private fixture", {
-        status: accepted ? 200 : 404, headers: { "Content-Type": "text/html" },
+        status: accepted ? 200 : 404, headers: { "Content-Type": wrongType ? "application/json" : "text/html" },
       });
     }
     assert.equal(requested.get("accept"), "application/json");
@@ -36,7 +36,7 @@ async function run({ failedProbe = false, failedRefresh = false, failedHTML = fa
     }
     return new Response(JSON.stringify(value), { headers });
   };
-  const result = await observeHTTPRelease({ origin, storage, durationSeconds: 6, fetchAPI, now: () => clock,
+  const result = await observeHTTPRelease({ origin, storage, durationSeconds: 6, fetchAPI, now: () => clock, shouldStop: () => earlyStop && rows.length > 0,
     wait: async (milliseconds) => { clock += milliseconds; }, record: async (row) => { rows.push(row); } });
   return { result, rows };
 }
@@ -103,4 +103,17 @@ test("HTML and session probe proxy rotation is adopted before the next request",
     assert.equal(rotated, true);
     assert.equal(calls, 16); // 12 probes, 2 bootstrap, initial metadata и rotation readback.
   }
+});
+
+test("an interrupted observation cannot qualify the requested window", async () => {
+  const { result } = await run({ earlyStop: true });
+  assert.equal(result.rounds, 1);
+  assert.equal(result.operatorStopped, true);
+  assert.equal(result.status, "FAIL");
+});
+
+test("HTTP 200 with a substituted response fails the acceptance window", async () => {
+  const { result } = await run({ wrongType: true });
+  assert.equal(result.counts["/|GET|200"], 6);
+  assert.equal(result.status, "FAIL");
 });

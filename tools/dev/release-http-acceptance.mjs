@@ -33,12 +33,13 @@ export async function observeHTTPRelease({ origin, storage, storagePath, duratio
     try {
       response = await fetchAPI(url, options);
       status = response.status;
-      const type = response.headers.get("content-type")?.split(";")[0].trim();
+      const type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
       if (mediaTypes.has(type)) responseType = type;
     } catch { status = "TRANSPORT_ERROR"; }
     const key = `${url.pathname}|${method}|${status}`;
     counts[key] = (counts[key] ?? 0) + 1;
-    if (status !== 200) failures++;
+    const expectedType = url.pathname === "/" ? "text/html" : "application/json";
+    if (status !== 200 || responseType !== expectedType) failures++;
     await record({ kind: "HTTP", at: new Date(now()).toISOString(), elapsedMilliseconds: now() - started,
       path: url.pathname, method, status, responseType, milliseconds: now() - began });
     if (!response) throw new Error("Release HTTP acceptance transport failed");
@@ -68,8 +69,10 @@ export async function observeHTTPRelease({ origin, storage, storagePath, duratio
     rounds++;
     await wait(intervalMilliseconds);
   }
-  return { status: failures === 0 && !observationFailed && rounds > 0 ? "PASS" : "FAIL", counts,
-    durationMilliseconds: now() - started, rounds, observationFailed, operatorStopped: shouldStop() };
+  const durationMilliseconds = now() - started, operatorStopped = shouldStop();
+  const complete = durationMilliseconds >= durationSeconds * 1000 && !operatorStopped && rounds > 0;
+  return { status: failures === 0 && !observationFailed && complete ? "PASS" : "FAIL", counts,
+    durationMilliseconds, rounds, observationFailed, operatorStopped };
 }
 
 async function main() {
