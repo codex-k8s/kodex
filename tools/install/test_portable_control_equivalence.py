@@ -66,7 +66,7 @@ console.log(JSON.stringify({deployment:api,service,installation,target,plan}));
 """
 
 
-# Клиент допускает только согласованное чтение. Отказ происходит в самой программе,
+# По умолчанию клиент допускает только чтение. Отказ происходит в самой программе,
 # после независимой проверки подключения мастером.
 CLIENT = r'''#!/usr/bin/python3 -IS
 import json, os, sys
@@ -136,6 +136,43 @@ if "cancel" in fixture:
                       gooseVersion=20261121000100, serverVersionNum=180003, backupQualification="CANONICAL_BACKUP",
                       publicSequenceSafe=True, schemaMatches=True, historyMatches=True, artifactPredecessorApplied=True,
                       schemaCatalog={"catalogDigest":"58532c2f03d49c8499e9113ce9e6d5a687c92d41581641885bf98396d4ec6ab2"}))
+    # Только проверка закрытия API передаёт модель записи. Проверяем точный
+    # запрос и присутствие намерения в журнале до первого изменения объекта.
+    if "close" in fixture and a[:7] == ns + ["patch", "deployment", "control-api-gateway", "--type=json", "--patch-file"]:
+        close = fixture["close"]
+        deployment = f["deployment"]
+        metadata = deployment["metadata"]
+        plan = close["plan"]
+        path = Path(a[7])
+        if path.stat().st_mode & 0o777 != 0o600 or path.parent.stat().st_mode & 0o777 != 0o700:
+            fail()
+        operations = json.loads(path.read_bytes())
+        if operations != [
+            dict(op="test", path="/metadata/uid", value=metadata["uid"]),
+            dict(op="test", path="/metadata/resourceVersion", value=metadata["resourceVersion"]),
+            dict(op="test", path="/spec", value=deployment["spec"]),
+            dict(op="add", path="/metadata/annotations", value=plan["afterAnnotations"]),
+            dict(op="replace", path="/spec", value=plan["afterSpec"]),
+        ]:
+            fail()
+        if a[8:] == ["--dry-run=server", "-o", "name"] and mode in ("deny-patch", "lost"):
+            close["requests"].append("dry-run")
+            (root / "responses").write_text(json.dumps(fixture))
+            if mode == "lost":
+                emit("deployment.apps/control-api-gateway")
+        elif a[8:] == ["-o", "name"] and mode == "lost":
+            intent = json.loads(Path(close["journal"]).read_text().splitlines()[-1])
+            if not intent.pop("at") or intent != dict(type="INTENT", step="apply", beforeResourceVersion=metadata["resourceVersion"]):
+                fail()
+            close["requests"].append("patch")
+            metadata.update(annotations=operations[3]["value"], resourceVersion=str(int(metadata["resourceVersion"]) + 1),
+                            generation=metadata["generation"] + 1)
+            deployment["spec"] = operations[4]["value"]
+            (root / "responses").write_text(json.dumps(fixture))
+        else:
+            fail()
+        print("private-diagnostic", file=sys.stderr)
+        sys.exit(1)
     fail()
 if "backup" in fixture:
     if a == ["get", "namespace", "kodex-system", "-o", "json"]:

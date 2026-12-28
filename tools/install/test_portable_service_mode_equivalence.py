@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 
+import portable_operation as operation
 import test_portable_control_equivalence as control
 import test_portable_release_web_equivalence as web
 from test_installation_parked_queue import INITIAL_ROW
@@ -175,35 +176,21 @@ class ServiceModeEquivalence(ObservationSandbox, unittest.TestCase):
             self.assertNotEqual(actual["maintenanceID"], expected["maintenanceID"])
             self.assertEqual(self.stable_plan(actual), self.stable_plan(expected))
             self.assertEqual(self.stable_plan(actual), self.stable_plan(baseline))
-            gui.phase = "status"
             gui.inputs = {"plan": output}
-            gui.choose()
-            # Статус можно сверять по одному плану с двумя отдельными журналами.
-            # Состояния Kubernetes моделируются явно, команда apply запрещена.
+            recorded = Path(str(output) + ".jsonl")
             journal = BASE / "cli.jsonl"
-            status = [*cli, "status", *scope, "--plan", output, "--evidence", journal]
-            for state in ("BEFORE", "CONVERGING", "CLOSED"):
-                if state == "CONVERGING":
-                    deployment["metadata"].update(resourceVersion="2", generation=2)
-                    deployment["spec"] = actual["afterSpec"]
-                    deployment["metadata"]["annotations"] = actual["afterAnnotations"]
-                elif state == "CLOSED":
-                    deployment["metadata"]["resourceVersion"] = "3"
-                    deployment["status"].update(dict.fromkeys(counts, 0), observedGeneration=2)
-                write(BASE / "responses", responses)
-                observation = json.loads(gui.cli(status))
-                self.assertEqual(observation["state"], state)
-                self.assertEqual(observation["resourceVersion"], deployment["metadata"]["resourceVersion"])
-                self.assertEqual(observation["maintenanceID"], actual["maintenanceID"])
-                self.assertIn(actual["deploymentUID"], gui.invoke("review"))
-                self.assertIn("Состояние шага · " + state, gui.invoke("apply", True))
-                recorded = Path(str(output) + ".jsonl")
-                desktop = self.events(recorded)
-                self.assertEqual(desktop[-1], observation)
-                self.assertEqual(desktop, self.events(journal))
-            self.assertEqual([row["state"] for row in desktop[1:]], ["BEFORE", "CONVERGING", "CLOSED"])
+            inputs = [*scope, "--plan", output, "--evidence", journal]
+            status = [*cli, "status", *inputs]
+            digest = control.panel.fingerprint(actual)
+            apply = [*cli, "apply", *inputs, "--approved-plan-sha", digest]
+            group = operation.Scope("maintenance-api-close-apply", uid(1), digest)
+            deployment = self.close_attempts(gui, apply, status, responses, actual, group, recorded, journal)
+            desktop = self.events(recorded)
 
             # Подмена цели после успешной сверки не должна продлить прежнее подтверждение.
+            gui.phase = "status"
+            gui.choose()
+            api["deployment"] = deployment
             deployment["metadata"]["uid"] = uid(99)
             write(BASE / "responses", responses)
             self.assertEqual(json.loads(gui.cli(status, ok=False))["status"], "FAIL_OR_UNKNOWN")
@@ -214,9 +201,114 @@ class ServiceModeEquivalence(ObservationSandbox, unittest.TestCase):
 
         gui.open_tool("Миграции и остановка служб…", CONTEXT, CONFIG, compare, "Выпуск")
 
+    def close_attempts(self, gui, apply, status, responses, plan, group, recorded, journal):
+        fixture = BASE / "responses"
+        digest = control.panel.fingerprint(plan)
+
+        def select(phase):
+            gui.phase = phase
+            gui.choose()
+            review = gui.invoke("review")
+            self.assertIn(plan["deploymentUID"], review)
+            self.assertIn(digest, review)
+
+        def observe(expected, resolution, current, attempt):
+            select("status")
+            observation = json.loads(gui.cli(status))
+            self.assertEqual(observation["state"], expected)
+            self.assertEqual(observation["resourceVersion"], current["metadata"]["resourceVersion"])
+            self.assertEqual(observation["maintenanceID"], plan["maintenanceID"])
+            message = gui.invoke("apply", True)
+            self.assertIn("Состояние шага · " + expected, message)
+            desktop = self.events(recorded)
+            self.assertEqual(desktop[-1], observation)
+            self.assertEqual(desktop, self.events(journal))
+            receipt = operation.prior(gui.directory, group)
+            self.assertEqual(receipt["state"], resolution)
+            self.assertEqual(receipt["attempt"], attempt)
+            if resolution == "STARTED":
+                self.assertNotIn("proof", receipt)
+            else:
+                self.assertEqual(receipt["proof"], operation.digest(observation))
+            self.assertEqual(json.loads(fixture.read_bytes())["close"]["requests"], trace)
+
+        select("apply")
+        gui.invoke("apply", False)
+        self.assertIsNone(operation.prior(gui.directory, group))
+        self.assertFalse(recorded.exists())
+        for mode, expected, resolution in (("deny-patch", "BEFORE", "NOT_APPLIED"), ("lost", "CONVERGING", "STARTED")):
+            # Право чтения есть. В первом случае сервер отклоняет проверку права
+            # изменения, во втором применяет запрос и теряет ответ.
+            gui.mode(mode)
+            trace = ["dry-run"] if mode == "deny-patch" else ["dry-run", "patch"]
+            results = []
+            for path in (journal, recorded):
+                write(fixture, dict(responses, close=dict(plan=plan, journal=str(path), requests=[])))
+                if path == journal:
+                    error = json.loads(gui.cli(apply, ok=False))
+                    self.assertEqual(error["status"], "FAIL_OR_UNKNOWN")
+                    self.assertEqual(error["code"], "COMPONENT_API_MAINTENANCE_OPERATION_FAILED_OR_UNKNOWN")
+                else:
+                    select("apply")
+                    self.assertIn("Повтор этой попытки заблокирован", gui.invoke("apply", True))
+                outcome = json.loads(fixture.read_bytes())
+                self.assertEqual(outcome["close"]["requests"], trace)
+                results.append(outcome["cancel"])
+            self.assertEqual(results[0], results[1])
+            current = results[0]["deployment"]
+            events = self.events(journal)
+            self.assertEqual(events, self.events(recorded))
+            self.assertEqual(events[0], dict(type="HEADER", schema="kodex.component-api-maintenance-evidence/v1",
+                                             planSHA256=digest, maintenanceID=plan["maintenanceID"]))
+            if mode == "deny-patch":
+                self.assertEqual(len(events), 1)
+                self.assertEqual(current, responses["cancel"]["deployment"])
+            else:
+                self.assertEqual(current["spec"], plan["afterSpec"])
+                self.assertEqual(current["metadata"]["annotations"], plan["afterAnnotations"])
+                intent = dict(type="INTENT", step="apply", beforeResourceVersion=plan["beforeResourceVersion"])
+                self.assertEqual(events[-2:], [intent, dict(type="UNKNOWN", step="apply")])
+            receipt = operation.prior(gui.directory, group)
+            self.assertEqual(receipt["state"], "STARTED")
+            self.assertEqual(receipt["evidence"], operation.witness(recorded))
+            attempt = receipt["attempt"]
+            self.assertIn(attempt, gui.invoke("receipt"))
+            select("apply")
+            self.assertIn("Повтор этой попытки заблокирован", gui.invoke("apply", True))
+            self.assertEqual(operation.prior(gui.directory, group), receipt)
+            self.assertEqual(self.events(recorded), events)
+            observe(expected, resolution, current, attempt)
+
+        # Завершение должно определяться по статусу Deployment, без второго PATCH.
+        model = json.loads(fixture.read_bytes())
+        current = model["cancel"]["deployment"]
+        metadata = current["metadata"]
+        metadata["resourceVersion"] = str(int(metadata["resourceVersion"]) + 1)
+        current["status"] = dict(observedGeneration=metadata["generation"], replicas=0, updatedReplicas=0,
+                                 readyReplicas=0, availableReplicas=0)
+        write(fixture, model)
+        observe("CLOSED", "VERIFIED", current, attempt)
+        select("apply")
+        self.assertIn("Исполнитель подтвердил завершение", gui.invoke("receipt"))
+        select("apply")
+        self.assertIn("Повторный запуск не выполнялся", gui.invoke("apply", True))
+        desktop = self.events(recorded)
+        self.assertEqual(desktop, self.events(journal))
+        self.assertEqual([row["state"] for row in desktop if row["type"] == "OBSERVED"],
+                         ["BEFORE", "CONVERGING", "CLOSED"])
+        self.assertEqual(json.loads(fixture.read_bytes()), model)
+        for path in gui.directory.iterdir():
+            if path.is_file():
+                self.safe(path.read_text())
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        return current
+
     def events(self, path):
         # CLI и мастер наблюдают цель в разное время.
-        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        raw = path.read_text()
+        self.safe(raw)
+        rows = [json.loads(line) for line in raw.splitlines()]
         self.assertEqual(rows[0]["type"], "HEADER")
         for row in rows:
             self.assertEqual(datetime.fromisoformat(row.pop("at")).tzinfo, timezone.utc)
