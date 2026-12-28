@@ -17,7 +17,11 @@ vi.mock("@/shared/locale", async (importOriginal) => ({
 }));
 const reads = vi.hoisted(() => ({
   listSharedChats:
-    vi.fn<(options: { query: { cursor?: string } }) => Promise<unknown>>(),
+    vi.fn<
+      (options: {
+        query: { cursor?: string; overview?: boolean };
+      }) => Promise<unknown>
+    >(),
   readSharedChat: vi.fn(),
 }));
 vi.mock("@/shared/api/generated/openapi/sdk.gen", () => reads);
@@ -119,8 +123,6 @@ it("включает обзор только явно и убирает преж
   expect(state.list.value).toEqual([]);
   await vi.advanceTimersByTimeAsync(1);
   expect(
-    reads.listSharedChats.mock.calls.map(([options]) =>
-      Reflect.get(options.query, "overview"),
-    ),
+    reads.listSharedChats.mock.calls.map(([options]) => options.query.overview),
   ).toEqual([undefined, true, undefined]);
 });

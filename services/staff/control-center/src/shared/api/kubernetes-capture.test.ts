@@ -179,15 +179,18 @@ it("refuses cleanup counters and receipts that invent quota release or foreign r
       v.view.cleanup.outstandingBytes = -1;
     },
     (v: KubernetesCaptureReadback) => {
-      if (!v.cleanupReceipt) throw new Error("cleanup receipt fixture unavailable");
+      if (!v.cleanupReceipt)
+        throw new Error("cleanup receipt fixture unavailable");
       v.cleanupReceipt.captureRef = "koc_foreignxx";
     },
     (v: KubernetesCaptureReadback) => {
-      if (!v.cleanupReceipt) throw new Error("cleanup receipt fixture unavailable");
+      if (!v.cleanupReceipt)
+        throw new Error("cleanup receipt fixture unavailable");
       v.cleanupReceipt.repairedCount = 101;
     },
     (v: KubernetesCaptureReadback) => {
-      if (!v.cleanupReceipt) throw new Error("cleanup receipt fixture unavailable");
+      if (!v.cleanupReceipt)
+        throw new Error("cleanup receipt fixture unavailable");
       v.cleanupReceipt.version = 3;
     },
   ]) {

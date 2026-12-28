@@ -125,11 +125,16 @@ function parseConfig(value: unknown): RuntimeConfig {
     origin,
     { preserveTrailingSlash: true },
   );
-  const authority = exactUrl(requiredString(value.oidc, "authority"), ["https:"]);
+  const authority = exactUrl(requiredString(value.oidc, "authority"), [
+    "https:",
+  ]);
   const endSessionUrl = Object.hasOwn(value.oidc, "endSessionUrl")
     ? exactUrl(requiredString(value.oidc, "endSessionUrl"), ["https:"])
     : undefined;
-  if (endSessionUrl && new URL(endSessionUrl).origin !== new URL(authority).origin)
+  if (
+    endSessionUrl &&
+    new URL(endSessionUrl).origin !== new URL(authority).origin
+  )
     throw new Error("Runtime OIDC logout origin is invalid");
   return {
     revision,
