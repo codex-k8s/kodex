@@ -56,6 +56,7 @@ func TestPrivateFilesComponent(t *testing.T) {
 		return file
 	}
 	common := upload(owner, "common", "visibility-common", folder, "")
+	t.Run("role snapshot", func(t *testing.T) { checkCatalogRoleSnapshot(t, ctx, repository, service, owner, common) })
 	files := make([]entity.Artifact, len(actors))
 	for n, key := range []string{"alice", "bob", "admin", "owner"} {
 		files[n] = upload(actors[n], key, "visibility-"+key, "", "")

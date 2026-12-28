@@ -480,9 +480,9 @@ func (repository *Repository) ListProjects(ctx context.Context, principal value.
 		}
 	}
 	limit := boundedPage(filter.Page)
-	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	tx, err := repository.beginCatalogSnapshot(ctx, scope)
 	if err != nil {
-		return nil, "", nil, errs.ErrUnavailable
+		return nil, "", nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	rows, err := tx.Query(ctx, queryQueriesListprojectsSelectProjectsOrganizationIdProjectIdSubjectId, pgx.StrictNamedArgs{
@@ -2146,21 +2146,33 @@ func projectChatEvent(event *entity.RunEvent) {
 // requireRunDiagnostics разрешает роль организации в том же снимке, что и диагностические
 // данные. Роль, прочитанная перед началом транзакции, не выдаёт право чтения.
 func requireRunDiagnostics(ctx context.Context, tx pgx.Tx, current scope) error {
+	role, err := snapshotOrganizationRole(ctx, tx, current)
+	if err != nil {
+		return err
+	}
+	if role != "OWNER" && role != "ADMINISTRATOR" {
+		return errs.ErrForbidden
+	}
+	return nil
+}
+
+// snapshotOrganizationRole resolves the role only for the already verified actor and tenant.
+// snapshotOrganizationRole разрешает роль только для уже проверенных субъекта и организации.
+func snapshotOrganizationRole(ctx context.Context, tx pgx.Tx, current scope) (string, error) {
 	var verified scope
 	err := tx.QueryRow(ctx, queryRepositoryResolvescopeSelectMembershipsOrganizationIdSubjectIdActive,
 		current.actorRef, current.organizationRef).Scan(&verified.organizationID, &verified.organizationRef,
 		&verified.actorID, &verified.actorRef, &verified.actorName, &verified.role)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return errs.ErrForbidden
+		return "", errs.ErrForbidden
 	}
 	if err != nil {
-		return errs.ErrUnavailable
+		return "", errs.ErrUnavailable
 	}
-	if verified.organizationID != current.organizationID || verified.actorID != current.actorID ||
-		(verified.role != "OWNER" && verified.role != "ADMINISTRATOR") {
-		return errs.ErrForbidden
+	if verified.organizationID != current.organizationID || verified.actorID != current.actorID {
+		return "", errs.ErrForbidden
 	}
-	return nil
+	return verified.role, nil
 }
 
 // scanGate reads the fixed gate projection and optional actor resolve flag, deriving actions from
@@ -2305,7 +2317,7 @@ func (repository *Repository) listArtifactPage(ctx context.Context, principal va
 				"organization_id":   scope.organizationID,
 				"project_ref":       strings.TrimSpace(filter.ProjectRef),
 				"run_ref":           strings.TrimSpace(filter.ResourceRef),
-				"role":              scope.role,
+				"snapshot_role":     scope.role,
 				"actor_id":          scope.actorID,
 				"query":             strings.TrimSpace(filter.Query),
 				"lifecycle_state":   lifecycleState,
@@ -2351,8 +2363,8 @@ func (repository *Repository) listArtifactPage(ctx context.Context, principal va
 				"project_folder":    filter.ProjectFolder,
 				"authority_project": scope.authorityProjectID, "organization_id": scope.organizationID,
 				"project_ref": filter.ProjectRef, "run_ref": filter.ResourceRef, "actor_id": scope.actorID,
-				"role":  scope.role,
-				"query": filter.Query, "lifecycle_state": lifecycleState, "artifact_type": artifactType,
+				"snapshot_role": scope.role,
+				"query":         filter.Query, "lifecycle_state": lifecycleState, "artifact_type": artifactType,
 				"scan_state": scanState, "source_kind": sourceKind, "source_kinds": sourceKinds,
 			}).Scan(&total)
 			if err != nil {
@@ -2538,18 +2550,15 @@ func (repository *Repository) ListSchedules(ctx context.Context, principal value
 		})
 }
 
-// GetSchedule resolves actor scope and directly scans the actor-scoped schedule query through the
-// pool. It preserves this single-query read path rather than opening the catalog snapshot or
-// adding a separate context resolver.
-// GetSchedule разрешает область субъекта и непосредственно читает расписание через pool запросом с
-// областью субъекта. Сохраняет путь одиночного запроса, не открывая снимок каталога и не добавляя
-// отдельный context resolver.
+// GetSchedule reads the role, schedule and management hints in one snapshot.
+// GetSchedule читает роль, расписание и подсказки действий в одном снимке.
 func (repository *Repository) GetSchedule(ctx context.Context, principal value.Principal, ref string) (entity.Schedule, error) {
-	scope, err := repository.resolveScope(ctx, principal)
+	scope, tx, err := repository.beginScopedSnapshotRead(ctx, principal)
 	if err != nil {
 		return entity.Schedule{}, err
 	}
-	return scanSchedule(repository.pool.QueryRow(ctx, queryQueriesGetscheduleSelectSchedulesOrganizationIdRef, pgx.StrictNamedArgs{
+	defer func() { _ = tx.Rollback(ctx) }()
+	return scanSchedule(tx.QueryRow(ctx, queryQueriesGetscheduleSelectSchedulesOrganizationIdRef, pgx.StrictNamedArgs{
 		"organization_id": scope.organizationID,
 		"schedule_ref":    ref,
 		"role":            scope.role,
@@ -3369,7 +3378,12 @@ func (repository *Repository) ListAuditEvents(ctx context.Context, principal val
 		return nil, "", err
 	}
 	limit := boundedPage(filter.Page)
-	rows, err := repository.pool.Query(ctx, queryQueriesListauditeventsSelectAuditEventsOrganizationIdRefAction,
+	tx, err := repository.beginCatalogSnapshot(ctx, scope)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	rows, err := tx.Query(ctx, queryQueriesListauditeventsSelectAuditEventsOrganizationIdRefAction,
 		scope.organizationID, filter.ProjectRef, filter.ResourceRef, filter.Action, filter.Outcome, filter.Query,
 		scope.role, scope.actorID, filter.ExcludeTechnical, cursorOccurredAt, cursorRef, limit+1,
 	)

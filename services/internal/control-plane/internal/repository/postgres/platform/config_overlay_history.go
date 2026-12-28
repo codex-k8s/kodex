@@ -50,18 +50,23 @@ var queryConfigOverlayHistoryCount string
 //go:embed sql/config_overlay_history_get.sql
 var queryConfigOverlayHistoryGet string
 
-// beginScopedSnapshotRead resolves the principal before opening a ReadOnly RepeatableRead
-// transaction, preserving scope errors and mapping BeginTx failure to Unavailable. Success
-// transfers the transaction to the caller, which must install rollback and perform resource
-// authorization, reads and commit. It neither requires access.view nor retries, commits, spawns
-// work or grants mutation authority; the caller context and deadline remain unchanged.
-// beginScopedSnapshotRead разрешает principal до открытия ReadOnly RepeatableRead транзакции,
-// сохраняя scope errors и отображая отказ BeginTx в Unavailable. При успехе передаёт транзакцию
-// вызывающему, который обязан установить rollback и выполнить resource authorization, чтение и
-// commit. Не требует access.view, не повторяет, не фиксирует, не запускает работу и не выдаёт
-// mutation authority; context и deadline вызывающего сохраняются.
+// beginScopedSnapshotRead resolves the principal inside the read-only transaction so
+// the system role and all protected projections refer to the same snapshot. The caller
+// owns the returned transaction and must still authorize each resource.
+// beginScopedSnapshotRead определяет субъекта в транзакции чтения, чтобы системная роль
+// и защищённые данные относились к одному снимку. Вызывающий код завершает транзакцию
+// и проверяет полномочия на каждый ресурс.
 func (repository *Repository) beginScopedSnapshotRead(ctx context.Context, principal value.Principal) (scope, pgx.Tx, error) {
-	return repository.beginScopedTransaction(ctx, principal, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return scope{}, nil, errs.ErrUnavailable
+	}
+	current, err := resolveScopeFrom(ctx, tx, principal, nil)
+	if err != nil {
+		_ = tx.Rollback(ctx)
+		return scope{}, nil, err
+	}
+	return current, tx, nil
 }
 
 // validOverlayHistoryRef accepts a nonempty ref of at most 96 bytes containing only ASCII letters,

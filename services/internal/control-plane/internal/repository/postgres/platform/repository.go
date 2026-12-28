@@ -1060,8 +1060,14 @@ func (repository *Repository) resolveScope(ctx context.Context, principal value.
 // observer внутри процесса до domain mapping и копирует correlation, project boundary и
 // authentication time principal.
 func (repository *Repository) resolveScopeObserved(ctx context.Context, principal value.Principal, observe func(error)) (scope, error) {
+	return resolveScopeFrom(ctx, repository.pool, principal, observe)
+}
+
+// resolveScopeFrom uses the supplied database reader so a snapshot can include role resolution.
+// resolveScopeFrom читает через переданное соединение, включая определение роли в снимок данных.
+func resolveScopeFrom(ctx context.Context, runner queryRunner, principal value.Principal, observe func(error)) (scope, error) {
 	var result scope
-	err := repository.pool.QueryRow(ctx, queryRepositoryResolvescopeSelectMembershipsOrganizationIdSubjectIdActive, principal.ActorID, principal.AuthorityTenant).Scan(
+	err := runner.QueryRow(ctx, queryRepositoryResolvescopeSelectMembershipsOrganizationIdSubjectIdActive, principal.ActorID, principal.AuthorityTenant).Scan(
 		&result.organizationID, &result.organizationRef, &result.actorID, &result.actorRef, &result.actorName, &result.role)
 	if err != nil && observe != nil {
 		observe(err)

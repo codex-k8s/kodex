@@ -23,6 +23,29 @@ import (
 // worker.
 const catalogQueryTimeout = 5 * time.Second
 
+// beginCatalogSnapshot validates privileged shortcuts against the same snapshot used
+// for rows, related data and totals. Reject a changed role before running any callback.
+// beginCatalogSnapshot сверяет привилегированную роль в снимке строк, связанных данных
+// и счётчиков. При изменении роли запрос завершается до вызова обработчиков.
+func (repository *Repository) beginCatalogSnapshot(ctx context.Context, current scope) (pgx.Tx, error) {
+	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, errs.ErrUnavailable
+	}
+	switch current.role {
+	case "OWNER", "ADMINISTRATOR", "AUDITOR":
+		role, err := snapshotOrganizationRole(ctx, tx, current)
+		if err != nil || role != current.role {
+			_ = tx.Rollback(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return nil, errs.ErrForbidden
+		}
+	}
+	return tx, nil
+}
+
 // authorizedCatalog delegates paging to the same-snapshot authorization engine without a
 // total-count callback and discards its zero total. It preserves returned items, cursor and error;
 // fetch, target and decoration remain caller-specific.
@@ -91,9 +114,9 @@ func authorizedCatalogWithTotal[T any](ctx context.Context, repository *Reposito
 	if err != nil {
 		return nil, 0, "", err
 	}
-	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	tx, err := repository.beginCatalogSnapshot(ctx, current)
 	if err != nil {
-		return nil, 0, "", errs.ErrUnavailable
+		return nil, 0, "", err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	subject, err := repository.resolveAccessSubject(ctx, tx, current.organizationID, current.actorRef)
