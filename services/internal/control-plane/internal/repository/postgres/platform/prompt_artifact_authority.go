@@ -29,7 +29,7 @@ var queryPromptClaimFilesOptIn string
 // grant чтения files.
 func (repository *Repository) requireRuntimeFileOptIn(ctx context.Context, tx pgx.Tx, current scope, projectID, sessionID, agentRef string) error {
 	var selected bool
-	if err := tx.QueryRow(ctx, queryPromptClaimFilesOptIn, pgx.StrictNamedArgs{"organization_id": current.organizationID, "project_id": projectID, "session_id": sessionID, "agent_ref": agentRef}).Scan(&selected); err != nil {
+	if err := tx.QueryRow(ctx, queryPromptClaimFilesOptIn, pgx.StrictNamedArgs{"actor_id": current.actorID, "organization_id": current.organizationID, "project_id": projectID, "session_id": sessionID, "agent_ref": agentRef}).Scan(&selected); err != nil {
 		return errs.ErrUnavailable
 	}
 	if selected {

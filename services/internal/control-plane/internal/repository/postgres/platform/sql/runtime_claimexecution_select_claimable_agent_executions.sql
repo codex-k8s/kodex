@@ -133,6 +133,7 @@ SELECT n.id::text,
                  WHERE knowledge_binding.agent_ref=a.ref
                    AND knowledge_artifact.organization_id=r.organization_id
                    AND knowledge_artifact.project_id=r.project_id
+                   AND control_plane.private_chat_allowed(r.organization_id,root.initiated_by,'ARTIFACT',knowledge_artifact.id)
                    AND knowledge_artifact.scan_state IN ('CLEAN','NOT_SCANNED')
                    AND knowledge_artifact.lifecycle_state='ACTIVE'),'{}')
        ELSE '{}'::text[] END,
@@ -210,6 +211,7 @@ SELECT n.id::text,
                      JOIN control_plane.artifact_revision_content AS eligible_content
                        ON eligible_content.revision_id = eligible_artifact.revision_id
                      WHERE eligible_item.attachment_set_id = previous_set.id
+                       AND control_plane.private_chat_allowed(r.organization_id,root.initiated_by,'ARTIFACT',eligible_artifact.id)
                        AND eligible_artifact.scan_state IN ('CLEAN','NOT_SCANNED')
                        AND (
                            eligible_artifact.lifecycle_state = 'ACTIVE'
@@ -347,6 +349,7 @@ SELECT n.id::text,
                          JOIN control_plane.artifact_revision_content AS eligible_content
                            ON eligible_content.revision_id = eligible_artifact.revision_id
                          WHERE eligible_item.attachment_set_id = previous_set.id
+                           AND control_plane.private_chat_allowed(r.organization_id,root.initiated_by,'ARTIFACT',eligible_artifact.id)
                            AND eligible_artifact.scan_state IN ('CLEAN','NOT_SCANNED')
                            AND (
                                eligible_artifact.lifecycle_state = 'ACTIVE'
@@ -389,6 +392,7 @@ SELECT n.id::text,
                    WHERE knowledge_binding.agent_ref = a.ref
                      AND knowledge_artifact.organization_id = r.organization_id
                      AND knowledge_artifact.project_id = r.project_id
+                     AND control_plane.private_chat_allowed(r.organization_id,root.initiated_by,'ARTIFACT',knowledge_artifact.id)
                      AND knowledge_artifact.scan_state IN ('CLEAN','NOT_SCANNED')
                      AND knowledge_artifact.lifecycle_state = 'ACTIVE'
            ) AS runtime_artifact
@@ -880,6 +884,7 @@ WHERE n.organization_id = $1::uuid
           JOIN control_plane.artifact_history AS input_artifact ON input_artifact.id = input_item.artifact_id
           JOIN control_plane.artifact_revision_content AS input_content ON input_content.revision_id = input_artifact.revision_id
           WHERE input_item.attachment_set_id = input_attachment_set.id
+            AND control_plane.private_chat_allowed(r.organization_id,root.initiated_by,'ARTIFACT',input_artifact.id)
             AND input_artifact.scan_state IN ('CLEAN','NOT_SCANNED')
             AND input_artifact.lifecycle_state IN ('ACTIVE', 'DELETED')
             AND input_artifact.ref = input_item.artifact_ref

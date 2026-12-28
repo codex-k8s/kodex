@@ -225,7 +225,7 @@ func (repository *Repository) authorizeScopedArtifactUpload(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	if target.ProjectRef != input.ProjectRef || (target.Kind == "PROJECT" && target.Path == "/projects/"+input.ProjectRef+"/files") {
+	if target.ProjectRef != input.ProjectRef {
 		return errs.ErrNotFound
 	}
 	if !target.available {

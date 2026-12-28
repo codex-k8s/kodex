@@ -129,7 +129,7 @@ func (repository *Repository) UploadArtifact(ctx context.Context, principal valu
 	var rootRunID, runRef, sessionRef string
 	if input.RunRef != "" {
 		var id string
-		if err := tx.QueryRow(ctx, queryArtifactsUploadartifactSelectRunsOrganizationIdProjectIdRef, scope.organizationID, projectID, input.RunRef).Scan(&id, &rootRunID, &runRef, &sessionRef); err != nil {
+		if err := tx.QueryRow(ctx, queryArtifactsUploadartifactSelectRunsOrganizationIdProjectIdRef, scope.organizationID, projectID, input.RunRef, scope.actorID).Scan(&id, &rootRunID, &runRef, &sessionRef); err != nil {
 			return entity.Artifact{}, errs.ErrNotFound
 		}
 		runID = id
@@ -141,7 +141,7 @@ func (repository *Repository) UploadArtifact(ctx context.Context, principal valu
 	}
 	receiptRef, _ := newRef("obj")
 	var item entity.Artifact
-	err = tx.QueryRow(ctx, queryArtifactsUploadartifactInsertArtifactsRefProjectIdFileName, ref, scope.organizationID, projectID, runID, fileName, input.MediaType, input.SizeBytes, input.Digest, input.ScanState, receiptRef, input.PreviewState, scope.actorID).Scan(&item.Ref, &item.FileName, &item.MediaType, &item.SizeBytes, &item.Digest, &item.ScanState, &item.PreviewState, &item.Revision, &item.Version, &item.CreatedAt, &item.CurrentRevisionRef)
+	err = tx.QueryRow(ctx, queryArtifactsUploadartifactInsertArtifactsRefProjectIdFileName, ref, scope.organizationID, projectID, runID, fileName, input.MediaType, input.SizeBytes, input.Digest, input.ScanState, receiptRef, input.PreviewState, scope.actorID, input.FolderPath).Scan(&item.Ref, &item.FileName, &item.MediaType, &item.SizeBytes, &item.Digest, &item.ScanState, &item.PreviewState, &item.Revision, &item.Version, &item.CreatedAt, &item.CurrentRevisionRef)
 	if err != nil {
 		return entity.Artifact{}, mapWriteError(err)
 	}
@@ -242,7 +242,7 @@ func (repository *Repository) createProjectFile(ctx context.Context, tx pgx.Tx, 
 	var item entity.Artifact
 	if err := tx.QueryRow(ctx, queryArtifactsUploadartifactInsertArtifactsRefProjectIdFileName,
 		prepared.Ref, current.organizationID, projectID, nil, input.FileName, prepared.MediaType,
-		prepared.SizeBytes, prepared.Digest, prepared.ScanState, receiptRef, prepared.PreviewState, current.actorID,
+		prepared.SizeBytes, prepared.Digest, prepared.ScanState, receiptRef, prepared.PreviewState, current.actorID, "/projects/"+input.ProjectRef+"/files",
 	).Scan(&item.Ref, &item.FileName, &item.MediaType, &item.SizeBytes, &item.Digest, &item.ScanState,
 		&item.PreviewState, &item.Revision, &item.Version, &item.CreatedAt, &item.CurrentRevisionRef); err != nil {
 		return commandOutcome{}, mapWriteError(err)
@@ -250,6 +250,13 @@ func (repository *Repository) createProjectFile(ctx context.Context, tx pgx.Tx, 
 	if _, err := tx.Exec(ctx, queryArtifactsUploadartifactInsertArtifactContentArtifactId,
 		prepared.Ref, prepared.ObjectKey, prepared.ObjectVersion, prepared.ObjectETag,
 		prepared.Digest, prepared.SizeBytes, scanJSON); err != nil {
+		return commandOutcome{}, errs.ErrUnavailable
+	}
+	tag, err := tx.Exec(ctx, queryProjectFileLocation, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "artifact_ref": item.Ref,
+		"folder_path": "/projects/" + input.ProjectRef + "/files",
+	})
+	if err != nil || tag.RowsAffected() != 1 {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
 	item.ProjectRef = input.ProjectRef
@@ -411,7 +418,7 @@ func (repository *Repository) preflightArtifactUpload(
 	if input.RunRef != "" {
 		var runID, rootRunID, runRef, sessionRef string
 		if err := tx.QueryRow(ctx, queryArtifactsUploadartifactSelectRunsOrganizationIdProjectIdRef,
-			scope.organizationID, projectID, input.RunRef).Scan(&runID, &rootRunID, &runRef, &sessionRef); err != nil {
+			scope.organizationID, projectID, input.RunRef, scope.actorID).Scan(&runID, &rootRunID, &runRef, &sessionRef); err != nil {
 			return nil, errs.ErrNotFound
 		}
 	}

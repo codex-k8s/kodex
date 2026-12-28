@@ -249,9 +249,13 @@ func (repository *Repository) searchAssistantResourcesOnce(ctx context.Context, 
 	}
 	candidates := make([]rankedSearchResult, 0, maximumAssistantSearchCandidates)
 	for _, statement := range []string{queryQueriesSearchSelectEligibleResources, queryAssistantSearchExtra} {
-		rows, queryErr := tx.Query(ctx, statement, pgx.StrictNamedArgs{
+		args := pgx.StrictNamedArgs{
 			"organization_id": current.organizationID, "query": search, "project_ref": assistantProjectRef,
-		})
+		}
+		if statement == queryQueriesSearchSelectEligibleResources {
+			args["actor_id"] = current.actorID
+		}
+		rows, queryErr := tx.Query(ctx, statement, args)
 		if queryErr != nil {
 			return nil, false, assistantLockedReadError(queryErr, errs.ErrUnavailable)
 		}

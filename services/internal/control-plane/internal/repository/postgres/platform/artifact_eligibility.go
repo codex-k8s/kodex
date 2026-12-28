@@ -75,6 +75,14 @@ func projectArtifactResults(ctx context.Context, runner queryRunner, current sco
 			}
 		}
 	}
+	return projectArtifactReferences(ctx, runner, current, references, singles, artifacts)
+}
+
+// projectArtifactReferences checks each distinct file against the effective subject in one snapshot.
+// Callers must discard all output on error, including any partially filtered reference lists.
+// projectArtifactReferences сверяет каждый файл с правами действующего пользователя в одном снимке.
+// При ошибке вызывающий код отбрасывает всю выдачу, включая частично отфильтрованные списки.
+func projectArtifactReferences(ctx context.Context, runner queryRunner, current scope, references []*[]string, singles []*string, artifacts []**entity.Artifact) error {
 	refs := make([]string, 0)
 	for _, values := range references {
 		refs = append(refs, (*values)...)

@@ -1,6 +1,6 @@
 -- name: queries_listartifacts_select_artifact_bindings_artifact_id_id_organization_id :many
--- Сначала сортируем только идентификаторы подходящих файлов. Проверка доступа
--- идёт до LIMIT, но не требует разбирать привязки и папки всей истории.
+-- Отбираем доступные файлы до сортировки и ограничения страницы.
+-- Привязки и папки понадобятся только для возвращаемых строк.
 WITH candidates AS MATERIALIZED (
   SELECT ar.id, ar.organization_id, ar.created_at, ar.ref
   FROM control_plane.artifacts ar
@@ -39,15 +39,14 @@ WITH candidates AS MATERIALIZED (
   )
   AND (@cursor_ref = '' OR (ar.created_at, ar.ref) < (@cursor_created_at::timestamptz, @cursor_ref))
   AND (@authority_project = '' OR ar.project_id = NULLIF(@authority_project,'')::uuid)
-  ORDER BY ar.created_at DESC, ar.ref DESC
-), page AS MATERIALIZED (
-  SELECT ar.id FROM candidates ar
-  WHERE control_plane.kubernetes_capture_artifact_visible(ar.organization_id,@actor_id::uuid,ar.id)
+  AND control_plane.kubernetes_capture_artifact_visible(ar.organization_id,@actor_id::uuid,ar.id)
     AND ((@role IN ('OWNER','ADMINISTRATOR') AND control_plane.private_chat_allowed(ar.organization_id,@actor_id::uuid,'ARTIFACT',ar.id))
        OR EXISTS (SELECT 1 FROM control_plane.catalog_access_targets target
       WHERE target.organization_id=ar.organization_id AND target.kind='ARTIFACT' AND target.id=ar.id
         AND control_plane.catalog_resource_visible(ar.organization_id, @actor_id::uuid, 'artifact.view', target.kind,
             target.id, target.project_id, target.owner_id, target.related_ids, transaction_timestamp())))
+), page AS MATERIALIZED (
+  SELECT ar.id FROM candidates ar
   ORDER BY ar.created_at DESC, ar.ref DESC
   LIMIT @limit
 )

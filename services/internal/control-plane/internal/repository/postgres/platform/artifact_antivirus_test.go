@@ -218,7 +218,7 @@ func testArtifactAntivirus(t *testing.T, ctx context.Context, repository *Reposi
 	projectID := gateTestProjectID(t, ctx, repository, owner, project.Project.Ref)
 	err = repository.pool.QueryRow(ctx, queryArtifactsUploadartifactInsertArtifactsRefProjectIdFileName,
 		ref, current.organizationID, projectID, "", "unverified.txt", "text/plain", int64(3), item.Digest,
-		"CLEAN", "obj_unproven_component", "AVAILABLE", current.actorID).Scan(
+		"CLEAN", "obj_unproven_component", "AVAILABLE", current.actorID, "").Scan(
 		&unverified.Ref, &unverified.FileName, &unverified.MediaType, &unverified.SizeBytes, &unverified.Digest,
 		&unverified.ScanState, &unverified.PreviewState, &unverified.Revision, &unverified.Version, &unverified.CreatedAt, &unverified.CurrentRevisionRef)
 	if err != nil {

@@ -23,7 +23,7 @@ const api = vi.hoisted(() => ({
   downloadRevisionContent: vi.fn(),
   downloadBlob: vi.fn(),
   loadArtifactPage: vi.fn(),
-  uploadArtifactItem: vi.fn(),
+  uploadArtifactItem: vi.fn<typeof import("./api").uploadArtifactItem>(),
 }));
 const platform = vi.hoisted(() => ({
   artifacts: {} as Record<string, Artifact>,
@@ -94,7 +94,7 @@ type State = {
   operationProblem: Ref<AppProblem | undefined>;
 };
 const unmounts: (() => void)[] = [];
-function mount(initialArtifactRef?: string, embedded = false) {
+function mount(initialArtifactRef?: string, embedded = false, folder?: string) {
   let state!: State;
   const renderer = createNoopRenderer();
   const component = FilesWorkspace as unknown as {
@@ -109,6 +109,7 @@ function mount(initialArtifactRef?: string, embedded = false) {
             mode: "ACTIVE",
             initialArtifactRef,
             embedded,
+            folder,
           }),
           context,
         );
@@ -219,6 +220,28 @@ describe("защищённый просмотр файла", () => {
 });
 
 describe("FilesWorkspace initial loading and retry", () => {
+  it.each([
+    undefined,
+    "/projects/prj_fixture/files",
+    "/projects/prj_fixture/files/dir:Тест",
+  ])(
+    "передаёт общее назначение только при явной загрузке в папку %s",
+    async (folder) => {
+      platform.realtimeSnapshot.mockReturnValue({ scopeKey: "prj_fixture" });
+      const state = mount(undefined, !folder, folder);
+      const item: UploadQueueItem = {
+        id: "upload_fixture",
+        file: new File(["abc"], "document.md", { type: "text/markdown" }),
+        state: "QUEUED",
+      };
+      state.uploadQueue.value = [item];
+      api.uploadArtifactItem.mockResolvedValue(artifact);
+      await state.uploadQueueItem(item);
+      expect(api.uploadArtifactItem).toHaveBeenCalledOnce();
+      expect(api.uploadArtifactItem.mock.calls[0]?.[2].folderPath).toBe(folder);
+    },
+  );
+
   it.each(["CLEAN", "QUARANTINED", "PENDING", "SCANNING", "FAILED"] as const)(
     "сохраняет серверный результат %s при успешной передаче файла",
     async (scanState) => {

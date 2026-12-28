@@ -208,8 +208,8 @@ func (repository *Repository) Search(ctx context.Context, principal value.Princi
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	rows, err := tx.Query(ctx, queryQueriesSearchSelectEligibleResources, pgx.StrictNamedArgs{
-		"organization_id": current.organizationID, "query": filter.Query,
-		"project_ref": strings.TrimSpace(filter.ProjectRef),
+		"organization_id": current.organizationID, "actor_id": current.actorID,
+		"query": filter.Query, "project_ref": strings.TrimSpace(filter.ProjectRef),
 	})
 	if err != nil {
 		return nil, 0, "", errs.ErrUnavailable

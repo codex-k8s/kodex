@@ -36,7 +36,7 @@ func testVFSEligibility(t *testing.T, ctx context.Context, repository *Repositor
 	}
 	files := make([]entity.Artifact, 0, 2)
 	for _, name := range []string{"vfs-literal%_one.txt", "vfs-ordinary-two.txt"} {
-		file, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: name}, platformrepo.ArtifactUpload{ProjectRef: project, FileName: name, MediaType: "text/plain", SizeBytes: 4, Reader: strings.NewReader("safe")})
+		file, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: name}, platformrepo.ArtifactUpload{ProjectRef: project, FolderPath: root + "/files", FileName: name, MediaType: "text/plain", SizeBytes: 4, Reader: strings.NewReader("safe")})
 		if err != nil {
 			t.Fatal(err)
 		}

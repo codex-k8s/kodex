@@ -567,7 +567,9 @@ const custom = computed(() =>
         delete: "Move to trash",
         deleteDescription:
           "The file will stop being available to new runs and can be restored for 30 days.",
-        dropFiles: "Drop files to upload",
+        dropFiles: props.folder
+          ? "Drop files to share with the project"
+          : "Drop files to upload privately",
         emptyTrash: "Empty trash",
         failed: "Upload failed",
         grid: "Grid",
@@ -607,7 +609,7 @@ const custom = computed(() =>
         selected: "Selected",
         sequentialHint:
           "Files are processed one by one. A failure does not roll back successful operations and is reported separately.",
-        uploadMore: "Upload",
+        uploadMore: props.folder ? "Upload to project" : "Upload privately",
         uploading: "Uploading",
         uploadQueue: "Upload queue",
         viewFilter: "Collection",
@@ -682,7 +684,9 @@ const custom = computed(() =>
         delete: "В корзину",
         deleteDescription:
           "Файл перестанет выдаваться новым запускам, но его можно будет восстановить в течение 30 дней.",
-        dropFiles: "Перетащите файлы для загрузки",
+        dropFiles: props.folder
+          ? "Перетащите файлы в общую папку проекта"
+          : "Перетащите файлы для личной загрузки",
         emptyTrash: "Очистить корзину",
         failed: "Не удалось загрузить",
         grid: "Сетка",
@@ -722,7 +726,7 @@ const custom = computed(() =>
         selected: "Выбрано",
         sequentialHint:
           "Файлы обрабатываются последовательно. Ошибка одного файла не отменяет успешные операции и показывается отдельно.",
-        uploadMore: "Загрузить",
+        uploadMore: props.folder ? "Загрузить в проект" : "Загрузить для себя",
         uploading: "Загружается",
         uploadQueue: "Очередь загрузки",
         viewFilter: "Раздел",
@@ -929,9 +933,7 @@ async function uploadQueueItem(item: UploadQueueItem): Promise<void> {
   });
   try {
     const artifact = await uploadArtifactItem(props.projectRef, item.file, {
-      ...(props.folder && props.folder !== filesPath.value
-        ? { folderPath: props.folder }
-        : {}),
+      ...(props.folder ? { folderPath: props.folder } : {}),
       signal: controller.signal,
       onProgress: (progress) => {
         const queued = uploadQueue.value.find(
