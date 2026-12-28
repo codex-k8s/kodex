@@ -45,6 +45,47 @@ describe("SafeMarkdown", () => {
     expect(html).not.toContain("—-");
   });
 
+  it("скрывает версию и заявку процесса во всех представлениях", async () => {
+    const version = "wfv_9Dw3bS7-1Mc_mUvrYPiVjOP-";
+    const launch = "wlaunch_Py2bQF9gZTdAQ0TUKP3Bb8N_";
+    for (const content of [
+      `Запуск ${launch}, версия ${version}.`,
+      `**${launch}** и \`${version}\``,
+      `_${launch}_ и __${version}__`,
+      "__wfv__-2bQF9gZTdAQ0TUKP3Bb8N___",
+      `[${launch}](https://example.invalid/${version})`,
+      `| Заявка | Версия |\n| --- | --- |\n| ${launch} | ${version} |`,
+      `\`\`\`\n${version} ${launch}\n\`\`\``,
+      JSON.stringify({ [version]: `Запуск ${launch}.` }),
+    ]) {
+      for (const preview of [true, false]) {
+        const html = await render(content, preview);
+        expect(html).toContain("—");
+        expect(html).not.toMatch(/wfv_|wlaunch_|9Dw3bS7|2bQF9g|<a /);
+      }
+    }
+  });
+
+  it("не разбивает служебные ссылки курсивом внутри base64url", async () => {
+    const suffix = "Py2bQF9g-_TdAQ_-UKP3Bb8N";
+    const path = "/runs/run_" + suffix + "?chat=1";
+    vi.stubGlobal("location", new URL("https://example.invalid"));
+    try {
+      const text = `См. ${path}. wlaunch_${suffix} wfv_${suffix} __wfl_${suffix}__`;
+      const html = await render(text);
+      expect(html).toContain(`href="${path}"`);
+      expect(html).not.toMatch(/wlaunch_|wfv_|wfl_|<em/);
+      expect(await render(text, true)).not.toMatch(/Py2bQF9g|TdAQ|UKP3Bb8N/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("сохраняет артикулы и короткие обозначения процессов", async () => {
+    const text = "WFV_00123456 wfv_00123456 wlaunch_00000123 SKU-2026-001";
+    expect(await render(text)).toContain(text);
+  });
+
   it("оставляет имя инструмента в сообщении и скрывает похожие идентификаторы", async () => {
     const html = await render(
       "Вызови run_workspace_tool или `run_workspace_tool`. run_workspace_tool_other run_workspace_tool-1",
@@ -260,13 +301,21 @@ describe("исходный запуск в ответе сотрудника", (
     vi.stubGlobal("location", new URL(origin));
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });
-    const markdown = origin + path + ". [Исходный ответ](" + path + ")";
+    const markdown =
+      origin +
+      path +
+      ". [Исходный ответ](" +
+      path +
+      ") " +
+      "wlaunch_Py2bQF9gZTdAQ0TUKP3Bb8N_ `wfv_9Dw3bS7-1Mc_mUvrYPiVjOP-`";
     const state = await captureSetupState(ChatReplyCopy, undefined, {
       markdown,
     });
     try {
       expect(await render(markdown, true)).toContain("Открыть исходный запуск");
       expect(await render(markdown)).toContain("Исходный ответ</a>");
+      expect(await render(markdown)).not.toMatch(/wlaunch_|wfv_/);
+      expect(await render(markdown, true)).not.toMatch(/wlaunch_|wfv_/);
       await (state.copy as () => Promise<void>)();
       expect(writeText).toHaveBeenCalledWith(markdown);
     } finally {

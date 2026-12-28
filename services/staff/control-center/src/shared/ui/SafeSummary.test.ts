@@ -37,6 +37,15 @@ describe("safeSummary", () => {
     expect(text).toBe("См. —, затем —.");
   });
 
+  it("удаляет ссылки процесса до сокращения, оставляя артикул", () => {
+    const result = safeSummary(
+      "Итог, ref `wlaunch_Py2bQF9gZTdAQ0TUKP3Bb8N_` (wfv_9Dw3bS7-1Mc_mUvrYPiVjOP-). wfv_00123456",
+      20,
+    );
+    expect(result.text).toBe("Итог. wfv_00123456");
+    expect(result.truncated).toBe(false);
+  });
+
   it("ограничивает длинное описание целым словом", () => {
     const result = safeSummary("один два три четыре", 14);
 

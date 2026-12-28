@@ -1,3 +1,4 @@
+import { opaqueRefPattern } from "@/shared/ui/safe-summary";
 import { serverTokenTranslations } from "@/shared/ui/server-message-catalog";
 import type {
   RunEvent,
@@ -21,8 +22,10 @@ export function runNodeProgressFallbackKey(state: RunNode["state"]): string {
   }
 }
 
-const opaqueRefPattern =
-  /`?(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}`?/g;
+const runtimeRefPattern = new RegExp(
+  "`?" + opaqueRefPattern.source + "`?",
+  "g",
+);
 const technicalTokenPattern = /`?\b[A-Z][A-Z\d]*(?:_[A-Z\d]+)+\b`?/g;
 const parenthesizedTechnicalCodePattern = /\s*\([A-Z][A-Z\d_]{7,}\)/g;
 const conversationalMessageKinds = new Set<RunEvent["messageKind"]>([
@@ -120,7 +123,7 @@ export function presentRuntimeText(
   const translated = serverMessage(source);
   let visible = translated
     .replace(/`?i18n:[A-Z\d_]+`?/g, "")
-    .replace(opaqueRefPattern, "");
+    .replace(runtimeRefPattern, "");
   if (conversational) {
     visible = visible.replace(technicalTokenPattern, (token) =>
       token.startsWith("`") && token.endsWith("`") ? token : `\`${token}\``,

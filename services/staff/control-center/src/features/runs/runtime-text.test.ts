@@ -106,6 +106,15 @@ describe("presentRuntimeText", () => {
     ).toBe("`KODEX_RESULT_OK`");
   });
 
+  it("скрывает заявку и версию процесса в сводке хода", () => {
+    expect(
+      presentRuntimeText(
+        "Принято (`wlaunch_Py2bQF9gZTdAQ0TUKP3Bb8N_`, wfv_9Dw3bS7-1Mc_mUvrYPiVjOP-).",
+        (s) => s,
+      ),
+    ).toBe("Принято.");
+  });
+
   it("не показывает внутреннюю ссылку внутри ответа агента", () => {
     expect(
       presentRuntimeText(
