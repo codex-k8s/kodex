@@ -59,6 +59,9 @@ export async function chatRoomScenario(
   };
   const messages = [answer];
   let removed = false;
+  let deniedPreview = "";
+  let galleryRevoked = false;
+  let historyUnavailable = false;
   let created = false;
   const sent: { payload: SendChatRoomMessageInput; key: string }[] = [];
   page.on("pageerror", (error) => unexpected.push(error.message));
@@ -105,11 +108,18 @@ export async function chatRoomScenario(
         room.users = room.users.slice(0, 1);
         return route.fulfill({ json: room });
       }
+      if (historyUnavailable)
+        return route.fulfill({
+          status: 503,
+          json: { status: 503, code: "UNAVAILABLE", retryable: true },
+        });
       const older = url.searchParams.get("cursor") === answer.ref;
       return route.fulfill({
         json: {
           room,
-          items: older ? [original] : messages,
+          items: older
+            ? [galleryRevoked ? { ...original, artifacts: [] } : original]
+            : messages,
           nextCursor: older ? "" : answer.ref,
         },
       });
@@ -149,7 +159,7 @@ export async function chatRoomScenario(
       const ref = path.split("/")[2] ?? "";
       if (path.endsWith("/content")) {
         expect(url.searchParams.get("purpose")).toBe("PREVIEW");
-        if (ref === "artifact_pic_hidden")
+        if (ref === "artifact_pic_hidden" || ref === deniedPreview)
           return route.fulfill({
             status: 404,
             json: { status: 404, code: "NOT_FOUND" },
@@ -169,6 +179,7 @@ export async function chatRoomScenario(
           fileName: ref + "д".repeat(60) + ".png",
           currentRevisionRef: "rev_fixture",
           previewAvailable: true,
+          nextActions: ["DOWNLOAD"],
           mediaType: "image/png",
         },
       });
@@ -262,6 +273,43 @@ export async function chatRoomScenario(
   await page.keyboard.press("Escape");
   await expect(gallery).toHaveCount(0);
   await expect(thumb).toBeFocused();
+  // Старая вкладка ещё содержит миниатюры, но просмотр уже отозван.
+  const blob = await thumb.locator("img").getAttribute("src");
+  deniedPreview = "artifact_pic_0";
+  await thumb.click();
+  await expect(previous.getByText("Файл недоступен")).toBeVisible();
+  await expect(gallery).toHaveCount(0);
+  await expect(previous.locator(".thumbnails img")).toHaveCount(9);
+  expect(await thumb.locator("img").getAttribute("src")).not.toBe(blob);
+  await thumb.click();
+  await expect(gallery.locator(".original")).toBeVisible();
+  deniedPreview = "artifact_pic_2";
+  await page.keyboard.press("ArrowRight");
+  await expect(gallery).toHaveCount(0);
+  await expect(previous.locator(".thumbnails img")).toHaveCount(8);
+  await thumb.click();
+  await expect(gallery.locator(".original")).toBeVisible();
+  historyUnavailable = true;
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(gallery).toHaveCount(0);
+  await expect(previous.locator(".room-files")).toHaveCount(0);
+  deniedPreview = "";
+  historyUnavailable = false;
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(previous.locator(".thumbnails img")).toHaveCount(10);
+  await thumb.click();
+  await expect(gallery.locator(".original")).toBeVisible();
+  galleryRevoked = true;
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(gallery).toHaveCount(0);
+  await expect(previous.locator(".room-files")).toHaveCount(0);
+  await expect(previous).toContainText(original.text);
   await modal.locator('input[type="file"]').setInputFiles(
     Array.from({ length: 11 }, (_, i) => ({
       name: String(i) + ".png",

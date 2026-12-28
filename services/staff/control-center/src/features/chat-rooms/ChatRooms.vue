@@ -225,11 +225,18 @@ watch(
     void load();
   },
 );
+function restore(event: PageTransitionEvent) {
+  if (event.persisted) void load();
+}
 onMounted(() => {
+  window.addEventListener("pagehide", clear);
+  window.addEventListener("pageshow", restore);
   document.addEventListener("visibilitychange", visibility);
   void load();
 });
 onBeforeUnmount(() => {
+  window.removeEventListener("pagehide", clear);
+  window.removeEventListener("pageshow", restore);
   document.removeEventListener("visibilitychange", visibility);
   clear();
 });
@@ -394,7 +401,7 @@ onBeforeUnmount(() => {
             />
             <p v-else-if="message.text">{{ message.text }}</p>
             <RoomFiles
-              v-if="message.artifacts.length"
+              v-if="!issue && message.artifacts.length"
               :refs="message.artifacts"
               :project-ref="room.projectRef"
             />

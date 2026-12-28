@@ -12,6 +12,7 @@ export async function readArtifactPreview(
     () =>
       unwrap(
         downloadArtifactRevision({
+          cache: "no-store",
           path: {
             artifactRef: artifact.ref,
             revisionRef: artifact.currentRevisionRef,

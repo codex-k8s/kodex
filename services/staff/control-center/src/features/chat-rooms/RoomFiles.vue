@@ -24,17 +24,30 @@ const position = computed(() =>
 );
 const current = computed(() => images.value[position.value]);
 let signal: AbortSignal;
+let selection = 0;
+function close() {
+  selection++;
+  active.value = "";
+}
+function discard(item: Item) {
+  if (item.preview === active.value) close();
+  if (item.preview) URL.revokeObjectURL(item.preview);
+  item.preview = undefined;
+  item.file = undefined;
+  item.missing = true;
+}
 watch(
   () => JSON.stringify([props.projectRef, props.refs]),
   async (_, __, onCleanup) => {
     const task = new AbortController();
     signal = task.signal;
-    const urls: string[] = [];
     items.value = props.refs.map(() => ({}));
+    const entries = items.value;
     onCleanup(() => {
       task.abort();
-      active.value = "";
-      for (const url of urls) URL.revokeObjectURL(url);
+      close();
+      for (const entry of entries)
+        if (entry.preview) URL.revokeObjectURL(entry.preview);
     });
     let index = 0;
     const cancelled = () => task.signal.aborted;
@@ -52,6 +65,10 @@ watch(
             task.signal,
           );
           task.signal.throwIfAborted();
+          if (!file.nextActions.includes("DOWNLOAD")) {
+            discard(item);
+            continue;
+          }
           item.file = file;
           if (
             file.previewAvailable &&
@@ -60,7 +77,6 @@ watch(
             const image = await readArtifactPreview(file, task.signal);
             task.signal.throwIfAborted();
             item.preview = URL.createObjectURL(image);
-            urls.push(item.preview);
           }
         } catch (error) {
           if (cancelled()) return;
@@ -70,8 +86,7 @@ watch(
               asProblem(error).kind,
             )
           ) {
-            item.file = undefined;
-            item.missing = true;
+            discard(item);
           }
         }
       }
@@ -80,10 +95,30 @@ watch(
   },
   { immediate: true },
 );
+// Права на содержимое могли измениться после получения миниатюры.
+// Каждое открытие проверяет ту же ревизию заново, в том числе при переходе стрелками.
+async function openImage(item: Item) {
+  const file = item.file;
+  if (!file || !item.preview) return;
+  const owner = signal;
+  const attempt = ++selection;
+  try {
+    const image = await readArtifactPreview(file, owner);
+    if (owner.aborted || attempt !== selection || item.file !== file) return;
+    URL.revokeObjectURL(item.preview);
+    item.preview = URL.createObjectURL(image);
+    active.value = item.preview;
+  } catch {
+    if (owner.aborted || attempt !== selection) return;
+    close();
+    discard(item);
+  }
+}
 function step(direction: number) {
   const index =
     (position.value + direction + images.value.length) % images.value.length;
-  active.value = images.value[index]?.preview ?? "";
+  const image = images.value[index];
+  if (image) void openImage(image);
 }
 function key(event: KeyboardEvent) {
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -109,11 +144,7 @@ async function download(item: Item) {
     if (!owner.aborted) downloadBlob(bytes, file.fileName);
   } catch {
     if (owner.aborted) return;
-    if (item.preview === active.value) active.value = "";
-    if (item.preview) URL.revokeObjectURL(item.preview);
-    item.preview = undefined;
-    item.file = undefined;
-    item.missing = true;
+    discard(item);
   }
 }
 </script>
@@ -122,10 +153,10 @@ async function download(item: Item) {
     <div class="thumbnails" v-if="images.length">
       <button
         v-for="image in images"
-        :key="image.preview"
+        :key="image.file?.ref"
         type="button"
         :aria-label="labels.original + ' · ' + image.file?.fileName"
-        @click="active = image.preview ?? ''"
+        @click="openImage(image)"
       >
         <img :src="image.preview" :alt="image.file?.fileName" loading="lazy" />
       </button>
@@ -148,7 +179,7 @@ async function download(item: Item) {
         v-if="current?.file"
         :title="current.file.fileName"
         size="xl"
-        @close="active = ''"
+        @close="close"
       >
         <img
           class="original"

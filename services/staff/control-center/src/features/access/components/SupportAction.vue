@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { inject, ref, watch } from "vue";
+import { asProblem } from "@/shared/api/problem";
 import { usePlatformStore } from "@/features/platform/store";
 import { useSessionStore } from "@/features/session/store";
 import { enterSupportView } from "@/features/session/support-api";
@@ -18,7 +19,7 @@ const session = useSessionStore();
 const open = ref(false);
 const confirmed = ref(false);
 const busy = ref(false);
-const failed = ref(false);
+const failure = ref("");
 const reason = ref("");
 watch(
   [canStart, () => platform.bootstrap],
@@ -38,7 +39,7 @@ async function submit() {
   const actor = platform.bootstrap;
   if (!actor || busy.value || !canStart.value) return;
   busy.value = true;
-  failed.value = false;
+  failure.value = "";
   try {
     if (!confirmed.value) {
       rememberSupportTarget(sessionStorage, actor, props.subject.ref);
@@ -56,8 +57,11 @@ async function submit() {
     if (result.state !== "ACTIVE" || result.subjectRef !== props.subject.ref)
       throw new Error("Member view changed");
     switchSupportContext(true);
-  } catch {
-    failed.value = true;
+  } catch (error) {
+    failure.value =
+      asProblem(error).code === "FRESH_AUTHENTICATION_REQUIRED"
+        ? "supportView.freshRequired"
+        : "supportView.failed";
     confirmed.value = false;
   } finally {
     busy.value = false;
@@ -65,7 +69,8 @@ async function submit() {
 }
 function close() {
   if (busy.value) return;
-  open.value = confirmed.value = failed.value = false;
+  open.value = confirmed.value = false;
+  failure.value = "";
   reason.value = "";
 }
 </script>
@@ -102,7 +107,7 @@ function close() {
         />
       </label>
       <p v-else>{{ $t("supportView.reauth") }}</p>
-      <p v-if="failed" role="alert">{{ $t("supportView.failed") }}</p>
+      <p v-if="failure" role="alert">{{ $t(failure) }}</p>
       <div class="support-actions">
         <button class="button" :disabled="busy" type="button" @click="close">
           {{ $t("supportView.cancel") }}

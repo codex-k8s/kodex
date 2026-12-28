@@ -99,7 +99,8 @@ for (const completion of ["stop", "revoke"])
     "Просмотр участника в двух вкладках, " +
       (completion === "stop" ? "выход" : "отзыв"),
     async ({ page, context }) => {
-      test.setTimeout(65_000);
+      test.setTimeout(75_000);
+      const attempts = completion === "stop" ? 2 : 1;
       let active = false,
         auth = 0,
         callback = 0,
@@ -137,7 +138,14 @@ for (const completion of ["stop", "revoke"])
       for (const p of [page, another]) {
         p.on("pageerror", (e) => errors.push(e.message.slice(0, 110)));
         p.on("console", (m) => {
-          if (m.type() === "error") errors.push(m.text().slice(0, 115));
+          if (m.type() !== "error") return;
+          if (
+            attempts === 2 &&
+            m.location().url === "https://kodex.test/api/v1/support/views" &&
+            m.text().includes("403")
+          )
+            return;
+          errors.push(m.text().slice(0, 115));
         });
       }
       await another.setViewportSize({ width: 320, height: 740 });
@@ -192,11 +200,21 @@ for (const completion of ["stop", "revoke"])
         }
         if (name === "/support/views" && method === "POST") {
           start++;
-          expect(callback).toBe(1);
+          expect(callback).toBe(start);
           expect(request.postDataJSON()).toEqual({
             subjectRef: user.ref,
             reason: "Проверка обращения",
           });
+          if (start < attempts) {
+            return route.fulfill({
+              status: 403,
+              json: {
+                status: 403,
+                code: "FRESH_AUTHENTICATION_REQUIRED",
+                retryable: false,
+              },
+            });
+          }
           active = true;
           return send(view());
         }
@@ -418,15 +436,26 @@ for (const completion of ["stop", "revoke"])
         await page
           .getByRole("button", { name: "Смотреть от имени участника" })
           .click({ timeout: 6000 });
-        await rendered(page);
-        await page
-          .getByRole("button", { name: "Подтвердить личность" })
-          .click();
-        const reason = page.getByRole("textbox", { name: "Причина просмотра" });
-        await expect(reason).toBeVisible();
-        await reason.fill("Проверка обращения");
-        await rendered(page);
-        await page.getByRole("button", { name: "Начать просмотр" }).click();
+        for (let attempt = 1; attempt <= attempts; attempt++) {
+          await rendered(page);
+          await page
+            .getByRole("button", { name: "Подтвердить личность" })
+            .click();
+          const reason = page.getByRole("textbox", {
+            name: "Причина просмотра",
+          });
+          await expect(reason).toBeVisible();
+          await reason.fill("Проверка обращения");
+          await rendered(page);
+          await page.getByRole("button", { name: "Начать просмотр" }).click();
+          if (attempt < attempts) {
+            await expect(page.getByRole("alert")).toContainText(
+              "Для каждого просмотра нужен новый вход",
+            );
+            await expect(reason).toHaveCount(0);
+            await expect(another.locator(".support-banner")).toHaveCount(0);
+          }
+        }
         for (const p of [page, another])
           await expect(p.locator(".support-banner")).toContainText(
             user.displayName,
@@ -487,9 +516,9 @@ for (const completion of ["stop", "revoke"])
           await rendered(p);
         }
         expect({ auth, callback, start, stop }).toEqual({
-          auth: 1,
-          callback: 1,
-          start: 1,
+          auth: attempts,
+          callback: attempts,
+          start: attempts,
           stop: completion === "stop" ? 1 : 0,
         });
         expect(writes).toEqual([]);

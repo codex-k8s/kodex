@@ -41,6 +41,7 @@ export async function roomHistory(
   return (
     await unwrap(
       readChatRoom({
+        cache: "no-store",
         path: { roomRef },
         query: { cursor },
         signal: requestSignal(signal),

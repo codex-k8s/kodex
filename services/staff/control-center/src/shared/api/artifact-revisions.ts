@@ -67,6 +67,7 @@ export async function readProjectArtifact(
       (
         await unwrap(
           getArtifact({
+            cache: "no-store",
             path: { artifactRef },
             signal: requestSignal(signal),
           }),

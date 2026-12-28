@@ -9,6 +9,8 @@ export const supportMessages = {
     reauth:
       "Подтвердите личность повторным входом. Затем укажите причину просмотра.",
     signIn: "Подтвердить личность",
+    freshRequired:
+      "Для каждого просмотра нужен новый вход. Подождите секунду и снова подтвердите личность.",
     cancel: "Отмена",
     enter: "Начать просмотр",
     exit: "Выйти из просмотра",
@@ -30,6 +32,8 @@ export const supportMessages = {
     reauth:
       "Sign in again to confirm your identity, then enter the reason for access.",
     signIn: "Confirm identity",
+    freshRequired:
+      "Each member view requires a new sign-in. Wait one second and confirm your identity again.",
     cancel: "Cancel",
     enter: "Start viewing",
     exit: "Exit member view",
