@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -195,3 +196,45 @@ class Delivery(DesktopFixture):
         with patch("tkinter.messagebox.askokcancel", return_value=False), patch.object(ui, "run") as run:
             ui.start("apply")
         run.assert_not_called()
+
+
+class NonRegularInputs(DesktopFixture):
+    def test_fifo_rejected_before_profile_processing(self):
+        fifo = self.root / "no-writer"
+        os.mkfifo(fifo, 0o600)
+        manifest = self.root / "render.yaml"
+        manifest.write_text("---\n")
+        for module, call, expected in (
+            ("bootstrap_completion", "private_bytes(path)", "PRIVATE_COMPLETION_INPUT_REQUIRED"),
+            ("component_image_profile", "read_json(path, 1024)", "COMPONENT_IMAGE_FILE_REJECTED"),
+            ("ssh_qualification_profile", "main()", "SSH_QUALIFICATION_CONFIGURATION_REJECTED"),
+        ):
+            with self.subTest(module=module):
+                script = ("from pathlib import Path\nimport sys\nimport " + module + " as profile\n"
+                          "from deployment_profile import Rejected\npath = Path(sys.argv[-1])\n"
+                          "try: profile." + call + "\nexcept Rejected as exc: print(exc)\n")
+                result = subprocess.run([sys.executable, "-B", "-c", script, "--render", str(manifest),
+                                         "--configuration", str(fifo)], cwd=wizard.ROOT / "tools/install",
+                                        capture_output=True, timeout=4, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr[:240])
+                self.assertEqual(result.stdout.strip(), expected)
+
+    def test_replaced_render_is_not_truncated(self):
+        import ssh_qualification_profile as profile
+        manifest = self.root / "render.yaml"
+        manifest.write_bytes(b"kind: ConfigMap")
+        config = self.root / "configuration"
+        config.write_bytes(b"{}")
+        args = ["ssh_qualification_profile.py", "--render", str(manifest), "--configuration",
+                str(config), "--configuration-sha256", wizard.checksum(config.read_bytes())]
+
+        def replace_before_write(resources, _):
+            alternative = self.root / "other"
+            alternative.write_bytes(b"replacement")
+            alternative.replace(manifest)
+            return resources
+
+        with patch.object(sys, "argv", args), patch.object(profile, "transform", side_effect=replace_before_write):
+            with self.assertRaisesRegex(Rejected, "SSH_QUALIFICATION_RENDER_REJECTED"):
+                profile.main()
+        self.assertEqual(manifest.read_bytes(), b"replacement")

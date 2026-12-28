@@ -37,7 +37,7 @@ def unique_object(pairs):
 
 
 def read_json(path, maximum):
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(descriptor, 'rb') as stream:
         info = os.fstat(stream.fileno())
         require(stat.S_ISREG(info.st_mode) and info.st_size <= maximum, 'COMPONENT_IMAGE_FILE_REJECTED')

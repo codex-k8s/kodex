@@ -121,15 +121,20 @@ def main():
     parser.add_argument('--configuration-sha256')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    require(args.render.is_file() and not args.render.is_symlink() and args.render.stat().st_size <= 32 << 20,
-            'SSH_QUALIFICATION_RENDER_REJECTED')
-    resources = list(filter(None, yaml.safe_load_all(args.render.read_bytes())))
+    fd = os.open(args.render, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        original = os.fstat(fd)
+        require(stat.S_ISREG(original.st_mode) and original.st_nlink == 1 and original.st_size <= 32 << 20,
+                'SSH_QUALIFICATION_RENDER_REJECTED')
+        raw_render = stream.read((32 << 20) + 1)
+    require(len(raw_render) == original.st_size, 'SSH_QUALIFICATION_RENDER_REJECTED')
+    resources = list(filter(None, yaml.safe_load_all(raw_render)))
     if args.check:
         require(args.configuration is None and args.configuration_sha256 is None, 'SSH_QUALIFICATION_CHECK_USES_RENDER')
         validate_render(resources)
         return
     require(args.configuration is not None, 'SSH_QUALIFICATION_CONFIGURATION_REQUIRED')
-    fd = os.open(args.configuration, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = os.open(args.configuration, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, 'rb') as stream:
         info = os.fstat(stream.fileno())
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= MAXIMUM_BYTES,
@@ -138,9 +143,14 @@ def main():
     require(0 < len(raw) <= MAXIMUM_BYTES and hashlib.sha256(raw).hexdigest() == args.configuration_sha256,
             'SSH_QUALIFICATION_CONFIGURATION_DIGEST_MISMATCH')
     rendered = transform(resources, raw)
-    fd = os.open(args.render, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW)
-    with os.fdopen(fd, 'w') as stream:
-        yaml.safe_dump_all(rendered, stream, sort_keys=False)
+    output = yaml.safe_dump_all(rendered, sort_keys=False).encode()
+    fd = os.open(args.render, os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'wb') as stream:
+        current = os.fstat(fd)
+        require(os.path.samestat(original, current) and current.st_nlink == 1
+                and original.st_ctime_ns == current.st_ctime_ns, 'SSH_QUALIFICATION_RENDER_REJECTED')
+        stream.write(output)
+        stream.truncate()
 
 
 if __name__ == '__main__':
