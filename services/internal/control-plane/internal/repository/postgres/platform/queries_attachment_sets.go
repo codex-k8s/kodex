@@ -100,10 +100,4 @@ var (
 	// разбор cursor и проверки доступа остаются вне SQL.
 	//go:embed sql/attachmentsets_get_items.sql
 	queryAttachmentSetsGetItems string
-	// queryAttachmentSetsProjectByRef resolves the public project locator of an exact tenant/set
-	// reference, preserving empty organization-level project scope.
-	// queryAttachmentSetsProjectByRef разрешает публичный project locator точной tenant/set reference,
-	// сохраняя пустую project scope уровня организации.
-	//go:embed sql/attachmentsets_project_by_ref.sql
-	queryAttachmentSetsProjectByRef string
 )

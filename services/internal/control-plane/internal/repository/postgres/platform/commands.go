@@ -130,6 +130,11 @@ func (repository *Repository) Execute(ctx context.Context, input command.Command
 		if err := repository.validateImpactOwnerReceipt(ctx, tx, scope, input, result); err != nil {
 			return command.Result{}, err
 		}
+		if set := result.AttachmentSet; set != nil {
+			if _, _, err := visibleAttachmentSet(ctx, tx, scope, set.Ref); err != nil {
+				return command.Result{}, err
+			}
+		}
 		if err := repository.refreshMemoryReceipt(ctx, tx, scope, &result); err != nil {
 			return command.Result{}, err
 		}
@@ -172,6 +177,11 @@ func (repository *Repository) Execute(ctx context.Context, input command.Command
 	}
 	if err != nil {
 		return command.Result{}, err
+	}
+	if set := outcome.result.AttachmentSet; set != nil {
+		if _, _, err := visibleAttachmentSet(ctx, tx, scope, set.Ref); err != nil {
+			return command.Result{}, err
+		}
 	}
 	if err := retireChangedInteractionDeliveries(ctx, tx, scope.organizationID, input, outcome.result); err != nil {
 		return command.Result{}, err

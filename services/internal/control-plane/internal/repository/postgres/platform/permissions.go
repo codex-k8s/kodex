@@ -651,9 +651,11 @@ func (repository *Repository) commandAccessTarget(ctx context.Context, tx pgx.Tx
 	case command.AttachmentSetDraftInput:
 		projectRef := payload.ProjectRef
 		if input.Kind != command.CreateAttachmentSetDraft {
-			if err := tx.QueryRow(ctx, queryAttachmentSetsProjectByRef, current.organizationID, payload.AttachmentSetRef).Scan(&projectRef); err != nil {
-				return "", resolvedAccessTarget{}, errs.ErrNotFound
+			set, _, err := visibleAttachmentSet(ctx, tx, current, payload.AttachmentSetRef)
+			if err != nil {
+				return "", resolvedAccessTarget{}, err
 			}
+			projectRef = set.ProjectRef
 		}
 		if projectRef == "" {
 			return "organization.view", organization, nil

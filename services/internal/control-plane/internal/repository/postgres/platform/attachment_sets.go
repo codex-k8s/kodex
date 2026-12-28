@@ -513,6 +513,28 @@ func castAttachmentSetItems(items []attachmentSetItem) []entity.AttachmentSetIte
 	return result
 }
 
+// visibleAttachmentSet checks every item before exposing any metadata from a page,
+// a revision command or an earlier command receipt. Callers still authorize the project.
+// visibleAttachmentSet проверяет все файлы до выдачи метаданных страницы, изменения
+// ревизии или повтора квитанции. Допуск к проекту проверяет вызывающий код.
+func visibleAttachmentSet(ctx context.Context, tx pgx.Tx, current scope, ref string) (entity.AttachmentSet, string, error) {
+	var item entity.AttachmentSet
+	var setID, projectID string
+	if err := tx.QueryRow(ctx, queryAttachmentSetsGet, current.organizationID, ref, current.actorID).Scan(
+		&setID, &item.Ref, &item.FamilyRef, &projectID, &item.ProjectRef, &item.Revision, &item.Version,
+		&item.State, &item.Purpose, &item.Source, &item.ManifestDigest, &item.ItemCount,
+		&item.TotalSizeBytes, &item.CreatedAt, &item.FinalizedAt, &item.Superseded,
+	); errors.Is(err, pgx.ErrNoRows) {
+		return entity.AttachmentSet{}, "", errs.ErrNotFound
+	} else if err != nil {
+		return entity.AttachmentSet{}, "", errs.ErrUnavailable
+	}
+	if current.authorityProjectID != "" && current.authorityProjectID != projectID {
+		return entity.AttachmentSet{}, "", errs.ErrNotFound
+	}
+	return item, setID, nil
+}
+
 // GetAttachmentSet checks the entire set before reading a page in the same snapshot.
 // Hidden items cannot be inferred from a manifest digest, total size or a cursor past the end.
 // GetAttachmentSet проверяет набор целиком до чтения страницы в одном снимке.
@@ -535,14 +557,9 @@ func (repository *Repository) GetAttachmentSet(ctx context.Context, principal va
 		return entity.AttachmentSet{}, "", errs.ErrUnavailable
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var item entity.AttachmentSet
-	var setID, projectID string
-	if err := tx.QueryRow(ctx, queryAttachmentSetsGet, current.organizationID, ref, current.actorID).Scan(
-		&setID, &item.Ref, &item.FamilyRef, &projectID, &item.ProjectRef, &item.Revision, &item.Version,
-		&item.State, &item.Purpose, &item.Source, &item.ManifestDigest, &item.ItemCount,
-		&item.TotalSizeBytes, &item.CreatedAt, &item.FinalizedAt, &item.Superseded,
-	); err != nil {
-		return entity.AttachmentSet{}, "", errs.ErrNotFound
+	item, setID, err := visibleAttachmentSet(ctx, tx, current, ref)
+	if err != nil {
+		return entity.AttachmentSet{}, "", err
 	}
 	if item.ProjectRef == "" {
 		if repository.requireAccess(ctx, tx, current, "organization.view", resolvedAccessTarget{scope: organizationTarget(current.organizationRef)}) != nil {

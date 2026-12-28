@@ -39,7 +39,7 @@ func TestPrivateFilesComponent(t *testing.T) {
 	execute := newComponentCommandExecutor(t, ctx, service, "private-files-")
 	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Project visibility", Language: "en"}).Project.Ref
 	folder := "/projects/" + project + "/files"
-	permissions := []string{"project.view", "agent.view", "agent.launch", "run.view", "workflow.view", "artifact.upload", "artifact.view", "artifact.download", "artifact.bind"}
+	permissions := []string{"project.view", "agent.view", "agent.launch", "run.view", "workflow.view", "artifact.upload", "artifact.view", "artifact.download", "artifact.bind", "artifact.delete", "artifact.restore", "artifact.purge"}
 	target := entity.AccessScope{Kind: "PROJECT", ProjectRef: project}
 	alice, _ := previewAuthorityActor(t, ctx, repository, service, owner, "file-alice", permissions, target)
 	bob, _ := previewAuthorityActor(t, ctx, repository, service, owner, "file-bob", permissions, target)
@@ -74,6 +74,9 @@ func TestPrivateFilesComponent(t *testing.T) {
 		hidden := files[(n+1)%len(files)]
 		if _, err := service.GetArtifact(ctx, p, hidden.Ref); !errors.Is(err, errs.ErrNotFound) {
 			t.Fatalf("private file actor=%d: %v", n, err)
+		}
+		if targets, err := service.ListArtifactBindingTargets(ctx, p, hidden.Ref, query.Filter{}); !errors.Is(err, errs.ErrNotFound) || len(targets.Items) != 0 || targets.ProjectRef != "" || targets.ArtifactVersion != 0 {
+			t.Fatalf("private binding suggestions actor=%d: %v", n, err)
 		}
 		if _, err := service.GetArtifactRevision(ctx, p, hidden.Ref, hidden.CurrentRevisionRef); !errors.Is(err, errs.ErrNotFound) {
 			t.Fatalf("private revision actor=%d: %v", n, err)
@@ -121,13 +124,43 @@ func TestPrivateFilesComponent(t *testing.T) {
 	if found, total, _, err := service.ListArtifacts(ctx, admin, query.Filter{ProjectRef: project, State: "DELETED"}); err != nil || total != 0 || len(found) != 0 {
 		t.Fatalf("private trash total=%d err=%v", total, err)
 	}
+	purgeImpact, err := service.GetArtifactImpact(ctx, owner, deleted.Ref, "PURGE")
+	if err != nil || !purgeImpact.Permitted {
+		t.Fatalf("private purge unavailable for owner: %v", err)
+	}
+	for i, reader := range actors[:3] {
+		request := value.Mutation{IdempotencyKey: fmt.Sprintf("foreign-purge-%d", i), ExpectedVersion: &deleted.Version}
+		if state, err := service.PurgeArtifact(ctx, reader, request, deleted.Ref, purgeImpact.Digest); !errors.Is(err, errs.ErrNotFound) || state != "" {
+			t.Fatalf("private purge actor=%d: %v", i, err)
+		}
+	}
 	if _, err := service.Execute(ctx, command.Command{Kind: command.RestoreArtifact, Principal: admin, Mutation: value.Mutation{IdempotencyKey: "forbidden-restore", ExpectedVersion: &deleted.Version}, Payload: command.ArtifactLifecycleInput{ArtifactRef: deleted.Ref}}); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("foreign restore: %v", err)
 	}
-	execute(command.RestoreArtifact, owner, "restore", &deleted.Version, command.ArtifactLifecycleInput{ArtifactRef: deleted.Ref})
+	files[3] = *execute(command.RestoreArtifact, owner, "restore", &deleted.Version, command.ArtifactLifecycleInput{ArtifactRef: deleted.Ref}).Artifact
 	agent := createLifecycleAgent(t, ctx, service, owner, project, "private-files-agent", "File analyst")
 	enabled := execute(command.ChangeAgentCapability, owner, "delegate", &agent.Version, command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: "platform.run.delegate", Enabled: true})
 	execute(command.ChangeAgentCapability, owner, "files", &enabled.Agent.Version, command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: "platform.artifact.manage", Enabled: true})
+	for i, reader := range actors {
+		author := (i + 1) % len(actors)
+		hidden := files[author]
+		allowed, err := service.GetArtifactImpact(ctx, actors[author], hidden.Ref, "DELETE")
+		if err != nil || !allowed.Permitted {
+			t.Fatalf("author deletion actor=%d: %v", author, err)
+		}
+		request := value.Mutation{IdempotencyKey: fmt.Sprintf("foreign-delete-%d", i), ExpectedVersion: &hidden.Version}
+		if _, err := service.Execute(ctx, command.Command{Kind: command.DeleteArtifact, Principal: reader, Mutation: request,
+			Payload: command.ArtifactLifecycleInput{ArtifactRef: hidden.Ref, ImpactDigest: allowed.Digest}}); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatalf("foreign delete actor=%d: %v", i, err)
+		}
+		for attempt, version := range []int64{hidden.Version, hidden.Version + 1} {
+			request := value.Mutation{IdempotencyKey: fmt.Sprintf("foreign-binding-%d-%d", i, attempt), ExpectedVersion: &version}
+			if _, err := service.Execute(ctx, command.Command{Kind: command.ChangeArtifactBinding, Principal: reader, Mutation: request,
+				Payload: command.ArtifactBindingInput{ArtifactRef: hidden.Ref, AgentRef: agent.Ref, Enabled: true}}); !errors.Is(err, errs.ErrNotFound) {
+				t.Fatalf("foreign binding actor=%d: %v", i, err)
+			}
+		}
+	}
 	if _, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "forbidden-launch-with-private-input"},
 		Payload:  command.LaunchRunInput{ProjectRef: project, Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, Task: "Foreign input", AttachmentSetRef: mixed},
@@ -206,10 +239,91 @@ func TestPrivateFilesComponent(t *testing.T) {
 	if _, err := service.GetArtifact(ctx, bob, files[3].Ref); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("unused finalized attachment: %v", err)
 	}
-	execute(command.LaunchRun, owner, "shared", nil, command.LaunchRunInput{ProjectRef: project, Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}, Task: "Shared analysis", AttachmentSetRef: set})
+	shared := execute(command.LaunchRun, owner, "shared", nil, command.LaunchRunInput{ProjectRef: project, Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}, Task: "Shared analysis", AttachmentSetRef: set}).Run
 	if _, err := service.GetArtifact(ctx, bob, files[3].Ref); err != nil {
 		t.Fatalf("shared workflow attachment: %v", err)
 	}
+
+	t.Run("workflow and private output with the same name", func(t *testing.T) {
+		claim := claimComponentExecution(t, ctx, service, worker, shared.Ref, "shared-coordinator")
+		completeClaimedExecution(t, ctx, service, worker, claim, "shared-coordinator", true)
+		filter := query.Filter{ProjectRef: project, Query: output.FileName, Page: query.Page{Size: 1}}
+		var sharedRef string
+		for i, reader := range actors {
+			count := int64(1)
+			if i == 0 {
+				count++
+			}
+			files, total, next, err := service.ListArtifacts(ctx, reader, filter)
+			if err != nil || total != count || len(files) != 1 || files[0].RunRef != shared.Ref || files[0].Ref == output.Ref || (next != "") != (count > 1) {
+				t.Fatalf("same-name output actor=%d total=%d err=%v", i, total, err)
+			}
+			if sharedRef == "" {
+				sharedRef = files[0].Ref
+			}
+			if files[0].Ref != sharedRef {
+				t.Fatal("workflow result changed identity")
+			}
+			if next != "" {
+				later := filter
+				later.Page.Token = next
+				files, total, next, err = service.ListArtifacts(ctx, reader, later)
+				if err != nil || total != count || len(files) != 1 || files[0].Ref != output.Ref || next != "" {
+					t.Fatalf("private output missing on author's second page: %v", err)
+				}
+			}
+			found, total, next, err := service.Search(ctx, reader, filter)
+			if err != nil || total != count || len(found) != 1 || (next != "") != (count > 1) || (i != 0 && found[0].Ref != sharedRef) {
+				t.Fatalf("workflow search actor=%d total=%d err=%v", i, total, err)
+			}
+			body, err := service.DownloadArtifact(ctx, reader, sharedRef, "DOWNLOAD")
+			if err != nil || body.Artifact.RunRef != shared.Ref || body.Reader.Close() != nil {
+				t.Fatalf("workflow result inaccessible actor=%d err=%v", i, err)
+			}
+		}
+	})
+
+	t.Run("draft receipts after the last knowledge binding is removed", func(t *testing.T) {
+		file := upload(owner, "knowledge-revoked", "knowledge-revoked", "", "")
+		bind := newComponentCommandExecutor(t, ctx, service, "draft-knowledge-")
+		bound := bind(command.ChangeArtifactBinding, owner, "enable", &file.Version, command.ArtifactBindingInput{ArtifactRef: file.Ref, AgentRef: agent.Ref, Enabled: true}).Artifact
+		draftRequest := command.Command{Kind: command.CreateAttachmentSetDraft, Principal: bob,
+			Mutation: value.Mutation{IdempotencyKey: "draft-visible"},
+			Payload:  command.AttachmentSetDraftInput{ProjectRef: project, Purpose: "RUN_INPUT", ArtifactRefs: []string{common.Ref, file.Ref}}}
+		draft, err := service.Execute(ctx, draftRequest)
+		if err != nil || draft.AttachmentSet == nil || len(draft.AttachmentSet.Items) != 2 {
+			t.Fatalf("shared draft creation: %v", err)
+		}
+		set := draft.AttachmentSet
+		if replay, err := service.Execute(ctx, draftRequest); err != nil || replay.AttachmentSet == nil || replay.AttachmentSet.Ref != set.Ref {
+			t.Fatalf("shared draft replay: %v", err)
+		}
+		bind(command.ChangeArtifactBinding, owner, "disable", &bound.Version, command.ArtifactBindingInput{ArtifactRef: file.Ref, AgentRef: agent.Ref, Enabled: false})
+		if _, err := service.GetArtifact(ctx, bob, file.Ref); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatalf("unbound knowledge still visible: %v", err)
+		}
+		if _, _, err := service.GetAttachmentSet(ctx, bob, set.Ref, query.Page{Size: 1}); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatalf("unbound draft still visible: %v", err)
+		}
+		if result, err := service.Execute(ctx, draftRequest); !errors.Is(err, errs.ErrNotFound) || result.AttachmentSet != nil {
+			t.Errorf("replayed draft exposed withdrawn knowledge: %v", err)
+		}
+		for _, change := range []struct {
+			kind command.Kind
+			refs []string
+		}{
+			{command.FinalizeAttachmentSet, nil},
+			{command.RemoveAttachmentSetItems, []string{common.Ref}},
+			{command.AddAttachmentSetItems, []string{files[1].Ref}},
+		} {
+			result, err := service.Execute(ctx, command.Command{Kind: change.kind, Principal: bob,
+				Mutation: value.Mutation{IdempotencyKey: "revoked-" + string(change.kind), ExpectedVersion: &set.Version},
+				Payload:  command.AttachmentSetDraftInput{AttachmentSetRef: set.Ref, ArtifactRefs: change.refs}})
+			if !errors.Is(err, errs.ErrNotFound) || result.AttachmentSet != nil {
+				t.Errorf("changed draft after withdrawal: %s %v", change.kind, err)
+			}
+		}
+	})
 
 	t.Run("room loses only download", func(t *testing.T) {
 		member, ref := previewAuthorityActor(t, ctx, repository, service, owner, "room-readonly", []string{"project.view", "artifact.view", "artifact.bind", "artifact.delete"}, target)

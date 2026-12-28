@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +53,7 @@ func TestSupportViewsComponent(t *testing.T) {
 	upload := func(p value.Principal, name, folder string) entity.Artifact {
 		t.Helper()
 		file, err := service.UploadArtifact(ctx, p, value.Mutation{IdempotencyKey: "support-file-" + name}, platformrepo.ArtifactUpload{
-			ProjectRef: project, FolderPath: folder, FileName: "view-" + name + ".txt", MediaType: "text/plain", SizeBytes: 4, Reader: strings.NewReader("safe")})
+			ProjectRef: project, FolderPath: folder, FileName: "view-" + name + ".txt", MediaType: "text/plain", SizeBytes: int64(len(name)), Reader: strings.NewReader(name)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -61,6 +62,7 @@ func TestSupportViewsComponent(t *testing.T) {
 	shared := upload(owner, "shared", "/projects/"+project+"/files")
 	firstFile, ownerFile := upload(alice, "private", ""), upload(owner, "operator", "")
 	secondFile := upload(bob, "second", "")
+	adminFile := upload(admin, "administrator", "")
 	personal, operator, other := firstFile.Ref, ownerFile.Ref, secondFile.Ref
 	compareFiles := func(actor value.Principal, visible, hidden entity.Artifact) {
 		t.Helper()
@@ -72,7 +74,49 @@ func TestSupportViewsComponent(t *testing.T) {
 			}
 			filter.Page.Token = next
 		}
+		// В обзорах нет поисковой строки. Сверяем полный разрешённый набор, включая его порядок.
+		for _, scope := range []string{"", project} {
+			overview, err := service.GetOverview(ctx, actor, scope)
+			recent := overview.RecentArtifacts
+			if err != nil || len(recent) != 2 || recent[0].Ref != visible.Ref || recent[1].Ref != shared.Ref {
+				t.Fatalf("unexpected recent files: scoped=%t count=%d err=%v", scope != "", len(recent), err)
+			}
+		}
+		folder := query.Filter{ProjectRef: project, ResourceRef: "/projects/" + project + "/files"}
+		nodes, total, next, err := service.ListVFSNodes(ctx, actor, folder)
+		if err != nil || len(nodes) != 2 || total != 2 || next != "" {
+			t.Fatalf("unexpected project folder: count=%d total=%d err=%v", len(nodes), total, err)
+		}
+		seen := map[string]bool{}
+		for _, node := range nodes {
+			seen[node.EntityRef] = true
+		}
+		if !seen[visible.Ref] || !seen[shared.Ref] {
+			t.Fatal("folder differs from visible files")
+		}
+		versions, total, next, err := service.ListArtifactRevisions(ctx, actor, visible.Ref, query.Page{Size: 1})
+		if err != nil || len(versions) != 1 || total != 1 || next != "" || versions[0].Ref != visible.CurrentRevisionRef {
+			t.Fatalf("visible revision history: total=%d err=%v", total, err)
+		}
+		for _, purpose := range []string{"PREVIEW", "DOWNLOAD"} {
+			body, err := service.DownloadArtifactRevision(ctx, actor, visible.Ref, visible.CurrentRevisionRef, purpose)
+			if err != nil || body.Reader == nil || body.GrantRef == "" {
+				t.Fatalf("missing authorized %s: %v", purpose, err)
+			}
+			content, readErr := io.ReadAll(body.Reader)
+			if body.Reader.Close() != nil || readErr != nil || "view-"+string(content)+".txt" != visible.FileName || body.Artifact.Ref != visible.Ref {
+				t.Fatalf("incorrect %s output", purpose)
+			}
+			var bound bool
+			if err := pool.QueryRow(ctx, `SELECT subject_id = $2::uuid AND purpose = $3 AND consumed_at IS NOT NULL
+				FROM control_plane.artifact_download_grants WHERE ref = $1`, body.GrantRef, actor.ActorID, purpose).Scan(&bound); err != nil || !bound {
+				t.Fatalf("grant not consumed by effective subject: %v", err)
+			}
+		}
 		filter.Query = hidden.FileName
+		if nodes, count, next, err := service.SearchVFS(ctx, actor, filter); err != nil || count != 0 || len(nodes) != 0 || next != "" {
+			t.Fatalf("other member VFS: total=%d err=%v", count, err)
+		}
 		if found, count, next, err := service.Search(ctx, actor, filter); err != nil || count != 0 || len(found) != 0 || next != "" {
 			t.Fatalf("other member search: total=%d err=%v", count, err)
 		}
@@ -85,6 +129,26 @@ func TestSupportViewsComponent(t *testing.T) {
 			}
 		}
 	}
+	// checkClosedFiles retries exact and current URLs after the view ceases to authorize the subject.
+	// checkClosedFiles повторяет чтение текущей и точной версии после утраты допуска к просмотру.
+	checkClosedFiles := func(actor value.Principal, file entity.Artifact) {
+		t.Helper()
+		for _, purpose := range []string{"PREVIEW", "DOWNLOAD"} {
+			current, err := service.DownloadArtifact(ctx, actor, file.Ref, purpose)
+			if !errors.Is(err, errs.ErrForbidden) || current.Reader != nil || current.GrantRef != "" {
+				t.Fatalf("closed view issued a current %s grant: %v", purpose, err)
+			}
+			exact, err := service.DownloadArtifactRevision(ctx, actor, file.Ref, file.CurrentRevisionRef, purpose)
+			if !errors.Is(err, errs.ErrForbidden) || exact.Reader != nil || exact.GrantRef != "" {
+				t.Fatalf("closed view issued a pinned %s grant: %v", purpose, err)
+			}
+		}
+		if items, count, next, err := service.ListArtifacts(ctx, actor, query.Filter{ProjectRef: project}); !errors.Is(err, errs.ErrForbidden) || count != 0 || len(items) != 0 || next != "" {
+			t.Fatalf("closed view disclosed the file catalog: count=%d err=%v", count, err)
+		}
+	}
+	compareFiles(owner, ownerFile, firstFile)
+	compareFiles(admin, adminFile, firstFile)
 	compareFiles(alice, firstFile, secondFile)
 	compareFiles(bob, secondFile, firstFile)
 	initial, err := service.GetBootstrapState(ctx, owner)
@@ -219,6 +283,8 @@ func TestSupportViewsComponent(t *testing.T) {
 		t.Fatalf("access after stop: %v", err)
 	}
 
+	checkClosedFiles(effective, firstFile)
+	compareFiles(owner, ownerFile, firstFile)
 	start(owner, "repeat", aliceRef, reason, errs.ErrFreshAuthenticationRequired)
 	denied := owner
 	denied.CorrelationRef = "support-denied-new-subject"
@@ -239,6 +305,7 @@ func TestSupportViewsComponent(t *testing.T) {
 	if err != nil || switched.ActorID != bob.ActorID {
 		t.Fatalf("second view: %v", err)
 	}
+	checkClosedFiles(effective, firstFile)
 	compareFiles(switched, secondFile, firstFile)
 	if _, err := service.GetArtifact(ctx, switched, personal); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("stale file after switch: %v", err)
@@ -263,6 +330,8 @@ func TestSupportViewsComponent(t *testing.T) {
 		t.Fatalf("revoked response: %v", err)
 	}
 	check(admin, "REVOKED", false)
+	checkClosedFiles(delegated, firstFile)
+	compareFiles(admin, adminFile, firstFile)
 	_, err = pool.Exec(ctx, `INSERT INTO control_plane.support_views
  (ref,organization_id,actor_id,subject_id,session_digest,credential_revision,request_digest,reason,started_at,expires_at)
  SELECT 'sv_expired',organization_id,actor_id,subject_id,$2,credential_revision,request_digest,reason,statement_timestamp()-interval '11 minutes',statement_timestamp()-interval '1 minute'
@@ -270,6 +339,10 @@ func TestSupportViewsComponent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	expired := effective
+	expired.CredentialSessionDigest = second.CredentialSessionDigest
+	expired.SupportViewRef = "sv_expired"
+	checkClosedFiles(expired, firstFile)
 	second.Permission = "platform.query.bootstrap.get"
 	if restored, err := r.SupportPrincipal(ctx, second, true, ""); err != nil || restored.ActorID != owner.ActorID || restored.SupportViewRef != "" {
 		t.Fatalf("expired bootstrap: %v", err)
