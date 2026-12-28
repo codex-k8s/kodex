@@ -12,6 +12,7 @@ import {
 import { inspectSupportView, leaveSupportView } from "./support-api";
 import { switchSupportContext, transitionKey } from "./support-switch";
 
+const emit = defineEmits<{ verified: [view: string] }>();
 const props = defineProps<{ bootstrap?: BootstrapState }>();
 const route = useRoute();
 const active = computed(() => props.bootstrap?.supportViewRef ?? "");
@@ -67,6 +68,8 @@ async function refresh() {
       reset();
       return;
     }
+    if (active.value && current.value && !document.hidden)
+      emit("verified", active.value);
     current.value = view;
     error.value = false;
   } catch {

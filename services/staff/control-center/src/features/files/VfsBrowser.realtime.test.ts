@@ -1,3 +1,4 @@
+import { setSupportContext } from "@/shared/api/support-context";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 import {
   defineComponent,
@@ -119,6 +120,8 @@ async function mount(projectRef?: string, query = "") {
 
 afterEach(() => {
   unmount?.();
+  setSupportContext("");
+  vi.unstubAllGlobals();
   vi.resetAllMocks();
   vi.useRealTimers();
 });
@@ -148,6 +151,28 @@ describe("Обновление доступа в структуре файлов
       expect(state.nodes.value).toHaveLength(0);
     },
   );
+  it("в режиме просмотра перечитывает текущий поиск при возврате на вкладку", async () => {
+    const tab = Object.assign(new EventTarget(), { hidden: false });
+    vi.stubGlobal("document", tab);
+    setSupportContext("view_active");
+    const { state, first } = await mount(target.projectRef, "договор");
+    state.open(first);
+    tab.hidden = true;
+    tab.dispatchEvent(new Event("visibilitychange"));
+    expect(loadPage).toHaveBeenCalledOnce();
+    loadPage.mockResolvedValueOnce({ items: [], total: 0, nextPageToken: "" });
+    tab.hidden = false;
+    tab.dispatchEvent(new Event("visibilitychange"));
+    expect(state.nodes.value).toEqual([]);
+    expect(state.selected.value).toBeUndefined();
+    await vi.runAllTimersAsync();
+    expect(state.query.value).toBe("договор");
+    expect(loadPage).toHaveBeenCalledTimes(2);
+    unmount?.();
+    unmount = undefined;
+    tab.dispatchEvent(new Event("visibilitychange"));
+    expect(loadPage).toHaveBeenCalledTimes(2);
+  });
   it("перечитывает поиск после переподключения при совпадении первой страницы и количества файлов", async () => {
     const { state, snapshot, first } = await mount(
       target.projectRef,

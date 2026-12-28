@@ -176,6 +176,7 @@ import {
   normalizeProblem,
   unwrap,
 } from "@/shared/api/problem";
+import { SearchCoordinator } from "@/features/search/model";
 import { readWithRetry } from "@/shared/api/read-retry";
 import { saveVersionedResource } from "./save-versioned-resource";
 import {
@@ -570,8 +571,11 @@ export const usePlatformStore = defineStore("platform", () => {
   }
 
   let searchController: AbortController | undefined;
+  let searchPageSize: number | undefined;
+  const searchRefresh = new SearchCoordinator();
 
   function cancelSearch(): void {
+    searchRefresh.cancel();
     searchController?.abort();
     searchController = undefined;
     generation.set("search", (generation.get("search") ?? 0) + 1);
@@ -585,6 +589,41 @@ export const usePlatformStore = defineStore("platform", () => {
     consumedSearchPageTokens.clear();
     Reflect.deleteProperty(problems, "search");
     Reflect.deleteProperty(problems, "searchMore");
+  }
+
+  // Снимок каталога не подтверждает права на результаты другого запроса.
+  // Сразу скрываем старые страницы. Серию событий обслужит одно новое чтение.
+  function recheckSearch(kind?: PlatformResourceKind): void {
+    const term = activeSearchQuery.value;
+    if (!term) return;
+    if (
+      kind &&
+      kind !== "PROJECT" &&
+      kind !== "MEMBERSHIP" &&
+      kind !== "PLATFORM_MEMBERSHIP"
+    ) {
+      const resource = kind === "INSTRUCTIONS" ? "AGENT" : kind;
+      if (!["ARTIFACT", "AGENT", "WORKFLOW", "RUN"].includes(resource)) return;
+      if (
+        !loading.search &&
+        !loading.searchMore &&
+        !searchNextPageToken.value &&
+        !searchResults.value.some((item) => item.kind === resource)
+      )
+        return;
+    }
+    const scope = selectedProjectRef();
+    const owner = ownerRequestSignal();
+    const pageSize = searchPageSize;
+    cancelSearch();
+    searchRefresh.schedule(term, (query) => {
+      if (!owner.aborted && selectedProjectRef() === scope)
+        void search(query, pageSize);
+    });
+  }
+
+  function refreshSupportSearch(view: string): void {
+    if (view && bootstrap.value?.supportViewRef === view) recheckSearch();
   }
 
   function searchLimit(value?: number): number {
@@ -620,6 +659,7 @@ export const usePlatformStore = defineStore("platform", () => {
       return;
     }
     activeSearchQuery.value = normalized;
+    searchPageSize = pageSize;
     const controller = new AbortController();
     searchController = controller;
     await query(
@@ -3302,6 +3342,7 @@ export const usePlatformStore = defineStore("platform", () => {
     else if (kind === "INTEGRATION_CONNECTION" || kind === "INTEGRATION_GRANT")
       response = snapshotRecord(snapshot.connections, "connections");
     markRealtimeSnapshot(kind, scopeProjectRef, response);
+    recheckSearch(kind);
   }
 
   function realtimeSnapshot(
@@ -3330,6 +3371,7 @@ export const usePlatformStore = defineStore("platform", () => {
   ): void {
     if (scopeProjectRef !== selectedProjectRef())
       throw new Error("Realtime availability project scope changed");
+    recheckSearch();
     const available = new Set(kinds);
     setSnapshotValue(realtimeAvailableKinds, [...available]);
     realtimeAvailabilityKnown.value = true;
@@ -3752,6 +3794,7 @@ export const usePlatformStore = defineStore("platform", () => {
     applyAuthenticatedBootstrap,
     loadOverview,
     refreshSupportOverview,
+    refreshSupportSearch,
     search,
     loadMoreSearch,
     cancelSearch,

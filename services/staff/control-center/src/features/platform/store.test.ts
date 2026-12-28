@@ -1178,6 +1178,138 @@ describe("platform store", () => {
     expect(store.loading.search).toBe(false);
   });
 
+  it.each(["first", "more"])(
+    "после отзыва файла отбрасывает поздний ответ %s и одним запросом перепроверяет весь поиск",
+    async (page) => {
+      vi.useFakeTimers();
+      const store = usePlatformStore();
+      const old = deferred<ReturnType<typeof searchResponse>>();
+      const hidden = {
+        ...searchResult("art_private"),
+        kind: "ARTIFACT" as const,
+      };
+      const allowed = searchResult("project_allowed");
+      if (page === "more") {
+        searchPlatformMock.mockResolvedValueOnce(
+          searchResponse([hidden], "next", 2),
+        );
+        await store.search("отчёт", 7);
+      }
+      searchPlatformMock
+        .mockReturnValueOnce(old.promise)
+        .mockResolvedValueOnce(searchResponse([allowed]));
+      const request =
+        page === "first" ? store.search("отчёт", 7) : store.loadMoreSearch(9);
+      const before = searchPlatformMock.mock.calls.length;
+      for (let i = 0; i < 4; i++)
+        store.applyPlatformSnapshot("ARTIFACT", undefined, {
+          catalog: { artifacts: [], total: 120 },
+        });
+      expect(store.searchResults).toEqual([]);
+      expect(store.searchNextPageToken).toBeUndefined();
+      expect(store.searchTotal).toBe(0);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(searchPlatformMock).toHaveBeenCalledTimes(before + 1);
+      expect(searchPlatformMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ query: { query: "отчёт", limit: 7 } }),
+      );
+      old.resolve(
+        searchResponse(
+          [page === "first" ? hidden : searchResult("project_late")],
+          undefined,
+          2,
+        ),
+      );
+      await request;
+      expect(store.searchResults).toEqual([allowed]);
+      expect(store.searchTotal).toBe(1);
+      expect(store.problems.searchMore).toBeUndefined();
+    },
+  );
+
+  it("не прерывает поиск по другим видам и очищает выдачу при утрате подписок", async () => {
+    vi.useFakeTimers();
+    const store = usePlatformStore();
+    const agent = { ...searchResult("agent_allowed"), kind: "AGENT" as const };
+    searchPlatformMock
+      .mockResolvedValueOnce(searchResponse([agent]))
+      .mockResolvedValueOnce(searchResponse([]));
+    await store.search("сотрудник");
+    store.applyPlatformSnapshot("ARTIFACT", undefined, {
+      catalog: { artifacts: [] },
+    });
+    expect(store.searchResults).toEqual([agent]);
+    store.applyRealtimeAvailability([], undefined);
+    expect(store.searchResults).toEqual([]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(store.searchResults).toEqual([]);
+    expect(searchPlatformMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["scope", "close", "owner"])(
+    "не повторяет поиск после смены контекста %s",
+    async (mode) => {
+      vi.useFakeTimers();
+      const store = usePlatformStore();
+      searchPlatformMock.mockResolvedValueOnce(
+        searchResponse([searchResult("project_private")]),
+      );
+      await store.search("материалы");
+      store.applyPlatformSnapshot("PROJECT", undefined, {
+        catalog: { projects: [] },
+      });
+      if (mode === "scope") selectProjectRef("project_new");
+      if (mode === "close") store.cancelSearch();
+      if (mode === "owner") resetOwnerRequests();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(searchPlatformMock).toHaveBeenCalledOnce();
+      expect(store.searchResults).toEqual([]);
+    },
+  );
+
+  it.each([
+    { kind: "AGENT", catalog: { agents: [] } },
+    { kind: "WORKFLOW", catalog: { workflows: [] } },
+    { kind: "RUN", catalog: { runs: [], gates: [], gatesPage: {} } },
+  ] as const)(
+    "перепроверяет выдачу $kind после обновления ресурса",
+    async ({ kind, catalog }) => {
+      vi.useFakeTimers();
+      const store = usePlatformStore();
+      searchPlatformMock
+        .mockResolvedValueOnce(
+          searchResponse([{ ...searchResult("private_resource"), kind }]),
+        )
+        .mockResolvedValueOnce(searchResponse([]));
+      await store.search("объект");
+      store.applyPlatformSnapshot(kind, undefined, { catalog });
+      expect(store.searchResults).toEqual([]);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(searchPlatformMock).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("при просмотре участника перепроверяет только незакрытый поиск текущего режима", async () => {
+    vi.useFakeTimers();
+    const store = usePlatformStore();
+    if (!store.bootstrap) throw new Error("Missing session fixture");
+    store.bootstrap.supportViewRef = "view_active";
+    const run = { ...searchResult("run_private"), kind: "RUN" as const };
+    searchPlatformMock
+      .mockResolvedValueOnce(searchResponse([run]))
+      .mockResolvedValueOnce(searchResponse([]));
+    await store.search("проверка");
+    store.refreshSupportSearch("view_previous");
+    expect(store.searchResults).toEqual([run]);
+    store.refreshSupportSearch("view_active");
+    expect(store.searchResults).toEqual([]);
+    await vi.advanceTimersByTimeAsync(500);
+    store.cancelSearch();
+    store.refreshSupportSearch("view_active");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(searchPlatformMock).toHaveBeenCalledTimes(2);
+  });
+
   it("дозагружает глобальный поиск по cursor с новым измеренным размером", async () => {
     searchPlatformMock
       .mockResolvedValueOnce(

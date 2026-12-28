@@ -800,8 +800,8 @@ function submitSearch(): void {
 }
 
 function openMobileSearch(): void {
+  closeSearch("route");
   mobileSearchOpen.value = true;
-  searchOpen.value = false;
   void nextTick(() => searchInput.value?.focus());
 }
 
@@ -813,6 +813,8 @@ function closeSearch(
 ): void {
   searchOpen.value = false;
   mobileSearchOpen.value = false;
+  searchCoordinator.cancel();
+  platform.cancelSearch();
   if (reason === "programmatic")
     void nextTick(() => searchInput.value?.focus());
 }

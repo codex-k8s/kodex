@@ -87,7 +87,10 @@ import {
   type FileTab,
   type UploadQueueItem,
 } from "@/features/files/model";
-import { useArtifactCatalogRevision } from "./artifact-catalog-revision";
+import {
+  onSupportFilesResume,
+  useArtifactCatalogRevision,
+} from "./artifact-catalog-revision";
 import { usePlatformStore } from "@/features/platform/store";
 import type {
   Artifact,
@@ -440,12 +443,19 @@ const selectedArtifact = computed(() => {
     : undefined;
 });
 let exactRead: Promise<void> | undefined;
+const supportResume = ref(0);
+if (supportReadOnly)
+  onSupportFilesResume(() => {
+    closePreview();
+    resetCollection();
+    supportResume.value++;
+  });
 onServerPrefetch(async () => {
   await exactRead;
 });
 watch(
-  () => props.initialArtifactRef,
-  (value, _previous, onCleanup) => {
+  [() => props.initialArtifactRef, supportResume],
+  ([value], _previous, onCleanup) => {
     selectedRef.value = value ?? "";
     if (!value) return;
     unverified.value.add(value);

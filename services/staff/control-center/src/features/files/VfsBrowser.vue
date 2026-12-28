@@ -11,7 +11,10 @@ import {
 } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useArtifactCatalogRevision } from "./artifact-catalog-revision";
+import {
+  onSupportFilesResume,
+  useArtifactCatalogRevision,
+} from "./artifact-catalog-revision";
 import { projectDirectory } from "./vfs-location";
 import { useRoute, useRouter } from "vue-router";
 import type {
@@ -565,6 +568,7 @@ function refreshCatalog() {
   if (timer) clearTimeout(timer);
   void load(false, true);
 }
+if (supportReadOnly) onSupportFilesResume(refreshCatalog);
 watch(
   useArtifactCatalogRevision(() => props.projectRef),
   refreshCatalog,

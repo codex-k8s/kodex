@@ -1,3 +1,4 @@
+import { setSupportContext } from "@/shared/api/support-context";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 import { readFileSync } from "node:fs";
 import {
@@ -137,6 +138,8 @@ beforeEach(() => {
 afterEach(() => {
   unmounts.splice(0).forEach((unmount) => unmount());
   platform.artifacts = {};
+  setSupportContext("");
+  vi.unstubAllGlobals();
   vi.resetAllMocks();
   vi.useRealTimers();
 });
@@ -149,6 +152,40 @@ describe("защищённый просмотр файла", () => {
     api.readArtifactPreview.mockResolvedValue(new Blob(["abc"]));
     return { file, state: mount() };
   }
+
+  it("после возврата в режиме участника скрывает открытый оригинал и перепроверяет прямую ссылку", async () => {
+    vi.useFakeTimers();
+    const tab = Object.assign(new EventTarget(), { hidden: false });
+    vi.stubGlobal("document", tab);
+    setSupportContext("view_active");
+    const file: Artifact = { ...artifact, nextActions: ["DOWNLOAD"] };
+    platform.artifacts[file.ref] = file;
+    platform.readArtifact
+      .mockResolvedValueOnce(file)
+      .mockRejectedValueOnce(unavailable);
+    api.readArtifactPreview.mockResolvedValue(new Blob(["abc"]));
+    api.loadArtifactPage
+      .mockResolvedValueOnce({
+        items: [{ artifact: file, id: file.ref, label: file.fileName }],
+      })
+      .mockRejectedValueOnce(unavailable);
+    const state = mount(file.ref);
+    state.query.value = file.fileName;
+    await vi.runAllTimersAsync();
+    expect(state.items.value).toHaveLength(1);
+    expect(state.selectedArtifact.value?.ref).toBe(file.ref);
+    await state.openPreview(file);
+    expect(state.previewOpen.value).toBe(true);
+    tab.dispatchEvent(new Event("visibilitychange"));
+    expect(state.previewOpen.value).toBe(false);
+    expect(state.previewText.value).toBeUndefined();
+    expect(state.items.value).toHaveLength(0);
+    expect(state.selectedArtifact.value).toBeUndefined();
+    await vi.runAllTimersAsync();
+    expect(state.query.value).toBe(file.fileName);
+    expect(platform.readArtifact).toHaveBeenCalledTimes(2);
+    expect(state.selectedRef.value).toBe("");
+  });
 
   it("скрывает результат поиска и просмотр при отзыве за пределами первой страницы", async () => {
     vi.useFakeTimers();
