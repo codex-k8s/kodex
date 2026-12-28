@@ -173,6 +173,9 @@ func (repository *Repository) Execute(ctx context.Context, input command.Command
 	if err != nil {
 		return command.Result{}, err
 	}
+	if err := retireChangedInteractionDeliveries(ctx, tx, scope.organizationID, input, outcome.result); err != nil {
+		return command.Result{}, err
+	}
 	if err := repository.reconcileWorkflowLaunches(ctx, tx, scope, launchProjects); err != nil {
 		return command.Result{}, err
 	}

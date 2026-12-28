@@ -76,6 +76,7 @@ FROM control_plane.integration_definitions WHERE stable_key='mattermost'`, conne
 		t.Fatalf("mapped identity: %v", err)
 	}
 	ackRunRef := testInteractionACK(t, ctx, repository, pool, owner, connectionRef)
+	t.Run("retire_obsolete_ACK", testInteractionACKAuthority)
 	testInteractionUnknownOutcome(t, ctx, repository, pool, ackRunRef)
 	for _, field := range []string{"team", "channel", "user", "connection"} {
 		other := message

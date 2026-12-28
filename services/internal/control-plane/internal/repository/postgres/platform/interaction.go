@@ -163,6 +163,9 @@ func (repository *Repository) ClaimInteractionDeliveries(ctx context.Context, pr
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := retireInteractionDeliveries(ctx, tx, scope.organizationID, "", ""); err != nil {
+		return nil, err
+	}
 	rows, err := tx.Query(ctx, queryInteractionClaimDeliveries, pgx.StrictNamedArgs{
 		"organization_id":   scope.organizationID,
 		"workload_instance": workloadInstance,

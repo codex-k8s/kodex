@@ -130,3 +130,125 @@ UPDATE control_plane.integration_connections connection SET credential_revision_
 		t.Fatal(err)
 	}
 }
+
+// testInteractionACKAuthority exercises revocation before and after a claim, replay after
+// a reconnect and repair of queued acknowledgements left by earlier connection versions.
+// testInteractionACKAuthority проверяет отзыв до и после выдачи аренды, повтор после
+// подключения и завершение накопившихся подтверждений от прежних версий подключения.
+func testInteractionACKAuthority(t *testing.T) {
+	ctx := t.Context()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	repository := newSyntheticRuntimeComponentRepository(t, ctx, pool)
+	service, owner := newProjectOwnerComponentService(t, ctx, repository)
+	execute := newComponentCommandExecutor(t, ctx, service, "ack-authority-")
+	actor, err := repository.ResolvePrincipal(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := command.ConnectionInput{DefinitionKey: "mattermost", Name: "ACK authority", PublicConfiguration: map[string]any{
+		"base_url": "https://mattermost.example.test", "team_name": "test-team", "channel_name": "test-channel",
+	}}
+	connection := execute(command.CreateConnection, owner, "create", nil, config).Connection
+	ref := connection.Ref
+	if _, err := pool.Exec(ctx, `UPDATE control_plane.integration_connections SET state='CONNECTED',masked_credentials_state='CONFIGURED' WHERE ref=$1`, ref); err != nil {
+		t.Fatal(err)
+	}
+	mapping := command.InteractionIdentityInput{ConnectionRef: ref, SubjectRef: actor.ActorID, ExternalTeamRef: "team-ref", ExternalChannelRef: "channel-ref", ExternalUserDigest: strings.Repeat("b", 64)}
+	bound := execute(command.BindInteractionIdentity, owner, "bind", &connection.Version, mapping).InteractionIdentity
+	testInteractionACK(t, ctx, repository, pool, owner, ref)
+	acceptor := interactionDeliveryFixturePrincipal(t, ctx, repository, "platform.interactions.messages.accept")
+	claimant := interactionDeliveryFixturePrincipal(t, ctx, repository, "platform.interactions.deliveries.claim")
+	message := command.InteractionMessageInput{ConnectionRef: ref, ExternalTeamRef: mapping.ExternalTeamRef, ExternalChannelRef: mapping.ExternalChannelRef,
+		ExternalUserDigest: mapping.ExternalUserDigest, Message: "Synthetic inbound message"}
+	accept := func(event string) {
+		t.Helper()
+		message.ExternalEventRef, message.ExternalPostRef = event, "post-"+event
+		if execute(command.AcceptInteractionMessage, acceptor, event, nil, message).Run == nil {
+			t.Fatal("missing inbound run")
+		}
+	}
+	check := func(event, state string) {
+		t.Helper()
+		var count int
+		err := pool.QueryRow(ctx, `SELECT count(*) FROM control_plane.interaction_message_receipts r
+JOIN control_plane.interaction_deliveries d ON d.acceptance_receipt_id=r.id
+WHERE r.external_event_digest=$1 AND d.state=$2 AND d.lease_ref IS NULL AND d.fence_digest IS NULL
+ AND d.lease_expires_at IS NULL AND d.workload_instance IS NULL
+ AND (d.state IN ('DUE','FAILED') OR d.completed_at IS NOT NULL)`, interactionDigest(ref, event), state).Scan(&count)
+		if err != nil || count != 1 {
+			t.Fatalf("acknowledgement %s did not reach %s: %v", event, state, err)
+		}
+	}
+	claim := func(expected int) []map[string]any {
+		t.Helper()
+		items, err := service.ClaimInteractionDeliveries(ctx, claimant, "ack-authority-worker", 32)
+		if err != nil || len(items) != expected {
+			t.Fatalf("got %d claims, want %d: %v", len(items), expected, err)
+		}
+		return items
+	}
+	revoke := func(key string) {
+		t.Helper()
+		execute(command.RevokeInteractionIdentity, owner, key, &bound.Version, command.InteractionIdentityInput{IdentityRef: bound.Ref})
+	}
+	accept("pending")
+	config.Ref = ref
+	config.Name = "Changed ACK authority"
+	if _, err := service.Execute(ctx, command.Command{Kind: command.UpdateConnection, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "ack-block-update", ExpectedVersion: &connection.Version}, Payload: config}); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("configuration change during active delivery: %v", err)
+	}
+	check("pending", "DUE")
+	connection = execute(command.SetConnectionEnabled, owner, "disable", &connection.Version, command.ConnectionInput{Ref: ref, Enabled: false}).Connection
+	check("pending", "CANCELLED")
+	check("ack-event", "SUCCEEDED")
+	connection = execute(command.UpdateConnection, owner, "update", &connection.Version, config).Connection
+	connection = execute(command.SetConnectionEnabled, owner, "enable", &connection.Version, command.ConnectionInput{Ref: ref, Enabled: true}).Connection
+	// Имитируем успешную проверку внешнего канала и восстановление разрешения.
+	if _, err := pool.Exec(ctx, `UPDATE control_plane.integration_connections SET state='CONNECTED' WHERE ref=$1`, ref); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE control_plane.integration_grants SET enabled=true WHERE ref='ack_inbound_grant'`); err != nil {
+		t.Fatal(err)
+	}
+	revoke("withdraw")
+	bound = execute(command.BindInteractionIdentity, owner, "rebind", &connection.Version, mapping).InteractionIdentity
+	claim(0)
+	if _, err := service.Execute(ctx, command.Command{Kind: command.AcceptInteractionMessage, Principal: acceptor, Mutation: value.Mutation{IdempotencyKey: "ack-replay-pending"}, Payload: message}); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("replayed retired receipt: %v", err)
+	}
+	accept("retry")
+	failed := claim(1)[0]
+	completer := interactionDeliveryFixturePrincipal(t, ctx, repository, "platform.interactions.deliveries.complete")
+	execute(command.CompleteInteractionDelivery, completer, "no-effect", nil, command.InteractionDeliveryInput{
+		DeliveryRef: stringMap(failed, "deliveryRef"), LeaseRef: stringMap(failed, "leaseRef"), Fence: stringMap(failed, "fence"),
+		Generation: failed["generation"].(int64), ConfirmedNoEffect: true, SafeErrorCode: "INTERACTION_UNAVAILABLE"})
+	check("retry", "FAILED")
+	accept("issued")
+	active := claim(1)[0]
+	accept("queued")
+	revoke("withdraw-live")
+	check("issued", "UNKNOWN_OUTCOME")
+	check("queued", "CANCELLED")
+	check("retry", "CANCELLED")
+	if _, err := service.Execute(ctx, command.Command{Kind: command.CompleteInteractionDelivery, Principal: completer, Mutation: value.Mutation{IdempotencyKey: "ack-late-complete"},
+		Payload: command.InteractionDeliveryInput{DeliveryRef: stringMap(active, "deliveryRef"), LeaseRef: stringMap(active, "leaseRef"), Fence: stringMap(active, "fence"),
+			Generation: active["generation"].(int64), Success: true, ExternalTeamRef: "team-ref", ExternalChannelRef: "channel-ref", ExternalPostRef: "result", ExternalThreadRef: "post-issued"}}); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("obsolete lease completed: %v", err)
+	}
+	if _, err := service.Execute(ctx, command.Command{Kind: command.UpdateConnection, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "ack-block-unknown", ExpectedVersion: &connection.Version}, Payload: config}); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("configuration change during unresolved delivery: %v", err)
+	}
+	execute(command.BindInteractionIdentity, owner, "bind-current", &connection.Version, mapping)
+	accept("old-version")
+	if _, err := pool.Exec(ctx, `UPDATE control_plane.integration_connections SET version=version+1 WHERE ref=$1`, ref); err != nil {
+		t.Fatal(err)
+	}
+	claim(0)
+	claim(0)
+	check("old-version", "CANCELLED")
+	check("issued", "UNKNOWN_OUTCOME")
+	check("pending", "CANCELLED")
+}

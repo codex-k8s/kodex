@@ -58,7 +58,7 @@ func checkMattermostUpgrade(t *testing.T, connected bool) {
 		return state
 	}
 	before := read()
-	for _, version := range []int64{20261228000100, 20261228000200, 20261228000200} {
+	for _, version := range []int64{20261228000100, 20261228000200, 20261228000250, 20261228000300, 20261228000300} {
 		if err := goose.UpToContext(ctx, db, "migrations", version); err != nil {
 			t.Fatal("advance schema", err)
 		}
