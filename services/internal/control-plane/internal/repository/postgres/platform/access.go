@@ -1089,7 +1089,7 @@ func (repository *Repository) bootstrapAccess(ctx context.Context, tx pgx.Tx, or
 		all = append(all, definition.Key)
 		// Approval must be delegated explicitly on fresh installations as well as upgrades.
 		// Решения по маршрутам требуют явного делегирования и при установке, и при обновлении.
-		if definition.Key != routeApprovalPermission {
+		if !requiresOwnerGrant(definition.Key) {
 			administrators = append(administrators, definition.Key)
 		}
 	}
@@ -1244,7 +1244,7 @@ func (repository *Repository) changeAccessBinding(ctx context.Context, tx pgx.Tx
 	}
 	// A role editor cannot delegate the dedicated installation decision to themselves or a group.
 	// Редактор ролей не может выдать отдельное право решения по установке себе или группе.
-	if slices.Contains(roleVersion.PermissionKeys, routeApprovalPermission) && current.role != "OWNER" {
+	if slices.ContainsFunc(roleVersion.PermissionKeys, requiresOwnerGrant) && current.role != "OWNER" {
 		return commandOutcome{}, errs.ErrForbidden
 	}
 	if err := access.ValidateBinding(payload, roleVersion, time.Now().UTC()); err != nil {

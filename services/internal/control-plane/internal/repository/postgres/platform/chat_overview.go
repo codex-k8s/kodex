@@ -67,3 +67,11 @@ func commitChatOverview(ctx context.Context, tx pgx.Tx, current scope, projectID
 	}
 	return nil
 }
+
+// requiresOwnerGrant excludes sensitive permissions from the default administrator
+// role and prevents role editors from assigning them to themselves or their groups.
+// requiresOwnerGrant исключает особые права из базовой роли администратора
+// и не позволяет редакторам ролей присваивать их себе или своим группам.
+func requiresOwnerGrant(permission string) bool {
+	return permission == routeApprovalPermission || permission == "chat.overview" || permission == "support.view"
+}

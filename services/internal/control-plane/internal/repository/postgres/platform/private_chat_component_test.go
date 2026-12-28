@@ -122,6 +122,43 @@ func TestPrivateAgentChatComponent(t *testing.T) {
 		if _, err := service.ReadSharedChat(ctx, peer, ref, "", true); !errors.Is(err, errs.ErrForbidden) {
 			t.Fatalf("peer direct read: %v", err)
 		}
+		t.Run("administrator requires a live separate grant", func(t *testing.T) {
+			candidate := platformrepo.ProofPrincipalInput{
+				ExternalActorID: "20000000-0000-4000-8000-000000002543", ExternalTenantID: "20000000-0000-4000-8000-000000000002",
+				ExternalDisplayName: "Chat Supervisor", CallerWorkload: "control-api-gateway", Operation: "platform.query.shared-chats.list",
+			}
+			if _, err := repository.ResolveProofAuthority(ctx, candidate); !errors.Is(err, errs.ErrForbidden) {
+				t.Fatalf("unbound supervisor: %v", err)
+			}
+			accounts, _, err := service.ListPlatformMembershipCandidates(ctx, owner, query.Filter{Query: candidate.ExternalDisplayName, Page: query.Page{Size: 20}})
+			if err != nil || len(accounts) != 1 {
+				t.Fatalf("supervisor candidates: %v", err)
+			}
+			execute(command.AddPlatformMembership, owner, "supervisor", nil, command.PlatformMembershipInput{UserRef: accounts[0].Ref, Role: "ADMINISTRATOR", Active: true})
+			admin := resolvedTestPrincipal(t, ctx, repository, candidate, "control-api-gateway")
+			checkDenied := func() {
+				t.Helper()
+				if _, err := service.ListSharedChats(ctx, admin, "", "", project.Ref, true); !errors.Is(err, errs.ErrForbidden) {
+					t.Fatalf("administrator list without grant: %v", err)
+				}
+				if _, err := service.ReadSharedChat(ctx, admin, ref, "", true); !errors.Is(err, errs.ErrForbidden) {
+					t.Fatalf("administrator direct read without grant: %v", err)
+				}
+			}
+			checkDenied()
+			role := createRoleImageAccessRole(t, ctx, service, owner, "chat-supervisor-role", "Chat overview", []string{"chat.overview"}, []string{"ORGANIZATION"})
+			binding := createRoleImageAccessBinding(t, ctx, service, owner, "chat-supervisor-grant", accounts[0].Ref, role.CurrentVersion.Ref, entity.AccessScope{Kind: "ORGANIZATION"})
+			page, err := service.ListSharedChats(ctx, admin, "", "", project.Ref, true)
+			if err != nil || !page.CanOverview || len(page.Items) != 1 {
+				t.Fatalf("administrator overview with grant: %v %d", err, len(page.Items))
+			}
+			if history, err := service.ReadSharedChat(ctx, admin, ref, "", true); err != nil || len(history.Items) == 0 {
+				t.Fatalf("administrator read with grant: %v", err)
+			}
+			denied(admin)
+			execute(command.RevokeAccessBinding, owner, "revoke-supervisor", &binding.Version, command.AccessBindingInput{BindingRef: binding.Ref})
+			checkDenied()
+		})
 
 		cur, err := service.GetChatShare(ctx, member, ref)
 		if err != nil || cur.Version != 1 || cur.Audience != "PRIVATE" {
