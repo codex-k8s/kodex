@@ -4,7 +4,7 @@ title: Завершение API при независимом релизе
 type: operations
 status: approved
 owner: SRE
-version: 1.2.12
+version: 1.2.13
 updated: 2026-12-29
 ---
 
@@ -208,6 +208,23 @@ HTTP-пробы остаётся FAIL независимо от последую
 
 [Наблюдения на локальном стенде для перехода 130 → 131](../acceptance/iteration-2543.md#переход-130--131).
 
+Проверить отдельные отказы локально можно в
+`services/internal/internal-rpc-authority` следующей командой.
+
+```bash
+go test -race -count=1 -run '^Test(DurableFreshness.*|FreshnessAdopts.*|KeyRotation.*|NormalRotationTransforms.*|MaintainServedSnapshot.*|ReplacementFailurePreserves.*|RefreshTimeoutChecks.*|CancelledSnapshot.*)$' \
+  ./internal/app ./internal/domain/service ./internal/publisher
+```
+
+[Издатель](../../services/internal/internal-rpc-authority/internal/publisher/graph_history_test.go)
+проверяет три последовательные публикации и продолжение после сбоя без
+повторной замены. [Потребитель](../../services/internal/internal-rpc-authority/internal/app/snapshot_maintenance_test.go)
+при таймауте обновления отдельно проверяет действующую квитанцию.
+[Истечение срока и недоступность БД](../../services/internal/internal-rpc-authority/internal/domain/service/authority_freshness_test.go)
+должны закрывать доступ. В этих проверках хранилища и ошибки доставки
+моделируются. Непрерывность пользовательского запроса во время ротации
+проверяется отдельно на установке.
+
 ### Замена одной службы оператора
 
 На локальной установке `k3d-kodex` вкладки «Копия базы» и «Доступность»
@@ -397,6 +414,38 @@ Linux, Bubblewrap с пользовательскими пространства
 Kubernetes, почта, сеть узла и пользовательские сессии приложения в проверку
 не входят.
 
+### Отказ отставшей реплики при смене ключей черновиков
+
+Проверку выполняют в двух частях с синтетическими ключами.
+Они разделяют сбой записи при смене версии и запоздалое получение
+уже подтверждённого набора отдельной репликой.
+
+1. [Проверка API](../../scripts/tests/secret-draft-key-recovery-api-test.py)
+   запускается командой `make test-secret-draft-key-recovery-api`.
+   Для `KODEX_DRAFT_RECOVERY_TEST_IMAGE` нужен идентификатор уже загруженного
+   образа K3s. Одноразовый сервер работает без сети и агента. При смене UID
+   или `resourceVersion` между чтением и записью замена отклоняется. Прежние
+   ключи и счётчики должны остаться на месте. После успешной ротации
+   пересоздаётся только рабочее пространство имён одноразовой установки.
+   Восстановление из старого набора запрещено, из подтверждённой копии
+   восстанавливаются точные байты. Подтверждение брокера моделирует оснастка.
+2. [Проверка брокера](../../services/internal/secret-broker/internal/app/secret_drafts_test.go)
+   запускается из `services/internal/secret-broker` командой
+   `go test -race -count=1 -run '^TestSecretDraftCompositionEncryptedLifecycleAndReadiness$' ./internal/app`.
+   Для проекта и организации проверяется сохранение с первой версией ключа.
+   Подготовка второго набора не снимает готовность первой реплики.
+   После записи второй версии в общий реестр ключей отставшая реплика должна
+   вернуть `Unavailable`, пока не получит этот набор. Обновлённая реплика
+   проверяет и публикует сохранённый черновик с исходным содержимым,
+   следующий сохраняет уже со второй версией. Отставшая реплика возвращает
+   готовность после получения того же набора. Операции брокера выполняются
+   с настоящими файлами ключей. Ответы владельца состояния и хранение
+   объектов Kubernetes моделируются локально.
+
+Общий порядок работы с копиями описан в [руководстве по черновикам](secret-drafts-1068.md).
+Проверки не измеряют срок доставки проекции в работающий Pod и не подтверждают
+доступность всего брокера при одновременном отказе всех реплик.
+
 ### Уровень подтверждения
 
 В колонке проверки **С** означает статическую сверку. Для неё работа под
@@ -412,6 +461,8 @@ Kubernetes, почта, сеть узла и пользовательские с
 | Л2 | На `fa108c13e` локально прошли все тесты шлюза, сборка, `go vet` и `go test -race` для WebSocket и приложения. В [тесте начальной загрузки](../../services/external/control-api-gateway/internal/transport/websocket/platform_bootstrap_test.go) на девять тестовых подключений пришлось девять чтений обзора при стабильном курсоре. За 45 проверок связи не было повторных чтений каталогов. [Тесты сигналов](../../services/external/control-api-gateway/internal/transport/websocket/platform_dispatch_test.go) проверили порядок, границы группы, отказ и отмену. | Повторить реальную нагрузку из строки Сб1. Отдельно измерить случай изменения курсора во время загрузки, когда подготовленные страницы отбрасываются и читаются заново. |
 | Л3 | [Сверка плана готовности](https://github.com/codex-k8s/kodex/blob/f7affb1c7fa46cad2139bc67267fe7a125b4f87e/docs/acceptance/operations-2529.md#L720-L726) проверила права, версию, потерю ответа и повторы на отдельной БД и тестовых данных интерфейса. | Применить план на отдельной установке с исходным интервалом менее 10 с. |
 | Л4 | [Изолированная проверка DNS и HTTPS](#отказ-dns-одной-интеграции) проверяет потерю ответов DNS, посторонний адрес и возврат при сохранении установленных и новых соединений соседа. | Смена проекции в кластере и непрерывность запросов другим службам при отказе внешнего DNS. |
+| Л5 | [Смена ключей черновиков](#отказ-отставшей-реплики-при-смене-ключей-черновиков) проверяет отказ записи, возврат из копии и чтение предыдущего поколения во время отказа отставшей реплики. | Работающий брокер с настоящей доставкой ключей под нагрузкой при отказе одной реплики. |
+| Л6 | [Отдельные отказы при ротации RPC](#что-произойдёт-с-панелью-при-ротации-прав-rpc) проверяют границы действия квитанции, смену поколений и возобновление операции на уровне компонентов. | Непрерывная передача между работающими службами при потере связи одной реплики с издателем. |
 | Ст1 | [Смена шлюза](https://github.com/codex-k8s/kodex/blob/f7affb1c7fa46cad2139bc67267fe7a125b4f87e/docs/acceptance/operations-2529.md#L937-L941) сначала дала `1006`. В следующем окне на `20200715b` с 21:06:08 до 21:09:05 семь вкладок получили десять закрытий `1012` и восстановили соединения. Среди 166 записей API не было 4xx и 5xx. При [замене CP](https://github.com/codex-k8s/kodex/blob/f7affb1c7fa46cad2139bc67267fe7a125b4f87e/docs/acceptance/operations-2529.md#L956-L959) отмечены 13 отменённых браузером чтений. | Сквозная непрерывность событий, однократность записи при обрыве, принудительное завершение и потеря узла. |
 | Ст2 | [Управление допуском](https://github.com/codex-k8s/kodex/blob/f7affb1c7fa46cad2139bc67267fe7a125b4f87e/docs/acceptance/operations-2529.md#L113-L121) и [передача управления](https://github.com/codex-k8s/kodex/blob/f7affb1c7fa46cad2139bc67267fe7a125b4f87e/docs/acceptance/operations-2529.md#L713-L718) проверены в браузере. Компонентный тест на `439810267` сравнил активную и ожидающую работу. При имитации [недоступного основного маршрута](https://github.com/codex-k8s/kodex/blob/f7affb1c7fa46cad2139bc67267fe7a125b4f87e/docs/acceptance/operations-2529.md#L622-L630) одна вкладка перешла на временный сервис. | Проверить длительную очередь с конкурирующими запусками и право записи при полном отказе основного входа. Пробу одной вкладки нельзя засчитывать за остановку всей установки. |
 | Ст3 | [Ротация 128 → 129](https://github.com/codex-k8s/kodex/blob/f7affb1c7fa46cad2139bc67267fe7a125b4f87e/docs/acceptance/operations-2529.md#L913-L920) дала **подтверждённый перерыв**. Между началом остановки API в 20:30:10 и возвратом селектора в 20:48:15 прошло 18 мин 05 с. Сервис отвечал на проверку связи, чтение панели вернуло 502. Истёк срок наблюдения, независимое чтение подтвердило RETIRED без повторной записи. После 401 потребовался повторный вход. | Длительность полной недоступности пользователю и минимально необходимое окно неизвестны. Проверить совместимую ротацию без закрытия входа и отказ каждого участника. |
@@ -462,14 +513,14 @@ Kubernetes, почта, сеть узла и пользовательские с
 | Профили #2531 | Путь от команды или триггера | Причина, область и окно | Подготовка и возврат | Проверка |
 | --- | --- | --- | --- | --- |
 | `ключи запуска`, `материалы доверия`, `наблюдатель доверия` | [fresh-install-key-material/main.go](../../services/internal/internal-rpc-authority/cmd/fresh-install-key-material/main.go), [authority-executable-readback.mjs](../../tools/release/authority-executable-readback.mjs), [authority-freshness-job-proof-watcher.mjs](../../tools/release/authority-freshness-job-proof-watcher.mjs) | Без перерыва для формирования материалов и наблюдения за проверочным заданием. Обслуживание начинается только после первого подтверждения ключей. Потеря наблюдателя оставляет неизвестный исход. | Зафиксировать точный бинарный файл, экземпляр и ревизию. Восстановить наблюдение прежнего Job, не создавать другой набор ключей при потере ответа. | С |
-| `запуск доверия`, `наблюдение доверия`, `наблюдение ротации` | [cli/main.go](../../services/internal/internal-rpc-authority/cmd/cli/main.go), [internal-rpc-authority-publisher/main.go](../../services/internal/internal-rpc-authority/cmd/internal-rpc-authority-publisher/main.go), [internal-rpc-authority-verifier/main.go](../../services/internal/internal-rpc-authority/cmd/internal-rpc-authority-verifier/main.go) | Статус и наблюдение доступны без остановки. При перезапуске издателя, issuer, verifier, агента выдачи, подготовки сокета или аттестатора возможна пауза RPC до подтверждения свежего снимка. Одновременное истечение у всех потребителей блокирует весь доступ. | Замещать последовательно. Требовать подтверждение от каждого нужного экземпляра и проверку рабочего RPC. При истечении срока снимка остановить дальнейшую замену, восстановить доставку текущей версии. | Ст3 |
-| `активация доверия`, `доставка доверия`, `обслуживание`, `прерывание ротации` | [authority-freshness-transition.mjs](../../tools/release/authority-freshness-transition.mjs), [authority-sidecar-rollout.mjs](../../tools/release/authority-sidecar-rollout.mjs), [authority-rotation-transition.mjs](../../tools/release/authority-rotation-transition.mjs), [control-plane-policy-projection.mjs](../../tools/release/control-plane-policy-projection.mjs) | Поэтапная замена для совместимой доставки с перекрытием. Несовместимый переход политики с закрытием входа прерывает весь доступ до активации, подтверждения и возврата трафика. Истёкшая квитанция активации увеличивает окно. | До начала подготовить источник и кандидата. Команда abort допустима лишь при разрешённой фазе намерения. После продвижения читать status, продолжать прежнюю операцию вперёд. Проверить RETIRED, контролируемую проекцию и работающий RPC. | Ст3 |
+| `запуск доверия`, `наблюдение доверия`, `наблюдение ротации` | [cli/main.go](../../services/internal/internal-rpc-authority/cmd/cli/main.go), [internal-rpc-authority-publisher/main.go](../../services/internal/internal-rpc-authority/cmd/internal-rpc-authority-publisher/main.go), [internal-rpc-authority-verifier/main.go](../../services/internal/internal-rpc-authority/cmd/internal-rpc-authority-verifier/main.go) | Статус и наблюдение доступны без остановки. При перезапуске издателя, issuer, verifier, агента выдачи, подготовки сокета или аттестатора возможна пауза RPC до подтверждения свежего снимка. Одновременное истечение у всех потребителей блокирует весь доступ. | Замещать последовательно. Требовать подтверждение от каждого нужного экземпляра и проверку рабочего RPC. При истечении срока снимка остановить дальнейшую замену, восстановить доставку текущей версии. | Л6, Ст3 |
+| `активация доверия`, `доставка доверия`, `обслуживание`, `прерывание ротации` | [authority-freshness-transition.mjs](../../tools/release/authority-freshness-transition.mjs), [authority-sidecar-rollout.mjs](../../tools/release/authority-sidecar-rollout.mjs), [authority-rotation-transition.mjs](../../tools/release/authority-rotation-transition.mjs), [control-plane-policy-projection.mjs](../../tools/release/control-plane-policy-projection.mjs) | Поэтапная замена для совместимой доставки с перекрытием. Несовместимый переход политики с закрытием входа прерывает весь доступ до активации, подтверждения и возврата трафика. Истёкшая квитанция активации увеличивает окно. | До начала подготовить источник и кандидата. Команда abort допустима лишь при разрешённой фазе намерения. После продвижения читать status, продолжать прежнюю операцию вперёд. Проверить RETIRED, контролируемую проекцию и работающий RPC. | Л6, Ст3 |
 | `возврат доверия` | [authority-freshness-outage.mjs](../../tools/release/authority-freshness-outage.mjs), [authority-reader-recovery.mjs](../../tools/release/authority-reader-recovery.mjs) | Частичное ограничение. Искусственное исключение пути к издателю проверяет отказ потребителя. Удержание сетевого разрыва 31–60 с, обычно 40 с, затем время восстановления свежести. | Только на изолированной копии с резервной репликой. Прекратить при отказе соседей. Вернуть точные правила по UID и плану, проверить квитанцию и защищённое чтение. | С |
 | `происхождение` | [authority-legacy-provenance-repair.mjs](../../tools/release/authority-legacy-provenance-repair.mjs), [cli/main.go](../../services/internal/internal-rpc-authority/cmd/cli/main.go) | Ограничение функции при неполном происхождении прежней ревизии до подтверждения цепочки. Ремонт меняет авторитетные сведения. | Проверить ожидаемое прежнее состояние и актуальный источник. При расхождении прекратить, не выпускать прежний снимок для обхода защиты от отката. | С |
 | `выдача полномочий`, `связанные токены` | [artifact-retention-issuer-migration.mjs](../../tools/release/artifact-retention-issuer-migration.mjs), [artifact-retention-issuer-inputs.mjs](../../tools/release/artifact-retention-issuer-inputs.mjs), [paired-token-native-join.mjs](../../tools/release/paired-token-native-join.mjs), [paired-token-native-cas.mjs](../../tools/release/paired-token-native-cas.mjs) | Ограничение функции при смене выдачи полномочий архивным операциям. Для согласованной пары токенов этап с нулевыми репликами потребителя при участии CP блокирует платформу до совместного запуска. | Подготовить обоих получателей и проверить отсутствие старых исполнителей. При неполной смене оставить получателя закрытым и продолжить по журналу той же пары. Проверить точные права без возврата старой версии. | С |
 | `начало восстановления доверия`, `восстановление доверия`, `завершение восстановления доверия` | [internal-rpc-authority-restore-operator/main.go](../../services/internal/internal-rpc-authority/cmd/internal-rpc-authority-restore-operator/main.go), [internal-rpc-authority-restore-pitr/main.go](../../services/internal/internal-rpc-authority/cmd/internal-rpc-authority-restore-pitr/main.go), [internal-rpc-authority-restore/runtime.yaml](../../deploy/k8s/base/internal-rpc-authority-restore/runtime.yaml), [restore_jobs.go](../../services/internal/internal-rpc-authority/internal/app/restore_jobs.go), [restore_pitr.go](../../services/internal/internal-rpc-authority/internal/app/restore_pitr.go) | Полный перерыв при восстановлении БД доверия от устойчивого запрета старой записи до подтверждения восстановленного состояния. Плановое выполнение оператора отключено. Задание PITR проверяет фазу каждую минуту, recovery сверяет ограждение каждые 5 мин. | Вручную связать prepare с копией и целью. PITR исполнять только в PREPARED. После сбоя сверить действие в журнале и запрет прежних писателей. complete после независимого подтверждения результата, новой выдачи и готовности читателей. | С |
 | `вход и сертификаты`, `материалы` | [identity/bootstrap.sh](../../infra/identity/bootstrap.sh), [configure-keycloak.sh](../../tools/deploy/configure-keycloak.sh), [materialize-secrets.sh](../../tools/install/materialize-secrets.sh), [certificates.yaml](../../deploy/k8s/base/platform-state/certificates.yaml) | Ограничение для входа или конкретного TLS-соединения. При общей недоверенной цепочке возможна полная недоступность. Автопродление зависит от renewBefore каждого Certificate. Запись Secret и загрузка новой версии процессом могут расходиться. | Сначала распространить доверие к следующей цепочке, сменить сертификаты по одному. Проверить фактические SNI, срок, новый вход, обновление сеанса и mTLS. При потере проверки оставить действующее перекрытие, перевыпустить правильный материал. | С |
-| `ключи черновиков`, `смена ключей`, `возврат ключей` | [bootstrap-secret-drafts.sh](../../tools/install/bootstrap-secret-drafts.sh), [draft-key-recovery.py](../../tools/install/draft-key-recovery.py), [secret-draft-keys/main.go](../../services/internal/secret-broker/cmd/secret-draft-keys/main.go) | Ограничение для работы с черновиками до подтверждения набора ключей брокером. Утрата предыдущего ключа делает соответствующие записи нечитаемыми. | Разделять ensure, rotate и восстановление сохранённого набора. Проверить прежнюю ревизию, резерв и guard. Не создавать другой набор после тайм-аута. Прочитать фактическую ревизию и подтвердить чтение прежнего черновика. | С |
+| `ключи черновиков`, `смена ключей`, `возврат ключей` | [bootstrap-secret-drafts.sh](../../tools/install/bootstrap-secret-drafts.sh), [draft-key-recovery.py](../../tools/install/draft-key-recovery.py), [secret-draft-keys/main.go](../../services/internal/secret-broker/cmd/secret-draft-keys/main.go) | Ограничение для работы с черновиками до подтверждения набора ключей брокером. Утрата предыдущего ключа делает соответствующие записи нечитаемыми. | Разделять ensure, rotate и восстановление сохранённого набора. Проверить прежнюю ревизию, резерв и guard. Не создавать другой набор после тайм-аута. Прочитать фактическую ревизию и подтвердить чтение прежнего черновика. | Л5, С |
 | `данные Secret`, `загрузка Kubernetes`, `файл Kubernetes`, `локальный вход` | [managed-kubernetes-resource-material.py](../../tools/dev/managed-kubernetes-resource-material.py), [managed-kubernetes-identity.py](../../tools/dev/managed-kubernetes-identity.py), [protected-secret-input.mjs](../../tools/dev/protected-secret-input.mjs) | Без перерыва для локальной подготовки, экспорта и передачи по разовому допуску. Замена используемого материала ограничит конкретного потребителя до синхронизации. | Проверить получателя и версию без вывода содержимого. При неопределённости закрыть доступ, сверить результат, не посылать секрет повторно по старому допуску. | С |
 | `локальные секреты` | [runtime-secret-maintenance.sh](../../tools/dev/runtime-secret-maintenance.sh), [runtime-secret-maintenance/main.go](../../services/internal/control-plane/cmd/runtime-secret-maintenance/main.go), [reset-local.sh](../../tools/dev/reset-local.sh) | План выполняется без перерыва. Очистка ошибочно отнесённого к остаткам материала лишит функцию доступа. Сброс локальной установки прекращает работу с потерей состояния. | Подтвердить точные ссылки, отсутствие владельца и резерв. После неизвестной записи перечитать зависимости. Сброс применять отдельно только к разрешённой одноразовой цели. | С |
 

@@ -181,7 +181,8 @@ func composedDraftKubernetes(t *testing.T, namespace, guardName string) *fake.Cl
 // модели.
 func TestSecretDraftCompositionEncryptedLifecycleAndReadiness(t *testing.T) {
 	for _, scope := range []cp.RuntimeResourceScopeKind{cp.RuntimeResourceScopeKind_RUNTIME_RESOURCE_SCOPE_KIND_PROJECT, cp.RuntimeResourceScopeKind_RUNTIME_RESOURCE_SCOPE_KIND_ORGANIZATION} {
-		t.Run(scope.String(), func(t *testing.T) { testScopedSecretDraftComposition(t, scope) })
+		t.Run(scope.String(), func(t *testing.T) { testScopedSecretDraftComposition(t, scope, false) })
+		t.Run(scope.String()+"/rotate", func(t *testing.T) { testScopedSecretDraftComposition(t, scope, true) })
 	}
 }
 
@@ -191,7 +192,9 @@ func TestSecretDraftCompositionEncryptedLifecycleAndReadiness(t *testing.T) {
 // testScopedSecretDraftComposition проверяет recovery readiness, SAVE clearing/encrypted staging,
 // VALIDATE/PUBLISH, foreign recovery refusal, exact KEEP projection consumption и последующий discarded
 // draft без изменения published source; owner authority остаётся подменённой.
-func testScopedSecretDraftComposition(t *testing.T, scope cp.RuntimeResourceScopeKind) {
+// Rotation leaves one replica on the old file while a second reads the first draft and encrypts the next.
+// При ротации одна реплика сохраняет прежний файл, вторая читает первый черновик и шифрует следующий.
+func testScopedSecretDraftComposition(t *testing.T, scope cp.RuntimeResourceScopeKind, rotate bool) {
 	ctx := context.Background()
 	// stagedNamespace, runtimeNamespace and guardName pin separate fake storage scopes and the exact durable-guard name.
 	// stagedNamespace, runtimeNamespace и guardName закрепляют разные fake storage scopes и exact durable-guard name.
@@ -227,8 +230,9 @@ func testScopedSecretDraftComposition(t *testing.T, scope cp.RuntimeResourceScop
 	if scope == cp.RuntimeResourceScopeKind_RUNTIME_RESOURCE_SCOPE_KIND_ORGANIZATION {
 		owner.work.Draft.ProjectRef = ""
 	}
-	service, err := composeSecretDrafts(Config{ClaimantID: "pod_composition", MaximumSecretBytes: 1024, RuntimeNamespace: runtimeNamespace,
-		DraftNamespace: stagedNamespace, DraftKeyGuardName: guardName, DraftKeyringFile: keyring}, owner, runtimeStore, observability.NewSecretDrafts(), client)
+	config := Config{ClaimantID: "pod_composition", MaximumSecretBytes: 1024, RuntimeNamespace: runtimeNamespace,
+		DraftNamespace: stagedNamespace, DraftKeyGuardName: guardName, DraftKeyringFile: keyring}
+	service, err := composeSecretDrafts(config, owner, runtimeStore, observability.NewSecretDrafts(), client)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,6 +265,38 @@ func testScopedSecretDraftComposition(t *testing.T, scope cp.RuntimeResourceScop
 	objects, err := client.CoreV1().Secrets(runtimeNamespace).List(ctx, metav1.ListOptions{})
 	if err != nil || len(objects.Items) != 0 {
 		t.Fatal("save published an active secret")
+	}
+	if owner.work.Encrypted.GetEncryptionKeyGeneration() != 1 {
+		t.Fatal("first save did not use the initial generation")
+	}
+	stale := server
+	if rotate {
+		// Both consumers use the same Kubernetes guard. Only the replacement has received revision two.
+		// Обе реплики используют общий счётчик Kubernetes. Новую ревизию получила только замещающая.
+		config.ClaimantID = "pod_replacement"
+		config.DraftKeyringFile = filepath.Join(directory, "second.json")
+		if err := stagingcrypto.RotateFile(keyring, config.DraftKeyringFile, 1); err != nil {
+			t.Fatal(err)
+		}
+		if ready, err := stale.CheckSecretDraftReadiness(ctx, nil); err != nil || !ready.GetReady() {
+			t.Fatal("offline rotation interrupted the serving replica")
+		}
+		service, err = composeSecretDrafts(config, owner, runtimeStore, observability.NewSecretDrafts(), client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := service.ReconcileOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		server = &transport.Server{}
+		transport.WithDraftCommands(service)(server)
+		if ready, err := server.CheckSecretDraftReadiness(ctx, nil); err != nil || !ready.GetReady() {
+			t.Fatal("replacement did not confirm rotation")
+		}
+		if _, err := stale.CheckSecretDraftReadiness(ctx, nil); status.Code(err) != codes.Unavailable {
+			t.Fatal("stale replica survived durable key advancement")
+		}
+		owner.work.ClaimantId = config.ClaimantID
 	}
 	owner.work.Kind = cp.RuntimeSecretDraftOperationKind_RUNTIME_SECRET_DRAFT_OPERATION_KIND_VALIDATE
 	owner.work.OperationRef = "operation_validate"
@@ -332,6 +368,26 @@ func testScopedSecretDraftComposition(t *testing.T, scope cp.RuntimeResourceScop
 	owner.work.OperationRef, owner.work.TargetRevision = "operation_save_next", 0
 	if _, err := server.SaveSecretDraft(ctx, &broker.SaveSecretDraftRequest{OperationGrant: "synthetic-grant", Value: bytes.Clone(fixture)}); err != nil {
 		t.Fatalf("save next draft failed: %v", err)
+	}
+	if rotate {
+		if owner.work.Encrypted.GetEncryptionKeyGeneration() != 2 {
+			t.Fatal("next save reused the previous encryption generation")
+		}
+		if _, err := stale.CheckSecretDraftReadiness(ctx, nil); status.Code(err) != codes.Unavailable {
+			t.Fatal("stale replica recovered before key delivery")
+		}
+		// Deliver the same confirmed revision to the lagging replica without rotating again.
+		// Отставшая реплика получает ту же подтверждённую ревизию без повторной ротации.
+		delivery := filepath.Join(directory, "delivery.json")
+		if err := stagingcrypto.CopyFile(config.DraftKeyringFile, delivery); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(delivery, keyring); err != nil {
+			t.Fatal(err)
+		}
+		if ready, err := stale.CheckSecretDraftReadiness(ctx, nil); err != nil || !ready.GetReady() {
+			t.Fatal("replica did not recover after exact key delivery")
+		}
 	}
 	owner.work.Kind = cp.RuntimeSecretDraftOperationKind_RUNTIME_SECRET_DRAFT_OPERATION_KIND_DISCARD
 	owner.work.OperationRef, owner.work.TargetRevision = "operation_discard", 0
