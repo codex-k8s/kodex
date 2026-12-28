@@ -304,9 +304,33 @@ def main():
             import portable_components
             portable_components.ComponentsPanel(root, values["state"].get())
 
-    components = ttk.Button(target, text="Установка по компонентам…", command=open_components)
-    components.grid(row=target.grid_size()[1], column=0, columnspan=3, sticky="ew", padx=4, pady=4)
-    controls.append(components)
+    def open_cleanup():
+        if not busy:
+            import portable_cleanup
+            portable_cleanup.CleanupPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    def open_local_cache():
+        if not busy:
+            import portable_local_cache
+            portable_local_cache.LocalCachePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    def open_node_cache():
+        if not busy:
+            import portable_node_cache
+            portable_node_cache.NodeCachePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    local_tools = ttk.Frame(target)
+    local_tools.grid(row=target.grid_size()[1], column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    for index, (name, callback) in enumerate((("Установка по компонентам…", open_components),
+                                             ("Очистка прежней установки…", open_cleanup),
+                                             ("Локальные кэши…", open_local_cache),
+                                             ("Кэш исполнителей на узлах…", open_node_cache))):
+        row, column = divmod(index, 2)
+        local_tools.columnconfigure(column, weight=1)
+        button = ttk.Button(local_tools, text=name, command=callback)
+        button.grid(row=row, column=column, sticky="ew", padx=3, pady=3)
+        controls.append(button)
+
     access = tab("Вход и сеть")
     field(access, "identity", "Вход", options=wizard.IDENTITY)
     field(access, "tls", "HTTPS", options=wizard.TLS)
@@ -367,7 +391,14 @@ def main():
 
     capacity = ttk.Button(network_tools, text="Ресурсы локального стенда…", command=open_capacity)
 
-    for index, control in enumerate((profile_editor, kubernetes, tunnel, keys, diagnostics, sandbox, capacity)):
+    def open_local_secret():
+        if not busy:
+            import portable_local_secret
+            portable_local_secret.LocalSecretPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    local_secret = ttk.Button(network_tools, text="Секреты локального стенда…", command=open_local_secret)
+
+    for index, control in enumerate((profile_editor, kubernetes, tunnel, keys, diagnostics, sandbox, capacity, local_secret)):
         row, column = divmod(index, 3)
         network_tools.columnconfigure(column, weight=1)
         control.grid(row=row, column=column, sticky="ew", padx=3, pady=3)
@@ -545,6 +576,15 @@ def main():
     authority_restore = ttk.Button(rpc, text="Восстановление БД полномочий…", command=open_authority_restore)
     authority_restore.grid(row=7, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
     controls.append(authority_restore)
+
+    def open_trust_delivery():
+        if not busy:
+            import portable_trust_delivery
+            portable_trust_delivery.TrustDeliveryPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    trust_delivery = ttk.Button(rpc, text="Доставка доверия и издатель очистки…", command=open_trust_delivery)
+    trust_delivery.grid(row=8, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    controls.append(trust_delivery)
 
     release = tab("Выпуск")
     release_candidate = None

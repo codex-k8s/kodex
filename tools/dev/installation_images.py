@@ -144,7 +144,11 @@ def main():
     for name in ("cleanup", "helper", "image-plan", "journal"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--image-plan-sha256")
+    parser.add_argument("--observe", action="store_true")
+    parser.add_argument("--verify-plan", action="store_true")
     args = parser.parse_args()
+    if (args.observe or args.verify_plan) and (args.mode != "apply" or args.observe and args.verify_plan):
+        raise ValueError(ERROR)
     cleanup = read_private(args.cleanup, args.cleanup_sha256)
     if cleanup.get("status") != "OWNERSHIP_CLASSIFIED" or args.context != cleanup["context"]:
         raise ValueError(ERROR)
@@ -198,6 +202,16 @@ def main():
                 now = decode(command(["docker", "exec", container, path, "inspect"]))
                 allowed, _ = candidates(now, components, protected, registries)
                 by_name = {entry["name"]: entry["digest"] for entry in now}
+                if args.verify_plan:
+                    selected, preserved = candidates(now, components, protected, registries)
+                    if node["delete"] != selected or node["preserve"] != preserved:
+                        raise ValueError(ERROR)
+                    continue
+                if args.observe:
+                    if (any(record["name"] in by_name for record in node["delete"])
+                            or any(by_name.get(record["name"]) != record["digest"] for record in node["preserve"])):
+                        raise ValueError(ERROR)
+                    continue
                 for record in node["delete"]:
                     if time.monotonic() >= deadline:
                         raise ValueError(ERROR)
@@ -217,7 +231,8 @@ def main():
                     raise ValueError(ERROR)
                 journal.append({"event": "NODE_COMPLETE", "node": node["name"], "deleted": len(node["delete"]), "preserved": len(node["preserve"])})
             verify_target(cleanup, inventory(client, args.context))
-            print(json.dumps({"status": "COMPLETE", "images": sum(len(node["delete"]) for node in value["nodes"])}))
+            status = "PLAN_CURRENT" if args.verify_plan else "IMAGES_ABSENT" if args.observe else "COMPLETE"
+            print(json.dumps({"status": status, "images": sum(len(node["delete"]) for node in value["nodes"])}))
         finally:
             journal.close()
 

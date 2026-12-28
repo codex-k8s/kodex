@@ -17,7 +17,7 @@ import urllib.request
 import urllib.parse
 
 from installation_cleanup import address, digest, plan_inventory, read_private
-from installation_inventory import Client, decode, inventory, metadata
+from installation_inventory import Client, decode, inventory, metadata, write_private
 from installation_storage import erase_local_data
 
 ERROR = "Installation apply rejected: target, ownership, precondition or phase readback failed"
@@ -171,12 +171,14 @@ def read_identity(client, item, retired=()):
     return value
 
 
-def delete_one(client, item, journal):
+def delete_one(client, item, journal, *, reviewed=False):
     """Запросить адресное удаление с UID/RV и Orphan: незапланированный cascade и force запрещены."""
     current = read_identity(client, item, retired_uids(journal))
     if current is None:
         journal.append({"event": "ABSENT", "uid": item["uid"]})
         return
+    if reviewed and current["resourceVersion"] != item["resourceVersion"]:
+        raise ValueError(ERROR)
     if current["deleting"]:
         return
     body = {"apiVersion": "v1", "kind": "DeleteOptions", "propagationPolicy": "Orphan",
@@ -296,6 +298,20 @@ def verify_local_writers(plan, storage_absent=False, current_claims=None, erased
                 raise ValueError(ERROR)
 
 
+def phase_report(plan, rows, phase, executor):
+    """Связать конкретный список текущих UID и версий с утверждённым планом, этапом и исполнителем."""
+    allowed = plan["namespaces"] if phase == "namespaces" else [entry["identity"] for entry in plan["deleteCandidates"]]
+    known = {item["uid"] for item in allowed}
+    if any(item["uid"] not in known for item in rows):
+        raise ValueError(ERROR)
+    fields = ("apiVersion", "resource", "name", "namespace", "uid", "resourceVersion")
+    items = sorted(({key: item[key] for key in fields} for item in rows), key=lambda row: row["uid"])
+    if phase == "storage":
+        items = sorted(plan["physicalStorage"]["volumes"], key=lambda row: row["volumeUID"])
+    report = {"phase": phase, "plan": plan["digest"], "executor": executor, "items": items}
+    return {**report, "digest": digest(report)}
+
+
 def main():
     """Проверить committed source и точный план; execute задаётся явно, без него выполняется только preflight."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -305,7 +321,14 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--executor-sha")
+    parser.add_argument("--phase-report", type=Path)
+    parser.add_argument("--reviewed-phase-sha256")
+    parser.add_argument("--observe", action="store_true")
     args = parser.parse_args()
+    if (args.execute and (args.phase_report or args.observe)
+            or args.reviewed_phase_sha256 is not None and not args.execute
+            or args.observe and args.phase_report):
+        raise ValueError(ERROR)
     plan = read_private(args.plan, args.plan_sha256)
     baseline = read_private(args.inventory, args.inventory_sha256)
     expected = plan_inventory(baseline, plan["context"], plan["clusterUID"], [node["uid"] for node in plan["nodes"]],
@@ -343,6 +366,19 @@ def main():
                 verify_local_writers(plan, storage_absent=args.phase == "namespaces",
                                      current_claims={item["uid"] for item in rows} if args.phase == "claims" else None,
                                      erased_claims=erased_claims)
+            if args.observe:
+                if rows:
+                    raise ValueError(ERROR)
+                if args.phase == "storage":
+                    verify_local_writers(plan, storage_absent=True)
+                print(json.dumps({"status": "PHASE_ABSENT", "phase": args.phase, "plan": plan["digest"]}))
+                return
+            if args.phase_report or args.reviewed_phase_sha256 is not None:
+                report = phase_report(plan, rows, args.phase, executor)
+                if args.phase_report:
+                    write_private(args.phase_report, report)
+                elif args.reviewed_phase_sha256 != report["digest"]:
+                    raise ValueError(ERROR)
             journal.append({"event": "PREFLIGHT", "phase": args.phase, "snapshotDigest": digest(current), "count": len(rows), "executorSHA": executor})
             if args.execute:
                 deadline = time.monotonic() + 600
@@ -352,7 +388,7 @@ def main():
                     active_identity = item
                     if time.monotonic() >= deadline:
                         raise ValueError(ERROR)
-                    delete_one(client, item, journal)
+                    delete_one(client, item, journal, reviewed=args.reviewed_phase_sha256 is not None)
                 wait_absent(client, rows, journal, deadline)
                 verify_target(plan, inventory(client, args.context))
                 journal.append({"event": "PHASE_COMPLETE", "phase": args.phase, "count": len(rows)})

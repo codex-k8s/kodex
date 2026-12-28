@@ -70,9 +70,11 @@ PROFILES = {
                     "Отладка произвольного локального исполняемого файла до публикации образа требует доступа разработчика к хосту и не передаётся веб-клиенту",
                     "Проверка состава по закреплённому дайджесту"),
     "стенд": ("Подготовка, запуск и проверка стенда разработки", "Разработчик с локальным доступом",
-              "Нет", "dev.sh up → локальная установка, status и smoke → проверка, full-e2e → изолированное испытание", "Технический контур разработчика. Управление локальным кластером находится вне прав пользователя установки", "test-full-local-e2e-entrypoint"),
+              "Разработка и CI", "dev.sh up → стенд из исходников, status и smoke → проверка, full-e2e → изолированное испытание",
+              "Профиль KODEX_DEV_* запускает локальную разработку и E2E из исходников. Команда down удаляет фиксированные пространства имён без проверки принадлежности. Для оператора есть отдельная очистка по UID", "test-full-local-e2e-entrypoint"),
     "сборка": ("Сборка, генерация и проверка исходников", "Разработчик или CI",
-               "Нет", "Makefile → генерация, сборка, test-install-contract и test-web-only-release", "Техническая проверка перед выпуском. Владелец выбирает уже собранный выпуск в Администрировании", "Профиль Makefile"),
+               "Разработка и CI", "Makefile → генерация, сборка, test-install-contract и test-web-only-release",
+               "Тесты исходников и генерация контрактов требуют исходного дерева и зависимостей сборщика. Владелец проверяет и выбирает подписанный выпуск в Администрировании", "Профиль Makefile"),
     "процесс": ("Запуск сервиса или шлюза из манифеста установки", "Служебная идентичность компонента",
                 "Шаг сценария", "Мастер → Установка → развёртывание Deployment или Job → точка входа образа", "Жизненным циклом управляет Kubernetes. Оператор проверяет доступность служб в Администрировании", "Тесты модуля Go, test_portable_availability.py"),
 }
@@ -199,9 +201,12 @@ PROFILES.update({
         "portable_database → cli inspect-workspace-backup-acl и restore-workspace-backup-acl-reviewed используют SQL restore-workspace-backup-acl",
         "Настольный. Закрытый реестр версий, список недостающих прав, подтверждение и сверка в транзакции",
         "test_portable_database.py, test-workspace-backup-upgrade-postgres"),
-    "выдача полномочий": missing("Подготовить материал, объекты и специальную миграцию издателя полномочий очистки артефактов",
-        "Оператор инфраструктуры доверия, доступ к выделенным объектам Kubernetes и роли миграций", "artifact-retention-issuer-*.mjs → cli up-artifact-retention-issuer",
-        "сверка исходной схемы, план, подтверждение и проверка активации роли", "artifact-retention-issuer-migration.test.mjs"),
+    "выдача полномочий": ("Подготовить материал, объекты и специальную миграцию издателя полномочий очистки артефактов",
+        "Оператор инфраструктуры доверия с доступом к выделенным объектам Kubernetes и роли миграций",
+        "Мастер → Политика RPC → Доставка доверия и издатель очистки → Издатель очистки",
+        "portable_trust_delivery → artifact-retention-issuer-*.mjs → cli up-artifact-retention-issuer",
+        "Настольный. Сверка исходной схемы, план, подтверждение и проверка активации роли",
+        "test_portable_trust_delivery.py, artifact-retention-issuer-migration.test.mjs"),
     "наблюдение доверия": authority_step("Проверить актуальность полномочий или отслеживать её изменение",
         "Доступ читающей роли полномочий", "authority-freshness-transition.mjs → cli freshness-status, freshness-watch",
         "Версия и срок актуальности или Наблюдать 45 секунд", "go test ./cmd/cli в internal-rpc-authority"),
@@ -310,10 +315,12 @@ PROFILES.update({
         "draft-key-recovery.py → bootstrap-secret-drafts.sh restore",
         "Настольный. Только при сохранённом состоянии брокера и точном совпадении набора",
         "test_portable_keys.py, test-secret-draft-key-recovery-api"),
-    "локальные секреты": missing("Подготовить, применить план обслуживания или сбросить локальное состояние",
-        "Оператор одноразового кластера, проверенный sudo-маркер и чистая ревизия", "runtime-secret-maintenance.sh → runtime-secret-maintenance",
-        "отдельная локальная форма с проверкой кластера, планом и явным подтверждением сброса. Для production запрещено",
-        "go test ./cmd/runtime-secret-maintenance в control-plane"),
+    "локальные секреты": ("Удалить неиспользуемый Secret или сбросить локальное состояние",
+        "Оператор одноразового кластера, проверенный sudo-маркер и чистая ревизия",
+        "Мастер → Вход и сеть → Секреты локального стенда",
+        "portable_local_secret → runtime-secret-maintenance.sh → runtime-secret-maintenance",
+        "Настольный. Проверка кластера, план с UID, явное подтверждение и сверка. Только локальный стенд",
+        "test_portable_local_secret.py, go test ./cmd/runtime-secret-maintenance в control-plane"),
     "маршруты": ("Подать, отменить, одобрить или отклонить заявку на маршрут и проследить публикацию",
         "provider.account.manage. Решение принимает владелец установки или администратор с provider.route.approve при проверке организационной области",
         "/administration/providers → Заявки", "GET и POST /api/v1/provider-route-registrations, POST /{registrationRef}/cancel, /approve, /decline. Обработчик provider_catalog_online",
@@ -360,9 +367,12 @@ PROFILES.update({
         "Мастер → Установка → Установка по компонентам → Сброс пустого узла → Проверить узел, Сбросить узел",
         "reset-host.sh --confirm-destroy", "Настольный. Защита имени и загрузки узла, сверка внешнего SHA-256 копии, отдельное подтверждение и проверка удаления",
         "test_portable_components.py, install-contract-test.sh"),
-    "чистка установки": missing("Снять инвентаризацию, установить принадлежность объектов и удалить подтверждённые остатки локальной установки",
-        "Оператор целевого кластера, для образов доступ к среде исполнения контейнеров", "installation_inventory.py → installation_cleanup.py → installation_apply.py или installation_images.py",
-        "отображение принадлежности, исключение чужих объектов, подтверждение точного плана и итоговая инвентаризация", "Проверка отказа при смене UID на одноразовом стенде"),
+    "чистка установки": ("Снять инвентаризацию, установить принадлежность объектов и удалить подтверждённые остатки локальной установки",
+        "Оператор k3d с доступом к Docker и отдельным разрешением владельца на полную очистку",
+        "Мастер → Установка → Очистка прежней установки",
+        "portable_cleanup → installation_inventory.py → installation_cleanup.py → installation_apply.py или installation_images.py",
+        "Настольный. Исключения по пространствам имён, UID, версии и журнал каждой фазы. Стирание данных и установка программы проверки образов подтверждаются отдельно",
+        "test_portable_cleanup.py, test-installation-cleanup"),
     "чистка образов": internal("Проверить локальные имена и удалить выбранные образы среды исполнения",
         "Точечный доступ к среде исполнения узла", "installation_images.py → installation-runtime", "Сверка плана и результата на одноразовом узле"),
     "вход и сертификаты": ("Установить сертификаты, службу входа и параметры OIDC", "Оператор кластера, для Keycloak администратор целевой области",
@@ -478,9 +488,12 @@ PROFILES.update({
         "authority-executable-readback.test.mjs, authority-freshness-job-proof.test.mjs"),
     "наблюдатель доверия": authority_step("Начать или продолжить наблюдение за доказательством выполнения Job полномочий",
         "Оператор с допуском чтения заданий и их исполняемого файла", "authority-freshness-job-proof-watcher.mjs", "Снять доказательство исполнения задания", "authority-freshness-job-proof-watcher.test.mjs"),
-    "доставка доверия": release("Обновить схему, издателя или потребителей полномочий с проверкой готовности",
-        "authority-rotation-source-delivery, authority-distribute-status-migration, authority-publisher-image и authority-sidecar-rollout",
-        "выбор этапа доставки, план с версией и образом, подтверждение, наблюдение и допустимый возврат", "authority-sidecar-rollout.test.mjs, authority-rotation-source-delivery.cli.test.mjs"),
+    "доставка доверия": ("Обновить схему, издателя или потребителей полномочий с проверкой готовности",
+        "Оператор выпуска с правами на целевые ресурсы Kubernetes",
+        "Мастер → Политика RPC → Доставка доверия и издатель очистки → Доставка доверия",
+        "portable_trust_delivery → authority-rotation-source-delivery, authority-distribute-status-migration, authority-publisher-image и authority-sidecar-rollout",
+        "Настольный. План с версией и образом, подтверждение, наблюдение и допустимый возврат",
+        "test_portable_trust_delivery.py, authority-sidecar-rollout.test.mjs, authority-rotation-source-delivery.cli.test.mjs"),
     "возврат доверия": authority_step("Проверить нарушение доступности и восстановить чтение полномочий",
         "Оператор стенда с правами на сетевые правила или локальным доступом k3s", "authority-freshness-outage и authority-reader-recovery",
         "Проверить потерю связи на 40 секунд или Восстановить чтение полномочий", "authority-freshness-outage.test.mjs, authority-reader-recovery.test.mjs"),
@@ -636,9 +649,12 @@ PROFILES.update({
         "portable_capacity → local-node-storage.py, local-root-reserve.py, local-postgresql-cpu.py",
         "Настольный. Только локальный узел. Перенос, продолжение, исправление загрузки, возврат или удаление прежней копии подтверждаются отдельно",
         "test_portable_capacity.py"),
-    "локальные кэши": missing("Проверить принадлежность локальных артефактов сборки, перенести или очистить выбранные файлы",
-        "Владелец локальных каталогов сборки", "Аудит и очистка кэшей и архивов OCI инструментами tools/dev",
-        "инвентаризация, защита активных файлов, подтверждение по плану и повторная сверка", "Проверка сохранности активных файлов"),
+    "локальные кэши": ("Проверить принадлежность локальных артефактов сборки и очистить выбранные файлы",
+        "Владелец локальных каталогов сборки. Для образов на узлах нужен доступ к k3d-kodex и Docker",
+        "Мастер → Установка → Локальные кэши или Кэш исполнителей на узлах",
+        "portable_local_cache → local-*-cache.py, portable_node_cache → node-runner-cache.py",
+        "Настольный. Экспорт и очистка по плану. Только архив разработки #1797 исключён. transfer-own-runner-oci.py содержит закрытый список 12 исходников, discard-moved-runner-oci.py привязан к прежнему каталогу и отпечатку, discard-abandoned-runner-oci.py к SOURCES[10]. Эти три программы не принимают новые архивы установки",
+        "test_portable_local_cache.py, test_portable_node_cache.py"),
     "локальный вход": internal("Ввести защищённые данные в изолированной локальной сессии владельца",
         "Владелец локального стенда", "Приёмка SSO, подключения интеграции или проектного секрета → локальный клиент и разрешённый интерфейс",
         "Сверка отсутствия закрытых данных в журнале"),
@@ -651,6 +667,24 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_cleanup.py": {
+        "чистка установки": ("inventory", "admission", "producers", "workloads", "pods", "storage", "claims", "objects",
+                             "namespaces", "image-plan", "images", "review", "apply", "readback"),
+    },
+    "tools/install/portable_local_cache.py": {
+        "локальные кэши": ("build", "oci", "host", "go", "material", "list", "review", "apply", "readback"),
+    },
+    "tools/install/portable_node_cache.py": {
+        "локальные кэши": ("plan", "export", "review", "apply", "readback"),
+    },
+    "tools/install/portable_trust_delivery.py": {
+        "выдача полномочий": ("assets", "material", "migration", "activate-login", "preflight"),
+        "доставка доверия": ("schema", "image", "source", "sidecar", "plan", "apply", "status", "nodes", "observe", "review",
+                               "apply-migration", "observe-migration", "apply-publisher", "observe-publisher", "rollback", "receipt"),
+    },
+    "tools/install/portable_local_secret.py": {
+        "локальные секреты": ("orphan", "reset", "review", "apply", "readback"),
+    },
     "tools/install/portable_database.py": {
         "проверка БД": ("check", "control-plane", "email-bridge", "internal-rpc-authority", "review"),
         "ремонт прав копии": ("repair", "apply", "readback"),
@@ -929,6 +963,7 @@ def registered_paths():
 
     # Явные технические точки входа. Для нового пути нужен профиль даже при --write.
     add("tools/install", {
+        "восстановление установки": "portable_workload_profile.py",
         "GitHub и ARC": "configure-github.sh",
         "возврат ключей": "draft-key-recovery.py",
         "вход и сертификаты": "bootstrap-cert-manager.sh prepare-keycloak-smtp.py verify-oidc-target.sh",
@@ -939,7 +974,7 @@ def registered_paths():
         "канал": "maintenance_channel.py",
         "копия базы": "maintenance_backup.py maintenance_backup_queue.py portable_backup.py portable_rehearsal.py",
         "маршруты": "provider_catalog_online.py provider_route_review.py",
-        "мастер": "portable_desktop.py portable_wizard.py portable_operation.py",
+        "мастер": "portable_desktop.py portable_wizard.py portable_operation.py portable_local_history.py",
         "обновление установки": "portable_queue_upgrade.py",
         "материалы": (
             "egress_bootstrap_projection.py egress_secret_access.py email_projection.py generate-material.sh "
@@ -1405,13 +1440,26 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_database.py", "tools/install/portable_runtime.py", "tools/install/portable_capacity.py", "tools/install/portable_authority_restore.py", "tools/install/portable_sessions.py", "tools/install/portable_backup_run.py", "tools/install/portable_drill.py", "tools/install/portable_manual_route.py", "tools/install/portable_maintenance.py", "tools/install/portable_authority.py", "tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
-                   "tools/install/portable_sandbox.py", "tools/install/portable_diagnostics.py",
-                   "tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
-                   "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
-                   "tools/install/portable_availability.py", "tools/install/portable_backup.py", "tools/install/maintenance_backup_service.py", "tools/install/portable_policy.py",
-                   "tools/install/portable_backup_catalog.py", "tools/install/portable_restore_targets.py",
-                   "tools/install/portable_release_acquisition.py"}
+DESKTOP_ACTIONS = {
+    "tools/install/maintenance_backup_service.py", "tools/install/portable_authority.py",
+    "tools/install/portable_authority_restore.py", "tools/install/portable_availability.py",
+    "tools/install/portable_backup.py", "tools/install/portable_backup_catalog.py",
+    "tools/install/portable_backup_run.py", "tools/install/portable_capacity.py",
+    "tools/install/portable_cleanup.py", "tools/install/portable_components.py",
+    "tools/install/portable_database.py", "tools/install/portable_deployment_profile.py",
+    "tools/install/portable_desktop.py", "tools/install/portable_diagnostics.py",
+    "tools/install/portable_drill.py", "tools/install/portable_keys.py",
+    "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
+    "tools/install/portable_local_cache.py", "tools/install/portable_local_secret.py",
+    "tools/install/portable_maintenance.py", "tools/install/portable_manual_route.py",
+    "tools/install/portable_node_cache.py", "tools/install/portable_paired_release.py",
+    "tools/install/portable_policy.py", "tools/install/portable_provider.py",
+    "tools/install/portable_release_acquisition.py", "tools/install/portable_release_discovery.py",
+    "tools/install/portable_release_steps.py", "tools/install/portable_restore_targets.py",
+    "tools/install/portable_runtime.py", "tools/install/portable_sandbox.py",
+    "tools/install/portable_sessions.py", "tools/install/portable_trust_delivery.py",
+    "tools/install/provider_catalog_service.py",
+}
 
 
 def python_flags(source):
@@ -1498,11 +1546,16 @@ def scan(path, source):
                         and ast.unparse(node.targets[0]) == "OPERATIONS")
             modes.update(ast.literal_eval(node.value))
         names = {"ACTIONS"}
+        if path.endswith("/portable_trust_delivery.py"):
+            names.update(("STEPS", "TOOLS"))
+            if "from portable_maintenance import ACTIONS" in source:
+                source += "\n" + helper_source("tools/install/portable_maintenance.py")
         if path.endswith(("/portable_authority.py", "/portable_release_steps.py")):
             names.add("TOOLS")
         if path.endswith("/portable_maintenance.py"):
             names.update(("TOOLS", "IMMUTABLE", "LEGACY", "REPAIRS", "MODES"))
-        if path.endswith(("/portable_database.py", "/portable_runtime.py", "/portable_authority_restore.py", "/portable_sessions.py", "/portable_manual_route.py", "/portable_drill.py", "/portable_backup_run.py")):
+        if path.endswith(("/portable_cleanup.py", "/portable_local_cache.py", "/portable_node_cache.py",
+                          "/portable_local_secret.py", "/portable_database.py", "/portable_runtime.py", "/portable_authority_restore.py", "/portable_sessions.py", "/portable_manual_route.py", "/portable_drill.py", "/portable_backup_run.py")):
             names.add("STEPS")
         if path.endswith("/portable_capacity.py"):
             names.add("OPERATIONS")
@@ -1585,7 +1638,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.20.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.21.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "

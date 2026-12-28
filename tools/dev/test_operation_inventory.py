@@ -378,6 +378,26 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertEqual(self.entries[desk, "api-cancel"], self.entries["tools/release/component-api-maintenance.mjs", "cancel"])
         self.assertEqual(self.entries[desk, "cancel-stop"], self.entries["tools/release/backup-controller-maintenance-cli.mjs", "cancel-stop"])
 
+    def test_installer_cleanup_caps_scope_and_distinguishes_developer_only_tools(self):
+        for name in ("inventory", "cleanup", "apply", "images"):
+            self.assertEqual(self.entries["tools/install/portable_cleanup.py", "storage"],
+                             self.paths[f"tools/dev/installation_{name}.py"])
+        for desk, step, name in (("local", "build", "local-build-cache"), ("node", "export", "node-runner-cache")):
+            self.assertEqual(self.entries[f"tools/install/portable_{desk}_cache.py", step], self.paths[f"tools/dev/{name}.py"])
+        for name in ("сборка", "стенд"):
+            self.assertEqual(PROFILES[name][2], "Разработка и CI")
+
+    def test_trust_delivery_and_local_secret_have_separate_roles(self):
+        desk = "tools/install/portable_trust_delivery.py"
+        for mode, name in (("schema", "authority-distribute-status-migration"), ("image", "authority-publisher-image"),
+                           ("source", "authority-rotation-source-delivery"), ("sidecar", "authority-sidecar-rollout"),
+                           ("migration", "artifact-retention-issuer-migration"), ("assets", "artifact-retention-issuer-assets"),
+                           ("material", "artifact-retention-issuer-material")):
+            self.assertEqual(self.entries[desk, mode], self.paths[f"tools/release/{name}.mjs"])
+        for mode in ("orphan", "reset"):
+            self.assertEqual(self.entries["tools/install/portable_local_secret.py", mode],
+                             self.paths["tools/dev/runtime-secret-maintenance.sh"])
+
     def test_database_panel_covers_all_migration_identities_and_the_reviewed_acl(self):
         desk = "tools/install/portable_database.py"
         self.assertEqual(self.entries[desk, "check"], self.entries[CONTROL, "check"])
