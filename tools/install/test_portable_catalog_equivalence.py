@@ -41,6 +41,8 @@ RESTORED = "kodex-restore-fixture"
 DRILL = "e2e-restore-fixture"
 SERVICE = "seaweedfs-s3.kodex-system.svc.cluster.local"
 DATABASE_HOST = "control-plane-postgresql-rw.kodex-system.svc.cluster.local"
+DATABASE_HOSTS = (DATABASE_HOST, "email-bridge-postgresql.kodex-system.svc.cluster.local",
+                  "internal-rpc-authority-postgresql-rw.kodex-system.svc.cluster.local")
 
 
 def encode(value):
@@ -227,6 +229,12 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
     def test_retention(self):
         self.sandbox("retention")
 
+    def test_database(self):
+        import portable_database
+        for service in portable_database.SERVICES:
+            portable_database.build(service, self.binary.parent / service)
+        self.sandbox("database")
+
     def test_acl(self):
         import portable_database
         portable_database.build("control-plane", self.binary.parent / "cli")
@@ -238,7 +246,7 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
         socket = "/tmp/.X11-unix/X" + display[1]
         # Карта имён и учётная запись ОС применяются только внутри нового пространства.
         local = self.binary.parent
-        (local / "hosts").write_text("127.0.0.1 localhost " + SERVICE + " " + DATABASE_HOST + "\n")
+        (local / "hosts").write_text("127.0.0.1 localhost " + SERVICE + " " + " ".join(DATABASE_HOSTS) + "\n")
         (local / "passwd").write_text(f"fixture:x:{os.getuid()}:{os.getgid()}::/tmp:/bin/sh\n")
         args = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session",
                 "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin",
@@ -252,15 +260,22 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
                 "--setenv", "PATH", "/usr/lib/postgresql/18/bin:/usr/bin:/bin", "--setenv", "HOME", "/tmp",
                 "--setenv", "DISPLAY", os.environ["DISPLAY"], "--setenv", "XAUTHORITY", "/xauth",
                 sys.executable, "-B", "/src/tools/install/" + Path(__file__).name, case]
-        if case in ("retention", "create", "acl"):
+        if case in ("retention", "create", "acl", "database"):
             for name in ("managed-kubernetes-resource-material.py", "managed-kubernetes-identity.py",
                          "managed_kubernetes_identity_export.py", "scoped_backup_drill.py"):
                 args[-4:-4] = ["--ro-bind", Path(__file__).resolve().parents[1] / "dev" / name, "/src/tools/dev/" + name]
         if case == "acl":
+            args[-4:-4] = ["--ro-bind", local / "cli", "/fixture/cli"]
+        if case == "database":
+            import portable_database
+            for service in portable_database.SERVICES:
+                migrations = Path("services/internal") / service / "cmd/cli/migrations"
+                args[-4:-4] = ["--ro-bind", local / service, "/fixture/" + service,
+                               "--ro-bind", panel.wizard.ROOT / migrations, Path("/src") / migrations]
+        if case in ("acl", "database"):
             bootstrap = panel.wizard.ROOT / "deploy/k8s/base/platform-state/postgresql/10-bootstrap.sql"
-            args[-4:-4] = ["--ro-bind", local / "cli", "/fixture/cli",
-                           "--ro-bind", bootstrap, "/fixture/bootstrap.sql"]
-        if case in ("preflight", "create", "acl"):
+            args[-4:-4] = ["--ro-bind", bootstrap, "/fixture/bootstrap.sql"]
+        if case in ("preflight", "create", "acl", "database"):
             root = Path(shutil.which("initdb") or "/usr/lib/postgresql/18/bin/initdb").resolve().parents[4]
             self.assertTrue((root / "lib/postgresql/18/bin/initdb").is_file(), "PostgreSQL 18 required")
             if root != Path("/usr"):
@@ -282,7 +297,7 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
     def start_fixture(self):
         self.assertEqual(Path.cwd(), Path("/tmp"))
         self.assertEqual(if_nameindex(), [(1, "lo")])
-        self.assertIn(self.case, ("backup", "drill", "verify", "targets", "preflight", "create", "retention", "acl"))
+        self.assertIn(self.case, ("backup", "drill", "verify", "targets", "preflight", "create", "retention", "acl", "database"))
         self.assertTrue(BINARY.is_file() and os.stat("/etc/ssl").st_dev != os.stat("/etc").st_dev)
         self.assertEqual(Path(__file__).parent, Path("/src/tools/install"))
         os.umask(0o077)
@@ -290,7 +305,8 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
         trust = Path("/etc/ssl/certs/ca-certificates.crt")
         trust.parent.mkdir()
         subprocess.run(["openssl", "req", "-config", "/dev/null", "-x509", "-newkey", "rsa:2048",
-                        "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1,DNS:" + DATABASE_HOST,
+                        "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1", "-addext",
+                        "subjectAltName=IP:127.0.0.1,DNS:" + ",DNS:".join(DATABASE_HOSTS),
                         "-keyout", "server.key", "-out", trust], stdin=subprocess.DEVNULL,
                        capture_output=True, timeout=15, check=True)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -413,7 +429,7 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
         data = Path("/tmp/pgdata")
         Path("/tmp/password").write_text(PRIVATE)
         share = Path(shutil.which("initdb")).parents[4] / "share/postgresql/18"
-        admin = "postgres" if self.case == "acl" else "fixture"
+        admin = "postgres" if self.case in ("database", "acl") else "fixture"
         subprocess.run(["initdb", "-L", share, "-D", data, "-U", admin, "-E", "UTF8", "--locale=C",
                         "--auth-local=trust", "--auth-host=scram-sha-256", "--pwfile=/tmp/password", "--no-sync"],
                        check=True, timeout=15, capture_output=True)
@@ -427,7 +443,7 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
     def setup_targets(self):
         if self.case == "preflight":
             self.postgres()
-        self.assertEqual(Path("/etc/hosts").read_text(), "127.0.0.1 localhost " + SERVICE + " " + DATABASE_HOST + "\n")
+        self.assertEqual(Path("/etc/hosts").read_text(), "127.0.0.1 localhost " + SERVICE + " " + " ".join(DATABASE_HOSTS) + "\n")
         # Точный адрес ограничен политикой тестового профиля. Здесь он всегда loopback,
         # сеть узла недоступна, в запросах используются только вымышленные реквизиты.
         endpoint = HTTPServer(("127.0.0.1", 8333), RepositoryReader)
@@ -493,6 +509,74 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
             self.assertEqual(self.invoke("inspect-restore-targets", "ok"), panel.DENIED["inspect-restore-targets"])
             self.assertTrue(self.use.instate(("disabled",)))
 
+    def prepare(self, db, statement):
+        subprocess.run(["psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-h", "/tmp", "-d", db],
+                       input=statement.encode(), capture_output=True, check=True, timeout=10)
+
+    def run_database(self):
+        import portable_database as database
+
+        self.actions = database.ACTIONS
+        self.postgres()
+        self.prepare("postgres", Path("/fixture/bootstrap.sql").read_text())
+        self.prepare("postgres", """
+            CREATE ROLE email_bridge_migrator LOGIN NOINHERIT;
+            CREATE DATABASE email_bridge;
+        """)
+        self.prepare("email_bridge", """
+            CREATE TABLE public.goose_db_version (
+                id integer PRIMARY KEY GENERATED BY DEFAULT AS IDENTITY,
+                version_id bigint NOT NULL, is_applied boolean NOT NULL, tstamp timestamp NOT NULL DEFAULT now());
+            INSERT INTO public.goose_db_version (version_id, is_applied) VALUES (0, true);
+            GRANT SELECT ON public.goose_db_version TO email_bridge_migrator;
+        """)
+
+        def inspect():
+            for service, (key, name) in database.SERVICES.items():
+                user = service.replace("-", "_")
+                host = name + ".kodex-system.svc.cluster.local"
+                path = REPOSITORY.with_name(service)
+                password = os.urandom(32).hex()
+                path.write_text(f"postgresql://{user}_migrator:{password}@{host}:5432/{user}"
+                                "?sslmode=verify-full&sslrootcert=/etc/ssl/certs/ca-certificates.crt")
+                path.chmod(0o400)
+                self.prepare("postgres", f"ALTER ROLE {user}_migrator PASSWORD '{password}';")
+                env = {key: str(path), "PGOPTIONS": "-c default_transaction_read_only=on"}
+                if service == "internal-rpc-authority":
+                    env["INTERNAL_RPC_AUTHORITY_POSTGRES_TLS_SERVER_NAME"] = host
+
+                def cli(action, ok=True):
+                    result = subprocess.run(["/fixture/" + service, action], env=env, stdin=subprocess.DEVNULL,
+                                            capture_output=True, timeout=14)
+                    self.assertTrue(password.encode() not in result.stdout + result.stderr)
+                    self.assertEqual(result.returncode == 0, ok, service)
+                    return result
+
+                self.fill("Файл dsn роли миграций (0400)", path)
+                if service == "control-plane":
+                    self.fill("Операция", database.STEPS["check"])
+                    self.assertEqual(cli("check").stdout.strip(), b"PostgreSQL connection check completed")
+                    self.assertIn("проверено по TLS", self.operation("review"))
+                self.fill("Операция", database.STEPS[service])
+                files = sorted((database.SOURCE / service / "cmd/cli/migrations").glob("*.sql"))
+                self.assertTrue(files)
+                raw = cli("status").stderr
+                self.assertEqual(raw.count(b"Pending"), len(files))
+                for migration in files:
+                    self.assertIn(migration.name.encode(), raw)
+                message = self.operation("review")
+                self.assertIn(f"В поставке {files[-1].name[:14]}", message)
+                self.assertIn(f"Ожидают применения {len(files)} из {len(files)}.", message)
+                self.assertIn("последняя применённая версия отсутствует", message)
+                self.prepare(user, f"REVOKE SELECT ON public.goose_db_version FROM {user}_migrator;")
+                cli("status", False)
+                denied = self.operation("review")
+                self.assertNotIn("В поставке", denied)
+                self.assertTrue(password not in message + denied)
+
+        with patch.object(database, "build", lambda service, dest: shutil.copy("/fixture/" + service, dest)):
+            self.open_tool("Базы данных и права копии…", "offline", "/tmp/absent", inspect, tab="Выпуск")
+
     def run_acl(self):
         from tkinter import Text
         import portable_database as database
@@ -507,12 +591,8 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
                         "?sslmode=verify-full&sslrootcert=/etc/ssl/certs/ca-certificates.crt")
         path.chmod(0o400)
 
-        def prepare(db, statement):
-            subprocess.run(["psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-h", "/tmp", "-d", db],
-                           input=statement.encode(), capture_output=True, check=True, timeout=10)
-
-        prepare("postgres", Path("/fixture/bootstrap.sql").read_text())
-        prepare("postgres", f"ALTER ROLE control_plane_migrator PASSWORD '{password}';")
+        self.prepare("postgres", Path("/fixture/bootstrap.sql").read_text())
+        self.prepare("postgres", f"ALTER ROLE control_plane_migrator PASSWORD '{password}';")
 
         def cli(command, ok=True, pin=None):
             env = dict(CONTROL_PLANE_POSTGRES_ADMIN_DSN_FILE=str(path))
@@ -537,7 +617,7 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
         self.assertFalse(canonical["missing"])
 
         def revoke():
-            prepare("control_plane", """
+            self.prepare("control_plane", """
                 SET ROLE control_plane_owner;
                 REVOKE SELECT ON control_plane.session_archives FROM kodex_backup_reader;
             """)
@@ -577,7 +657,7 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
             report = self.operation("readback")
             self.assertIn(f"Недостающих прав 0 из {prior['expected']}", report)
             self.assertIn("подтвердил завершение", report)
-            prepare("postgres", "ALTER ROLE control_plane_migrator NOLOGIN;")
+            self.prepare("postgres", "ALTER ROLE control_plane_migrator NOLOGIN;")
             cli(database.INSPECT, False)
             denied = self.operation("review")
             self.assertTrue(self.button("apply").instate(("disabled",)))
@@ -784,7 +864,9 @@ if __name__ == "__main__":
     try:
         case.start_fixture()
         with patch.object(panel.targets, "build_controller", lambda path: shutil.copy(BINARY, path)):
-            if case.case == "acl":
+            if case.case == "database":
+                case.run_database()
+            elif case.case == "acl":
                 case.run_acl()
             elif case.case in ("retention", "create"):
                 case.run_policy()
