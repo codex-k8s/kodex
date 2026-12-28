@@ -669,6 +669,50 @@ describe("BFF session lifecycle", () => {
     );
     expect(values.has("kodex.session.logout")).toBe(false);
   });
+  test.each(["maintenance", "error"] as const)(
+    "выход отменяет фоновый ответ при восстановлении из состояния %s",
+    async (from) => {
+      const session = useSessionStore();
+      if (from === "maintenance") {
+        const proof = "a".repeat(64);
+        rememberMaintenanceLink(proof);
+        preferMaintenanceService(proof);
+        await session.probe("resume-service");
+      } else {
+        api.getBootstrapState.mockRejectedValueOnce({
+          kind: "unavailable",
+          status: 503,
+          retryable: false,
+        });
+        await session.probe();
+      }
+      expect(session.phase).toBe(from);
+      let complete!: (value: { data: OwnerSessionMetadata }) => void;
+      api.getOwnerSession.mockReturnValueOnce(
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+      );
+      const pending = session.probe("maintenance");
+      window.dispatchEvent(
+        Object.assign(new Event("storage"), {
+          key: "kodex.session.logout",
+          newValue: String(Date.now() - 1),
+        }),
+      );
+      complete({ data: metadata({ version: 99 }) });
+      await pending;
+      expect(session.phase).toBe(from);
+      expect(session.connectionIdentity).toBe("");
+      expect(session.authenticatedBootstrap).toBeUndefined();
+      expect(api.deleteOwnerSession).not.toHaveBeenCalled();
+      await session.probe("maintenance");
+      expect(session.phase).toBe("authenticated");
+      expect(api.getOwnerSession).toHaveBeenCalledTimes(
+        from === "maintenance" ? 2 : 3,
+      );
+    },
+  );
   test.each(["probe", "refreshMetadata"] as const)(
     "ответ старого %s после подтверждённого выхода не открывает вкладку",
     async (operation) => {

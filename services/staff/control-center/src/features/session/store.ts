@@ -211,11 +211,17 @@ export const useSessionStore = defineStore("session", () => {
   function observeLogout(startedAt: unknown): void {
     if (
       loggingOut ||
-      (!metadata.value && phase.value !== "checking") ||
       typeof startedAt !== "number" ||
       !Number.isSafeInteger(startedAt)
     )
       return;
+    if (!metadata.value && phase.value !== "checking") {
+      // Панель обслуживания остаётся на экране. Ответы фоновой сверки,
+      // запущенной до выхода, больше не могут открыть прежний сеанс.
+      if (phase.value === "maintenance" || phase.value === "error")
+        generation++;
+      return;
+    }
     const overlapping = startedAt < sessionStartedAt;
     setUnauthenticated();
     if (overlapping) {
