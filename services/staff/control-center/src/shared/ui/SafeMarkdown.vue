@@ -2,6 +2,8 @@
 import { opaqueRefPattern } from "@/shared/ui/safe-summary";
 import { useServerMessage } from "@/shared/ui/server-message";
 import { computed } from "vue";
+import { useI18n } from "vue-i18n";
+import { internalRunHref, plainRunAddress } from "./run-links";
 
 import type { InlineToken } from "@/shared/ui/safe-markdown";
 import SafeMarkdownInline from "@/shared/ui/SafeMarkdownInline.vue";
@@ -20,6 +22,8 @@ const props = defineProps<{
   hideEffectMarker?: boolean;
   preview?: boolean;
 }>();
+
+const { t } = useI18n();
 
 function safeText(value: string): string {
   if (props.literal) return value;
@@ -59,6 +63,7 @@ function executionLocalPath(raw: string): string | undefined {
 
 function safeHref(raw: string): string | undefined {
   const href = raw.trim();
+  if (href.includes("/runs/run_")) return internalRunHref(href);
   if (
     (href.startsWith("/") && !href.startsWith("//") && !href.includes("\\")) ||
     href.startsWith("#")
@@ -79,6 +84,37 @@ function compactCell(tokens: InlineToken[]): boolean {
   return tokens.reduce((length, token) => length + token.text.length, 0) <= 14;
 }
 
+function appendText(tokens: InlineToken[], value: string): void {
+  if (props.literal) {
+    tokens.push({ type: "text", text: value });
+    return;
+  }
+  let offset = 0;
+  for (const match of value.matchAll(plainRunAddress)) {
+    const address = match[0].replace(/[.,!?;:…]+$/u, "");
+    const href = internalRunHref(address);
+    if (match.index > offset)
+      tokens.push({
+        type: "text",
+        text: safeText(value.slice(offset, match.index)),
+      });
+    if (href) {
+      const text = t("runs.openSourceRun");
+      tokens.push(
+        props.preview ? { type: "text", text } : { type: "link", text, href },
+      );
+    } else {
+      tokens.push({
+        type: "text",
+        text: safeText(address.split(/[?#]/, 1)[0] ?? ""),
+      });
+    }
+    offset = match.index + address.length;
+  }
+  if (offset < value.length)
+    tokens.push({ type: "text", text: safeText(value.slice(offset)) });
+}
+
 function parseInline(source: string): InlineToken[] {
   const tokens: InlineToken[] = [];
   const pattern =
@@ -86,11 +122,7 @@ function parseInline(source: string): InlineToken[] {
   let cursor = 0;
   for (const match of source.matchAll(pattern)) {
     const index = match.index;
-    if (index > cursor)
-      tokens.push({
-        type: "text",
-        text: safeText(source.slice(cursor, index)),
-      });
+    if (index > cursor) appendText(tokens, source.slice(cursor, index));
 
     if (match[2] !== undefined) {
       if (match[1] === "!") {
@@ -128,8 +160,7 @@ function parseInline(source: string): InlineToken[] {
     }
     cursor = index + match[0].length;
   }
-  if (cursor < source.length)
-    tokens.push({ type: "text", text: safeText(source.slice(cursor)) });
+  if (cursor < source.length) appendText(tokens, source.slice(cursor));
   return tokens.length ? tokens : [{ type: "text", text: safeText(source) }];
 }
 

@@ -2,18 +2,21 @@ import { readFileSync } from "node:fs";
 import { createSSRApp, h } from "vue";
 import { createI18n } from "vue-i18n";
 import { renderToString } from "@vue/server-renderer";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 
-async function render(content: string): Promise<string> {
-  const app = createSSRApp({ render: () => h(SafeMarkdown, { content }) });
+async function render(content: string, preview = false): Promise<string> {
+  const app = createSSRApp({
+    render: () => h(SafeMarkdown, { content, preview }),
+  });
   app.use(
     createI18n({
       legacy: false,
       locale: "ru",
       messages: {
         ru: {
+          runs: { openSourceRun: "Открыть исходный запуск" },
           common: {
             status: "Состояние",
             result: "Результат",
@@ -241,5 +244,68 @@ describe("SafeMarkdown", () => {
       /href="https:\/\/example.com\/help"[^>]*target="_blank"/,
     );
     expect(html).not.toContain('href="//evil.example/project"');
+  });
+});
+
+describe("исходный запуск в ответе сотрудника", () => {
+  const origin = "https://example.invalid";
+  const path = "/projects/prj_01ABC234/runs/run_ABc12_-345?chat=1";
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([origin, "example.invalid", ""])(
+    "распознаёт %s до маскирования и оставляет пунктуацию за ссылкой",
+    async (host) => {
+      vi.stubGlobal("location", new URL(origin));
+      const content =
+        "См. (" + host + path + "), затем " + host + path + ". run_1234567890";
+      const html = await render(content);
+      expect(html.match(/<a href=/g)).toHaveLength(2);
+      expect(html).toContain(
+        'href="' + path + '" rel="noopener noreferrer" target="_self"',
+      );
+      expect(html).toContain("Открыть исходный запуск</a>");
+      expect(html).toContain("), затем ");
+      expect(html).toContain(". —");
+      expect(html).not.toContain('tabindex="-1"');
+      const preview = await render(content, true);
+      expect(preview).toContain("Открыть исходный запуск");
+      expect(preview).not.toMatch(/<a |prj_|run_/);
+    },
+  );
+
+  it("сохраняет подпись Markdown, выбор узла или сессии и не активирует ссылку в коде", async () => {
+    vi.stubGlobal("location", new URL(origin));
+    const url = origin + path + "&nodeRef=nod_fixture";
+    const markdown =
+      "[Предложение](" +
+      url +
+      ") /runs/run_example1?chat=1&sessionRef=ses_first";
+    const html = await render(markdown);
+    expect(html).toContain('href="' + path + '&amp;nodeRef=nod_fixture"');
+    expect(html).toContain("Предложение</a>");
+    expect(html).toContain(
+      'href="/runs/run_example1?chat=1&amp;sessionRef=ses_first"',
+    );
+    expect(await render(markdown, true)).not.toContain("<a ");
+    expect(await render("\u0060" + url + "\u0060")).not.toContain("<a ");
+  });
+
+  it.each([
+    "https://outside.invalid" + path,
+    "//example.invalid" + path,
+    "javascript:" + origin + path,
+    "https://example.invalid@outside.invalid" + path,
+    origin + "/x/.." + path,
+    origin + path + "&token=PRIVATE_VALUE",
+    origin + path + "&chat=1",
+    origin + path + "#PRIVATE_VALUE",
+    origin + path + "&nodeRef=run_wrong",
+    origin + path + "&redirect=https://example.invalid",
+  ])("не создаёт переход для %s", async (url) => {
+    vi.stubGlobal("location", new URL(origin));
+    const html = await render(url + " [Подпись](" + url + ")");
+    expect(html).not.toMatch(/<a |PRIVATE_VALUE|Открыть исходный запуск/);
   });
 });
