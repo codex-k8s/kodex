@@ -58,8 +58,8 @@ async function main(args) {
 async function reconcile(mode, options, connection) {
   const env = Object.fromEntries(["HOME", "PATH", "LANG", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].filter(k => process.env[k]).map(k => [k, process.env[k]]));
   const transport = { ...env, KUBECONFIG: connection, KUBECTL_KUBERC: "false", KUBERC: "off" };
-  const run = async (command, argv, input) => {
-    try { const pending = execute(command, argv, { env: command === "kubectl" || command === "/bin/sh" ? transport : env,
+  const run = async (executable, argv, input) => {
+    try { const pending = execute(executable, argv, { env: executable === "kubectl" || executable === "/bin/sh" ? transport : env,
       timeout: 25000, maxBuffer: 4 << 20 });
       if (input !== undefined) { pending.child.stdin.on("error", () => {}); pending.child.stdin.end(input); }
       return (await pending).stdout;
