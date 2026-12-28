@@ -1,3 +1,5 @@
+import { createPinia } from "pinia";
+import { useAccessStore } from "@/features/access/store";
 import { renderToString } from "@vue/server-renderer";
 import { createSSRApp, h } from "vue";
 import { describe, expect, it, vi } from "vitest";
@@ -10,6 +12,7 @@ import type {
 import ParticipantsPanel from "./ParticipantsPanel.vue";
 
 vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
+vi.mock("@/features/session/store", () => ({ useSessionStore: () => ({}) }));
 
 const subject: AccessSubject = {
   ref: "usr_fixture",
@@ -68,7 +71,9 @@ async function render(
         onRevokeMembership: change,
         ...options,
       }),
-  }).use(i18n);
+  })
+    .use(createPinia())
+    .use(i18n);
   const html = await renderToString(app);
   expect(change).not.toHaveBeenCalled();
   return [
@@ -149,6 +154,55 @@ describe("Участники в списке и карточке", () => {
         expect(html).toContain(active ? "Активен" : "Отключён");
         expect(html).not.toContain("Владелец");
       }
+    }
+  });
+
+  it("при раздельной доставке снимков показывает 0 → 1 → 0 назначений в открытой карточке", async () => {
+    const store = useAccessStore(createPinia());
+    const member: Membership = {
+      ref: "mem_fixture",
+      user: subject,
+      version: 1,
+      active: false,
+      permissions: [],
+      nextActions: [],
+      platformRole: "MEMBER",
+    };
+    const role = binding("Роль сотрудника", {
+      ref: member.ref,
+      version: 2,
+      managementKind: "PLATFORM_MEMBERSHIP",
+    });
+    const snapshot = {
+      permissions: [],
+      subjects: [subject],
+      roles: [],
+      projectMemberships: [],
+      groups: [],
+      bindings: [role],
+    };
+    for (const version of [1, 2, 3]) {
+      const active = version === 2;
+      store.applySharedSnapshot({
+        projects: [],
+        integrations: [],
+        platformMemberships: [{ ...member, version, active }],
+        platformMembershipActions: [],
+      });
+      if (version >= 2) store.applySnapshot(snapshot);
+      const [row, detail = ""] = await render(store.bindings, {
+        platformMemberships: store.platformMemberships,
+      });
+      for (const html of [row, detail])
+        expect(html).toContain(
+          active
+            ? "Членство в организации активно"
+            : "Членство в организации приостановлено",
+        );
+      expect(detail).toContain(
+        `Загруженные назначения · ${active ? "1" : "0"}`,
+      );
+      expect(detail.includes("Роль сотрудника")).toBe(active);
     }
   });
 

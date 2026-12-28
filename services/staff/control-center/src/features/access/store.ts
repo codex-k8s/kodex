@@ -122,6 +122,62 @@ export const useAccessStore = defineStore("access", () => {
     simulation: 0,
   });
 
+  // Членство и соответствующее назначение используют один ref и версию.
+  // Они приходят по разным каналам. Старый снимок не отменяет квитанцию.
+  function reconcileMemberships(
+    current: Membership[],
+    incoming: Membership[],
+  ): Membership[] {
+    const previous = new Map(current.map((item) => [item.ref, item]));
+    return incoming.map((item) => {
+      const known = previous.get(item.ref);
+      return known && known.version > item.version ? known : item;
+    });
+  }
+
+  function currentBindings(items: AccessBinding[]): AccessBinding[] {
+    const memberships = new Map(
+      [...platformMemberships.value, ...projectMemberships.value].map(
+        (item) => [item.ref, item],
+      ),
+    );
+    const suspended = new Set(
+      platformMemberships.value
+        .filter((item) => !item.active)
+        .map((item) => item.user.ref),
+    );
+    return items.filter((binding) => {
+      if (binding.managementKind === "DIRECT" || binding.state !== "ACTIVE")
+        return true;
+      if (
+        binding.managementKind === "PROJECT_MEMBERSHIP" &&
+        suspended.has(binding.subject.ref)
+      )
+        return false;
+      const membership = memberships.get(binding.ref);
+      return (
+        !membership ||
+        binding.version > membership.version ||
+        (binding.version === membership.version && membership.active)
+      );
+    });
+  }
+
+  function applyMembership(
+    updated: Membership,
+    key: "platformMemberships" | "projectMemberships",
+  ) {
+    const list =
+      key === "platformMemberships" ? platformMemberships : projectMemberships;
+    list.value = reconcileMemberships(
+      list.value,
+      appendUnique(list.value, [updated], (item) => item.ref),
+    );
+    sequence.bindings++;
+    loading.bindings = false;
+    bindings.value = currentBindings(bindings.value);
+  }
+
   async function query<T>(
     key: AccessLoadKey,
     request: () => Promise<T>,
@@ -160,9 +216,12 @@ export const useAccessStore = defineStore("access", () => {
     groupNextPageToken.value = input.groupNextPageToken;
     setSnapshotValue(roles, input.roles);
     roleNextPageToken.value = input.roleNextPageToken;
-    setSnapshotValue(bindings, input.bindings);
+    setSnapshotValue(
+      projectMemberships,
+      reconcileMemberships(projectMemberships.value, input.projectMemberships),
+    );
+    setSnapshotValue(bindings, currentBindings(input.bindings));
     bindingNextPageToken.value = input.bindingNextPageToken;
-    setSnapshotValue(projectMemberships, input.projectMemberships);
     realtimeScopeKey.value = input.scopeProjectRef ?? "";
     for (const key of [
       "permissions",
@@ -185,7 +244,14 @@ export const useAccessStore = defineStore("access", () => {
   }): void {
     setSnapshotValue(projects, input.projects);
     setSnapshotValue(integrations, input.integrations);
-    setSnapshotValue(platformMemberships, input.platformMemberships);
+    setSnapshotValue(
+      platformMemberships,
+      reconcileMemberships(
+        platformMemberships.value,
+        input.platformMemberships,
+      ),
+    );
+    setSnapshotValue(bindings, currentBindings(bindings.value));
     setSnapshotValue(
       platformMembershipActions,
       input.platformMembershipActions,
@@ -321,9 +387,11 @@ export const useAccessStore = defineStore("access", () => {
       "bindings",
       () => api.fetchAccessBindings({ ...options, pageToken, pageSize }),
       (page) => {
-        bindings.value = append
-          ? appendUnique(bindings.value, page.items, (item) => item.ref)
-          : page.items;
+        bindings.value = currentBindings(
+          append
+            ? appendUnique(bindings.value, page.items, (item) => item.ref)
+            : page.items,
+        );
         bindingNextPageToken.value = page.nextPageToken;
       },
     );
@@ -375,7 +443,11 @@ export const useAccessStore = defineStore("access", () => {
     selectedUserRef = "",
   ): Promise<void> {
     await query("platformMemberships", api.fetchPlatformMemberships, (page) => {
-      platformMemberships.value = page.items;
+      platformMemberships.value = reconcileMemberships(
+        platformMemberships.value,
+        page.items,
+      );
+      bindings.value = currentBindings(bindings.value);
       platformMembershipActions.value = page.nextActions;
     });
     if (!projectRef) {
@@ -408,7 +480,11 @@ export const useAccessStore = defineStore("access", () => {
         );
       },
       (items) => {
-        projectMemberships.value = items;
+        projectMemberships.value = reconcileMemberships(
+          projectMemberships.value,
+          items,
+        );
+        bindings.value = currentBindings(bindings.value);
       },
     );
   }
@@ -423,11 +499,7 @@ export const useAccessStore = defineStore("access", () => {
       membership,
       input,
     );
-    projectMemberships.value = appendUnique(
-      projectMemberships.value,
-      [updated],
-      (item) => item.ref,
-    );
+    applyMembership(updated, "projectMemberships");
     return updated;
   }
 
@@ -435,11 +507,7 @@ export const useAccessStore = defineStore("access", () => {
     input: PlatformMembershipCreateInput,
   ): Promise<Membership> {
     const updated = await api.createPlatformMembership(input);
-    platformMemberships.value = appendUnique(
-      platformMemberships.value,
-      [updated],
-      (item) => item.ref,
-    );
+    applyMembership(updated, "platformMemberships");
     return updated;
   }
 
@@ -448,11 +516,7 @@ export const useAccessStore = defineStore("access", () => {
     input: PlatformMembershipChangeInput,
   ): Promise<Membership> {
     const updated = await api.updatePlatformMembership(membership, input);
-    platformMemberships.value = appendUnique(
-      platformMemberships.value,
-      [updated],
-      (item) => item.ref,
-    );
+    applyMembership(updated, "platformMemberships");
     return updated;
   }
 
@@ -460,11 +524,7 @@ export const useAccessStore = defineStore("access", () => {
     membership: Membership,
   ): Promise<void> {
     const updated = await api.revokePlatformMembership(membership);
-    platformMemberships.value = appendUnique(
-      platformMemberships.value,
-      [updated],
-      (item) => item.ref,
-    );
+    applyMembership(updated, "platformMemberships");
   }
 
   async function revokeProjectMembership(
@@ -472,11 +532,7 @@ export const useAccessStore = defineStore("access", () => {
     membership: Membership,
   ): Promise<Membership> {
     const updated = await api.revokeProjectMembership(projectRef, membership);
-    projectMemberships.value = appendUnique(
-      projectMemberships.value,
-      [updated],
-      (item) => item.ref,
-    );
+    applyMembership(updated, "projectMemberships");
     return updated;
   }
 

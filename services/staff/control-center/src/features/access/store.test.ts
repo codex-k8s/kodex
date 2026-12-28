@@ -12,6 +12,8 @@ const fetchAccessSubjects = vi.hoisted(() => vi.fn());
 const fetchAccessBindings = vi.hoisted(() => vi.fn());
 const fetchPlatformMemberships = vi.hoisted(() => vi.fn());
 const fetchProjectMemberships = vi.hoisted(() => vi.fn());
+const updatePlatformMembership = vi.hoisted(() => vi.fn());
+const revokePlatformMembership = vi.hoisted(() => vi.fn());
 const updateProjectMembership = vi.hoisted(() => vi.fn());
 const revokeProjectMembership = vi.hoisted(() => vi.fn());
 const fetchAccessRoles = vi.hoisted(() => vi.fn());
@@ -26,6 +28,8 @@ vi.mock("@/features/access/api", async (importOriginal) => ({
   fetchAccessBindings,
   fetchPlatformMemberships,
   fetchProjectMemberships,
+  updatePlatformMembership,
+  revokePlatformMembership,
   updateProjectMembership,
   revokeProjectMembership,
   fetchAccessRoles,
@@ -109,6 +113,8 @@ describe("access store", () => {
     fetchAccessSubjects.mockReset();
     fetchAccessBindings.mockReset();
     fetchPlatformMemberships.mockReset();
+    updatePlatformMembership.mockReset();
+    revokePlatformMembership.mockReset();
     fetchProjectMemberships.mockReset();
     fetchAccessRoles.mockReset();
     fetchAccessRoleVersions.mockReset();
@@ -258,6 +264,79 @@ describe("access store", () => {
       "subject_selected",
     );
     expect(store.projectMemberships).toEqual([first, selected]);
+  });
+
+  it("не возвращает старую платформенную роль после восстановления и повторного отзыва членства", async () => {
+    const store = useAccessStore();
+    const member: Membership = {
+      ref: "membership_platform",
+      version: 1,
+      active: false,
+      user: subject("subject_sales"),
+      platformRole: "MEMBER",
+      permissions: [],
+      nextActions: ["EDIT"],
+    };
+    const restored = { ...member, version: 2, active: true };
+    const suspended = { ...member, version: 3 };
+    const assignment: AccessBinding = {
+      ...accessBinding(member.ref),
+      version: 2,
+      managementKind: "PLATFORM_MEMBERSHIP",
+      scope: { kind: "ORGANIZATION" },
+    };
+    const direct = accessBinding("direct");
+    const project = {
+      ...accessBinding("project"),
+      managementKind: "PROJECT_MEMBERSHIP" as const,
+    };
+    const shared = {
+      projects: [],
+      integrations: [],
+      platformMemberships: [restored],
+      platformMembershipActions: [],
+    };
+    const snapshot = {
+      permissions: [],
+      groups: [],
+      subjects: [assignment.subject],
+      roles: [],
+      projectMemberships: [],
+      bindings: [assignment, direct, project],
+    };
+    store.platformMemberships = [member];
+    store.bindings = [direct];
+    updatePlatformMembership.mockResolvedValueOnce(restored);
+    await store.updatePlatformMembership(member, {
+      platformRole: "MEMBER",
+      active: true,
+    });
+    fetchAccessBindings.mockResolvedValueOnce({ items: snapshot.bindings });
+    await store.loadBindings();
+    expect(store.bindings).toEqual(snapshot.bindings);
+    const stale = deferred<{ items: AccessBinding[] }>();
+    fetchAccessBindings.mockReturnValueOnce(stale.promise);
+    const late = store.loadBindings();
+    revokePlatformMembership.mockResolvedValueOnce(suspended);
+    await store.revokePlatformMembership(restored);
+    expect(store.bindings).toEqual([direct]);
+    stale.resolve({ items: snapshot.bindings });
+    await late;
+    store.applySharedSnapshot(shared);
+    store.applySnapshot(snapshot);
+    expect(store.platformMemberships).toEqual([suspended]);
+    expect(store.bindings).toEqual([direct]);
+    fetchAccessBindings.mockRejectedValueOnce(
+      new AppProblem({
+        kind: "forbidden",
+        status: 403,
+        code: "FORBIDDEN",
+        retryable: false,
+      }),
+    );
+    await store.loadBindings();
+    expect(store.problems.bindings?.kind).toBe("forbidden");
+    expect(store.bindings).toEqual([direct]);
   });
 
   it("после изменения и отзыва членства сохраняет серверную версию в read model", async () => {

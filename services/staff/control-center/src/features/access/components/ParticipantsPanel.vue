@@ -83,6 +83,7 @@ const pageSize = useAccessCursorList({
 const now = ref(Date.now());
 onMounted(() => {
   watchEffect((onCleanup) => {
+    now.value = Date.now();
     let next = Infinity;
     for (const { conditions } of props.bindings) {
       for (const time of [conditions.validFrom, conditions.validUntil]) {
