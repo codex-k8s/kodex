@@ -256,8 +256,13 @@ export async function chatRoomScenario(
   await checkWidth();
   await button("Создать беседу").click();
   await expect(page).toHaveURL(new RegExp("chatRoom=" + room.ref));
-  await button("К исходному сообщению").click();
   const previous = modal.locator('[data-message="message_old"]');
+  if (width === 390) {
+    await modal.locator(".feed").evaluate((feed) => (feed.scrollTop = 0));
+    await expect(previous).toHaveCount(1);
+    await expect(button("Предыдущие сообщения")).toHaveCount(0);
+  }
+  await button("К исходному сообщению").click();
   await expect(previous).toBeFocused();
   await expect(previous.locator(".thumbnails img")).toHaveCount(10);
   await checkWidth();

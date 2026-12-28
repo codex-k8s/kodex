@@ -19,6 +19,7 @@ import type {
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import RoomComposer from "./RoomComposer.vue";
 import RoomEditor from "./RoomEditor.vue";
@@ -300,15 +301,14 @@ onBeforeUnmount(() => {
             {{ labels.ai }} · {{ entry.agents.length }}</small
           >
         </button>
-        <button
+        <ScrollLoader
           v-if="cursor"
-          class="button"
-          type="button"
-          :disabled="busy"
-          @click="load(true)"
-        >
-          {{ labels.more }}
-        </button>
+          :context-key="projectRef"
+          :cursor="cursor"
+          :busy="busy || !!jumping"
+          :failed="!!issue"
+          @load="load(true)"
+        />
       </section>
       <section v-else-if="room" v-show="!suspended" class="thread">
         <div class="roster">
@@ -340,15 +340,15 @@ onBeforeUnmount(() => {
           role="log"
           :aria-label="room.title"
         >
-          <button
+          <ScrollLoader
             v-if="cursor"
-            type="button"
-            class="button button--small earlier"
-            :disabled="busy"
-            @click="load(true)"
-          >
-            {{ labels.older }}
-          </button>
+            :context-key="target"
+            :root="feed"
+            :cursor="cursor"
+            :busy="busy || !!jumping"
+            :failed="!!issue"
+            @load="load(true)"
+          />
           <div v-if="!messages.length" class="empty">
             <MessagesSquare :size="30" />{{ labels.noMessages }}
           </div>
@@ -377,6 +377,12 @@ onBeforeUnmount(() => {
               v-if="message.replyRef"
               type="button"
               class="quoted"
+              :aria-label="
+                byRef.has(message.replyRef) || cursor
+                  ? labels.jump
+                  : labels.missing
+              "
+              :aria-description="byRef.get(message.replyRef)?.text || undefined"
               :disabled="(!cursor && !byRef.has(message.replyRef)) || !!jumping"
               @click="jump(message.replyRef)"
             >
@@ -514,8 +520,8 @@ details {
   flex: 1;
   overflow-anchor: none;
 }
-.earlier {
-  align-self: center;
+.scroll-loader {
+  min-height: 1.5rem;
 }
 article {
   border-radius: 14px 14px 14px 3px;
