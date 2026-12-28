@@ -326,7 +326,11 @@ func runtimePodFixture(mode string) map[string]any {
 	image := "example.invalid/runtime@sha256:" + strings.Repeat("a", 64)
 	relayImage := "example.invalid/relay@sha256:" + strings.Repeat("b", 64)
 	container := func(name, image, arg string) map[string]any {
-		return map[string]any{"name": name, "image": image, "imagePullPolicy": "IfNotPresent", "args": []any{arg}, "resources": map[string]any{"requests": map[string]any{"cpu": "25m", "memory": "64Mi"}, "limits": map[string]any{"cpu": "500m", "memory": "256Mi"}}}
+		cpuLimit := "500m"
+		if name == "workspace-init" {
+			cpuLimit = "1"
+		}
+		return map[string]any{"name": name, "image": image, "imagePullPolicy": "IfNotPresent", "args": []any{arg}, "resources": map[string]any{"requests": map[string]any{"cpu": "25m", "memory": "64Mi"}, "limits": map[string]any{"cpu": cpuLimit, "memory": "256Mi"}}}
 	}
 	arg := "runtime-session"
 	if mode == "warm" {
@@ -374,7 +378,7 @@ func TestRuntimePodMixedContainerKubernetes135TypeCheckingAndEvaluation(t *testi
 		for _, mode := range []string{"turn", "warm"} {
 			fixture := runtimePodFixture(mode)
 			if !runtimeAccepted(program, fixture) {
-				t.Fatal("valid pinned runtime container contract was rejected")
+				t.Fatalf("%s: valid pinned runtime container contract was rejected (%s)", mode, message)
 			}
 			names := []string{"roleContainers", "providerContainers", "relayContainers", "workspace-init"}
 			if !imageContract {
@@ -389,6 +393,13 @@ func TestRuntimePodMixedContainerKubernetes135TypeCheckingAndEvaluation(t *testi
 					cases["command-override"] = func(c map[string]any) { c["command"] = []any{"sh"} }
 					cases["argument-override"] = func(c map[string]any) { c["args"] = []any{"sh"} }
 				} else {
+					cases["swapped-cpu-limit"] = func(c map[string]any) {
+						limit := "1"
+						if name == "workspace-init" {
+							limit = "500m"
+						}
+						c["resources"].(map[string]any)["limits"].(map[string]any)["cpu"] = limit
+					}
 					cases["extra-request"] = func(c map[string]any) {
 						c["resources"].(map[string]any)["requests"].(map[string]any)["ephemeral-storage"] = "1Gi"
 					}
