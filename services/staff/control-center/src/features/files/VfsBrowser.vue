@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { sameSnapshotValue } from "@/shared/lib/snapshot-equality";
 import { supportViewRef } from "@/shared/api/support-context";
 import {
   ArrowLeft,
@@ -13,6 +14,8 @@ import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   onSupportFilesResume,
+  onSupportFilesVerified,
+  readVisiblePages,
   useArtifactCatalogRevision,
 } from "./artifact-catalog-revision";
 import { projectDirectory } from "./vfs-location";
@@ -353,6 +356,7 @@ async function revokeFolderAccess(): Promise<void> {
   }
 }
 let refreshPending = false;
+let verifying = false;
 function clearFolder(keepUpload = false): void {
   refreshPending = false;
   actionController?.abort();
@@ -368,7 +372,11 @@ function clearFolder(keepUpload = false): void {
   total.value = 0;
   consumedCursors.clear();
 }
-async function load(more = false, recheck = false): Promise<void> {
+async function load(
+  more = false,
+  recheck = false,
+  background = false,
+): Promise<void> {
   const previous = recheck
     ? { checked: checked.value, selected: selected.value?.ref }
     : undefined;
@@ -385,21 +393,41 @@ async function load(more = false, recheck = false): Promise<void> {
   const request = new AbortController();
   controller = request;
   const current = ++generation;
-  loading.value = true;
+  verifying = background;
+  loading.value = !background;
   if (!more) uploadTarget.value = undefined;
-  problem.value = undefined;
+  if (!background) problem.value = undefined;
   try {
     const token = more ? nextPageToken.value : undefined;
-    const page = await loadVfsPage({
-      path: path.value,
-      query: query.value,
-      projectRef: props.projectRef,
-      pageToken: token,
-      pageSize: pageSize.value,
-      lifecycleState: lifecycleState.value,
-      kinds: kinds.value,
-      signal: request.signal,
-    });
+    const read = (pageToken: string | undefined, size: number) =>
+      loadVfsPage({
+        path: path.value,
+        query: query.value,
+        projectRef: props.projectRef,
+        pageToken,
+        pageSize: size,
+        lifecycleState: lifecycleState.value,
+        kinds: kinds.value,
+        signal: request.signal,
+      });
+    const checkedPage = background
+      ? await readVisiblePages(
+          nodes.value.length,
+          request.signal,
+          async (cursor, size) => {
+            const page = await read(cursor, size);
+            return { ...page, nextCursor: page.nextPageToken };
+          },
+        )
+      : undefined;
+    const page = checkedPage
+      ? {
+          items: checkedPage.items,
+          nextPageToken: checkedPage.nextCursor ?? "",
+          total: checkedPage.total ?? checkedPage.items.length,
+          uploadTarget: undefined,
+        }
+      : await read(token, pageSize.value);
     if (current !== generation || request.signal.aborted) return;
     const entries = more ? [...nodes.value, ...page.items] : page.items;
     if (
@@ -410,6 +438,8 @@ async function load(more = false, recheck = false): Promise<void> {
     )
       throw new Error("Invalid VFS cursor sequence");
     if (!more) consumedCursors.clear();
+    checkedPage?.consumed.forEach((cursor) => consumedCursors.add(cursor));
+    problem.value = undefined;
     if (!more)
       uploadTarget.value = supportReadOnly ? undefined : page.uploadTarget;
     const draft = uploadingTo.value?.target;
@@ -436,19 +466,25 @@ async function load(more = false, recheck = false): Promise<void> {
         ),
     );
     const focus = previous?.selected ?? selected.value?.ref;
-    selected.value = entries.find((node) => node.ref === focus);
+    const focused = entries.find((node) => node.ref === focus);
+    if (!background || !sameSnapshotValue(selected.value, focused))
+      selected.value = focused;
     total.value = page.total;
     nextPageToken.value = page.nextPageToken;
   } catch (error) {
     if (current === generation && !request.signal.aborted) {
       problem.value = asProblem(error);
       if (
+        background ||
         ["forbidden", "not-found", "unauthorized"].includes(problem.value.kind)
       )
         clearFolder();
     }
   } finally {
-    if (current === generation) loading.value = false;
+    if (current === generation) {
+      loading.value = false;
+      verifying = false;
+    }
   }
 }
 function open(node: VfsNode): void {
@@ -543,6 +579,7 @@ watch(
   ],
   () => {
     controller?.abort();
+    verifying = false;
     clearFolder();
     generation += 1;
     if (timer) clearTimeout(timer);
@@ -568,11 +605,17 @@ function refreshCatalog() {
   if (timer) clearTimeout(timer);
   void load(false, true);
 }
-if (supportReadOnly) onSupportFilesResume(refreshCatalog);
-watch(
-  useArtifactCatalogRevision(() => props.projectRef),
-  refreshCatalog,
-);
+if (supportReadOnly) {
+  onSupportFilesResume(refreshCatalog);
+  onSupportFilesVerified(() => {
+    if (!verifying && !loading.value && !actionBusy.value && nodes.value.length)
+      void load(false, false, true);
+  });
+} else
+  watch(
+    useArtifactCatalogRevision(() => props.projectRef),
+    refreshCatalog,
+  );
 watch(actionBusy, (busy) => {
   if (!busy && refreshPending) refreshCatalog();
 });

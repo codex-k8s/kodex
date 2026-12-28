@@ -6,6 +6,7 @@ import {
   defineComponent,
   nextTick,
   reactive,
+  ref,
   ssrContextKey,
   type Ref,
   type SetupContext,
@@ -24,9 +25,14 @@ const api = vi.hoisted(() => ({
   downloadRevisionContent: vi.fn(),
   downloadBlob: vi.fn(),
   loadArtifactPage: vi.fn(),
+  loadVfsPage: vi.fn(),
   uploadArtifactItem: vi.fn<typeof import("./api").uploadArtifactItem>(),
 }));
+const verification = ref(0);
 const platform = vi.hoisted(() => ({
+  get supportVerification() {
+    return verification.value;
+  },
   artifacts: {} as Record<string, Artifact>,
   projects: {},
   realtimeSnapshot: vi.fn(),
@@ -34,6 +40,7 @@ const platform = vi.hoisted(() => ({
 }));
 vi.mock("@/shared/api/artifact-revisions", () => api);
 vi.mock("@/shared/ui/download-blob", () => api);
+vi.mock("./vfs", () => api);
 vi.mock("./api", () => ({
   ...api,
   deleteArtifactItem: vi.fn(),
@@ -88,6 +95,10 @@ type State = {
   listProblem: Ref<AppProblem | undefined>;
   initialLoading: Ref<boolean>;
   refresh: () => void;
+  folders: Ref<{ path: string; name: string }[]>;
+  loadMore: () => Promise<void>;
+  hasMore: Ref<boolean>;
+  scrollRoot: Ref<HTMLElement | undefined>;
   query: Ref<string>;
   selectedRef: Ref<string>;
   fileDetails: Ref<HTMLElement | undefined>;
@@ -185,6 +196,202 @@ describe("защищённый просмотр файла", () => {
     expect(state.query.value).toBe(file.fileName);
     expect(platform.readArtifact).toHaveBeenCalledTimes(2);
     expect(state.selectedRef.value).toBe("");
+  });
+
+  it("при проверке режима сохраняет доступный предпросмотр и загруженные страницы, затем закрывает отозванный файл", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "document",
+      Object.assign(new EventTarget(), { hidden: false }),
+    );
+    setSupportContext("view_active");
+    const file: Artifact = { ...artifact, nextActions: ["DOWNLOAD"] };
+    const first = {
+      artifact: { ...artifact, ref: "art_first" },
+      id: "art_first",
+      label: "Первый",
+    };
+    const second = { artifact: file, id: file.ref, label: file.fileName };
+    platform.readArtifact.mockResolvedValue(file);
+    api.readArtifactPreview.mockResolvedValue(new Blob(["abc"]));
+    api.loadArtifactPage
+      .mockResolvedValueOnce({ items: [first], total: 3, nextCursor: "next" })
+      .mockResolvedValueOnce({ items: [second], total: 3, nextCursor: "last" })
+      .mockResolvedValueOnce({
+        items: [first],
+        total: 3,
+        nextCursor: "new-next",
+      })
+      .mockResolvedValueOnce({
+        items: [second],
+        total: 3,
+        nextCursor: "new-last",
+      });
+    const state = mount(file.ref);
+    await vi.runAllTimersAsync();
+    await state.loadMore();
+    await state.openPreview(file);
+    const text = state.previewText.value;
+    state.scrollRoot.value = { scrollTop: 127 } as HTMLElement;
+    verification.value++;
+    await nextTick();
+    expect(state.items.value).toHaveLength(2);
+    expect(state.initialLoading.value).toBe(false);
+    await vi.runAllTimersAsync();
+    expect(state.items.value).toHaveLength(2);
+    expect(state.hasMore.value).toBe(true);
+    expect(state.scrollRoot.value.scrollTop).toBe(127);
+    expect(state.previewOpen.value).toBe(true);
+    expect(state.previewText.value).toBe(text);
+    expect(api.readArtifactPreview).toHaveBeenCalledOnce();
+    expect(api.loadArtifactPage.mock.calls[3]?.[1]).toMatchObject({
+      cursor: "new-next",
+    });
+    api.loadArtifactPage.mockResolvedValueOnce({ items: [], total: 2 });
+    await state.loadMore();
+    expect(api.loadArtifactPage.mock.calls[4]?.[1]).toMatchObject({
+      cursor: "new-last",
+    });
+    let resolve!: (page: unknown) => void;
+    api.loadArtifactPage.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    );
+    platform.readArtifact.mockRejectedValueOnce(
+      new AppProblem({
+        kind: "not-found",
+        status: 404,
+        code: "NOT_FOUND",
+        retryable: false,
+      }),
+    );
+    verification.value++;
+    await vi.runAllTimersAsync();
+    expect(state.previewOpen.value).toBe(false);
+    expect(state.previewText.value).toBeUndefined();
+    expect(state.selectedArtifact.value).toBeUndefined();
+    resolve({ items: [first, second], total: 2 });
+    await vi.runAllTimersAsync();
+    expect(state.items.value).toEqual([first]);
+  });
+
+  it("сохраняет историю и просмотр доступного файла при сдвиге страницы", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "document",
+      Object.assign(new EventTarget(), { hidden: false }),
+    );
+    setSupportContext("view_active");
+    const file = { ...artifact };
+    platform.readArtifact
+      .mockResolvedValueOnce(file)
+      .mockResolvedValueOnce({ ...file });
+    api.loadArtifactPage
+      .mockResolvedValueOnce({
+        items: [{ artifact: file, id: file.ref, label: file.fileName }],
+        total: 1,
+      })
+      .mockResolvedValueOnce({
+        items: [
+          {
+            artifact: { ...artifact, ref: "art_new" },
+            id: "art_new",
+            label: "Новый",
+          },
+        ],
+        total: 2,
+        nextCursor: "later",
+      });
+    api.readArtifactPreview.mockResolvedValue(new Blob(["abc"]));
+    const state = mount(file.ref);
+    await vi.runAllTimersAsync();
+    await state.openPreview(file);
+    const previous = state.selectedArtifact.value;
+    verification.value++;
+    await vi.runAllTimersAsync();
+    expect(state.previewOpen.value).toBe(true);
+    expect(state.selectedArtifact.value).toBe(previous);
+    expect(state.items.value[0]?.artifact.ref).toBe("art_new");
+    expect(api.loadArtifactPage).toHaveBeenCalledTimes(2);
+  });
+
+  it("при отзыве содержимого оставляет разрешённую карточку прямой ссылки вне списка", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "document",
+      Object.assign(new EventTarget(), { hidden: false }),
+    );
+    setSupportContext("view_active");
+    const file: Artifact = { ...artifact, nextActions: ["DOWNLOAD"] };
+    platform.readArtifact.mockResolvedValueOnce(file).mockResolvedValueOnce({
+      ...file,
+      nextActions: [],
+      previewAvailable: false,
+    });
+    api.loadArtifactPage.mockResolvedValue({ items: [], total: 0 });
+    api.readArtifactPreview.mockResolvedValue(new Blob(["abc"]));
+    const state = mount(file.ref);
+    await vi.runAllTimersAsync();
+    await state.openPreview(file);
+    verification.value++;
+    await vi.runAllTimersAsync();
+    expect(state.previewOpen.value).toBe(false);
+    expect(state.selectedArtifact.value?.nextActions).toEqual([]);
+    expect(state.selectedArtifact.value?.ref).toBe(file.ref);
+    expect(api.loadArtifactPage).toHaveBeenCalledOnce();
+  });
+
+  it("не очищает подпапки до ответа и не принимает старую выдачу после смены поиска", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "document",
+      Object.assign(new EventTarget(), { hidden: false }),
+    );
+    setSupportContext("view_active");
+    const folder = "/projects/prj_fixture/files";
+    const dir = {
+      path: folder + "/dir:Дело",
+      name: "Дело",
+      directory: true,
+      projectRef: artifact.projectRef,
+    };
+    const item = { artifact, id: artifact.ref, label: artifact.fileName };
+    let resolve!: (page: unknown) => void;
+    api.loadArtifactPage
+      .mockResolvedValueOnce({ items: [item] })
+      .mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            resolve = done;
+          }),
+      )
+      .mockResolvedValueOnce({ items: [] });
+    let refuse!: (error: AppProblem) => void;
+    api.loadVfsPage
+      .mockResolvedValueOnce({ items: [dir] })
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            refuse = reject;
+          }),
+      );
+    const state = mount(undefined, false, folder);
+    await vi.runAllTimersAsync();
+    expect(state.folders.value).toHaveLength(1);
+    verification.value++;
+    await nextTick();
+    expect(state.folders.value).toHaveLength(1);
+    refuse(unavailable);
+    await vi.runAllTimersAsync();
+    expect(state.folders.value).toEqual([]);
+    state.query.value = "другая папка";
+    await vi.runAllTimersAsync();
+    resolve({ items: [item] });
+    await vi.runAllTimersAsync();
+    expect(state.items.value).toHaveLength(0);
+    expect(state.query.value).toBe("другая папка");
   });
 
   it("скрывает результат поиска и просмотр при отзыве за пределами первой страницы", async () => {

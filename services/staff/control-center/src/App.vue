@@ -24,7 +24,7 @@ provide(chatAgentAvatarLookup, (agentRef) => {
   <SupportBoundary
     v-else-if="session.phase === 'authenticated'"
     :bootstrap="session.authenticatedBootstrap ?? platform.bootstrap"
-    @verified="platform.refreshSupportSearch"
+    @verified="platform.refreshSupportData"
     ><AppShell
   /></SupportBoundary>
   <AuthGate v-else />

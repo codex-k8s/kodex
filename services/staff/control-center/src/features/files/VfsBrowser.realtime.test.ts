@@ -5,6 +5,7 @@ import {
   ssrContextKey,
   nextTick,
   reactive,
+  ref,
   type Ref,
   type SetupContext,
 } from "vue";
@@ -18,7 +19,11 @@ import type {
 import VfsBrowser from "./VfsBrowser.vue";
 
 const loadPage = vi.hoisted(() => vi.fn());
+const verification = ref(0);
 const platform = vi.hoisted(() => ({
+  get supportVerification() {
+    return verification.value;
+  },
   artifacts: {} as Record<string, Artifact>,
   realtimeSnapshot: vi.fn(),
 }));
@@ -55,6 +60,9 @@ const node = {
 type State = {
   actionBusy: Ref<boolean>;
   query: Ref<string>;
+  load: (more?: boolean) => Promise<void>;
+  loading: Ref<boolean>;
+  nextPageToken: Ref<string>;
   nodes: Ref<VfsNode[]>;
   selected: Ref<VfsNode | undefined>;
   checked: Ref<VfsNode[]>;
@@ -64,7 +72,7 @@ type State = {
   toggle: (node: VfsNode) => void;
 };
 let unmount: (() => void) | undefined;
-async function mount(projectRef?: string, query = "") {
+async function mount(projectRef?: string, query = "", nextPageToken = "") {
   vi.useFakeTimers();
   const snapshot = reactive({
     scopeKey: projectRef ?? "",
@@ -75,8 +83,8 @@ async function mount(projectRef?: string, query = "") {
   platform.realtimeSnapshot.mockReturnValue(snapshot);
   loadPage.mockResolvedValueOnce({
     items: [node],
-    total: 1,
-    nextPageToken: "",
+    total: nextPageToken ? 3 : 1,
+    nextPageToken,
     uploadTarget: query ? undefined : target,
   });
   let state!: State;
@@ -173,6 +181,92 @@ describe("Обновление доступа в структуре файлов
     tab.dispatchEvent(new Event("visibilitychange"));
     expect(loadPage).toHaveBeenCalledTimes(2);
   });
+  it("проверяет только загруженные страницы без сброса выбора и заменяет продолжение списка", async () => {
+    const tab = Object.assign(new EventTarget(), { hidden: false });
+    vi.stubGlobal("document", tab);
+    setSupportContext("view_active");
+    const { state } = await mount(target.projectRef, "документ", "next");
+    const second = { ...node, ref: "node_second", entityRef: "art_second" };
+    loadPage.mockResolvedValueOnce({
+      items: [second],
+      total: 3,
+      nextPageToken: "last",
+    });
+    await state.load(true);
+    const selected = state.nodes.value[1];
+    if (!selected) throw new Error("Missing VFS second page");
+    state.open(selected);
+    let resolve!: (page: unknown) => void;
+    loadPage
+      .mockResolvedValueOnce({
+        items: [node],
+        total: 3,
+        nextPageToken: "new-next",
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            resolve = done;
+          }),
+      );
+    verification.value++;
+    await vi.runAllTimersAsync();
+    expect(state.nodes.value).toHaveLength(2);
+    expect(state.loading.value).toBe(false);
+    expect(state.selected.value?.ref).toBe(second.ref);
+    verification.value++;
+    await vi.runAllTimersAsync();
+    expect(loadPage).toHaveBeenCalledTimes(4);
+    expect(loadPage.mock.calls[3]?.[0]).toMatchObject({
+      pageToken: "new-next",
+      query: "документ",
+    });
+    resolve({ items: [second], total: 3, nextPageToken: "new-last" });
+    await vi.runAllTimersAsync();
+    expect(state.nodes.value).toHaveLength(2);
+    expect(state.nextPageToken.value).toBe("new-last");
+    expect(state.selected.value?.ref).toBe(second.ref);
+    loadPage.mockResolvedValueOnce({
+      items: [node],
+      total: 1,
+      nextPageToken: "",
+    });
+    verification.value++;
+    await vi.runAllTimersAsync();
+    expect(state.nodes.value).toHaveLength(1);
+    expect(state.selected.value).toBeUndefined();
+    expect(state.nextPageToken.value).toBe("");
+  });
+
+  it("отбрасывает запоздалый результат проверки после смены поиска", async () => {
+    const tab = Object.assign(new EventTarget(), { hidden: true });
+    vi.stubGlobal("document", tab);
+    setSupportContext("view_active");
+    const { state } = await mount(target.projectRef);
+    verification.value++;
+    await vi.runAllTimersAsync();
+    expect(loadPage).toHaveBeenCalledOnce();
+    tab.hidden = false;
+    let resolve!: (page: unknown) => void;
+    loadPage
+      .mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            resolve = done;
+          }),
+      )
+      .mockResolvedValueOnce({ items: [], total: 0, nextPageToken: "" });
+    verification.value++;
+    await vi.runAllTimersAsync();
+    state.query.value = "новый";
+    await vi.runAllTimersAsync();
+    resolve({ items: [node], total: 1, nextPageToken: "" });
+    await vi.runAllTimersAsync();
+    expect(state.nodes.value).toEqual([]);
+    expect(state.query.value).toBe("новый");
+    expect(loadPage).toHaveBeenCalledTimes(3);
+  });
+
   it("перечитывает поиск после переподключения при совпадении первой страницы и количества файлов", async () => {
     const { state, snapshot, first } = await mount(
       target.projectRef,

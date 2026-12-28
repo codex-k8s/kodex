@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { sameSnapshotValue } from "@/shared/lib/snapshot-equality";
 import { supportViewRef } from "@/shared/api/support-context";
 import {
   readPreviewText,
@@ -89,6 +90,8 @@ import {
 } from "@/features/files/model";
 import {
   onSupportFilesResume,
+  onSupportFilesVerified,
+  readVisiblePages,
   useArtifactCatalogRevision,
 } from "./artifact-catalog-revision";
 import { usePlatformStore } from "@/features/platform/store";
@@ -102,6 +105,7 @@ import AsyncState from "@/shared/ui/AsyncState.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import {
+  type AsyncEntityLoadRequest,
   useAsyncEntityCollection,
   useCursorInfiniteScroll,
 } from "@/shared/ui/async-entity-picker";
@@ -245,48 +249,51 @@ const sourceOptions = computed(() =>
   artifactSourcesForTab(collectionTab.value),
 );
 
-const collection = useAsyncEntityCollection(
-  async (request) => {
-    const cacheCompatible =
-      !props.folder && !trashMode.value && !request.query.trim();
-    const page = await loadArtifactPage(
-      props.projectRef,
-      request,
-      cacheCompatible
-        ? { lifecycleState: "ACTIVE", allSources: true }
-        : {
-            projectFolder: props.folder,
-            lifecycleState: trashMode.value ? "DELETED" : "ACTIVE",
-            ...(trashMode.value && source.value === "ALL"
-              ? { allSources: true as const }
-              : {
-                  sourceKinds: artifactSourceKinds(
-                    collectionTab.value,
-                    source.value,
-                  ),
-                }),
-            ...(kind.value === "ALL" ? {} : { type: kind.value }),
-            ...(scanState.value === "ALL"
-              ? {}
-              : { scanState: scanState.value }),
-          },
-    );
-    return cacheCompatible
-      ? {
-          items: page.items.filter((item) =>
-            matchesArtifactFilters(item.artifact, {
-              kind: kind.value,
-              scanState: scanState.value,
-              source: source.value,
-              tab: collectionTab.value,
-            }),
-          ),
-          nextCursor: page.nextCursor,
-        }
-      : page;
-  },
-  { debounceMs: 500, immediate: false, pageSize },
-);
+async function readPage(request: AsyncEntityLoadRequest) {
+  const cacheCompatible =
+    !supportReadOnly &&
+    !props.folder &&
+    !trashMode.value &&
+    !request.query.trim();
+  const page = await loadArtifactPage(
+    props.projectRef,
+    request,
+    cacheCompatible
+      ? { lifecycleState: "ACTIVE", allSources: true }
+      : {
+          projectFolder: props.folder,
+          lifecycleState: trashMode.value ? "DELETED" : "ACTIVE",
+          ...(trashMode.value && source.value === "ALL"
+            ? { allSources: true as const }
+            : {
+                sourceKinds: artifactSourceKinds(
+                  collectionTab.value,
+                  source.value,
+                ),
+              }),
+          ...(kind.value === "ALL" ? {} : { type: kind.value }),
+          ...(scanState.value === "ALL" ? {} : { scanState: scanState.value }),
+        },
+  );
+  return cacheCompatible
+    ? {
+        items: page.items.filter((item) =>
+          matchesArtifactFilters(item.artifact, {
+            kind: kind.value,
+            scanState: scanState.value,
+            source: source.value,
+            tab: collectionTab.value,
+          }),
+        ),
+        nextCursor: page.nextCursor,
+      }
+    : page;
+}
+const collection = useAsyncEntityCollection(readPage, {
+  debounceMs: 500,
+  immediate: false,
+  pageSize,
+});
 const {
   error: loadError,
   hasMore,
@@ -325,7 +332,8 @@ function artifactListItem(artifact: Artifact): ArtifactListItem {
 }
 
 function applyRealtimeSnapshot(): boolean {
-  if (props.folder || trashMode.value || query.value.trim()) return false;
+  if (supportReadOnly || props.folder || trashMode.value || query.value.trim())
+    return false;
   const snapshot = platform.realtimeSnapshot("ARTIFACT", props.projectRef);
   if (!snapshot) return false;
   applySnapshot({
@@ -432,10 +440,13 @@ function persistList() {
   saved.value = params.toString();
 }
 
+const verifiedFile = shallowRef<Artifact>();
 const selectedArtifact = computed(() => {
   if (unverified.value.has(selectedRef.value)) return undefined;
   const artifact =
-    platform.artifacts[selectedRef.value] ??
+    (supportReadOnly
+      ? verifiedFile.value
+      : platform.artifacts[selectedRef.value]) ??
     loadedArtifacts.value.find((item) => item.ref === selectedRef.value);
   return artifact?.projectRef === props.projectRef &&
     artifact.lifecycleState === (trashMode.value ? "DELETED" : "ACTIVE")
@@ -444,12 +455,138 @@ const selectedArtifact = computed(() => {
 });
 let exactRead: Promise<void> | undefined;
 const supportResume = ref(0);
-if (supportReadOnly)
+let supportCatalogRequest: AbortController | undefined;
+let supportFileRequest: AbortController | undefined;
+function cancelSupportFileRead() {
+  supportFileRequest?.abort();
+  supportFileRequest = undefined;
+  verifiedFile.value = undefined;
+}
+
+async function verifySupportFile() {
+  const value = selectedRef.value;
+  if (!value || supportFileRequest || unverified.value.has(value)) return;
+  const request = new AbortController();
+  supportFileRequest = request;
+  try {
+    const artifact = await platform.readArtifact(
+      value,
+      request.signal,
+      props.projectRef,
+    );
+    if (request.signal.aborted) return;
+    checkFile(artifact, value);
+    // Сохраняем ссылку, чтобы история версий не вернулась к первой странице.
+    verifiedFile.value = sameSnapshotValue(selectedArtifact.value, artifact)
+      ? selectedArtifact.value
+      : artifact;
+    if (
+      previewArtifact.value?.ref === value &&
+      artifactContentKey(artifact) !== artifactContentKey(previewArtifact.value)
+    )
+      closePreview();
+  } catch (error) {
+    if (request.signal.aborted) return;
+    // Отказ точного чтения важнее даже запоздавшего ответа списка.
+    unverified.value.add(value);
+    if (previewArtifact.value?.ref === value) closePreview();
+    selectedRef.value = "";
+    operationProblem.value = asProblem(error);
+  } finally {
+    if (supportFileRequest === request) supportFileRequest = undefined;
+  }
+}
+
+async function verifySupportCatalog() {
+  if (
+    supportCatalogRequest ||
+    initialLoading.value ||
+    loadingMore.value ||
+    !catalogItems.value.length
+  )
+    return;
+  const request = new AbortController();
+  supportCatalogRequest = request;
+  try {
+    const page = await readVisiblePages(
+      catalogItems.value.length,
+      request.signal,
+      (cursor, size) =>
+        readPage({
+          query: query.value,
+          cursor,
+          pageSize: size,
+          signal: request.signal,
+        }),
+    );
+    if (request.signal.aborted) return;
+    if (
+      catalogTotal.value !== page.total ||
+      collection.nextCursor.value !== (page.nextCursor ?? null) ||
+      !sameSnapshotValue(catalogItems.value, page.items)
+    )
+      applySnapshot(page);
+  } catch (error) {
+    if (request.signal.aborted) return;
+    collection.cancel(true);
+    loadError.value = error;
+  } finally {
+    if (supportCatalogRequest === request) supportCatalogRequest = undefined;
+  }
+}
+
+function cancelSupportCatalogRead() {
+  supportCatalogRequest?.abort();
+  supportCatalogRequest = undefined;
+}
+if (supportReadOnly) {
+  watch(
+    [
+      initialLoading,
+      loadingMore,
+      catalogItems,
+      () => props.projectRef,
+      () => props.folder,
+    ],
+    cancelSupportCatalogRead,
+    { flush: "sync" },
+  );
+  watch(
+    [selectedRef, () => props.projectRef, () => props.mode, supportResume],
+    () => {
+      cancelSupportFileRead();
+      if (
+        previewArtifact.value &&
+        previewArtifact.value.ref !== selectedRef.value
+      )
+        closePreview();
+    },
+    { flush: "sync" },
+  );
+  onSupportFilesVerified(() => {
+    void verifySupportFile();
+    void verifySupportCatalog();
+    refreshFolders(true);
+  });
   onSupportFilesResume(() => {
     closePreview();
     resetCollection();
     supportResume.value++;
+    refreshFolders();
   });
+  onBeforeUnmount(() => {
+    cancelSupportFileRead();
+    cancelSupportCatalogRead();
+  });
+}
+function checkFile(artifact: Artifact, value: string) {
+  if (
+    artifact.ref !== value ||
+    artifact.projectRef !== props.projectRef ||
+    artifact.lifecycleState !== (trashMode.value ? "DELETED" : "ACTIVE")
+  )
+    throw new Error("Artifact deep-link eligibility mismatch");
+}
 onServerPrefetch(async () => {
   await exactRead;
 });
@@ -469,12 +606,8 @@ watch(
           props.projectRef,
         );
         if (controller.signal.aborted || selectedRef.value !== value) return;
-        if (
-          artifact.ref !== value ||
-          artifact.projectRef !== props.projectRef ||
-          artifact.lifecycleState !== (trashMode.value ? "DELETED" : "ACTIVE")
-        )
-          throw new Error("Artifact deep-link eligibility mismatch");
+        checkFile(artifact, value);
+        if (supportReadOnly) verifiedFile.value = artifact;
         unverified.value.delete(value);
         if (props.folder) {
           const path = projectDirectory(props.projectRef, artifact.folderPath)
@@ -812,7 +945,11 @@ const custom = computed(() =>
 watch(
   filteredArtifacts,
   (artifacts) => {
-    if (selectedRef.value && selectedRef.value === props.initialArtifactRef)
+    if (
+      selectedRef.value &&
+      (selectedRef.value === props.initialArtifactRef ||
+        (supportReadOnly && selectedRef.value === previewArtifact.value?.ref))
+    )
       return;
     if (initialLoading.value && artifacts.length === 0) return;
     if (!artifacts.some((artifact) => artifact.ref === selectedRef.value))
@@ -832,6 +969,7 @@ watch(query, (value) => {
   if (!value.trim()) applyRealtimeSnapshot();
 });
 watch(artifactRealtimeRevision, () => {
+  if (supportReadOnly) return;
   // Результаты поиска и папки имеют собственную выдачу. Старые строки
   // и предпросмотр нужно убрать до повторного чтения с текущими правами.
   if (!applyRealtimeSnapshot() && !trashMode.value) resetCollection();
@@ -853,7 +991,7 @@ const infiniteScrollContext = computed(() =>
     scanState.value,
     source.value,
     query.value,
-    artifactRealtimeRevision.value,
+    supportReadOnly ? "" : artifactRealtimeRevision.value,
   ]),
 );
 useCursorInfiniteScroll({
@@ -1334,9 +1472,14 @@ watch(
       props.projectRef,
       props.mode,
       artifactContentKey(file),
-      artifactContentKey(platform.artifacts[file.ref]),
       artifactContentKey(
-        catalogItems.value.find((item) => item.id === file.ref)?.artifact,
+        supportReadOnly ? undefined : platform.artifacts[file.ref],
+      ),
+      artifactContentKey(
+        // Новая строка могла сдвинуть файл за край страницы. В режиме
+        // просмотра его доступность отдельно подтверждает точное чтение.
+        catalogItems.value.find((item) => item.id === file.ref)?.artifact ??
+          (supportReadOnly ? file : undefined),
       ),
     ]);
   },
@@ -1604,7 +1747,7 @@ onBeforeUnmount(() => {
     <ProblemNotice
       v-if="folderFailure"
       :problem="folderFailure"
-      @retry="refreshFolders"
+      @retry="refreshFolders()"
     />
     <Teleport to="body"
       ><ModalDialog

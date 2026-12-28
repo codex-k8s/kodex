@@ -21,19 +21,35 @@ export function useProjectFolders(
   const error = ref("");
   const busy = ref(false);
   const enabled = computed(() => active() && !!props.folder);
-  const refresh = () => {
+  let loading = false;
+  let preserve = false;
+  const refresh = (background = false) => {
+    if (background && (loading || !enabled.value || !folders.value.length))
+      return;
+    preserve = background;
     version.value++;
   };
   watch(
-    [enabled, () => props.folder, version],
-    async ([visible, path], _, clean) => {
+    [enabled, () => props.folder, () => props.projectRef, version],
+    async ([visible, path, project], previous, clean) => {
+      const background =
+        preserve &&
+        previous[0] === visible &&
+        previous[1] === path &&
+        previous[2] === project;
+      preserve = false;
+      loading = false;
       const controller = new AbortController();
       clean(() => controller.abort());
-      folders.value = [];
-      failure.value = undefined;
-      writable.value = false;
-      creating.value = false;
+      if (!background) {
+        folders.value = [];
+        failure.value = undefined;
+        writable.value = false;
+        creating.value = false;
+      }
       if (!visible || !path) return;
+      loading = true;
+      const entries: typeof folders.value = [];
       const tokens = new Set<string>();
       let pageToken: string | undefined;
       try {
@@ -58,15 +74,23 @@ export function useProjectFolders(
               !projectDirectory(props.projectRef, item.path)
             )
               throw new Error("Unexpected project directory");
-            folders.value.push({ path: item.path, name: item.name });
+            entries.push({ path: item.path, name: item.name });
           }
           pageToken = result.nextPageToken;
           if (pageToken && tokens.has(pageToken))
             throw new Error("Repeated directory cursor");
           if (pageToken) tokens.add(pageToken);
         } while (pageToken);
+        folders.value = entries;
+        failure.value = undefined;
       } catch (e) {
-        if (!controller.signal.aborted) failure.value = asProblem(e);
+        if (!controller.signal.aborted) {
+          folders.value = [];
+          writable.value = false;
+          failure.value = asProblem(e);
+        }
+      } finally {
+        if (!controller.signal.aborted) loading = false;
       }
     },
     { immediate: true },

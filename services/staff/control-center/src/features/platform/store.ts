@@ -622,8 +622,13 @@ export const usePlatformStore = defineStore("platform", () => {
     });
   }
 
-  function refreshSupportSearch(view: string): void {
-    if (view && bootstrap.value?.supportViewRef === view) recheckSearch();
+  // Сигнал получают только смонтированные списки текущего просмотра.
+  // Сам по себе он не подтверждает право на отдельный файл.
+  const supportVerification = ref(0);
+  function refreshSupportData(view: string): void {
+    if (!view || bootstrap.value?.supportViewRef !== view) return;
+    supportVerification.value++;
+    recheckSearch();
   }
 
   function searchLimit(value?: number): number {
@@ -3794,7 +3799,8 @@ export const usePlatformStore = defineStore("platform", () => {
     applyAuthenticatedBootstrap,
     loadOverview,
     refreshSupportOverview,
-    refreshSupportSearch,
+    refreshSupportData,
+    supportVerification,
     search,
     loadMoreSearch,
     cancelSearch,

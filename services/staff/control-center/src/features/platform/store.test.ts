@@ -1299,13 +1299,16 @@ describe("platform store", () => {
       .mockResolvedValueOnce(searchResponse([run]))
       .mockResolvedValueOnce(searchResponse([]));
     await store.search("проверка");
-    store.refreshSupportSearch("view_previous");
+    store.refreshSupportData("view_previous");
+    expect(store.supportVerification).toBe(0);
     expect(store.searchResults).toEqual([run]);
-    store.refreshSupportSearch("view_active");
+    store.refreshSupportData("view_active");
+    expect(store.supportVerification).toBe(1);
     expect(store.searchResults).toEqual([]);
     await vi.advanceTimersByTimeAsync(500);
     store.cancelSearch();
-    store.refreshSupportSearch("view_active");
+    store.refreshSupportData("view_active");
+    expect(store.supportVerification).toBe(2);
     await vi.advanceTimersByTimeAsync(500);
     expect(searchPlatformMock).toHaveBeenCalledTimes(2);
   });
