@@ -1,6 +1,7 @@
 """Герметичные отрицательные проверки exact initializer CEL transition."""
 
 import copy
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -22,6 +23,10 @@ def source():
 
 
 class InitializerTransitionTest(unittest.TestCase):
+    def test_owner_readback_matches_reviewed_query(self):
+        query = (transition.ROOT / transition.QUERY_PATH).read_bytes()
+        self.assertEqual(hashlib.sha256(query).hexdigest(), transition.QUERY_SHA)
+
     def test_only_two_exact_rules_change_and_other_spec_is_preserved(self):
         previous = source()
         result = transition.initializer_spec(previous)

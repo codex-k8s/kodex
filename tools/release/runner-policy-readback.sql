@@ -239,8 +239,9 @@ SELECT jsonb_build_object(
     'pendingPromotions', (SELECT count(*) FROM promotion_candidates WHERE NOT superseded_unrequested),
     'supersededUnrequestedPromotions', (SELECT count(*) FROM promotion_candidates WHERE superseded_unrequested),
     'activeRuntimeRuns', (SELECT count(*) FROM control_plane.runs
-        WHERE state IN ('QUEUED', 'RUNNING', 'CANCELLING')),
-    'claimedRuntimeLeases', (SELECT count(*) FROM control_plane.runtime_leases WHERE state = 'CLAIMED'),
+        WHERE state IS NULL OR state NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED')),
+    'claimedRuntimeLeases', (SELECT count(*) FROM control_plane.runtime_leases
+        WHERE state IS NULL OR state NOT IN ('COMPLETED', 'CANCELLED', 'EXPIRED')),
     'promotedArtifactCount', total, 'promotedPinsSHA256', pins, 'promotedRecordsSHA256', records,
     'priorPinsSHA256', prior_pins, 'priorRecordsSHA256', prior_records,
     'assistantBootstrap', (SELECT proof FROM assistant),

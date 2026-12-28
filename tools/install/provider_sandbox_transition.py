@@ -25,24 +25,25 @@ import provider_sandbox_profile as profile
 
 # SHARE блокирует новые claims/запуски до завершения controller rollout.
 # Advisory lock сериализует maintenance в разных локальных state directories.
-FENCE_SQL = """BEGIN;
+_FENCE_SQL = """BEGIN;
 SET LOCAL lock_timeout='1s';
 SET LOCAL statement_timeout='5s';
 SET LOCAL idle_in_transaction_session_timeout='30s';
 SELECT pg_try_advisory_xact_lock(7410616832235727);
-LOCK TABLE control_plane.runs, control_plane.run_nodes, control_plane.runtime_leases IN SHARE MODE NOWAIT;
+LOCK TABLE control_plane.runs, control_plane.run_nodes, control_plane.runtime_leases{volume_table} IN SHARE MODE NOWAIT;
 SELECT json_build_object('pid',pg_backend_pid(),
- 'leases',(SELECT count(*) FROM control_plane.runtime_leases WHERE state NOT IN ('COMPLETED','CANCELLED','EXPIRED')),
- 'runs',(SELECT count(*) FROM control_plane.runs WHERE state IN ('QUEUED','RUNNING','CANCELLING')),
- 'nodes',(SELECT count(*) FROM control_plane.run_nodes WHERE state='RUNNING'));
+ 'leases',(SELECT count(*) FROM control_plane.runtime_leases WHERE state IS NULL OR state NOT IN ('COMPLETED','CANCELLED','EXPIRED')),
+ 'runs',(SELECT count(*) FROM control_plane.runs WHERE state IS NULL OR state NOT IN ('SUCCEEDED','FAILED','CANCELLED')),
+ 'nodes',(SELECT count(*) FROM control_plane.run_nodes
+    WHERE state IS NULL OR state NOT IN ('SUCCEEDED','FAILED','CANCELLED','SKIPPED')){volume_count});
 """
 
-RECONCILE_FENCE_SQL = FENCE_SQL.replace(
-    'control_plane.runtime_leases IN SHARE MODE',
-    'control_plane.runtime_leases, control_plane.session_workspace_volume_attempts IN SHARE MODE').replace(
-    "'nodes',(SELECT count(*) FROM control_plane.run_nodes WHERE state='RUNNING')",
-    "'nodes',(SELECT count(*) FROM control_plane.run_nodes WHERE state='RUNNING'),"
-    "'volume_grants',(SELECT count(*) FROM control_plane.session_workspace_volume_attempts WHERE grant_state IS DISTINCT FROM 'CLOSED')")
+FENCE_SQL = _FENCE_SQL.format(volume_table='', volume_count='')
+RECONCILE_FENCE_SQL = _FENCE_SQL.format(
+    volume_table=', control_plane.session_workspace_volume_attempts',
+    volume_count=", 'volume_grants',(SELECT count(*) FROM control_plane.session_workspace_volume_attempts "
+                 "WHERE grant_state IS DISTINCT FROM 'CLOSED')",
+)
 
 LEASE_REF = re.compile(r'lea_[A-Za-z0-9_-]{24}')
 

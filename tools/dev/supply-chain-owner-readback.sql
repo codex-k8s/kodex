@@ -24,8 +24,9 @@ SELECT jsonb_build_object(
         WHERE admission_state = 'ACCEPTED' AND promotion_state = 'PENDING'
             AND promotion_request_id IS NULL),
     'activeRuntimeRuns', (SELECT count(*) FROM control_plane.runs
-        WHERE state IN ('QUEUED', 'RUNNING', 'CANCELLING')),
-    'claimedRuntimeLeases', (SELECT count(*) FROM control_plane.runtime_leases WHERE state = 'CLAIMED'),
+        WHERE state IS NULL OR state NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED')),
+    'claimedRuntimeLeases', (SELECT count(*) FROM control_plane.runtime_leases
+        WHERE state IS NULL OR state NOT IN ('COMPLETED', 'CANCELLED', 'EXPIRED')),
     'promotedArtifactCount', (SELECT count(*) FROM control_plane.image_artifacts WHERE promotion_state = 'PROMOTED'),
     'promotedPinsSHA256', (SELECT encode(sha256(convert_to(COALESCE(string_agg(
         concat_ws(':', id::text, manifest_digest, promoted_reference, policy_sha256, version::text),

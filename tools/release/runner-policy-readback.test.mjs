@@ -41,6 +41,38 @@ test('counter remains read-only, pin-complete and failclosed for effect-bearing/
   assert.match(body, /artifact\.promotion_state IS NULL OR artifact\.promotion_state NOT IN \('PENDING', 'CLAIMED', 'AUTHORIZED', 'PROMOTED', 'REJECTED'\)/);
   assert.match(body, /'supersededUnrequestedPromotions', \(SELECT count\(\*\) FROM promotion_candidates WHERE superseded_unrequested\)/);
 });
+// Сверяем и смежные профили на том же снимке владельца. Решение человека
+// может возобновить WAITING_HUMAN, даже когда нет ни одной текущей аренды.
+function verifyRuntimeAdmission(sql) {
+  const sources = [query, ...['./worker-grant-readback.sql', '../dev/supply-chain-owner-readback.sql']
+    .map(name => readFileSync(new URL(name, import.meta.url), 'utf8'))];
+  sql(`CREATE TABLE control_plane.worker_grant_high_watermarks(
+      workload_id text, credential_generation bigint, revision bigint, updated_at timestamptz);
+    CREATE TABLE control_plane.worker_grant_instance_high_watermarks(
+      workload_id text, instance_id text, credential_generation bigint, revision bigint, expires_at timestamptz, updated_at timestamptz);`);
+  const scenarios = [
+    ["INSERT INTO control_plane.runs VALUES ('WAITING_HUMAN')", 1, 0],
+    ["INSERT INTO control_plane.runs VALUES ('QUEUED'),('RUNNING'),('CANCELLING')", 3, 0],
+    ["INSERT INTO control_plane.runtime_leases VALUES ('CLAIMED')", 0, 1],
+    [`INSERT INTO control_plane.runs VALUES ('UNKNOWN'),(NULL);
+      INSERT INTO control_plane.runtime_leases VALUES ('UNKNOWN'),(NULL)`, 2, 2],
+    [`INSERT INTO control_plane.runs VALUES ('SUCCEEDED'),('CANCELLED'),('FAILED');
+      INSERT INTO control_plane.runtime_leases VALUES ('COMPLETED'),('CANCELLED'),('EXPIRED')`, 0, 0],
+  ];
+  const reset = 'TRUNCATE control_plane.runs, control_plane.runtime_leases;';
+  for (const [seed, runs, leases] of scenarios) {
+    const rows = sql([reset, seed + ';', ...sources].join('\n')).trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(rows.length, sources.length);
+    for (const row of rows) {
+      assert.equal(row.activeRuntimeRuns, runs, seed);
+      assert.equal(row.claimedRuntimeLeases, leases, seed);
+    }
+    if (runs || leases) assert.throws(() => requireIdle(rows[0]), /FRESH_IDLE_OWNER_STATE_REQUIRED/);
+    else requireIdle(rows[0]);
+  }
+  sql(reset);
+}
+
 const image = 'docker.io/library/postgres:18.3-alpine3.23@sha256:54451ecb8ab38c24c3ec123f2fd501303a3a1856a5c66e98cecf2460d5e1e9d7';
 function publication(n) {
   const digest = 'sha256:' + String(n).repeat(64);
@@ -244,6 +276,7 @@ INSERT INTO control_plane.organizations VALUES('org');INSERT INTO control_plane.
 INSERT INTO control_plane.role_image_recipes(id) VALUES('recipe');INSERT INTO control_plane.image_builds(id) VALUES('build');INSERT INTO control_plane.image_artifacts(id) VALUES('artifact');
 INSERT INTO control_plane.image_artifacts(id,promotion_state,promoted_reference) SELECT 'promoted-'||n,'PROMOTED','synthetic-pull-'||n FROM generate_series(1,2) n;
 CREATE TABLE baseline_recipes AS TABLE control_plane.role_image_recipes;CREATE TABLE baseline_builds AS TABLE control_plane.image_builds;CREATE TABLE baseline_artifacts AS TABLE control_plane.image_artifacts;`);
+    verifyRuntimeAdmission(sql);
     const baseline=JSON.parse(sql(query));assert.equal(baseline.promotedArtifactCount,2);
     const scenarios = {
       superseded:['',0],current:["UPDATE control_plane.role_image_recipes SET version=3,generation=3",1],
