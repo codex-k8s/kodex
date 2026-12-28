@@ -384,13 +384,15 @@ onBeforeUnmount(() => {
             :data-message="message.ref"
             tabindex="-1"
             :class="{
-              mine: message.authorRef === userRef,
+              mine: !message.fromAgent && message.authorRef === userRef,
               bot: message.fromAgent,
             }"
           >
             <header>
               <strong>{{
-                message.authorRef === userRef ? labels.self : message.authorName
+                !message.fromAgent && message.authorRef === userRef
+                  ? labels.self
+                  : message.authorName || labels.unknown
               }}</strong>
               <small v-if="message.fromAgent"
                 >{{ labels.ai }} · {{ status(message.state) }}</small
@@ -413,7 +415,10 @@ onBeforeUnmount(() => {
               @click="jump(message.replyRef)"
             >
               <template v-if="byRef.has(message.replyRef)"
-                ><b>{{ byRef.get(message.replyRef)?.authorName }}</b> ·
+                ><b>{{
+                  byRef.get(message.replyRef)?.authorName || labels.unknown
+                }}</b>
+                ·
                 {{
                   byRef.get(message.replyRef)?.text || labels.filesOnly
                 }}</template
@@ -441,7 +446,11 @@ onBeforeUnmount(() => {
               v-if="!supportReadOnly"
               class="respond"
               type="button"
-              :disabled="writing || (message.fromAgent && !message.text.trim())"
+              :disabled="
+                writing ||
+                (message.fromAgent &&
+                  (!message.authorRef || !message.text.trim()))
+              "
               @click="reply = message.ref"
             >
               <Reply :size="14" />{{ labels.reply }}

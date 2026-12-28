@@ -322,6 +322,23 @@ func TestChatRoomsComponent(t *testing.T) {
 	if _, err := send("stale", ""); !errors.Is(err, errs.ErrVersionMismatch) {
 		t.Fatalf("stale audience: %v", err)
 	}
+	viewer, viewerRef := previewAuthorityActor(t, ctx, repository, service, owner, "room-reader", []string{"project.view"}, target)
+	version = int64(updated.Version)
+	if _, err := service.ReplaceChatRoomMembers(ctx, owner, mutation("viewer"), room.Ref, []string{viewerRef}, staff); err != nil {
+		t.Fatalf("add viewer: %v", err)
+	}
+	limited, err := service.ReadChatRoom(ctx, viewer, room.Ref, "")
+	if err != nil || len(limited.Room.Agents) != 0 || len(limited.Items) != len(history.Items) {
+		t.Fatalf("project-only membership: %v, %d agents, %d messages", err, len(limited.Room.Agents), len(limited.Items))
+	}
+	for i, item := range limited.Items {
+		if len(item.Mentions) != 0 || item.FromAgent && (item.AuthorName != "" || item.AuthorRef != "") {
+			t.Fatal("history reveals an employee outside the viewer's catalog")
+		}
+		if item.Ref != history.Items[i].Ref || item.Text != history.Items[i].Text {
+			t.Fatal("catalog filtering changed the shared conversation")
+		}
+	}
 }
 
 // TestRoomTask preserves a complete user request even when quoting a long multiline answer.

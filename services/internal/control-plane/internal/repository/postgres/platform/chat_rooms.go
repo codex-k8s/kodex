@@ -216,7 +216,14 @@ func (repository *Repository) ListChatRooms(ctx context.Context, p value.Princip
 // roomHistory возвращает записи от новых к старым либо одну реплику этой беседы для ответа.
 func roomHistory(ctx context.Context, tx pgx.Tx, current scope, rec roomRecord, cursor, single string) (entity.ChatRoomHistory, error) {
 	var history entity.ChatRoomHistory
-	rows, err := tx.Query(ctx, chatRoomHistory, pgx.StrictNamedArgs{"tenant": current.organizationID, "project": rec.projectID, "room": rec.room.Ref, "cursor": cursor, "single": single})
+	visibleAgents := make([]string, len(rec.room.Agents))
+	for i, agent := range rec.room.Agents {
+		visibleAgents[i] = agent.Ref
+	}
+	rows, err := tx.Query(ctx, chatRoomHistory, pgx.StrictNamedArgs{
+		"tenant": current.organizationID, "project": rec.projectID, "room": rec.room.Ref,
+		"cursor": cursor, "single": single, "visible_agents": visibleAgents,
+	})
 	if err != nil {
 		return history, errs.ErrUnavailable
 	}
