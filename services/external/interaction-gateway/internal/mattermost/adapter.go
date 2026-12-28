@@ -139,7 +139,13 @@ func (adapter *Adapter) Deliver(ctx context.Context, claim *controlplanev1.Inter
 		return result, err
 	}
 	data := map[string]any{}
-	if claim.GetTemplateData() != nil {
+	if gate != nil {
+		// В старой очереди шаблон может содержать результат, который ещё нельзя публиковать.
+		if claim.GetMessageKey() != "MATTERMOST_GATE_REQUEST" {
+			return result, errConfiguration
+		}
+		data["gateRef"] = gate.ref
+	} else if claim.GetTemplateData() != nil {
 		data = claim.GetTemplateData().AsMap()
 	}
 	if state, ok := data["state"].(string); ok {

@@ -90,8 +90,11 @@ func (peer peerChannel) exercise(t *testing.T) {
 	}
 	gate := claim("mattermost.gate_decisions", "MATTERMOST_GATE_REQUEST")
 	gate.GateRef, gate.GateVersion = "gate_fixture", 7
-	gate.TemplateData, _ = structpb.NewStruct(map[string]any{"title": "Review", "context": "Test task"})
+	gate.TemplateData, _ = structpb.NewStruct(map[string]any{"title": "Private title", "context": "Private result", "gateRef": "wrong_gate"})
 	root := deliver(gate, "Reply in this thread")
+	if message := peer.read(root).Message; !strings.Contains(message, gate.GateRef) || strings.Contains(message, "Private") || strings.Contains(message, "wrong_gate") {
+		t.Fatal("gate post exposed the legacy payload or used an unverified reference")
+	}
 	received := peer.receive(t, source, root, "mattermost.inbound")
 	ack := claim("mattermost.acknowledgements", "MATTERMOST_RUN_ACCEPTED")
 	ack.SourceCapabilityKey, ack.AcceptanceReceiptRef = "mattermost.inbound", "receipt_fixture"

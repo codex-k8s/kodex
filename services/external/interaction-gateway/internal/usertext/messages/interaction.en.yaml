@@ -9,8 +9,7 @@ MATTERMOST_RUN_RESULT:
     Files: {{.artifactCount}}
 MATTERMOST_GATE_REQUEST:
   other: |-
-    Kodex: {{.title}}
-    {{.context}}
+    Review request {{.gateRef}} in Control Center before replying.
 
     Reply in this thread with “approve”, “reject”, or “cancel”.
 MATTERMOST_RUN_ACCEPTED:

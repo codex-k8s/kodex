@@ -216,3 +216,87 @@ func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, reposito
 		})
 	}
 }
+
+// testInteractionApprovalNotice grants a second channel only decision handling. Neither a
+// new notice nor a queued pre-upgrade template may disclose the terminal result to it.
+// testInteractionApprovalNotice разрешает второму каналу только принимать решения. Ни новый
+// запрос, ни сохранённый до обновления шаблон не должны передавать ему результат запуска.
+func testInteractionApprovalNotice(t *testing.T, ctx context.Context, repository *Repository, pool *pgxpool.Pool, service *platformservice.Service, owner value.Principal, current scope, connectionRef, originalRunRef string) {
+	t.Helper()
+	run, err := service.GetRun(ctx, owner, originalRunRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execute := newComponentCommandExecutor(t, ctx, service, "notice-")
+	destination := execute(command.CreateConnection, owner, "channel", nil, command.ConnectionInput{
+		DefinitionKey: "mattermost", Name: "Decision channel", PublicConfiguration: map[string]any{
+			"base_url": "https://mattermost.example.test", "team_name": "test-team", "channel_name": "decision-channel",
+		}}).Connection
+	if _, err := pool.Exec(ctx, `UPDATE control_plane.integration_connections SET state='CONNECTED',masked_credentials_state='CONFIGURED' WHERE ref=$1`, destination.Ref); err != nil {
+		t.Fatal(err)
+	}
+	seedInteractionCredential(t, ctx, pool, destination.Ref, "notice")
+	for _, capability := range []string{"mattermost.gate_decisions", "mattermost.notifications", "mattermost.result_mirror"} {
+		ref := connectionRef
+		if capability == "mattermost.gate_decisions" {
+			ref = destination.Ref
+		}
+		connection, err := service.GetIntegrationConnection(ctx, owner, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		execute(command.ChangeIntegrationGrant, owner, capability, &connection.Version, command.IntegrationGrantInput{
+			ConnectionRef: ref, AgentRef: run.Target.Ref, CapabilityKey: capability, ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: true,
+		})
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var runID, projectID string
+	if err := tx.QueryRow(ctx, interactionApprovalFixture, pgx.StrictNamedArgs{
+		"run_ref": "notice_run", "node_ref": "notice_node", "grant_ref": "notice_grant", "capability": "mattermost.notifications",
+		"original_run_ref": originalRunRef, "connection_ref": connectionRef,
+	}).Scan(&runID, &projectID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, interactionApprovalRoot, runID); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.enqueueTerminalInteractionDeliveries(ctx, tx, current, projectID, runID); err != nil {
+		t.Fatal(err)
+	}
+	var clean int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM control_plane.interaction_deliveries d
+JOIN control_plane.owner_gates gate ON gate.id=d.gate_id
+WHERE d.root_run_id=$1 AND d.state='DUE' AND gate.state='OPEN'
+  AND gate.context_summary LIKE '%Synthetic bounded result%'
+  AND d.template_data::text NOT LIKE '%Synthetic%' AND d.template_data->>'gateRef'=gate.ref`, runID).Scan(&clean); err != nil || clean != 2 {
+		t.Errorf("expected two private approval notices with full details retained by owner, got %d: %v", clean, err)
+	}
+	// Воспроизводим старый запрос, оставшийся в очереди до смены версии.
+	tag, err := tx.Exec(ctx, `UPDATE control_plane.interaction_deliveries notice
+SET template_data=jsonb_build_object('title',gate.title,'context',gate.context_summary,'gateRef',gate.ref)
+FROM control_plane.owner_gates gate JOIN control_plane.interaction_deliveries effect ON effect.approval_gate_id=gate.id
+WHERE notice.root_run_id=$1 AND notice.gate_id=gate.id AND effect.capability_key='mattermost.result_mirror'`, runID)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("could not restore queued notice", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	claimant := interactionDeliveryFixturePrincipal(t, ctx, repository, "platform.interactions.deliveries.claim")
+	claims, err := service.ClaimInteractionDeliveries(ctx, claimant, "notice-worker", 32)
+	if err != nil || len(claims) != 2 {
+		t.Fatalf("expected exactly two requests before approval, got %d: %v", len(claims), err)
+	}
+	for _, claim := range claims {
+		data := claim["templateData"].(map[string]any)
+		if claim["connectionRef"] != destination.Ref || claim["capabilityKey"] != "mattermost.gate_decisions" ||
+			claim["runRef"] != "notice_run" || claim["gateRef"] == "" || data["gateRef"] != claim["gateRef"] ||
+			data["title"] != "Control Center" || data["context"] != claim["gateRef"] || len(data) != 3 {
+			t.Error("unsafe or unrelated approval notice reached delivery worker")
+		}
+	}
+}

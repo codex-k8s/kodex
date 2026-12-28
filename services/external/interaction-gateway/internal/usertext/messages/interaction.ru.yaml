@@ -9,8 +9,7 @@ MATTERMOST_RUN_RESULT:
     Файлов: {{.artifactCount}}
 MATTERMOST_GATE_REQUEST:
   other: |-
-    Kodex: {{.title}}
-    {{.context}}
+    Проверьте запрос {{.gateRef}} в Control Center перед ответом.
 
     Отправьте в эту ветку «одобрить», «отклонить» или «отменить».
 MATTERMOST_RUN_ACCEPTED:

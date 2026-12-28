@@ -198,4 +198,7 @@ WHERE c.ref=$1 AND r.external_event_digest=$2`, connectionRef, interactionDigest
 	t.Run("mattermost_notifications", func(t *testing.T) {
 		testMattermostNotificationSubscriptions(t, ctx, repository, service, owner, connectionRef, ackRunRef)
 	})
+	t.Run("private_gate_notices", func(t *testing.T) {
+		testInteractionApprovalNotice(t, ctx, repository, pool, service, owner, current, connectionRef, ackRunRef)
+	})
 }

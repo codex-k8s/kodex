@@ -34,7 +34,7 @@ func TestGateCommands(t *testing.T) {
 		"en-US": {"approve", "reject", "cancel"},
 	} {
 		for _, key := range []string{"MATTERMOST_GATE_REQUEST", "MATTERMOST_GATE_COMMAND_HELP"} {
-			message := catalog.Localize(locale, key, map[string]any{"title": "Test", "context": "Task"})
+			message := catalog.Localize(locale, key, map[string]any{"gateRef": "gate_fixture"})
 			if strings.Contains(message, "changes:") || strings.Contains(message, "изменения:") {
 				t.Fatalf("unsupported command offered by %s for %s", key, locale)
 			}
@@ -43,6 +43,27 @@ func TestGateCommands(t *testing.T) {
 					t.Fatalf("missing gate command in %s for %s", key, locale)
 				}
 			}
+		}
+	}
+}
+
+// TestGateNoticePrivacy verifies that older templates carrying private approval details
+// cannot expose them in either locale during an upgrade.
+// TestGateNoticePrivacy проверяет, что при обновлении прежние шаблоны с закрытыми
+// подробностями согласования не раскрывают их ни в одной локали.
+func TestGateNoticePrivacy(t *testing.T) {
+	t.Parallel()
+	catalog, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for locale, instruction := range map[string]string{"ru-RU": "Проверьте", "en-US": "Review"} {
+		message := catalog.Localize(locale, "MATTERMOST_GATE_REQUEST", map[string]any{
+			"title": "Synthetic title", "context": "Synthetic result", "gateRef": "gate_fixture",
+		})
+		if strings.Contains(message, "Synthetic") || !strings.Contains(message, "gate_fixture") ||
+			!strings.Contains(message, "Control Center") || !strings.Contains(message, instruction) {
+			t.Errorf("unsafe or incomplete gate notice for %s", locale)
 		}
 	}
 }

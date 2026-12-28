@@ -85,7 +85,10 @@ SELECT
     project.language,
     claimed.capability_key,
     claimed.message_key,
-    claimed.template_data,
+    -- В очереди до обновления могли сохраниться заголовок и ещё не согласованный результат.
+    CASE WHEN claimed.capability_key='mattermost.gate_decisions'
+         THEN jsonb_build_object('title', 'Control Center', 'context', gate.ref, 'gateRef', gate.ref)
+         ELSE claimed.template_data END,
     claimed.lease_ref,
     claimed.fence,
     claimed.generation,
