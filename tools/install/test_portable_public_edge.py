@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import portable_public_edge as panel
+from test_portable_kubernetes import DesktopFixture
 
 SOURCE = "11111111-1111-4111-8111-111111111111"
 EDGE = "22222222-2222-4222-8222-222222222222"
@@ -168,3 +169,41 @@ esac
         self.assertEqual(data["deployment"]["uid"], "controller")
         self.assertNotEqual(run("apply", "--reviewed-state-sha256", HASH).returncode, 0)
         self.assertFalse((self.folder / "downloaded").exists())
+
+
+class LocalOperationsDialogTest(DesktopFixture):
+    def test_invalidate_review_and_cancel_before_effect(self):
+        import portable_api_access as api
+        import portable_local_cache as cache
+        import portable_local_secret as secrets
+        import portable_local_transition as transition
+        import portable_node_cache as nodes
+        import portable_runtime as runtime
+
+        root = self.window()
+        for module, dialog_type in ((panel, panel.PublicEdgePanel), (api, api.ApiAccessPanel),
+                                    (cache, cache.LocalCachePanel), (nodes, nodes.NodeCachePanel),
+                                    (transition, transition.LocalTransitionPanel), (secrets, secrets.LocalSecretPanel),
+                                    (runtime, runtime.RuntimePanel)):
+            with self.subTest(panel=dialog_type.__name__):
+                dialog = dialog_type(root, "fixture", "fixture")
+                dialog.window.withdraw()
+                try:
+                    for step in module.STEPS.values():
+                        dialog.values["step"].set(step)
+                        self.assertTrue(dialog.action_buttons["apply"].instate(["disabled"]))
+                    dialog.values["step"].set(next(iter(module.STEPS.values())))
+                    review = nodes.Plan("synthetic", "Синтетический план", (), ("Строка",))
+                    with patch.object(dialog, "execute", return_value=review) as execute, \
+                            patch("tkinter.messagebox.askokcancel", return_value=False) as confirm:
+                        dialog.action_buttons["review"].invoke()
+                        self.idle(dialog)
+                        self.assertEqual(dialog.approved, review)
+                        dialog.action_buttons["apply"].invoke()
+                        self.assertEqual(confirm.call_args.kwargs["default"], "cancel")
+                        execute.assert_called_once()
+                        dialog.values["directory"].set(str(self.root))
+                        self.assertIsNone(dialog.approved)
+                        self.assertTrue(dialog.action_buttons["apply"].instate(["disabled"]))
+                finally:
+                    dialog.window.destroy()
