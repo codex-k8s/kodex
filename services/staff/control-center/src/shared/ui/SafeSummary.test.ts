@@ -29,6 +29,14 @@ describe("safeSummary", () => {
     expect(result.text).toBe("Процесс: «Проверка». Источник.");
   });
 
+  it("скрывает отклонённый адрес до маскирования ссылок в сводке", () => {
+    const url = "/runs/run_source123?token=PRIVATE_VALUE";
+    const text = safeSummary(
+      "См. [" + url + "](" + url + "), затем `" + url + "`.",
+    ).text;
+    expect(text).toBe("См. —, затем —.");
+  });
+
   it("ограничивает длинное описание целым словом", () => {
     const result = safeSummary("один два три четыре", 14);
 

@@ -1,3 +1,5 @@
+import { redactRejectedRunAddresses } from "./run-links";
+
 const opaqueRefSource = String.raw`\b(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}`;
 // Дефис в конце входит в ссылку. Граница слова оставила бы его в тексте.
 export const opaqueRefPattern = new RegExp(opaqueRefSource, "g");
@@ -31,11 +33,13 @@ export function safeSummary(
   if (looksStructured(source))
     return { text: "", structured: true, truncated: false };
 
-  const normalized = source
-    .replace(/```(?:\w+)?\s*([\s\S]*?)```/g, "$1")
-    .replace(/!\[([^\]]*)]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]+)]\([^)]*\)/g, "$1")
-    .replace(/`/g, "")
+  const normalized = redactRejectedRunAddresses(
+    source
+      .replace(/```(?:\w+)?\s*([\s\S]*?)```/g, "$1")
+      .replace(/!\[([^\]]*)]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]+)]\([^)]*\)/g, "$1")
+      .replace(/`/g, ""),
+  )
     .replace(labeledOpaqueRefPattern, "")
     .replace(opaqueRefPattern, "")
     .replace(/\(\s*\)/g, "")

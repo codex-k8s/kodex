@@ -3,7 +3,11 @@ import { opaqueRefPattern } from "@/shared/ui/safe-summary";
 import { useServerMessage } from "@/shared/ui/server-message";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import { internalRunHref, plainRunAddress } from "./run-links";
+import {
+  internalRunHref,
+  plainRunAddress,
+  redactRejectedRunAddresses,
+} from "./run-links";
 
 import type { InlineToken } from "@/shared/ui/safe-markdown";
 import SafeMarkdownInline from "@/shared/ui/SafeMarkdownInline.vue";
@@ -28,7 +32,7 @@ const { t } = useI18n();
 function safeText(value: string): string {
   if (props.literal) return value;
   // Публичное имя команды совпадает с формой служебной ссылки на запуск.
-  return value.replace(opaqueRefPattern, (ref) =>
+  return redactRejectedRunAddresses(value).replace(opaqueRefPattern, (ref) =>
     ref === "run_workspace_tool" ? ref : "—",
   );
 }

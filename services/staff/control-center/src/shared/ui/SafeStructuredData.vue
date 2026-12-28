@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { redactRejectedRunAddresses } from "./run-links";
 import { useServerMessage } from "@/shared/ui/server-message";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
@@ -46,7 +47,7 @@ function fieldLabel(key: string): string {
   if (normalized === "result" || normalized === "outcome")
     return translator.t("common.result");
 
-  const words = key
+  const words = redactRejectedRunAddresses(key)
     .replace(/([a-z\d])([A-Z])/g, "$1 $2")
     .replace(/[_-]+/g, " ")
     .trim();
@@ -101,7 +102,9 @@ function scalarText(value: unknown): string {
     return translator.t(value ? "common.yes" : "common.no");
   if (typeof value !== "string" && typeof value !== "number") return "—";
   const text = String(value);
-  return opaqueRefPattern.test(text) ? "—" : serverMessage(text);
+  return opaqueRefPattern.test(text)
+    ? "—"
+    : serverMessage(redactRejectedRunAddresses(text));
 }
 
 const entries = computed(() =>

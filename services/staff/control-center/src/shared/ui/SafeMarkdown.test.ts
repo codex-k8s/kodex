@@ -312,6 +312,29 @@ describe("исходный запуск в ответе сотрудника", (
     expect(await render("\u0060" + url + "\u0060")).not.toContain("<a ");
   });
 
+  it("скрывает параметры отклонённой ссылки в подписи, коде и данных", async () => {
+    vi.stubGlobal("location", new URL(origin));
+    const url = origin + path + "&token=PRIVATE_VALUE";
+    for (const content of [
+      "[" + url + "](" + url + ")",
+      "![" + url + "](" + url + ")",
+      "`" + url + "`",
+      "**" + url + "**",
+      JSON.stringify({ url }),
+    ]) {
+      for (const preview of [true, false]) {
+        expect(await render(content, preview)).not.toMatch(/PRIVATE_VALUE|<a /);
+      }
+    }
+    const snippet =
+      'const src = "' + url + '"; const n = check("?token=example");';
+    const html = await render("```js\n" + snippet + "\n```");
+    expect(html).toContain("const src = ");
+    expect(html).toContain("const n = check(");
+    expect(html).toContain("?token=example");
+    expect(html).not.toContain("PRIVATE_VALUE");
+  });
+
   it.each([
     "https://outside.invalid" + path,
     "//example.invalid" + path,

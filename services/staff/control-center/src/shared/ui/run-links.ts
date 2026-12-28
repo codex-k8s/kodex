@@ -32,3 +32,15 @@ export function internalRunHref(address: string): string | undefined {
     return undefined;
   return path + "?" + validated.toString();
 }
+
+// Подпись, код или краткая сводка не становятся ссылками. Удаляем только
+// отклонённый адрес запуска с параметрами, фрагментом или учётными данными.
+export function redactRejectedRunAddresses(value: string): string {
+  if (!value.includes("/runs/run_") || !/[@?#]/.test(value)) return value;
+  return value.replace(plainRunAddress, (match) => {
+    const address = match.replace(/[.,!?;:…]+$/u, "");
+    return /[@?#]/.test(address) && !internalRunHref(address)
+      ? "—" + match.slice(address.length)
+      : match;
+  });
+}
