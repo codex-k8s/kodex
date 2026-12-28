@@ -1260,14 +1260,9 @@ func (repository *Repository) changeAccessBinding(ctx context.Context, tx pgx.Tx
 	} else if payload.BindingRef != "" {
 		return commandOutcome{}, errs.ErrInvalid
 	}
-	roleVersionID, roleVersion, err := repository.resolveAccessRoleVersion(ctx, tx, current.organizationID, payload.RoleVersionRef)
+	roleVersionID, roleVersion, err := repository.resolveAssignableRoleVersion(ctx, tx, current, payload.RoleVersionRef)
 	if err != nil {
 		return commandOutcome{}, err
-	}
-	// A role editor cannot delegate the dedicated installation decision to themselves or a group.
-	// Редактор ролей не может выдать отдельное право решения по установке себе или группе.
-	if slices.ContainsFunc(roleVersion.PermissionKeys, requiresOwnerGrant) && current.role != "OWNER" {
-		return commandOutcome{}, errs.ErrForbidden
 	}
 	if err := access.ValidateBinding(payload, roleVersion, time.Now().UTC()); err != nil {
 		return commandOutcome{}, errs.ErrInvalid
@@ -1317,23 +1312,48 @@ func (repository *Repository) changeAccessBinding(ctx context.Context, tx pgx.Tx
 	return accessBindingOutcome(binding), nil
 }
 
-// resolveAccessRoleVersion loads an immutable tenant role revision and its creator by public
-// version ref, returning the internal version ID separately for persistence. Missing rows remain
-// distinct from driver failures.
-// resolveAccessRoleVersion загружает неизменяемую ревизию роли организации и создателя по
-// публичному ref версии, отдельно возвращая внутренний ID для записи. Отсутствие строки
-// различается с ошибкой драйвера.
-func (repository *Repository) resolveAccessRoleVersion(ctx context.Context, tx pgx.Tx, organizationID, ref string) (string, entity.AccessRoleVersion, error) {
+// lockOwnerGrantAuthority closes the gap between scope lookup and a privileged write.
+// Never wait for an issuer lock while holding another owner's membership lock.
+// lockOwnerGrantAuthority закрывает окно между определением роли и привилегированной записью.
+// При уже взятой блокировке другого владельца нельзя ждать блокировки инициатора.
+func lockOwnerGrantAuthority(ctx context.Context, tx pgx.Tx, current scope) error {
+	if current.role != "OWNER" {
+		return errs.ErrForbidden
+	}
+	var allowed bool
+	err := tx.QueryRow(ctx, queryAccessLockOwnerGrant, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "actor_id": current.actorID,
+	}).Scan(&allowed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errs.ErrForbidden
+	}
+	if err != nil || !allowed {
+		return errs.ErrUnavailable
+	}
+	return nil
+}
+
+// resolveAssignableRoleVersion verifies the exact tenant revision before a grant.
+// Historical system owner versions remain privileged even without newer permission keys.
+// resolveAssignableRoleVersion проверяет точную версию роли организации перед выдачей.
+// Старые версии системной роли владельца сохраняют особый статус даже без новых ключей прав.
+func (repository *Repository) resolveAssignableRoleVersion(ctx context.Context, tx pgx.Tx, current scope, ref string) (string, entity.AccessRoleVersion, error) {
 	var id string
+	var ownerRole bool
 	var item entity.AccessRoleVersion
 	var creator entity.User
-	if err := tx.QueryRow(ctx, queryAccessResolveRoleVersion, pgx.NamedArgs{"organization_id": organizationID, "role_version_ref": ref}).Scan(
+	if err := tx.QueryRow(ctx, queryAccessResolveRoleVersion, pgx.NamedArgs{"organization_id": current.organizationID, "role_version_ref": ref}).Scan(
 		&id, &item.Ref, &item.RoleRef, &item.Revision, &item.Name, &item.Description, &item.PermissionKeys,
-		&item.AllowedScopes, &item.ChangeComment, &item.CreatedAt, &creator.Ref, &creator.DisplayName, &creator.EmailMasked,
+		&item.AllowedScopes, &item.ChangeComment, &item.CreatedAt, &creator.Ref, &creator.DisplayName, &creator.EmailMasked, &ownerRole,
 	); errors.Is(err, pgx.ErrNoRows) {
 		return "", entity.AccessRoleVersion{}, errs.ErrNotFound
 	} else if err != nil {
 		return "", entity.AccessRoleVersion{}, errs.ErrUnavailable
+	}
+	if ownerRole || slices.ContainsFunc(item.PermissionKeys, requiresOwnerGrant) {
+		if err := lockOwnerGrantAuthority(ctx, tx, current); err != nil {
+			return "", entity.AccessRoleVersion{}, err
+		}
 	}
 	item.CreatedBy = creator
 	return id, item, nil

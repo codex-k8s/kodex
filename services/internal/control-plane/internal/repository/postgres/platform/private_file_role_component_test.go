@@ -40,6 +40,22 @@ func (trace *catalogRoleTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, d
 	}
 }
 
+// tracedRoleRepository isolates role changes at scope resolution from the owner's normal pool.
+// tracedRoleRepository перехватывает определение роли только в выделенном пуле, отдельно от команд владельца.
+func tracedRoleRepository(t *testing.T, ctx context.Context, r *Repository, trace *catalogRoleTrace) *Repository {
+	t.Helper()
+	cfg := r.pool.Config()
+	cfg.ConnConfig.Tracer = trace
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal("create role test pool")
+	}
+	t.Cleanup(pool.Close)
+	reader := *r
+	reader.pool = pool
+	return &reader
+}
+
 // checkCatalogRoleSnapshot revokes an administrator between initial scope resolution and
 // the read snapshot. The remaining grant allows project discovery but no files or audit.
 // checkCatalogRoleSnapshot отзывает роль администратора между определением субъекта и
@@ -47,15 +63,7 @@ func (trace *catalogRoleTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, d
 func checkCatalogRoleSnapshot(t *testing.T, ctx context.Context, r *Repository, service *platformservice.Service, owner value.Principal, common entity.Artifact) {
 	t.Helper()
 	trace := &catalogRoleTrace{}
-	cfg := r.pool.Config()
-	cfg.ConnConfig.Tracer = trace
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal("create catalog role test pool")
-	}
-	defer pool.Close()
-	reader := *r
-	reader.pool = pool
+	reader := tracedRoleRepository(t, ctx, r, trace)
 	for _, name := range []string{"files", "audit"} {
 		t.Run(name, func(t *testing.T) {
 			key := "role-snapshot-" + name

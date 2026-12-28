@@ -801,6 +801,18 @@ func (repository *Repository) changePlatformMembership(ctx context.Context, tx p
 	}
 	var item entity.Membership
 	var membershipID, subjectID string
+	if input.Kind == command.ChangePlatformMembership || input.Kind == command.RemovePlatformMembership {
+		var err error
+		membershipID, subjectID, err = lockVersionedPlatformMembership(ctx, tx, scope.organizationID, payload.MembershipRef, input.Mutation.ExpectedVersion, &item)
+		if err != nil {
+			return commandOutcome{}, err
+		}
+	}
+	if item.Role == "OWNER" || payload.Role == "OWNER" {
+		if err := lockOwnerGrantAuthority(ctx, tx, scope); err != nil {
+			return commandOutcome{}, err
+		}
+	}
 	switch input.Kind {
 	case command.AddPlatformMembership:
 		if payload.UserRef == "" {
@@ -826,21 +838,13 @@ func (repository *Repository) changePlatformMembership(ctx context.Context, tx p
 			return commandOutcome{}, mapWriteError(err)
 		}
 	case command.ChangePlatformMembership:
-		var err error
-		membershipID, subjectID, err = lockVersionedPlatformMembership(ctx, tx, scope.organizationID, payload.MembershipRef, input.Mutation.ExpectedVersion, &item)
-		if err != nil {
-			return commandOutcome{}, err
-		}
-		if scope.role != "OWNER" && item.Role == "OWNER" {
-			return commandOutcome{}, errs.ErrForbidden
-		}
 		if subjectID == scope.actorID && (!payload.Active || payload.Role != item.Role) {
 			return commandOutcome{}, errs.ErrForbidden
 		}
 		if err := repository.protectLastOwner(ctx, tx, scope.organizationID, membershipID, item, payload.Role, payload.Active); err != nil {
 			return commandOutcome{}, err
 		}
-		err = tx.QueryRow(ctx, queryPlatformMembershipUpdate, pgx.StrictNamedArgs{
+		err := tx.QueryRow(ctx, queryPlatformMembershipUpdate, pgx.StrictNamedArgs{
 			"membership_id":    membershipID,
 			"organization_id":  scope.organizationID,
 			"expected_version": *input.Mutation.ExpectedVersion,
@@ -854,18 +858,13 @@ func (repository *Repository) changePlatformMembership(ctx context.Context, tx p
 			return commandOutcome{}, mapWriteError(err)
 		}
 	case command.RemovePlatformMembership:
-		var err error
-		membershipID, subjectID, err = lockVersionedPlatformMembership(ctx, tx, scope.organizationID, payload.MembershipRef, input.Mutation.ExpectedVersion, &item)
-		if err != nil {
-			return commandOutcome{}, err
-		}
-		if (scope.role != "OWNER" && item.Role == "OWNER") || subjectID == scope.actorID {
+		if subjectID == scope.actorID {
 			return commandOutcome{}, errs.ErrForbidden
 		}
 		if err := repository.protectLastOwner(ctx, tx, scope.organizationID, membershipID, item, item.Role, false); err != nil {
 			return commandOutcome{}, err
 		}
-		err = tx.QueryRow(ctx, queryPlatformMembershipDeactivate, pgx.StrictNamedArgs{
+		err := tx.QueryRow(ctx, queryPlatformMembershipDeactivate, pgx.StrictNamedArgs{
 			"membership_id":    membershipID,
 			"organization_id":  scope.organizationID,
 			"expected_version": *input.Mutation.ExpectedVersion,

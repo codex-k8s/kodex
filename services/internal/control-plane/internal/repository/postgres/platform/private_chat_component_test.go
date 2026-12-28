@@ -286,4 +286,7 @@ func TestPrivateAgentChatComponent(t *testing.T) {
 			t.Fatalf("chat catalog: count=%d total=%d want=%d err=%v", len(works), total, test.want, err)
 		}
 	}
+	t.Run("owner demotion", func(t *testing.T) {
+		checkOwnerGrantDemotion(t, ctx, repository, service, owner, project.Ref)
+	})
 }
