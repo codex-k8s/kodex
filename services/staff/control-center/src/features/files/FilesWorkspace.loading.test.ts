@@ -150,6 +150,33 @@ describe("защищённый просмотр файла", () => {
     return { file, state: mount() };
   }
 
+  it("скрывает результат поиска и просмотр при отзыве за пределами первой страницы", async () => {
+    vi.useFakeTimers();
+    const snapshot = reactive({ scopeKey: artifact.projectRef, total: 102 });
+    platform.realtimeSnapshot.mockReturnValue(snapshot);
+    const file: Artifact = { ...artifact, nextActions: ["DOWNLOAD"] };
+    api.readArtifactPreview.mockResolvedValue(new Blob(["abc"]));
+    api.loadArtifactPage
+      .mockResolvedValueOnce({
+        items: [{ artifact: file, id: file.ref, label: file.fileName }],
+      })
+      .mockRejectedValueOnce(unavailable);
+    const state = mount();
+    state.query.value = file.fileName;
+    await vi.runAllTimersAsync();
+    expect(state.items.value).toHaveLength(1);
+    await state.openPreview(file);
+    expect(state.previewOpen.value).toBe(true);
+    snapshot.total--;
+    await nextTick();
+    expect(state.items.value).toEqual([]);
+    expect(state.previewOpen.value).toBe(false);
+    expect(state.previewText.value).toBeUndefined();
+    await vi.runAllTimersAsync();
+    expect(state.listProblem.value).toBe(unavailable);
+    expect(state.items.value).toEqual([]);
+  });
+
   it.each([
     { currentRevisionRef: "arv_replaced" },
     { scanState: "QUARANTINED" },

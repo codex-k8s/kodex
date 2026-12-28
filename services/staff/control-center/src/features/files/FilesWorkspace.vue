@@ -346,6 +346,8 @@ const artifactRealtimeRevision = computed(() => {
   const snapshot = platform.realtimeSnapshot("ARTIFACT", props.projectRef);
   return [
     snapshot?.scopeKey ?? "",
+    // После отзыва за пределами первой страницы меняется только счётчик.
+    snapshot?.total ?? "",
     snapshot?.nextPageToken ?? "",
     ...Object.values(platform.artifacts)
       .filter((artifact) => artifact.projectRef === props.projectRef)
@@ -829,8 +831,9 @@ watch(query, (value) => {
   if (!value.trim()) applyRealtimeSnapshot();
 });
 watch(artifactRealtimeRevision, () => {
-  if (props.folder) refresh();
-  else applyRealtimeSnapshot();
+  // Результаты поиска и папки имеют собственную выдачу. Старые строки
+  // и предпросмотр нужно убрать до повторного чтения с текущими правами.
+  if (!applyRealtimeSnapshot() && !trashMode.value) resetCollection();
 });
 watch(
   () => props.mode,
