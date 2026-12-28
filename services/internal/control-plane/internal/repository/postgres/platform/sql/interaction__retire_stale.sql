@@ -10,7 +10,11 @@ WITH stale AS (
       AND (@connection_ref::text='' OR c.ref=@connection_ref)
       AND (@grant_ref::text='' OR g.ref=@grant_ref)
       AND d.capability_key IN ('mattermost.acknowledgements','mattermost.gate_decisions')
-      AND d.state IN ('DUE','FAILED','CLAIMED')
+      AND (d.state IN ('DUE','FAILED','CLAIMED') OR (
+           d.capability_key='mattermost.acknowledgements' AND NOT c.enabled AND NOT g.enabled
+           AND d.state='UNKNOWN_OUTCOME' AND d.completed_at IS NULL
+           AND d.lease_ref IS NULL AND d.fence_digest IS NULL AND d.lease_expires_at IS NULL AND d.workload_instance IS NULL
+      ))
       AND (NOT c.enabled OR c.lifecycle_state<>'ACTIVE' OR NOT g.enabled
            OR g.definition_version<>c.definition_version OR g.definition_digest<>c.definition_digest
            OR (d.capability_key='mattermost.acknowledgements' AND NOT EXISTS (
@@ -33,8 +37,9 @@ WITH stale AS (
     FOR UPDATE OF d
 )
 UPDATE control_plane.interaction_deliveries d
-SET state=CASE WHEN d.state='CLAIMED' THEN 'UNKNOWN_OUTCOME' ELSE 'CANCELLED' END,
-    safe_error_code=CASE WHEN d.state='CLAIMED' THEN 'INTERACTION_OUTCOME_UNKNOWN' ELSE 'INTERACTION_AUTHORITY_CHANGED' END,
+SET state=CASE WHEN d.state IN ('CLAIMED','UNKNOWN_OUTCOME') THEN 'UNKNOWN_OUTCOME' ELSE 'CANCELLED' END,
+    available_at=GREATEST(d.available_at,d.lease_expires_at),
+    safe_error_code=CASE WHEN d.state='UNKNOWN_OUTCOME' THEN d.safe_error_code WHEN d.state='CLAIMED' THEN 'INTERACTION_OUTCOME_UNKNOWN' ELSE 'INTERACTION_AUTHORITY_CHANGED' END,
     lease_ref=NULL,fence_digest=NULL,lease_expires_at=NULL,workload_instance=NULL,
     completed_at=clock_timestamp(),updated_at=clock_timestamp(),version=d.version+1
 FROM stale WHERE d.id=stale.id;

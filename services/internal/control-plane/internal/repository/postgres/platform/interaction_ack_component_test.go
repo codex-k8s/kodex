@@ -242,6 +242,12 @@ WHERE r.external_event_digest=$1 AND d.state=$2 AND d.lease_ref IS NULL AND d.fe
 		t.Fatalf("configuration change during unresolved delivery: %v", err)
 	}
 	execute(command.BindInteractionIdentity, owner, "bind-current", &connection.Version, mapping)
+	accept("expired")
+	expired := claim(1)[0]
+	if _, err := pool.Exec(ctx, `UPDATE control_plane.interaction_deliveries SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE ref=$1`, stringMap(expired, "deliveryRef")); err != nil {
+		t.Fatal(err)
+	}
+	claim(0)
 	accept("old-version")
 	if _, err := pool.Exec(ctx, `UPDATE control_plane.integration_connections SET version=version+1 WHERE ref=$1`, ref); err != nil {
 		t.Fatal(err)
@@ -251,4 +257,72 @@ WHERE r.external_event_digest=$1 AND d.state=$2 AND d.lease_ref IS NULL AND d.fe
 	check("old-version", "CANCELLED")
 	check("issued", "UNKNOWN_OUTCOME")
 	check("pending", "CANCELLED")
+
+	current, err := service.GetIntegrationConnection(ctx, owner, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection = execute(command.SetConnectionEnabled, owner, "stop-unknown", &current.Version, command.ConnectionInput{Ref: ref, Enabled: false}).Connection
+	check("expired", "UNKNOWN_OUTCOME")
+	blockDelete := func(key string) {
+		t.Helper()
+		if _, err := service.Execute(ctx, command.Command{Kind: command.DeleteConnection, Principal: owner,
+			Mutation: value.Mutation{IdempotencyKey: key, ExpectedVersion: &connection.Version}, Payload: command.ConnectionInput{Ref: ref}}); !errors.Is(err, errs.ErrConflict) {
+			t.Fatalf("premature deletion: %v", err)
+		}
+	}
+	blockDelete("ack-within-lease")
+	// Перематываем часы записей, сохраняя исходный срок отозванной аренды.
+	if _, err := pool.Exec(ctx, `UPDATE control_plane.interaction_deliveries SET updated_at=clock_timestamp()-interval '1 minute'
+WHERE state='UNKNOWN_OUTCOME'`); err != nil {
+		t.Fatal(err)
+	}
+	blockDelete("ack-original-lease")
+	if _, err := pool.Exec(ctx, `UPDATE control_plane.interaction_deliveries SET available_at=clock_timestamp()-interval '1 second'
+WHERE state='UNKNOWN_OUTCOME'`); err != nil {
+		t.Fatal(err)
+	}
+	// Строгий путь изменения политик и пакетов должен видеть оба неизвестных исхода.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var connectionID string
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM control_plane.integration_connections WHERE ref=$1`, ref).Scan(&connectionID); err != nil {
+		t.Fatal(err)
+	}
+	if effects, _, err := repository.integrationConnectionDependencies(ctx, tx, connectionID, false); err != nil || effects != 2 {
+		t.Fatalf("strict dependencies: %d, %v", effects, err)
+	}
+	if _, err := tx.Exec(ctx, `WITH ack AS (
+SELECT * FROM control_plane.interaction_deliveries WHERE state='UNKNOWN_OUTCOME' LIMIT 1
+), decision AS (
+INSERT INTO control_plane.owner_gates (ref,organization_id,project_id,root_run_id,node_id,title,prompt,allowed_decisions,state)
+SELECT 'ack_decision_gate',ack.organization_id,ack.project_id,ack.root_run_id,node.id,'Decision','Confirm',ARRAY['APPROVE','REJECT'],'OPEN'
+FROM ack JOIN control_plane.run_nodes node ON node.run_id=ack.root_run_id ORDER BY node.id LIMIT 1 RETURNING id
+)
+INSERT INTO control_plane.interaction_deliveries
+(ref,organization_id,project_id,connection_id,grant_id,root_run_id,gate_id,capability_key,message_key,template_data,state,attempt,generation,completed_at,updated_at)
+SELECT 'decision-test',organization_id,project_id,connection_id,grant_id,root_run_id,decision.id,'mattermost.gate_decisions','MATTERMOST_GATE_REQUEST','{}','UNKNOWN_OUTCOME',1,1,completed_at,updated_at
+FROM ack CROSS JOIN decision`); err != nil {
+		t.Fatal(err)
+	}
+	if effects, _, err := connectionDependencyCounts(ctx, tx, connectionID, false, true); err != nil || effects != 1 {
+		t.Fatalf("unresolved decision dependencies: %d, %v", effects, err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	config.Name = "Recovered ACK authority"
+	connection = execute(command.UpdateConnection, owner, "update-after-unknown", &connection.Version, config).Connection
+	claim(0)
+	deleted := execute(command.DeleteConnection, owner, "delete-after-unknown", &connection.Version, command.ConnectionInput{Ref: ref}).Connection
+	if deleted.State != "DELETED" {
+		t.Fatal("disabled connection was not deleted")
+	}
+	claim(0)
+	check("expired", "UNKNOWN_OUTCOME")
+	check("issued", "UNKNOWN_OUTCOME")
+	check("ack-event", "SUCCEEDED")
 }

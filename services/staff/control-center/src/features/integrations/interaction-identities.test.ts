@@ -19,6 +19,7 @@ vi.mock("@/shared/api/mutation", async () => ({
 }));
 import {
   createInteractionIdentity,
+  mattermostUserDigest,
   readInteractionIdentities,
   removeInteractionIdentity,
   validIdentityInput,
@@ -55,6 +56,38 @@ function response(data: unknown) {
 }
 describe("interaction identity HTTP adapter", () => {
   beforeEach(() => vi.resetAllMocks());
+  it("рассчитывает хеш как шлюз и отправляет только разрешённые поля", async () => {
+    const rawID = "yyi3qwjwr3g8teesika5ost7ea";
+    const externalUserDigest = await mattermostUserDigest(rawID);
+    expect(externalUserDigest).toBe(
+      "dc7399c40366bdd252e9999e91270b2fda0339a5035c37fa016f679c9eb8a4ae",
+    );
+    await expect(mattermostUserDigest(rawID.toUpperCase())).resolves.not.toBe(
+      externalUserDigest,
+    );
+    await expect(mattermostUserDigest("user@example.test")).rejects.toThrow(
+      "Invalid Mattermost user ID",
+    );
+    await expect(mattermostUserDigest(externalUserDigest)).rejects.toThrow(
+      "Invalid Mattermost user ID",
+    );
+    expect(client.post).not.toHaveBeenCalled();
+    const input = { ...binding, externalUserDigest, rawID };
+    client.post.mockResolvedValue(response(input));
+    await createInteractionIdentity(connection, input);
+    expect(client.post).toHaveBeenCalledOnce();
+    expect(JSON.stringify(client.post.mock.calls)).not.toContain(rawID);
+    expect(client.post).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: {
+          externalTeamRef: binding.externalTeamRef,
+          externalChannelRef: binding.externalChannelRef,
+          externalUserDigest,
+          subjectRef: binding.subjectRef,
+        },
+      }),
+    );
+  });
   it("использует connection version для bind и закрытый body без actor", async () => {
     client.post.mockResolvedValue(response(binding));
     await expect(

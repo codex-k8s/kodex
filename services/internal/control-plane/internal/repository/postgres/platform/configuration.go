@@ -758,17 +758,31 @@ func (repository *Repository) lockIntegrationConnection(
 	return item, nil
 }
 
-// integrationConnectionDependencies counts ongoing work and grants for a resolved connection. Only explicit Telegram metadata update may retain terminal unknown history with every lease field closed; this never proves a remote effect stopped or permits a resend. Policy, package and deletion callers retain the original unknown-outcome guard. Query failures return Unavailable.
-// integrationConnectionDependencies считает ongoing work и grants разрешённого подключения. Лишь явный Telegram metadata update сохраняет terminal unknown history со всеми закрытыми lease fields; это не доказывает остановку remote effect и не разрешает повтор. Policy, package и deletion callers сохраняют прежний unknown-outcome guard. Ошибка запроса возвращает Unavailable.
+// integrationConnectionDependencies retains the strict guard on unresolved effects for policy
+// and package changes. Telegram metadata checks can exempt only its own closed notification leases.
+// integrationConnectionDependencies сохраняет запрет на изменение политики и пакета при неизвестном
+// результате. Исключение Telegram для метаданных касается только закрытых аренд его уведомлений.
 func (repository *Repository) integrationConnectionDependencies(
 	ctx context.Context,
 	tx pgx.Tx,
 	connectionID string,
 	allowTerminalTelegramUnknown bool,
 ) (int64, int64, error) {
+	return connectionDependencyCounts(ctx, tx, connectionID, allowTerminalTelegramUnknown, false)
+}
+
+// connectionDependencyCounts counts unsettled effects and grants under the connection lock.
+// Only an explicit edit or deletion of disabled Mattermost may retain a fenced ACK as history.
+// This neither resolves the incident nor authorizes a resend. Database failures block the action.
+// connectionDependencyCounts считает незавершённые операции и разрешения под блокировкой подключения.
+// Только изменение и удаление отключённого Mattermost допускают сохранение ACK после снятия аренды
+// в истории. Инцидент остаётся открытым, повтор запрещён. Ошибка БД блокирует действие.
+func connectionDependencyCounts(ctx context.Context, tx pgx.Tx, connectionID string, allowTerminalTelegramUnknown, allowDisabledACK bool) (int64, int64, error) {
 	var effects, grants int64
-	if err := tx.QueryRow(ctx, queryConfigurationChangeconnectionCountActiveDependencies,
-		pgx.StrictNamedArgs{"connection_id": connectionID, "allow_terminal_telegram_unknown": allowTerminalTelegramUnknown}).Scan(&effects, &grants); err != nil {
+	if err := tx.QueryRow(ctx, queryConfigurationChangeconnectionCountActiveDependencies, pgx.StrictNamedArgs{
+		"connection_id": connectionID, "allow_terminal_telegram_unknown": allowTerminalTelegramUnknown,
+		"allow_disabled_ack": allowDisabledACK,
+	}).Scan(&effects, &grants); err != nil {
 		return 0, 0, errs.ErrUnavailable
 	}
 	return effects, grants, nil
@@ -826,8 +840,9 @@ func (repository *Repository) updateIntegrationConnection(
 			return commandOutcome{}, err
 		}
 	}
-	activeEffects, _, err := repository.integrationConnectionDependencies(ctx, tx, locked.id,
-		locked.definitionKey == "telegram" && definition.Spec.Adapter == "TELEGRAM_INTERACTION")
+	activeEffects, _, err := connectionDependencyCounts(ctx, tx, locked.id,
+		locked.definitionKey == "telegram" && definition.Spec.Adapter == "TELEGRAM_INTERACTION",
+		locked.definitionKey == "mattermost" && !locked.enabled && locked.state == "DISABLED")
 	if err != nil {
 		return commandOutcome{}, err
 	}
@@ -892,7 +907,7 @@ func (repository *Repository) deleteIntegrationConnection(
 	if locked.enabled || locked.state != "DISABLED" {
 		return commandOutcome{}, errs.ErrConflict
 	}
-	activeEffects, activeGrants, err := repository.integrationConnectionDependencies(ctx, tx, locked.id, false)
+	activeEffects, activeGrants, err := connectionDependencyCounts(ctx, tx, locked.id, false, locked.definitionKey == "mattermost")
 	if err != nil {
 		return commandOutcome{}, err
 	}

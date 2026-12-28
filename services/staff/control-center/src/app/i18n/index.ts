@@ -765,7 +765,14 @@ const ru = {
     revoke: "Отозвать привязку",
     team: "ID команды Mattermost",
     channel: "ID канала Mattermost",
-    digest: "SHA256 ID пользователя Mattermost",
+    userID: "ID пользователя Mattermost",
+    userHint:
+      "Введите ID из 26 букв и цифр. Браузер рассчитает SHA-256 и отправит только хеш. Если хеш уже есть, оставьте ID пустым и вставьте хеш ниже.",
+    hashFailed:
+      "Не удалось рассчитать SHA-256. Откройте страницу по HTTPS или очистите ID и вставьте готовый хеш.",
+    disabledHelp:
+      "Если исход отправки подтверждения неизвестен, проверьте ветку в Mattermost. Подождите 45 секунд после отключения перед изменением или удалением подключения. Подтверждение могло дойти и повторно не отправится. Неизвестный исход отправки запроса решения по-прежнему блокирует эти действия.",
+    digest: "SHA-256 ID пользователя Mattermost",
     subject: "Пользователь Kodex",
     inactiveUser: "Пользователь неактивен",
     staleVersion: "Другая версия подключения",
@@ -7730,7 +7737,14 @@ const en = {
     revoke: "Revoke binding",
     team: "Mattermost team ID",
     channel: "Mattermost channel ID",
-    digest: "SHA256 of Mattermost user ID",
+    userID: "Mattermost user ID",
+    userHint:
+      "Enter the 26-character alphanumeric ID. Your browser computes SHA-256 and sends only the hash. If you have the hash, leave the ID blank and paste the hash below.",
+    hashFailed:
+      "Could not compute SHA-256. Open this page over HTTPS or clear the ID and paste its hash.",
+    disabledHelp:
+      "If an acknowledgement has an unknown outcome, check the thread in Mattermost. Wait 45 seconds after disabling the connection before editing or deleting it. The acknowledgement may have arrived and will not be resent. An unresolved decision request delivery still blocks these actions.",
+    digest: "SHA-256 of Mattermost user ID",
     subject: "Kodex user",
     inactiveUser: "User is inactive",
     staleVersion: "Different connection version",
