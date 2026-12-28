@@ -129,8 +129,8 @@ func (approval retentionApproval) match(review RetentionReview) error {
 	return nil
 }
 
-// ApplyReviewed checks the plan before optional backup and again under the repository lock before the first deletion.
-// RU: ApplyReviewed сверяет план перед возможным копированием и под блокировкой репозитория перед первым удалением.
+// ApplyReviewed rejects stale plans before locking and repeats the check under one lock before each reviewed effect.
+// RU: ApplyReviewed отклоняет устаревшие планы до захвата блокировки и сверяет их под ней перед копированием и удалением.
 func (runner *Runner) ApplyReviewed(ctx context.Context, scope RetentionScope, expected string) (string, error) {
 	approval := retentionApproval{scope: scope, expected: expected}
 	review, err := runner.InspectRetention(ctx, scope)
@@ -144,11 +144,8 @@ func (runner *Runner) ApplyReviewed(ctx context.Context, scope RetentionScope, e
 		if err := runner.Check(ctx); err != nil {
 			return "", err
 		}
-		created, err := runner.Backup(ctx)
-		if err != nil {
-			return "", err
-		}
-		approval.created = created.BackupID
+		_, err = runner.backup(ctx, &approval)
+		return approval.created, err
 	}
 	return approval.created, runner.retain(ctx, scope.Policy, &approval)
 }

@@ -30,7 +30,7 @@ func BackupFailureStage(err error) string {
 	var failure *backupOperationFailure
 	if errors.As(err, &failure) {
 		switch failure.stage {
-		case "lock_acquire", "workspace", "attempt_record", "database_snapshot", "database_store",
+		case "lock_acquire", "review", "retention", "workspace", "attempt_record", "database_snapshot", "database_store",
 			"object_copy", "manifest_store", "payload_verify", "receipt_ensure", "lock_release":
 			return failure.stage
 		}

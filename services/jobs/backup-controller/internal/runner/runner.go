@@ -123,7 +123,13 @@ func (runner *Runner) Check(ctx context.Context) error {
 
 // Backup locks the repository, snapshots each source, copies exact objects and publishes verification after readback.
 // RU: Backup блокирует репозиторий, снимает копии источников и публикует проверку только после точного перечитывания.
-func (runner *Runner) Backup(ctx context.Context) (result BackupResult, resultErr error) {
+func (runner *Runner) Backup(ctx context.Context) (BackupResult, error) {
+	return runner.backup(ctx, nil)
+}
+
+// backup holds a single repository lease across the final review, publication and any reviewed retention.
+// RU: backup удерживает одну блокировку репозитория от сверки плана до публикации и согласованной очистки.
+func (runner *Runner) backup(ctx context.Context, approval *retentionApproval) (result BackupResult, resultErr error) {
 	stage := "lock_acquire"
 	defer func() {
 		if resultErr != nil {
@@ -138,13 +144,24 @@ func (runner *Runner) Backup(ctx context.Context) (result BackupResult, resultEr
 		runner.observer.BackupFinished("error")
 		return result, err
 	}
+	if approval != nil {
+		stage = "review"
+		review, reviewErr := runner.InspectRetention(ctx, approval.scope)
+		if reviewErr == nil {
+			reviewErr = approval.match(review)
+		}
+		if reviewErr != nil {
+			runner.observer.BackupFinished("error")
+			return result, errors.Join(reviewErr, releaseOperationLock(ctx, lock))
+		}
+	}
 	defer func() {
 		releaseErr := releaseOperationLock(ctx, lock)
 		if resultErr == nil && releaseErr != nil {
 			stage = "lock_release"
 		}
 		resultErr = errors.Join(resultErr, releaseErr)
-		if resultErr == nil {
+		if resultErr == nil || (approval != nil && approval.created == backupID) {
 			runner.observer.BackupFinished("success")
 			runner.observer.SetLastSuccessfulBackup(result.CompletedAt)
 			return
@@ -244,6 +261,11 @@ func (runner *Runner) Backup(ctx context.Context) (result BackupResult, resultEr
 		return result, fmt.Errorf("store backup verification receipt: %w", err)
 	}
 	result.CompletedAt = completedAt
+	if approval != nil {
+		stage = "retention"
+		approval.created = backupID
+		return result, runner.retainLocked(ctx, approval.scope.Policy, approval, nil)
+	}
 	return result, nil
 }
 
@@ -309,10 +331,18 @@ func (runner *Runner) retain(ctx context.Context, policy Policy, approval *reten
 		runner.observer.RetentionFinished("error", 0)
 		return err
 	}
+	return runner.retainLocked(ctx, policy, approval, lock)
+}
+
+// retainLocked validates and applies retention, releasing only an independent retention lock owned by this call.
+// RU: retainLocked сверяет и применяет правила, освобождая только собственную блокировку отдельной очистки.
+func (runner *Runner) retainLocked(ctx context.Context, policy Policy, approval *retentionApproval, owned *s3backup.OperationLock) (resultErr error) {
 	outcome := "error"
 	deleted := 0
 	defer func() {
-		resultErr = errors.Join(resultErr, releaseOperationLock(ctx, lock))
+		if owned != nil {
+			resultErr = errors.Join(resultErr, releaseOperationLock(ctx, owned))
+		}
 		if resultErr != nil {
 			outcome = "error"
 		}
