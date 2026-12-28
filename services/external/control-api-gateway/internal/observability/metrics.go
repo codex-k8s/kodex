@@ -26,6 +26,8 @@ func Route(path string) string {
 	switch {
 	case path == "/api/v1/session":
 		return "session"
+	case strings.HasPrefix(path, "/api/v1/artifacts/"):
+		return "artifacts"
 	case path == "/api/v1/projects":
 		return "projects"
 	case strings.HasPrefix(path, "/api/v1/access-resources"):
@@ -131,7 +133,7 @@ func (metrics *Metrics) ObserveSnapshot(channel, outcome string) {
 // направляет все прочие значения в одну серию unknown.
 func normalizeRoute(value string) string {
 	switch value {
-	case "session", "projects", "resources", "access", "role_images", "schedules", "owner_gates", "backups", "runs", "audit", "incidents", "configuration_changes", "diagnostics", "workspaces", "role_definitions", "agents", "instructions", "providers", "integrations", "realtime", "technical":
+	case "session", "projects", "artifacts", "resources", "access", "role_images", "schedules", "owner_gates", "backups", "runs", "audit", "incidents", "configuration_changes", "diagnostics", "workspaces", "role_definitions", "agents", "instructions", "providers", "integrations", "realtime", "technical":
 		return value
 	default:
 		return "unknown"

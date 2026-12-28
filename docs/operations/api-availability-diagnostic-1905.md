@@ -4,8 +4,8 @@ title: Диагностика HTTP503 при обновлении API
 type: operations
 status: approved
 owner: developer
-version: 1.2.0
-updated: 2026-10-26
+version: 1.3.0
+updated: 2026-12-29
 ---
 
 # Диагностика HTTP503 при обновлении API
@@ -43,17 +43,25 @@ Flush учитывает неявный HTTP200 после успешной от
 Зарегистрированные этапы: `auth_revocation_read`, `auth_family_read`,
 `auth_oidc_verify`, `session_renewal`, `ticket_family_read`, `ticket_ledger_read`,
 `ticket_ledger_cas`, `ticket_capacity`, `ticket_cas_exhausted`, `upstream_rpc`,
-`gateway_stopping`. Непокрытый путь остаётся `unknown`.
+`artifact_open`, `artifact_metadata`, `gateway_stopping`. Непокрытый путь остаётся `unknown`.
 `upstream_rpc` не объявляется автоматически отказом CP: общий mapper также
 используется другими owner clients. Точный owner определяется маршрутом и
 соответствующим RPC span. Ticket не получает этот этап без настоящего RPC.
+
+Для скачивания файла и его ревизии маршрут `artifacts` не содержит
+идентификаторов. Этап `artifact_open` указывает на ошибку открытия потока,
+`artifact_metadata` на ошибку получения первого кадра. Класс `authorization`
+в этих двух случаях означает временный сбой локальной выдачи полномочий.
+Обычный отказ в доступе не превращается в 503. Класс `unavailable` сам
+по себе не доказывает сбой базы данных. Сверьте время с журналом Control
+Plane. После отправки HTTP 200 обрыв потока не порождает второй ответ.
 
 Классы ограничены `canceled`, `deadline`, `connection_closed`, `disconnected`,
 `no_responders`, `timeout`, `authorization`, `cas_conflict`, `record_invalid`,
 `signing_keys_unavailable`, `pending`, `unavailable`, `unknown`.
 Raw errors, URL/query, headers, bodies, actor/session/family IDs в лог не входят.
 Маршрут берётся из существующего нормализатора; method имеет закрытый список.
-Метрики, Sentry observer, runtime grants и deployment env не расширяются.
+Метка маршрута в метриках также принимает значение `artifacts`. Состав измерений, права исполнения и переменные окружения сохранены.
 
 ## Сохранённый жизненный цикл
 
