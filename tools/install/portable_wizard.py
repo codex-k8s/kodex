@@ -560,12 +560,29 @@ def restore_profile(profile, target, state):
     return {"status": "PROFILE_RESTORED", "path": str(filename)}
 
 
-def check_storage(config, expected):
-    classes = expected["classes"]
-    if not classes and not expected["usesDefaultClass"]:
+@contextmanager
+def storage_connection(config, target):
+    """Сверяет отпечатки перед сетью и UID кластера до чтения классов или узлов."""
+    with sealed_connection(config) as (pinned, fingerprints):
+        require(all(target[key] == value for key, value in fingerprints.items()),
+                "CONNECTION_MATERIAL_CHANGED")
+        require(namespace_uid(pinned, "kube-system") == target["clusterUID"],
+                "TARGET_CHANGED_DURING_PREFLIGHT")
+        yield pinned
+
+
+def check_storage(config, expected, target):
+    if not expected["classes"] and not expected["usesDefaultClass"]:
         return {"storageClasses": [], "defaultStorageClass": None, "storageClassUIDs": {},
                 "storageClassDetails": {}, "volumeProvisioning": "NOT_RUN"}
-    current = kubectl(config, "get", "storageclasses", "-o", "json")["items"]
+    with storage_connection(config, target) as pinned:
+        return read_storage_classes(pinned, expected)
+
+
+def read_storage_classes(pinned, expected):
+    """Читает классы по снимку, уже сверённому с целью установки или пробы."""
+    classes = expected["classes"]
+    current = kubectl(pinned, "get", "storageclasses", "-o", "json")["items"]
     by_name = {item["metadata"]["name"]: item for item in current}
     require(set(classes) <= by_name.keys(), "STORAGE_CLASS_MISSING")
     defaults = [name for name, item in by_name.items() if
@@ -592,11 +609,7 @@ def check_storage(config, expected):
 
 def check_node_storage(config, target):
     """Читает признаки нехватки диска с проверенной цели для справки в квитанции."""
-    with sealed_connection(config) as (pinned, fingerprints):
-        require(all(target[key] == value for key, value in fingerprints.items()),
-                "CONNECTION_MATERIAL_CHANGED")
-        require(namespace_uid(pinned, "kube-system") == target["clusterUID"],
-                "TARGET_CHANGED_DURING_PREFLIGHT")
+    with storage_connection(config, target) as pinned:
         try:
             observation = kubectl(pinned, "get", "nodes", "-o", "json")
         except Rejected as error:
@@ -641,7 +654,7 @@ def preflight(config, state, *, portable_profile=None):
             "MANAGED_TLS_PUBLIC_ADDRESSES_REQUIRED")
     result = installer(config, "preflight-install" if fresh else "preflight", state, target=target)
     result["installationDryRun"] = "PASS" if fresh else "EXISTING_INSTALLATION_READBACK_ONLY"
-    result.update(check_storage(config, candidate["storage"]))
+    result.update(check_storage(config, candidate["storage"], target))
     result["nodeStorageObservation"] = check_node_storage(config, target)
     require(target_state(config) == target, "TARGET_CHANGED_DURING_PREFLIGHT")
     return {"schema": PREFLIGHT_FORMAT, "configuration": config, "target": target, "plan": candidate,
@@ -675,10 +688,11 @@ def probe_storage(config, state, selected=None):
     journal = state / storage_probe.ACTIVE
     recovering = journal.exists() or journal.is_symlink()
     with sealed_connection(config) as (pinned, fingerprints):
-        cluster_uid = namespace_uid(pinned, "kube-system")
-        connection = fingerprints | {"clusterUID": cluster_uid}
-        require(all(receipt["target"][key] == value for key, value in connection.items()),
+        require(all(receipt["target"][key] == value for key, value in fingerprints.items()),
                 "STORAGE_PROBE_TARGET_CHANGED")
+        cluster_uid = namespace_uid(pinned, "kube-system")
+        require(cluster_uid == receipt["target"]["clusterUID"], "STORAGE_PROBE_TARGET_CHANGED")
+        connection = fingerprints | {"clusterUID": cluster_uid}
         kube = storage_probe.Kubernetes(pinned)
         if recovering:
             data = read_json(journal)
@@ -687,7 +701,9 @@ def probe_storage(config, state, selected=None):
         else:
             candidate = receipt["plan"]
             image = probe_image(config, candidate)
-            storage = check_storage(pinned, candidate["storage"])
+            require(candidate["storage"]["classes"] or candidate["storage"]["usesDefaultClass"],
+                    "STORAGE_PROBE_CLASS_SELECTION_REQUIRED")
+            storage = read_storage_classes(pinned, candidate["storage"])
             verify_storage_receipt(receipt["preflight"], storage)
             classes = storage["storageClassUIDs"]
             if selected is None and len(classes) == 1:
@@ -772,7 +788,7 @@ def reconcile(config, state):
             "EXISTING_INSTALLATION_REQUIRES_READBACK_OR_UPGRADE")
     candidate = plan(config, state)
     require(candidate == receipt["plan"], "PREFLIGHT_PLAN_MISMATCH")
-    current_storage = check_storage(config, candidate["storage"])
+    current_storage = check_storage(config, candidate["storage"], target)
     verify_storage_receipt(receipt["preflight"], current_storage)
     if preimage.exists():
         # Заменять можно только попытку, завершившуюся до durable intent записи.
@@ -847,7 +863,7 @@ def resume_installation(config, state, *, check_only=False, initial=False):
             raise
     else:
         return result | {"status": "READ_BACK"}
-    storage = check_storage(config, candidate["storage"])
+    storage = check_storage(config, candidate["storage"], options["target"])
     verify_storage_receipt(preflight_receipt["preflight"], storage)
     mode = "initial-resume" if initial else "resume"
     if check_only:
@@ -923,7 +939,7 @@ def resume_workloads(config, state, stage=None, *, approval=None, profile=None):
                                              "images": current["images"], "storage": current["storage"]},
                     "RESUME_PLAN_MISMATCH")
             if not started and current["storage"] != candidate["storage"]:
-                check_storage(selected, current["storage"])
+                check_storage(selected, current["storage"], target)
         elif desired != raw:
             require(plan(selected, state) == candidate | {"renderSHA256": pins["renderSHA256"]}, "RESUME_PLAN_MISMATCH")
         result = {"sourceSHA": candidate["sourceSHA"], "schemaHeads": candidate["schemaHeads"]}
@@ -938,7 +954,7 @@ def resume_workloads(config, state, stage=None, *, approval=None, profile=None):
             else:
                 return result | {"status": "ORIGINAL_READ_BACK" if check is config else "READ_BACK"}
         require(not started, "WORKLOAD_OUTCOME_UNKNOWN")
-        storage = check_storage(config, candidate["storage"])
+        storage = check_storage(config, candidate["storage"], target)
         verify_storage_receipt(receipt["preflight"], storage)
         source = WorkloadInputs(stage, previous, pins["previousSHA256"], profile=profile)
         proof = installer(selected, "workload-resume-plan", state, workload=source, **options)
@@ -1265,7 +1281,6 @@ def failure_help(code):
         "KUBECONFIG_CONTEXT_MISMATCH": "Укажите активный контекст выбранного kubeconfig.",
         "KUBECONFIG_VIEW_FAILED": "Проверьте контекст и пути к CA и клиентским сертификатам в kubeconfig.",
         "KUBERNETES_TLS_REQUIRED": "Используйте HTTPS для API Kubernetes с проверкой его сертификата.",
-        "KUBERNETES_READ_FAILED": "Проверьте доступ к API контекста и права оператора на чтение.",
         "MANAGED_TLS_PUBLIC_ADDRESSES_REQUIRED": "Укажите IPv4 или IPv6, на которые указывает публичный DNS.",
         "PREFLIGHT_INSTALL_FAILED": "Откройте показанный журнал проверки. После исправления повторите preflight.",
         "PREFLIGHT_RECEIPT_REQUIRED": "Перед применением выполните preflight в этом же каталоге.",

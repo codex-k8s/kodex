@@ -374,15 +374,15 @@ class WizardTest(unittest.TestCase):
             "storageclass.kubernetes.io/is-default-class": "true"}}}
         with patch.object(wizard, "kubectl", return_value={"items": [storage_class]}):
             mode = STORAGE | {"usesDefaultClass": True}
-            self.assertEqual(wizard.check_storage(self.config, mode)["defaultStorageClass"], "fixture")
+            self.assertEqual(wizard.read_storage_classes(self.config, mode)["defaultStorageClass"], "fixture")
             with self.assertRaisesRegex(wizard.Rejected, "STORAGE_CLASS_MISSING"):
-                wizard.check_storage(self.config, mode | {"classes": ["absent"]})
+                wizard.read_storage_classes(self.config, mode | {"classes": ["absent"]})
         other = copy.deepcopy(storage_class)
         other["metadata"]["name"] = "other"
         other["metadata"]["uid"] = CLUSTER
         other["metadata"]["creationTimestamp"] = "2026-01-02T00:00:00Z"
         with patch.object(wizard, "kubectl", return_value={"items": [storage_class, other]}):
-            self.assertEqual(wizard.check_storage(self.config, mode)["defaultStorageClass"], "other")
+            self.assertEqual(wizard.read_storage_classes(self.config, mode)["defaultStorageClass"], "other")
 
     def test_storage_details_cover_only_pinned_explicit_and_default_classes(self):
         def storage_class(name, uid, **details):
@@ -398,7 +398,7 @@ class WizardTest(unittest.TestCase):
                                      reclaimPolicy="Retain", volumeBindingMode="WaitForFirstConsumer")
         unused = storage_class("unrelated", "unused")
         with patch.object(wizard, "kubectl", return_value={"items": [immediate, wait_for_pod, unused]}) as read:
-            actual = wizard.check_storage(self.config, {
+            actual = wizard.read_storage_classes(self.config, {
                 "classes": ["fast"], "usesDefaultClass": True, "usesStaticVolumes": False,
             })
         read.assert_called_once_with(self.config, "get", "storageclasses", "-o", "json")
@@ -445,6 +445,43 @@ class WizardTest(unittest.TestCase):
             for resource in resources:
                 with self.subTest(claim=claim, kind=resource["kind"]):
                     self.assertEqual(summarize_resources([resource])["storage"], expected)
+
+    def test_storage_classes_follow_only_verified_snapshot_after_source_change(self):
+        path = Path(self.config["kubeconfig"])
+        self.stage_contexts(path, "fixture", "fixture")
+        with wizard.sealed_connection(self.config) as (pinned, fingerprints):
+            flattened = Path(pinned["kubeconfig"]).read_bytes()
+        target = TARGET | fingerprints
+        expected = STORAGE | {"usesDefaultClass": True}
+        calls = []
+
+        def observe(snapshot, *args):
+            pinned = Path(snapshot["kubeconfig"])
+            self.assertNotEqual(pinned, path)
+            self.assertEqual(pinned.read_bytes(), flattened)
+            calls.append(pinned)
+            if args == ("get", "namespace", "kube-system", "--ignore-not-found", "-o", "json"):
+                # Исходный файл меняется между сверкой UID и чтением хранилища.
+                path.write_bytes(path.read_bytes() + b"\n")
+                return dict(kind="Namespace", metadata=dict(name="kube-system", uid=CLUSTER))
+            self.assertEqual(args, ("get", "storageclasses", "-o", "json"))
+            return {"items": []}
+
+        with patch.object(wizard, "kubectl", side_effect=observe):
+            with self.assertRaisesRegex(wizard.Rejected, "TARGET_CHANGED_DURING_PREFLIGHT"):
+                wizard.check_storage(self.config, expected, target | {"clusterUID": NAMESPACE})
+            self.assertEqual(len(calls), 1)
+            path.write_bytes(path.read_bytes()[:-1])
+            wizard.check_storage(self.config, expected, target)
+            self.assertEqual(len(calls), 3)
+            self.assertEqual(calls[1], calls[2])
+            self.assertTrue(all(not path.exists() for path in calls))
+            with self.assertRaisesRegex(wizard.Rejected, "CONNECTION_MATERIAL_CHANGED"):
+                wizard.check_storage(self.config, expected, target)
+            self.saved_preflight(target=target)
+            with self.assertRaisesRegex(wizard.Rejected, "STORAGE_PROBE_TARGET_CHANGED"):
+                wizard.probe_storage(self.config, self.state)
+            self.assertEqual(len(calls), 3)
 
     def test_node_storage_observes_only_verified_target_and_counts_unknown(self):
         pinned = self.config | {"kubeconfig": str(self.state / "pinned")}
@@ -910,6 +947,13 @@ class WizardTest(unittest.TestCase):
             self.assertIsNone(result["preflight"]["nodeStorageObservation"])
         node_storage.assert_called_once_with(self.config | {"tls_ipv4": "192.0.2.17"}, TARGET)
         self.assertEqual([call.args[1] for call in installer.call_args_list], ["preflight-install"])
+
+    def test_kubernetes_read_failure_covers_cluster_and_external_proxy(self):
+        code = "KUBERNETES_READ_FAILED"
+        message = wizard.failure_help(code)
+        self.assertEqual(message, native_preflight.DEPENDENCY_FAILURE_HELP[code])
+        self.assertIn("права оператора на чтение ресурсов выбранного кластера", message)
+        self.assertIn("При проверке внешнего прокси", message)
 
     def test_native_preflight_exports_only_known_dependency_failure_codes(self):
         config = self.stage_render("external", "external")
