@@ -225,15 +225,20 @@ const integrationNavigationProfiles = [
   height,
   part: "PROVIDERS_INTEGRATIONS" as const,
   title: `synthetic: навигация интеграций ${String(width)}px`,
-  navigationOnly: true,
+  integrationCheck: "navigation" as const,
 }));
 
-for (const { width, height, part, title, navigationOnly } of [
+for (const { width, height, part, title, integrationCheck } of [
   ...syntheticJourneyProfiles().map((profile) => ({
     ...profile,
-    navigationOnly: false,
+    integrationCheck: undefined,
   })),
   ...integrationNavigationProfiles,
+  ...integrationNavigationProfiles.map((profile) => ({
+    ...profile,
+    title: `synthetic: разрешения Mattermost ${String(profile.width)}px`,
+    integrationCheck: "grants" as const,
+  })),
 ]) {
   test(title, async ({ context, page, browserName }, testInfo) => {
     const includes = (section: Exclude<typeof part, "ALL">) =>
@@ -966,7 +971,26 @@ for (const { width, height, part, title, navigationOnly } of [
         "live",
       );
     }
-    if (navigationOnly) {
+    if (integrationCheck === "grants") {
+      const project = projects[0];
+      if (!project) throw new Error("Missing synthetic project");
+      for (const key of [
+        "github.read",
+        "mattermost.notifications",
+        "mattermost.result_mirror",
+      ] as const) {
+        await checkGrantCandidates(
+          page,
+          project.ref,
+          installSnapshot,
+          undefined,
+          key,
+        );
+      }
+      expect(failures).toEqual([]);
+      return;
+    }
+    if (integrationCheck === "navigation") {
       const project = projects[0];
       if (!project) throw new Error("Missing synthetic project");
       let subscriptionReads = 0;
