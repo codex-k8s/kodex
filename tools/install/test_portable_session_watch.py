@@ -135,7 +135,15 @@ class SessionWatch(DesktopFixture):
         script = self.root / "watch.mjs"
         script.write_text(panel.WATCHER.read_text().replace("/home/s/.kube/config", str(self.config)))
         fake = self.root / "kubectl"
-        fake.write_text("""#!/usr/bin/python3 -I
+        fake.write_text(self.client_script())
+        fake.chmod(stat.S_IRWXU)
+        self.enterContext(patch.dict(os.environ, PATH=str(self.root), WATCH_PRIVATE_FIXTURE=PRIVATE))
+        self.enterContext(patch.object(panel, "WATCHER", script))
+
+    @staticmethod
+    def client_script():
+        """Один клиент для отдельного наблюдателя и штатных путей внутри Bubblewrap."""
+        return """#!/usr/bin/python3 -I
 import hashlib, json, os, sys
 from pathlib import Path
 root = Path(__file__).parent
@@ -149,7 +157,7 @@ session, org, project = 'ses_fixture01', 'org_fixture01', 'prj_fixture01'
 volume = 'runtime-session-' + digest(session)
 mode = (root / 'mode').read_text()
 if 'config' in args:
-    assert config == root / 'fixture'
+    assert config == root / 'fixture' or (config == Path('/home/s/.kube/config') and config.samefile(root / 'fixture'))
     assert all(value in args for value in ('--minify','--flatten','--raw'))
     print(config.read_text())
     if mode=='changed-before-access':
@@ -185,10 +193,7 @@ elif 'logs' in args:
     print('session archive worker failed: read session archive task')
 else:
     raise SystemExit(1)
-""")
-        fake.chmod(stat.S_IRWXU)
-        self.enterContext(patch.dict(os.environ, PATH=str(self.root), WATCH_PRIVATE_FIXTURE=PRIVATE))
-        self.enterContext(patch.object(panel, "WATCHER", script))
+"""
 
     def observe_fixture(self, mode, **changes):
         self.config.write_text(json.dumps(self.view))

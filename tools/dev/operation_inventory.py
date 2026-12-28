@@ -44,7 +44,7 @@ PROFILES = {
               "Образы → рецепт → Отчёт об уязвимостях (#vulnerability-report). Мастер → Доступность → Сверить отчёт сканера",
               "getImageVulnerabilityReport и версия уровня организации. portable_image_evidence → read-image-vulnerabilities.py",
               "Веб показывает опубликованный отчёт. Мастер сверяет исходные материалы в k3d-kodex по ведомости владельца без изменения допуска",
-              "vulnerability-api.test.ts, vulnerability-report-store.test.ts, test_portable_image_evidence.py, test_read_image_vulnerabilities.py"),
+              "vulnerability-api.test.ts, vulnerability-report-store.test.ts, test_portable_observations_equivalence.py, test_portable_image_evidence.py, test_read_image_vulnerabilities.py"),
     "сборка образа": ("Сборка, допуск и публикация образа сотрудника",
               "Автор рецепта в пределах предоставленных прав. Сборку и проверку выполняют отдельные системные роли",
               "Образы → рецепт → Пересобрать и История",
@@ -64,7 +64,7 @@ PROFILES = {
                     "Чат → выбрать одну сессию → Режим отладки → Хранение сессии. Мастер → Доступность → Проверить архив сессии",
                     "GET /api/v1/runs/{runRef} → sessionReadiness.latestArchiveTask. portable_session_watch → watch-session-archive.mjs",
                     "Веб показывает ход, попытки, номер задачи и причину ошибки. В k3d-kodex мастер проверяет выполнение до регистрации результата без показа исходных журналов. Отсутствие наблюдений не означает успех",
-                    "chat-navigation.synthetic.spec.ts, test_portable_session_watch.py и тесты watch-session-archive"),
+                    "chat-navigation.synthetic.spec.ts, test_portable_observations_equivalence.py, test_portable_session_watch.py и тесты watch-session-archive"),
     "диагностика": ("Исследование состава образа в BuildKit на стенде разработки", "Локальный оператор k3d-kodex с доступом к BuildKit",
                     "Состав опубликованного образа доступен в карточке образа сотрудника", "image-inventory-probe.sh",
                     "Отладка произвольного локального исполняемого файла до публикации образа требует доступа разработчика к хосту и не передаётся веб-клиенту",
@@ -546,7 +546,7 @@ PROFILES.update({
         "Мастер → Выпуск → Контроллер и очередь → Проверить или Сверить результат",
         "portable_runtime → component-serving-readback, runtime-pod-observe, runtime-leader-handoff, runtime-continuation-content-readback и managed-mcp-health-readback",
         "Настольный. Для передачи лидерства нужен отдельный свободный стенд и подтверждение плана",
-        "test_portable_runtime.py, runtime-pod-observe.test.mjs, runtime-leader-handoff.test.mjs"),
+        "test_portable_observations_equivalence.py, test_portable_runtime.py, runtime-pod-observe.test.mjs, runtime-leader-handoff.test.mjs"),
     "ремонт метаданных": ("Удалить записи о вытесненных Pod Control Plane после проверки отсутствия процессов",
         "Оператор k3d-kodex с доступом к Docker, чтением состояния установки и правом удалить указанные Pod",
         "Мастер → Вход и сеть → Диагностика k3d → Очистка записей Control Plane",
@@ -1715,7 +1715,14 @@ DELIVERY = "test_portable_delivery_equivalence.DeliveryEquivalence."
 DIAGNOSTICS = "test_portable_diagnostics_equivalence.DesktopEquivalence."
 SETTINGS = "test_portable_settings_equivalence.SettingsEquivalence."
 ARCHIVE = "test_portable_archive_equivalence.ArchiveEquivalence."
+OBSERVATIONS = "test_portable_observations_equivalence.Observations."
 PAIRS = {
+    "отчёт образа": (RESULT, "Сверка слоёв OCI, отмена, смена UID и отказ на чтении. Без проверки подписи",
+                       (OBSERVATIONS + "test_scanner",)),
+    "проверка архива": (RESULT, "Наблюдение за исполнителем, чужой проект и отказ в доступе к журналу",
+                          (OBSERVATIONS + "test_session",)),
+    "состояние служб": (RESULT, "Только сверка контроллера, включая замену команды Pod или UID Deployment и отказ",
+                          (OBSERVATIONS + "test_controller",)),
     "профиль установки": (RESULT, "Сравнение и сохранение YAML с внешними OIDC и TLS либо комплектным входом",
                             (SETTINGS + "test_external", SETTINGS + "test_channel", SETTINGS + "test_reject_profile")),
     "канал": (RESULT, "Только подготовка ресурсов канала с комплектным входом, без переключения режима",
@@ -1798,7 +1805,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.34.0", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.35.0", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -1992,6 +1999,9 @@ def report():
         "Bash, jq, yq, kubectl, Node.js, OpenSSL, Go и заполненный локальный кеш зависимостей. "
         "Тесты внешнего доступа используют TLS на loopback. У выпуска временный ключ и имитация GitHub. "
         "В группе `--group settings` сравниваются файлы после локального рендера. "
+        "Группа `--group observations` запускает обе программы в Bubblewrap без сети. Синтетический kubeconfig "
+        "расположен внутри изоляции по штатному пути. Метаданные Kubernetes, слои реестра и журнал "
+        "исполнителя предоставляет тестовый kubectl. Сверка контроллера использует одноразовый репозиторий Git. "
         "Для `--group archive` нужны непривилегированный пользователь, полный комплект PostgreSQL 18 в PATH "
         "и минимум 4 ГиБ свободного места для штатной проверки каталога. Тест заменяет kubectl, запускает "
         "PostgreSQL без TCP и независимо восстанавливает обе копии с проверкой данных в отдельных базах. "
