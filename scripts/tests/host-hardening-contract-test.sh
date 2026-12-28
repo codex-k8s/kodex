@@ -261,6 +261,8 @@ jq -n --arg url "file://$fixture_archive" --arg integrity "$fixture_integrity" '
 lock_file=$fixture_lock
 curl() {
   local source_file='' output_file=''
+  [[ " $* " == *' --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 15 '* ]] ||
+    fail 'artifact download lost the transient failure retry policy'
   while (($# > 0)); do
     case "$1" in
       file://*) source_file=${1#file://}; shift ;;
