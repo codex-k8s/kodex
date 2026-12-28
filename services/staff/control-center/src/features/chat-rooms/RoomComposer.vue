@@ -17,7 +17,7 @@ import { useRoomLabels } from "@/shared/ui/chat-room-labels";
 const props = defineProps<{
   room: ChatRoom;
   reply?: ChatRoomMessage;
-  missingReply?: boolean;
+  replyRef: string;
 }>();
 const emit = defineEmits<{
   sent: [];
@@ -50,6 +50,11 @@ const available = computed(() =>
       agent.name.toLowerCase().includes(search.value?.toLowerCase() ?? ""),
   ),
 );
+// В окне истории может временно не быть выбранной реплики. До её возврата
+// блокируем отправку, сохраняя исходную команду и ключ повтора.
+const missingReply = computed(
+  () => props.replyRef !== (props.reply?.ref ?? ""),
+);
 const targets = computed(() => recipients(mentions.value, props.reply));
 const stale = computed(() =>
   targets.value.some((id) => !lookup(props.room.agents, id)),
@@ -57,7 +62,7 @@ const stale = computed(() =>
 const valid = computed(
   () =>
     !busy.value &&
-    !props.missingReply &&
+    !missingReply.value &&
     !stale.value &&
     (!!body.value.trim() || (!targets.value.length && files.value.length > 0)),
 );
@@ -66,7 +71,7 @@ watch(
   [
     body,
     mentions,
-    () => props.reply?.ref,
+    () => props.replyRef,
     () => files.value.map((row) => row.key),
   ],
   () => {
@@ -76,9 +81,9 @@ watch(
   { deep: true, flush: "sync" },
 );
 watch(
-  () => props.reply?.ref,
+  () => props.replyRef,
   () => {
-    if (props.reply) void nextTick(() => editor.value?.focus());
+    if (props.replyRef) void nextTick(() => editor.value?.focus());
   },
 );
 onBeforeUnmount(() => {
@@ -133,7 +138,7 @@ async function submit() {
   busy.value = true;
   emit("busy", true);
   const version = props.room.version;
-  const replyRef = props.reply?.ref;
+  const replyRef = props.replyRef || undefined;
   try {
     if (!pending) {
       const attachmentSetRef = await prepare();
@@ -180,7 +185,7 @@ async function submit() {
   <form class="compose" @submit.prevent="submit">
     <ProblemNotice v-if="problem" :problem="problem" compact />
     <div v-if="reply || missingReply" class="inline quote">
-      <span v-if="reply"
+      <span v-if="reply && !missingReply"
         >{{ labels.replyTo }} <strong>{{ reply.authorName }}</strong> ·
         {{ reply.text || labels.filesOnly }}</span
       >

@@ -452,7 +452,7 @@ onBeforeUnmount(() => {
           v-if="!supportReadOnly"
           :room="room"
           :reply="byRef.get(reply)"
-          :missing-reply="!!reply && !byRef.has(reply)"
+          :reply-ref="reply"
           @sent="sent"
           @cancel-reply="reply = ''"
           @busy="writing = $event"

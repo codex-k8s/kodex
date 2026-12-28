@@ -41,14 +41,7 @@ const ready = ref(false);
 const busy = ref(false);
 const life = new AbortController();
 const originalVersion = props.room?.version;
-let key = idempotencyKey();
-watch(
-  [title, project, users, selected],
-  () => {
-    key = idempotencyKey();
-  },
-  { deep: true },
-);
+let pending: { intent: string; key: string } | undefined;
 onBeforeUnmount(() => life.abort());
 
 const reload = ref(0);
@@ -107,13 +100,17 @@ async function save() {
   issue.value = undefined;
   const members = { users: users.value, agents: selected.value };
   const room = props.room;
+  // Перечитывание списка участников создаёт новые массивы даже при том же
+  // составе. Повтор после потери подтверждения относится к исходной команде.
+  const intent = JSON.stringify([project.value, title.value.trim(), members]);
+  if (pending?.intent !== intent) pending = { intent, key: idempotencyKey() };
   try {
     const result = await saveRoom(
       room,
       project.value,
       title.value.trim(),
       members,
-      key,
+      pending.key,
       life.signal,
     );
     if (!life.signal.aborted) emit("saved", result.data);

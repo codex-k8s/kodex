@@ -1,5 +1,6 @@
 import {
   defineComponent,
+  nextTick,
   type Ref,
   ssrContextKey,
   type SetupContext,
@@ -7,6 +8,7 @@ import {
 } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 import { i18n } from "@/app/i18n";
+import type { MutationHeaders } from "@/shared/api/mutation";
 import { apiResponse } from "@/test-utils/api-response";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 import type {
@@ -15,6 +17,7 @@ import type {
   SendChatRoomMessageInput,
 } from "@/shared/api/generated/openapi/types.gen";
 import RoomComposer from "./RoomComposer.vue";
+import RoomEditor from "./RoomEditor.vue";
 import { readWindow, recipients } from "./model";
 
 vi.mock("@/shared/locale", async (importOriginal) => ({
@@ -26,8 +29,17 @@ const sdk = vi.hoisted(() => ({
   createAttachmentSetDraft: vi.fn(),
   addAttachmentSetItems: vi.fn(),
   finalizeAttachmentSet: vi.fn(),
+  listChatRooms: vi.fn(),
+  listAgents: vi.fn(),
+  createChatRoom:
+    vi.fn<(request: { headers: MutationHeaders }) => Promise<unknown>>(),
   sendChatRoomMessage:
-    vi.fn<({ body }: { body: SendChatRoomMessageInput }) => Promise<unknown>>(),
+    vi.fn<
+      (request: {
+        body: SendChatRoomMessageInput;
+        headers: Required<MutationHeaders>;
+      }) => Promise<unknown>
+    >(),
 }));
 vi.mock("@/shared/api/generated/openapi/sdk.gen", () => sdk);
 vi.mock("@/shared/api/client", () => ({
@@ -63,7 +75,6 @@ const reply: ChatRoomMessage = {
   state: "SUCCEEDED",
 };
 function mount(reply?: ChatRoomMessage) {
-  vi.stubGlobal("document", { cookie: "__Host-kodex-csrf=" + "a".repeat(43) });
   const room = reactive<ChatRoom>({
     ref: "room",
     title: "Беседа",
@@ -76,14 +87,20 @@ function mount(reply?: ChatRoomMessage) {
       { ref: "two", name: "Второй" },
     ],
   });
-  let state!: Composer;
-  const component = RoomComposer as unknown as {
-    setup(props: object, context: SetupContext): Composer;
+  const props = reactive({ room, reply, replyRef: reply?.ref ?? "" });
+  const state = mountForm(RoomComposer, props) as Composer;
+  return { state, room, props };
+}
+function mountForm(form: unknown, props: object) {
+  vi.stubGlobal("document", { cookie: "__Host-kodex-csrf=" + "a".repeat(43) });
+  let state: unknown;
+  const component = form as {
+    setup(props: object, context: SetupContext): unknown;
   };
   const app = createNoopRenderer().createApp(
     defineComponent({
       setup(_, context) {
-        state = component.setup({ room, reply }, context);
+        state = component.setup(props, context);
         return () => null;
       },
     }),
@@ -92,7 +109,12 @@ function mount(reply?: ChatRoomMessage) {
   app.use(i18n);
   app.mount({});
   unmount = () => app.unmount();
-  return { state, room };
+  return state;
+}
+function sentRequest(index: number) {
+  const request = sdk.sendChatRoomMessage.mock.calls.at(index)?.[0];
+  if (!request) throw new Error("Missing message request");
+  return request;
 }
 function photos() {
   return Array.from(
@@ -183,6 +205,115 @@ it("учитывает автора ответа только один раз и
   expect(sdk.uploadArtifact).not.toHaveBeenCalled();
   expect(sdk.sendChatRoomMessage).not.toHaveBeenCalled();
 });
+it("не создаёт новое поручение после потери ответа и вытеснения цитаты за границу страницы", async () => {
+  const { state, props, room } = mount(reply);
+  state.body.value = "Сверьте итог";
+  const accepted = new Set<string>();
+  sdk.sendChatRoomMessage.mockImplementation(({ headers }) => {
+    accepted.add(headers["Idempotency-Key"]);
+    return Promise.reject(new Error("Response lost"));
+  });
+  await state.submit();
+  const sent = sentRequest(0);
+  expect(sent.body.replyRef).toBe(reply.ref);
+  expect(sent.headers["If-Match"]).toBe('"2"');
+  const read = (cursor?: string) =>
+    Promise.resolve(
+      cursor
+        ? { items: [reply], nextCursor: "" }
+        : {
+            items: Array.from({ length: 30 }, (_, i) => ({
+              ...reply,
+              ref: "new" + String(i),
+            })),
+            nextCursor: "older",
+          },
+    );
+  const signal = new AbortController().signal;
+  const refresh = async (minimum: number) => {
+    const page = await readWindow(read, minimum, signal);
+    props.reply = page.items.find((item) => item.ref === props.replyRef);
+  };
+  await refresh(30);
+  const canSendWithoutQuote = state.valid.value;
+  room.version++;
+  await refresh(31);
+  sdk.sendChatRoomMessage.mockImplementation(({ headers }) => {
+    accepted.add(headers["Idempotency-Key"]);
+    return apiResponse({ ref: "sent" });
+  });
+  await state.submit();
+  expect(accepted.size).toBe(1);
+  expect(canSendWithoutQuote).toBe(false);
+  const retried = sentRequest(-1);
+  expect(retried.headers).toEqual(sent.headers);
+  expect(retried.body).toEqual(sent.body);
+  expect(state.body.value).toBe("");
+});
+
+it("при явной отмене пропавшей цитаты создаёт отдельную команду без ответа сотруднику", async () => {
+  const { state, props } = mount(reply);
+  state.body.value = "Обсудим";
+  sdk.sendChatRoomMessage.mockRejectedValue(new Error("Response lost"));
+  await state.submit();
+  const first = sentRequest(0);
+  props.reply = undefined;
+  expect(state.valid.value).toBe(false);
+  props.replyRef = "";
+  sdk.sendChatRoomMessage.mockImplementation(() =>
+    apiResponse({ ref: "sent" }),
+  );
+  await state.submit();
+  const next = sentRequest(-1);
+  expect(next.headers["Idempotency-Key"]).not.toBe(
+    first.headers["Idempotency-Key"],
+  );
+  expect(next.body.replyRef).toBeUndefined();
+  expect(next.body.mentions).toEqual([]);
+  expect(state.body.value).toBe("");
+});
+
+it("при повторе создания после обновления списка участников сохраняет ключ до изменения состава", async () => {
+  sdk.listChatRooms.mockImplementation(() =>
+    apiResponse({ users: [{ ref: "other", name: "Коллега" }] }),
+  );
+  sdk.listAgents.mockImplementation(() => apiResponse({ items: [] }));
+  const keys = new Set<string>();
+  sdk.createChatRoom.mockImplementation(({ headers }) => {
+    keys.add(headers["Idempotency-Key"]);
+    return Promise.reject(new Error("Response lost"));
+  });
+  const state = mountForm(RoomEditor, {
+    projectRef: "project",
+    userRef: "self",
+  }) as {
+    title: Ref<string>;
+    users: Ref<string[]>;
+    reload: Ref<number>;
+    ready: Ref<boolean>;
+    save(): Promise<void>;
+  };
+  await vi.waitFor(() => expect(state.ready.value).toBe(true));
+  state.title.value = "Отчёты";
+  state.users.value = ["other"];
+  await nextTick();
+  await state.save();
+  expect(keys.size).toBe(1);
+  state.reload.value++;
+  await nextTick();
+  await vi.waitFor(() => expect(state.ready.value).toBe(true));
+  await state.save();
+  expect(keys.size).toBe(1);
+  state.users.value = [];
+  await nextTick();
+  sdk.createChatRoom.mockImplementation(({ headers }) => {
+    keys.add(headers["Idempotency-Key"]);
+    return apiResponse({ ref: "room" });
+  });
+  await state.save();
+  expect(keys.size).toBe(2);
+});
+
 it("перечитывает все страницы окна и отбрасывает данные отменённого чтения", async () => {
   const task = new AbortController();
   const read = vi.fn((cursor?: string) =>
