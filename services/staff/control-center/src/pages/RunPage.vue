@@ -724,6 +724,20 @@ const chatHeader = computed(() =>
       )
     : undefined,
 );
+const deliveryNotices = computed(() => {
+  const current = run.value;
+  if (
+    !current ||
+    (fullChat.value && chatHeader.value?.execution?.run.ref !== current.ref)
+  )
+    return [];
+  return incidentList.value.filter(
+    (item) =>
+      item.category === "OPTIONAL_INTERACTION_DELIVERY" &&
+      item.runRef === current.rootRunRef &&
+      (item.state === "OPEN" || item.state === "RECOVERING"),
+  );
+});
 const actionRun = computed(() =>
   fullChat.value
     ? logicalChatProblem.value
@@ -3174,6 +3188,23 @@ onBeforeUnmount(() => {
       <div v-if="run && sessionGraph" class="run-page-body">
         <div class="run-notices" aria-live="polite">
           <div
+            v-if="deliveryNotices.length"
+            class="offline-banner delivery-notices"
+            role="status"
+          >
+            <div
+              v-for="incident in deliveryNotices"
+              :key="incident.ref"
+              class="incident-row"
+            >
+              <strong>{{ serverMessage(incident.safeSummary) }}</strong>
+              <span>{{ serverMessage(incident.safeNextStep) }}</span>
+            </div>
+            <span v-if="resultOutcomeState === 'OUTCOME_SUCCEEDED'">{{
+              $t("runs.coreUnaffected")
+            }}</span>
+          </div>
+          <div
             v-if="
               fullChat &&
               streamState?.state === 'offline' &&
@@ -4349,6 +4380,18 @@ onBeforeUnmount(() => {
 }
 .run-notices > * {
   pointer-events: auto;
+}
+.delivery-notices {
+  display: grid;
+  gap: 4px;
+  max-height: 20dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.incident-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
 }
 .run-empty-state {
   display: grid;

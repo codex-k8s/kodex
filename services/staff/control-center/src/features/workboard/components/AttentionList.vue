@@ -75,7 +75,7 @@ function runTitle(run: Run): string {
           {{
             item.kind === "GATE"
               ? item.gate.requestedBy.displayName
-              : item.incident.safeNextStep
+              : serverMessage(item.incident.safeNextStep)
           }}
         </p>
       </div>
