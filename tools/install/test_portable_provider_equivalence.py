@@ -1,7 +1,10 @@
 """Сверка файлов провайдера через окно мастера и отдельный процесс CLI."""
 
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
+import sys
 from unittest.mock import patch
 
 import portable_provider as panel
@@ -61,3 +64,54 @@ class Provider(base.ProviderFixture):
                     self.assertEqual(panel.model.configuration(result), panel.model.configuration(output))
         self.assertEqual(json.loads(self.catalog.read_bytes()), fixture())
         self.kubectl.assert_not_called()
+
+    def test_connection_equivalence(self):
+        # Одинаковые начальные состояния, но раздельные записи и отдельный
+        # разбор CLI. Внешние вызовы заменены моделью API Kubernetes и SQL.
+        window = panel.ProviderPanel(self.window(), self.fields["context"], str(self.kube))
+        for key in ("directory", "account", "auth"):
+            window.values[key].set(self.fields[key])
+        window.values["mode"].set(panel.SECTIONS[1])
+        for action, preserve in (("seed", False), ("recover", False), ("import", True), ("import", False)):
+            with self.subTest(operation=action, preserve=preserve):
+                def state():
+                    return base.Fresh(base.cli.stored()) if action == "seed" else base.Current()
+
+                gui, cli = state(), state()
+                window.values["policy"].set(panel.POLICIES[0 if preserve else 1])
+                command = ["provider-bootstrap.py", action, "--context", self.fields["context"],
+                           "--account-key", self.fields["account"]]
+                if action != "recover":
+                    command.extend(["--auth-file", str(self.auth)])
+                if preserve:
+                    command.append("--preserve-current")
+                with patch.object(panel, "Operator", return_value=gui):
+                    with patch("tkinter.messagebox.askokcancel", return_value=False):
+                        window.actions[action].invoke()
+                        self.idle(window)
+                    self.assertIn("отменено", window.status.get())
+                    self.assertFalse(gui.effects)
+                    with patch("tkinter.messagebox.askokcancel", return_value=True) as confirm:
+                        window.actions[action].invoke()
+                        self.idle(window)
+                    confirm.assert_called_once()
+                    self.assertNotEqual(window.status.get(), panel.FAILED)
+                    self.assertNotIn("synthetic-provider-replacement", str(confirm.call_args) + window.status.get())
+                    previous = list(gui.effects)
+                    window.actions["verify-metadata"].invoke()
+                    self.idle(window)
+                    self.assertIn("Доступ к модели не проверялся", window.status.get())
+                    self.assertEqual(gui.effects, previous)
+                console = io.StringIO()
+                with patch.object(panel.bootstrap, "Operator", return_value=cli), redirect_stdout(console):
+                    with patch.object(sys, "argv", command):
+                        self.assertEqual(panel.bootstrap.main(), 0)
+                    with patch.object(sys, "argv", [command[0], "verify-metadata", *command[2:6]]):
+                        self.assertEqual(panel.bootstrap.main(), 0)
+                self.assertNotIn("synthetic-provider-replacement", console.getvalue())
+                self.assertTrue(gui.effects)
+                self.assertEqual(gui.effects, cli.effects)
+                self.assertTrue(gui.secrets == cli.secrets)
+                self.assertTrue(gui.configmap == cli.configmap)
+                if action != "seed":
+                    self.assertTrue(gui.state == cli.state)
