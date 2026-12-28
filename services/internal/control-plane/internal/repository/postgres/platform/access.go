@@ -722,6 +722,16 @@ func (repository *Repository) resolveAccessQueryTarget(ctx context.Context, tx p
 // заданной организации. Отсутствующий ресурс и противоречивый проектный адресат отклоняются; связи
 // приходят из SQL, а не входных данных.
 func (repository *Repository) resolveAccessTarget(ctx context.Context, tx pgx.Tx, organizationID string, requested entity.AccessScope) (resolvedAccessTarget, error) {
+	if requested.ResourceKind == "RUN" {
+		targets, err := resolveRunTargets(ctx, tx, organizationID, []entity.AccessScope{requested})
+		if err != nil {
+			return resolvedAccessTarget{}, err
+		}
+		if targets[0].scope.Kind == "" {
+			return resolvedAccessTarget{}, errs.ErrNotFound
+		}
+		return targets[0], nil
+	}
 	args, err := accessTargetArgs(organizationID, requested)
 	if err != nil {
 		return resolvedAccessTarget{}, err
@@ -753,7 +763,18 @@ func scanAccessTarget(row pgx.Row, requested entity.AccessScope) (resolvedAccess
 	if errors.Is(err, pgx.ErrNoRows) {
 		return resolvedAccessTarget{}, errs.ErrNotFound
 	}
-	if err != nil || json.Unmarshal(related, &result.scope.RelatedResourceRefs) != nil {
+	if err != nil {
+		return resolvedAccessTarget{}, errs.ErrUnavailable
+	}
+	return bindAccessTarget(result, related, requested)
+}
+
+// bindAccessTarget checks project membership before assigning the requested identity to a row
+// matched by its exact tenant and resource reference. It does not evaluate permissions.
+// bindAccessTarget проверяет проект до назначения запрошенной идентичности строке, найденной
+// по точной паре организации и ресурса. Оценка прав выполняется отдельно.
+func bindAccessTarget(result resolvedAccessTarget, related []byte, requested entity.AccessScope) (resolvedAccessTarget, error) {
+	if json.Unmarshal(related, &result.scope.RelatedResourceRefs) != nil {
 		return resolvedAccessTarget{}, errs.ErrUnavailable
 	}
 	if requested.ProjectRef != "" && requested.ProjectRef != result.scope.ProjectRef {

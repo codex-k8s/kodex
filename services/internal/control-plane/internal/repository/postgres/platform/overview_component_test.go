@@ -15,6 +15,7 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -123,6 +124,61 @@ func TestOverviewEligibilityComponent(t *testing.T) {
 		t.Fatal("overview native owner gate missing")
 	}
 
+	t.Run("run-page-query-count", func(t *testing.T) {
+		actor, err := r.ResolvePrincipal(ctx, owner)
+		if err != nil {
+			t.Fatal("resolve catalog test owner")
+		}
+		current, tx, err := r.beginScopedSnapshotRead(ctx, actor)
+		if err != nil {
+			t.Fatal("start catalog snapshot")
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		run := entity.AccessScope{ResourceKind: "RUN", ResourceRef: gated.Ref, ProjectRef: b.Ref}
+		agent := entity.AccessScope{ResourceKind: "RUN", ResourceRef: child.Ref, ProjectRef: b.Ref}
+		missing, mismatch := run, agent
+		missing.ResourceRef = "run_missing000"
+		mismatch.ProjectRef = a.Ref
+		selectors := []entity.AccessScope{run, missing, agent, mismatch, run}
+		for len(selectors) < 51 {
+			selectors = append(selectors, agent)
+		}
+		measured := &catalogStatementCounter{Tx: tx}
+		targets, err := resolveCatalogTargets(ctx, measured, current.organizationID, "RUN", selectors)
+		if err != nil || len(targets) != len(selectors) {
+			t.Fatal("missing run catalog result")
+		}
+		for i, request := range selectors {
+			want, err := r.resolveAccessTarget(ctx, tx, current.organizationID, request)
+			if i == 1 || i == 3 {
+				if !errors.Is(err, errs.ErrNotFound) || targets[i].scope.Kind != "" {
+					t.Fatal("invalid run target became visible")
+				}
+			} else if err != nil || !reflect.DeepEqual(targets[i], want) {
+				t.Fatalf("catalog target differs from individual read at %d", i)
+			}
+		}
+		if targets[0].scope.RelatedResourceRefs["WORKFLOW"] != workflow.Ref || targets[2].scope.RelatedResourceRefs["AGENT"] != agentB.Ref {
+			t.Fatal("missing run target lineage")
+		}
+		if measured.statements != 1 {
+			t.Fatalf("run target statements: %d, want 1", measured.statements)
+		}
+		foreign, err := resolveCatalogTargets(ctx, tx, uuid.NewString(), "RUN", selectors)
+		if err != nil || len(foreign) != len(selectors) {
+			t.Fatal("missing tenant-filtered page")
+		}
+		for _, item := range foreign {
+			if item.scope.Kind != "" {
+				t.Fatal("cross-organization target exposed")
+			}
+		}
+		bad := run
+		bad.ResourceKind = "AGENT"
+		if _, err := resolveCatalogTargets(ctx, tx, current.organizationID, "RUN", []entity.AccessScope{run, bad}); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatal("mixed resource page accepted")
+		}
+	})
 	// Пользовательские роли без прямой записи membership. Набор действий сверяем
 	// одновременно на карточке проекта, в очереди и в точечном чтении решения.
 	for _, reviewer := range []bool{false, true} {
@@ -341,4 +397,34 @@ func assertProjectReadParity(t *testing.T, ctx context.Context, r *Repository, a
 			t.Fatal("visible project differs from assistant context")
 		}
 	}
+}
+
+// catalogStatementCounter counts statements inside an isolated transaction, including each
+// queued query. No parameters or response bytes are retained.
+// catalogStatementCounter считает запросы изолированной транзакции, включая каждый запрос
+// пакета. Параметры и содержимое ответа не сохраняются.
+type catalogStatementCounter struct {
+	pgx.Tx
+	statements int
+}
+
+// Query counts a set read and forwards the unmodified query to PostgreSQL.
+// Query учитывает чтение набора и передаёт неизменённый запрос в PostgreSQL.
+func (counter *catalogStatementCounter) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	counter.statements++
+	return counter.Tx.Query(ctx, sql, args...)
+}
+
+// QueryRow counts a singleton read regardless of whether a row is found.
+// QueryRow считает одиночный запрос независимо от наличия результата.
+func (counter *catalogStatementCounter) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	counter.statements++
+	return counter.Tx.QueryRow(ctx, sql, args...)
+}
+
+// SendBatch distinguishes one network round trip from the number of SQL statements executed.
+// SendBatch различает один сетевой обмен и количество исполняемых SQL-запросов.
+func (counter *catalogStatementCounter) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	counter.statements += batch.Len()
+	return counter.Tx.SendBatch(ctx, batch)
 }
