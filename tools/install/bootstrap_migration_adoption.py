@@ -27,6 +27,7 @@ def prepare_target(archive, target, prior):
     archived_installation = custody.installation_resource(archive)
     target_installation = custody.installation_resource(target)
     read_render_profile(target)
+    upgrade.require_web_only_target(target)
     archived = custody.declaration(archived_installation['data'])
     future = custody.declaration(target_installation['data'])
     require(archived == prior['archived_declaration'], 'MIGRATED_ADOPTION_ARCHIVE_CHANGED')

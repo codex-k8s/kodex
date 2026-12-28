@@ -348,6 +348,13 @@ class MigrationCustodyTests(unittest.TestCase):
             target_render=target_path, target_render_sha256=completion.digest(raw), release_lock=lock_path,
             dossier=self.dossier_path, dossier_sha256=self.dossier_sha)
 
+    def test_migrated_adoption_refuses_retired_target_even_when_archive_matches(self):
+        target, args = self.adoption_inputs()
+        self.set_job_profile(target, self.previous_profile)
+        prior = completion.pinned_json(args.expected_custody, args.expected_custody_sha256)
+        with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
+            adoption.prepare_target(adoption.upgrade.decode_render(self.render_raw), target, prior)
+
     def test_migrated_adoption_keeps_five_effects_and_prepares_only_observed_schema(self):
         target, args = self.adoption_inputs()
         prior = completion.pinned_json(args.expected_custody, args.expected_custody_sha256)

@@ -4,8 +4,8 @@ title: Стратегия проверок
 type: governance
 status: approved
 owner: reviewer
-version: 2.0.4
-updated: 2026-11-12
+version: 2.0.5
+updated: 2026-12-28
 ---
 
 # Стратегия проверок
@@ -77,7 +77,7 @@ authorization boundary, realtime reducer или пользовательский
 - `make test-control-plane-postgres` — disposable PostgreSQL component contour;
 - `make lint-proto build-proto check-proto-codegen` — Proto source и codegen;
 - `make lint-control-api-gateway-asyncapi check-control-api-gateway-asyncapi-codegen` — AsyncAPI;
-- `make test-web-only-release` — fresh render web-only и optional Mattermost;
+- `make test-web-only-release` — проверка единого рендера `web-only`, включая общий шлюз внешних каналов;
 - `make test-authority-policy-codegen` — machine policy/codegen;
 - в `services/staff/control-center`: `npm run lint`, `npm run typecheck`,
   `npm run test:unit`, `npm run build`, `npm run test:e2e:check` и

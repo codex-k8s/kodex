@@ -4,8 +4,8 @@ title: Integration gateway
 type: service
 status: approved
 owner: backend
-version: 2.9.0
-updated: 2026-11-07
+version: 2.9.1
+updated: 2026-12-28
 ---
 
 # integration-gateway
@@ -55,7 +55,8 @@ Git write-back и итоговый owner/profile цикл требуют отд�
 - электронная почта: 21 операция health/status, папок, сообщений, threads,
   вложений, флагов, перемещения, черновиков и SMTP-отправки через типизированный
   HTTPS bridge; POP3 предоставляет только ограниченный compatibility mode;
-- Mattermost остаётся за отдельным необязательным `interaction-gateway`.
+- Mattermost подключают через «Интеграции». Его обслуживает общий
+  `interaction-gateway` из поставки `web-only`.
 
 Server/DC выбирается отдельными packages `jira-server-dc@1.1.0` (8 операций)
 и `confluence-server-dc@1.0.0` (6 операций). Они используют Jira REST v2 и

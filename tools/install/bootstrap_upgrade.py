@@ -357,6 +357,29 @@ def installation(resources):
     return rows[0]['data']
 
 
+def require_web_only_target(resources):
+    """Проверяем новый рендер до подстановки выполненных Job из истории."""
+    key = 'kodex.dev/profile'
+    rejection = 'UPGRADE_TARGET_PROFILE_REJECTED'
+
+    def mapping(parent, name):
+        value = parent.get(name, {})
+        require(isinstance(value, dict), rejection)
+        return value
+
+    for resource in resources:
+        kind = resource.get('kind')
+        objects = [resource]
+        if kind == 'CronJob':
+            objects.append(mapping(mapping(resource, 'spec'), 'jobTemplate'))
+        if kind in ('Deployment', 'StatefulSet', 'DaemonSet', 'Job', 'CronJob'):
+            objects.append(mapping(mapping(objects[-1], 'spec'), 'template'))
+        for obj in objects:
+            labels = mapping(mapping(obj, 'metadata'), 'labels')
+            if len(objects) > 1 or key in labels:
+                require(labels.get(key) == 'web-only', rejection)
+
+
 def comparable_predecessor(job, target):
     """Сравниваем только копию. Сохраняемый Job и его подписанная квитанция остаются исходными."""
     key = 'kodex.dev/profile'
@@ -429,6 +452,7 @@ def prepare(previous_raw, target_raw, profile):
     require(sha(previous_raw) == profile['previous_render_sha256'] and sha(target_raw) == profile['target_render_sha256'],
             'UPGRADE_RENDER_PIN_MISMATCH')
     previous, target = decode_render(previous_raw), decode_render(target_raw)
+    require_web_only_target(target)
     for resources, source, heads in ((previous, profile['previous_source_sha'], profile['from_schema_heads']),
                                      (target, profile['target_source_sha'], profile['to_schema_heads'])):
         data = installation(resources)

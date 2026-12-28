@@ -4,8 +4,8 @@ title: Границы сервисов и структура репозитор�
 type: architecture
 status: approved
 owner: architect
-version: 1.4.1
-updated: 2026-09-05
+version: 1.4.2
+updated: 2026-12-28
 ---
 
 # Границы сервисов и структура репозитория
@@ -58,7 +58,7 @@ runbook и ручная проверка входят в один Issue и од�
 | `stt-tts-service`        | internal service                | stateless STT decode/validation, server-pinned OpenAI request, bounded transcript и protected availability                                | TTS, browser transport, STT policy, permission, provider account и credential lifecycle |
 | `control-api-gateway`    | external gateway                | HTTP/WebSocket transport state и owner session boundary                                                                                    | domain state и прямой доступ к PostgreSQL                               |
 | `egress-gateway`         | platform external gateway       | immutable FQDN/443 policy, CONNECT+ClientHello SNI validation, server-owned DNS snapshot и literal dial                                    | TLS termination, application credentials, provider lifecycle и business state |
-| `interaction-gateway`    | optional external adapter       | independent inbound/notification/result-mirror/gate-decision deliveries                                                                     | core readiness, sessions, gates, artifacts и terminal Run state          |
+| `interaction-gateway`    | external gateway                | independent inbound/notification/result-mirror/gate-decision deliveries                                                                     | core readiness, sessions, gates, artifacts и terminal Run state          |
 | `integration-gateway`    | external gateway                | MCP/API/CLI integration execution, credential isolation и provider effect receipts                                                          | integration metadata/grants, Human Gates, чужое domain state и agent orchestration |
 | `agent-runner`           | job/runtime process             | один claimed turn, локальный process lifecycle, workspace и session materialization                                                        | authoritative session state и orchestration decisions                   |
 | `automation-scheduler`   | job                             | bounded polling защищённых scheduler RPC и transient tracking выданных leases                                                              | cron/backoff/owner state, AI execution, Mattermost и Kubernetes          |

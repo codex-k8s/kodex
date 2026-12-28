@@ -4,7 +4,7 @@ title: Удалённый hot-reload контур Kodex
 type: runbook
 status: approved
 owner: manager
-version: 1.5.0
+version: 1.5.1
 updated: 2026-12-28
 ---
 
@@ -130,7 +130,7 @@ python3 tools/dev/prime-go-cache.py prime --profile staging-hot-reload \
 ```
 
 `--module` можно повторить для ограниченного списка из закрытого реестра
-`tools/dev/go_cache.py`: 12 основных Go deployables и optional interaction-gateway.
+`tools/dev/go_cache.py`. В перечень входят 13 модулей, включая `interaction-gateway`.
 Runner/RoleImage binaries в этот source-cache workflow не входят. Plan читает
 Git/module metadata и проверяет Go 1.26.12; shared cache не меняется, сеть не нужна.
 Prime повторяет проверки и берёт общий `.go-prime.lock`; lock timeout не запускает

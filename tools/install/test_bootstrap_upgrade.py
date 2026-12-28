@@ -51,6 +51,13 @@ def fixture(previous_version=20261030000100, target_version=20261105000100):
     preserved = [*authority, job, script]
     resources.extend(preserved)
     target.extend(copy.deepcopy(preserved))
+    # Как в web-only Kustomize, метки есть и у ресурса, и у шаблона Pod.
+    for render in (resources, target):
+        for item in render:
+            item['metadata'].setdefault('labels', {})['kodex.dev/profile'] = 'web-only'
+            template = item.get('spec', {}).get('template')
+            if template is not None:
+                template.setdefault('metadata', {}).setdefault('labels', {})['kodex.dev/profile'] = 'web-only'
     pin_materializer(resources, 'a' * 40)
     pin_materializer(target, 'b' * 40)
     before, after = yaml.safe_dump_all(resources).encode(), yaml.safe_dump_all(target).encode()

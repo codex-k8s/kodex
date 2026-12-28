@@ -4,8 +4,8 @@ title: Staff Control Center Kodex
 type: frontend-guide
 status: approved
 owner: manager
-version: 3.0.1
-updated: 2026-08-26
+version: 3.0.2
+updated: 2026-12-28
 ---
 
 # Staff Control Center
@@ -181,8 +181,10 @@ cancel/retry lineage, mobile navigation и работу core без integrations
 contender создаются из актуального state основного context, а не из bootstrap
 файла.
 
-Для optional-Mattermost профиля disposable installation заранее получает два
-Mattermost connection без grant к тестовым ресурсам:
+Значение `KODEX_E2E_PROFILE=mattermost` выбирает отдельный сценарий Playwright.
+Профиль поставки остаётся `web-only`. В разделе «Интеграции» на тестовой
+установке заранее подготовьте два подключения Mattermost без назначенных
+прав на тестовые ресурсы:
 
 - рабочее подключение с фактически материализованным credential и включёнными
   `mattermost.notifications`/`mattermost.result_mirror`;

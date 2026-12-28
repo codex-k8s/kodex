@@ -67,6 +67,29 @@ class ImageUpgradeTests(unittest.TestCase):
                         expected[index] = script
                 self.assertEqual(prepared[:-1], expected)
 
+    def test_target_profile_covers_scheduled_jobs_and_unrelated_resources(self):
+        def labeled():
+            return {'metadata': {'labels': {'kodex.dev/profile': 'web-only'}}}
+
+        pod, job, cron, service = (labeled() for _ in range(4))
+        job.update(spec={'template': pod})
+        cron.update(kind='CronJob', spec={'jobTemplate': job})
+        service.update(kind='Service')
+        upgrade.require_web_only_target([cron, service])
+        for parent, key in ((cron, 'spec'), (cron['spec'], 'jobTemplate'), (job['spec'], 'template'),
+                            (pod, 'metadata'), (pod['metadata'], 'labels')):
+            original = parent[key]
+            parent[key] = None
+            with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
+                upgrade.require_web_only_target([cron, service])
+            parent[key] = original
+        for item in (pod, job, cron, service):
+            labels = item['metadata']['labels']
+            labels['kodex.dev/profile'] = 'web-with-mattermost'
+            with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
+                upgrade.require_web_only_target([cron, service])
+            labels['kodex.dev/profile'] = 'web-only'
+
     def test_profile_transition_only_changes_display_labels(self):
         label = 'kodex.dev/profile'
         def mark(job, value):
@@ -88,6 +111,24 @@ class ImageUpgradeTests(unittest.TestCase):
                     profile.update(previous_render_sha256=upgrade.sha(before), target_render_sha256=upgrade.sha(after))
                     return completion.desired_jobs(upgrade.prepare(before, after, profile))
 
+                # Совпадение старой и целевой меток само по себе не разрешает
+                # установку снятого с поставки профиля, даже с верными хешами.
+                for job in desired.values():
+                    mark(job, 'web-with-mattermost')
+                with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
+                    plan()
+                for job in desired.values():
+                    mark(job, 'web-only')
+                deployment = next(item for item in target if item['kind'] == 'Deployment')
+                for obj in (deployment, deployment['spec']['template']):
+                    labels = obj['metadata']['labels']
+                    del labels[label]
+                    with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
+                        plan()
+                    labels[label] = 'web-with-mattermost'
+                    with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
+                        plan()
+                    labels[label] = 'web-only'
                 first = plan()
                 self.assertEqual(first, plan())
                 for name, job in previous.items():
@@ -109,7 +150,7 @@ class ImageUpgradeTests(unittest.TestCase):
                 prior = previous[upgrade.PRESERVED[0]]
                 mark(prior, 'web-only')
                 mark(job, 'web-with-mattermost')
-                with self.assertRaisesRegex(Rejected, 'UPGRADE_BOOTSTRAP_EFFECT_CHANGED'):
+                with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
                     plan()
                 mark(prior, 'web-with-mattermost')
                 mark(job, 'web-only')

@@ -7,12 +7,22 @@ python3 -B "$repository_root/scripts/tests/portable-rbac-test.py"
 temporary_directory=$(mktemp -d)
 trap 'rm -rf -- "$temporary_directory"' EXIT
 render="$temporary_directory/render.yaml"
+# platform-common является общей частью поставки. Второй устанавливаемый
+# профиль нельзя добавить в обход проверки единственного целевого рендера.
+for candidate in "$repository_root"/deploy/k8s/profiles/*/; do
+  case "${candidate%/}" in
+    */platform-common|*/web-only) ;;
+    *) fail 'unexpected deployment profile' ;;
+  esac
+done
 kubectl kustomize "$repository_root/deploy/k8s/profiles/web-only" >"$render"
 PYTHONPATH="$repository_root/tools/install" python3 - "$render" <<'PYTHON'
 import sys,yaml
 from workspace_storage_profile import transform, PROFILE
+from bootstrap_upgrade import require_web_only_target
 for path in sys.argv[1:]:
     with open(path) as stream: original=list(filter(None,yaml.safe_load_all(stream)))
+    require_web_only_target(original)
     # Unmaterialized base содержит прежний ABI pin; final release renderer задаёт ABI5.
     for item in original:
         if item['kind']=='ConfigMap' and 'roleRuntimeContractRevision' in item.get('data',{}):
