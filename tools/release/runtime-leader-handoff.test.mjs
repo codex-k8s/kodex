@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { verifyLeaderHandoff, describePodProcesses, describeApplicationProcess } from "./runtime-leader-handoff.mjs";
+import { handoffProcesses, handoffReview, verifyLeaderHandoff, describePodProcesses, describeApplicationProcess } from "./runtime-leader-handoff.mjs";
 
 const a = "11111111-1111-4111-8111-111111111111", b = "22222222-2222-4222-8222-222222222222";
 const start = Date.parse("2026-09-08T10:00:00Z");
@@ -81,4 +81,39 @@ test("application process accepts only one bounded main process description", ()
   for (const value of ["", "1 2 /tmp/main\n", "2 0 /tmp/main\n", "2 3 /tmp/worker\n", "2 3 /tmp/main extra\n"]) {
     assert.throws(() => describeApplicationProcess(value));
   }
+});
+
+test("Сверка плана допускает продление аренды, но отклоняет замену процесса, поколения или лидера", () => {
+  const {before, toolSourceSHA} = fixture();
+  const stamp = state => handoffReview(state, toolSourceSHA).planSHA256;
+  const reviewed = stamp(before);
+  before.database.instances[0].revision += 1;
+  before.at = at(12);
+  assert.equal(stamp(before), reviewed);
+  for (const change of [
+    s => s.podDetails[1].applicationProcess.startTicks++,
+    s => s.database.floors[0].generation++,
+    s => s.leaderUID = b,
+    s => s.specSHA256 = "b".repeat(64),
+  ]) {
+    const changed = structuredClone(before);
+    change(changed);
+    assert.notEqual(stamp(changed), reviewed);
+  }
+  assert.throws(() => stamp({...before, activeJobs:1}));
+});
+
+test("Повторная сверка доказательства читает точный процесс и отклоняет замену Pod", () => {
+  const {after} = fixture();
+  const get = (_, uid) => ({metadata:{uid},status:{containerStatuses:[
+    {name:"runtime-controller", ready:true, restartCount:1, imageID:"sha256:app"}]}});
+  const exec = args => {
+    assert.equal(args[0],"exec");
+    assert.equal(args[3],"runtime-controller");
+    return "32 144 /tmp/main\n";
+  };
+  const details = handoffProcesses(after.pods,get,exec);
+  assert.equal(details.length,2);
+  assert.equal(details[0].applicationProcess.startTicks,144);
+  assert.throws(() => handoffProcesses(after.pods,kind=>get(kind,b),exec), /POD_CHANGED/);
 });
