@@ -80,13 +80,13 @@ export async function releasePublicEdge(args, hostFilesystem = { lstat, open }) 
       !Object.hasOwn(options, key) && args.length, "EDGE_ARGUMENTS_INVALID");
     options[key] = args.shift();
   }
-  requireValue(["apply", "readback", "recover", "rollback"].includes(mode) && options["--plan"] && options["--output"] &&
+  requireValue(["apply", "readback", "recover", "rollback", "rollback-readback"].includes(mode) && options["--plan"] && options["--output"] &&
     /^[A-Za-z0-9_.:@/-]{1,160}$/.test(options["--context"] ?? ""), "EDGE_ARGUMENTS_INVALID");
   const plan = await readPrivateJSON(resolve(options["--plan"])), hash = fingerprint(plan);
   requireValue(plan.context === options["--context"] &&
     /^[A-Za-z0-9_.:@/-]{1,160}$/.test(plan.source?.context ?? "") &&
     typeof plan.source?.kubeconfig === "string" && plan.source.kubeconfig.startsWith("/"), "EDGE_PLAN_IDENTITY_INVALID");
-  requireValue(mode === "readback" ? !options["--approved-plan-sha"] : options["--approved-plan-sha"] === hash,
+  requireValue(mode === "readback" || mode === "rollback-readback" ? !options["--approved-plan-sha"] : options["--approved-plan-sha"] === hash,
     "EDGE_EXACT_OWNER_CONFIRMATION_REQUIRED");
   requireValue(mode === "apply" ? !options["--journal"] : Boolean(options["--journal"]), "EDGE_ARGUMENTS_INVALID");
   const directory = dirname(resolve(options["--plan"])), rendered = renderPublicEdge(plan.config), units = {};
@@ -271,6 +271,13 @@ export async function releasePublicEdge(args, hostFilesystem = { lstat, open }) 
         if (path) { await record({ status: "UNIT_DELETE_ATTEMPT", name }); await run("sudo", ["-n", "rm", "--", path]); }
       }
       await run("sudo", ["-n", "systemctl", "daemon-reload"]);
+    }
+    const removed = mode === "rollback" || mode === "rollback-readback";
+    if (removed) {
+      for (const resource of desired)
+        requireValue(await lookup(resource) === null, "EDGE_ROLLBACK_DELETE_PENDING");
+      for (const name of Object.keys(units))
+        requireValue(await inspectUnit(name, true) === null, "EDGE_ROLLBACK_UNIT_PENDING");
     } else {
       for (const resource of desired) {
         const current = await lookup(resource);
@@ -289,8 +296,8 @@ export async function releasePublicEdge(args, hostFilesystem = { lstat, open }) 
       }
     }
     await identities(); await baseline();
-    await record({ status: "PASS", phase: mode === "rollback" ? "EDGE_REMOVED" : "EDGE_RESOURCES_ONLY" });
-    process.stdout.write(JSON.stringify({ status: "PASS", phase: mode === "rollback" ? "EDGE_REMOVED" : "EDGE_RESOURCES_ONLY",
+    await record({ status: "PASS", phase: removed ? "EDGE_REMOVED" : "EDGE_RESOURCES_ONLY" });
+    process.stdout.write(JSON.stringify({ status: "PASS", phase: removed ? "EDGE_REMOVED" : "EDGE_RESOURCES_ONLY",
       publicTLS: "NOT_RUN", sso: "NOT_RUN" }) + "\n");
   } catch (error) {
     await record({ status: "FAIL_OR_UNKNOWN", code: /^[A-Z_]+$/.test(error.message ?? "") ? error.message : "EDGE_RELEASE_FAILED" });
