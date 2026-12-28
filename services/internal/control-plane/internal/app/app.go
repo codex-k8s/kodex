@@ -165,7 +165,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	}
 	emailProjection, err := initializeEmailProjection(startup, repository, config)
 	if err != nil {
-		return startupFailure(stageInitializeEmailProjection, err)
+		return err
 	}
 	integrationEgressProjection := &integrationEgressProjection{repository: repository,
 		baseDigest: config.EmailGatewayPolicyDigest, kubernetesTimeout: config.KubernetesAPITimeout}

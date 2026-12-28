@@ -41,9 +41,21 @@ const (
 	// stageConfigureRuntimeSecretStaging preserves the fixed phase "configure runtime secret staging" while keeping nested dependency details private.
 	// stageConfigureRuntimeSecretStaging сохраняет фиксированный этап отказа без раскрытия вложенной ошибки зависимости.
 	stageConfigureRuntimeSecretStaging startupStage = "configure runtime secret staging"
-	// stageInitializeEmailProjection preserves the fixed phase "initialize email projection" while keeping nested dependency details private.
-	// stageInitializeEmailProjection сохраняет фиксированный этап отказа без раскрытия вложенной ошибки зависимости.
+	// stageReadEmailConfiguration isolates bounded file access from any database write.
+	// stageReadEmailConfiguration отделяет чтение ограниченного файла от записи в базу.
+	stageReadEmailConfiguration startupStage = "read email configuration"
+	// stageInitializeEmailProjection covers importing and checking the stored mailbox configuration.
+	// stageInitializeEmailProjection охватывает импорт и сверку сохранённых настроек почты.
 	stageInitializeEmailProjection startupStage = "initialize email projection"
+	// stageConstructEmailPublisher identifies creation of the namespace-bound Kubernetes client.
+	// stageConstructEmailPublisher указывает на создание клиента Kubernetes для заданного пространства имён.
+	stageConstructEmailPublisher startupStage = "construct email publisher"
+	// stageConstructMailboxDelivery isolates the local policy and resolver checks.
+	// stageConstructMailboxDelivery отделяет проверку локальной политики и настройку DNS.
+	stageConstructMailboxDelivery startupStage = "construct mailbox delivery"
+	// stageVerifyEmailAdmission requires a matching policy and binding before readiness.
+	// stageVerifyEmailAdmission требует совпадения политики и привязки до готовности службы.
+	stageVerifyEmailAdmission startupStage = "verify email publication admission"
 	// stageConstructSkillScanner preserves the fixed phase "construct skill scanner" while keeping nested dependency details private.
 	// stageConstructSkillScanner сохраняет фиксированный этап отказа без раскрытия вложенной ошибки зависимости.
 	stageConstructSkillScanner startupStage = "construct skill scanner"
@@ -259,7 +271,7 @@ func normalizedStartupStage(stage startupStage) string {
 		return string(stage)
 	case stageConfigureRuntimeSecretStaging:
 		return string(stage)
-	case stageInitializeEmailProjection:
+	case stageReadEmailConfiguration, stageInitializeEmailProjection, stageConstructEmailPublisher, stageConstructMailboxDelivery, stageVerifyEmailAdmission:
 		return string(stage)
 	case stageConstructSkillScanner:
 		return string(stage)
@@ -398,7 +410,7 @@ func ReportFailure(output io.Writer, err error) {
 			class = "configuration"
 		case stageParsePostgreSQLCA, stageParseInternalClientCA:
 			class = "tls_configuration"
-		case stageOpenProtectedFile, stageProtectedFileIsInvalid, stageReadProtectedFile, stageLoadPostgreSQLConfiguration, stageLoadPostgreSQLCA, stageLoadInternalClientCA:
+		case stageReadEmailConfiguration, stageOpenProtectedFile, stageProtectedFileIsInvalid, stageReadProtectedFile, stageLoadPostgreSQLConfiguration, stageLoadPostgreSQLCA, stageLoadInternalClientCA:
 			class = "filesystem"
 		}
 	}
