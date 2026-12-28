@@ -103,6 +103,11 @@ def authority_step(purpose, access, executor, step, check):
             "test_portable_authority.py, " + check)
 
 
+def drill_step(purpose, access, executor, step, check):
+    return (purpose, access, "Мастер → Цели пробы → Проба на отдельном стенде", executor,
+            "Настольный. Только отдельная установка k3d-kodex. " + step, "test_portable_drill.py, " + check)
+
+
 def maintenance_step(purpose, executor, step, check, access="Оператор выпуска с правами на целевую установку"):
     return (purpose, access, "Мастер → Выпуск → Миграции и остановка служб → " + step, executor,
             "Настольный. Только поддерживаемые профилем фазы и документы. Допуск проверяет штатный исполнитель",
@@ -268,15 +273,15 @@ PROFILES.update({
         "portable_backup_catalog → backup-controller cleanup-restore-drill",
         "Настольный. План с точными целями, подтверждение, сверка остатка до и после записи",
         "test_portable_backup_catalog.py и go test ./internal/runner ./internal/s3backup в backup-controller"),
-    "подготовка пробы": missing("Подготовить задания копии, пробы и проверки, допуски и временные объекты",
+    "подготовка пробы": drill_step("Подготовить задания копии, пробы и проверки, допуски и временные объекты",
         "Оператор с ограниченными правами на целевые объекты Kubernetes и разрешением на выбранное действие", "scoped_backup_drill.py → шаблоны Job → backup-controller",
-        "форма привязки окружения, целей и образа, проверка допуска и удаление временных объектов по UID", "test_scoped_backup_drill.py"),
-    "доступ резерва": missing("Восстановить права существующего читателя резервных копий",
+        "Привязка окружения, целей и образа, проверка допуска и удаление временных объектов по UID", "test_scoped_backup_drill.py"),
+    "доступ резерва": drill_step("Восстановить права существующего читателя резервных копий",
         "Оператор с правом запустить адресный Job ремонта", "scoped_backup_reader.py → одноразовый Job",
-        "план прав, подтверждение и проверка результата без автоматического повтора", "test_scoped_backup_reader.py"),
-    "учётная запись S3": missing("Переключить статическую идентичность резервного копирования и вернуть исходное состояние",
+        "План прав, подтверждение и проверка результата без автоматического повтора", "test_scoped_backup_reader.py"),
+    "учётная запись S3": drill_step("Переключить статическую идентичность резервного копирования и вернуть исходное состояние",
         "Оператор конкретной установки с разрешением владельца", "static_backup_identity_plan.py → static_backup_identity_operator.py",
-        "план, проверка назначения, подтверждение переключения или восстановления Pod и проверка возврата", "test_static_backup_identity_operator.py, test_static_backup_identity_plan.py"),
+        "План, проверка назначения, подтверждение переключения или восстановления Pod и проверка возврата", "test_static_backup_identity_operator.py, test_static_backup_identity_plan.py"),
     "остановка резерва": maintenance_step("Остановить резервное копирование при миграции, отменить остановку или возобновить работу",
         "backup-controller-maintenance-cli.mjs",
         "Приостановить, отменить остановку или возобновить резервное копирование по плану", "backup-controller-maintenance-cli.test.mjs", "Оператор миграций с правами на целевую нагрузку и согласованным дайджестом плана"),
@@ -618,6 +623,14 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_drill.py": {
+        "подготовка пробы": ("render-pull", "render-backup", "render-readback", "render-restore", "render-approval",
+            "custody-plan", "custody-apply", "custody-readback", "restore-inputs", "restore-inputs-readback",
+            "capture", "cleanup-resource", "readback-absence", "review", "apply", "receipt"),
+        "доступ резерва": ("reader-plan", "reader-apply", "reader-readback"),
+        "учётная запись S3": ("static-plan", "static-return-patch", "static-broken-pod-delete", "static-apply",
+            "static-readback", "static-return", "static-recover-pod"),
+    },
     "tools/install/portable_manual_route.py": {
         "ручной маршрут": ("extract", "export-request", "plan", "approve", "apply-next", "readback", "reconcile",
             "acknowledge", "review", "apply"),
@@ -1341,7 +1354,7 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_manual_route.py", "tools/install/portable_maintenance.py", "tools/install/portable_authority.py", "tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
+DESKTOP_ACTIONS = {"tools/install/portable_drill.py", "tools/install/portable_manual_route.py", "tools/install/portable_maintenance.py", "tools/install/portable_authority.py", "tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
                    "tools/install/portable_sandbox.py", "tools/install/portable_diagnostics.py",
                    "tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
                    "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
@@ -1438,7 +1451,7 @@ def scan(path, source):
             names.add("TOOLS")
         if path.endswith("/portable_maintenance.py"):
             names.update(("TOOLS", "IMMUTABLE", "LEGACY", "REPAIRS", "MODES"))
-        if path.endswith("/portable_manual_route.py"):
+        if path.endswith(("/portable_manual_route.py", "/portable_drill.py")):
             names.add("STEPS")
         if path.endswith("/portable_components.py"):
             names.add("PARTS")
@@ -1519,7 +1532,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.14.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.15.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "

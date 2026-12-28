@@ -368,6 +368,18 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertEqual(self.entries[desk, "api-cancel"], self.entries["tools/release/component-api-maintenance.mjs", "cancel"])
         self.assertEqual(self.entries[desk, "cancel-stop"], self.entries["tools/release/backup-controller-maintenance-cli.mjs", "cancel-stop"])
 
+    def test_drill_steps_are_bound_to_matching_operators(self):
+        desk = "tools/install/portable_drill.py"
+        for script, prefix, modes in (
+                ("scoped_backup_reader", "reader-", "plan apply readback"),
+                ("static_backup_identity_plan", "static-", "plan return-patch broken-pod-delete"),
+                ("static_backup_identity_operator", "static-", "apply readback return recover-pod"),
+                ("scoped_backup_drill", "", "render-pull render-backup render-readback render-restore render-approval "
+                 "custody-plan custody-apply custody-readback restore-inputs restore-inputs-readback capture "
+                 "cleanup-resource readback-absence")):
+            for mode in modes.split():
+                self.assertEqual(self.entries[desk, prefix + mode], self.paths["tools/dev/" + script + ".py"])
+
     def test_manual_provider_route_covers_all_isolated_steps(self):
         desk = "tools/install/portable_manual_route.py"
         executor = "tools/install/provider_catalog_rollout.py"

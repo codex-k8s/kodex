@@ -475,6 +475,15 @@ def main():
     ttk.Entry(recovery, textvariable=targets_digest, state="readonly", width=58).grid(
         row=8, column=1, columnspan=2, sticky="ew", padx=6, pady=4)
 
+    def open_drill():
+        if not busy:
+            import portable_drill
+            portable_drill.DrillPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    drill = ttk.Button(recovery, text="Проба на отдельном стенде…", command=open_drill)
+    drill.grid(row=9, column=0, columnspan=3, sticky="ew", pady=6)
+    controls.append(drill)
+
     rpc = tab("Политика RPC")
     field(rpc,"policy_profile","Обновление",options=policy.PROFILES)
     field(rpc,"policy_step","Шаг",options=policy.STEPS)
