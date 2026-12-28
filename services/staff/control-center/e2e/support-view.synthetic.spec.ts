@@ -405,9 +405,15 @@ for (const completion of ["stop", "revoke"])
       // Дожидаемся отрисовки перед полной навигацией, чтобы браузер не
       // отменял незавершённые запросы шрифтов предыдущего документа.
       const rendered = (tab: Page) =>
-        tab.evaluate(() => document.fonts.ready.then(() => undefined));
+        tab.evaluate(async () => {
+          const pending: Promise<FontFace>[] = [];
+          document.fonts.forEach((face) => pending.push(face.load()));
+          await Promise.all(pending);
+          await document.fonts.ready;
+        });
       try {
         await another.goto("/");
+        await rendered(another);
         await page.goto(accessPath);
         await page
           .getByRole("button", { name: "Смотреть от имени участника" })
