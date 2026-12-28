@@ -362,6 +362,16 @@ class AuthorityPanel(OperationPanel):
                      if widget.grid_info()["row"] >= start}
         self.bind(ACTIONS, execute, INTRO)
 
+    def apply_failure(self, fields):
+        # Подготовка плана и сверка состояния не открывают новую попытку изменения.
+        if fields["step"] == MODES["plan"]:
+            return ("План не подтверждён. Проверьте доступ, параметры и файлы в личном каталоге. "
+                    "Затем заново проверьте шаг.")
+        if fields["step"] == MODES["observe"]:
+            return ("Результат не подтверждён. Проверьте доступ и повторите сверку состояния с тем же планом. "
+                    "Не повторяйте исходное изменение.")
+        return super().apply_failure(fields)
+
     def invalidate(self, *_):
         tool = next(key for key, row in TOOLS.items() if row[0] == self.values["tool"].get())
         options = TOOLS[tool][3].split()

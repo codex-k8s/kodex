@@ -234,6 +234,9 @@ class OperationPanel(Panel):
         if hasattr(self, "action_buttons") and "apply" in self.action_buttons:
             self.action_buttons["apply"].state(["!disabled" if self.approved and not self.pending else "disabled"])
 
+    def apply_failure(self, fields):
+        return UNKNOWN
+
     def start(self, action):
         from tkinter import messagebox
         if self.pending:
@@ -260,6 +263,6 @@ class OperationPanel(Panel):
 
         self.timer_started = started
         self.run(lambda: self.execute(action, fields, approved), finish,
-                 UNKNOWN if action == "apply" else self.info + " Проверьте права, параметры и файлы.",
+                 self.apply_failure(fields) if action == "apply" else self.info + " Проверьте права, параметры и файлы.",
                  self.actions[action] + "…")
         self.timer_handle = self.window.after(1000, tick)

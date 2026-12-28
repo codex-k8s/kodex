@@ -103,18 +103,26 @@ sys.stdout.buffer.write(payload)
 '''
 
 
-@unittest.skipUnless(os.environ.get("DISPLAY"), "Xvfb required")
-class Observations(NetworkTools, unittest.TestCase):
-    def isolated(self, case):
+class ObservationSandbox(NetworkTools):
+    def sandbox(self, script, case, client_script, mounts=()):
         display = re.fullmatch(r":([0-9]+)(?:\.0)?", os.environ["DISPLAY"])
         self.assertIsNotNone(display, "Local Xvfb required")
         socket = "/tmp/.X11-unix/X" + display[1]
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as snapshot:
+            # Пока проверяется чистая ревизия исполнителя, рабочее дерево может
+            # измениться. В изоляцию передаём отдельную копию скриптов без кэшей.
+            for group in ("install", "release", "diagnostics", "dev", "deploy"):
+                target = Path(snapshot, group)
+                target.mkdir()
+                for path in (image.wizard.ROOT / "tools" / group).iterdir():
+                    selected = path.suffix in (".mjs", ".py") or path.name.endswith("-schema-manifest.json")
+                    if selected and path.is_file() and not path.is_symlink():
+                        shutil.copyfile(path, target / path.name)
             config = Path(temp, "fixture")
             config.write_text(json.dumps(session.CONNECTION))
             config.chmod(0o600)
             client = Path(temp, "kubectl")
-            client.write_text(session.SessionWatch.client_script() if case == "session" else READER)
+            client.write_text(client_script)
             client.chmod(0o700)
             edge = image.wizard.ROOT / "infra/public-ingress"
             args = ["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", "/usr", "/usr",
@@ -122,28 +130,19 @@ class Observations(NetworkTools, unittest.TestCase):
                     "--ro-bind", "/etc/fonts", "/etc/fonts", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
                     "--tmpfs", "/home", "--ro-bind", socket, socket, "--ro-bind", os.environ["XAUTHORITY"], "/xauth",
                     "--bind", temp, BASE, "--ro-bind", config, CONFIG, "--ro-bind", shutil.which("node"), BASE / "node",
-                    "--ro-bind", shutil.which("git"), BASE / "git", "--tmpfs", "/src",
+                    "--ro-bind", shutil.which("git"), BASE / "git", "--tmpfs", "/src", *mounts,
                     "--ro-bind", edge / "edge-plan.mjs", "/src/infra/public-ingress/edge-plan.mjs",
                     "--ro-bind", edge / "edge-model.mjs", "/src/infra/public-ingress/edge-model.mjs",
-                    "--ro-bind", image.wizard.ROOT / "tools", "/src/tools", "--chdir", "/src", "--clearenv",
+                    "--ro-bind", snapshot, "/src/tools", "--chdir", "/src", "--clearenv",
                     "--setenv", "LANG", "C.UTF-8", "--setenv", "PATH", BASE, "--setenv", "HOME", "/home/s",
                     "--setenv", "KUBECONFIG", CONFIG, "--setenv", "DISPLAY", os.environ["DISPLAY"],
-                    "--setenv", "XAUTHORITY", "/xauth", sys.executable, "-B", "/src/tools/install/" + Path(__file__).name,
+                    "--setenv", "XAUTHORITY", "/xauth", sys.executable, "-B", "/src/tools/install/" + Path(script).name,
                     case]
             result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=70)
             self.assertTrue(session.PRIVATE.encode() not in result.stderr and b"private-diagnostic" not in result.stderr)
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace")[-1400:])
             self.assertNotIn(b"Traceback", result.stderr)
             self.assertEqual(result.stdout.strip(), b"PASS")
-
-    def test_scanner(self):
-        self.isolated("scanner")
-
-    def test_session(self):
-        self.isolated("session")
-
-    def test_controller(self):
-        self.isolated("controller")
 
     def mode(self, mode):
         (BASE / "mode").write_text(mode)
@@ -160,6 +159,27 @@ class Observations(NetworkTools, unittest.TestCase):
         for marker in (session.PRIVATE, "private-diagnostic", "private.invalid", "synthetic-public-key",
                        "synthetic-not-a-signature-proof", "usr_privateactor", "Private human", "/private/do-not-output"):
             self.assertTrue(marker not in message)
+
+    def init_release(self):
+        # Свой каталог Git внутри tmpfs нужен штатной проверке ревизии исполнителя.
+        for args in (["init", "-q"], ["add", "tools", "infra"],
+                     ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Макет"]):
+            self.cli(["git", *args])
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY"), "Xvfb required")
+class Observations(ObservationSandbox, unittest.TestCase):
+    def isolated(self, case):
+        self.sandbox(__file__, case, session.SessionWatch.client_script() if case == "session" else READER)
+
+    def test_scanner(self):
+        self.isolated("scanner")
+
+    def test_session(self):
+        self.isolated("session")
+
+    def test_controller(self):
+        self.isolated("controller")
 
     def invoke(self, action, confirm=None):
         button = self.button(action)
@@ -276,10 +296,7 @@ class Observations(NetworkTools, unittest.TestCase):
         self.open_tool("Сверить отчёт сканера…", CONTEXT, CONFIG, check, "Доступность")
 
     def controller_case(self):
-        # Свой каталог Git внутри tmpfs нужен штатной проверке ревизии исполнителя.
-        for args in (["init", "-q"], ["add", "tools", "infra"],
-                     ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Макет"]):
-            self.cli(["git", *args])
+        self.init_release()
         self.actions = runtime.ACTIONS
         name, namespace = "runtime-controller", "kodex-system"
         uid = "10000000-0000-4000-8000-000000000003"
