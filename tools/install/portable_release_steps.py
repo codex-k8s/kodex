@@ -8,7 +8,8 @@ import re
 import uuid
 
 import portable_wizard as wizard
-from portable_operation import Scope, reconcile, OperationPanel, Pending, Review, invoke, perform, receipt, workspace, INVALID
+from portable_operation import (Scope, reconcile, OperationPanel, Pending, Review, invoke, perform, receipt, workspace,
+                                require_static_connection, INVALID)
 from portable_policy import fingerprint
 
 MODES = {"plan": "Собрать план", "apply": "Применить", "readback": "Сверить результат",
@@ -176,32 +177,13 @@ def arguments(tool, mode, params, context, output, digest, executor, kubeconfig)
     return argv
 
 
-def require_static_connection(view, name):
-    """Проверяем единственную пару кластер/пользователь до первого сетевого запроса."""
-    try:
-        entry, = view["contexts"]
-        cluster, = view["clusters"]
-        identity, = view["users"]
-        remote, user = cluster["cluster"], identity["user"]
-        allowed = {"token", "client-certificate-data", "client-key-data"}
-        wizard.require(view["current-context"] == entry["name"] == name and cluster["name"] and identity["name"] and
-                       entry["context"]["cluster"] == cluster["name"] and entry["context"]["user"] == identity["name"] and
-                       "proxy-url" not in remote and "certificate-authority" not in remote and
-                       user.keys() <= allowed and all(isinstance(v, str) and v for v in user.values()) and
-                       ("token" in user or {"client-key-data", "client-certificate-data"} <= user.keys()), INVALID)
-    except (AttributeError, KeyError, TypeError, ValueError):
-        raise wizard.Rejected(INVALID) from None
-
-
 @contextmanager
 def target(fields):
     name = fields["context"]
     wizard.require(wizard.CONTEXT_NAME.fullmatch(name) and not re.search("prod", name, re.I), INVALID)
     config = dict(context=name, kubeconfig=fields["kubeconfig"])
     with wizard.sealed_connection(config) as (pinned, hashes):
-        view = json.loads(wizard.read_file(Path(pinned["kubeconfig"]), 8 << 20, private=True),
-                          object_pairs_hook=wizard.unique_fields)
-        require_static_connection(view, name)
+        require_static_connection(pinned)
         uid = wizard.namespace_uid(pinned, "kube-system")
         executor = invoke(["git", "rev-parse", "HEAD"], 15).decode().strip()
         wizard.require(re.fullmatch("[a-f0-9]{40}", executor) and

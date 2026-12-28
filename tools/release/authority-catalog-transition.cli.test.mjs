@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {telegramPublisherRuntimeObservability} from './telegram-runtime-observability.mjs';
 import {authorityOwnerPostgresObjects} from './fixtures/authority-owner-postgres-synthetic.mjs';
 import {catalogAuthorityBaselineSQL} from './catalog-authority-baseline.mjs';
@@ -196,6 +197,47 @@ test('public portable status planner pins context/kubeconfig and uses only bound
   assert.equal(f.calls.filter(args=>args[0]==='create'&&args.includes('--dry-run=server')).length,1);
   assert.equal(f.calls.filter(args=>['patch','replace','delete'].includes(args[0])).length,0);
   assert.equal(f.calls.filter(args=>args[0]==='config').length,0);
+});
+
+test('Смена исходного подключения не перенаправляет ротацию и блокирует следующий шаг проекции',async t=>{
+  const f=cliFixture(t,{authorityTransition:searchAndRouteAuthorityTransition}),context=f.profile.context;
+  const snapshot=join(f.directory,'snapshot');
+  const raw=JSON.stringify({'current-context':context,contexts:[{name:context,context:{cluster:'c',user:'u'}}],
+    clusters:[{name:'c',cluster:{server:'https://synthetic.invalid'}}],users:[{name:'u',user:{token:'fixture'}}]});
+  for(const path of [snapshot,f.kubeconfig])writeFileSync(path,raw,{mode:0o600});
+  writeFileSync(join(f.directory,'kubectl'),`#!/bin/sh
+[ "$1" = --kubeconfig ] && [ "$6" = config ] && [ "$7" = view ] || exit 1
+/bin/cat "$2"
+`,{mode:0o700});
+  const env={PATH:f.directory+':'+process.env.PATH,KUBECONFIG:snapshot,
+    KODEX_PORTABLE_CONNECTION_SHA256:createHash('sha256').update(raw).digest('hex')};
+  const previous=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));
+  t.after(()=>{
+    for(const [key,value] of Object.entries(previous)){
+      if(value===undefined)delete process.env[key];else process.env[key]=value;
+    }
+  });
+  Object.assign(process.env,env);
+  let count=0;
+  const run=(command,args,input)=>{
+    if(command!=='kubectl')return f.io.run(command,args,input);
+    assert.deepEqual(args.slice(0,2),['--kubeconfig',snapshot]);
+    if(!count++)writeFileSync(f.kubeconfig,'changed');
+    assert.equal(readFileSync(snapshot,'utf8'),raw);
+    return f.io.run(command,['--kubeconfig',f.kubeconfig,...args.slice(2)],input);
+  };
+  const io={...f.io,run,execFileSync:(program,args,options)=>run(program,args,options?.input)};
+  await rotationMain(f.args(),io);
+  const plan=readFileSync(f.output,'utf8');
+  assert.equal(JSON.parse(plan).kubeconfig,f.kubeconfig);
+  assert.ok(!plan.includes(snapshot)&&count>1);
+  const before=count;
+  const args=['plan','--policy-transition',f.authorityTransition,'--context',context,'--kubeconfig',f.kubeconfig,
+    '--portable-target',f.profilePath,'--output',join(f.directory,'project.json')];
+  assert.throws(()=>projectionMain(args,io),/PORTABLE_KUBERNETES_CONNECTION_REJECTED/);
+  await assert.rejects(rotationMain(f.args(),io),/PORTABLE_KUBERNETES_CONNECTION_REJECTED/);
+  assert.equal(count,before);
+  assert.deepEqual(f.effects,[]);
 });
 
 test('default Kubernetes rotation transport trims scalar prerequisites and preserves API isolation',async t=>{

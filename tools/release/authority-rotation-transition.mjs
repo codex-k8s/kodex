@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {portableKubeconfig} from './portable-kubernetes-transport.mjs';
 import {telegramPolicyTransition,advanceTelegramRegistry,validateTelegramRegistry,validateTelegramAuthorityDeliveryState} from './authority-telegram-transition.mjs';
 import {readTelegramIntroducedReceiver,verifyTelegramIntroducedReceiver} from './telegram-introduced-receiver.mjs';
 import {decodeTelegramResourceCreateSource} from './telegram-resource-create.mjs';
@@ -471,8 +472,9 @@ export async function main(args,io={}){
  requireValue(profile===telegramPolicyTransition||!['--introduced-plan','--introduced-evidence','--introduced-publication'].some(key=>options[key]),'TELEGRAM_INTRODUCTION_PROFILE_REQUIRED');
  requireValue(typeof options['--context']==='string'&&/^[A-Za-z0-9_.:@/-]{1,160}$/.test(options['--context'])&&(catalog||!/prod/i.test(options['--context'])),'EXACT_STAGING_CONTEXT_REQUIRED');
  const kubeconfig=catalog?catalogKubeconfig(options['--kubeconfig']):options['--kubeconfig'];
+ const transport=portableKubeconfig(kubeconfig,options['--context']);
  requireValue(catalog||!options['--portable-target'],'CATALOG_POLICY_TRANSITION_REQUIRED');
- const kubeArgs=[...(kubeconfig?['--kubeconfig',kubeconfig]:[]),'--context',options['--context'],'--request-timeout=30s'];
+ const kubeArgs=[...(transport?['--kubeconfig',transport]:[]),'--context',options['--context'],'--request-timeout=30s'];
  const kubeInput=(input,...argv)=>options['--k3s-sudo']?executeKube('sudo',['-n','k3s','kubectl',...kubeArgs,...argv],input):executeKube('kubectl',[...kubeArgs,...argv],input);
  const kube=(...argv)=>kubeInput(undefined,...argv);
  const replace=value=>kubeInput(JSON.stringify(value),'replace','-f','-');

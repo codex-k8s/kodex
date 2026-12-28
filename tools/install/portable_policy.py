@@ -1,6 +1,6 @@
 """Операторский переход между фиксированными каталогами RPC через штатные команды поставки."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import re
@@ -9,6 +9,7 @@ import time
 import uuid
 
 import portable_wizard as wizard
+from portable_operation import connection_environment, require_static_connection
 import provider_catalog_rollout as rollout
 
 ACTIONS = {'policy-plan': 'Подготовить шаг', 'policy-apply': 'Выполнить шаг', 'policy-check': 'Сверить результат',
@@ -73,12 +74,12 @@ class Review:
     applied: bool = False
 
 
-def invoke(argv):
+def invoke(argv, *, env=None):
     """Сырой вывод CLI с конфигурацией установки не передаётся в окно и журналы."""
     try:
         return subprocess.run(
             argv,
-            cwd=wizard.ROOT,
+            cwd=wizard.ROOT, env=env,
             stdin=subprocess.DEVNULL,
             timeout=420,
             stdout=subprocess.PIPE,
@@ -128,7 +129,7 @@ def live_target(state):
     )
 
 
-def bind(target, root, config, connection, profile):
+def bind(target, root, config, connection, profile, pinned):
     revision = invoke(['git', 'rev-parse', 'HEAD']).decode().strip()
     wizard.require(
         re.fullmatch('[a-f0-9]{40}', revision)
@@ -152,7 +153,8 @@ def bind(target, root, config, connection, profile):
         if not path.exists():
             wizard.write_json(path, value)
         wizard.require(wizard.read_json(path) == value, INVALID)
-    return Transition(directory, revision, config, profile, target['clusterUID'])
+    return Transition(directory, revision, config, profile, target['clusterUID'],
+                      connection_environment(pinned['kubeconfig'], connection))
 
 
 @dataclass(frozen=True)
@@ -162,6 +164,10 @@ class Transition:
     config: dict
     profile: str
     cluster: str
+    environment: dict = field(repr=False)
+
+    def invoke(self, args):
+        return invoke(args, env=self.environment)
 
     def path(self, step, evidence=False):
         return self.root / (step + ('.jsonl' if evidence else '.json'))
@@ -236,16 +242,16 @@ class Transition:
 
     def status_job(self, name, *, save):
         """Разрешён только новый запрос чтения. При потере ответа не повторяем создание."""
-        result = json.loads(invoke(self.command('status', 'apply', prefix=name)))
+        result = json.loads(self.invoke(self.command('status', 'apply', prefix=name)))
         job = result.get('jobUID')
         wizard.require(rollout.valid_uid(job), UNKNOWN)
         deadline = time.monotonic() + 70
         while result['phase'] == 'RUNNING' and time.monotonic() < deadline:
             time.sleep(1)
-            result = json.loads(invoke(self.command('status', 'observe', prefix=name)))
+            result = json.loads(self.invoke(self.command('status', 'observe', prefix=name)))
             wizard.require(result.get('jobUID') == job, UNKNOWN)
             if save and result['phase'] == 'SUCCEEDED':
-                result = json.loads(invoke(self.command('status', 'resume', prefix=name)))
+                result = json.loads(self.invoke(self.command('status', 'resume', prefix=name)))
         wizard.require(result.get('jobUID') == job and result['phase'] == 'SUCCEEDED', UNKNOWN)
         return result['state']
 
@@ -260,7 +266,7 @@ class Transition:
         operation = plan.get('ownerOperationID')
         wizard.require(fingerprint(plan) == review.digest and rollout.valid_uid(operation), INVALID)
         name = 'diagnostic-' + uuid.uuid4().hex
-        invoke(self.command('status', 'plan', prefix=name))
+        self.invoke(self.command('status', 'plan', prefix=name))
         check = self.record(name)
         wizard.require(check['action'] == 'status' and all(
             check[key] == plan[key] for key in ('context', 'kubeconfig', 'source', 'revision', 'namespaceUID')
@@ -288,13 +294,14 @@ class Transition:
         # Новый status нужен и при проверке, и при применении. Не расходуем окно
         # свежести на предварительный обход Pod и EndpointSlice.
         name = 'status-' + uuid.uuid4().hex
-        invoke(self.command('status', 'plan', prefix=name))
+        self.invoke(self.command('status', 'plan', prefix=name))
         intent = wizard.read_json(self.path(name))['intentID']
         args = self.command('restore', mode, digest=digest, fresh=name)
         deadline = time.monotonic() + 420
         started = False
         with subprocess.Popen(
-            args, cwd=wizard.ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            args, cwd=wizard.ROOT, env=self.environment, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE
         ) as process:
             try:
                 while time.monotonic() < deadline:
@@ -317,14 +324,14 @@ class Transition:
     def run(self, step, mode, digest=None):
         if step == 'restore' and mode != 'status':
             return self.restore(mode, digest)
-        return invoke(self.command(step, mode, digest=digest))
+        return self.invoke(self.command(step, mode, digest=digest))
 
     def review(self, step):
         plan = self.path(step)
         tool = COMMANDS[step]
         if step == 'close' and not self.path(step, True).exists():
             args = self.command('status', 'plan', prefix='preflight-' + uuid.uuid4().hex)
-            invoke([*args, '--check-predecessor', 'true'])
+            self.invoke([*args, '--check-predecessor', 'true'])
         if not plan.exists():
             wizard.require(not self.path(step, True).exists(), INVALID)
             output = self.run(step, 'plan')
@@ -446,5 +453,10 @@ def execute(action, fields, prior):
     config = dict(context=fields['context'], kubeconfig=fields['kubeconfig'])
     wizard.require(base.resolve() == base and wizard.CONTEXT_NAME.fullmatch(config['context']), INVALID)
     with wizard.lock_directory(base), wizard.sealed_connection(config) as (pinned, connection):
+        require_static_connection(pinned)
         target = live_target(rollout.State(config['context'], pinned['kubeconfig']))
-        return bind(target, base, config, connection, profile).execute(action, step, prior)
+        result = bind(target, base, config, connection, profile, pinned).execute(action, step, prior)
+        # Не подтверждаем результат, если за время операции подменили источник или связанные файлы TLS.
+        with wizard.sealed_connection(config) as (_, current):
+            wizard.require(current == connection, UNKNOWN)
+        return result

@@ -18,7 +18,7 @@ class TransitionTest(unittest.TestCase):
         self.directory = Path(scope.name)
         self.config = dict(context='local', kubeconfig='/private/config')
         self.profile = next(iter(policy.PROFILES))
-        self.tx = policy.Transition(self.directory, 'a' * 40, self.config, self.profile, 'cluster')
+        self.tx = policy.Transition(self.directory, 'a' * 40, self.config, self.profile, 'cluster', {'KUBECONFIG': '/private/snapshot'})
         self.target = dict(clusterUID='cluster', resources=[])
         wizard.write_json(self.tx.path('target'), self.target)
 
@@ -36,10 +36,69 @@ class TransitionTest(unittest.TestCase):
                 process.communicate.return_value = (b'', raw)
                 with self.assertRaises(wizard.Rejected) as rejected:
                     self.tx.restore('plan', None)
+                self.assertEqual(launch.call_args.kwargs['env'], self.tx.environment)
                 self.assertEqual(str(rejected.exception), expected)
                 self.assertNotIn('private-sentinel', policy.HELP.get(expected, ''))
         self.assertIn('вытеснения', policy.HELP[policy.ROLLOUT])
         self.assertIn('Сменить политику Control Plane', policy.HELP[policy.ROLLOUT])
+
+    def test_only_checked_connection_reaches_rotation_before_and_after_source_change(self):
+        selected = self.directory / 'selected'
+        selected.touch(mode=0o600)
+        fields = dict(context='local', kubeconfig=str(selected), state=str(self.directory),
+                      policy_profile=self.profile, policy_step='status')
+        view = {'current-context': 'local',
+                'contexts': [{'name': 'local', 'context': {'cluster': 'one', 'user': 'reader'}}],
+                'clusters': [{'name': 'one', 'cluster': {'server': 'https://one.invalid'}}],
+                'users': [{'name': 'reader', 'user': {'token': 'private-sentinel'}}]}
+        raw = json.dumps(view).encode()
+        selected.write_bytes(raw)
+        receipt = self.directory / ('rpc-' + self.profile.rsplit('_', 1)[1]) / 'binding.json'
+        events = []
+
+        def observe(state):
+            events.append(('target', str(state.kubeconfig)))
+            self.assertNotEqual(events[-1][1], str(selected))
+            self.assertEqual(Path(state.kubeconfig).read_bytes(), raw)
+            return self.target
+
+        def run(args, **options):
+            if args[0] == 'git':
+                return subprocess.CompletedProcess(args, 0, stdout=b'a' * 40 if args[1] == 'rev-parse' else b'')
+            self.assertEqual(args[0], 'node')
+            self.assertEqual(args[args.index('--kubeconfig') + 1], str(selected))
+            self.assertNotIn('private-sentinel', str(args))
+            snapshot = options['env']['KUBECONFIG']
+            self.assertEqual(snapshot, events[-1][1])
+            self.assertEqual(options['env']['KODEX_PORTABLE_CONNECTION_SHA256'], wizard.checksum(raw))
+            self.assertNotIn('private-sentinel', str(options['env']))
+            selected.write_bytes(b'changed')
+            self.assertEqual(Path(snapshot).read_bytes(), raw)
+            events.append(('plan', snapshot))
+            wizard.write_json(Path(args[args.index('--output') + 1]), dict(
+                context='local', kubeconfig=str(selected), action='status', revision='a' * 40,
+                source=str(wizard.ROOT), policyTransition=dict(profile=self.profile, targetProfile=self.target)))
+            return subprocess.CompletedProcess(args, 0, stdout=b'{}')
+
+        with patch.object(wizard, 'kubectl_bytes', return_value=raw), patch.object(policy, 'live_target', observe), \
+                patch.object(subprocess, 'run', run):
+            with self.assertRaises(wizard.Rejected):
+                policy.execute('policy-plan', fields, None)
+            self.assertEqual([kind for kind, _ in events], ['target', 'plan'])
+            self.assertFalse(Path(events[-1][1]).exists())
+            self.assertEqual(wizard.read_json(receipt)['kubeconfig'], str(selected))
+            self.assertNotIn(events[-1][1], receipt.read_text())
+            selected.write_bytes(raw)
+            self.assertEqual(policy.execute('policy-plan', fields, None).step, 'status')
+            self.assertEqual([kind for kind, _ in events], ['target', 'plan', 'target'])
+        for source in (dict(user={'exec': {'command': 'other'}}), dict(cluster={'proxy-url': 'https://other.invalid'})):
+            candidate = json.loads(raw)
+            candidate['users'][0]['user'].update(source.get('user', {}))
+            candidate['clusters'][0]['cluster'].update(source.get('cluster', {}))
+            with patch.object(wizard, 'kubectl_bytes', return_value=json.dumps(candidate).encode()), \
+                    patch.object(policy, 'live_target') as live, self.assertRaises(wizard.Rejected):
+                policy.execute('policy-plan', fields, None)
+            live.assert_not_called()
 
     def test_exact_target_and_issuer(self):
         for step in policy.STEPS:
@@ -86,14 +145,15 @@ class TransitionTest(unittest.TestCase):
         self.assertEqual(call.call_args.args[0][2], 'status')
 
     def test_never_reads_another_profile_or_target(self):
+        binding = dict(resolvedKubeconfigSHA256='c' * 64)
         with patch.object(policy, 'invoke', side_effect=[b'b' * 40, b''] * 3):
-            policy.bind(self.target, self.directory, self.config, {}, self.profile)
+            policy.bind(self.target, self.directory, self.config, binding, self.profile, self.config)
             for profile, target in [
                 (self.profile, dict(clusterUID='replaced')),
                 ('PROVIDER_ROUTE_DECISION_126_127', self.target),
             ]:
                 with self.assertRaises(wizard.Rejected):
-                    policy.bind(target, self.directory, self.config, {}, profile)
+                    policy.bind(target, self.directory, self.config, binding, profile, self.config)
 
     def test_status_signal_and_unknown_result(self):
         line = b'{"status":"WAITING_FOR_AUTHORITY_STATUS","intentID":"x"}'
@@ -130,7 +190,8 @@ class TransitionTest(unittest.TestCase):
         receipt.chmod(0o600)
         for failure in ('none', 'other', 'stale', 'replacement', 'insufficient', 'pending', 'drift'):
             calls = []
-            def invoke(args):
+            def invoke(args, *, env):
+                self.assertEqual(env, self.tx.environment)
                 mode = args[2]
                 calls.append(mode)
                 self.assertNotIn('rotate', args)
