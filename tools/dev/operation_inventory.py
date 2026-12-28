@@ -91,10 +91,6 @@ PORTABLE = "tools/install/portable-release.sh"
 UPDATE = "tools/release/check-update.mjs"
 
 
-def missing(purpose, access, executor, step, check):
-    return purpose, access, "Нет", executor, "Нужны " + step, check
-
-
 def internal(purpose, access, caller, check):
     return purpose, access, "Шаг сценария", caller, "Внутренний вызов без отдельной формы", check
 
@@ -399,8 +395,12 @@ PROFILES.update({
         "Мастер → Установка → Установка по компонентам → Поставка из Actions",
         "install.sh platform → release-platform.sh → GitHub Actions", "Настольный. Точная ревизия, web-only, сверка номеров сборки и подготовки, штатный readback",
         "test_portable_components.py, install-contract-test.sh"),
-    "доступ к хосту": missing("Подготовить и проверить доступ оператора Teleport", "Оператор узла и кластера",
-        "infra/teleport/bootstrap-host.sh, bootstrap.sh", "проверка конфигурации, подтверждение и независимая проверка входа", "Ручная проверка второго входа на изолированной цели"),
+    "доступ к хосту": ("Подготовить и проверить доступ оператора Teleport",
+        "Установщик на отдельном узле разработки и обычный пользователь на своём рабочем месте",
+        "Мастер → Вход и сеть → Доступ Teleport",
+        "portable_teleport → infra/teleport/bootstrap-host.sh, bootstrap.sh и install-tsh-client.sh. Те же шаги узла у remote-dev.sh teleport",
+        "Настольный. Первоначальная установка на свободном узле, привязка маршрута с описью UID, клиент и вход GitHub. Миграция прежнего выпуска Helm требует отдельной проверки. SSH и права API проверяются независимо",
+        "test_portable_teleport.py, remote-disposable-cluster-contract-test.sh"),
     "установка служб": ("Подготовить базовые службы и реестр первичной установки", "Оператор кластера и хранилища",
         "Мастер → Установка → Установка по компонентам → Службы доверия, Реестр образов",
         "install.sh trust и registry → infra/bootstrap-registry и infra/service-infrastructure", "Настольный. Параметры из закрытого файла, подтверждение и штатная проверка обеих служб",
@@ -459,10 +459,6 @@ PROFILES.update({
         "Служебная идентичность соответствующего вида доступа", "Подготовка или обновление egress-gateway → команды допуска и проекции",
         "Тесты egress-gateway"),
 })
-
-
-def release(purpose, executor, step, check, access="Оператор выпуска с правами на целевые ресурсы Kubernetes"):
-    return missing(purpose, access, executor, step, check)
 
 
 def release_step(purpose, executor, step, check, access="Оператор выпуска с правами на целевые ресурсы Kubernetes"):
@@ -687,6 +683,9 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_teleport.py": {
+        "доступ к хосту": ("host", "route", "client", "login", "review", "apply", "readback"),
+    },
     "tools/install/portable_ssh.py": {
         "доступ SSH": ("policy", "plan", "install", "revoke", "review", "apply", "readback"),
     },
@@ -873,7 +872,8 @@ MODE_PROFILES = {
     },
     "dev.sh": {"стенд": ("up", "down", "identity", "status", "smoke", "e2e", "full-e2e")},
     "tools/dev/remote-dev.sh": {
-        "стенд": ("host-preflight", "host-apply", "host-readback", "up", "status", "smoke", "e2e", "acceptance", "down", "teleport"),
+        "стенд": ("host-preflight", "host-apply", "host-readback", "up", "status", "smoke", "e2e", "acceptance", "down"),
+        "доступ к хосту": ("teleport",),
         "локальные секреты": ("orphan-plan", "orphan-apply", "reset-local"),
     },
     CONTROL: {
@@ -1194,12 +1194,13 @@ def registered_paths():
             "cleanup-completed-worktrees.py github-api-environment-plan.mjs github-body-preflight.py "
             "operation_inventory.py prepare-operator-manifest.mjs selfdev-journal-archive.mjs source-git-trust.mjs"
         ),
+        "доступ к хосту": "install-tsh-client.sh",
         "стенд": (
             "bootstrap-cluster.sh bootstrap-local-https.py component-manifest.mjs configure-k3d-edge.sh "
             "configure-k3d-node-registry.sh configure-local-api-endpoint.sh configure-local-ingress-timer.sh "
             "configure-local-node-registry.sh configure-provider-sandbox.sh deploy-local.sh "
             "email-mailbox-materialization-fixture.mjs frontend-cache-identity.sh full-local-e2e.sh "
-            "go-hot-instance-root.sh go-shutdown-budget.sh htpasswd.py install-tsh-client.sh "
+            "go-hot-instance-root.sh go-shutdown-budget.sh htpasswd.py "
             "install-user-material-tools.sh install-user-nss-tools.sh install-user-render-tools.sh "
             "lib/cluster-identity.sh lib/identity-fixture.sh lib/local-credentials.sh lib/local-image-build.sh "
             "lib/node-registry.sh lib/user-tool-input.sh local-vite-route.py local_credentials.py local_hot_reload.py "
@@ -1491,7 +1492,7 @@ def javascript_modes(source):
 DESKTOP_ACTIONS = {
     "tools/install/portable_change_delivery.py", "tools/install/portable_upgrade_delivery.py",
     "tools/install/portable_local_transition.py", "tools/install/portable_ssh.py", "tools/install/portable_api_access.py",
-    "tools/install/portable_public_edge.py", "tools/install/portable_runner_delivery.py",
+    "tools/install/portable_public_edge.py", "tools/install/portable_runner_delivery.py", "tools/install/portable_teleport.py",
     "tools/install/maintenance_backup_service.py", "tools/install/portable_authority.py",
     "tools/install/portable_authority_restore.py", "tools/install/portable_availability.py",
     "tools/install/portable_backup.py", "tools/install/portable_backup_catalog.py",
@@ -1611,7 +1612,7 @@ def scan(path, source):
             names.add("TOOLS")
         if path.endswith("/portable_maintenance.py"):
             names.update(("TOOLS", "IMMUTABLE", "LEGACY", "REPAIRS", "MODES"))
-        if path.endswith(("/portable_ssh.py", "/portable_api_access.py", "/portable_public_edge.py",
+        if path.endswith(("/portable_teleport.py", "/portable_ssh.py", "/portable_api_access.py", "/portable_public_edge.py",
                           "/portable_local_transition.py", "/portable_cleanup.py", "/portable_local_cache.py", "/portable_node_cache.py",
                           "/portable_local_secret.py", "/portable_database.py", "/portable_runtime.py", "/portable_authority_restore.py", "/portable_sessions.py", "/portable_manual_route.py", "/portable_drill.py", "/portable_backup_run.py")):
             names.add("STEPS")
@@ -1696,7 +1697,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.23.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.24.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -1740,6 +1741,9 @@ def report():
         "[смены версии полномочий](authority-rotation-1390.md), [активации актуальности](authority-freshness-1313.md), "
         "[ограниченных миграций](control-plane-immutable-migration-1855.md) и [отдельных выпусков компонентов](independent-releases.md) "
         "для каждого профиля проверяйте целевую ревизию. Для адресных выпусков откройте [Пошаговое обновление служб](../runbooks/portable-install.md).",
+        "5. **Доступ к узлу.** На вкладке «Вход и сеть» выберите [Узел SSH Compose](../../tools/ssh-compose/README.md) "
+        "или [Доступ Teleport](../runbooks/remote-hot-reload.md). Проверяйте права отдельного пользователя "
+        "независимо от проверки привилегированного этапа установки.",
         "", "## Как сверять покрытие", "",
         "Пути и действия соотнесены с [маршрутами Control Center](../../services/staff/control-center/src/app/router/index.ts), "
         "[OpenAPI](../../contracts/openapi/control-api-gateway/v1/openapi.yaml), [мастером](../../tools/install/portable_desktop.py) "

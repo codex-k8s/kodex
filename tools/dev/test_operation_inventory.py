@@ -378,6 +378,14 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertEqual(self.entries[desk, "api-cancel"], self.entries["tools/release/component-api-maintenance.mjs", "cancel"])
         self.assertEqual(self.entries[desk, "cancel-stop"], self.entries["tools/release/backup-controller-maintenance-cli.mjs", "cancel-stop"])
 
+    def test_teleport_access_is_distinct_from_disposable_cluster_start(self):
+        desk = "tools/install/portable_teleport.py"
+        self.assertEqual(self.entries[desk, "route"], self.entries["tools/dev/remote-dev.sh", "teleport"])
+        self.assertNotEqual(self.entries[desk, "route"], self.entries["tools/dev/remote-dev.sh", "up"])
+        for step, path in (("host", "infra/teleport/bootstrap-host.sh"), ("route", "infra/teleport/bootstrap.sh"),
+                           ("client", "tools/dev/install-tsh-client.sh")):
+            self.assertEqual(self.entries[desk, step], self.paths[path])
+
     def test_network_and_runner_panels_use_exact_operation_profiles(self):
         for panel, step, tool in (("ssh", "install", "tools/ssh-compose/bootstrap.py"),
                                   ("api_access", "policy", "tools/deploy/kubernetes-api-egress.sh"),

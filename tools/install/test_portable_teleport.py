@@ -1,0 +1,205 @@
+"""Проверка полномочий, подтверждения и сверки на макетах отдельной установки."""
+
+from contextlib import contextmanager, nullcontext
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import portable_teleport as panel
+from test_portable_kubernetes import DesktopFixture
+
+
+class TeleportTest(DesktopFixture):
+    def setUp(self):
+        super().setUp()
+        self.fields = dict(directory=str(self.root), step=panel.STEPS["host"], host="access.fixture.test",
+                           uid="uid-fixture-dev", context="default", revision="a"*40, team="fixture", organization="operator",
+                           app=str(self.root / "app"), secret=str(self.root / "secret"), ipv4="8.8.8.8", ipv6="")
+        self.scope = ({"kubeconfigSHA256": "b"*64}, self.fields["uid"], self.fields["revision"])
+        self.inventory = "c"*64
+        self.calls = []
+        self.failure = False
+
+    def fake(self, command, *args, **kwargs):
+        self.calls.append(command)
+        if command[0] == "git":
+            return b"https://github.com/codex-k8s/kodex.git\n"
+        if command[0] == "dig":
+            return b"8.8.8.8\n" if command[-2] == "A" else b""
+        self.assertIn("--mode", command)
+        mode = command[2]
+        name = "host" if command[0].endswith("bootstrap-host.sh") else "route"
+        self.assertIn("--new-host-only" if name == "host" else "--preserve-existing", command)
+        if mode == "preflight":
+            inventory = f"Kodex Teleport route identity: {self.inventory}\n" if name == "route" else ""
+            return (inventory + f"Kodex Teleport {name} preflight completed\n").encode()
+        if mode == "apply" and self.failure:
+            raise TimeoutError
+        return f"Kodex Teleport {name} bootstrap completed: {mode}\n".encode()
+
+    @contextmanager
+    def host(self):
+        with patch.object(panel, "os", wraps=os) as operating, patch.object(panel, "K3S", self.root), \
+                patch.object(panel, "private", return_value=(0, 1, 2, 3)) as pins, \
+                patch.object(panel, "invoke", side_effect=self.fake), patch.object(panel, "verify_marker"), \
+                patch.object(panel.wizard, "namespace_uid", return_value=self.fields["uid"]), \
+                patch.object(panel, "target", return_value=nullcontext((dict(context="default", kubeconfig="pinned"), self.scope))):
+            operating.getuid.return_value = operating.geteuid.return_value = 0
+            operating.path = os.path
+            yield pins
+
+    def test_uid_material_and_role_before_writes(self):
+        with self.host() as pins:
+            review = panel.execute("review", self.fields)
+            self.assertIn("kodex-teleport", review.details)
+            self.assertNotIn(self.fields["secret"], str(review))
+            for changes in (dict(uid="other"), dict(revision="d"*40), dict(team="changed")):
+                with self.assertRaises(panel.wizard.Rejected):
+                    panel.execute("apply", self.fields | changes, review)
+            pins.return_value = (1, 2, 3, 4)
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("apply", self.fields, review)
+            self.assertFalse(any("apply" in cmd for cmd in self.calls))
+
+    def test_effect_unknown_blocks_repetition_and_readback_resolves(self):
+        with self.host():
+            review = panel.execute("review", self.fields)
+            self.failure = True
+            with self.assertRaises(TimeoutError):
+                panel.execute("apply", self.fields, review)
+            with self.assertRaisesRegex(panel.wizard.Rejected, "OPERATION_READBACK_REQUIRED"):
+                panel.execute("apply", self.fields, review)
+            self.assertIn("подтвердил", panel.execute("readback", self.fields))
+            self.assertIn("Повторный запуск", panel.execute("apply", self.fields, review))
+            self.assertEqual(len([cmd for cmd in self.calls if "apply" in cmd]), 1)
+
+    def test_route_before_and_after_submission(self):
+        fields = dict(self.fields, step=panel.STEPS["route"])
+        with self.host():
+            review = panel.execute("review", fields)
+            self.assertIn("letsdebug.net", review.details)
+            self.inventory = "d"*64
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("apply", fields, review)
+            review = panel.execute("review", fields)
+            self.assertIn("Проверены", panel.execute("apply", fields, review))
+        request, = (cmd for cmd in self.calls if "apply" in cmd)
+        self.assertEqual(request[-2:], ["--reviewed-route-sha256", self.inventory])
+        self.assertEqual(self.calls[-1][2], "readback")
+        self.assertFalse(any(self.fields["secret"] in cmd for cmd in self.calls if cmd[0].endswith("/bootstrap.sh")))
+
+    def test_isolated_k3s_marker_and_certificate_must_match(self):
+        path = self.root / "config"
+        cluster = {"server": "https://fixture.test", "certificate-authority-data": "Y2E="}
+        panel.wizard.write_json(path, dict(clusters=[dict(cluster=cluster)]))
+        marker = self.root / "marker"
+        with patch.object(panel, "MARKER", marker), patch.object(panel, "private"), \
+                patch.object(Path, "stat", return_value=SimpleNamespace(st_gid=0)):
+            with patch.object(panel.wizard, "read_json") as read:
+                read.return_value = dict(version=1, apiEndpoint=cluster["server"], clusterUID="fixture",
+                                         caSHA256=panel.wizard.checksum(b"ca"))
+                panel.verify_marker({"kubeconfig": str(path)}, "fixture")
+                with self.assertRaises(panel.wizard.Rejected):
+                    panel.verify_marker({"kubeconfig": str(path)}, "another")
+                read.return_value["caSHA256"] = "0"*64
+                with self.assertRaises(panel.wizard.Rejected):
+                    panel.verify_marker({"kubeconfig": str(path)}, "fixture")
+
+    def test_client_is_unprivileged_and_requires_active_role(self):
+        fields = dict(self.fields, step=panel.STEPS["client"])
+        active = dict(profile_url="https://" + fields["host"] + ":443", cluster=fields["host"], roles=["kodex-dev-access"],
+                      logins=[panel.LOGIN], valid_until="2080-01-01T22:17:00Z")
+        with patch.object(panel, "os", wraps=os) as operating, \
+                patch.object(panel.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(self.root))), \
+                patch.object(panel, "client_call") as client, patch.object(panel, "login") as login, \
+                patch.object(panel, "invoke", side_effect=lambda *a, **k: json.dumps(dict(active=active)).encode()):
+            operating.getuid.return_value = operating.geteuid.return_value = 1001
+            review = panel.execute("review", fields)
+            self.assertIn("клиент", panel.STEPS["client"])
+            panel.execute("apply", fields, review)
+            self.assertEqual([x.args[0] for x in client.call_args_list], ["apply", "readback"])
+            fields.update(step=panel.STEPS["login"])
+            review = panel.execute("review", fields)
+            login.assert_not_called()
+            self.assertIn("Сеанс", panel.execute("apply", fields, review))
+            login.assert_called_once()
+            for field, value in (("profile_url", "https://other.invalid"), ("roles", ["extra"]),
+                                 ("logins", ["root"]), ("valid_until", "2000-01-01T12:23:00Z")):
+                with patch.dict(active, {field: value}), self.assertRaises(panel.wizard.Rejected):
+                    panel.execute("readback", fields)
+            operating.getuid.return_value = 0
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("review", fields)
+
+    def test_target_validation_and_cancellation(self):
+        for value in ("operator@example.com", "127.0.0.1", "host:80", "host.tld --flag", "*.test"):
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.domain(value)
+        with patch.object(panel, "invoke", return_value=b"8.8.8.8\n"), self.assertRaises(panel.wizard.Rejected):
+            panel.check_dns("fixture.test", "1.1.1.1", "")
+        ui = panel.TeleportPanel(self.window())
+        ui.values["step"].set(panel.STEPS["client"])
+        ui.approved = panel.Review("client", "Проверка", ())
+        with patch("tkinter.messagebox.askokcancel", return_value=False), patch.object(ui, "run") as worker:
+            ui.start("apply")
+            worker.assert_not_called()
+        ui.values["step"].set(panel.STEPS["login"])
+        self.assertIsNone(ui.approved)
+
+
+class RouteShellTest(DesktopFixture):
+    """Настоящий сценарий оболочки. Только локальные программы-заменители целевых служб."""
+
+    def setUp(self):
+        super().setUp()
+        self.route = self.root / "infra/teleport/bootstrap.sh"
+        self.route.parent.mkdir(parents=True)
+        shutil.copyfile(panel.wizard.ROOT / "infra/teleport/bootstrap.sh", self.route)
+        self.log = self.root / "seen"
+        self.ca = self.root / "fixture.crt"
+        self.ca.touch()
+        self.tool("tools/dev/preflight-public-hosts.sh", 'echo challenge >>"$SEEN"; exit 91')
+        for tool in ("openssl", "curl", "yq"):
+            self.tool(tool, "exit 0")
+        self.tool("helm", '''case "$*" in
+  *" list "*) echo "$RELEASE" ;;
+  *) echo forbidden-helm >>"$SEEN"; exit 80 ;;
+esac''')
+        self.tool("kubectl", '''case "$*" in
+  "config current-context") echo default ;;
+  "get namespace teleport --ignore-not-found -o name") echo namespace/teleport ;;
+  *"get deployment,statefulset,service,ingress "*) echo '{"items":[]}' ;;
+  *"get namespace/teleport "*) echo "test-uid $REVISION $MANAGER" ;;
+  *" get "*" --show-managed-fields=true "*) ;;
+  *) echo forbidden-kubectl >>"$SEEN"; exit 80 ;;
+esac''')
+
+    def tool(self, name, body):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
+        path.chmod(0o700)
+
+    def call(self, mode, *extra, **overrides):
+        env = dict(PATH=f"{self.root}:/usr/bin:/bin", SEEN=str(self.log), REVISION="1",
+                   RELEASE="[]", MANAGER="kodex-teleport-route")
+        return subprocess.run(["bash", str(self.route), "--mode", mode, "--preserve-existing", "--context", "default",
+                               "--backend-address", "10.254.254.1", "--backend-ca-file", str(self.ca), "--host", "fixture.test",
+                               "--ingress-class", "traefik", "--cluster-issuer", "fixture", *extra],
+                              timeout=10, capture_output=True, env=env | overrides, check=False)
+
+    def test_preview_has_no_challenge_or_writes_and_apply_guards_owner(self):
+        result = self.call("preflight")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = result.stdout.decode().splitlines()[0].split()[-1]
+        self.assertRegex(receipt, r"^[0-9a-f]{64}$")
+        for changed in (dict(REVISION="2"), dict(MANAGER="unknown"), dict(RELEASE='[{"name":"teleport"}]')):
+            self.assertNotEqual(self.call("apply", "--reviewed-route-sha256", receipt, **changed).returncode, 0)
+        self.assertNotEqual(self.call("apply").returncode, 0)
+        self.assertFalse(self.log.exists())
+        self.assertEqual(self.call("apply", "--reviewed-route-sha256", receipt).returncode, 91)
+        self.assertEqual(self.log.read_text(), "challenge\n")

@@ -12,9 +12,10 @@ usage() {
     '  --backend-address <private-IPv4> --kube-cluster-name <name>' \
     '  --kubeconfig <root-owned-path> --github-client-id-file <path>' \
     '  --github-client-secret-file <path> --github-organization <name>' \
-    '  --github-team <slug> [--ssh-login <name>] [--kubernetes-group <name>]' >&2
+    '  --github-team <slug> [--ssh-login <name>] [--kubernetes-group <name>] [--new-host-only]' >&2
 }
 
+new_host_only=false
 mode=""
 host=""
 backend_address=""
@@ -28,6 +29,7 @@ ssh_login=kodex-teleport
 kubernetes_group=kodex-teleport-dev-observers
 while (($# > 0)); do
   case "$1" in
+    --new-host-only) new_host_only=true; shift ;;
     --mode) mode=${2:-}; shift 2 ;;
     --host) host=${2:-}; shift 2 ;;
     --backend-address) backend_address=${2:-}; shift 2 ;;
@@ -267,6 +269,19 @@ readback_teleport_kubeconfig() {
     fail 'Teleport Kubernetes configuration differs from the supported profile'
 }
 
+if [[ "$new_host_only" == true && "$mode" != readback ]]; then
+  [[ "$ssh_login" == kodex-teleport && "$kubernetes_group" == kodex-teleport-dev-observers ]] ||
+    fail 'unexpected development access profile'
+  if getent passwd "$ssh_login" >/dev/null || getent group "$ssh_login" >/dev/null; then
+    fail 'dedicated Teleport account already exists'
+  fi
+  for candidate in "$config_file" "$data_directory" "$unit_file" "/home/$ssh_login" /etc/systemd/system/teleport.service.d; do
+    [[ ! -e "$candidate" && ! -L "$candidate" ]] || fail 'existing Teleport host requires separate review'
+  done
+  [[ "$(systemctl show -p LoadState --value teleport.service)" == not-found ]] ||
+    fail 'existing Teleport unit requires separate review'
+fi
+
 if [[ "$mode" == preflight ]]; then
   validate_identity_inputs
   [[ -d /run/systemd/system ]] || fail 'systemd is required'
@@ -276,11 +291,15 @@ fi
 
 validate_identity_inputs
 if [[ "$mode" == apply ]]; then
-  if ! getent passwd "$ssh_login" >/dev/null; then
+  if [[ "$new_host_only" == true ]] || ! getent passwd "$ssh_login" >/dev/null; then
     useradd --create-home --shell /bin/bash --user-group "$ssh_login"
   fi
   [[ "$(id -u "$ssh_login")" -ge 1000 ]] || fail 'Teleport SSH login is not an unprivileged user'
-  passwd --lock "$ssh_login" >/dev/null 2>&1 || true
+  if [[ "$new_host_only" == true ]]; then
+    passwd --lock "$ssh_login" >/dev/null 2>&1 || fail 'Teleport password lock failed'
+  else
+    passwd --lock "$ssh_login" >/dev/null 2>&1 || true
+  fi
 
   install -d -m 0700 -o root -g root "$data_directory"
   ensure_certificates
@@ -351,6 +370,15 @@ systemctl is-active --quiet teleport || fail 'Teleport host service is not activ
 teleport configure --test="$config_file" >/dev/null || fail 'Teleport host configuration readback failed'
 readback_certificates
 readback_teleport_kubeconfig
+if [[ "$new_host_only" == true ]]; then
+  [[ "$(id -u "$ssh_login")" -ge 1000 && "$(id -Gn "$ssh_login")" == "$ssh_login" ]] ||
+    fail 'dedicated Teleport account differs from the reviewed profile'
+  LC_ALL=C passwd -S "$ssh_login" | grep -Eq '^kodex-teleport L ' ||
+    fail 'dedicated Teleport password is not locked'
+  yq -e -o=json '.clusters[0].cluster' "$kubeconfig" | jq -e --slurpfile target <(
+    yq -e -o=json '.clusters[0].cluster' "$teleport_kubeconfig"
+  ) '. == $target[0]' >/dev/null || fail 'Teleport Kubernetes target changed'
+fi
 HOST="$host" BACKEND_ADDRESS="$backend_address" TELEPORT_KUBECONFIG="$teleport_kubeconfig" \
   yq -e '
   .auth_service.enabled == true and

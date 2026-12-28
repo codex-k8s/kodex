@@ -180,6 +180,7 @@ test-install-contract:
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_upgrade_delivery.py'
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_change_delivery.py'
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_ssh.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_teleport.py'
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_api_access.py'
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_public_edge.py'
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_runner_delivery.py'

@@ -12,9 +12,11 @@ usage() {
     '  --host <exact-DNS> --backend-address <private-IPv4>' \
     '  --backend-ca-file <path> --ingress-class <name> --cluster-issuer <name>' \
     '  --allowed-ipv4-addresses <comma-list> [--allowed-ipv6-addresses <comma-list>]' \
-    '  [--kubernetes-group <name>]' >&2
+    '  [--kubernetes-group <name>] [--preserve-existing] [--reviewed-route-sha256 <sha256>]' >&2
 }
 
+preserve=false
+reviewed=""
 context=""
 mode=""
 host=""
@@ -28,6 +30,8 @@ kubernetes_group=kodex-teleport-dev-observers
 while (($# > 0)); do
   case "$1" in
     --context) context=${2:-}; shift 2 ;;
+    --preserve-existing) preserve=true; shift ;;
+    --reviewed-route-sha256) reviewed=${2:-}; shift 2 ;;
     --mode) mode=${2:-}; shift 2 ;;
     --host) host=${2:-}; shift 2 ;;
     --backend-address) backend_address=${2:-}; shift 2 ;;
@@ -71,15 +75,14 @@ done
 
 script_directory=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 repository_root=$(cd -- "$script_directory/../.." && pwd -P)
-if [[ "$mode" != readback ]]; then
+check_public_host() {
   "$repository_root/tools/dev/preflight-public-hosts.sh" --hosts "$host" \
     --allowed-ipv4-addresses "$allowed_ipv4_addresses" \
     --allowed-ipv6-addresses "$allowed_ipv6_addresses" \
     --context "$context" --backend-address "$backend_address"
-fi
-if [[ "$mode" == preflight ]]; then
-  printf 'Kodex Teleport route preflight completed\n'
-  exit 0
+}
+if [[ "$mode" != readback && "$preserve" == false ]]; then
+  check_public_host
 fi
 
 namespace=teleport
@@ -88,6 +91,74 @@ transport_name=teleport-host
 certificate_name=teleport-tls
 role_name=kodex-teleport-dev-observer
 binding_name=kodex-teleport-dev-observers
+
+# Мастер проверяет прежнего владельца и ревизию каждого объекта, не запрашивая
+# содержимое Secret для сравнения. Старый Helm-релиз требует отдельного решения.
+declare -A revisions
+if [[ -n "$reviewed" ]]; then
+  [[ "$preserve" == true && "$mode" == apply ]] || fail 'unexpected route approval'
+fi
+if [[ "$preserve" == true && "$mode" != readback ]]; then
+  previous_namespace=$(kubectl get namespace teleport --ignore-not-found -o name)
+  if [[ -n "$previous_namespace" ]]; then
+    helm --namespace "$namespace" list --all --filter '^teleport$' -o json |
+      jq -e '. == []' >/dev/null || fail 'existing Helm release requires separate review'
+    kubectl -n "$namespace" get deployment,statefulset,service,ingress -l app.kubernetes.io/instance=teleport -o json |
+      jq -e '.items == []' >/dev/null || fail 'legacy Teleport objects require separate review'
+  fi
+  inventory=""
+  for object in namespace/teleport \
+      certificates.cert-manager.io/teleport-tls \
+      secret/teleport-host-internal-ca \
+      service/teleport-host \
+      endpointslices.discovery.k8s.io/teleport-host \
+      serverstransports.traefik.io/teleport-host \
+      ingress/teleport-host \
+      clusterrole/kodex-teleport-dev-observer \
+      clusterrolebinding/kodex-teleport-dev-observers \
+      secret/teleport-tls; do
+    value=$(kubectl -n "$namespace" get "$object" --ignore-not-found --show-managed-fields=true \
+      -o 'go-template={{.metadata.uid}} {{.metadata.resourceVersion}} {{range .metadata.managedFields}}{{.manager}} {{end}}')
+    if [[ -n "$value" ]]; then
+      read -r uid revision managers <<<"$value"
+      [[ "$uid" =~ ^[a-zA-Z0-9-]+$ && "$revision" =~ ^[0-9]+$ ]] || fail 'route object identity rejected'
+      if [[ "$object" == secret/teleport-tls ]]; then
+        [[ " $managers " =~ [[:space:]]cert-manager(-certificates-issuing)?[[:space:]] && -n "${revisions[certificates.cert-manager.io/teleport-tls]}" ]] ||
+          fail 'unrecognized TLS secret owner'
+      else
+        [[ " $managers " == *' kodex-teleport-route '* ]] || fail 'unrecognized route owner'
+      fi
+    fi
+    revisions[$object]=$value
+    inventory+="$object:$value;"
+  done
+  route_sha=$(printf '%s' "$inventory" | sha256sum | cut -d' ' -f1)
+  if [[ "$mode" == preflight ]]; then
+    printf 'Kodex Teleport route identity: %s\n' "$route_sha"
+  else
+    [[ "$reviewed" == "$route_sha" ]] || fail 'reviewed Teleport route inventory changed'
+    # Только после подтверждения. Проверка ACME создаёт временный маршрут и вызывает внешние службы.
+    check_public_host
+  fi
+fi
+if [[ "$mode" == preflight ]]; then
+  printf 'Kodex Teleport route preflight completed\n'
+  exit 0
+fi
+
+publish() {
+  local object=$1 uid revision rest
+  if [[ "$preserve" == false ]]; then
+    kubectl apply --server-side --field-manager=kodex-teleport-route -f - >/dev/null
+  elif [[ -z "${revisions[$object]}" ]]; then
+    kubectl create --field-manager=kodex-teleport-route -f - >/dev/null
+  else
+    read -r uid revision rest <<<"${revisions[$object]}"
+    REVIEWED_UID="$uid" REVIEWED_REVISION="$revision" yq -o=yaml \
+      '.metadata.uid = strenv(REVIEWED_UID) | .metadata.resourceVersion = strenv(REVIEWED_REVISION)' - |
+      kubectl apply --server-side --field-manager=kodex-teleport-route -f - >/dev/null
+  fi
+}
 
 render_kubernetes_role() {
   yq -n -o=yaml '
@@ -109,13 +180,15 @@ render_kubernetes_role() {
 }
 
 if [[ "$mode" == apply ]]; then
-  if helm --namespace "$namespace" status teleport >/dev/null 2>&1; then
+  if [[ "$preserve" == false ]] && helm --namespace "$namespace" status teleport >/dev/null 2>&1; then
     helm --namespace "$namespace" uninstall teleport --wait --timeout 5m >/dev/null
   fi
   kubectl create namespace "$namespace" --dry-run=client -o yaml |
-    kubectl apply --server-side --field-manager=kodex-teleport-route -f - >/dev/null
-  kubectl -n "$namespace" delete deployment,statefulset,service,ingress \
-    -l app.kubernetes.io/instance=teleport --ignore-not-found --wait=true --timeout=5m >/dev/null
+    publish namespace/teleport
+  if [[ "$preserve" == false ]]; then
+    kubectl -n "$namespace" delete deployment,statefulset,service,ingress \
+      -l app.kubernetes.io/instance=teleport --ignore-not-found --wait=true --timeout=5m >/dev/null
+  fi
 
   HOST="$host" CLUSTER_ISSUER="$cluster_issuer" yq -n -o=yaml '
     .apiVersion = "cert-manager.io/v1" |
@@ -128,13 +201,13 @@ if [[ "$mode" == apply ]]; then
     .spec.issuerRef.name = strenv(CLUSTER_ISSUER) |
     .spec.issuerRef.kind = "ClusterIssuer" |
     .spec.issuerRef.group = "cert-manager.io"
-  ' | kubectl apply --server-side --field-manager=kodex-teleport-route -f - >/dev/null
+  ' | publish certificates.cert-manager.io/teleport-tls
   kubectl -n "$namespace" wait --for=condition=Ready "certificate/$certificate_name" \
     --timeout=10m >/dev/null || fail 'Teleport public certificate is not ready'
 
   kubectl -n "$namespace" create secret generic teleport-host-internal-ca \
     --from-file=ca.crt="$backend_ca_file" --dry-run=client -o yaml |
-    kubectl apply --server-side --field-manager=kodex-teleport-route -f - >/dev/null
+    publish secret/teleport-host-internal-ca
 
   yq -n -o=yaml '
       .apiVersion = "v1" |
@@ -146,7 +219,7 @@ if [[ "$mode" == apply ]]; then
       .metadata.annotations."traefik.ingress.kubernetes.io/service.serverstransport" =
         "teleport-teleport-host@kubernetescrd" |
       .spec.ports = [{"name":"https","port":443,"protocol":"TCP","targetPort":3080}]
-    ' | kubectl apply --server-side --field-manager=kodex-teleport-route -f - >/dev/null
+    ' | publish service/teleport-host
   BACKEND_ADDRESS="$backend_address" yq -n -o=yaml '
       .apiVersion = "discovery.k8s.io/v1" |
       .kind = "EndpointSlice" |
@@ -157,7 +230,7 @@ if [[ "$mode" == apply ]]; then
       .addressType = "IPv4" |
       .ports = [{"name":"https","protocol":"TCP","port":3080}] |
       .endpoints = [{"addresses":[strenv(BACKEND_ADDRESS)],"conditions":{"ready":true}}]
-    ' | kubectl apply --server-side --field-manager=kodex-teleport-route -f - >/dev/null
+    ' | publish endpointslices.discovery.k8s.io/teleport-host
   HOST="$host" yq -n -o=yaml '
       .apiVersion = "traefik.io/v1alpha1" |
       .kind = "ServersTransport" |
@@ -166,7 +239,7 @@ if [[ "$mode" == apply ]]; then
       .spec.serverName = strenv(HOST) |
       .spec.rootCAsSecrets = ["teleport-host-internal-ca"] |
       .spec.insecureSkipVerify = false
-    ' | kubectl apply --server-side --field-manager=kodex-teleport-route -f - >/dev/null
+    ' | publish serverstransports.traefik.io/teleport-host
   HOST="$host" INGRESS_CLASS="$ingress_class" yq -n -o=yaml '
       .apiVersion = "networking.k8s.io/v1" |
       .kind = "Ingress" |
@@ -181,10 +254,10 @@ if [[ "$mode" == apply ]]; then
         "host":strenv(HOST),
         "http":{"paths":[{"path":"/","pathType":"Prefix","backend":{"service":{"name":"teleport-host","port":{"number":443}}}}]}
       }]
-    ' | kubectl apply --server-side --field-manager=kodex-teleport-route -f - >/dev/null
+    ' | publish ingress/teleport-host
 
   render_kubernetes_role |
-    kubectl apply --server-side --field-manager=kodex-teleport-route -f - >/dev/null
+    publish clusterrole/kodex-teleport-dev-observer
   KUBERNETES_GROUP="$kubernetes_group" yq -n -o=yaml '
       .apiVersion = "rbac.authorization.k8s.io/v1" |
       .kind = "ClusterRoleBinding" |
@@ -192,9 +265,16 @@ if [[ "$mode" == apply ]]; then
       .metadata.labels."app.kubernetes.io/part-of" = "kodex-dev" |
       .roleRef = {"apiGroup":"rbac.authorization.k8s.io","kind":"ClusterRole","name":"kodex-teleport-dev-observer"} |
       .subjects = [{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":strenv(KUBERNETES_GROUP)}]
-    ' | kubectl apply --server-side --field-manager=kodex-teleport-route -f - >/dev/null
+    ' | publish clusterrolebinding/kodex-teleport-dev-observers
 fi
 
+if [[ "$preserve" == true ]]; then
+  kubectl -n "$namespace" get certificate "$certificate_name" -o json | jq -e \
+    --arg host "$host" --arg issuer "$cluster_issuer" '
+      .spec.secretName == "teleport-tls" and .spec.dnsNames == [$host] and
+      .spec.issuerRef.name == $issuer and .spec.issuerRef.kind == "ClusterIssuer"
+    ' >/dev/null || fail 'Teleport certificate target changed'
+fi
 kubectl -n "$namespace" get certificate "$certificate_name" -o json | jq -e '
   any(.status.conditions[]?; .type == "Ready" and .status == "True")
 ' >/dev/null || fail 'Teleport certificate readback failed'

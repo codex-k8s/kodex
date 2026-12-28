@@ -431,8 +431,15 @@ def main():
 
     public_edge = ttk.Button(network_tools, text="Публичный вход…", command=open_public_edge)
 
+    def open_teleport():
+        if not busy:
+            import portable_teleport
+            portable_teleport.TeleportPanel(root)
+
+    teleport = ttk.Button(network_tools, text="Доступ Teleport…", command=open_teleport)
+
     for index, control in enumerate((profile_editor, kubernetes, tunnel, keys, diagnostics, sandbox, capacity, local_secret,
-                                     ssh, api_access, public_edge)):
+                                     ssh, api_access, public_edge, teleport)):
         row, column = divmod(index, 3)
         network_tools.columnconfigure(column, weight=1)
         control.grid(row=row, column=column, sticky="ew", padx=3, pady=3)

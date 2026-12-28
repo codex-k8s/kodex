@@ -1,0 +1,288 @@
+"""Доступ к отдельному узлу разработки. Корневые и пользовательские шаги разделены."""
+
+import base64
+from datetime import datetime, timezone
+import ipaddress
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import stat
+import subprocess
+
+import portable_wizard as wizard
+from portable_operation import INVALID, OperationPanel, Review, Scope, digest, invoke, perform, reconcile, receipt, workspace
+from portable_release_steps import target
+
+STEPS = {"host": "Подготовить новый узел", "route": "Опубликовать маршрут",
+         "client": "Установить клиент", "login": "Проверить вход через GitHub"}
+ACTIONS = {"review": "Проверить", "apply": "Выполнить…", "readback": "Сверить результат"}
+HINTS = {
+    "host": "Только на свободном узле разработки от root. Сохраните резервный вход до проверки с другого рабочего места.",
+    "route": "На том же узле от root. Прежний выпуск Helm и чужие объекты блокируют изменение. Адреса через запятую.",
+    "client": "Выполните на рабочем месте обычного пользователя. Заменяются только клиент и обёртка Kodex.",
+    "login": "Выполните на рабочем месте обычного пользователя. После подтверждения завершите вход в браузере.",
+}
+K3S = Path("/etc/rancher/k3s/k3s.yaml")
+MARKER = Path("/var/lib/kodex-dev/cluster-identity.json")
+CA = Path("/var/lib/teleport/certs/internal-ca.crt")
+LOGIN = "kodex-teleport"
+GROUP = "kodex-teleport-dev-observers"
+CLIENT = wizard.ROOT / "tools/dev/install-tsh-client.sh"
+
+
+def check(value):
+    wizard.require(value, INVALID)
+
+
+def domain(value):
+    check(len(value) <= 253 and "." in value and value.split(".")[-1].isalpha()
+          and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in value.split(".")))
+    return value
+
+
+def private(path):
+    info = path.lstat()
+    check(path.resolve(strict=True) == path and stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+          and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o600 and 0 < info.st_size <= 65536)
+    return (info.st_dev, info.st_ino, info.st_ctime_ns, info.st_size)
+
+
+def verify_marker(config, uid):
+    private(MARKER)
+    check(MARKER.stat().st_gid == 0)
+    view = json.loads(wizard.read_file(Path(config["kubeconfig"]), 8 << 20, private=True))
+    cluster = view["clusters"][0]["cluster"]
+    ca = base64.b64decode(cluster["certificate-authority-data"], validate=True)
+    check(ca and "proxy-url" not in cluster and
+          wizard.read_json(MARKER) == dict(version=1, apiEndpoint=cluster["server"], clusterUID=uid,
+                                           caSHA256=wizard.checksum(ca)))
+
+
+def address_list(value, family):
+    if not value:
+        return ""
+    check("%" not in value)
+    addresses = [ipaddress.ip_address(part.strip()) for part in value.split(",")]
+    check(len(set(addresses)) == len(addresses) <= 32 and
+          all(ip.version == family and ip.is_global and not ip.is_multicast for ip in addresses))
+    return ",".join(map(str, sorted(addresses)))
+
+
+def check_dns(host, ipv4, ipv6):
+    check(ipv4 or ipv6)
+    for record, expected in (("A", ipv4), ("AAAA", ipv6)):
+        raw = invoke(["dig", "+time=5", "+tries=1", "+short", record, host], 8, keep=32768)
+        observed = {str(ipaddress.ip_address(line)) for line in raw.decode().splitlines() if not line.endswith(".")}
+        check(observed == (set(expected.split(",")) if expected else set()))
+
+
+def bootstrap(kind, config, mode, args):
+    file = "bootstrap-host.sh" if kind == "host" else "bootstrap.sh"
+    raw = invoke([str(wizard.ROOT / "infra/teleport" / file), "--mode", mode, *args], 1200,
+                 kubeconfig=config["kubeconfig"])
+    lines = raw.decode().strip().splitlines()
+    suffix = "preflight completed" if mode == "preflight" else "bootstrap completed: " + mode
+    check(lines[-1] == f"Kodex Teleport {kind} {suffix}")
+    if kind == "route" and mode == "preflight":
+        match = re.fullmatch(r"Kodex Teleport route identity: ([0-9a-f]{64})", lines[-2])
+        check(match)
+        return match[1]
+
+
+def server(step, action, fields, folder, approved):
+    check(os.geteuid() == 0 and os.getuid() == 0)
+    host = domain(fields["host"])
+    team, org = fields["team"], fields["organization"]
+    check(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", org)
+          and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?", team))
+    files = [wizard.path_of(fields[key]) for key in ("app", "secret")]
+    check(files[0] != files[1] and all(not path.is_relative_to(wizard.ROOT) for path in files))
+    pins = [private(file) for file in files]
+    check(not K3S.is_symlink() and K3S.resolve(strict=True) == K3S)
+    with target(dict(context=fields["context"], kubeconfig=str(K3S))) as (config, identity):
+        _, uid, revision = identity
+        check(fields["revision"] == revision and fields["uid"] == uid)
+        verify_marker(config, uid)
+        check(invoke(["git", "remote", "get-url", "origin"], 10).strip() in
+              (b"https://github.com/codex-k8s/kodex.git", b"git@github.com:codex-k8s/kodex.git"))
+        check(not any(os.path.lexists(wizard.ROOT / name) for name in (".env", ".kodex-env", ".kodex-remote-env")))
+        common = ["--host", host, "--backend-address", "10.254.254.1", "--kubernetes-group", GROUP]
+        owner = [*common, "--new-host-only", "--kube-cluster-name", "kodex-dev", "--kubeconfig", config["kubeconfig"],
+                 "--ssh-login", LOGIN, "--github-organization", org, "--github-team", team,
+                 "--github-client-id-file", str(files[0]), "--github-client-secret-file", str(files[1])]
+        route = []
+        message = "Проверены служба Teleport, учётная запись, роль GitHub, кластер и сертификат узла."
+        change = ("Будут созданы служба от root, сертификат и пользователь kodex-teleport с заблокированным паролем. "
+                  "Команда получит SSH-доступ к узлу разработки и группу диагностики Kubernetes.")
+        if step == "route":
+            ipv4 = address_list(fields["ipv4"], 4)
+            ipv6 = address_list(fields["ipv6"], 6) if fields["ipv6"] else ""
+            check_dns(host, ipv4, ipv6)
+            route = [*common, "--preserve-existing", "--context", config["context"], "--backend-ca-file", str(CA),
+                     "--ingress-class", "traefik", "--cluster-issuer", "letsencrypt-production",
+                     "--allowed-ipv4-addresses", ipv4, "--allowed-ipv6-addresses", ipv6]
+            change = (f"Публичный HTTPS, сертификат, маршрут Traefik и роль диагностики Kubernetes для {GROUP}. "
+                      f"Адреса {ipv4} {ipv6}. Сохраняется прежний выпуск. Проверка ACME создаст временные объекты "
+                      "в kodex-acme-preflight и передаст имя сервера в letsdebug.net, check-host.net и при необходимости tcpdata.com.")
+            message = "Проверены узел, сертификат, маршрут и роль. Отдельно проверьте пользовательский вход."
+        scope = Scope("teleport-" + step, uid, digest([host, org, team, route, revision, pins]))
+
+        def check_target():
+            check(wizard.namespace_uid(config, "kube-system") == uid and pins == [private(path) for path in files])
+            verify_marker(config, uid)
+
+        def readback():
+            check_target()
+            bootstrap("host", config, "readback", owner)
+            if route:
+                check_dns(host, ipv4, ipv6)
+                bootstrap("route", config, "readback", route)
+            check_target()
+            return dict(uid=uid, host=host, step=step, revision=revision, group=GROUP, team=team, organization=org)
+
+        if action == "readback":
+            with wizard.lock_directory(folder):
+                reconcile(folder, scope, step, "VERIFIED", readback())
+                return message + "\n" + receipt(folder, scope, STEPS)
+
+        bootstrap("host", config, "readback" if route else "preflight", owner)
+        if route:
+            inventory = bootstrap("route", config, "preflight", route)
+            route.extend(["--reviewed-route-sha256", inventory])
+            change += "\nОпись до публикации " + inventory
+        review = Review(step, f"{host} · {org}/{team}\nКластер {uid} · исходники {revision}\n{change}",
+                        (folder, identity, scope, pins, files, tuple(route)))
+        if action == "review":
+            return review
+
+        def apply():
+            bootstrap(step, config, "apply", route or owner)
+            readback()
+            return message
+
+        return perform(folder, scope, review, approved, apply, validate=check_target)
+
+
+def client_lock():
+    raw = wizard.read_file(wizard.ROOT / "tools/install/components.lock.json", 1 << 20)
+    record, = (item for item in json.loads(raw)["artifacts"] if item["name"] == "teleport-client")
+    check(re.fullmatch(r"\d+\.\d+\.\d+", record["version"]) and wizard.HEX.fullmatch(record["sha256"])
+          and record["url"] == "https://cdn.teleport.dev/teleport-v" + record["version"] + "-linux-amd64-bin.tar.gz")
+    return record
+
+
+def client_call(mode):
+    check(invoke([str(CLIENT), mode], 600).strip() == f"Kodex Teleport client installation completed: {mode}".encode())
+
+
+def login(wrapper, host):
+    keys = ("HOME", "PATH", "LANG", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+    env = {key: os.environ[key] for key in keys if key in os.environ}
+    check(env.get("DISPLAY") or env.get("WAYLAND_DISPLAY"))
+    subprocess.run([str(wrapper), "login", "--proxy=" + host + ":443", "--auth=github"], env=env,
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   check=True, timeout=220, umask=0o077)
+
+
+def status(wrapper, host):
+    raw = invoke([str(wrapper), "status", "--format=json"], 20, keep=1 << 20)
+    active = json.loads(raw, object_pairs_hook=wizard.unique_fields)["active"]
+    until = datetime.fromisoformat(active["valid_until"].replace("Z", "+00:00"))
+    check(active["profile_url"].rstrip("/") in ("https://" + host, "https://" + host + ":443")
+          and active["cluster"] == host and active["roles"] == ["kodex-dev-access"]
+          and active["logins"] == [LOGIN] and until > datetime.now(timezone.utc))
+    return until.isoformat()
+
+
+def client(step, action, fields, folder, approved):
+    uid = os.getuid()
+    check(uid > 0 and os.geteuid() == uid)
+    home = Path(pwd.getpwuid(uid).pw_dir)
+    check(Path.home() == home and home.resolve(strict=True) == home)
+    wrapper = home / ".local/bin/tsh-kodex"
+    binary = home / ".local/lib/kodex-teleport/tsh"
+    lock = client_lock()
+    host = domain(fields["host"]) if step == "login" else ""
+    scope = Scope("teleport-" + step, str(uid), digest([str(home), host, lock]))
+    message = ("Сеанс GitHub и роль доступа проверены. Отдельно проверьте SSH и доступность API Kubernetes."
+               if host else "Клиент и отдельная обёртка Kodex проверены.")
+
+    def check_target():
+        for path in (wrapper, binary, home / ".tsh-kodex-home"):
+            check(path.resolve() == path)
+            if path.exists():
+                info = path.lstat()
+                check(info.st_uid == uid and not info.st_mode & 0o022 and
+                      (stat.S_ISDIR(info.st_mode) if path.name == ".tsh-kodex-home" else
+                       stat.S_ISREG(info.st_mode) and info.st_nlink == 1))
+        check(client_lock() == lock)
+
+    def readback():
+        check_target()
+        client_call("readback")
+        return {"version": lock["version"], "until": status(wrapper, host) if host else None}
+
+    check_target()
+    if action == "readback":
+        with wizard.lock_directory(folder):
+            reconcile(folder, scope, step, "VERIFIED", readback())
+            return message + "\n" + receipt(folder, scope, STEPS)
+    if host:
+        client_call("readback")
+        change = f"Вход через GitHub на https://{host}:443 обновит локальный профиль Kodex. Завершите вход в браузере."
+    else:
+        change = f"Установка или замена {binary} и {wrapper}. Архив {lock['sha256']}"
+    review = Review(step, f"Teleport {lock['version']} · UID {uid}\n{change}", (scope, folder))
+    if action == "review":
+        return review
+
+    def apply():
+        if host:
+            login(wrapper, host)
+        else:
+            client_call("apply")
+        readback()
+        return message
+
+    return perform(folder, scope, review, approved, apply, validate=check_target)
+
+
+def execute(action, fields, approved=None):
+    check(action in ACTIONS)
+    step = next(key for key, name in STEPS.items() if name == fields["step"])
+    handler = server if step in ("host", "route") else client
+    return handler(step, action, fields, workspace(fields["directory"]), approved)
+
+
+class TeleportPanel(OperationPanel):
+    def __init__(self, parent):
+        super().__init__(parent, "Доступ Teleport", HINTS["host"])
+        self.field("step", "Операция", options=list(STEPS.values()))
+        self.field("directory", "Личный журнал (0700)", path="directory", readonly=True)
+        self.optional = []
+        for steps, key, label, options in (
+            (("host", "route", "login"), "host", "Имя сервера DNS", {}),
+            (("host", "route"), "context", "Контекст k3s", dict(initial="default")),
+            (("host", "route"), "uid", "Ожидаемый UID kube-system", {}),
+            (("host", "route"), "revision", "Согласованный коммит", {}),
+            (("host", "route"), "organization", "Организация GitHub", dict(initial="codex-k8s")),
+            (("host", "route"), "team", "Команда GitHub", dict(initial="kodex-teleport-admins")),
+            (("host", "route"), "app", "Файл Client ID (0600)", dict(path=True, readonly=True)),
+            (("host", "route"), "secret", "Файл Client secret (0600)", dict(path=True, readonly=True)),
+            (("route",), "ipv4", "Разрешённые адреса IPv4", {}),
+            (("route",), "ipv6", "IPv6, если используется", {}),
+        ):
+            row = self.page.grid_size()[1]
+            self.field(key, label, **options)
+            self.optional.append((steps, self.page.grid_slaves(row=row)))
+        self.bind(ACTIONS, execute, HINTS["host"])
+
+    def invalidate(self, *_):
+        step = next(key for key, value in STEPS.items() if value == self.values["step"].get())
+        self.info = HINTS[step]
+        for steps, controls in self.optional:
+            for control in controls:
+                control.grid() if step in steps else control.grid_remove()
+        super().invalidate()
