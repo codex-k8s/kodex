@@ -217,8 +217,11 @@ def scrollable_page(root):
     import tkinter as tk
     from tkinter import ttk
 
-    viewport = tk.Canvas(root, borderwidth=0, highlightthickness=0, takefocus=False)
-    bar = ttk.Scrollbar(root, orient="vertical", command=viewport.yview)
+    # Каталог копий подменяет всю главную страницу вместе с её полосой прокрутки.
+    main_page = ttk.Frame(root)
+    main_page.pack(fill="both", expand=True)
+    viewport = tk.Canvas(main_page, borderwidth=0, highlightthickness=0, takefocus=False)
+    bar = ttk.Scrollbar(main_page, orient="vertical", command=viewport.yview)
     viewport.configure(yscrollcommand=bar.set)
     viewport.pack(side="left", fill="both", expand=True)
     frame = ttk.Frame(viewport, padding=18)
@@ -237,14 +240,14 @@ def scrollable_page(root):
             bar.pack_forget()
 
     def scroll(event):
-        if isinstance(event.widget, ttk.Combobox):
+        if not main_page.winfo_ismapped() or isinstance(event.widget, ttk.Combobox):
             return
         up = event.num == 4 or event.delta > 0
         viewport.yview_scroll(-1 if up else 1, "units")
 
     def reveal(event):
         widget = event.widget
-        if widget in (root, viewport, bar) or widget != root.focus_get():
+        if not main_page.winfo_ismapped() or widget in (root, viewport, bar) or widget != root.focus_get():
             return
         top = widget.winfo_rooty() - viewport.winfo_rooty()
         bottom = top + (28 if isinstance(widget, ttk.Notebook) else widget.winfo_height())
@@ -257,7 +260,7 @@ def scrollable_page(root):
     root.bind("<FocusIn>", reveal, add="+")
     frame.bind("<Configure>", fit)
     viewport.bind("<Configure>", fit)
-    return frame, viewport
+    return main_page, frame, viewport
 
 
 def main():
@@ -268,7 +271,7 @@ def main():
     root = tk.Tk()
     root.title("Kodex · Установка и восстановление")
     root.minsize(720, 550)
-    frame, viewport = scrollable_page(root)
+    main_page, frame, viewport = scrollable_page(root)
     tabs = ttk.Notebook(frame)
     tabs.pack(fill="x")
     values, buttons = {}, {}
@@ -598,7 +601,7 @@ def main():
         if not busy:
             environment = next(key for key, label in targets.ENVIRONMENTS.items()
                                if label == values["targets_environment"].get())
-            catalog.open_catalog(root, frame, environment, values)
+            catalog.open_catalog(root, main_page, environment, values)
 
     catalog_button = ttk.Button(recovery, text="Копии в S3…", command=open_backups)
     catalog_button.grid(row=3, column=2)
