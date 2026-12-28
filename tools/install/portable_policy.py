@@ -9,7 +9,6 @@ import time
 import uuid
 
 import portable_wizard as wizard
-from portable_operation import connection_environment, require_static_connection
 import provider_catalog_rollout as rollout
 
 ACTIONS = {'policy-plan': 'Подготовить шаг', 'policy-apply': 'Выполнить шаг', 'policy-check': 'Сверить результат',
@@ -154,7 +153,7 @@ def bind(target, root, config, connection, profile, pinned):
             wizard.write_json(path, value)
         wizard.require(wizard.read_json(path) == value, INVALID)
     return Transition(directory, revision, config, profile, target['clusterUID'],
-                      connection_environment(pinned['kubeconfig'], connection))
+                      wizard.connection_environment(pinned['kubeconfig'], connection))
 
 
 @dataclass(frozen=True)
@@ -453,7 +452,7 @@ def execute(action, fields, prior):
     config = dict(context=fields['context'], kubeconfig=fields['kubeconfig'])
     wizard.require(base.resolve() == base and wizard.CONTEXT_NAME.fullmatch(config['context']), INVALID)
     with wizard.lock_directory(base), wizard.sealed_connection(config) as (pinned, connection):
-        require_static_connection(pinned)
+        wizard.require_static_connection(pinned)
         target = live_target(rollout.State(config['context'], pinned['kubeconfig']))
         result = bind(target, base, config, connection, profile, pinned).execute(action, step, prior)
         # Не подтверждаем результат, если за время операции подменили источник или связанные файлы TLS.

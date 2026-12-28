@@ -52,6 +52,7 @@ CONNECTION_FILE_HELP = {
     "KUBECONFIG_FILE_UNAVAILABLE": "Укажите читаемый kubeconfig текущего пользователя с правами 0600.",
     "OIDC_CA_FILE_UNAVAILABLE": "Укажите читаемый PEM-файл с CA внешнего OIDC.",
 }
+OPERATION_INPUT_CHANGED = "OPERATION_INPUT_CHANGED"
 HEX = re.compile(r"[0-9a-f]{64}")
 UID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 CONTEXT_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.:@/-]{0,252}")
@@ -427,6 +428,39 @@ def kubectl_bytes(config, *args):
 def kubectl(config, *args):
     raw = kubectl_bytes(config, *args)
     return json.loads(raw) if raw.strip() else None
+
+
+def require_static_connection(pinned):
+    """Проверяем единственную пару кластер/пользователь до первого сетевого запроса."""
+    try:
+        name = pinned["context"]
+        view = json.loads(read_file(path_of(pinned["kubeconfig"]), 8 << 20, private=True),
+                          object_pairs_hook=unique_fields)
+        entry, = view["contexts"]
+        cluster, = view["clusters"]
+        identity, = view["users"]
+        remote, user = cluster["cluster"], identity["user"]
+        allowed = {"token", "client-certificate-data", "client-key-data"}
+        require(view["current-context"] == entry["name"] == name and cluster["name"] and identity["name"] and
+                       entry["context"]["cluster"] == cluster["name"] and entry["context"]["user"] == identity["name"] and
+                       "proxy-url" not in remote and "certificate-authority" not in remote and
+                       user.keys() <= allowed and all(isinstance(v, str) and v for v in user.values()) and
+                       ("token" in user or {"client-key-data", "client-certificate-data"} <= user.keys()), OPERATION_INPUT_CHANGED)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise Rejected(OPERATION_INPUT_CHANGED) from None
+
+
+def connection_environment(kubeconfig=None, connection_binding=None):
+    """Формирует окружение исполнителя без внешних ключей и пользовательских настроек kubectl."""
+    env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG") if key in os.environ}
+    env.update(KUBECTL_KUBERC="false", KUBERC="off", PYTHONDONTWRITEBYTECODE="1")
+    if kubeconfig:
+        env["KUBECONFIG"] = kubeconfig
+    if connection_binding is not None:
+        expected = connection_binding["resolvedKubeconfigSHA256"]
+        require(kubeconfig and HEX.fullmatch(expected), OPERATION_INPUT_CHANGED)
+        env["KODEX_PORTABLE_CONNECTION_SHA256"] = expected
+    return env
 
 
 @contextmanager

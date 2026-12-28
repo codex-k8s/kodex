@@ -12,6 +12,14 @@ from test_portable_gui import NetworkTools
 
 
 class DesktopTest(unittest.TestCase):
+    def test_base_desktop_without_kubernetes_panel(self):
+        import subprocess
+        import sys
+        # Панель передачи ключей не входит в изолированное окружение каталога резервных копий.
+        subprocess.run([sys.executable, "-B", "-c",
+                        "import sys; sys.modules['portable_kubernetes'] = None; import portable_desktop"],
+                       cwd=Path(__file__).parent, check=True, timeout=15)
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)

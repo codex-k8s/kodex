@@ -15,7 +15,7 @@ from portable_kubernetes import Panel
 
 UNKNOWN = ("Результат не подтверждён. Сначала сверьте журнал и состояние цели. "
            "Повтор этой попытки заблокирован до подтверждения результата.")
-INVALID = "OPERATION_INPUT_CHANGED"
+INVALID = wizard.OPERATION_INPUT_CHANGED
 
 
 class UnsupportedInspection(wizard.Rejected):
@@ -33,43 +33,10 @@ class Review:
     binding: tuple = field(repr=False)
 
 
-def require_static_connection(pinned):
-    """Проверяем единственную пару кластер/пользователь до первого сетевого запроса."""
-    try:
-        name = pinned["context"]
-        view = json.loads(wizard.read_file(wizard.path_of(pinned["kubeconfig"]), 8 << 20, private=True),
-                          object_pairs_hook=wizard.unique_fields)
-        entry, = view["contexts"]
-        cluster, = view["clusters"]
-        identity, = view["users"]
-        remote, user = cluster["cluster"], identity["user"]
-        allowed = {"token", "client-certificate-data", "client-key-data"}
-        wizard.require(view["current-context"] == entry["name"] == name and cluster["name"] and identity["name"] and
-                       entry["context"]["cluster"] == cluster["name"] and entry["context"]["user"] == identity["name"] and
-                       "proxy-url" not in remote and "certificate-authority" not in remote and
-                       user.keys() <= allowed and all(isinstance(v, str) and v for v in user.values()) and
-                       ("token" in user or {"client-key-data", "client-certificate-data"} <= user.keys()), INVALID)
-    except (AttributeError, KeyError, TypeError, ValueError):
-        raise wizard.Rejected(INVALID) from None
-
-
-def connection_environment(kubeconfig=None, connection_binding=None):
-    """Формирует окружение исполнителя без внешних ключей и пользовательских настроек kubectl."""
-    env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG") if key in os.environ}
-    env.update(KUBECTL_KUBERC="false", KUBERC="off", PYTHONDONTWRITEBYTECODE="1")
-    if kubeconfig:
-        env["KUBECONFIG"] = kubeconfig
-    if connection_binding is not None:
-        expected = connection_binding["resolvedKubeconfigSHA256"]
-        wizard.require(kubeconfig and wizard.HEX.fullmatch(expected), INVALID)
-        env["KODEX_PORTABLE_CONNECTION_SHA256"] = expected
-    return env
-
-
 def invoke(argv, timeout, *, cwd=wizard.ROOT, keep=4096, payload=None, kubeconfig=None, accept_status=None, tls=None,
            owner_approval=False, user_bus=False, connection_binding=None):
     """Фиксированный вызов из доверенного обработчика. В окно не передаются вывод и ошибки процесса."""
-    env = connection_environment(kubeconfig, connection_binding)
+    env = wizard.connection_environment(kubeconfig, connection_binding)
     if owner_approval:
         wizard.require(os.environ.get("KODEX_OWNER_APPROVED") == "true", INVALID)
         env["KODEX_OWNER_APPROVED"] = os.environ["KODEX_OWNER_APPROVED"]

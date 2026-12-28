@@ -8,8 +8,7 @@ import re
 import uuid
 
 import portable_wizard as wizard
-from portable_operation import (Scope, reconcile, OperationPanel, Pending, Review, invoke, perform, receipt, workspace,
-                                require_static_connection, INVALID)
+from portable_operation import Scope, reconcile, OperationPanel, Pending, Review, invoke, perform, receipt, workspace, INVALID
 from portable_policy import fingerprint
 
 MODES = {"plan": "Собрать план", "apply": "Применить", "readback": "Сверить результат",
@@ -183,7 +182,7 @@ def target(fields):
     wizard.require(wizard.CONTEXT_NAME.fullmatch(name) and not re.search("prod", name, re.I), INVALID)
     config = dict(context=name, kubeconfig=fields["kubeconfig"])
     with wizard.sealed_connection(config) as (pinned, hashes):
-        require_static_connection(pinned)
+        wizard.require_static_connection(pinned)
         uid = wizard.namespace_uid(pinned, "kube-system")
         executor = invoke(["git", "rev-parse", "HEAD"], 15).decode().strip()
         wizard.require(re.fullmatch("[a-f0-9]{40}", executor) and
