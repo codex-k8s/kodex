@@ -8,6 +8,7 @@ export async function checkEmailEffects(
   page: Page,
   capture: () => Promise<void>,
   installSnapshot?: SyntheticSnapshotInstaller,
+  checkOtherTab = false,
 ): Promise<void> {
   if (process.env.KODEX_SYNTHETIC_DIAGNOSTICS === "1")
     await sampleBrowserDiagnostics(page, "BEFORE_EMAIL");
@@ -151,6 +152,17 @@ export async function checkEmailEffects(
     dialog.getByRole("button", { name: "Зафиксировать решение", exact: true }),
   ).toBeDisabled();
   expect(decisions).toBe(0);
+  // Другая вкладка видит ту же cookie после OIDC, но ей не выдавался
+  // допуск для подтверждения. Проверяем, что она перечитает сеанс сама.
+  const peer = checkOtherTab ? await page.context().newPage() : undefined;
+  if (peer) {
+    await peer.goto("/");
+    await expect(peer.locator("header .realtime-status")).toHaveAttribute(
+      "data-presentation-state",
+      "live",
+    );
+    await page.bringToFront();
+  }
   if (process.env.KODEX_SYNTHETIC_DIAGNOSTICS === "1")
     await sampleBrowserDiagnostics(page, "BEFORE_SELECT");
   await dialog
@@ -166,6 +178,11 @@ export async function checkEmailEffects(
     .getByRole("button", { name: "Зафиксировать решение", exact: true })
     .click();
   expect(decisions).toBe(0);
+  const recheck = peer?.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/v1/session" &&
+      response.request().method() === "GET",
+  );
   await page
     .getByRole("dialog", { name: "Решение владельца", exact: true })
     .getByRole("button", { name: "Зафиксировать решение", exact: true })
@@ -179,6 +196,17 @@ export async function checkEmailEffects(
   await expect(
     dialog.getByRole("button", { name: "Зафиксировать решение", exact: true }),
   ).toHaveCount(0);
+  if (peer && recheck) {
+    expect((await recheck).ok()).toBe(true);
+    await expect(
+      peer.getByRole("heading", { name: "Вход в Kodex", exact: true }),
+    ).toBeVisible();
+    await expect(peer.locator("header .realtime-status")).toHaveCount(0);
+    await expect(
+      dialog.getByText("decision_synthetic / v1", { exact: true }),
+    ).toBeVisible();
+    await peer.close();
+  }
   expect(decisions).toBe(1);
   expect(await page.evaluate(() => document.cookie)).toContain(
     `__Host-kodex-csrf=${oidc.replacementCsrf}`,

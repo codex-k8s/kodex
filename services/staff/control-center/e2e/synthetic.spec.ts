@@ -666,7 +666,7 @@ for (const { width, height, part, title, integrationCheck } of [
       );
     };
     const providers = await installProviderFixture(page, installSnapshot);
-    await page.routeWebSocket("**/*", (socket) => {
+    await context.routeWebSocket("**/*", (socket) => {
       socket.onMessage((message) => {
         const input = JSON.parse(String(message)) as {
           type: string;
@@ -2669,6 +2669,7 @@ for (const { width, height, part, title, integrationCheck } of [
             });
           },
           installSnapshot,
+          width === 1440,
         );
         await checkGrantCandidates(
           page,

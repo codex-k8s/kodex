@@ -14,6 +14,7 @@ import { mailboxSetupRecoveryKey } from "@/features/integrations/personal-email-
 import { gitSourceRecoveryKey } from "@/features/managed-configurations/git-source";
 import { clearWriteBackRecovery } from "@/features/managed-configurations/writeback/model";
 import { clearPublicationAttempts } from "@/features/runtime/publication-attempt";
+import { supportViewRef } from "@/shared/api/support-context";
 import { sessionProbeRequested } from "@/shared/api/session-probe";
 
 import {
@@ -50,6 +51,7 @@ import {
 } from "@/shared/api/generated/openapi/sdk.gen";
 import type {
   BootstrapState,
+  EmailReconciliationDecision,
   OwnerAuthorizationInput,
   OwnerSessionMetadata,
 } from "@/shared/api/generated/openapi/types.gen";
@@ -149,6 +151,29 @@ function ownerSessionRevision(etagValue?: string): number {
   return parsed;
 }
 
+// После расхода одноразового допуска браузер получает другие cookie.
+// Продолжать показ решения можно только тому же пользователю с теми же
+// правами и вне режима просмотра. Неполные данные не подтверждают переход.
+function emailOwner(bootstrap: Partial<BootstrapState>): string | undefined {
+  if (
+    bootstrap.supportViewRef ||
+    !bootstrap.organizationRef ||
+    !bootstrap.currentUser?.ref ||
+    !bootstrap.platformRole ||
+    !Array.isArray(bootstrap.nextActions)
+  )
+    return;
+  return JSON.stringify([
+    bootstrap.organizationRef,
+    bootstrap.currentUser.ref,
+    bootstrap.platformRole,
+    bootstrap.initialized,
+    bootstrap.onboardingComplete,
+    bootstrap.webOnlyReady,
+    [...bootstrap.nextActions].sort(),
+  ]);
+}
+
 export const useSessionStore = defineStore("session", () => {
   const phase = ref<SessionPhase>("checking");
   const authenticatedBootstrap = ref<BootstrapState>();
@@ -175,6 +200,9 @@ export const useSessionStore = defineStore("session", () => {
   const pendingEmailConfirmation = ref<{
     intent: EmailReconciliationIntent;
     expiresAt: number;
+    current: number;
+    owner?: string;
+    consumed: boolean;
   }>();
   let generation = 0;
   // Метаданные могут обновить только проверенную пару bootstrap и сессии.
@@ -237,9 +265,17 @@ export const useSessionStore = defineStore("session", () => {
     if (event.key === logoutSignalKey && event.newValue)
       observeLogout(Number(event.newValue));
   }
-  function logoutMessage(event: MessageEvent<unknown>): void {
+  async function recheckAfterRotation(): Promise<void> {
+    if (!canObserveSession()) return;
+    const current = generation;
+    // Начатое до сигнала чтение могло ещё видеть прежние cookie.
+    await Promise.all([metadataRequest, renewalRequest]);
+    if (isCurrentSession(current)) await refreshMetadata();
+  }
+  function sessionMessage(event: MessageEvent<unknown>): void {
     const data = event.data as { type?: unknown; startedAt?: unknown } | null;
     if (data?.type === "session-logout") observeLogout(data.startedAt);
+    if (data?.type === "session-recheck") void recheckAfterRotation();
   }
   function finishLogout(startedAt: number): void {
     setUnauthenticated();
@@ -255,7 +291,7 @@ export const useSessionStore = defineStore("session", () => {
     }
   }
   window.addEventListener("storage", logoutStorage);
-  renewalChannel?.addEventListener("message", logoutMessage);
+  renewalChannel?.addEventListener("message", sessionMessage);
   const handleWake = (): void => {
     if (document.visibilityState === "hidden" || loggingOut || !metadata.value)
       return;
@@ -282,7 +318,7 @@ export const useSessionStore = defineStore("session", () => {
     loggingOut = true;
     void cancelRenewal();
     window.removeEventListener("storage", logoutStorage);
-    renewalChannel?.removeEventListener("message", logoutMessage);
+    renewalChannel?.removeEventListener("message", sessionMessage);
     renewalBus.close();
     document.removeEventListener("visibilitychange", handleWake);
     window.removeEventListener("pageshow", handleWake);
@@ -801,6 +837,10 @@ export const useSessionStore = defineStore("session", () => {
     const pending = pendingEmailConfirmation.value;
     return (
       !!pending &&
+      !pending.consumed &&
+      !supportViewRef() &&
+      isCurrentSession(pending.current) &&
+      phase.value === "authenticated" &&
       pending.expiresAt > now &&
       pending.intent.receiptRef === input.receiptRef &&
       pending.intent.receiptVersion === input.receiptVersion &&
@@ -813,13 +853,99 @@ export const useSessionStore = defineStore("session", () => {
       "receiptRef" | "receiptVersion" | "receiptDigest"
     >,
   ): boolean {
-    if (!hasPendingEmailConfirmation(input)) return false;
-    pendingEmailConfirmation.value = undefined;
+    const pending = pendingEmailConfirmation.value;
+    if (!pending || !hasPendingEmailConfirmation(input)) return false;
+    pending.consumed = true;
     return true;
   }
-  function finishEmailConfirmation(): void {
+  function finishEmailConfirmation(
+    decision?: EmailReconciliationDecision,
+  ): Promise<boolean> {
+    const pending = pendingEmailConfirmation.value;
     pendingEmailConfirmation.value = undefined;
-    void refreshMetadata();
+    if (!decision || !pending?.consumed || !isCurrentSession(pending.current)) {
+      void refreshMetadata();
+      return Promise.resolve(false);
+    }
+    const { current, owner, intent } = pending;
+    const before = metadata.value;
+    const active = () =>
+      isCurrentSession(current) &&
+      bootstrapGeneration === current &&
+      phase.value === "authenticated" &&
+      !supportViewRef() &&
+      pending.expiresAt > Date.now();
+    // Обычное обновление метаданных по-прежнему закрывает экран при
+    // смене поколения. Здесь принимаем только однократную ротацию cookie
+    // после ответа по той же квитанции. Сверяем bootstrap между двумя
+    // чтениями сеанса, чтобы не смешать входы из разных вкладок.
+    const transition = (async () => {
+      await Promise.all([metadataRequest, renewalRequest]);
+      if (
+        !active() ||
+        !before ||
+        !owner ||
+        decision.receiptRef !== intent.receiptRef ||
+        decision.receiptVersion !== intent.receiptVersion ||
+        decision.receiptDigest !== intent.receiptDigest ||
+        decision.invocationRef !== intent.invocationRef
+      )
+        return false;
+      const readSession = async () =>
+        (
+          await unwrap(
+            getOwnerSession({ signal: requestSignal(), cache: "no-store" }),
+          )
+        ).data;
+      const changed = await readSession();
+      if (
+        !active() ||
+        changed.generation === before.generation ||
+        changed.version !==
+          (before.renewalMode === "BACKEND_REFRESH" ? before.version + 1 : 1)
+      )
+        return false;
+      const bootstrap = await unwrap(
+        getBootstrapState({ signal: requestSignal(), cache: "no-store" }),
+      );
+      if (
+        !active() ||
+        ownerSessionRevision(bootstrap.etag) !== before.sessionRevision ||
+        emailOwner(bootstrap.data) !== owner
+      )
+        return false;
+      const started = performance.now();
+      const verified = await readSession();
+      if (
+        !active() ||
+        metadata.value !== before ||
+        browserSessionIdentity(changed) !== browserSessionIdentity(verified) ||
+        [changed, verified].some(
+          (value) =>
+            value.sessionRevision !== before.sessionRevision ||
+            value.renewalMode !== before.renewalMode ||
+            value.absoluteExpiresAt !== before.absoluteExpiresAt ||
+            value.accessExpiresAt !== before.accessExpiresAt,
+        )
+      )
+        return false;
+      acceptMetadata(verified, performance.now() - started);
+      startRenewal();
+      try {
+        // Только сигнал. Вторая вкладка сама перечитывает свой серверный
+        // сеанс и не может принять новое поколение через этот канал.
+        renewalChannel?.postMessage({ type: "session-recheck" });
+      } catch {
+        // После закрытия канала остаётся штатная сверка при возврате.
+      }
+      return true;
+    })().catch(() => false);
+    const check = transition.then((accepted) => {
+      if (!accepted && isCurrentSession(current)) setUnauthenticated();
+      if (metadataRequest === check) metadataRequest = undefined;
+    });
+    metadataRequest = check;
+    return transition;
   }
   async function performLoginCompletion(): Promise<LoginCompletion> {
     const current = ++generation;
@@ -878,6 +1004,9 @@ export const useSessionStore = defineStore("session", () => {
       if (intent.kind === "email-reconciliation") {
         pendingEmailConfirmation.value = {
           intent,
+          current,
+          owner: emailOwner(bootstrap.data),
+          consumed: false,
           expiresAt: Date.now() + 2 * 60_000,
         };
         return { kind: intent.kind, returnPath: intent.returnPath };

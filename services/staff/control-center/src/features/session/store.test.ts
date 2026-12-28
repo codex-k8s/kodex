@@ -1,5 +1,6 @@
 import { createPinia, disposePinia, setActivePinia, type Pinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { setSupportContext } from "@/shared/api/support-context";
 import { watch } from "vue";
 import type { BootstrapState } from "@/shared/api/generated/openapi/types.gen";
 import type { OwnerSessionMetadata } from "@/shared/api/generated/openapi/types.gen";
@@ -1153,10 +1154,211 @@ describe("BFF session lifecycle", () => {
     expect(session.consumePendingEmailConfirmation(input)).toBe(true);
     expect(session.consumePendingEmailConfirmation(input)).toBe(false);
     version++;
-    session.finishEmailConfirmation();
+    await session.finishEmailConfirmation();
     await vi.advanceTimersByTimeAsync(0);
     expect(api.getOwnerSession).toHaveBeenCalledOnce();
     expect(api.renewOwnerSession).not.toHaveBeenCalled();
+  });
+  describe("после подтверждённого решения по почтовой квитанции", () => {
+    const input = {
+      receiptRef: "receipt_synthetic",
+      receiptVersion: 7,
+      receiptDigest: "a".repeat(64),
+      connectionRef: "connection_synthetic",
+      invocationRef: "invocation_synthetic",
+    };
+    const decision = {
+      ref: "decision",
+      version: 1,
+      receiptRef: input.receiptRef,
+      receiptVersion: input.receiptVersion,
+      receiptDigest: input.receiptDigest,
+      invocationRef: input.invocationRef,
+      actorRef: "user",
+      outcome: "NO_EFFECT_CONFIRMED" as const,
+      createdAt: "2026-09-06T10:00:00Z",
+      expiresAt: "2026-09-06T10:02:00Z",
+    };
+    const owner = {
+      organizationRef: "org_synthetic",
+      currentUser: { ref: "user", displayName: "User" },
+      platformRole: "OWNER",
+      nextActions: ["OPEN"],
+      initialized: true,
+      onboardingComplete: true,
+      webOnlyReady: true,
+    };
+    const rotated = "22222222-2222-4222-8222-222222222222";
+    const current = () => metadata({ generation: rotated, version: 2 });
+    async function prepared() {
+      const session = useSessionStore();
+      api.getBootstrapState.mockResolvedValue({ data: owner, etag: '"7"' });
+      await session.beginEmailReconciliationReauth(input);
+      callback();
+      await session.completeLogin();
+      session.takeAuthenticatedBootstrap();
+      expect(session.consumePendingEmailConfirmation(input)).toBe(true);
+      api.getOwnerSession.mockResolvedValue({ data: current() });
+      return session;
+    }
+    afterEach(() => setSupportContext(""));
+
+    test("отправляет только запрос повторного чтения без полномочий и данных решения", async () => {
+      const postMessage = vi.fn();
+      vi.stubGlobal(
+        "BroadcastChannel",
+        class extends EventTarget {
+          postMessage = postMessage;
+          close() {}
+        },
+      );
+      const session = await prepared();
+      expect(await session.finishEmailConfirmation(decision)).toBe(true);
+      expect(postMessage.mock.calls).toEqual([[{ type: "session-recheck" }]]);
+    });
+
+    test("вторая вкладка игнорирует данные события и перечитывает сеанс после старого ответа", async () => {
+      const channel = new EventTarget();
+      vi.stubGlobal(
+        "BroadcastChannel",
+        class {
+          addEventListener = channel.addEventListener.bind(channel);
+          removeEventListener = channel.removeEventListener.bind(channel);
+          close() {}
+        },
+      );
+      const session = useSessionStore();
+      await session.probe();
+      const signal = () =>
+        channel.dispatchEvent(
+          new MessageEvent("message", {
+            data: { type: "session-recheck", generation: rotated },
+          }),
+        );
+      signal();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.phase).toBe("authenticated");
+      let complete!: (value: { data: OwnerSessionMetadata }) => void;
+      api.getOwnerSession
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              complete = resolve;
+            }),
+        )
+        .mockResolvedValueOnce({ data: current() });
+      const previous = session.refreshMetadata();
+      signal();
+      complete({ data: metadata() });
+      await previous;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.phase).toBe("unauthenticated");
+      expect(session.connectionIdentity).toBe("");
+      expect(api.deleteOwnerSession).not.toHaveBeenCalled();
+      expect(api.getOwnerSession).toHaveBeenCalledTimes(4);
+    });
+
+    test("принимает только одно новое поколение после двух сверок сеанса и bootstrap", async () => {
+      const session = await prepared();
+      expect(await session.finishEmailConfirmation(decision)).toBe(true);
+      expect(session.phase).toBe("authenticated");
+      expect(session.connectionIdentity).toBe(rotated + ":2");
+      expect(api.getOwnerSession).toHaveBeenCalledTimes(2);
+      expect(api.getBootstrapState).toHaveBeenCalledTimes(2);
+      expect(session.consumePendingEmailConfirmation(input)).toBe(false);
+      api.getOwnerSession.mockResolvedValue({ data: metadata({ version: 3 }) });
+      await session.refreshMetadata();
+      expect(session.phase).toBe("unauthenticated");
+    });
+    test.each([
+      ["субъект", { currentUser: { ref: "other" } }],
+      ["организация", { organizationRef: "other" }],
+      ["роль", { platformRole: "MEMBER" }],
+      ["права", { nextActions: [] }],
+      ["просмотр", { supportViewRef: "view" }],
+    ])(
+      "закрывает сеанс, если изменились данные bootstrap — %s",
+      async (_, patch) => {
+        const session = await prepared();
+        api.getBootstrapState.mockResolvedValue({
+          data: { ...owner, ...patch },
+          etag: '"7"',
+        });
+        expect(await session.finishEmailConfirmation(decision)).toBe(false);
+        expect(session.phase).toBe("unauthenticated");
+      },
+    );
+    test.each([
+      "другая квитанция",
+      "ревизия",
+      "номер версии",
+      "другое семейство",
+      "смена поколения",
+      "ошибка чтения",
+    ])("отвергает неподтверждённое решение — %s", async (reason) => {
+      const session = await prepared();
+      if (reason === "ревизия")
+        api.getBootstrapState.mockResolvedValue({ data: owner, etag: '"8"' });
+      if (reason === "номер версии")
+        api.getOwnerSession.mockResolvedValue({
+          data: { ...current(), version: 3 },
+        });
+      if (reason === "другое семейство")
+        api.getOwnerSession.mockResolvedValue({
+          data: { ...current(), absoluteExpiresAt: "2026-09-06T11:30:00Z" },
+        });
+      if (reason === "смена поколения")
+        api.getOwnerSession
+          .mockResolvedValueOnce({ data: current() })
+          .mockResolvedValueOnce({ data: metadata() });
+      if (reason === "ошибка чтения")
+        api.getBootstrapState.mockRejectedValueOnce(new Error("Unavailable"));
+      const value =
+        reason === "другая квитанция"
+          ? { ...decision, receiptRef: "other" }
+          : decision;
+      expect(await session.finishEmailConfirmation(value)).toBe(false);
+      expect(session.phase).toBe("unauthenticated");
+    });
+    test.each(["выход", "просмотр", "выход в соседней вкладке", "новый вход"])(
+      "не возвращает старое решение после гонки — %s",
+      async (event) => {
+        const session = await prepared();
+        let resolve!: (result: { data: OwnerSessionMetadata }) => void;
+        api.getOwnerSession
+          .mockResolvedValueOnce({ data: current() })
+          .mockImplementationOnce(
+            () =>
+              new Promise((done) => {
+                resolve = done;
+              }),
+          );
+        const pending = session.finishEmailConfirmation(decision);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(resolve).toBeTypeOf("function");
+        if (event === "выход") await session.logout();
+        if (event === "просмотр") setSupportContext("active");
+        if (event === "выход в соседней вкладке")
+          window.dispatchEvent(
+            Object.assign(new Event("storage"), {
+              key: "kodex.session.logout",
+              newValue: String(Date.now()),
+            }),
+          );
+        if (event === "новый вход") {
+          api.getOwnerSession.mockResolvedValue({
+            data: metadata({ version: 5 }),
+          });
+          await session.probe();
+        }
+        resolve({ data: current() });
+        expect(await pending).toBe(false);
+        expect(session.phase).toBe(
+          event === "новый вход" ? "authenticated" : "unauthenticated",
+        );
+        expect(session.connectionIdentity).not.toBe(rotated + ":2");
+      },
+    );
   });
   test("политика окружения запрашивает fresh login без secret purpose", async () => {
     const session = useSessionStore();
