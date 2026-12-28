@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -168,10 +169,7 @@ func (repository *Repository) SendChatRoomMessage(ctx context.Context, p value.P
 	if _, err := tx.Exec(ctx, chatRoomSend, receipt.Ref, current.organizationID, roomRef, current.actorID, text, replyRef, append([]string{}, mentions...), set, m.IdempotencyKey, digest); err != nil {
 		return empty, chatPinWriteError(err)
 	}
-	task := text
-	if quote != "" {
-		task = "> " + strings.ReplaceAll(quote, "\n", "\n> ") + "\n\n" + text
-	}
+	task := roomTask(text, quote)
 	for _, agent := range agents {
 		if err := repository.dispatchRoomMessage(ctx, tx, p, current, rec, receipt.Ref, task, agent, attachmentSetRef); err != nil {
 			return empty, err
@@ -181,4 +179,21 @@ func (repository *Repository) SendChatRoomMessage(ctx context.Context, p value.P
 		return empty, err
 	}
 	return receipt, nil
+}
+
+// roomTask retains the complete user text and fits the quoted excerpt into the runtime input limit.
+// roomTask сохраняет весь текст пользователя и ограничивает цитату доступным объёмом задания.
+func roomTask(text, quote string) string {
+	if quote == "" {
+		return text
+	}
+	excerpt := []rune(strings.ReplaceAll(quote, "\n", "\n> "))
+	available := runtimecontract.MaximumAssistantTurnCodepoints - utf8.RuneCountInString(text) - 4
+	if available < 1 {
+		return text
+	}
+	if len(excerpt) > available {
+		excerpt = append(excerpt[:available-1], '…')
+	}
+	return "> " + string(excerpt) + "\n\n" + text
 }

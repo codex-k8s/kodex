@@ -87,6 +87,13 @@ func TestChatRoomsComponent(t *testing.T) {
 	if _, err := service.GetArtifact(ctx, member, file.Ref); err != nil {
 		t.Fatalf("room file: %v", err)
 	}
+	if _, err := service.Execute(ctx, command.Command{
+		Kind: command.LaunchRun, Principal: member, Mutation: value.Mutation{IdempotencyKey: "room-rebind"},
+		Payload: command.LaunchRunInput{ProjectRef: project.Ref, Title: "Personal", Task: "Use file",
+			Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, AttachmentSetRef: set},
+	}); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("received room set was bound to a private run: %v", err)
+	}
 	if _, err := service.GetArtifact(ctx, peer, file.Ref); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("file escaped room: %v", err)
 	}
@@ -119,13 +126,34 @@ func TestChatRoomsComponent(t *testing.T) {
 	if err != nil || len(runs) != 1 || total != 1 {
 		t.Fatalf("expected one launch: %v %d", err, total)
 	}
+	if _, err := service.ReplaceChatShare(ctx, owner, runs[0].SessionRef, mutation("reshare"), "PROJECT", nil); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("shared dispatch accepted a project-wide share: %v", err)
+	}
 	worker := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{
 		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.claim",
 	}, "runtime-controller")
 	lease := claimComponentExecution(t, ctx, service, worker, runs[0].Ref, "room-complete")
+	if _, count, _, err := service.ListLogicalWorks(ctx, owner, query.Filter{ProjectRef: project.Ref, Page: query.Page{Size: 10}}); err != nil || count != 0 {
+		t.Fatalf("shared turn leaked into private work catalog: %d %v", count, err)
+	}
+	for _, mode := range []string{"STEER", "QUEUE"} {
+		_, err := service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: "room-private-" + mode}, platformrepo.WorkMessageInput{
+			RunRef: runs[0].Ref, Mode: mode, Text: "Private follow-up.", SessionRefs: []string{runs[0].SessionRef},
+		})
+		if !errors.Is(err, errs.ErrNotFound) {
+			t.Fatalf("private %s entered shared turn: %v", mode, err)
+		}
+	}
 	publicAnswer := "Reviewed the file."
 	progress := worker
 	progress.Permission = "platform.runtime.execution.progress"
+	execute(command.ReportExecutionProgress, progress, "previous-final", nil, command.LeaseInput{
+		LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: lease["generation"].(int64),
+		Message: &entity.RunMessage{Ref: "msg_room_previous", Phase: "FINAL", Revision: 1, Text: "Previous attempt."},
+	})
+	if pending, err := service.ReadChatRoom(ctx, member, room.Ref, ""); err != nil || len(pending.Items) == 0 || pending.Items[0].Text != "" {
+		t.Fatalf("uncommitted final was visible: %v", err)
+	}
 	execute(command.ReportExecutionProgress, progress, "final", nil, command.LeaseInput{
 		LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: lease["generation"].(int64),
 		Message: &entity.RunMessage{Ref: "msg_room_public", Phase: "FINAL", Revision: 1, Text: publicAnswer},
@@ -179,9 +207,16 @@ func TestChatRoomsComponent(t *testing.T) {
 	if err != nil || len(history.Items) != 12 || !history.Items[0].FromAgent || !history.Items[1].FromAgent || history.Items[0].AuthorRef == history.Items[1].AuthorRef {
 		t.Fatalf("expected two employees: %v", err)
 	}
+	ownRuns, _, _, err := service.ListRuns(ctx, member, query.Filter{ProjectRef: project.Ref, Page: query.Page{Size: 10}})
+	if err != nil || len(ownRuns) != 1 {
+		t.Fatalf("member's dispatch before removal: %v %d", err, len(ownRuns))
+	}
 	updated, err := service.ReplaceChatRoomMembers(ctx, owner, mutation("remove"), room.Ref, nil, staff)
 	if err != nil || updated.Version != 2 {
 		t.Fatalf("remove: %v", err)
+	}
+	if _, _, _, err := service.ListRunEvents(ctx, member, query.Filter{ResourceRef: ownRuns[0].Ref, Page: query.Page{Size: 10}}); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("revoked initiator still sees room events: %v", err)
 	}
 	if _, err := service.ReadChatRoom(ctx, member, room.Ref, ""); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("revoked room: %v", err)
@@ -194,5 +229,15 @@ func TestChatRoomsComponent(t *testing.T) {
 	}
 	if _, err := send("stale", ""); !errors.Is(err, errs.ErrVersionMismatch) {
 		t.Fatalf("stale audience: %v", err)
+	}
+}
+
+// TestRoomTask preserves a complete user request even when quoting a long multiline answer.
+// TestRoomTask проверяет сохранность запроса при цитировании длинного многострочного ответа.
+func TestRoomTask(t *testing.T) {
+	text := strings.Repeat("ж", 32000)
+	result := roomTask(text, strings.Repeat("🙂\n", 31000))
+	if len([]rune(result)) != 32768 || !strings.HasSuffix(result, "…\n\n"+text) {
+		t.Fatal("quoted context must not truncate the user task or exceed the runtime limit")
 	}
 }

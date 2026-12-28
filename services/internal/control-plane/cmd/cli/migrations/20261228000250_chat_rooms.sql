@@ -112,6 +112,46 @@ BEGIN
     END IF;
 END $graph$;
 -- +goose StatementEnd
+
+-- Тот, кто вызвал сотрудника из беседы, теряет доступ к запуску,
+-- событиям и результатам при исключении из этой беседы.
+-- +goose StatementBegin
+DO $privacy$
+DECLARE
+    target constant regprocedure := 'control_plane.private_chat_allowed(uuid,uuid,text,uuid)'::regprocedure;
+    original text;
+    definition text;
+    attributes jsonb;
+    repaired text;
+    marker constant text := '    IF selected_run IS NOT NULL THEN';
+BEGIN
+    SELECT p.prosrc, pg_get_functiondef(p.oid), to_jsonb(p)-'prosrc'
+      INTO STRICT original, definition, attributes FROM pg_proc p WHERE p.oid = target;
+    IF md5(original) <> 'b324af1a91f4abdf44bacbb527565907' THEN
+        RAISE EXCEPTION 'Unexpected chat room predecessor';
+    END IF;
+    repaired := replace(original,marker,$guard$    IF EXISTS (
+        SELECT 1 FROM control_plane.runs linked
+        JOIN control_plane.chat_room_dispatches dispatch ON dispatch.run_id=linked.root_run_id
+          AND dispatch.organization_id=tenant
+        JOIN control_plane.chat_rooms room ON room.ref=dispatch.room_ref
+          AND room.organization_id=tenant AND room.project_id=linked.project_id
+        WHERE linked.organization_id=tenant
+          AND (linked.id=selected_run OR linked.session_id=selected_session)
+          AND NOT EXISTS (
+            SELECT FROM control_plane.subjects member
+            WHERE member.organization_id=tenant AND member.id=actor AND member.ref=ANY(room.user_refs)
+              AND control_plane.chat_project_access(tenant,actor,room.project_id)
+          )
+    ) THEN RETURN false; END IF;
+$guard$ || marker);
+    IF repaired=original THEN RAISE EXCEPTION 'Missing chat room access check'; END IF;
+    EXECUTE replace(definition,original,repaired);
+    IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid=target AND to_jsonb(p)-'prosrc'=attributes AND p.prosrc=repaired) THEN
+        RAISE EXCEPTION 'Chat room visibility replacement mismatch';
+    END IF;
+END $privacy$;
+-- +goose StatementEnd
 RESET ROLE;
 
 -- +goose Down

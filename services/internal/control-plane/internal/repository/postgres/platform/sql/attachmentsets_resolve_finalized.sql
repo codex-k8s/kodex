@@ -7,6 +7,7 @@ FROM control_plane.attachment_sets attachment_set
 WHERE attachment_set.organization_id = @organization_id::uuid
   AND attachment_set.project_id IS NOT DISTINCT FROM NULLIF(@project_id, '')::uuid
   AND attachment_set.ref = @attachment_set_ref
+  AND attachment_set.created_by = @actor_id::uuid
   AND attachment_set.state = 'FINALIZED'
   AND attachment_set.purpose = @purpose
   AND NOT EXISTS (

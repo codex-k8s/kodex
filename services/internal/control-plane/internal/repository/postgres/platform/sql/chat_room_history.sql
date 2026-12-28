@@ -26,20 +26,23 @@ JOIN control_plane.runs r ON r.id=d.run_id AND r.organization_id=d.organization_
 JOIN control_plane.agents a ON a.organization_id=@tenant AND a.project_id=r.project_id AND a.ref=d.agent_ref
 JOIN control_plane.sessions run_session ON run_session.id=r.session_id AND run_session.organization_id=@tenant
 LEFT JOIN LATERAL (
-    SELECT string_agg(parts.content,E'\n\n' ORDER BY parts.sequence) AS body
-    FROM (
-        SELECT DISTINCT ON (event.safe_delta #>> '{Message,Ref}')
-               event.safe_delta #>> '{Message,Text}' AS content, event.sequence
-        FROM control_plane.session_turns initial
-        JOIN control_plane.run_events event ON event.organization_id=r.organization_id AND event.project_id=r.project_id
-          AND event.root_run_id=r.id AND event.safe_delta #>> '{Execution,RunRef}'=r.ref
-          AND event.safe_delta #>> '{Execution,SessionRef}'=run_session.ref
-          AND event.safe_delta #>> '{Execution,TurnRef}'=initial.ref
-        WHERE initial.session_id=r.session_id AND initial.run_id=r.id AND initial.turn_number=1
-          AND event.safe_delta #>> '{Message,Source,Origin}'='ORDINARY'
-          AND event.safe_delta #>> '{Message,Phase}'='FINAL'
-          AND event.safe_delta #>> '{Message,Text}'<>''
-        ORDER BY event.safe_delta #>> '{Message,Ref}', event.sequence DESC
-    ) parts
+    -- При смене аренды исполнитель может выпустить ещё один FINAL с другим ref.
+    -- Публикуем только последний ответ успешно завершённого хода.
+    SELECT event.safe_delta #>> '{Message,Text}' AS body
+    FROM control_plane.session_turns initial
+    JOIN control_plane.run_nodes node ON node.organization_id=r.organization_id AND node.run_id=r.id
+      AND node.turn_id=initial.id AND node.type='AGENT_EXECUTION' AND node.state='SUCCEEDED'
+    JOIN control_plane.run_events event ON event.organization_id=r.organization_id AND event.project_id=r.project_id
+      AND event.root_run_id=r.id AND event.safe_delta #>> '{Execution,RunRef}'=r.ref
+      AND event.safe_delta #>> '{Execution,SessionRef}'=run_session.ref
+      AND event.safe_delta #>> '{Execution,TurnRef}'=initial.ref
+      AND event.safe_delta #>> '{Execution,NodeRef}'=node.ref
+      AND event.safe_delta #>> '{Execution,Attempt}'=node.attempt::text
+    WHERE initial.session_id=r.session_id AND initial.run_id=r.id AND initial.turn_number=1
+      AND r.state='SUCCEEDED'
+      AND event.safe_delta #>> '{Message,Source,Origin}'='ORDINARY'
+      AND event.safe_delta #>> '{Message,Phase}'='FINAL'
+      AND event.safe_delta #>> '{Message,Text}'<>''
+    ORDER BY event.sequence DESC LIMIT 1
 ) answer ON true
 ORDER BY 6 DESC,1 DESC

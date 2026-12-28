@@ -353,7 +353,7 @@ func (repository *Repository) resolveFinalizedAttachmentSet(ctx context.Context,
 		return sealedAttachmentSet{}, nil
 	}
 	var item sealedAttachmentSet
-	if err := tx.QueryRow(ctx, queryAttachmentSetsResolveFinalized, pgx.StrictNamedArgs{
+	if err := tx.QueryRow(ctx, queryAttachmentSetsResolveFinalized, pgx.StrictNamedArgs{"actor_id": current.actorID,
 		"organization_id": current.organizationID, "project_id": projectID,
 		"attachment_set_ref": ref, "purpose": purpose,
 	}).Scan(&item.ID, &item.Ref, &item.ManifestDigest, &item.Purpose, &item.ItemCount, &item.TotalSizeBytes, &item.MaxSizeBytes); err != nil {

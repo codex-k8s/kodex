@@ -13,6 +13,10 @@ JOIN control_plane.runs r ON r.organization_id=s.organization_id AND r.project_i
 JOIN control_plane.agents a ON a.organization_id=s.organization_id AND a.project_id=s.project_id AND a.ref=s.target_ref
 LEFT JOIN control_plane.chat_shares sh ON sh.organization_id=s.organization_id AND sh.author_id=s.created_by AND sh.session_id=s.id
 WHERE s.organization_id=@organization_id::uuid AND s.target_type='AGENT'
+  AND NOT EXISTS (
+      SELECT 1 FROM control_plane.chat_room_dispatches d
+      WHERE d.organization_id=s.organization_id AND d.run_id=r.id
+  )
   AND (@session_ref::text='' OR s.ref=@session_ref)
   AND (@project_ref::text='' OR p.ref=@project_ref)
   AND (@cursor::text='' OR s.ref>@cursor)

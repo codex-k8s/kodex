@@ -138,12 +138,12 @@ func (repository *Repository) GetSkillBundle(ctx context.Context, principal valu
 }
 
 // resolveSkillFiles validates bounded UTF-8 metadata and file paths, copies and sorts file
-// entries, and resolves exact positive artifact revisions after artifact.view checks. It requires
+// entries, and resolves exact positive artifact revisions after artifact.view and artifact.bind checks. It requires
 // ACTIVE artifacts, per-file size at most 32 MiB and total size at most 64 MiB before hashing the
 // specification. The scanned antivirus state is not an admission check here; errors may accompany
 // a partially resolved copy.
 // resolveSkillFiles проверяет ограничения UTF-8 метаданных и пути файлов, копирует и сортирует
-// записи, затем разрешает точные положительные ревизии артефактов после artifact.view. Требует
+// записи, затем разрешает точные положительные ревизии артефактов после artifact.view и artifact.bind. Требует
 // ACTIVE, размер каждого файла до 32 МиБ и общий размер до 64 МиБ перед вычислением дайджеста
 // спецификации. Прочитанный антивирусный статус здесь не является проверкой допуска; при ошибке
 // копия может быть частично разрешена.
@@ -167,6 +167,9 @@ func (repository *Repository) resolveSkillFiles(ctx context.Context, tx pgx.Tx, 
 			return specification, "", errs.ErrInvalid
 		}
 		if err := repository.requireAccess(ctx, tx, current, "artifact.view", entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "ARTIFACT", ResourceRef: file.ArtifactRef}); err != nil {
+			return specification, "", err
+		}
+		if err := repository.requireAccess(ctx, tx, current, "artifact.bind", entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "ARTIFACT", ResourceRef: file.ArtifactRef}); err != nil {
 			return specification, "", err
 		}
 		var scan, state string
