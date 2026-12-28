@@ -498,10 +498,33 @@ class ImageUpgradeTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
                 upgrade.validate(forward | {'from_schema_heads': forward['from_schema_heads'] | {'control-plane': invalid}})
 
+    def test_room_bundle_matches_all_independent_catalog_measurements(self):
+        directory = Path(__file__).resolve().parents[2] / 'services/internal/control-plane/internal/repository/postgres/platform/testdata'
+        previous = None
+        for name in ('chat_shares', 'chat_overview', 'private_files', 'chat_rooms', 'support_views', 'chat_room_outputs'):
+            with self.subTest(name=name):
+                measured = json.loads((directory / f'{name}_catalog.json').read_bytes())
+                version = measured['version']
+                self.assertEqual(upgrade.EXACT_CATALOG_PROOFS[version], (measured['historyDigest'], {
+                    'plain': measured['catalogDigest'], 'backup': measured['backupCatalogDigest'],
+                }))
+                if previous:
+                    self.assertEqual(upgrade.EXACT_CATALOG_FORWARD[version], (previous,))
+                previous = version
+        self.assertEqual(upgrade.combined_predecessor(previous), upgrade.CHAT_SHARING_IMAGE_SCHEMA)
+        self.assertEqual(previous, upgrade.CURRENT_IMAGE_SCHEMA)
+
     def test_each_schema_requires_its_proved_predecessor(self):
         for target, predecessor, skipped in (
-            (upgrade.CURRENT_IMAGE_SCHEMA, upgrade.PROBE_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
-            (upgrade.CURRENT_IMAGE_SCHEMA, upgrade.PROJECT_FILES_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
+            (upgrade.CHAT_ROOM_OUTPUTS_SCHEMA, upgrade.SUPPORT_VIEWS_SCHEMA, upgrade.CHAT_ROOMS_SCHEMA),
+            (upgrade.CHAT_ROOM_OUTPUTS_SCHEMA, upgrade.CHAT_SHARING_IMAGE_SCHEMA, upgrade.PROBE_IMAGE_SCHEMA),
+            (upgrade.SUPPORT_VIEWS_SCHEMA, upgrade.CHAT_ROOMS_SCHEMA, upgrade.PRIVATE_FILES_SCHEMA),
+            (upgrade.SUPPORT_VIEWS_SCHEMA, upgrade.CHAT_SHARING_IMAGE_SCHEMA, upgrade.PROJECT_FILES_IMAGE_SCHEMA),
+            (upgrade.CHAT_ROOMS_SCHEMA, upgrade.PRIVATE_FILES_SCHEMA, upgrade.CHAT_OVERVIEW_SCHEMA),
+            (upgrade.PRIVATE_FILES_SCHEMA, upgrade.CHAT_OVERVIEW_SCHEMA, upgrade.CHAT_SHARING_IMAGE_SCHEMA),
+            (upgrade.CHAT_OVERVIEW_SCHEMA, upgrade.CHAT_SHARING_IMAGE_SCHEMA, upgrade.PROBE_IMAGE_SCHEMA),
+            (upgrade.CHAT_SHARING_IMAGE_SCHEMA, upgrade.PROBE_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
+            (upgrade.CHAT_SHARING_IMAGE_SCHEMA, upgrade.PROJECT_FILES_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
             (upgrade.PROBE_IMAGE_SCHEMA, upgrade.PROJECT_FILES_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
             (upgrade.PROJECT_FILES_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA, upgrade.AVAILABILITY_IMAGE_SCHEMA),
             (upgrade.RUN_VISIBILITY_SCHEMA, upgrade.AVAILABILITY_IMAGE_SCHEMA, upgrade.REHEARSAL_IMAGE_SCHEMA),
