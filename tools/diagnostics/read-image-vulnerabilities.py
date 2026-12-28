@@ -348,19 +348,29 @@ def validate_chain(pod, replica_set, deployment, expected_uid):
             pod.get("dataPVC") == [DEPLOYMENT], "REGISTRY_POD_NOT_READY")
 
 
+def private_config(path):
+    config = os.lstat(path)
+    require(stat.S_ISREG(config.st_mode) and config.st_uid == os.getuid() and
+            stat.S_IMODE(config.st_mode) == 0o600, "INVALID_KUBECONFIG_METADATA")
+
+
+def registry_binding(options):
+    require(options.context == "k3d-kodex" and UID.fullmatch(options.deployment_uid) and
+            options.kubeconfig == "/home/s/.kube/config", "INVALID_REGISTRY_BINDING")
+    private_config(options.kubeconfig)
+
+
 class Registry:
-    def __init__(self, options):
-        require(options.context == "k3d-kodex" and UID.fullmatch(options.deployment_uid) and
-                options.kubeconfig == "/home/s/.kube/config", "INVALID_REGISTRY_BINDING")
-        config = os.lstat(options.kubeconfig)
-        require(stat.S_ISREG(config.st_mode) and config.st_uid == os.getuid() and
-                stat.S_IMODE(config.st_mode) == 0o600,
-                "INVALID_KUBECONFIG_METADATA")
+    def __init__(self, options, *, _snapshot=None):
+        registry_binding(options)
+        if _snapshot is not None:
+            private_config(_snapshot)
         self.expected_uid = options.deployment_uid
         self.command = ["kubectl", "--context", options.context, "--namespace", NAMESPACE,
                         "--request-timeout=10s"]
         self.environment = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                            "HOME": "/home/s", "KUBECONFIG": options.kubeconfig, "LANG": "C"}
+                            "HOME": "/home/s", "KUBECONFIG": _snapshot if _snapshot is not None else options.kubeconfig,
+                            "LANG": "C"}
         self.deadline = time.monotonic() + 180
         names = decode(self.call(["get", "pods", "--selector",
                                  "app.kubernetes.io/name=kodex-image-registry,kodex.dev/registry-scope=evidence",
@@ -549,6 +559,28 @@ def summary(report, receipt):
             "fixSemantics": "REPORTED_RANGE_NOT_RUNTIME_PIN"}
 
 
+def diagnostic_result(options, *, _snapshot=None):
+    """Возвращает только ограниченную сводку. CLI и настольный мастер проверяют одни и те же слои."""
+    require(ARTIFACT.fullmatch(options.artifact_ref) and DIGEST.fullmatch(options.image_digest) and
+            SHA.fullmatch(options.vulnerability_sha256) and
+            (options.evidence_manifest_digest is None or DIGEST.fullmatch(options.evidence_manifest_digest)),
+            "INVALID_EVIDENCE_BINDING")
+    registry = Registry(options, _snapshot=_snapshot)
+    manifest, receipt, report = read_evidence(registry, options.artifact_ref, options.image_digest,
+                                             options.vulnerability_sha256, options.evidence_manifest_digest,
+                                             options.projection_sha256, options.admission_receipt_sha256,
+                                             options.risk_acceptance_sha256)
+    output = {"schema": "kodex.dev/image-vulnerability-readback/v1", "artifactRef": options.artifact_ref,
+              "imageDigest": options.image_digest, "vulnerabilityEvidenceSha256": options.vulnerability_sha256,
+              "evidenceManifestDigest": manifest, "projectionSha256": options.projection_sha256,
+              "admissionReceiptSha256": options.admission_receipt_sha256,
+              "proof": "OWNER_EXPECTED_CONTENT_HASH_BOUND_DIAGNOSTIC_NOT_SIGNATURE_VERIFICATION",
+              **summary(report, receipt)}
+    encoded = json.dumps(output, separators=(",", ":"), sort_keys=True)
+    require(len(encoded) <= 262144, "SAFE_SUMMARY_EXCEEDS_BOUND")
+    return encoded
+
+
 def main(argv=None):
     parser = ClosedParser(description="Bounded read-only admission vulnerability evidence diagnostic")
     parser.add_argument("--context", required=True)
@@ -563,24 +595,7 @@ def main(argv=None):
     parser.add_argument("--risk-acceptance-sha256", default="")
     options = parser.parse_args(argv)
     try:
-        require(ARTIFACT.fullmatch(options.artifact_ref) and DIGEST.fullmatch(options.image_digest) and
-                SHA.fullmatch(options.vulnerability_sha256) and
-                (options.evidence_manifest_digest is None or DIGEST.fullmatch(options.evidence_manifest_digest)),
-                "INVALID_EVIDENCE_BINDING")
-        registry = Registry(options)
-        manifest, receipt, report = read_evidence(registry, options.artifact_ref, options.image_digest,
-                                                 options.vulnerability_sha256, options.evidence_manifest_digest,
-                                                 options.projection_sha256, options.admission_receipt_sha256,
-                                                 options.risk_acceptance_sha256)
-        output = {"schema": "kodex.dev/image-vulnerability-readback/v1", "artifactRef": options.artifact_ref,
-                  "imageDigest": options.image_digest, "vulnerabilityEvidenceSha256": options.vulnerability_sha256,
-                  "evidenceManifestDigest": manifest, "projectionSha256": options.projection_sha256,
-                  "admissionReceiptSha256": options.admission_receipt_sha256,
-                  "proof": "OWNER_EXPECTED_CONTENT_HASH_BOUND_DIAGNOSTIC_NOT_SIGNATURE_VERIFICATION",
-                  **summary(report, receipt)}
-        encoded = json.dumps(output, separators=(",", ":"), sort_keys=True)
-        require(len(encoded) <= 262144, "SAFE_SUMMARY_EXCEEDS_BOUND")
-        print(encoded)
+        print(diagnostic_result(options))
         return 0
     except Rejected as error:
         print("Image vulnerability diagnostic failed: " + str(error), file=sys.stderr)
