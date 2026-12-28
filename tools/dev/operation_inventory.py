@@ -254,11 +254,11 @@ PROFILES.update({
         "Настольный. Проверка отпечатка и EMPTY_TARGETS_READY для изолированных целей стенда",
         "test_portable_backup_catalog.py и go test ./internal/runner в backup-controller"),
     "пробное восстановление": ("Выполнить пробное восстановление из репозитория в изолированные цели",
-        "Реквизиты репозитория и целей, действующий допуск владельца к пробе",
+        "Оператор отдельного стенда с правом создать Job и проверить неизменяемый Secret допуска владельца",
         "Мастер → Цели пробы → Копирование и хранение в S3 → Восстановить в изолированные цели стенда",
-        "backup-controller preflight-restore → restore-drill-reviewed → общая с restore-drill проба → inspect-restore-drill",
-        "Настольный. Пустота целей, ID и срок допуска, точная версия манифеста под блокировкой и чтение квитанции",
-        "test_portable_backup_run.py, test_portable_restore_targets.py, test_portable_backup_catalog.py, go test ./internal/runner в backup-controller"),
+        "portable_restore_authority → Job preflight-restore → Job restore-drill-reviewed → общая с restore-drill проба",
+        "Настольный. Сверка UID стенда и заданий, пустоты целей, идентификаторов и срока допуска, версии манифеста и квитанции",
+        "test_portable_restore_authority.py, test_portable_backup_run.py, test_portable_restore_targets.py, go test ./internal/runner в backup-controller"),
     "чтение пробы": ("Проверить запись пробы по идентификаторам копии, восстановления, допуска и отпечатку целей",
         "Чтение репозитория и независимый план пробы",
         "Мастер → Цели пробы → Копии в S3 → Открыть копию → Сверить квитанцию пробы",
@@ -904,6 +904,7 @@ def registered_paths():
             "materialize-secrets.sh reconcile-pull-docker-config.sh"
         ),
         "обслуживание": "portable_policy.py",
+        "пробное восстановление": "portable_restore_authority.py",
         "параметры поставки": (
             "buildkit_runtime_profile.py clamav_profile.py component_image_profile.py dns-address-normalization.sh "
             "image_policy_inputs.py kubernetes_api_profile.py load-env.sh local_object_storage_tls.py "
@@ -1540,7 +1541,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.16.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.17.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "

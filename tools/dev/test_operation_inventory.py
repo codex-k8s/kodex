@@ -290,6 +290,7 @@ class RepositoryInventoryTest(unittest.TestCase):
             command = name + "-reviewed"
             self.assertEqual(self.entries[BACKUP, name], self.entries[BACKUP, command])
             self.assertEqual(self.entries[BACKUP, command], self.entries["tools/install/portable_backup_run.py", command])
+        self.assertEqual(self.paths["tools/install/portable_restore_authority.py"], self.entries[BACKUP, "restore-drill-reviewed"])
         self.assertEqual(self.entries[BACKUP, "serve"], "фоновый резерв")
         self.assertEqual(self.entries[BACKUP, "backup"], "резерв по запросу")
         self.assertEqual(self.entries[BACKUP, "inspect-verification"], "чтение резерва")
