@@ -42,9 +42,9 @@ export function refreshAPIRules(policy, endpointIPs, endpointPorts) {
 
 async function main(args) {
   const mode = args.shift(), options = {};
-  while (args.length) { const key = args.shift(); requireValue(["--plan", "--output", "--approved-plan-sha", "--edge-plan", "--edge-plan-sha"].includes(key) &&
+  while (args.length) { const key = args.shift(); requireValue(["--plan", "--output", "--approved-plan-sha", "--edge-plan", "--edge-plan-sha", "--reviewed-endpoints-sha256"].includes(key) &&
     !Object.hasOwn(options, key) && args.length, "API_EGRESS_ARGUMENTS_INVALID"); options[key] = args.shift(); }
-  requireValue(["plan", "reconcile", "install-timer"].includes(mode), "API_EGRESS_ARGUMENTS_INVALID");
+  requireValue(["plan", "reconcile", "install-timer", "readback", "timer-readback"].includes(mode), "API_EGRESS_ARGUMENTS_INVALID");
   const env = Object.fromEntries(["HOME", "PATH", "LANG", "KUBECONFIG", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].filter(k => process.env[k]).map(k => [k, process.env[k]]));
   const run = async (command, argv, input) => {
     try { const pending = execute(command, argv, { env, timeout: 25000, maxBuffer: 4 << 20 });
@@ -70,22 +70,33 @@ async function main(args) {
     policies: policies.map(p => ({ name: p.metadata.name, uid: p.metadata.uid })).sort((a, b) => a.name.localeCompare(b.name)) };
   requireValue(snapshot.policies.length >= 5 && snapshot.policies.length <= 9 && snapshot.policies.every(p => p.uid) &&
     [...bindings.keys()].slice(0, 5).every(name => policies.some(p => p.metadata.name === name)), "API_EGRESS_POLICY_SET_INCOMPLETE");
+  const endpointPin = fingerprint({endpointIPs, endpointPorts});
+  if (options["--reviewed-endpoints-sha256"] !== undefined)
+    requireValue(options["--reviewed-endpoints-sha256"] === endpointPin, "API_EGRESS_DESTINATIONS_CHANGED");
   if (mode === "plan") {
     requireValue(options["--output"], "API_EGRESS_OUTPUT_REQUIRED");
     const output = await open(options["--output"], "wx", 0o600);
     try { await output.writeFile(JSON.stringify(snapshot)); await output.sync(); } finally { await output.close(); }
-    process.stdout.write(JSON.stringify({ status: "PASS", phase: "PLAN_ONLY", planSHA256: fingerprint(snapshot), policyCount: policies.length }) + "\n"); return;
+    process.stdout.write(JSON.stringify({ status: "PASS", phase: "PLAN_ONLY", planSHA256: fingerprint(snapshot), endpointIPs, endpointPorts, policyCount: policies.length }) + "\n"); return;
   }
   const plan = await readPrivateJSON(options["--plan"]);
   requireValue(equal(plan, snapshot) && options["--approved-plan-sha"] === fingerprint(plan), "API_EGRESS_PLAN_OR_APPROVAL_DRIFT");
-  if (mode === "install-timer") {
+  if (mode === "readback" || mode === "timer-readback") {
+    requireValue(policies.every(p => equal(refreshAPIRules(p, endpointIPs, endpointPorts), p.spec)), "API_EGRESS_READBACK_MISMATCH");
+    if (mode === "readback") {
+      process.stdout.write(JSON.stringify({status:"PASS", phase:"EXACT_API_DESTINATIONS", policyCount: policies.length}) + "\n");
+      return;
+    }
+  }
+  if (mode === "install-timer" || mode === "timer-readback") {
     const script = fileURLToPath(import.meta.url), file = options["--plan"], home = homedir(), account = userInfo();
     requireValue([script, file, home, process.execPath].every(v => /^\/[A-Za-z0-9_.@/-]+$/.test(v)) &&
       account.uid === process.getuid() && account.uid > 0 && /^[a-z_][a-z0-9_-]*$/.test(account.username), "API_EGRESS_USER_IDENTITY_INVALID");
     const key = `${home}/.kube/config`, metadata = await lstat(key);
     requireValue(metadata.isFile() && !metadata.isSymbolicLink() && metadata.uid === account.uid && (metadata.mode & 0o777) === 0o600,
       "API_EGRESS_OPERATOR_KUBECONFIG_INVALID");
-    const dir = `${home}/.config/systemd/user`; await mkdir(dir, { recursive: true, mode: 0o700 });
+    const dir = `${home}/.config/systemd/user`;
+    if (mode === "install-timer") await mkdir(dir, { recursive: true, mode: 0o700 });
     const directoryMetadata = await lstat(dir);
     requireValue(directoryMetadata.isDirectory() && !directoryMetadata.isSymbolicLink() && directoryMetadata.uid === account.uid &&
       (directoryMetadata.mode & 0o022) === 0, "API_EGRESS_USER_UNIT_DIRECTORY_INVALID");
@@ -106,8 +117,27 @@ async function main(args) {
       let handle;
       try { handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW); }
       catch (e) { if (e.code !== "ENOENT") throw e; }
+      requireValue(handle || mode === "install-timer", "API_EGRESS_USER_UNIT_MISSING");
       if (handle) { try { const stat = await handle.stat(); requireValue(stat.isFile() && stat.uid === account.uid && stat.nlink === 1 &&
         await handle.readFile("utf8") === body, "API_EGRESS_USER_UNIT_COLLISION"); } finally { await handle.close(); } }
+    }
+    if (mode === "timer-readback") {
+      requireValue((await run("loginctl", ["show-user", account.username, "--property=Linger", "--value"])).trim() === "yes",
+        "API_EGRESS_LINGER_NOT_ENABLED");
+      for (const name of Object.keys(units)) {
+        const show = async property => (await run("systemctl", ["--user", "show", name, "--property=" + property, "--value"])).trim();
+        requireValue(await show("FragmentPath") === `${dir}/${name}` && await show("DropInPaths") === "" &&
+          await show("NeedDaemonReload") === "no", "API_EGRESS_USER_UNIT_DRIFT");
+        if (name.endsWith(".timer")) {
+          requireValue(await show("ActiveState") === "active" && await show("UnitFileState") === "enabled",
+            "API_EGRESS_TIMER_NOT_ACTIVE");
+        } else {
+          requireValue(await show("Result") === "success" && Number(await show("ExecMainExitTimestampMonotonic")) > 0,
+            "API_EGRESS_SERVICE_NOT_VERIFIED");
+        }
+      }
+      process.stdout.write(JSON.stringify({status:"PASS", phase:"OPERATOR_TIMER_VERIFIED", policyCount: policies.length}) + "\n");
+      return;
     }
     for (const [name, body] of Object.entries(units)) {
       try { const handle = await open(`${dir}/${name}`, "wx", 0o644); try { await handle.writeFile(body); await handle.sync(); } finally { await handle.close(); } }
@@ -116,6 +146,17 @@ async function main(args) {
     if ((await run("loginctl", ["show-user", account.username, "--property=Linger", "--value"])).trim() !== "yes")
       await run("sudo", ["-n", "loginctl", "enable-linger", account.username]);
     await run("systemctl", ["--user", "daemon-reload"]);
+    for (const [name, body] of Object.entries(units)) {
+      const file = await open(`${dir}/${name}`, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        const stat = await file.stat();
+        requireValue(stat.isFile() && stat.uid === account.uid && stat.nlink === 1 && (stat.mode & 0o022) === 0 &&
+          await file.readFile("utf8") === body &&
+          (await run("systemctl", ["--user", "show", name, "--property=FragmentPath", "--value"])).trim() === `${dir}/${name}` &&
+          (await run("systemctl", ["--user", "show", name, "--property=DropInPaths", "--value"])).trim() === "",
+          "API_EGRESS_USER_UNIT_DRIFT");
+      } finally { await file.close(); }
+    }
     const timers = Object.keys(units).filter(n => n.endsWith(".timer"));
     await run("systemctl", ["--user", "enable", "--now", ...timers]);
     const starts = await Promise.allSettled(timers.map(n => run("systemctl", ["--user", "start", n.replace(/\.timer$/, ".service")])));

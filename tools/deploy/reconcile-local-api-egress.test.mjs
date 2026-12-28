@@ -23,3 +23,50 @@ test("unknown workload, port, selectors, except ranges and incomplete discovery 
   for (const [ips, ports] of [[[], [6443]], [["invalid"], [6443]], [["172.19.0.4"], [443]], [["172.19.0.4", "172.19.0.4"], [6443]]])
     assert.throws(() => refreshAPIRules(fixture(), ips, ports));
 });
+
+test("таймер хранит постоянный kubeconfig и проверяет активную службу без повторной установки", async t => {
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { fileURLToPath } = await import("node:url");
+  const { fingerprint } = await import("../release/stable-inventory.mjs");
+  const home = mkdtempSync(join(tmpdir(), "api-timer-"));
+  t.after(() => rmSync(home, { recursive:true, force:true }));
+  const bin = join(home, "bin"), key = join(home, ".kube/config"), plan = join(home, "plan.json");
+  mkdirSync(bin); mkdirSync(join(home, ".kube")); writeFileSync(key, "synthetic", { mode:0o600 });
+  const commands = {
+    kubectl: `const args = process.argv.slice(2);
+      const data = args.includes("networkpolicies") ? {items:["control-plane","runtime-controller","secret-broker","session-archive","image-admission-controller"].map((n,i) => ({
+        metadata:{namespace:"kodex-system",uid:"policy-"+i,name:["control-plane-exact-runtime-paths","runtime-controller-exact-paths","secret-broker-exact-runtime-paths","session-archive-exact-paths","kodex-image-admission-controller-exact-paths"][i]},
+        spec:{podSelector:{matchLabels:{"app.kubernetes.io/name":n}},egress:[{ports:[{port:6443,protocol:"TCP"}],to:[{ipBlock:{cidr:"192.0.2.1/32"}}]}]}}))} :
+        args.includes("endpointslices") ? {items:[{addressType:"IPv4", endpoints:[{conditions:{ready:true},addresses:["192.0.2.1"]}],ports:[{port:6443}]}]} :
+        args.includes("nodes") ? {items:[{status:{conditions:[{type:"Ready",status:"True"}],addresses:[{type:"InternalIP",address:"192.0.2.1"}]}}]} :
+        {metadata:{uid:args.includes("kube-system")?"cluster":"namespace"}};
+      console.log(JSON.stringify(data));`,
+    loginctl: 'console.log("yes")',
+    systemctl: `const args = process.argv.slice(2);
+      if(args.includes("show")){
+        const properties = {FragmentPath:process.env.HOME+"/.config/systemd/user/"+args[2],DropInPaths:"",NeedDaemonReload:"no",
+          ActiveState:"active",UnitFileState:"enabled",Result:"success",ExecMainExitTimestampMonotonic:"123"};
+        console.log(properties[args[3].split("=")[1]]);
+      } else require("node:fs").appendFileSync(process.env.HOME+"/effects",args.join(" ")+"\\n");`,
+  };
+  for (const [name, body] of Object.entries(commands))
+    writeFileSync(join(bin,name), "#!" + process.execPath + "\n" + body, {mode:0o700});
+  const script = fileURLToPath(new URL("./reconcile-local-api-egress.mjs", import.meta.url));
+  const run = (...args) => JSON.parse(execFileSync(process.execPath,[script,...args],
+    {env:{HOME:home,PATH:bin,KUBECONFIG:key},timeout:15000,stdio:"pipe"}));
+  const reviewed = run("plan","--output",plan);
+  const options = ["--plan",plan,"--approved-plan-sha",reviewed.planSHA256];
+  assert.throws(() => run("install-timer",...options,"--reviewed-endpoints-sha256","0".repeat(64)));
+  const endpoints = fingerprint({endpointIPs:reviewed.endpointIPs,endpointPorts:reviewed.endpointPorts});
+  assert.equal(run("install-timer",...options,"--reviewed-endpoints-sha256",endpoints).phase,"OPERATOR_TIMER_INSTALLED");
+  const unit = join(home,".config/systemd/user/kodex-api-egress-reconcile.service");
+  assert.ok(readFileSync(unit,"utf8").includes("KUBECONFIG="+key+"\n"));
+  const events = readFileSync(join(home,"effects"),"utf8");
+  assert.equal(run("timer-readback",...options).phase,"OPERATOR_TIMER_VERIFIED");
+  writeFileSync(unit,"replaced");
+  assert.throws(() => run("timer-readback",...options));
+  assert.equal(readFileSync(join(home,"effects"),"utf8"),events);
+});

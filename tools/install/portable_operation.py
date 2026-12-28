@@ -29,12 +29,18 @@ class Review:
     binding: tuple = field(repr=False)
 
 
-def invoke(argv, timeout, *, cwd=wizard.ROOT, keep=4096, payload=None, kubeconfig=None, accept_status=None, tls=None):
+def invoke(argv, timeout, *, cwd=wizard.ROOT, keep=4096, payload=None, kubeconfig=None, accept_status=None, tls=None,
+           owner_approval=False, user_bus=False):
     """Фиксированный вызов из доверенного обработчика. В окно не передаются вывод и ошибки процесса."""
     env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG") if key in os.environ}
     env.update(KUBECTL_KUBERC="false", KUBERC="off", PYTHONDONTWRITEBYTECODE="1")
     if kubeconfig:
         env["KUBECONFIG"] = kubeconfig
+    if owner_approval:
+        wizard.require(os.environ.get("KODEX_OWNER_APPROVED") == "true", INVALID)
+        env["KODEX_OWNER_APPROVED"] = os.environ["KODEX_OWNER_APPROVED"]
+    if user_bus:
+        env.update({key: os.environ[key] for key in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS") if key in os.environ})
     if tls:
         wizard.require(tls.keys() <= wizard.TLS_IPS.keys(), INVALID)
         for key, value in tls.items():

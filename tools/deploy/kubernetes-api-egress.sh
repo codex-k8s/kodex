@@ -16,11 +16,13 @@ kube_context=""
 target_namespace=""
 policy_name=""
 pod_selector=""
+reviewed_render=""
 while (($#)); do
   case "$1" in
     --context) kube_context="${2:-}"; shift 2 ;;
     --namespace) target_namespace="${2:-}"; shift 2 ;;
     --policy) policy_name="${2:-}"; shift 2 ;;
+    --reviewed-render-sha256) reviewed_render="${2:-}"; shift 2 ;;
     --pod-selector) pod_selector="${2:-}"; shift 2 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -121,6 +123,10 @@ case "$command_name" in
     rendered_dir="$(mktemp -d)"
     trap 'rm -rf -- "$rendered_dir"' EXIT
     render >"$rendered_dir/networkpolicy.yaml"
+    if [[ -n "$reviewed_render" && "$(sha256sum "$rendered_dir/networkpolicy.yaml" | cut -d' ' -f1)" != "$reviewed_render" ]]; then
+      printf '%s\n' 'reviewed API egress render changed' >&2
+      exit 1
+    fi
     kubectl --context "$kube_context" apply --server-side --field-manager=kodex-kubernetes-api-egress -f "$rendered_dir/networkpolicy.yaml"
     kubectl --context "$kube_context" diff -f "$rendered_dir/networkpolicy.yaml" >/dev/null
     ;;
