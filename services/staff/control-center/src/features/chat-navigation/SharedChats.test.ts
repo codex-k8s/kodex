@@ -7,6 +7,7 @@ import {
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { i18n } from "@/app/i18n";
+import { AppProblem } from "@/shared/api/problem";
 import { apiResponse } from "@/test-utils/api-response";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 import SharedChats from "./SharedChats.vue";
@@ -125,4 +126,56 @@ it("включает обзор только явно и убирает преж
   expect(
     reads.listSharedChats.mock.calls.map(([options]) => options.query.overview),
   ).toEqual([undefined, true, undefined]);
+});
+
+it("после отзыва обзора скрывает управление и заново загружает обычную выдачу", async () => {
+  const ordinary = { canOverview: true, items: [] };
+  const entry = { sessionRef: "private", title: "Только для проверки" };
+  const allowed = { sessionRef: "member", title: "С общим доступом" };
+  reads.listSharedChats
+    .mockImplementationOnce(() => apiResponse(ordinary))
+    .mockImplementationOnce(() =>
+      apiResponse({ canOverview: true, items: [entry] }),
+    )
+    .mockRejectedValueOnce(
+      new AppProblem({
+        code: "FORBIDDEN",
+        kind: "forbidden",
+        status: 403,
+        retryable: false,
+      }),
+    )
+    .mockImplementation(() =>
+      apiResponse({ canOverview: false, items: [allowed] }),
+    );
+  const state = await view();
+  state.overview.value = true;
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.list.value).toEqual([entry]);
+  await vi.advanceTimersByTimeAsync(10002);
+  expect(state.canOverview.value).toBe(false);
+  expect(state.overview.value).toBe(false);
+  expect(state.list.value).toEqual([allowed]);
+  expect(
+    reads.listSharedChats.mock.calls.map(([options]) => options.query.overview),
+  ).toEqual([undefined, true, true, undefined]);
+});
+
+it("скрывает переключатель при отзыве доступа к обычному списку", async () => {
+  reads.listSharedChats
+    .mockImplementationOnce(() => apiResponse({ canOverview: true, items: [] }))
+    .mockRejectedValueOnce(
+      new AppProblem({
+        code: "FORBIDDEN",
+        kind: "forbidden",
+        status: 403,
+        retryable: false,
+      }),
+    );
+  const state = await view();
+  expect(state.canOverview.value).toBe(true);
+  await vi.advanceTimersByTimeAsync(10002);
+  expect(state.canOverview.value).toBe(false);
+  expect(state.overview.value).toBe(false);
+  expect(reads.listSharedChats).toHaveBeenCalledTimes(2);
 });

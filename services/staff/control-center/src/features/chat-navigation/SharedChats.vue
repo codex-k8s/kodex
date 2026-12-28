@@ -27,6 +27,7 @@ const search = ref("");
 const canOverview = ref(false);
 // Режим открывается только явным действием в этом окне, без сохранения в URL.
 const overview = ref(false);
+const overviewRevoked = ref(false);
 const list = ref<SharedChat[]>([]);
 const chat = ref<SharedChat>();
 const messages = ref<SharedChatMessage[]>([]);
@@ -95,6 +96,7 @@ async function load(more = false) {
       );
       if (active.signal.aborted) return;
       canOverview.value = !supportReadOnly && data.canOverview;
+      if (canOverview.value) overviewRevoked.value = false;
       if (
         !more &&
         data.items.every(
@@ -163,6 +165,12 @@ async function load(more = false) {
     if (!active.signal.aborted) {
       clear();
       problem.value = asProblem(error);
+      if (directory.value && denied.value) {
+        canOverview.value = false;
+        // Изменение режима сбрасывает курсор и отдельно запрашивает обычную выдачу.
+        overviewRevoked.value = overview.value;
+        overview.value = false;
+      }
     }
   } finally {
     if (!active.signal.aborted) {
@@ -176,6 +184,7 @@ watch(
   () => props.projectRef,
   () => {
     canOverview.value = false;
+    overviewRevoked.value = false;
     overview.value = false;
   },
   { flush: "sync" },
@@ -215,6 +224,9 @@ onBeforeUnmount(() => {
       </label>
       <p v-if="overview" role="status" class="muted">
         {{ $t("chatShare.overviewHint") }}
+      </p>
+      <p v-else-if="directory && overviewRevoked" role="status" class="muted">
+        {{ $t("chatShare.overviewRevoked") }}
       </p>
       <template v-if="directory">
         <input

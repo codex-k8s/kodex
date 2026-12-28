@@ -1765,6 +1765,8 @@ const ru = {
     manage: "Поделиться чатом",
     inbox: "Доступные мне",
     overview: "Показать все чужие чаты с сотрудниками",
+    overviewRevoked:
+      "Доступ к обзору отозван. В списке остались только чаты, которыми с вами поделились.",
     overviewHint:
       "Просмотр только для чтения. Доступны тексты бесед в разрешённых проектах. Просмотры записываются в журнал аудита.",
     search: "Найти чат, проект, автора или сотрудника",
@@ -8473,6 +8475,8 @@ const en = {
     manage: "Share chat",
     inbox: "Shared with me",
     overview: "Show all other users’ chats with agents",
+    overviewRevoked:
+      "Overview access was revoked. Only chats shared with you are listed.",
     overviewHint:
       "Read-only access to conversations in permitted projects. Views are recorded in the audit log.",
     search: "Find a chat, project, author or agent",
