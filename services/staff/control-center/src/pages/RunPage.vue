@@ -3323,7 +3323,11 @@ onBeforeUnmount(() => {
           @close="gateDialogOpen = false"
         >
           <div class="gate-dialog">
-            <article v-for="gate in openGateList" :key="gate.ref">
+            <article
+              v-for="gate in openGateList"
+              :key="gate.ref"
+              :data-gate-ref="gate.ref"
+            >
               <div class="gate-question">
                 <p class="eyebrow">{{ $t("decisions.question") }}</p>
                 <h2>{{ gateDisplayTitle(gate) }}</h2>

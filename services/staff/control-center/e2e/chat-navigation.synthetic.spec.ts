@@ -1,3 +1,5 @@
+import { approveTestDeliveries } from "./fixtures/mattermost-approval";
+import { grantOperations } from "./fixtures/grant-wizard";
 import { chatRoomScenario } from "./chat-room-scenarios";
 import {
   expect,
@@ -16,6 +18,7 @@ import type {
   ChatPinIdentity,
   ChatPinPage,
   LogicalWork,
+  OwnerGate,
   Project,
   Run,
   RunEvent,
@@ -472,6 +475,7 @@ async function installChatNavigationFixture(
     state: "SUCCEEDED",
     nextActions: ["OPEN", "ADD_TURN"],
   };
+  const deliveryGates: OwnerGate[] = [];
   const continuationGraph: RunGraph = {
     runRef: continuationRun.ref,
     revision: 1,
@@ -1008,7 +1012,9 @@ async function installChatNavigationFixture(
           {
             catalog: {
               runs: runs.map(({ run }) => run),
-              gates: [],
+              gates: deliveryGates.filter(
+                (g) => !input.projectRef || g.projectRef === input.projectRef,
+              ),
               gatesPage: {},
             },
           },
@@ -1071,6 +1077,9 @@ async function installChatNavigationFixture(
   });
   return {
     unexpected,
+    deliveryGates,
+    continuationRun,
+    continuationGraph,
     launches,
     sentMessages,
     continuedTurns,
@@ -3115,3 +3124,143 @@ for (const width of [1440, 390, 320]) {
     expect(unexpected).toEqual([]);
   });
 }
+
+test("решения о доставке подтверждаются раздельно, повторное открытие показывает только действующий сбой", async ({
+  page,
+  context,
+}) => {
+  const {
+    unexpected,
+    deliveryGates: gates,
+    continuationRun: run,
+    continuationGraph: graph,
+  } = await installChatNavigationFixture(context, "CONTINUATION");
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  const deliveries = [
+    ["Основное подключение", grantOperations["mattermost.notifications"]],
+    ["Основное подключение", grantOperations["mattermost.result_mirror"]],
+    ["Проверка отказа", grantOperations["mattermost.notifications"]],
+  ] as const;
+  const channel = "shipment";
+  run.title = "Заказ 347. Подготовь отчёт.";
+  gates.push(
+    ...deliveries.map<OwnerGate>(([name, capability], index) => ({
+      ref: `gate_mm_${String(index)}`,
+      scopeKind: "PROJECT",
+      organizationRef: bootstrap.organizationRef,
+      projectRef: alpha.project.ref,
+      runRef: run.ref,
+      nodeRef: `node_mm_${String(index)}`,
+      version: 1,
+      title: "i18n:INTERACTION_DELIVERY_GATE_TITLE",
+      contextSummary: [
+        name,
+        channel,
+        capability,
+        run.title,
+        "Расчёт готов",
+      ].join("\n"),
+      consequencesSummary: "i18n:INTERACTION_DELIVERY_GATE_PROMPT",
+      requestedBy: bootstrap.currentUser,
+      allowedDecisions: ["APPROVE", "REJECT", "CANCEL"],
+      state: "OPEN",
+      openedAt: run.createdAt,
+      decisionConsequences: [],
+      nextActions: ["RESOLVE_GATE"],
+    })),
+  );
+  const writes: string[] = [];
+  await page.route("**/api/v1/owner-gates**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/v1/owner-gates" && request.method() === "GET") {
+      const query = new URL(request.url()).searchParams;
+      const open = query.has("states")
+        ? gates.filter((g) => g.state === "OPEN")
+        : gates;
+      return route.fulfill({
+        json: {
+          items: open.slice(0, Number(query.get("pageSize") ?? 100)),
+          total: open.length,
+        },
+      });
+    }
+    const gate = gates.find(
+      (g) => path === `/api/v1/owner-gates/${g.ref}/resolution`,
+    );
+    if (!gate) return route.fallback();
+    expect(request.method()).toBe("POST");
+    expect(request.headers()["if-match"]).toBe('"1"');
+    expect(request.postDataJSON()).toMatchObject({ decision: "APPROVE" });
+    expect(gate.state).toBe("OPEN");
+    writes.push(gate.ref);
+    gate.state = "APPROVED";
+    gate.version++;
+    gate.nextActions = [];
+    gate.decision = "APPROVE";
+    await route.fulfill({ json: { gate, run, graph } });
+  });
+  const path = `/projects/${alpha.project.ref}/runs/${run.ref}`;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(path);
+  await expect(page.locator(".run-workspace-toolbar")).toBeVisible();
+  await expect(
+    approveTestDeliveries(
+      page,
+      alpha.project.ref,
+      run.ref,
+      run.title,
+      "another-channel",
+      deliveries,
+    ),
+  ).rejects.toThrow("Unexpected delivery approval scope");
+  expect(writes).toEqual([]);
+  await approveTestDeliveries(
+    page,
+    alpha.project.ref,
+    run.ref,
+    run.title,
+    channel,
+    deliveries,
+  );
+  expect(writes).toEqual(gates.map((g) => g.ref));
+  const failure = {
+    ref: "idl_delivery",
+    runRef: run.ref,
+    category: "OPTIONAL_INTERACTION_DELIVERY",
+    state: "OPEN",
+    severity: "ERROR",
+    coreAffected: false,
+    createdAt: run.createdAt,
+    safeSummary: "i18n:INTERACTION_DELIVERY_OUTCOME_UNKNOWN",
+    safeNextStep: "i18n:INTERACTION_DELIVERY_RECONCILIATION_REQUIRED",
+  } as const;
+  run.incidents = [failure];
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 840 });
+    await page.goto(width === 390 ? path + "?chat=1" : path);
+    const notice = page.locator(".delivery-notices");
+    await expect(notice).toBeVisible();
+    await expect(notice).toContainText("Исход доставки неизвестен");
+    await expect(notice).toContainText("Требуется сверить исход доставки");
+    await expect(notice).toContainText("Запуск завершён успешно.");
+    expect(
+      await notice.evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth &&
+          el.getBoundingClientRect().right <= window.innerWidth,
+      ),
+    ).toBe(true);
+  }
+  run.incidents = [{ ...failure, state: "RESOLVED" }];
+  await page.reload();
+  await expect(page.locator(".run-page-body")).toBeVisible();
+  await expect(page.locator(".delivery-notices")).toHaveCount(0);
+  expect(writes).toHaveLength(3);
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
