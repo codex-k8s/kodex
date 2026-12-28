@@ -1,5 +1,6 @@
 """Запуск парных тестов в изоляции и сбор фактических результатов по профилям #2531."""
 
+import argparse
 from collections import Counter
 import json
 import os
@@ -54,13 +55,28 @@ def identifiers(suite):
             yield item.id()
 
 
+def groups(index):
+    modules = {}
+    for _, _, cases in index.values():
+        for case in cases:
+            module = case.split(".")[0]
+            key = module.removeprefix("test_portable_").removesuffix("_equivalence")
+            modules.setdefault(key, set()).add(case)
+    return modules
+
+
 def main():
+    index = comparison_index()
+    modules = groups(index)
+    parser = argparse.ArgumentParser(description="Compare desktop and CLI operations in disposable fixtures")
+    parser.add_argument("--group", choices=sorted(modules), help="Run one comparison group")
+    group = parser.parse_args().group
     if not os.environ.get("DISPLAY"):
         raise SystemExit("Xvfb required")
-    index = comparison_index()
-    expected = {name for _, _, cases in index.values() for name in cases}
+    expected = modules[group] if group else set().union(*modules.values())
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, timeout=10).decode().strip()
-    suite = unittest.defaultTestLoader.discover(str(ROOT / "tools/install"), pattern="test_portable_*_equivalence.py")
+    pattern = f"test_portable_{group or '*'}_equivalence.py"
+    suite = unittest.defaultTestLoader.discover(str(ROOT / "tools/install"), pattern=pattern)
     actual = list(identifiers(suite))
     if sorted(expected) != sorted(actual):
         raise SystemExit(f"Comparison tests differ from inventory: {sorted(expected ^ set(actual))}")

@@ -171,6 +171,7 @@ class TunnelPanel(Panel):
         self.field("mapping", "Номер пары и порт, например 0:0", initial="0:0")
         self.actions = self.buttons({key: ACTIONS[key] for key in ("profile", "forward", "stop")}, self.choose)
         self.profile, self.page_token, self.items, self.cancel = None, "", [], None
+        self.progress_timer = None
         for key in ("origin", "ca", "session", "run", "node"):
             self.values[key].trace_add("write", self.reset)
         for key in ("invocation", "stream"):
@@ -190,6 +191,9 @@ class TunnelPanel(Panel):
     def refresh(self):
         if self.pending:
             return
+        if self.progress_timer is not None:
+            self.window.after_cancel(self.progress_timer)
+            self.progress_timer = None
         self.cancel = None
         self.actions["stop"].state(["disabled"])
         self.actions["forward"].state(["!disabled" if self.profile and self.profile.allowed else "disabled"])
@@ -222,6 +226,9 @@ class TunnelPanel(Panel):
             if not output or not messagebox.askokcancel("Новая сессия", "Передать данные входа и сохранить сессию?",
                     detail=f"{fields['origin']}\n{output}", default="cancel", parent=self.window):
                 return
+            # После подтверждения смены сессии даже отказ до сети не должен
+            # оставлять активной прежнюю сессию. Старый файл можно выбрать заново.
+            self.values["session"].set("")
             fields["session"] = output
         if action == "forward":
             self.start(fields)
@@ -272,7 +279,7 @@ class TunnelPanel(Panel):
             if self.pending and self.cancel is cancel:
                 if not events.empty() and not cancel.is_set():
                     self.status.set(events.get_nowait())
-                self.window.after(100, progress)
+                self.progress_timer = self.window.after(100, progress)
 
         self.run(lambda: forward(fields, profile, cancel, events), self.status.set, INCOMPLETE,
                  "Проверяем профиль и открываем локальные порты…")

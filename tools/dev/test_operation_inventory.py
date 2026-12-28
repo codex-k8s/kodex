@@ -45,6 +45,16 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(rows["состав установки"]["state"], "FAIL")
         self.assertEqual(rows["материалы"]["state"], "FAIL")
 
+    def test_selected_group_accounts_for_only_the_profiles_run(self):
+        from test_operation_equivalence import groups, outcomes
+        index = comparison_index()
+        subset = groups(index)["tunnel"]
+        rows = outcomes(index, subset, set())
+        self.assertEqual({name for name, row in rows.items() if row["state"] == "PASS"},
+                         {"вход клиента", "профиль туннеля", "локальный туннель"})
+        self.assertEqual(rows["файл Kubernetes"]["state"], "NOT RUN")
+        self.assertEqual(rows["архив сессии"]["state"], "N/A")
+
     def test_python_modes(self):
         modes, flags = surface("driver.py", """
 for mode in ('plan', 'approve'):

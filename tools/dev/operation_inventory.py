@@ -611,9 +611,12 @@ PROFILES.update({
         "GET и POST /api/v1/me/integration-connections/{connectionRef}/kubernetes-resource-materials, отмена по materialRef. Локальный клиент → broker по TLS",
         "Мастер → Вход и сеть → Файлы Kubernetes → Выбор операции, получение метаданных, передача и сверка. Изменение Secret требует отдельного допуска",
         "test_portable_kubernetes.py, kubernetes-resource-material.test.ts, kubernetes-resource-material-api.test.ts"),
-    "вход клиента": internal("Получить и сохранить локальную сессию для проверки файлов или перенаправления портов",
-        "Пользователь с приватным входным файлом и доверенным адресом", "Мастер → Вход и сеть → Туннель Kubernetes → Создать сессию → POST /api/v1/session → проверка текущей сессии",
-        "owner-session-client.test.mjs"),
+    "вход клиента": ("Получить и сохранить локальную сессию для проверки файлов или перенаправления портов",
+        "Пользователь с приватным входным файлом и доверенным адресом",
+        "Мастер → Вход и сеть → Туннель Kubernetes → Создать сессию",
+        "POST /api/v1/session → проверка текущей сессии через owner-session-client",
+        "Настольный. Только новый файл в личном каталоге. При отказе прежняя сессия требует явного выбора",
+        "owner-session-client.test.mjs, managed-kubernetes-port-forward-cli.test.mjs"),
     "источник файла": ("Прочитать доступный источник файла и состояние его очистки",
         "Инициатор исходного запуска с run.view, для исходных данных дополнительно видимость артефакта",
         "/integrations → Подключения → операции запуска Kubernetes → источник файла и состояние очистки",
@@ -1707,6 +1710,7 @@ COMPONENTS = "test_portable_components_equivalence.ComponentEquivalence."
 DRILL = "test_portable_drill_equivalence.DrillEquivalence."
 KEYS = "test_portable_keys_equivalence.KeyEquivalence."
 MATERIAL = "test_portable_material_equivalence.MaterialEquivalence."
+TUNNEL = "test_portable_tunnel_equivalence.TunnelEquivalence."
 DELIVERY = "test_portable_delivery_equivalence.DeliveryEquivalence."
 DIAGNOSTICS = "test_portable_diagnostics_equivalence.DesktopEquivalence."
 PAIRS = {
@@ -1720,6 +1724,11 @@ PAIRS = {
                                (DELIVERY + "test_acquire_and_stage",)),
     "отпечаток целей": (RESULT, "Отпечаток, сверка допуска и отказ для служебной БД",
                         (DELIVERY + "test_target_fingerprint",)),
+    "вход клиента": (RESULT, "Создание сессии туннеля, отмена, отказ и повторный выбор", (TUNNEL + "test_login",)),
+    "профиль туннеля": (RESULT, "Две страницы потоков, чтение профиля и отзыв доступа на макете HTTPS",
+                          (TUNNEL + "test_discovery",)),
+    "локальный туннель": (RESULT, "Смена цели, отмена, передача через TCP на loopback и остановка",
+                           (TUNNEL + "test_profile_changed", TUNNEL + "test_loopback")),
     "файл Kubernetes": (RESULT, "Побайтовый экспорт одного контекста и метаданные", (MATERIAL + "test_export",)),
     "загрузка Kubernetes": (RESULT, "TLS на loopback, отмена, передача, перенаправление и запрет повтора",
                             (MATERIAL + "test_identity", MATERIAL + "test_identity_redirect")),
@@ -1781,7 +1790,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.32.0", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.33.0", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -1976,6 +1985,8 @@ def report():
         "Тесты внешнего доступа используют TLS на loopback. У выпуска временный ключ и имитация GitHub. "
         "Из корня репозитория выполните "
         "`timeout 420s xvfb-run -a -s '-screen 0 1600x1200x24' python3 -B tools/dev/test_operation_equivalence.py`. "
+        "Для отдельной группы добавьте `--group` и её имя, например `--group tunnel` для локального туннеля. "
+        "Список групп доступен через `python3 -B tools/dev/test_operation_equivalence.py --help`. "
         "Мастер открывается в Tk, консольная программа запускается отдельно. Проверки используют временные файлы "
         "и имитацию внешних исполнителей. JSON выводит результат по каждому профилю на текущей ревизии. "
         "`PASS` требует успешного выполнения всех перечисленных тестов, `FAIL` означает сбой, "
