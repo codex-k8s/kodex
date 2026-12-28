@@ -431,3 +431,26 @@ func TestCatalogProgressRestoresBudget(t *testing.T) {
 		page["configuration_sha256"] = result["configuration_sha256"]
 	}
 }
+
+// TestWorkflowCatalogSelectorSchema keeps nested objects visible to clients that infer argument types from root properties.
+// TestWorkflowCatalogSelectorSchema проверяет типы вложенных полей для клиентов, которые читают параметры в корне схемы.
+func TestWorkflowCatalogSelectorSchema(t *testing.T) {
+	schema := workflowCatalogReadTool()["inputSchema"].(map[string]any)
+	props, ok := schema["properties"].(map[string]any)
+	if !ok || len(props) != 4 || schema["additionalProperties"] != false {
+		t.Fatal("catalog root must expose exactly four typed properties")
+	}
+	if branches := schema["oneOf"].([]any); len(branches) != 3 {
+		t.Fatal("catalog must preserve distinct discovery, publication and active-run modes")
+	}
+	for _, name := range []string{"publication_read", "active_runs_read"} {
+		selector := props[name].(map[string]any)
+		fields := selector["properties"].(map[string]any)
+		if selector["type"] != "object" || selector["additionalProperties"] != false || len(selector["required"].([]string)) != 4 || fields["workflow_version"].(map[string]any)["type"] != "integer" {
+			t.Fatalf("invalid structured selector for %s", name)
+		}
+		if err := validateWorkflowCatalogInput(map[string]any{name: `{"workflow_version":4}`}); err == nil {
+			t.Fatalf("stringified %s must not be accepted", name)
+		}
+	}
+}
