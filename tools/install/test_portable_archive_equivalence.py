@@ -85,44 +85,8 @@ print(json.dumps(doc))
 """
 
 
-@unittest.skipUnless(os.environ.get("DISPLAY"), "Xvfb required")
-class ArchiveEquivalence(NetworkTools, unittest.TestCase):
-    actions = backup.ACTIONS
-    verified = "Архив и квитанция совпадают. Восстановление не выполнялось."
-
-    def setUp(self):
-        if not shutil.which("postgres"):
-            self.skipTest("PostgreSQL 18 required on PATH")
-        self.pg = Path(shutil.which("postgres")).resolve().parent
-        home = tempfile.TemporaryDirectory()
-        self.addCleanup(home.cleanup)
-        self.root = Path(home.name)
-        self.gui, self.cli, self.tools, self.sock = (self.root / name for name in ("gui", "cli", "bin", "socket"))
-        for folder in (self.gui, self.cli, self.tools, self.sock):
-            folder.mkdir(mode=0o700)
-        for name in ("psql", "pg_dump", "pg_restore"):
-            (self.tools / name).symlink_to(self.pg / name)
-        (self.tools / "node").symlink_to(shutil.which("node"))
-        client = self.tools / "kubectl"
-        client.write_text(f"#!{sys.executable} -I\n" + CLIENT)
-        client.chmod(0o700)
-        self.config = self.root / "config"
-        self.config.write_text(json.dumps({"current-context": "k3d-kodex", "contexts": [{"name": "k3d-kodex"}],
-                                           "clusters": [{"cluster": {"server": "https://fixture.invalid"}}]}))
-        self.config.chmod(0o600)
-        self.env = {k: os.environ[k] for k in ("LANG", "LD_LIBRARY_PATH") if k in os.environ}
-        self.env.update(PATH=str(self.tools), HOME=home.name, KUBECONFIG="/dev/null")
-        self.enterContext(patch.dict(os.environ, self.env | {k: os.environ[k] for k in ("DISPLAY", "XAUTHORITY")
-                                                             if k in os.environ}, clear=True))
-        self.start_db()
-        self.sql("postgres", "CREATE DATABASE control_plane")
-        self.sql("control_plane", """
-            CREATE SCHEMA control_plane;
-            CREATE TABLE control_plane.runs(id integer PRIMARY KEY, detail text);
-            CREATE TABLE control_plane.artifact_heads(run_id integer REFERENCES control_plane.runs);
-            INSERT INTO control_plane.runs VALUES (17, 'private-row'), (18, 'another-row');
-            INSERT INTO control_plane.artifact_heads VALUES (17), (18);
-        """)
+class LocalDatabase:
+    """Изолированная база без сетевого слушателя для сравнений разных профилей."""
 
     def pg_tool(self, name, *args):
         process = subprocess.run([self.pg / name, *args], env=self.env, stdin=subprocess.DEVNULL,
@@ -163,6 +127,46 @@ class ArchiveEquivalence(NetworkTools, unittest.TestCase):
 
     def sql(self, database, query):
         return self.pg_tool("psql", *self.connection, "-XAt", "-d", database, "-v", "ON_ERROR_STOP=1", "-c", query)
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY"), "Xvfb required")
+class ArchiveEquivalence(LocalDatabase, NetworkTools, unittest.TestCase):
+    actions = backup.ACTIONS
+    verified = "Архив и квитанция совпадают. Восстановление не выполнялось."
+
+    def setUp(self):
+        if not shutil.which("postgres"):
+            self.skipTest("PostgreSQL 18 required on PATH")
+        self.pg = Path(shutil.which("postgres")).resolve().parent
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.root = Path(home.name)
+        self.gui, self.cli, self.tools, self.sock = (self.root / name for name in ("gui", "cli", "bin", "socket"))
+        for folder in (self.gui, self.cli, self.tools, self.sock):
+            folder.mkdir(mode=0o700)
+        for name in ("psql", "pg_dump", "pg_restore"):
+            (self.tools / name).symlink_to(self.pg / name)
+        (self.tools / "node").symlink_to(shutil.which("node"))
+        client = self.tools / "kubectl"
+        client.write_text(f"#!{sys.executable} -I\n" + CLIENT)
+        client.chmod(0o700)
+        self.config = self.root / "config"
+        self.config.write_text(json.dumps({"current-context": "k3d-kodex", "contexts": [{"name": "k3d-kodex"}],
+                                           "clusters": [{"cluster": {"server": "https://fixture.invalid"}}]}))
+        self.config.chmod(0o600)
+        self.env = {k: os.environ[k] for k in ("LANG", "LD_LIBRARY_PATH") if k in os.environ}
+        self.env.update(PATH=str(self.tools), HOME=home.name, KUBECONFIG="/dev/null")
+        self.enterContext(patch.dict(os.environ, self.env | {k: os.environ[k] for k in ("DISPLAY", "XAUTHORITY")
+                                                             if k in os.environ}, clear=True))
+        self.start_db()
+        self.sql("postgres", "CREATE DATABASE control_plane")
+        self.sql("control_plane", """
+            CREATE SCHEMA control_plane;
+            CREATE TABLE control_plane.runs(id integer PRIMARY KEY, detail text);
+            CREATE TABLE control_plane.artifact_heads(run_id integer REFERENCES control_plane.runs);
+            INSERT INTO control_plane.runs VALUES (17, 'private-row'), (18, 'another-row');
+            INSERT INTO control_plane.artifact_heads VALUES (17), (18);
+        """)
 
     def console(self, failure=None):
         cmd = ["node", backup.wizard.ROOT / "tools/deploy/control-plane-pre-migration-backup.mjs",
