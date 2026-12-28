@@ -58,7 +58,7 @@ PROFILES = {
               "test-session-archive-seaweedfs-e2e"),
     "обслуживание": ("Изоляция API, ротация ключей, смена проекции и возврат трафика", "Оператор выпуска, права Kubernetes на целевые объекты",
                      "Администрирование → Режим обслуживания → Проверить состояние и включить. Мастер → Политика RPC. После возврата проверить службы и снять паузу в Control Center", "GET /api/v1/administration, PUT /api/v1/administration/maintenance, GET /maintenance/v1/check. Шаги перехода через portable_policy",
-                     "Control Center запускает сервис, проверяет связь и права, передаёт панель и восстанавливает её после перезагрузки. Переходы 125 и 126 на 127, 126 и 127 на 128, 128 на 129 и 129 на 130 выполняет мастер оператора. Веб пока не запускает смену политики", "test_portable_policy.py, authority-catalog-transition.cli.test.mjs"),
+                     "Control Center запускает сервис, проверяет связь и права, передаёт панель и восстанавливает её после перезагрузки. Переходы 125 и 126 на 127, 126 и 127 на 128, 128 на 129, 129 на 130 и 130 на 131 выполняет мастер оператора. Веб пока не запускает смену политики", "test_portable_policy.py, authority-catalog-transition.cli.test.mjs"),
     "проверка архива": ("Состояние хранилища и последняя операция текущей сессии",
                     "Веб требует доступа к запуску и выбранной сессии. Режим отладки доступен владельцу и администратору. В мастере нужны права чтения Pod и их журналов",
                     "Чат → выбрать одну сессию → Режим отладки → Хранение сессии. Мастер → Доступность → Проверить архив сессии",
@@ -1728,7 +1728,34 @@ ROLE = "test_portable_role_equivalence.RoleEquivalence."
 RECOVERY = "test_portable_recovery_equivalence.RecoveryEquivalence."
 RUNTIME = "test_portable_runtime_equivalence.RuntimeEquivalence."
 MANAGED_FILE = "test_portable_managed_file_equivalence.ManagedFile.test_source_and_cleanup"
+LOCAL = "test_portable_local_equivalence.LocalEquivalence."
+CONTINUATION = "test_portable_continuation_equivalence.Continuation."
+SANDBOX = "test_portable_sandbox_equivalence.SandboxEquivalence."
+MIGRATION = "test_portable_migration_equivalence.Migration."
 PAIRS = {
+    "чистка установки": (RESULT, "Одинаковые инвентаризация, план и DELETE одной службы на локальной модели HTTPS. Отмена, отказ доступа, дрейф версии, исключение пространства и сверка после потери ответа. Без удаления томов и образов",
+                          ("test_portable_cleanup_equivalence.Cleanup.test_workload",)),
+    "запуск мастера": (RESULT, "Оба входа install.sh в изоляции, построение реального плана одного выпуска и сравнение всей квитанции. Отказ при подмене SHA. Без подключения к кластеру и установки",
+                        ("test_portable_launcher_equivalence.Launcher.test_launch",)),
+    "подключение Telegram": (RESULT, "Десять объектов на модели Kubernetes и выпуска. Отказ доступа, отмена, дозапись девяти после потери ответа и сверка UID. Загрузка кандидата egress на модель узла и сверка без повтора. Без активации, PostgreSQL и исправления порта",
+                             ("test_portable_telegram_equivalence.TelegramEquivalence.test_dormant",
+                              "test_portable_telegram_equivalence.EgressEquivalence.test_candidate")),
+    "обновление установки": (PREFLIGHT, "Равенство манифеста обновления с миграцией и без, отмена и дрейф исходника. Квитанция кроме времени на моделях SQL и Kubernetes, без обновления кластера",
+                            (MIGRATION + "test_images", MIGRATION + "test_migration")),
+    "проверка выпуска в браузере": (RESULT, "Web Crypto и SSR Control Center, verify и verify-stage на тех же подписанных файлах, смена профиля и снимка, отказ чужой подписи, подмены SHA и образов. Без сети, входа и браузера",
+                                    ("test_portable_release_web_equivalence.ReleaseWebEquivalence.test_release",)),
+    "изоляция провайдера": (RESULT, "Включение, отключение и согласование профиля на моделях API, блокировки БД и готовности Pod. Равные планы и состояния, отмена, отказ сервера и продолжение после потери подтверждения",
+                            (SANDBOX + "test_enable", SANDBOX + "test_disable", SANDBOX + "test_reconcile")),
+    "зависимости клиента": (RESULT, "Независимые планы, отказ на записываемом кэше и запрете чтения, потеря ответа после patch, отказ при изменении соседа, сверка и план возврата на моделях Docker и Kubernetes",
+                            ("test_portable_frontend_equivalence.FrontendEquivalence.test_dependencies",)),
+    "исполнитель установки": (RESULT, "Запуск двух режимов, совпадение подтверждений и SQL пустой очереди. Отмена, отказ доступа, повтор, смена запуска и отключение на моделях systemd, Kubernetes и БД",
+                              ("test_portable_executor_equivalence.Executor.test_connections",)),
+    "продолжение": (PREFLIGHT, "Режимы первоначальной и опубликованной политики. Отмена, дрейф цели, потеря ответа и повторное открытие мастера. Дочерний install.sh смоделирован",
+                     (CONTINUATION + "test_published", CONTINUATION + "test_initial")),
+    "восстановление установки": (PREFLIGHT, "Частично запущенные службы с доступом к API и ключам шлюза. Отмена, дрейф цели и сверка после потери ответа. Дочерний install.sh смоделирован",
+                                 (CONTINUATION + "test_workloads", CONTINUATION + "test_api", CONTINUATION + "test_egress")),
+    "локальные секреты": (RESULT, "Удаление точного Secret с возвратом брокера и сброс двух пространств по HTTPS на модели Kubernetes. Отмена, отказ без маркера и при смене версий. sudo и проверка ссылок смоделированы",
+                          (LOCAL + "test_orphan", LOCAL + "test_reset")),
     "публичный вход": (RESULT, "Одинаковые план, шесть ресурсов, четыре службы и журнал. Отмена, отказ доступа, дрейф UID и снимка, применение и сверка на модели Kubernetes и systemd. Без публичного HTTPS и SSO",
                        ("test_portable_edge_equivalence.EdgeEquivalence.test_plan_and_apply",)),
     "источник файла": (RESULT, "Сверка всей записи и версии 4 в Vue и CLI на локальном HTTPS с TLS 1.3. Без реального подключения к API владельца",
@@ -1938,7 +1965,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.41.0", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.42.0", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -2172,6 +2199,19 @@ def report():
         "Для проверки манифеста восстановления используется штатная программа Go. "
         "Группы `provider` и `route` сверяют подготовку провайдера и публикацию ручного маршрута по моделям установки "
         "без запросов к поставщику и подключения к действующим службам.",
+        "",
+        "В группах `admission`, `managed_file` и `release_web` нужны установленные зависимости Control Center. "
+        "Сравнение использует компоненты или модели веб-приложения. Живой вход и проверка в браузере проводятся отдельно.",
+        "",
+        "В группе `--group edge` сравниваются создание плана для двух кластеров, применение и сверка. "
+        "Права UID 0 действуют только в отдельном пространстве пользователей. Команды systemd, Docker и Kubernetes заменены. "
+        "Мастер использует проверенный снимок подключения к источнику и повторно сверяет исходный файл перед изменениями. "
+        "При смене контекста, UID или файла заново проверьте оба подключения и состояние прежней попытки.",
+        "",
+        "Группа `--group launcher` строит план штатными входами install.sh на локальном манифесте без связи с кластером. "
+        "В `--group executor` процессы исполнителей работают один цикл с моделями системных служб и БД. "
+        "Группа `--group cleanup` проверяет выбор и удаление одного тестового Deployment через локальный HTTPS в Bubblewrap. "
+        "Запрос защищён версией и UID. Отдельно проверяются сохранность исключённого пространства и чтение после потери ответа.",
         "",
         "Из корня репозитория выполните "
         "`timeout 1500s xvfb-run -a -s '-screen 0 1600x1200x24' python3 -B tools/dev/test_operation_equivalence.py`. "

@@ -104,7 +104,7 @@ sys.stdout.buffer.write(payload)
 
 
 class ObservationSandbox(NetworkTools):
-    def sandbox(self, script, case, client_script, mounts=(), *, release_files=(), extra_files=(), client_lock=None):
+    def sandbox(self, script, case, client_script, mounts=(), *, release_files=(), extra_files=(), client_lock=None, timeout=70):
         display = re.fullmatch(r":([0-9]+)(?:\.0)?", os.environ["DISPLAY"])
         self.assertIsNotNone(display, "Local Xvfb required")
         socket = "/tmp/.X11-unix/X" + display[1]
@@ -159,7 +159,7 @@ class ObservationSandbox(NetworkTools):
                     "--setenv", "KUBECONFIG", CONFIG, "--setenv", "DISPLAY", os.environ["DISPLAY"],
                     "--setenv", "XAUTHORITY", "/xauth", sys.executable, "-B", "/src/tools/install/" + Path(script).name,
                     case]
-            result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=70)
+            result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
             self.assertTrue(session.PRIVATE.encode() not in result.stderr and b"private-diagnostic" not in result.stderr)
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace")[-1400:])
             self.assertNotIn(b"Traceback", result.stderr)
@@ -170,8 +170,8 @@ class ObservationSandbox(NetworkTools):
         for marker in ("inventory", "exec", "follow", "network-read", "denied"):
             (BASE / marker).unlink(missing_ok=True)
 
-    def cli(self, command, *, ok=True, data=None):
-        result = subprocess.run(command, input=data or b"", timeout=25, capture_output=True)
+    def cli(self, command, *, ok=True, data=None, timeout=25):
+        result = subprocess.run(command, input=data or b"", timeout=timeout, capture_output=True)
         self.safe((result.stdout + result.stderr).decode())
         self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
         return (result.stdout if ok else result.stderr).decode()
