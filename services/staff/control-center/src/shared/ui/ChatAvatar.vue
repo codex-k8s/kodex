@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportViewURL } from "@/shared/api/support-context";
 import { computed, ref, watch } from "vue";
 
 import {
@@ -15,11 +16,13 @@ const props = defineProps<{
   name: string;
   imageUrl?: string | null;
 }>();
-const image = computed(() =>
-  props.kind === "project" || props.kind === "workflow"
-    ? resourceIconPath(props.imageUrl ?? undefined)
-    : chatAvatarPath(props.imageUrl),
-);
+const image = computed(() => {
+  const path =
+    props.kind === "project" || props.kind === "workflow"
+      ? resourceIconPath(props.imageUrl ?? undefined)
+      : chatAvatarPath(props.imageUrl);
+  return path ? supportViewURL(path) : undefined;
+});
 const fallback = computed(() =>
   defaultAvatar(props.kind ?? "user", props.entityRef || props.name),
 );

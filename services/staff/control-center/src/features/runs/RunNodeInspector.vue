@@ -18,6 +18,8 @@ import type {
   Run,
   RunNode,
 } from "@/shared/api/generated/openapi/types.gen";
+import { supportViewURL } from "@/shared/api/support-context";
+import { chatAvatarPath } from "@/shared/lib/avatar";
 import { asProblem } from "@/shared/api/problem";
 import { runNodePresentationKey } from "@/features/runs/run-owner";
 import { runNodeProgressFallbackKey } from "@/features/runs/runtime-text";
@@ -45,6 +47,9 @@ const emit = defineEmits<{
   details: [];
 }>();
 const { locale, t } = useI18n();
+const avatar = computed(() =>
+  chatAvatarPath(props.agent?.avatar?.contentPath ?? props.agent?.avatarUrl),
+);
 const roleLabel = computed(() =>
   props.executionLabel === "ASSISTANT" || props.executionLabel === "SESSION"
     ? t(runNodePresentationKey(props.executionLabel, props.node.type))
@@ -87,7 +92,12 @@ function formatDate(value: string): string {
   <section class="run-node-inspector" :aria-label="$t('runs.context')">
     <header class="run-node-inspector__header">
       <span class="run-node-inspector__icon">
-        <img v-if="agent?.avatarUrl" :src="agent.avatarUrl" :alt="agent.name" />
+        <img
+          v-if="avatar"
+          :src="supportViewURL(avatar)"
+          :alt="agent?.name"
+          referrerpolicy="no-referrer"
+        />
         <component
           :is="nodeIcon(node.type)"
           v-else

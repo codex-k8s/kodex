@@ -24,7 +24,8 @@ import {
   mutateWithRetry,
   type MutationHeaders,
 } from "@/shared/api/mutation";
-import { asProblem, unwrap, type AppProblem } from "@/shared/api/problem";
+import { supportViewRef } from "@/shared/api/support-context";
+import { asProblem, unwrap, AppProblem } from "@/shared/api/problem";
 import { readWithRetry } from "@/shared/api/read-retry";
 import { runtimeConfig } from "@/shared/config/runtime";
 import { currentLocale } from "@/shared/locale";
@@ -153,6 +154,18 @@ function uploadArtifactRequest(
   return new Promise((resolve, reject) => {
     if (request.signal.aborted) {
       reject(new DOMException("Artifact upload was cancelled", "AbortError"));
+      return;
+    }
+    // Потоковый XHR обходит общий fetch, поэтому проверяем режим до отправки файла.
+    if (supportViewRef()) {
+      reject(
+        new AppProblem({
+          status: 403,
+          code: "SUPPORT_VIEW_DENIED",
+          kind: "forbidden",
+          retryable: false,
+        }),
+      );
       return;
     }
     const xhr = new XMLHttpRequest();

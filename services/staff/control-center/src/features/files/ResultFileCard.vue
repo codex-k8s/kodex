@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportViewURL } from "@/shared/api/support-context";
 import {
   readPreviewText,
   type PreviewText,
@@ -243,7 +244,7 @@ async function download(): Promise<void> {
 }
 async function copyLocation(): Promise<void> {
   const current = pending;
-  const path = location.value;
+  const path = supportViewURL(location.value);
   copied.value = false;
   problem.value = undefined;
   try {
