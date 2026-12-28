@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/dnsresolver"
 	"github.com/codex-k8s/kodex/libs/go/mailpolicy"
+	"github.com/codex-k8s/kodex/services/external/egress-gateway/internal/policy"
 )
 
 // Resolver refreshes authoritative DNS snapshots per integration origin.
@@ -22,20 +22,38 @@ type Resolver interface {
 	Refresh(context.Context, string) (dnsresolver.Snapshot, error)
 }
 
+// refreshLimit bounds concurrent background DNS lookups across both listeners.
+// refreshLimit ограничивает одновременные фоновые проверки DNS на обоих портах вместе.
+const refreshLimit = 4
+
+// refreshBudget reserves one of the shared slots for renewing admitted origins.
+// refreshBudget оставляет одно из общих мест для продления действующих допусков.
+type refreshBudget struct {
+	all  chan struct{}
+	cold chan struct{}
+}
+
 // Readiness tracks each integration origin independently and denies an empty set.
 // Readiness отслеживает каждый origin отдельно и отвергает пустой набор.
 type Readiness struct {
-	policy     *Active
-	resolver   Resolver
-	validUntil atomic.Int64
-	mu         sync.RWMutex
-	perHost    map[string]int64
+	policy   *Active
+	resolver Resolver
+	budget   *refreshBudget
+	mu       sync.RWMutex
+	perHost  map[string]int64
 }
 
 // NewReadiness binds one integration projection to a DNS resolver.
 // NewReadiness связывает одну проекцию интеграций с DNS-resolver.
 func NewReadiness(active *Active, resolver Resolver) *Readiness {
-	return &Readiness{policy: active, resolver: resolver}
+	budget := &refreshBudget{all: make(chan struct{}, refreshLimit), cold: make(chan struct{}, refreshLimit-1)}
+	return &Readiness{policy: active, resolver: resolver, budget: budget, perHost: make(map[string]int64)}
+}
+
+// Interaction shares the background budget but never an admission or an expiry with OpenAPI.
+// Interaction разделяет с OpenAPI лимит фоновых проверок, сохраняя собственные допуски и сроки.
+func (r *Readiness) Interaction() *Readiness {
+	return &Readiness{policy: r.policy.Interaction(), resolver: r.resolver, budget: r.budget, perHost: make(map[string]int64)}
 }
 
 // Ready reports listener readiness when at least one origin has a fresh pin.
@@ -68,78 +86,109 @@ func (r *Readiness) ReadyFor(host string) (bool, string) {
 	return false, "integration destination is not ready"
 }
 
-// setReady replaces the locked per-origin map and records the refresh expiry.
-// setReady заменяет карту origin под блокировкой и записывает срок обновления.
-func (r *Readiness) setReady(ready map[string]int64, earliest int64) {
-	r.mu.Lock()
-	r.perHost = ready
-	r.mu.Unlock()
-	r.validUntil.Store(earliest)
-}
-
-// Check refreshes each origin and retains only fresh public answers overlapping pins.
-// Check обновляет каждый origin и оставляет только свежие публичные ответы с pin.
-func (r *Readiness) Check(ctx context.Context) {
-	if r.policy == nil || !r.policy.Configured() || r.resolver == nil {
-		r.setReady(nil, 0)
-		return
-	}
-	var earliest time.Time
-	ready := make(map[string]int64)
-	for _, destination := range r.policy.Destinations() {
-		snapshot, err := r.resolver.Refresh(ctx, destination.Hostname)
-		if err != nil || mailpolicy.ValidateAddresses(snapshot.Addresses) != nil || !time.Now().Before(snapshot.ExpiresAt) {
-			continue
+// refresh checks only this origin, retaining neither failed nor expired admissions.
+// refresh проверяет только этот адресат, сразу исключая просроченные и неподтверждённые допуски.
+func (r *Readiness) refresh(ctx context.Context, d policy.Destination) time.Time {
+	if ready, _ := r.ReadyFor(d.Hostname); !ready {
+		select {
+		case <-ctx.Done():
+			return time.Time{}
+		case r.budget.cold <- struct{}{}:
 		}
-		allowed := false
+		defer func() { <-r.budget.cold }()
+	}
+	select {
+	case <-ctx.Done():
+		return time.Time{}
+	case r.budget.all <- struct{}{}:
+	}
+	defer func() { <-r.budget.all }()
+	if ctx.Err() != nil {
+		return time.Time{}
+	}
+	snapshot, err := r.resolver.Refresh(ctx, d.Hostname)
+	var until time.Time
+	if err == nil && ctx.Err() == nil && mailpolicy.ValidateAddresses(snapshot.Addresses) == nil && time.Now().Before(snapshot.ExpiresAt) {
 		for _, address := range snapshot.Addresses {
-			if r.policy.AllowsLiteral(destination.Hostname, destination.Port, address) {
-				allowed = true
+			if r.policy.AllowsLiteral(d.Hostname, d.Port, address) {
+				until = snapshot.ExpiresAt
+				break
 			}
 		}
-		if !allowed {
-			continue
+	}
+	r.mu.Lock()
+	if until.IsZero() {
+		delete(r.perHost, d.Hostname)
+	} else {
+		r.perHost[d.Hostname] = until.UnixNano()
+	}
+	r.mu.Unlock()
+	return until
+}
+
+// follow refreshes before the original DNS expiry and backs off only a failed destination.
+// A zero interval requests one pass without a recurring timer.
+// follow обновляет допуск до исходного срока DNS и замедляет повторы только у отказавшего адресата.
+// Нулевой интервал задаёт однократную проверку без повторного запуска таймера.
+func (r *Readiness) follow(ctx context.Context, d policy.Destination, interval time.Duration) {
+	backoff := time.Second
+	for ctx.Err() == nil {
+		until := r.refresh(ctx, d)
+		if interval == 0 || ctx.Err() != nil {
+			return
 		}
-		ready[destination.Hostname] = snapshot.ExpiresAt.UnixNano()
-		if earliest.IsZero() || snapshot.ExpiresAt.Before(earliest) {
-			earliest = snapshot.ExpiresAt
+		delay := min(interval, backoff)
+		if remaining := time.Until(until); remaining > 0 {
+			delay = min(interval, max(100*time.Millisecond, remaining/2))
+			backoff = time.Second
+		} else {
+			backoff = min(interval, backoff*2)
 		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+// monitor joins one loop per validated destination, at most 64 across both projections.
+// monitor дожидается каждого цикла из проверенного документа, до 64 адресатов на обе проекции вместе.
+func (r *Readiness) monitor(ctx context.Context, interval time.Duration) {
+	var workers sync.WaitGroup
+	if r.policy != nil && r.resolver != nil {
+		for _, d := range r.policy.Destinations() {
+			workers.Go(func() { r.follow(ctx, d, interval) })
+		}
+	}
+	workers.Wait()
+	if interval > 0 {
+		<-ctx.Done()
 	}
 	if ctx.Err() != nil {
-		r.setReady(nil, 0)
-		return
+		r.mu.Lock()
+		clear(r.perHost)
+		r.mu.Unlock()
 	}
-	if earliest.IsZero() {
-		r.setReady(nil, 0)
-		return
-	}
-	r.setReady(ready, earliest.UnixNano())
 }
 
-// Run periodically refreshes origin readiness and clears it when the worker exits.
-// Run периодически обновляет готовность origin и сбрасывает её при выходе worker.
+// Check refreshes each destination once, applying the same limits and validation as Run.
+// Check однократно обновляет каждый адресат с теми же ограничениями и проверками, что и Run.
+func (r *Readiness) Check(ctx context.Context) { r.monitor(ctx, 0) }
+
+// Run maintains independent origin readiness until cancellation and joins all checks on exit.
+// Run поддерживает независимую готовность адресатов до отмены и дожидается всех проверок при выходе.
 func (r *Readiness) Run(interval time.Duration) func(context.Context) error {
 	return func(ctx context.Context) error {
-		defer r.setReady(nil, 0)
 		if interval <= 0 {
+			r.mu.Lock()
+			clear(r.perHost)
+			r.mu.Unlock()
 			return errors.New("integration readiness refresh interval is invalid")
 		}
-		for {
-			r.Check(ctx)
-			delay := interval
-			if remaining := time.Until(time.Unix(0, r.validUntil.Load())); remaining > 0 && remaining/2 < delay {
-				delay = remaining / 2
-				if delay < 100*time.Millisecond {
-					delay = 100 * time.Millisecond
-				}
-			}
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return ctx.Err()
-			case <-timer.C:
-			}
-		}
+		r.monitor(ctx, interval)
+		return ctx.Err()
 	}
 }

@@ -266,7 +266,7 @@ func runActive(
 	}
 	current.connects = append(current.connects, integrationServer)
 	interactionPolicy := integrationActive.Interaction()
-	interactionReadiness := integrationpolicy.NewReadiness(interactionPolicy, integrationResolver)
+	interactionReadiness := integrationReadiness.Interaction()
 	var interactionServer *gateway.Server
 	if integrationErr != nil {
 		interactionServer, err = gateway.NewReadinessOnly(runContext, config.InteractionConnectAddress, interactionReadiness, business)
