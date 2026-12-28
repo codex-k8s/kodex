@@ -30,12 +30,14 @@ class MigrationRolloutTests(unittest.TestCase):
         self.state = fixture.state
         target, args = fixture.adoption_inputs()
         name = 'control-api-gateway'
-        metadata = {'name': name, 'namespace': 'kodex-system', 'labels': {'app.kubernetes.io/part-of': 'kodex'}}
+        labels = {'app.kubernetes.io/part-of': 'kodex', 'kodex.dev/profile': 'web-only'}
+        metadata = {'name': name, 'namespace': 'kodex-system', 'labels': labels}
         self.service = {'apiVersion': 'v1', 'kind': 'Service', 'metadata': copy.deepcopy(metadata),
                         'spec': {'selector': {'app': 'new'}, 'ports': [{'port': 443}]}}
+        template = {'metadata': {'labels': labels.copy()}, 'spec': {'containers': [
+            {'name': 'api', 'image': 'registry.example.invalid/gateway@sha256:' + 'b' * 64}]}}
         self.deployment = {'apiVersion': 'apps/v1', 'kind': 'Deployment', 'metadata': copy.deepcopy(metadata),
-                           'spec': {'replicas': 2, 'template': {'spec': {'containers': [
-                               {'name': 'api', 'image': 'registry.example.invalid/gateway@sha256:' + 'b' * 64}]}}}}
+                           'spec': {'replicas': 2, 'template': template}}
         self.other_deployment = copy.deepcopy(self.deployment)
         self.other_deployment['metadata']['name'] = 'synthetic-staff'
         target.extend((self.service, self.deployment, self.other_deployment))
@@ -46,6 +48,8 @@ class MigrationRolloutTests(unittest.TestCase):
         args.target_render_sha256 = completion.digest(raw)
         self.args = args
         self.old_service, self.old_deployment = map(copy.deepcopy, (self.service, self.deployment))
+        for obj in (self.old_service, self.old_deployment, self.old_deployment['spec']['template']):
+            obj['metadata']['labels']['kodex.dev/profile'] = self.previous_profile
         self.old_service['spec']['selector']['app'] = 'old'
         self.old_deployment['spec']['replicas'] = 1
         self.current_serving = {'Service': self.old_service, 'Deployment': self.old_deployment}
@@ -121,6 +125,7 @@ class MigrationRolloutTests(unittest.TestCase):
         for desired in (self.service, self.deployment):
             live = self.current_serving[desired['kind']]
             live['spec'] = copy.deepcopy(desired['spec'])
+            live['metadata']['labels'] = desired['metadata']['labels'].copy()
             live['metadata']['resourceVersion'] = '62'
         for serving in (self.current_serving['Deployment'], *(
                 row for row in self.state.current.values() if row['kind'] == 'Deployment')):
@@ -183,6 +188,10 @@ class MigrationRolloutTests(unittest.TestCase):
     def test_resumes_before_and_exact_partial_and_commits_only_after_all_checks(self):
         self.assertEqual(self.verify()['status'], 'MIGRATED_ROLLOUT_VERIFIED')
         self.current_serving['Service']['spec'] = copy.deepcopy(self.service['spec'])
+        if self.previous_profile != 'web-only':
+            with self.assertRaisesRegex(Rejected, 'MIGRATED_ROLLOUT_SERVING_UNKNOWN'):
+                self.verify()
+        self.current_serving['Service']['metadata']['labels'] = self.service['metadata']['labels'].copy()
         self.assertEqual(self.verify()['status'], 'MIGRATED_ROLLOUT_VERIFIED')
         self.state.cas_update = lambda *_: self.fail('CAS happened before final readiness')
         with self.assertRaises(Rejected):
