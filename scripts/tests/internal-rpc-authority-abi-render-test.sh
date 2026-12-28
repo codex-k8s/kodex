@@ -14,7 +14,7 @@ mutated="$temporary_directory/mutated.yaml"
 abi=$(jq -er '.policy.authority_abi_version | tostring' \
   "$repository_root/deploy/k8s/base/internal-rpc-authority-publisher/authority-policy.json")
 
-for profile in web-only web-with-mattermost; do
+for profile in web-only; do
 kubectl kustomize "$repository_root/deploy/k8s/profiles/$profile" >"$render"
 
 validate_render() {

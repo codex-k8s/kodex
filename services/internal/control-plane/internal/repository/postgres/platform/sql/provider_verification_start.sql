@@ -10,7 +10,7 @@ WHERE account.organization_id = @organization_id::uuid AND account.id = @account
   AND account.enabled AND account.state = 'AUTHORIZED' AND account.current_credential_revision_id IS NOT NULL
   AND definition.enabled AND account.definition_key = ANY(@provider_definitions::text[])
   AND (@probe_model_id = '' OR (
-      definition.capabilities->>'configurationDigest' ~ '^[a-f0-9]{64}$'
+      definition.capabilities->>'configurationDigest' = ANY(@probe_digests::text[])
       AND definition.capabilities#>'{modelProvider,models}' @> jsonb_build_array(jsonb_build_object('id', @probe_model_id::text))
   ))
   AND NOT EXISTS (SELECT 1 FROM control_plane.provider_authorization_attempts attempt

@@ -145,13 +145,16 @@ for (const width of [390, 2900]) {
       await expect(
         draft.locator('[data-metric="lastActivityAt"] time'),
       ).toHaveCount(0);
+      const launchButton = { name: "Запустить", exact: true };
+      await expect(draft.getByRole("button", launchButton)).toBeDisabled();
+      await expect(draft.getByRole("button", launchButton)).toHaveAttribute(
+        "title",
+        /\S/u,
+      );
+      await expect(
+        deniedWorkflow.getByRole("button", launchButton),
+      ).toHaveCount(0);
       for (const card of [draft, deniedWorkflow]) {
-        await expect(
-          card.getByRole("button", { name: "Запустить", exact: true }),
-        ).toBeDisabled();
-        await expect(
-          card.getByRole("button", { name: "Запустить", exact: true }),
-        ).toHaveAttribute("title", /\S/u);
         await expect(
           card.getByRole("link", { name: "Запустить", exact: true }),
         ).toHaveCount(0);

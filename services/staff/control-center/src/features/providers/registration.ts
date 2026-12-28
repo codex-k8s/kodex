@@ -52,12 +52,15 @@ export interface ProviderRegistrationModelDraft {
   thinkingBudgetTokens?: number | string;
 }
 
+type ProbeMode = "DISABLED" | "MAX_TOKENS" | "MAX_COMPLETION_TOKENS";
+
 export interface ProviderRegistrationDraft {
   providerId: string;
   baseUrl: string;
   api: string;
   routeKind: string;
   routeVersion: string;
+  probeMode?: ProbeMode | "";
   models: readonly ProviderRegistrationModelDraft[];
 }
 
@@ -81,6 +84,7 @@ export interface ProviderRegistration {
   api: RegistrationApi;
   route_kind: RegistrationRouteKind;
   route_version?: string;
+  probe_mode?: ProbeMode;
   models: RegistrationModel[];
 }
 
@@ -216,6 +220,7 @@ export function registrationSeed(
     api: model ? "" : "CHAT_COMPLETIONS",
     routeKind: "DIRECT",
     routeVersion: "",
+    probeMode: "",
     models: [
       {
         id: modelIdPattern.test(modelId) ? modelId : "",
@@ -241,6 +246,15 @@ export function buildProviderRegistration(
     (value) => value === input.routeKind,
   );
   if (!routeKind) return { issue: { field: "routeKind" } };
+  const probeMode = input.probeMode;
+  if (
+    probeMode &&
+    probeMode !== "DISABLED" &&
+    (routeKind !== "DIRECT" ||
+      api !== "CHAT_COMPLETIONS" ||
+      !["MAX_TOKENS", "MAX_COMPLETION_TOKENS"].includes(probeMode))
+  )
+    return { issue: { field: "routeKind" } };
   const routeVersion = input.routeVersion.trim();
   if (
     routeKind !== "DIRECT" &&
@@ -315,6 +329,7 @@ export function buildProviderRegistration(
       api,
       route_kind: routeKind,
       ...(routeKind !== "DIRECT" ? { route_version: routeVersion } : {}),
+      ...(probeMode ? { probe_mode: probeMode } : {}),
       models,
     },
   };

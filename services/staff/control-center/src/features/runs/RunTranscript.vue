@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { opaqueRefPattern } from "@/shared/ui/safe-summary";
 import {
   integrationOperation,
   toolActivityDetails,
@@ -7,6 +8,7 @@ import {
 } from "./tool-activity-details";
 import { webReadDetails } from "./public-web-activity";
 import ModelMeasurements from "./ModelMeasurements.vue";
+import { failedTurnRequests, requestFailuresForItem } from "./model-failures";
 import ModelCostEstimates from "./ModelCostEstimates.vue";
 import ModelInputInspector from "./ModelInputInspector.vue";
 import { modelInputRequestForItem } from "./model-input";
@@ -169,9 +171,12 @@ function previewChange(id: string, open: boolean) {
   if (open) previewing.value.add(id);
   else previewing.value.delete(id);
 }
+const modelFailures = computed(() => failedTurnRequests(props.items));
 const displayItems = computed(() => {
   const visible = presentRunTranscriptItems(
-    props.items.filter((item) => !item.modelMeasurement),
+    props.items.filter(
+      (item) => !item.modelMeasurement && !item.modelRequestStatus,
+    ),
     activeItemId.value,
     props.closedExecutionKeys,
   ).filter(
@@ -196,6 +201,7 @@ const displayItems = computed(() => {
   return entries
     .filter((item) => folders?.get(item) !== null)
     .map((item) => {
+      const requestFailures = requestFailuresForItem(item, modelFailures.value);
       const folder = folders?.get(item) ?? undefined;
       const activity =
         item.toolCall &&
@@ -268,6 +274,7 @@ const displayItems = computed(() => {
         return {
           ...item,
           folder,
+          requestFailures,
           toolResult,
           summary: key ? t(key) : item.summary,
           completedServiceHistory,
@@ -289,6 +296,7 @@ const displayItems = computed(() => {
         progress:
           preparation && progress === preparation ? undefined : progress,
         compactIntegrationSuccess,
+        requestFailures,
         serviceHistory: compactIntegrationSuccess
           ? [{ ...item, summary, progress }]
           : item.serviceHistory?.map((step) => ({
@@ -400,6 +408,7 @@ const outcomes = computed(() => {
       !key ||
       item.toolCall ||
       item.modelMeasurement ||
+      item.modelRequestStatus ||
       item.artifact ||
       item.workMessage ||
       item.kind === "initiator"
@@ -574,10 +583,8 @@ function structuredToolResult(result: string): boolean {
 }
 const protectedToolField =
   /credential|authorization|password|token|secret|cookie|private[_-]?key|base64|raw|payload|workspaceActivity|searchActivity|userActivity|activityRestricted|^input$/i;
-const opaqueToolRef =
-  /\b(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}\b/g;
 function sanitizeToolValue(value: unknown, depth = 0): unknown {
-  if (typeof value === "string") return value.replace(opaqueToolRef, "—");
+  if (typeof value === "string") return value.replace(opaqueRefPattern, "—");
   if (typeof value !== "object" || value === null) return value;
   if (depth >= 5) return "—";
   if (Array.isArray(value))
@@ -672,7 +679,7 @@ function toolMetadata(tool: NonNullable<RunActivityItem["toolCall"]>) {
   )
     return structuredToolResult(result)
       ? JSON.stringify(sanitizeToolValue(JSON.parse(result)))
-      : result.replace(opaqueToolRef, "—");
+      : result.replace(opaqueRefPattern, "—");
   return undefined;
 }
 function toolResponse(tool: NonNullable<RunActivityItem["toolCall"]>) {
@@ -687,7 +694,7 @@ function toolResponse(tool: NonNullable<RunActivityItem["toolCall"]>) {
     return undefined;
   const code = structuredToolResult(result)
     ? formatToolCode(JSON.parse(result))
-    : result.replace(opaqueToolRef, "—");
+    : result.replace(opaqueRefPattern, "—");
   const limit = 1800;
   if (code.length > limit) {
     const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -1924,6 +1931,29 @@ function time(value: string): string {
                       :content="item.summary ?? ''"
                       class="run-activity-item__message"
                     />
+                    <div
+                      v-if="item.requestFailures?.length"
+                      class="model-request-failure"
+                    >
+                      <p
+                        v-for="(request, index) in item.requestFailures"
+                        :key="index"
+                      >
+                        <strong
+                          >{{ t("modelMeasurements.failureTitle") }} ·
+                          {{ t(`modelMeasurements.${request.phase}`) }}</strong
+                        >
+                        {{
+                          t(
+                            `modelMeasurements.failure.${request.failure ?? "UNKNOWN"}`,
+                          )
+                        }}
+                        {{
+                          request.started ? t("modelMeasurements.started") : ""
+                        }}
+                      </p>
+                      <p>{{ t("modelMeasurements.reviewActions") }}</p>
+                    </div>
                     <ChatMessageAttachments
                       v-if="item.inputFiles && artifactProjectRef"
                       :attachment-set-ref="item.inputFiles.attachmentSetRef"
@@ -2029,6 +2059,18 @@ function time(value: string): string {
 </template>
 
 <style scoped>
+.model-request-failure {
+  border-inline-start: 2px solid currentColor;
+  padding-inline-start: 0.65rem;
+  margin-block: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.model-request-failure p {
+  margin-block: 0.25rem;
+}
+.model-request-failure strong {
+  display: block;
+}
 .run-tool-code {
   max-height: 16rem;
   padding: 8px;

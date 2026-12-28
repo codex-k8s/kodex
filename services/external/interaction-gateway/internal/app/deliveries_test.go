@@ -73,7 +73,7 @@ func noEffectFailure(t *testing.T) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapter, err := mattermost.New(mattermost.Config{CredentialDirectory: t.TempDir(), ProxyURL: "http://egress-gateway.kodex-system.svc.cluster.local:8080", Timeout: time.Second}, text)
+	adapter, err := mattermost.New(mattermost.Config{CredentialDirectory: t.TempDir(), ProxyURL: "http://egress-gateway-openapi.kodex-system.svc.cluster.local:8088", Timeout: time.Second}, text)
 	if err != nil {
 		t.Fatal(err)
 	}

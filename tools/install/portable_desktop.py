@@ -308,6 +308,15 @@ def main():
     for name, title in zip(wizard.INGRESS, ("Пространство имён", "Deployment", "Service"), strict=True):
         field(access, name, "Внешний прокси · " + title)
 
+    def open_profile():
+        if not busy:
+            import portable_deployment_profile
+            portable_deployment_profile.show(root)
+
+    profile_editor = ttk.Button(access, text="Профиль развёртывания…", command=open_profile)
+    profile_editor.grid(row=access.grid_size()[1], column=0, columnspan=3, sticky="w", pady=6)
+    controls.append(profile_editor)
+
     publication = tab("Маршруты")
     ttk.Label(publication, text="Публикация одобренных маршрутов", font="TkHeadingFont").grid(
         row=0,column=0,columnspan=3,sticky="w",pady=6)

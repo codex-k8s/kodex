@@ -35,7 +35,12 @@ vi.mock("@/features/realtime/store", () => ({
   useRealtimeStore: stores.realtime,
 }));
 
-function openedChat(debug = false, queued = false, historical = false) {
+function openedChat(
+  debug = false,
+  queued = false,
+  historical = false,
+  opening = false,
+) {
   const anchor = {
     ...runActivityFixture({
       activitySummary: "Ход работы",
@@ -52,8 +57,8 @@ function openedChat(debug = false, queued = false, historical = false) {
     edges: [],
   };
   const stream = reactive({
-    platformState: { state: "live" },
-    platformSequence: 1,
+    platformState: { state: opening ? "recovering" : "live", attempt: 0 },
+    platformSequence: opening ? 0 : 1,
     acquireRun: vi.fn(() => vi.fn()),
   });
   const page = ref([anchor]);
@@ -200,6 +205,45 @@ afterEach(() => {
 });
 
 describe("Сверка истории активного чата", () => {
+  it("совмещает открытие истории с первой синхронизацией, но при переподключении повторно проверяет права", async () => {
+    const { chat, scope, stream } = openedChat(true, false, true, true);
+    try {
+      await vi.advanceTimersByTimeAsync(800);
+      expect(chat.loading.value).toBe(true);
+      expect(api.listRuns).not.toHaveBeenCalled();
+      stream.platformState.state = "live";
+      await vi.advanceTimersByTimeAsync(10);
+      expect(chat.snapshot.value).toBeDefined();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(api.listRuns).toHaveBeenCalledTimes(1);
+      stream.platformState.state = "recovering";
+      await vi.advanceTimersByTimeAsync(1);
+      stream.platformState.state = "live";
+      await vi.advanceTimersByTimeAsync(800);
+      expect(api.listRuns).toHaveBeenCalledTimes(2);
+    } finally {
+      scope.stop();
+    }
+  });
+
+  it("показывает историю при задержке первого соединения", async () => {
+    const { chat, scope } = openedChat(false, false, true, true);
+    try {
+      await vi.advanceTimersByTimeAsync(2600);
+      expect(chat.snapshot.value).toBeDefined();
+      expect(api.listRuns).toHaveBeenCalledTimes(1);
+    } finally {
+      scope.stop();
+    }
+  });
+
+  it("отменяет отложенное чтение при закрытии вкладки", async () => {
+    const { scope } = openedChat(false, false, true, true);
+    scope.stop();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(api.listRuns).not.toHaveBeenCalled();
+  });
+
   it("при восстановлении окна не загружает историю фоновой вкладки до показа", async () => {
     Object.assign(document, { visibilityState: "hidden" });
     const { chat, scope } = openedChat(true, true, true);

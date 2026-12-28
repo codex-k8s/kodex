@@ -8,6 +8,7 @@ const maximumRequestSeconds = 7 * 24 * 60 * 60;
 export async function measuredModelRequest(send, input, init, api, phase, body, kind) {
   // У каждой фактической попытки свой срок до конца ответа. Сигнал SDK
   // сохраняется отдельно для отличия отмены пользователем от ошибки по времени.
+  let deadline;
   const dispatch = () => {
     const configured = process.env.KODEX_MODEL_REQUEST_SECONDS;
     if (configured === undefined) return send(input, init);
@@ -15,7 +16,7 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
     if (!Number.isInteger(seconds) || String(seconds) !== configured || seconds < 5 || seconds > maximumRequestSeconds) {
       throw new Error("Managed model request timeout is invalid");
     }
-    const limit = AbortSignal.timeout(seconds * 1000);
+    const limit = deadline = AbortSignal.timeout(seconds * 1000);
     const signal = init.signal ? AbortSignal.any([init.signal, limit]) : limit;
     // Встроенный fetch в Bun имеет отдельный срок простоя сокета.
     // Явная граница всего запроса действует до конца ответа и сохраняет отмену SDK.
@@ -37,12 +38,13 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
   const started = performance.now();
   let ttft, terminal = false, providerFailed = false, malformed = false, pending = "", sent;
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  const finish = (outcome) => {
+  const finish = (outcome, failure = "UNKNOWN") => {
     if (sent) return sent;
     const duration = Math.round(performance.now() - started);
     const bounded = duration >= 0 && duration <= maximumRequestSeconds * 1000;
     const value = { ref, source: "HTTP_REQUEST", phase, outcome,
       completeness: !bounded ? "UNKNOWN" : outcome === "COMPLETED" && ttft !== undefined && !malformed ? "COMPLETE" : "PARTIAL" };
+    if (outcome === "FAILED") value.failure = failure;
     if (bounded) { value.duration_ms = duration; if (ttft !== undefined) value.ttft_ms = Math.min(ttft, duration); }
     sent = (async () => {
       const response = await globalThis.fetch(target, { method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
@@ -60,6 +62,8 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
     if (!data) return;
     let value;
     try { value = JSON.parse(data); } catch { malformed = true; return; }
+    if (value?.type === "error" || value?.type === "response.failed" ||
+        (value?.error && typeof value.error === "object")) providerFailed = true;
     let generated = false;
     if (api === "CHAT_COMPLETIONS") {
       generated = Array.isArray(value.choices) && value.choices.some(({delta}) => delta &&
@@ -68,7 +72,6 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
     } else if (api === "RESPONSES") {
       generated = ["response.output_text.delta", "response.reasoning_text.delta", "response.reasoning_summary_text.delta", "response.function_call_arguments.delta"].includes(value.type) && content(value.delta);
       if (value.type === "response.completed") terminal = true;
-      if (value.type === "error" || value.type === "response.failed") providerFailed = true;
     } else if (api === "MESSAGES") {
       generated = value.type === "content_block_delta" && (content(value.delta?.text) || content(value.delta?.thinking) || content(value.delta?.partial_json));
       if (value.type === "message_stop") terminal = true;
@@ -91,6 +94,12 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
       }
     } catch { malformed = true; pending = ""; }
   };
+  // Отмена и истечение срока различаются по собственным сигналам, без разбора текста исключения.
+  const interrupted = (fallback) => {
+    if (providerFailed) return finish("FAILED", "PROVIDER_ERROR");
+    if (init.signal?.aborted) return finish("CANCELLED");
+    return finish("FAILED", deadline?.aborted ? "TIMEOUT" : fallback);
+  };
   let response;
   try {
     const pending = dispatch();
@@ -99,9 +108,22 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
     void Promise.resolve().then(() => publishModelInputSnapshot(target, key, revision, ref, phase, kind, occurredAt, body, init.headers)).catch(() => {});
     response = await pending;
   }
-  catch (error) { await finish(init.signal?.aborted ? "CANCELLED" : "FAILED"); throw error; }
-  if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
-    await finish(response.ok ? "COMPLETED" : "FAILED"); return response;
+  catch (error) { await interrupted("TRANSPORT"); throw error; }
+  if (!response.ok) {
+    const status = response.status;
+    const failure = status === 401 || status === 403 ? "AUTH" : status === 429 ? "RATE_LIMIT"
+      : status === 408 || status === 504 ? "TIMEOUT" : status >= 500 ? "SERVER"
+      : status >= 400 ? "REQUEST" : "UNKNOWN";
+    await finish("FAILED", failure);
+    return response;
+  }
+  // HTTP 2xx не подтверждает завершение запрошенного потока. Тело остаётся в распоряжении SDK.
+  const mediaType = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+  if (!response.body || mediaType !== "text/event-stream") {
+    if (!response.body) await interrupted("STREAM_CLOSED");
+    else if (body?.stream === true) await interrupted("STREAM_INVALID");
+    else await finish("COMPLETED");
+    return response;
   }
   const reader = response.body.getReader();
   const stream = new ReadableStream({
@@ -110,20 +132,24 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
         const {done,value} = await reader.read();
         if (done) {
           if (pending.trim()) malformed = true;
-          await finish(terminal && !malformed && !providerFailed ? "COMPLETED" : "FAILED");
+          if (terminal && !malformed && !providerFailed) await finish("COMPLETED");
+          else await interrupted(malformed ? "STREAM_INVALID" : "STREAM_CLOSED");
           controller.close(); return;
         }
         observe(value);
         controller.enqueue(value);
       } catch (error) {
         await reader.cancel().catch(() => {});
-        await finish(init.signal?.aborted && !providerFailed ? "CANCELLED" : "FAILED");
+        await interrupted("STREAM_CLOSED");
         controller.error(error);
       }
     },
     async cancel(reason) {
       try { await reader.cancel(reason); }
-      finally { await finish(providerFailed ? "FAILED" : terminal && !malformed ? "COMPLETED" : "CANCELLED"); }
+      finally {
+        if (providerFailed || deadline?.aborted) await interrupted("UNKNOWN");
+        else await finish(terminal && !malformed ? "COMPLETED" : "CANCELLED");
+      }
     },
   }, { highWaterMark: 0 });
   return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });

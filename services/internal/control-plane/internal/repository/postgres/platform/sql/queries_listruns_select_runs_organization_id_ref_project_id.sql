@@ -23,6 +23,7 @@ SELECT s.id::text, r.work_message_pump,
        COALESCE((SELECT array_agg(artifact.ref ORDER BY artifact.created_at) FROM control_plane.artifacts artifact JOIN control_plane.runs artifact_run ON artifact_run.id=artifact.run_id WHERE artifact_run.root_run_id=r.root_run_id),'{}'::text[]),
        COALESCE((SELECT array_agg(gate.ref ORDER BY gate.created_at) FROM control_plane.owner_gates gate WHERE gate.root_run_id=r.root_run_id),'{}'::text[]),
        r.usage,r.created_at,r.started_at,r.finished_at,
+       CASE WHEN sub.id=@actor_id::uuid AND s.created_by=sub.id THEN sub.ref ELSE '' END,
        (@role IN ('OWNER','ADMINISTRATOR') OR EXISTS(
          SELECT 1 FROM control_plane.memberships m
          WHERE m.project_id=r.project_id AND m.subject_id=@actor_id::uuid AND m.active AND 'CANCEL_RUNS'=ANY(m.permissions)

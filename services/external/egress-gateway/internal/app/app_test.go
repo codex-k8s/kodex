@@ -91,6 +91,7 @@ func TestConfigUsesOneTypedParseAndEnforcesCanonicalDigest(t *testing.T) {
 		"EGRESS_GATEWAY_MAIL_POLICY_FILE":                  "/var/run/config/kodex/egress-gateway-mail/policy.json",
 		"EGRESS_GATEWAY_MAIL_POLICY_DIGEST":                strings.Repeat("b", 64),
 		"EGRESS_GATEWAY_INTEGRATION_CONNECT_LISTEN":        ":8083",
+		"EGRESS_GATEWAY_INTERACTION_CONNECT_LISTEN":        ":8088",
 		"EGRESS_GATEWAY_INTEGRATION_POLICY_FILE":           "/var/run/config/kodex/egress-gateway-integration/integration-policy.json",
 		"EGRESS_GATEWAY_INTEGRATION_POLICY_DIGEST":         strings.Repeat("c", 64),
 		"EGRESS_GATEWAY_RUNTIME_CONNECT_LISTEN":            ":8084",
@@ -161,7 +162,7 @@ func TestInvalidPolicyRuntimeCancelsAndJoinsWithoutConnectListener(t *testing.T)
 			TechnicalAddress: "127.0.0.1:0", ConnectAddress: "127.0.0.1:0",
 			STTConnectAddress: "127.0.0.1:0", TelegramConnectAddress: "127.0.0.1:0",
 			MailConnectAddress:        "127.0.0.1:0",
-			IntegrationConnectAddress: "127.0.0.1:0",
+			IntegrationConnectAddress: "127.0.0.1:0", InteractionConnectAddress: "127.0.0.1:0",
 		}, newInvalidPolicyState(readiness, metrics, business), metrics, business)
 	}()
 	select {

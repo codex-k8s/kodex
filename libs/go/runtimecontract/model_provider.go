@@ -50,6 +50,7 @@ type ModelProviderConfiguration struct {
 	API            string               `json:"api,omitempty"`
 	RouteKind      string               `json:"route_kind,omitempty"`
 	RouteVersion   string               `json:"route_version,omitempty"`
+	ProbeMode      string               `json:"probe_mode,omitempty"`
 	AddressCIDRs   []string             `json:"address_cidrs"`
 	Models         []ModelProviderModel `json:"models"`
 }
@@ -137,7 +138,7 @@ func (config ModelProviderConfiguration) ValidateRegistrationFields() error {
 // validateDefinition shares bounded provider, transport and model semantics across installed and proposed routes.
 // validateDefinition задаёт общие пределы провайдера, транспорта и моделей для установленных маршрутов и заявок.
 func (config ModelProviderConfiguration) validateDefinition() error {
-	if !validModelProviderAPI(config.API) || !validModelRouteKind(config.RouteKind, config.RouteVersion) ||
+	if !config.validProbeMode() || !validModelProviderAPI(config.API) || !validModelRouteKind(config.RouteKind, config.RouteVersion) ||
 		!ValidDNSLabel(config.ProviderID) || len(config.ProviderID) > 63 ||
 		len(config.Models) < 1 || len(config.Models) > 128 {
 		return ErrModelProviderConfiguration

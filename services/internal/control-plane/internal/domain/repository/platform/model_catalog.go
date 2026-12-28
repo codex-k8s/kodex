@@ -40,6 +40,7 @@ type ProviderModelCatalogRecord struct {
 // ProviderModelCatalogObservation сообщает каталог или ограниченную ошибку для аккаунта и реквизита задания с источником и временем наблюдения. Владелец репозитория проверяет привязки задания и свежесть перед сохранением моделей.
 type ProviderModelCatalogObservation struct {
 	AccountRef, CredentialRef, Source, Failure string
+	ProbeFailure                               string `json:",omitempty"`
 	ObservedAt                                 time.Time
 	Models                                     []ProviderModelCatalogRecord
 }

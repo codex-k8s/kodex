@@ -9,6 +9,7 @@ import (
 	"time"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/projectedcredential"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -205,5 +206,27 @@ func TestConnectionTestUsesExactCompletionAndRejectsWrongReadback(t *testing.T) 
 		if (err == nil) != (reference == "connection") {
 			t.Fatalf("connection readback=%v", err)
 		}
+	}
+}
+
+// TestMattermostHealthWaitsForProjection records a transient projection delay only on the
+// fenced health path, without converting an unread credential to success or invalidating it.
+// TestMattermostHealthWaitsForProjection передаёт задержку проекции только для проверки
+// подключения с действующей арендой, без фиктивного успеха и отзыва непрочитанного ключа.
+func TestMattermostHealthWaitsForProjection(t *testing.T) {
+	claim := &controlplanev1.IntegrationConnectionTestClaim{TestRef: "test", ConnectionRef: "connection", DefinitionKey: "mattermost", Lease: deliveryClaim().GetLease()}
+	adapter := invocationAdapter{test: func(context.Context, *controlplanev1.IntegrationConnectionTestClaim) (string, error) {
+		return "", errors.Join(errors.New("credential unavailable"), projectedcredential.ErrPending)
+	}}
+	count := 0
+	control := invocationControl{completeTest: func(_ context.Context, request *controlplanev1.CompleteIntegrationConnectionTestRequest) (*controlplanev1.CompleteIntegrationConnectionTestResponse, error) {
+		count++
+		if request.GetSuccess() || request.GetSafeErrorCode() != "INTEGRATION_CREDENTIAL_PROJECTION_PENDING" || request.GetResultSummary() != "" || request.GetGeneration() != claim.Lease.Generation || request.GetFence() != claim.Lease.Fence {
+			t.Fatal("pending projection changed the operation outcome or lease")
+		}
+		return &controlplanev1.CompleteIntegrationConnectionTestResponse{Connection: &controlplanev1.IntegrationConnection{Ref: claim.ConnectionRef}}, nil
+	}}
+	if err := processConnectionTest(t.Context(), control, adapter, claim, Config{RequestTimeout: time.Second}); !errors.Is(err, projectedcredential.ErrPending) || count != 1 {
+		t.Fatal("projection delay was lost or retried by the worker")
 	}
 }

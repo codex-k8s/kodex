@@ -9,7 +9,7 @@ kubectl kustomize "$repository_root/deploy/k8s/overlays/staging/stt-tts-service"
 kubectl kustomize "$repository_root/deploy/k8s/overlays/production/stt-tts-service" >"$temporary_root/production.yaml"
 kubectl kustomize "$repository_root/deploy/k8s/base/stt-tts-service-provider-smoke" >"$temporary_root/provider-smoke.yaml"
 
-for profile in web-only web-with-mattermost; do
+for profile in web-only; do
   render="$temporary_root/${profile}.yaml"
   kubectl kustomize "$repository_root/deploy/k8s/profiles/$profile" >"$render"
   yq -o=json -I=0 '.' "$render" | jq -s '.' >"$render.json"
@@ -21,7 +21,7 @@ for profile in web-only web-with-mattermost; do
   fi
 done
 
-for render_name in staging production web-only web-with-mattermost; do
+for render_name in staging production web-only; do
   yq -o=json -I=0 '.' "$temporary_root/$render_name.yaml" | jq -s -e '
     all(.[] | select(.kind == "Deployment") |
       .spec.template.spec | (.containers[]?, .initContainers[]?);
@@ -38,7 +38,7 @@ jq -e '[.images[] | select(.component == "stt-tts-service")] | length == 1' "$re
 yq -e '[.targets[] | select(.workload_id == "stt-tts-service" and .startup_readback_required == true)] | length == 2' \
   "$repository_root/deploy/k8s/base/internal-rpc-authority-publisher/key-delivery-targets.yaml" >/dev/null
 
-for profile in web-only web-with-mattermost; do
+for profile in web-only; do
   render="$temporary_root/${profile}.yaml"
   yq -e 'select(.kind == "Certificate" and .metadata.name == "internal-rpc-authority-stt-tts-service-workload") |
     .spec.secretName == "internal-rpc-authority-stt-tts-service-workload-tls"' "$render" >/dev/null

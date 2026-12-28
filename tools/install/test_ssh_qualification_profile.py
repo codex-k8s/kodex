@@ -53,7 +53,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(pod['containers'][1]['image'], 'synthetic.example.invalid/sidecar:fixed')
 
     def test_both_real_profiles_use_same_canonical_go_projection(self):
-        for name in ('web-only', 'web-with-mattermost'):
+        for name in ('web-only',):
             with self.subTest(name=name):
                 output = subprocess.run(['kubectl', '--kubeconfig', '/synthetic/unused', '--context', 'synthetic-offline',
                     'kustomize', str(profile.ROOT/'deploy/k8s/profiles'/name)], check=True, capture_output=True, timeout=30)

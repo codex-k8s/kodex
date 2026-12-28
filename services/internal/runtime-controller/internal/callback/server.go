@@ -916,13 +916,19 @@ func delegationTool(targets []runtimecontract.RunnerDelegationTarget) map[string
 		"task":             map[string]any{"type": "string", "minLength": 1, "maxLength": 65536},
 		"input":            map[string]any{"type": "object", "additionalProperties": true},
 	}
+	description := "Delegate exact pairs; end turn, await callback. " + runtimeFileHandoffGuidance
+	if !requiresStep {
+		required = []string{"target_agent_ref"}
+		properties["retry_child_run_ref"] = map[string]any{"type": "string", "pattern": "^run_[A-Za-z0-9_-]{8,100}$", "description": "Only for a received failure with retryAllowed=true. Select its runRef and original target_agent_ref. Omit task and input."}
+		description += " Supply task for new work. A failed review is missing, never approval. Report it. Retry only the selected failure using retry_child_run_ref when explicitly requested. Never repeat uncertain effects."
+	}
 	if requiresStep {
 		required = append(required, "workflow_step_key")
 		properties["workflow_step_key"] = map[string]any{"type": "string", "enum": stepKeys}
 	}
 	return map[string]any{
 		"name":        "delegate_agent",
-		"description": "Delegate exact pairs; end turn, await callback. " + runtimeFileHandoffGuidance,
+		"description": description,
 		"inputSchema": map[string]any{"type": "object", "additionalProperties": false, "required": required, "properties": properties},
 	}
 }
@@ -2747,7 +2753,8 @@ func (server *Server) delegate(ctx context.Context, input runtimecontract.Runner
 	}
 	requestContext, cancel := context.WithTimeout(ctx, server.config.RequestTimeout)
 	defer cancel()
-	response, err := server.control.Runtime.DelegateExecution(requestContext, &controlplanev1.DelegateExecutionRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: runtimeToolMutationKey(input, callID)}, LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, TargetAgentRef: target, WorkflowStepKey: stepKey, Task: task, Input: structure})
+	retryRef, _ := arguments["retry_child_run_ref"].(string)
+	response, err := server.control.Runtime.DelegateExecution(requestContext, &controlplanev1.DelegateExecutionRequest{RetryChildRunRef: retryRef, Mutation: &controlplanev1.MutationContext{IdempotencyKey: runtimeToolMutationKey(input, callID)}, LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, TargetAgentRef: target, WorkflowStepKey: stepKey, Task: task, Input: structure})
 	if err != nil {
 		return nil, err
 	}

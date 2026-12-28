@@ -59,3 +59,23 @@ func TestModelMeasurementKeepsTransportAndNativeAccountingSeparate(t *testing.T)
 		t.Fatal("native partial counters advertised complete")
 	}
 }
+
+// TestMeasurementFailureIsClosed rejects raw detail and bindings to successful or cancelled attempts.
+// TestMeasurementFailureIsClosed отклоняет произвольный текст и причины для успешных или отменённых попыток.
+func TestMeasurementFailureIsClosed(t *testing.T) {
+	value := ModelMeasurement{Ref: "request_example0001", Source: "HTTP_REQUEST", Phase: "NORMAL", Outcome: "FAILED", Completeness: "PARTIAL", DurationMS: new(int64(2)), Failure: "SERVER"}
+	if value.Validate() != nil {
+		t.Fatal("failed request was rejected")
+	}
+	for _, outcome := range []string{"COMPLETED", "CANCELLED"} {
+		value.Outcome = outcome
+		if value.Validate() == nil {
+			t.Fatal("failure on non-failed request")
+		}
+	}
+	value.Outcome = "FAILED"
+	value.Failure = "PRIVATE_TEXT"
+	if value.Validate() == nil {
+		t.Fatal("unbounded failure accepted")
+	}
+}

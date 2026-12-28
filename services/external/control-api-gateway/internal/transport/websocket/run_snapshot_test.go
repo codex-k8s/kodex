@@ -308,3 +308,42 @@ func TestAssistantRetrySnapshotAnchors(t *testing.T) {
 		}
 	}
 }
+
+// TestIndependentRetrySnapshot requires the exact parent continuation without trusting an isolated retry edge.
+// TestIndependentRetrySnapshot требует точное продолжение родителя, одиночного ребра повтора недостаточно.
+func TestIndependentRetrySnapshot(t *testing.T) {
+	t.Parallel()
+	f := completeRunSnapshotFixture()
+	root, prior := f.Run, f.Runs[1]
+	prior.Source, prior.State, prior.Attempt = cp.RunSource_RUN_SOURCE_AGENT_DELEGATION, cp.RunState_RUN_STATE_FAILED, 1
+	prior.Target = &cp.RunTarget{Target: &cp.RunTarget_AgentRef{AgentRef: "agt_child001"}}
+	fresh := proto.Clone(prior).(*cp.Run)
+	fresh.Ref, fresh.Attempt, fresh.RetryOfRunRef, fresh.State = "run_child002", 2, prior.Ref, cp.RunState_RUN_STATE_RUNNING
+	fresh.SessionRef, fresh.SessionReadiness.SessionRef = "ses_child002", "ses_child002"
+	f.Runs = append(f.Runs, fresh)
+	node := func(ref, parent string, run *cp.Run) *cp.RunNode {
+		return &cp.RunNode{Ref: ref, ParentNodeRef: parent, RunRef: run.Ref, AgentRef: run.Target.GetAgentRef(), Type: cp.RunNodeType_RUN_NODE_TYPE_AGENT_EXECUTION}
+	}
+	a, b := node("nod_first001", "", root), node("nod_second01", "", root)
+	x, y := node("nod_child001", a.Ref, prior), node("nod_child002", b.Ref, fresh)
+	x.State = cp.RunNodeState_RUN_NODE_STATE_FAILED
+	f.Graph.Nodes = []*cp.RunNode{a, b, x, y}
+	link := func(from, to *cp.RunNode, kind cp.RunEdgeType) *cp.RunEdge {
+		return &cp.RunEdge{RunRef: root.Ref, Type: kind, SourceNodeRef: from.Ref, TargetNodeRef: to.Ref, Ref: "edg_" + from.Ref + to.Ref}
+	}
+	f.Graph.Edges = []*cp.RunEdge{link(a, x, cp.RunEdgeType_RUN_EDGE_TYPE_DELEGATED_TO), link(x, a, cp.RunEdgeType_RUN_EDGE_TYPE_CALLBACK_TO), link(a, b, cp.RunEdgeType_RUN_EDGE_TYPE_CONTINUES), link(b, y, cp.RunEdgeType_RUN_EDGE_TYPE_DELEGATED_TO), link(x, y, cp.RunEdgeType_RUN_EDGE_TYPE_RETRY_OF)}
+	if previous, valid := snapshotRetryPredecessors(f.Graph, f.Runs); !valid || len(previous) != 0 {
+		t.Fatal("valid same-root retry rejected or granted cross-root visibility")
+	}
+	for i := range f.Graph.Edges {
+		graph := proto.Clone(f.Graph).(*cp.RunGraph)
+		graph.Edges = append(graph.Edges[:i], graph.Edges[i+1:]...)
+		if _, valid := snapshotRetryPredecessors(graph, f.Runs); valid {
+			t.Fatalf("missing edge %d accepted", i)
+		}
+	}
+	fresh.ProjectRef = "prj_foreign1"
+	if _, valid := snapshotRetryPredecessors(f.Graph, f.Runs); valid {
+		t.Fatal("foreign retry accepted")
+	}
+}

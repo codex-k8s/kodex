@@ -14,7 +14,11 @@ import PromptTargetPreview from "@/features/agents/detail/PromptTargetPreview.vu
 import PromptScopeFields from "./PromptScopeFields.vue";
 
 const getAgent = vi.hoisted(() => vi.fn());
-vi.mock("@/shared/api/generated/openapi/sdk.gen", () => ({ getAgent }));
+const getWorkflow = vi.hoisted(() => vi.fn());
+vi.mock("@/shared/api/generated/openapi/sdk.gen", () => ({
+  getAgent,
+  getWorkflow,
+}));
 vi.mock("@/shared/api/client", () => ({
   requestSignal: (signal: AbortSignal) => signal,
 }));
@@ -90,4 +94,56 @@ it("при закрытии удаляет полный текст и секци
   expect(state.preview.value).toBeUndefined();
   expect(state.previewOpen.value).toBe(false);
   expect(emit).not.toHaveBeenCalled();
+});
+
+it("смена этапа в одной ревизии сохраняет загруженный процесс и не перезапускает чтение", async () => {
+  getWorkflow.mockResolvedValue({
+    response: new Response(null),
+    data: {
+      ref: "flow",
+      projectRef: "project",
+      version: 4,
+      revisionRef: "rev",
+      steps: [
+        { ref: "one", name: "Заявка", agentRef: "a" },
+        { ref: "two", name: "Счёт", agentRef: "b" },
+      ],
+    },
+  });
+  const props = reactive({
+    projectRef: "project",
+    modelValue: {
+      targetKind: "WORKFLOW_STAGE",
+      targetRef: "flow",
+      workflowStageKey: "one",
+      workflowRevisionRef: "rev",
+      templateKind: "INSTRUCTIONS",
+    },
+    template: "{{task_message}}",
+    disabled: false,
+  });
+  const { state, emit } = mount<{
+    target: Ref<PromptTarget | undefined>;
+    selectStage(value: string): void;
+  }>(PromptScopeFields, props);
+  await vi.waitFor(() =>
+    expect(state.target.value?.context?.workflowStageKey).toBe("one"),
+  );
+  state.selectStage("two");
+  expect(emit).toHaveBeenCalledWith(
+    "update:modelValue",
+    expect.objectContaining({
+      agentRef: "b",
+      workflowStageKey: "two",
+      workflowRevisionRef: "rev",
+    }),
+  );
+  props.modelValue = { ...props.modelValue, workflowStageKey: "two" };
+  await Promise.resolve();
+  expect(getWorkflow).toHaveBeenCalledTimes(1);
+  expect(state.target.value?.context?.workflowStageKey).toBe("two");
+  props.modelValue = { ...props.modelValue, targetRef: "different" };
+  await Promise.resolve();
+  expect(state.target.value).toBeUndefined();
+  expect(getWorkflow).toHaveBeenCalledTimes(2);
 });

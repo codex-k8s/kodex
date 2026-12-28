@@ -6,7 +6,7 @@ repository_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 temporary_directory=$(mktemp -d)
 trap 'rm -rf -- "$temporary_directory"' EXIT
 
-for profile in web-only web-with-mattermost; do
+for profile in web-only; do
   render="$temporary_directory/$profile.yaml"
   kubectl kustomize "$repository_root/deploy/k8s/profiles/$profile" >"$render"
   yq -o=json -I=0 '.' "$render" | jq -s 'map(select(.kind != null))' \

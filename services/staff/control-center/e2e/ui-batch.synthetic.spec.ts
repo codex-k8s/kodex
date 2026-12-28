@@ -115,8 +115,11 @@ test("synthetic: terminal integration page требует строку cursor и
   await expect(page.locator('[role="alert"]')).toHaveCount(1);
   expect(await safeAlertMetrics(page)).toMatchObject({
     alertProblemNotice: true,
-    alertDefaultError: true,
+    alertDefaultError: false,
   });
+  await expect(page.getByRole("alert")).toContainText(
+    "Сервер вернул некорректную страницу",
+  );
   await page.route("**/api/v1/integration-connections**", (route) =>
     route.fulfill({ json: { items: [], nextPageToken: "" } }),
   );

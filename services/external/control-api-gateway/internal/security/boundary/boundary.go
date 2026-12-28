@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -273,8 +274,7 @@ func (boundary *Boundary) Middleware(next http.Handler) http.Handler {
 				writeProblem(writer, http.StatusForbidden, "ORIGIN_REJECTED", false)
 				return
 			}
-			if !boundary.limiter.Allow("oidc-browser-login") {
-				writeProblem(writer, http.StatusTooManyRequests, "RATE_LIMITED", true)
+			if !boundary.allowHTTPWindow(writer, "oidc-browser-login") {
 				return
 			}
 			deadline, cancel := context.WithTimeout(request.Context(), boundary.timeout)
@@ -296,8 +296,7 @@ func (boundary *Boundary) Middleware(next http.Handler) http.Handler {
 				return
 			}
 			subjectKey := principal.OrganizationID + ":" + principal.Subject
-			if !boundary.limiter.Allow(subjectKey) {
-				writeProblem(writer, http.StatusTooManyRequests, "RATE_LIMITED", true)
+			if !boundary.allowHTTPWindow(writer, subjectKey) {
 				return
 			}
 			release, ok := boundary.limiter.AcquireHTTP(subjectKey)
@@ -326,8 +325,7 @@ func (boundary *Boundary) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		subjectKey := identity.OrganizationID + ":" + identity.Subject
-		if !boundary.limiter.Allow(subjectKey) {
-			writeProblem(writer, http.StatusTooManyRequests, "RATE_LIMITED", true)
+		if !boundary.allowHTTPWindow(writer, subjectKey) {
 			return
 		}
 		var release func()
@@ -925,12 +923,25 @@ func isMutation(method string) bool {
 	}
 }
 
-// writeProblem writes a no-store problem+json response with a fresh correlation ID and optional localized title; only 429 adds Retry-After=1. Encoding failure is deliberately ignored after headers are sent.
-// writeProblem выдаёт ответ no-store problem+json с новым correlation ID и возможным локализованным заголовком; только 429 добавляет Retry-After=1. Ошибка кодирования после отправки заголовков намеренно игнорируется.
+// allowHTTPWindow admits one request or rounds the remaining rate window up to whole seconds.
+// allowHTTPWindow допускает один запрос либо округляет оставшееся время окна вверх до целых секунд.
+func (boundary *Boundary) allowHTTPWindow(writer http.ResponseWriter, key string) bool {
+	allowed, delay := boundary.limiter.AllowWithRetry(key)
+	if !allowed {
+		if delay > 0 {
+			writer.Header().Set("Retry-After", strconv.FormatInt(1+int64((delay-1)/time.Second), 10))
+		}
+		writeProblem(writer, http.StatusTooManyRequests, "RATE_LIMITED", true)
+	}
+	return allowed
+}
+
+// writeProblem emits a non-cacheable error and defaults 429 to one second when no exact retry window is known.
+// writeProblem запрещает кэширование ошибки и при 429 задаёт секунду ожидания, если точное окно неизвестно.
 func writeProblem(writer http.ResponseWriter, statusCode int, code string, retryable bool) {
 	writer.Header().Set("Content-Type", "application/problem+json")
 	writer.Header().Set("Cache-Control", "no-store")
-	if statusCode == http.StatusTooManyRequests {
+	if statusCode == http.StatusTooManyRequests && writer.Header().Get("Retry-After") == "" {
 		writer.Header().Set("Retry-After", "1")
 	}
 	problemresponse.Write(writer, statusCode, code, retryable)

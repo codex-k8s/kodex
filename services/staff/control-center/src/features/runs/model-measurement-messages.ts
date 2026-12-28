@@ -1,5 +1,21 @@
 export const modelMeasurementMessages = {
   ru: {
+    failureTitle: "Запрос к модели",
+    reviewActions:
+      "Перед повтором сверьте результаты инструментов и внешних действий.",
+    started: "Получена часть ответа.",
+    failure: {
+      AUTH: "Провайдер отклонил доступ. Проверьте ключ и разрешения.",
+      RATE_LIMIT: "Провайдер ограничил частоту запросов или исчерпана квота.",
+      SERVER: "Сервер провайдера вернул ошибку.",
+      REQUEST: "Провайдер отклонил запрос. Проверьте параметры модели.",
+      TIMEOUT: "Истёк срок ожидания ответа модели.",
+      TRANSPORT: "Ответ от сервера не получен. Неизвестно, принят ли запрос.",
+      STREAM_CLOSED: "Поток закрылся без подтверждения завершения.",
+      STREAM_INVALID: "Не удалось проверить формат потока ответа.",
+      PROVIDER_ERROR: "Провайдер сообщил об ошибке в потоке ответа.",
+      UNKNOWN: "Причину отказа определить не удалось.",
+    },
     title: "Измерения модели",
     scope:
       "Только загруженная история. Токены отражают учёт провайдера, а не физическую изоляцию кеша.",
@@ -49,6 +65,21 @@ export const modelMeasurementMessages = {
     },
   },
   en: {
+    failureTitle: "Model request",
+    reviewActions: "Check tool results and external actions before retrying.",
+    started: "Part of the response was received.",
+    failure: {
+      AUTH: "Provider denied access. Check credentials and permissions.",
+      RATE_LIMIT: "Provider rate limit reached or quota exhausted.",
+      SERVER: "Provider returned a server error.",
+      REQUEST: "Provider rejected the request. Check model settings.",
+      TIMEOUT: "The model response deadline expired.",
+      TRANSPORT: "No response received. Request acceptance is unknown.",
+      STREAM_CLOSED: "Stream closed without a completion signal.",
+      STREAM_INVALID: "The response stream format could not be verified.",
+      PROVIDER_ERROR: "Provider reported an error in the response stream.",
+      UNKNOWN: "The failure cause is unknown.",
+    },
     title: "Model measurements",
     scope:
       "Loaded history only. Tokens reflect provider accounting, not physical cache isolation.",

@@ -205,8 +205,7 @@ hostname/SNI/CA и штатный egress path без plaintext/insecure fallback
 
 ## Материализация и развёртывание
 
-`interaction-gateway` входит в общий состав `web-only` и
-`web-with-mattermost`. Mattermost остаётся необязательной настройкой;
+`interaction-gateway` входит в общий состав `web-only`. Mattermost остаётся необязательной настройкой;
 пустой список его hosts не препятствует запуску общего gateway. Отсутствие
 подписки либо credential отображается как отсутствие настройки и не является
 успешной проверкой внешнего провайдера.

@@ -623,13 +623,33 @@ func (server *Server) GetIntegrationConnection(w http.ResponseWriter, r *http.Re
 	writeReadRPCResult(w, response, err, "connection", "")
 }
 
+// maintenanceViewStatus distinguishes temporary channel preparation from a closed window after authorization.
+// maintenanceViewStatus отличает подготовку канала от закрытого окна после проверки прав.
+func maintenanceViewStatus(mode *controlplanev1.MaintenanceState) int {
+	if !mode.GetEnabled() {
+		return http.StatusForbidden
+	}
+	switch mode.GetChannelState() {
+	case "PREPARING", "UNAVAILABLE":
+		return http.StatusServiceUnavailable
+	case "PROBE_REQUIRED":
+		if windowPattern.MatchString(mode.GetChannelFingerprint()) {
+			return http.StatusOK
+		}
+	}
+	return http.StatusForbidden
+}
+
 // GetAdministration reads the owner's administration view and public-projects its state; this endpoint does not grant administrative privileges.
 // GetAdministration читает административное представление владельца и публично проецирует состояние; endpoint административные права не выдаёт.
 func (server *Server) GetAdministration(w http.ResponseWriter, r *http.Request) {
 	response, err := server.control.Query.GetAdministration(r.Context(), &controlplanev1.GetAdministrationRequest{})
 	if r.Context().Value(windowKey{}) != nil && err == nil {
-		mode := response.GetState().GetMaintenance()
-		if !mode.GetEnabled() || mode.GetChannelState() != "PROBE_REQUIRED" || !windowPattern.MatchString(mode.GetChannelFingerprint()) {
+		switch maintenanceViewStatus(response.GetState().GetMaintenance()) {
+		case http.StatusServiceUnavailable:
+			writeLocalProblem(w, http.StatusServiceUnavailable, "UNAVAILABLE", true)
+			return
+		case http.StatusForbidden:
 			writeLocalProblem(w, http.StatusForbidden, "FORBIDDEN", false)
 			return
 		}

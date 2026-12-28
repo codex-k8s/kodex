@@ -248,6 +248,9 @@ func (adapter *Adapter) invocationClient(ctx context.Context, configuration map[
 // RU: Поля UID/resource-version здесь проверяются по форме, а не разрешаются запросом Kubernetes API.
 func (adapter *Adapter) readInvocationCredential(ctx context.Context, credential *controlplanev1.IntegrationCredentialRevision) ([]byte, error) {
 	value, err := projectedcredential.Read(ctx, adapter.credentials, credential, adapter.timeout)
+	if errors.Is(err, projectedcredential.ErrPending) {
+		return nil, errors.Join(errCredential, projectedcredential.ErrPending)
+	}
 	if err != nil {
 		return nil, errCredential
 	}

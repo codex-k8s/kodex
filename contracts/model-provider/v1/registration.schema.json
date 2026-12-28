@@ -12,6 +12,7 @@
     "base_url": { "type": "string", "minLength": 1, "maxLength": 512 },
     "api": { "enum": ["CHAT_COMPLETIONS", "RESPONSES", "MESSAGES"] },
     "route_kind": { "enum": ["DIRECT", "LITELLM", "VLLM"] },
+    "probe_mode": { "enum": ["DISABLED", "MAX_TOKENS", "MAX_COMPLETION_TOKENS"] },
     "route_version": { "type": "string", "maxLength": 64, "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([._+-][A-Za-z0-9._+-]+)?$" },
     "models": {
       "type": "array",
@@ -49,6 +50,10 @@
   "if": { "properties": { "route_kind": { "enum": ["LITELLM", "VLLM"] } } },
   "then": { "required": ["route_version"] },
   "allOf": [
+    {
+      "if": { "properties": { "probe_mode": { "enum": ["MAX_TOKENS", "MAX_COMPLETION_TOKENS"] } }, "required": ["probe_mode"] },
+      "then": { "properties": { "api": { "const": "CHAT_COMPLETIONS" }, "route_kind": { "const": "DIRECT" } } }
+    },
     {
       "if": { "properties": { "api": { "const": "MESSAGES" } } },
       "then": { "properties": { "models": { "items": { "properties": { "reasoning_effort": false } } } } },

@@ -23,7 +23,22 @@ SELECT parent_node.run_id::text,
                        SELECT jsonb_agg(pin.value->>'ref' ORDER BY pin.value->>'ref')
                        FROM jsonb_array_elements(receipt.result_snapshot->'artifacts') pin(value)
                    ), '[]'::jsonb)
-               ) || CASE WHEN EXISTS (SELECT 1 FROM control_plane.repository_bundle_publications publication
+               ) || CASE WHEN receipt.result_snapshot->>'state'='FAILED' AND child.source='AGENT_DELEGATION'
+                       AND root.workflow_version_id IS NULL AND child.parent_run_id=root.id
+                   THEN jsonb_build_object('targetAgentRef',child.target_ref,
+                       'failureCode',CASE WHEN child.safe_error_code='RUNTIME_UNAVAILABLE' AND EXISTS (
+                           SELECT 1 FROM control_plane.runtime_leases stopped
+                           JOIN control_plane.work_message_deliveries delivery ON delivery.claim_lease_id=stopped.id
+                               AND delivery.claim_generation=stopped.generation AND delivery.session_id=child.session_id
+                           JOIN control_plane.work_messages message ON message.id=delivery.message_id
+                               AND message.organization_id=child.organization_id AND message.root_run_id=root.id
+                           WHERE stopped.run_id=child.id AND stopped.node_id=child_node.id
+                               AND stopped.organization_id=child.organization_id AND delivery.state='STOPPED'
+                               AND message.mode='STOP')
+                           THEN 'RUNTIME_INTERRUPTED' ELSE child.safe_error_code END,
+                       'retryAllowed',receipt.result_snapshot->>'resultSummary'='i18n:CHILD_AGENT_FAILED_RETRYABLE')
+                   ELSE '{}'::jsonb END
+               || CASE WHEN EXISTS (SELECT 1 FROM control_plane.repository_bundle_publications publication
                    WHERE publication.organization_id=child.organization_id AND publication.origin_run_id=child.id
                      AND publication.root_run_id=callback_edge.root_run_id AND publication.project_id=child.project_id)
                  THEN jsonb_build_object('repositoryPublicationOutcome',control_plane.repository_bundle_callback_outcome(child.organization_id,child.id))

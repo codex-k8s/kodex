@@ -27,6 +27,7 @@ import {
 const props = defineProps<{
   kind: ConfigurationKind;
   projectRef?: string;
+  readOnly?: boolean;
   autoOpenImport?: boolean;
 }>();
 const emit = defineEmits<{ created: [configurationRef: string] }>();
@@ -194,10 +195,13 @@ watch(
   { immediate: true, flush: "sync" },
 );
 watch(
-  () => [props.kind, props.autoOpenImport],
+  () => [props.kind, props.autoOpenImport, props.readOnly],
   () => {
-    if (props.kind === "INTEGRATION_DEFINITION" && props.autoOpenImport)
-      importOpen.value = true;
+    if (props.readOnly || props.kind !== "INTEGRATION_DEFINITION") {
+      importOpen.value = false;
+      return;
+    }
+    if (props.autoOpenImport) importOpen.value = true;
   },
 );
 onBeforeUnmount(() => {
@@ -236,7 +240,7 @@ function created(configurationRef: string): void {
           :aria-label="$t('common.search')"
       /></label>
       <RouterLink
-        v-if="!projectRequired"
+        v-if="!readOnly && !projectRequired"
         class="button button--primary"
         :to="
           kind === 'ROLE_IMAGE'
@@ -250,7 +254,7 @@ function created(configurationRef: string): void {
         ><Plus :size="18" />{{ $t("common.create") }}</RouterLink
       >
       <button
-        v-else
+        v-else-if="!readOnly"
         class="button button--primary"
         disabled
         aria-describedby="managed-catalog-project-required"
@@ -258,7 +262,7 @@ function created(configurationRef: string): void {
         <Plus :size="18" />{{ $t("common.create") }}
       </button>
       <button
-        v-if="kind === 'INTEGRATION_DEFINITION'"
+        v-if="!readOnly && kind === 'INTEGRATION_DEFINITION'"
         ref="importTrigger"
         class="button"
         type="button"
@@ -410,7 +414,7 @@ function created(configurationRef: string): void {
       </div>
     </div>
     <OpenAPIImportDialog
-      v-if="importOpen"
+      v-if="!readOnly && importOpen"
       @close="closeImport"
       @created="created"
     />

@@ -712,7 +712,11 @@ def execute(state, previous, desired, directory, mode, identity, completion=None
     if prior is None:
         require((directory/'plan.json').exists(),'PROVIDER_PROFILE_PLAN_REQUIRED')
         plan=json.loads(bootstrap_completion.private_bytes(directory/'plan.json'))
-        require(plan == planned,'PROVIDER_PROFILE_PLAN_DRIFT')
+        require(isinstance(plan,dict),'PROVIDER_PROFILE_PLAN_DRIFT')
+        history=plan.pop('retained_runtime',{})
+        require(isinstance(history,dict) and plan == {'identity':identity,'inventory':inventory},
+                'PROVIDER_PROFILE_PLAN_DRIFT')
+        check_retained_inventory(retained,history)
     else:
         check_retained_inventory(retained,prior.get('retained_runtime',{}))
     require(maintenance,'EXPLICIT_MAINTENANCE_REQUIRED')
@@ -725,8 +729,8 @@ def execute(state, previous, desired, directory, mode, identity, completion=None
     try:
         with fence_factory() as fence, guarded_writes(state, fence):
             record['fence_pid']=fence.pid;attempt['fence']='HELD';attempt['pid']=fence.pid;private_json(operation,record)
-            require(runtime_guard(state,previous,reconcile,fence.verify_retained_leases,fence.verify_preparations) == retained,
-                    'RETAINED_RUNTIME_INVENTORY_DRIFT')
+            fenced=runtime_guard(state,previous,reconcile,fence.verify_retained_leases,fence.verify_preparations)
+            check_retained_inventory(fenced,retained)
             already_desired=desired_observed(state,touched)
             sequence=touched
             if reconcile and not already_desired:

@@ -117,7 +117,7 @@ class UpgradeState(MaterializerState):
 
 class UpgradeTests(unittest.TestCase):
     def test_retained_materializer_is_not_replaced_and_only_the_selected_recipe_can_rejoin(self):
-        old, target, inputs, receipt, previous = self.prepared(upgrade.AVAILABILITY_IMAGE_SCHEMA,
+        old, target, inputs, receipt, previous = self.prepared(upgrade.PROJECT_FILES_IMAGE_SCHEMA,
                                                                upgrade.CURRENT_IMAGE_SCHEMA)
         state = UpgradeState(target, previous)
         original = copy.deepcopy(state.current)

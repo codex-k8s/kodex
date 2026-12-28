@@ -721,6 +721,13 @@ function openPin(pin: ChatPin): void {
       :image-url="agentImage(platform.assistant?.ref)"
     />
     <ChatNavRow
+      :title="$t('chatShare.inbox')"
+      group-icon="SHARED"
+      heading
+      actionable
+      @open="$router.replace({ query: { ...route.query, sharedChat: 'list' } })"
+    />
+    <ChatNavRow
       :title="$t('chatNavigation.pinned')"
       group-icon="PINNED"
       heading

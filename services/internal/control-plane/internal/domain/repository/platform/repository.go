@@ -968,6 +968,18 @@ type Repository interface {
 	ListLogicalWorks(context.Context, value.Principal, query.Filter) ([]entity.LogicalWork, int64, string, error)
 	// ListChatPins returns a versioned, access-filtered personal collection.
 	// ListChatPins возвращает версионную персональную коллекцию с текущей проверкой доступа.
+	// ListSharedChats Returns only personal chats currently shared with the actor.
+	// ListSharedChats Возвращает только личные чаты, доступные читателю.
+	ListSharedChats(context.Context, value.Principal, string, string, string) (entity.SharedChatPage, error)
+	// ReadSharedChat Reads a page of conversation text without granting execution access.
+	// ReadSharedChat Читает страницу переписки без прав на исполнение.
+	ReadSharedChat(context.Context, value.Principal, string, string) (entity.SharedChatHistory, error)
+	// GetChatShare Reads the audience of the author's personal chat.
+	// GetChatShare Показывает автору аудиторию личного чата.
+	GetChatShare(context.Context, value.Principal, string) (entity.ChatShare, error)
+	// ReplaceChatShare Replaces an author's audience at the expected version.
+	// ReplaceChatShare Заменяет аудиторию автора по ожидаемой версии.
+	ReplaceChatShare(context.Context, value.Principal, string, value.Mutation, string, []string) (entity.ChatShare, error)
 	ListChatPins(context.Context, value.Principal) (entity.ChatPinPage, error)
 	// ReplaceChatPins stores an ordered collection at the expected version for its current subject.
 	// ReplaceChatPins сохраняет порядок закреплений при ожидаемой версии текущего субъекта.

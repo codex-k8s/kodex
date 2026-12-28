@@ -26,7 +26,7 @@ func castSnapshotModelProvider(values map[string]any) (*controlplanev1.RuntimeMo
 	}
 	result := &controlplanev1.RuntimeModelProviderConfiguration{Schema: config.Schema, ManagedBy: config.ManagedBy,
 		SourceRevision: config.SourceRevision, Engine: config.Engine, EngineVersion: config.EngineVersion,
-		ToolMode: config.ToolMode, ProviderId: config.ProviderID, BaseUrl: config.BaseURL, Api: config.API, RouteKind: config.RouteKind, RouteVersion: config.RouteVersion,
+		ToolMode: config.ToolMode, ProviderId: config.ProviderID, BaseUrl: config.BaseURL, Api: config.API, RouteKind: config.RouteKind, RouteVersion: config.RouteVersion, ProbeMode: config.ProbeMode,
 		AddressCidrs: append([]string(nil), config.AddressCIDRs...)}
 	for _, model := range config.Models {
 		var reasoning *controlplanev1.RuntimeModelReasoningEffortPolicy

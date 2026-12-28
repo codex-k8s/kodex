@@ -222,30 +222,26 @@ for (const width of [1440, 390])
         ".assistant-environment-settings__advanced",
       );
       await expect(advanced).not.toHaveAttribute("open");
-      await advanced.locator("summary").click();
+      await advanced.locator(":scope > summary").click();
       await expect(advanced.locator(".runtime-policy-fields")).toBeVisible();
       const webAccessNote = advanced.locator(
         ".web-access-editor .secondary-text",
       );
       await expect(webAccessNote).toContainText(
         locale === "ru"
-          ? "Публичный HTTPS-транспорт среды выключен."
-          : "Public HTTPS transport is disabled for this environment.",
+          ? "Чтение сайтов и скачивание из интернета выключены."
+          : "Reading and downloading from public websites is disabled.",
       );
-      await expect(webAccessNote).toContainText(
+      await webAccessNote.locator("details > summary").click();
+      await expect(webAccessNote.locator("details p").first()).toHaveText(
         locale === "ru"
-          ? "Встроенные веб-чтение и веб-поиск OpenCode отключены."
-          : "Built-in OpenCode web reading and web search are disabled.",
+          ? "Эти правила действуют для прямого доступа к сайтам. Команды в рабочей папке не получают сетевой доступ автоматически. Закрытые адреса недоступны."
+          : "These rules apply to direct website access. Workspace commands do not automatically get network access. Private addresses are blocked.",
       );
-      await expect(webAccessNote).toContainText(
+      await expect(webAccessNote.locator("details p").last()).toHaveText(
         locale === "ru"
-          ? "Команды окружения выполняются без веб-прокси."
-          : "Environment commands run without the web proxy.",
-      );
-      await expect(webAccessNote).toContainText(
-        locale === "ru"
-          ? "read_public_web для разрешённых GET. Помощникам этот инструмент недоступен."
-          : "read_public_web for allowed GET requests. Assistants cannot use this tool.",
+          ? "Для поиска и чтения через MCP нужны активное подключение и разрешение на действие. Домен сервиса в окружение добавлять не нужно."
+          : "MCP search and page reading need an active connection and a grant for the action. The service domain is not required in the environment.",
       );
       expect(
         await webAccessNote.evaluate(
@@ -258,7 +254,7 @@ for (const width of [1440, 390])
         await workspace.click();
       }
       await expect(workspace).toHaveCount(0);
-      await advanced.locator("summary").click();
+      await advanced.locator(":scope > summary").click();
       await expect
         .poll(() =>
           page.evaluate(
@@ -333,17 +329,24 @@ test("Окружение сотрудника показывает услови�
     exact: true,
   });
   await expect(webRead).toContainText("Условия настроены");
-  await expect(webRead).toContainText("Права проверяются при обращении.");
   await expect(webRead).toContainText(
-    "В чатах помощников этот инструмент недоступен.",
+    "Адрес и перенаправления проверяются при каждом обращении.",
+  );
+  await expect(webRead).toContainText(
+    "Для помощников прямое чтение недоступно.",
   );
   await expect(page.getByText("docs.example", { exact: true })).toBeVisible();
-  await expect(page.getByText("GET", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("HTTPS 443 · GET", { exact: true }),
+  ).toBeVisible();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
+  await expect(page.locator(".environment-catalog")).toHaveCount(0);
+  await page.goto("/e2e/fixtures/assistant-environment.html?agent&edit");
+  await expect(page.locator(".environment-catalog")).toBeVisible();
   // При раскрытой навигации у формы остаётся меньше половины широкого окна.
   await page.setViewportSize({ width: 1120, height: 760 });
   const panel = page.locator(".environment-layout");
@@ -367,7 +370,7 @@ for (const { locale, inventory, message } of [
   {
     locale: "ru",
     inventory: unavailableInventoryFixture(),
-    message: "У этой ревизии нет проверенного состава программ.",
+    message: "У этой ревизии нет проверенного списка программ.",
   },
   {
     locale: "en",

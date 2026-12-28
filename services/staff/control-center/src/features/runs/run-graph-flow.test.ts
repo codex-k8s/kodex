@@ -5,6 +5,7 @@ import {
   runGraphFitViewOptions,
   runGraphInitialFitOptions,
   runGraphContinuationTurns,
+  runGraphRetryAttempts,
   createRunGraphFlowElements,
 } from "@/features/runs/run-graph-flow";
 import {
@@ -149,6 +150,42 @@ describe("runGraphInitialFitOptions", () => {
 });
 
 describe("продолжения и возвраты", () => {
+  it("различает два поручения по ребру повтора без подмены хода", () => {
+    const first = {
+      ...required(nodes[2]),
+      ref: "child01",
+      agentRef: "logistics",
+      parentNodeRef: "parent01",
+    };
+    const next = {
+      ...first,
+      ref: "child02",
+      parentNodeRef: "parent02",
+      runRef: "otherRun",
+    };
+    const retry = {
+      ...required(edges[0]),
+      sourceNodeRef: first.ref,
+      targetNodeRef: next.ref,
+    };
+    const all = [first, next];
+    expect([...runGraphRetryAttempts(all, [retry])]).toEqual([
+      [first.ref, 1],
+      [next.ref, 2],
+    ]);
+    expect(runGraphContinuationTurns(all, [retry]).size).toBe(0);
+    expect(
+      runGraphRetryAttempts([first, { ...next, agentRef: "other" }], [retry])
+        .size,
+    ).toBe(0);
+    expect(
+      runGraphRetryAttempts(all, [
+        retry,
+        { ...retry, sourceNodeRef: next.ref, targetNodeRef: first.ref },
+      ]).size,
+    ).toBe(0);
+  });
+
   it("нумерует явные ходы сотрудника, сохраняя раздельные имена, запуски и retry", () => {
     const first: RunNode = {
       ...required(nodes[2]),

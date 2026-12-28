@@ -5,8 +5,10 @@ package generated
 type RunEventServiceCode string
 
 const (
-	RunEventServiceCodeRunCancelled           RunEventServiceCode = "RUN_CANCELLED"
-	RunEventServiceCodeRunNodeCancelled       RunEventServiceCode = "RUN_NODE_CANCELLED"
-	RunEventServiceCodeAssistantTurnCancelled RunEventServiceCode = "ASSISTANT_TURN_CANCELLED"
-	RunEventServiceCodeRootProcessCompleted   RunEventServiceCode = "ROOT_PROCESS_COMPLETED"
+	RunEventServiceCodeRunCancelled              RunEventServiceCode = "RUN_CANCELLED"
+	RunEventServiceCodeRunNodeCancelled          RunEventServiceCode = "RUN_NODE_CANCELLED"
+	RunEventServiceCodeAssistantTurnCancelled    RunEventServiceCode = "ASSISTANT_TURN_CANCELLED"
+	RunEventServiceCodeRootProcessCompleted      RunEventServiceCode = "ROOT_PROCESS_COMPLETED"
+	RunEventServiceCodeChildAgentFailedRetryable RunEventServiceCode = "CHILD_AGENT_FAILED_RETRYABLE"
+	RunEventServiceCodeChildAgentFailedReview    RunEventServiceCode = "CHILD_AGENT_FAILED_REVIEW"
 )

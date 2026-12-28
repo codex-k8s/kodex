@@ -7,7 +7,7 @@ fail() {
 }
 
 usage() {
-  printf 'Usage: %s [--source-root <path>] [--cache-root <path>] [--profile web-only|web-with-mattermost]\n' "$0" >&2
+  printf 'Usage: %s [--source-root <path>] [--cache-root <path>] [--profile web-only]\n' "$0" >&2
 }
 
 source_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
@@ -196,25 +196,7 @@ from test_model_provider import fixture
 Path(sys.argv[2]).write_text(json.dumps(fixture()))
 PYCONFIG
 
-mattermost_host=""
 profile_arguments=(--profile "$deployment_profile")
-if [[ "$deployment_profile" == web-with-mattermost ]]; then
-  mattermost_host=chat.example.com
-  profile_arguments+=(--mattermost-host "$mattermost_host")
-fi
-for invalid_host in "" '*.example.com' 'chat..example.com' 'chat.-bad.example.com' \
-  'https://chat.example.com' 'chat.example.com:443' 'CHAT.example.com' '127.0.0.1'; do
-  if "$source_root/tools/dev/render-local.sh" --profile web-with-mattermost \
-      --mattermost-host "$invalid_host" --source-root "$source_root" >"$temporary_directory/negative.log" 2>&1 ||
-    ! rg -q 'Mattermost host' "$temporary_directory/negative.log"; then
-    fail 'Mattermost local renderer does not reject an invalid or absent exact DNS host'
-  fi
-done
-if "$source_root/tools/dev/render-local.sh" --profile web-only \
-    --mattermost-host chat.example.com --source-root "$source_root" >"$temporary_directory/negative.log" 2>&1 ||
-  ! rg -q 'Mattermost host is forbidden' "$temporary_directory/negative.log"; then
-  fail 'web-only local renderer accepts a Mattermost host'
-fi
 
 render_arguments=(
   --model-provider-configuration "$temporary_directory/provider.json" --model-provider-default-model vendor/model-v1
@@ -246,24 +228,6 @@ render_role_image_profile() {
 }
 render_role_image_profile "$render"
 
-if [[ "$deployment_profile" == web-with-mattermost ]]; then
-  repeated_render="$temporary_directory/repeated-render.yaml"
-  render_role_image_profile "$repeated_render"
-  "$source_root/tools/dev/verify-local-profile-render.sh" "$repeated_render" "$deployment_profile" "$mattermost_host"
-  mattermost_projection() {
-    yq -o=json -I=0 '.' "$1" | jq -scS '
-      map(select(.metadata.namespace == "kodex-system") |
-        if .kind == "Deployment" and .metadata.name == "interaction-gateway" then
-          .spec.template.metadata.annotations["kodex.dev/mattermost-host"]
-        elif .kind == "ConfigMap" and (.metadata.name == "interaction-gateway-runtime" or
-               (.metadata.name | startswith("egress-gateway-policy-"))) then
-          {name:.metadata.name,data:.data}
-        else empty end)
-    '
-  }
-  [[ "$(mattermost_projection "$render")" == "$(mattermost_projection "$repeated_render")" ]] ||
-    fail 'repeated render changes the exact Mattermost egress projection'
-fi
 
 stt_image=registry.local.kodex/kodex/stt-hot-reload@sha256:5555555555555555555555555555555555555555555555555555555555555555
 platform_builder_image=pull.127.0.0.1.nip.io/kodex/role-image-builder@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
@@ -280,10 +244,8 @@ yq -o=json -I=0 '.' "$render" | jq -s -e --arg image "$platform_archive_image" '
   $containers[0].image == $image and
   ([$containers[0].env[] | select(.name == "SESSION_ARCHIVE_WORKER_IMAGE").value] == [$image])
 ' >/dev/null || fail 'platform archive controller or worker still depends on an ephemeral node cache'
-"$source_root/tools/dev/verify-local-profile-render.sh" "$render" "$deployment_profile" "$mattermost_host"
-opposite_profile=web-only
-[[ "$deployment_profile" != web-only ]] || opposite_profile=web-with-mattermost
-if "$source_root/tools/dev/verify-local-profile-render.sh" "$render" "$opposite_profile" >/dev/null 2>&1; then
+"$source_root/tools/dev/verify-local-profile-render.sh" "$render" "$deployment_profile"
+if "$source_root/tools/dev/verify-local-profile-render.sh" "$render" invalid >/dev/null 2>&1; then
   fail 'profile verifier accepted a render from another profile'
 fi
 profile_negative="$temporary_directory/profile-negative.yaml"
@@ -292,24 +254,10 @@ for mutation in \
   '(select(.kind == "Deployment" and .metadata.name == "interaction-gateway") | .spec.template.spec.containers) |= map(select(.name != "platform-worker-grant-agent"))' \
   '(select(.kind == "ConfigMap" and .metadata.name == "internal-rpc-authority-publisher-target-registry") | .data."key-delivery-targets.yaml") |= (from_yaml | .targets |= map(select(.workload_id != "interaction-gateway")) | to_yaml)'; do
   yq "$mutation" "$render" >"$profile_negative"
-  if "$source_root/tools/dev/verify-local-profile-render.sh" "$profile_negative" "$deployment_profile" "$mattermost_host" >/dev/null 2>&1; then
+  if "$source_root/tools/dev/verify-local-profile-render.sh" "$profile_negative" "$deployment_profile" >/dev/null 2>&1; then
     fail "profile verifier accepted missing interaction gateway material: $mutation"
   fi
 done
-if [[ "$deployment_profile" == web-with-mattermost ]]; then
-  for mutation in \
-    '(select(.kind == "ConfigMap" and .metadata.name == "interaction-gateway-runtime") | .data.INTERACTION_GATEWAY_ALLOWED_HOSTS) = "foreign.example.com"' \
-    '(select(.kind == "Deployment" and .metadata.name == "interaction-gateway") | .spec.template.metadata.annotations."kodex.dev/mattermost-host") = "foreign.example.com"' \
-    '(select(.kind == "ConfigMap" and (.metadata.name | test("^egress-gateway-policy-"))) | .data."policy.json") |= (from_json | .spec.destinations |= map(select(.hostname != "chat.example.com")) | to_json)' \
-    '(select(.kind == "ConfigMap" and (.metadata.name | test("^egress-gateway-policy-"))) | .data."policy.json") |= (from_json | .metadata.revision = "release-local-fixture" | to_json)' \
-    '(select(.kind == "Deployment" and .metadata.name == "egress-gateway") | .spec.template.spec.volumes[] | select(.name == "policy") | .configMap.name) = "different-policy"'; do
-    yq "$mutation" "$render" >"$profile_negative"
-    if "$source_root/tools/dev/verify-local-profile-render.sh" "$profile_negative" \
-        "$deployment_profile" "$mattermost_host" >/dev/null 2>&1; then
-      fail 'local Mattermost verifier accepted an inconsistent egress or adapter projection'
-    fi
-  done
-fi
 "$source_root/tools/dev/verify-local-stt-render.sh" "$render" "$stt_image"
 stt_negative="$temporary_directory/stt-negative.yaml"
 for mutation in \

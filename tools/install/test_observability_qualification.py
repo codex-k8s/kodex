@@ -66,7 +66,7 @@ class Tests(unittest.TestCase):
         import native_integration_egress as native
         from test_native_integration_egress import fixture as native_fixture
         root = Path(__file__).resolve().parents[2]
-        for name in ('web-only', 'web-with-mattermost'):
+        for name in ('web-only',):
             result = subprocess.run(['kubectl', 'kustomize', str(root/'deploy/k8s/profiles'/name)], check=True, capture_output=True, timeout=30)
             source = list(filter(None, yaml.safe_load_all(result.stdout)))
             self.assertIsNone(profile.check(source))

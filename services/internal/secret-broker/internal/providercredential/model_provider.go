@@ -126,28 +126,9 @@ func (service *Service) observeGatewayCatalog(ctx context.Context, definitionKey
 	if err != nil || len(body) > maximumModelCatalogBytes {
 		return catalogFailure(ctx, errModelCatalogUnverified)
 	}
-	var listing struct {
-		Data *[]struct {
-			ID string `json:"id"`
-		} `json:"data"`
-		HasMore bool `json:"has_more"`
-	}
-	if json.Unmarshal(body, &listing) != nil || listing.Data == nil || listing.HasMore || len(*listing.Data) > maximumAPIModelRecords {
+	ids, ok := approvedCatalogIDs(body, config.Models)
+	if !ok {
 		return catalogFailure(ctx, errModelCatalogUnverified)
-	}
-	approved := make(map[string]bool, len(config.Models))
-	for _, model := range config.Models {
-		approved[model.ID] = true
-	}
-	ids := make(map[string]bool, len(config.Models))
-	for _, item := range *listing.Data {
-		if !approved[item.ID] {
-			continue
-		}
-		if !modelCatalogIDPattern.MatchString(item.ID) || ids[item.ID] {
-			return catalogFailure(ctx, errModelCatalogUnverified)
-		}
-		ids[item.ID] = true
 	}
 	models := []CatalogModel{}
 	for _, item := range config.Models {
@@ -181,4 +162,62 @@ func qualifiedGatewayModel(config runtimecontract.ModelProviderConfiguration, mo
 		model.ReasoningEfforts = []string{"low", "high"}
 	}
 	return model
+}
+
+// approvedCatalogIDs intersects a complete, unambiguous listing with the installed model set.
+// A pagination marker cannot authorize a follow-up request or replace the last complete listing.
+// approvedCatalogIDs пересекает полный однозначный каталог с установленным набором моделей.
+// Маркер продолжения не разрешает переход по ссылке или замену последнего полного списка.
+func approvedCatalogIDs(body []byte, models []runtimecontract.ModelProviderModel) (map[string]bool, bool) {
+	var listing struct {
+		Data       json.RawMessage `json:"data"`
+		Models     json.RawMessage `json:"models"`
+		HasMore    bool            `json:"has_more"`
+		Next       string          `json:"next"`
+		NextCursor string          `json:"next_cursor"`
+		Links      struct {
+			Next string `json:"next"`
+		} `json:"links"`
+	}
+	if json.Unmarshal(body, &listing) != nil || (listing.Data == nil) == (listing.Models == nil) ||
+		listing.HasMore || listing.Next != "" || listing.NextCursor != "" || listing.Links.Next != "" {
+		return nil, false
+	}
+	var entries []struct {
+		ID        string `json:"id"`
+		Slug      string `json:"slug"`
+		Supported *bool  `json:"supported_in_api"`
+	}
+	raw := listing.Data
+	if listing.Models != nil {
+		raw = listing.Models
+	}
+	if json.Unmarshal(raw, &entries) != nil || entries == nil || len(entries) > maximumAPIModelRecords {
+		return nil, false
+	}
+	approved := make(map[string]bool, len(models))
+	for _, model := range models {
+		approved[model.ID] = true
+	}
+	ids := make(map[string]bool, len(models))
+	for _, entry := range entries {
+		id, available := entry.ID, true
+		if listing.Models != nil {
+			if entry.Supported == nil {
+				return nil, false
+			}
+			id, available = entry.Slug, *entry.Supported
+		}
+		if id == "" {
+			return nil, false
+		}
+		if !approved[id] {
+			continue
+		}
+		if _, duplicate := ids[id]; duplicate || !modelCatalogIDPattern.MatchString(id) {
+			return nil, false
+		}
+		ids[id] = available
+	}
+	return ids, true
 }

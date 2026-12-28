@@ -24,6 +24,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/filetransfer"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/model"
+	native "github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/opencode"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/security"
 	"golang.org/x/sys/unix"
 )
@@ -56,7 +57,7 @@ const (
 	// callers must classify first instead of interpolating the original error or provider body.
 	// providerSafeFailureLog форматирует только закрытые этапы и категории;
 	// вызывающий код сначала классифицирует отказ, не подставляя исходную ошибку или тело провайдера.
-	providerSafeFailureLog = "Provider request failed at safe stage: %s; class: %s; detail: NONE; rpc_code: 0; notification: NONE; account_read: NONE; notification_error: NONE; stream_error: NONE"
+	providerSafeFailureLog = "Provider request failed at safe stage: %s; class: %s; detail: %s"
 )
 
 var (
@@ -366,7 +367,7 @@ func providerSafeFailureClass(err error) string {
 // logProviderSafeFailure записывает лишь привязанный этап и закрытую категорию, без исходной причины.
 func logProviderSafeFailure(stage providerExecutionStage, err error) {
 	diagnostic, _ := providerFailureDetails(stage, err)
-	log.Printf(providerSafeFailureLog, stage, diagnostic.Class)
+	log.Printf(providerSafeFailureLog, stage, diagnostic.Class, diagnostic.Detail)
 }
 
 // providerFailureDetails creates an unbound coarse observation; native terminal codes remain a separate result.
@@ -374,8 +375,25 @@ func logProviderSafeFailure(stage providerExecutionStage, err error) {
 // providerFailureDetails создаёт непривязанное укрупнённое наблюдение; native terminal codes остаются отдельным результатом.
 // bindProviderDiagnostic назначает привязки перед доставкой и не принимает уведомления прежнего движка.
 func providerFailureDetails(stage providerExecutionStage, err error) (runtimecontract.ProviderFailureDiagnostic, int64) {
+	var first *providerStageError
+	if errors.As(err, &first) {
+		err = first.err
+	}
+	detail := "UNKNOWN"
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		detail = "TIMEOUT"
+	case errors.Is(err, context.Canceled):
+		detail = "CONTEXT_CANCELLED"
+	case errors.Is(err, native.ErrTurnInterrupted):
+		detail = "INTERRUPTED"
+	case errors.Is(err, native.ErrProtocol):
+		detail = "PROTOCOL"
+	case errors.Is(err, ErrProviderAuthentication):
+		detail = "REQUEST_REJECTED"
+	}
 	return runtimecontract.ProviderFailureDiagnostic{Kind: "REQUEST_FAILURE", Stage: string(stage),
-		Class: providerSafeFailureClass(err), Detail: "NONE", Notification: "NONE", AccountRead: "NONE", NotificationError: "NONE"}, 0
+		Class: providerSafeFailureClass(err), Detail: detail, Notification: "NONE", AccountRead: "NONE", NotificationError: "NONE"}, 0
 }
 
 // bindProviderDiagnostic assigns schema and exact execution pins, narrows notification values and

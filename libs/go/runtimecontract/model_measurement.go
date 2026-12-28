@@ -35,6 +35,7 @@ type ModelMeasurement struct {
 	Source       string      `json:"source"`
 	Phase        string      `json:"phase"`
 	Outcome      string      `json:"outcome"`
+	Failure      string      `json:"failure,omitempty"`
 	Completeness string      `json:"completeness"`
 	DurationMS   *int64      `json:"duration_ms,omitempty"`
 	TTFTMS       *int64      `json:"ttft_ms,omitempty"`
@@ -46,7 +47,9 @@ type ModelMeasurement struct {
 // Validate проверяет поля каждого источника и сохраняет неизвестные значения вместо выдуманного нулевого usage или latency.
 // COMPLETED обозначает границу измерения, а не успешный бизнес-запуск или принятый внешний tool effect.
 func (measurement ModelMeasurement) Validate() error {
-	if !modelMeasurementRefPattern.MatchString(measurement.Ref) || !containsString([]string{"NORMAL", "COMPACTION", "AUXILIARY"}, measurement.Phase) || !containsString([]string{"COMPLETED", "FAILED", "CANCELLED"}, measurement.Outcome) || !containsString([]string{"COMPLETE", "PARTIAL", "UNKNOWN"}, measurement.Completeness) {
+	if !modelMeasurementRefPattern.MatchString(measurement.Ref) || !ValidModelRequestStatus(measurement.Phase, measurement.Outcome, measurement.Failure) ||
+		!containsString([]string{"COMPLETE", "PARTIAL", "UNKNOWN"}, measurement.Completeness) ||
+		measurement.Failure != "" && measurement.Source != "HTTP_REQUEST" {
 		return ErrModelMeasurement
 	}
 	for _, duration := range []*int64{measurement.DurationMS, measurement.TTFTMS} {
@@ -127,4 +130,12 @@ func (measurement *ModelMeasurement) UnmarshalJSON(raw []byte) error {
 	}
 	*measurement = value
 	return nil
+}
+
+// ValidModelRequestStatus accepts only known phase, outcome and optional failure combinations for display.
+// ValidModelRequestStatus допускает только известные сочетания фазы, исхода и необязательной причины для показа.
+func ValidModelRequestStatus(phase, outcome, failure string) bool {
+	return containsString([]string{"NORMAL", "COMPACTION", "AUXILIARY"}, phase) &&
+		containsString([]string{"COMPLETED", "FAILED", "CANCELLED"}, outcome) &&
+		(failure == "" || outcome == "FAILED" && containsString([]string{"AUTH", "RATE_LIMIT", "SERVER", "REQUEST", "TIMEOUT", "TRANSPORT", "STREAM_CLOSED", "STREAM_INVALID", "PROVIDER_ERROR", "UNKNOWN"}, failure))
 }

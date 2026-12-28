@@ -34,7 +34,7 @@ func TestBrokerDiagnosticTransfersOnlyClosedSourceCauseWithMeasurements(t *testi
 		}
 		result, failure := readBoundProviderBrokerResponse(bytes.NewReader(wire.Bytes()), &input, providerWriterUID)
 		diagnostic := result.ProviderDiagnostic(input)
-		if failure == nil || diagnostic == nil || diagnostic.Stage != string(stage) || diagnostic.Detail != "NONE" || result.Usage != usage || result.Outcome != "" {
+		if failure == nil || diagnostic == nil || diagnostic.Stage != string(stage) || diagnostic.Detail != "UNKNOWN" || result.Usage != usage || result.Outcome != "" {
 			t.Fatal("failure diagnostic changed execution outcome or lost binding")
 		}
 		diagnostic.Stage = "PRIVATE_SENTINEL"
@@ -160,5 +160,21 @@ func TestWorkspaceDiagnosticSurvivesBroker(t *testing.T) {
 	actual, err := readBoundProviderBrokerResponse(bytes.NewReader(wire.Bytes()), &input, providerWriterUID)
 	if err != nil || actual.ProviderDiagnostic(input) == nil || *actual.ProviderDiagnostic(input) != *diagnostic || actual.Usage != result.Usage || actual.Outcome != "FAILED" {
 		t.Fatal("workspace IPC diagnostic lost", err)
+	}
+}
+
+// TestProviderPrimaryCause verifies that a later cleanup timeout cannot reclassify the failed request.
+// TestProviderPrimaryCause проверяет, что таймаут очистки не подменяет исходный отказ запроса.
+func TestProviderPrimaryCause(t *testing.T) {
+	for err, expected := range map[error]string{
+		context.Canceled: "CONTEXT_CANCELLED", context.DeadlineExceeded: "TIMEOUT",
+		ErrProviderAuthentication: "REQUEST_REJECTED", errors.New("PRIVATE_SENTINEL timeout 401"): "UNKNOWN",
+	} {
+		combined := errors.Join(atProviderStage(providerStageTerminalWait, err), atProviderStage(providerStageProcessStop, context.DeadlineExceeded))
+		raw, _ := providerFailureDetails(providerStageOf(combined), combined)
+		diagnostic := bindProviderDiagnostic(diagnosticInput(), raw)
+		if diagnostic == nil || diagnostic.Stage != string(providerStageTerminalWait) || diagnostic.Detail != expected {
+			t.Errorf("wrong primary cause, expected %s", expected)
+		}
 	}
 }

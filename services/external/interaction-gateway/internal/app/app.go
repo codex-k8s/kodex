@@ -70,7 +70,7 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	}
 	adapter, err := mattermost.New(mattermost.Config{
 		CredentialDirectory: config.CredentialDirectory, ProxyURL: config.EgressProxyURL,
-		AllowedHosts: config.AllowedHosts, Timeout: config.OperationTimeout,
+		Timeout: config.OperationTimeout,
 	}, text)
 	if err != nil {
 		return err

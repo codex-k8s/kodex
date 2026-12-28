@@ -348,7 +348,7 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 			if errors.Is(captureErr, native.ErrWriterActive) {
 				stage = providerStageProcessStop
 			}
-			resultErr = errors.Join(atProviderStage(stage, captureErr), resultErr)
+			resultErr = errors.Join(resultErr, atProviderStage(stage, captureErr))
 			if server.Stop() != nil {
 				resultErr = errors.Join(resultErr, atProviderStage(providerStageProcessStop, native.ErrWriterActive))
 			}
@@ -435,13 +435,13 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 			return result, nil
 		}
 		if errors.Is(err, native.ErrAuthentication) {
-			return result, ErrProviderAuthentication
+			return result, atProviderStage(providerStageTerminalWait, ErrProviderAuthentication)
 		}
 		if errors.Is(err, native.ErrQuotaExceeded) {
 			result.Outcome, result.FailureCode = "FAILED", "usage_limit_exceeded"
 			return result, nil
 		}
-		return result, err
+		return result, atProviderStage(providerStageTerminalWait, err)
 	}
 	result.Outcome, result.FinalMessage = "SUCCEEDED", redact(turn.FinalText)
 	delete(delivered, "msg_"+identity)

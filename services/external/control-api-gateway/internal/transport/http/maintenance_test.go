@@ -157,3 +157,27 @@ func TestAvailabilityBoundary(t *testing.T) {
 		t.Fatalf("missing readiness plan or zero interval: %v", err)
 	}
 }
+
+// TestMaintenanceViewStatus keeps incomplete or closed windows inaccessible and reports recoverable replica changes.
+// TestMaintenanceViewStatus сохраняет запрет для закрытого окна и отличает временную смену реплик.
+func TestMaintenanceViewStatus(t *testing.T) {
+	valid := strings.Repeat("a", 64)
+	for _, row := range []struct {
+		enabled      bool
+		state, stamp string
+		want         int
+	}{
+		{false, "PROBE_REQUIRED", valid, http.StatusForbidden},
+		{false, "PREPARING", "", http.StatusForbidden},
+		{true, "PROBE_REQUIRED", "", http.StatusForbidden},
+		{true, "UNKNOWN", valid, http.StatusForbidden},
+		{true, "UNAVAILABLE", "", http.StatusServiceUnavailable},
+		{true, "PREPARING", "", http.StatusServiceUnavailable},
+		{true, "PROBE_REQUIRED", valid, http.StatusOK},
+	} {
+		mode := &cp.MaintenanceState{Enabled: row.enabled, ChannelState: &row.state, ChannelFingerprint: &row.stamp}
+		if got := maintenanceViewStatus(mode); got != row.want {
+			t.Fatalf("unexpected status for enabled=%t state=%s: %d", row.enabled, row.state, got)
+		}
+	}
+}

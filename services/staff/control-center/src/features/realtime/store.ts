@@ -1391,8 +1391,13 @@ export const useRealtimeStore = defineStore("realtime", () => {
     session.ticketController = controller;
     let ticket: string;
     try {
-      if (!platformSnapshotReady && !releaseUpdate && !telegramChannel) {
-        const slot = spaceBootstrapStarts(controller.signal);
+      // После разрыва даже действительный курсор может потребовать
+      // нового снимка. Разносим по времени и такие запросы вкладок.
+      if (!releaseUpdate && !telegramChannel) {
+        const slot = spaceBootstrapStarts(
+          controller.signal,
+          platformSnapshotReady,
+        );
         if (slot) await slot;
         if (!activeTicketRequest(controller)) return;
       }

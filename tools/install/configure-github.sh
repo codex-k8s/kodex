@@ -138,19 +138,6 @@ set_variable KODEX_OIDC_POD_NAME "$KODEX_OIDC_POD_NAME"
 set_variable KODEX_OIDC_POD_COMPONENT "$KODEX_OIDC_POD_COMPONENT"
 set_variable KODEX_OIDC_TARGET_PORT "$KODEX_OIDC_TARGET_PORT"
 set_variable KODEX_DISABLE_OBSERVABILITY "${KODEX_DISABLE_OBSERVABILITY:-true}"
-if [[ -n "${KODEX_MATTERMOST_HOST:-}" ]]; then
-  set_variable KODEX_MATTERMOST_HOST "$KODEX_MATTERMOST_HOST"
-elif get_variable_value KODEX_MATTERMOST_HOST >/dev/null 2>&1; then
-  if [[ "$mode" == apply ]]; then
-    gh variable delete KODEX_MATTERMOST_HOST --repo "$repository"
-  else
-    fail 'retired Mattermost variable remains configured'
-  fi
-fi
-if [[ -z "${KODEX_MATTERMOST_HOST:-}" ]] &&
-  get_variable_value KODEX_MATTERMOST_HOST >/dev/null 2>&1; then
-  fail 'retired Mattermost variable deletion readback failed'
-fi
 
 if [[ "$mode" == apply ]]; then
   gh secret set KODEX_RELEASE_REGISTRY_DOCKER_CONFIG_JSON --repo "$repository" \

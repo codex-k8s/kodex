@@ -5,7 +5,7 @@ SELECT account.ref, verification.ref,
          ELSE verification.state END,
     CASE WHEN changed.value THEN 'VERIFICATION_SOURCE_CHANGED'
          WHEN verification.state = 'PENDING' AND verification.deadline <= clock_timestamp()
-            THEN CASE WHEN verification.probe_model_id = '' THEN 'CREDENTIAL_VERIFICATION_FAILED' ELSE 'MODEL_PROBE_FAILED' END
+            THEN CASE WHEN verification.probe_model_id = '' THEN 'CREDENTIAL_VERIFICATION_FAILED' ELSE 'MODEL_PROBE_TIMEOUT' END
          ELSE verification.safe_reason END,
     verification.account_version, credential.revision_number, verification.requested_at,
     CASE WHEN changed.value OR verification.deadline <= clock_timestamp()

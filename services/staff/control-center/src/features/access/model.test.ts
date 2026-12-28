@@ -7,6 +7,7 @@ import {
   roleInput,
   simulationRoleForScope,
   subjectBindings,
+  subjectProjectBindings,
   toAccessScope,
   toBindingInput,
   uniquePermissionKeys,
@@ -188,6 +189,26 @@ describe("enterprise RBAC UI model", () => {
     expect(uniquePermissionKeys(assignments)).toEqual([
       "agent.launch",
       "agent.view",
+    ]);
+  });
+
+  it("показывает проектные назначения и без прямого членства в проекте", () => {
+    const direct = binding("direct", subject.ref, ["project.view"]);
+    const group = binding("group", "group_sales", ["agent.view"]);
+    const another = binding("another", subject.ref, ["project.view"]);
+    another.scope = { kind: "PROJECT", projectRef: "project_another" };
+    const organization = binding("org", subject.ref, ["project.view"]);
+    organization.scope = { kind: "ORGANIZATION" };
+    const revoked = binding("old", subject.ref, ["project.view"], "REVOKED");
+    const roles = [direct, group, another, organization, revoked];
+    expect(subjectProjectBindings(subject, roles, "project_sales")).toEqual([
+      direct,
+      group,
+    ]);
+    expect(subjectProjectBindings(subject, roles)).toEqual([
+      direct,
+      group,
+      another,
     ]);
   });
 

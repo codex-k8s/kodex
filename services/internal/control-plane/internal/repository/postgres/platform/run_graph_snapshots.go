@@ -70,7 +70,7 @@ func (repository *Repository) attachGraphRuns(ctx context.Context, tx pgx.Tx, cu
 		values = append(values, item)
 		byRef[item.Ref] = item
 	}
-	reworkLinks, err := readLegacyReworkGraphLinksTx(ctx, tx, current, graph, byRef)
+	reworkLinks, err := readChildRetryGraphLinksTx(ctx, tx, current, graph, byRef)
 	if err != nil {
 		return err
 	}
@@ -101,9 +101,9 @@ func graphRetryPredecessors(graph *entity.RunGraph, runs map[string]entity.Run) 
 	return graphRetryPredecessorsWithRework(graph, runs, nil)
 }
 
-// graphRetryPredecessorsWithRework keeps the original cross-root checks and admits only private owner-proved legacy child links.
-// graphRetryPredecessorsWithRework сохраняет прежние cross-root проверки и допускает лишь private owner-proved legacy child links.
-func graphRetryPredecessorsWithRework(graph *entity.RunGraph, runs map[string]entity.Run, reworkLinks map[string]legacyReworkGraphLink) (map[string]bool, bool) {
+// graphRetryPredecessorsWithRework keeps the original cross-root checks and admits only child links proved by a gate or callback receipt.
+// graphRetryPredecessorsWithRework сохраняет прежние cross-root проверки и допускает только связи, подтверждённые решением или квитанцией.
+func graphRetryPredecessorsWithRework(graph *entity.RunGraph, runs map[string]entity.Run, reworkLinks map[string]childRetryGraphLink) (map[string]bool, bool) {
 	nodes := make(map[string]entity.RunNode, len(graph.Nodes))
 	for _, node := range graph.Nodes {
 		nodes[node.Ref] = node
@@ -137,10 +137,10 @@ func graphRetryPredecessorsWithRework(graph *entity.RunGraph, runs map[string]en
 		old, oldRunOK := runs[oldNode.RunRef]
 		fresh, newRunOK := runs[newNode.RunRef]
 		if proof, exists := reworkLinks[edge.Ref]; exists {
-			if !oldOK || !newOK || !oldRunOK || !newRunOK || links[fresh.Ref] != "" || !validLegacyReworkGraphLink(graph.RunRef, edge, oldNode, newNode, old, fresh, proof) {
+			if !oldOK || !newOK || !oldRunOK || !newRunOK || links[fresh.Ref] != "" || !validChildRetryGraphLink(graph.RunRef, edge, oldNode, newNode, old, fresh, proof) {
 				return nil, false
 			}
-			links[fresh.Ref], predecessors[old.Ref] = old.Ref, true
+			links[fresh.Ref] = old.Ref
 			continue
 		}
 		if !oldOK || !newOK || !oldRunOK || !newRunOK || !validPredecessorAnchors(edge.Type, oldNode, newNode, old, fresh) || old.RootRunRef != old.Ref || fresh.RootRunRef != fresh.Ref || edge.RunRef != fresh.Ref || old.Ref == fresh.Ref || links[fresh.Ref] != "" {

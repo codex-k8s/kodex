@@ -61,6 +61,9 @@ func TestIntegrationHealthSnapshotComponent(t *testing.T) {
 	connectionWithDefinition := func(key, definition string) entity.IntegrationConnection {
 		t.Helper()
 		configuration := map[string]any{"base_url": "https://mcp.context7.com"}
+		if definition == "mattermost" {
+			configuration = map[string]any{"base_url": "https://mm.example.org", "team_name": "supply", "channel_name": "orders"}
+		}
 		if definition == "github" {
 			configuration = map[string]any{"owner": "acme", "repository": "fixture"}
 		}
@@ -120,8 +123,13 @@ func TestIntegrationHealthSnapshotComponent(t *testing.T) {
 	}
 
 	t.Run("projection pending READ retry preserves exact snapshot and bounded fenced attempts", func(t *testing.T) {
-		for _, definition := range []string{"github", "context7"} {
+		for _, definition := range []string{"github", "context7", "mattermost"} {
 			t.Run(definition, func(t *testing.T) {
+				if definition == "mattermost" {
+					previous := gateway
+					defer func() { gateway = previous }()
+					gateway = principal("interaction-gateway", "platform.runtime.integration-tests.claim", "kodex-system-subject", "kodex-installation")
+				}
 				c, ref := start("projection-"+definition, connectionWithDefinition("projection-"+definition, definition))
 				first := claim(c.Ref)
 				if first == nil || first["credential"] == nil {
@@ -386,8 +394,8 @@ func TestIntegrationHealthSnapshotComponent(t *testing.T) {
 		// Даже synthetic terminal с совпадающими current inputs не становится
 		// proof без реальной claimed generation. История до migration имела 0.
 		_, err := pool.Exec(ctx, `INSERT INTO control_plane.integration_connection_tests
-		(ref,organization_id,connection_id,state,generation,claimed_workload,completed_at,created_by)
-		SELECT 'tst_legacy001',organization_id,id,'SUCCEEDED',0,'integration-gateway',clock_timestamp(),created_by
+		(ref,organization_id,connection_id,state,credential_kind,generation,claimed_workload,completed_at,created_by)
+		SELECT 'tst_legacy001',organization_id,id,'SUCCEEDED','TOKEN',0,'integration-gateway',clock_timestamp(),created_by
 		FROM control_plane.integration_connections WHERE ref=$1`, c.Ref)
 		if err != nil {
 			t.Fatal("prepare isolated legacy terminal")
@@ -428,8 +436,8 @@ func TestIntegrationHealthSnapshotComponent(t *testing.T) {
 		}
 		// Только synthetic real-probe ledger metadata; сетевого adapter нет.
 		if _, err := pool.Exec(ctx, `INSERT INTO control_plane.integration_connection_tests
-			(ref,organization_id,connection_id,state,generation,claimed_workload,completed_at,created_by)
-			SELECT 'tst_refreshold',organization_id,id,'SUCCEEDED',1,'integration-gateway',
+			(ref,organization_id,connection_id,state,credential_kind,generation,claimed_workload,completed_at,created_by)
+			SELECT 'tst_refreshold',organization_id,id,'SUCCEEDED','TOKEN',1,'integration-gateway',
 			clock_timestamp()-INTERVAL '6 minutes',created_by FROM control_plane.integration_connections WHERE ref=$1`, c.Ref); err != nil {
 			t.Fatal("prepare expired synthetic receipt")
 		}
@@ -562,8 +570,8 @@ func TestIntegrationHealthSnapshotComponent(t *testing.T) {
 		createDue := func(ref string) {
 			t.Helper()
 			if _, err := pool.Exec(ctx, `INSERT INTO control_plane.integration_connection_tests
-				(ref,organization_id,connection_id,state,created_by,purpose)
-				SELECT $2,organization_id,id,'DUE',created_by,'MANAGED_MCP_REFRESH'
+				(ref,organization_id,connection_id,state,credential_kind,created_by,purpose)
+				SELECT $2,organization_id,id,'DUE','TOKEN',created_by,'MANAGED_MCP_REFRESH'
 				FROM control_plane.integration_connections WHERE ref=$1`, c.Ref, ref); err != nil {
 				t.Fatal("create synthetic bounded refresh")
 			}
@@ -709,8 +717,8 @@ func TestIntegrationHealthSnapshotComponent(t *testing.T) {
 			t.Fatal("background recovery adopted configuration drift")
 		}
 		if _, err := pool.Exec(ctx, `INSERT INTO control_plane.integration_connection_tests
-			(ref,organization_id,connection_id,state,created_by,purpose,attempt,predecessor_ref)
-			SELECT 'tst_foreignprevious',organization_id,id,'DUE',created_by,'MANAGED_MCP_REFRESH',2,$2
+			(ref,organization_id,connection_id,state,credential_kind,created_by,purpose,attempt,predecessor_ref)
+			SELECT 'tst_foreignprevious',organization_id,id,'DUE','TOKEN',created_by,'MANAGED_MCP_REFRESH',2,$2
 			FROM control_plane.integration_connections WHERE ref=$1`, limitConnection.Ref, stringMap(driftWork, "testRef")); err == nil {
 			t.Fatal("cross-connection predecessor authorized health retry")
 		}
@@ -769,8 +777,8 @@ func TestIntegrationHealthSnapshotComponent(t *testing.T) {
 		due := func(f fixture, key string, ageSeconds int, attempt int, predecessor string) {
 			t.Helper()
 			if _, err := pool.Exec(ctx, `INSERT INTO control_plane.integration_connection_tests
-				(ref,organization_id,connection_id,state,created_by,purpose,created_at,attempt,predecessor_ref)
-				SELECT $2,organization_id,id,'DUE',created_by,'MANAGED_MCP_REFRESH',clock_timestamp()-$3*INTERVAL '1 second',$4,NULLIF($5,'')
+				(ref,organization_id,connection_id,state,credential_kind,created_by,purpose,created_at,attempt,predecessor_ref)
+				SELECT $2,organization_id,id,'DUE','TOKEN',created_by,'MANAGED_MCP_REFRESH',clock_timestamp()-$3*INTERVAL '1 second',$4,NULLIF($5,'')
 				FROM control_plane.integration_connections WHERE ref=$1`, f.connection.Ref, key, ageSeconds, attempt, predecessor); err != nil {
 				t.Fatal("insert bounded pending fixture")
 			}

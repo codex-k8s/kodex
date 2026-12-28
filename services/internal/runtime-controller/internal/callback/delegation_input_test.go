@@ -237,3 +237,20 @@ func TestDelegationInputClassificationIsClosedAndPrivate(t *testing.T) {
 		t.Fatal("unsupported structured input lost closed classification")
 	}
 }
+
+// TestRetryChildSelector excludes replacement inputs and workflow steps from selective retries.
+// TestRetryChildSelector исключает подмену входа и повтор шага процесса через выборочный повтор.
+func TestRetryChildSelector(t *testing.T) {
+	input := runtimecontract.RunnerInput{DelegationTargets: []runtimecontract.RunnerDelegationTarget{{Ref: "agt_fixture"}}}
+	args := map[string]any{"target_agent_ref": "agt_fixture", "retry_child_run_ref": "run_testfixture"}
+	if target, _, task, data, err := validateDelegationInput(input, args); err != nil || task != "" || data != nil || target != "agt_fixture" {
+		t.Fatal("missing original selector")
+	}
+	for k, v := range map[string]any{"task": "replacement", "input": nil, "workflow_step_key": "forced"} {
+		args[k] = v
+		if _, _, _, _, err := validateDelegationInput(input, args); err == nil {
+			t.Fatal("replacement accepted")
+		}
+		delete(args, k)
+	}
+}

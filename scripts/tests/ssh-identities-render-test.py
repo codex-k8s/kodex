@@ -6,7 +6,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMESPACE = "kodex-ssh-identities"
-for profile in ("web-only", "web-with-mattermost"):
+for profile in ("web-only",):
     output = subprocess.run(["kubectl", "kustomize", str(ROOT / "deploy/k8s/profiles" / profile)],
                             capture_output=True, check=True, timeout=60)
     objects = [item for item in yaml.safe_load_all(output.stdout) if item]

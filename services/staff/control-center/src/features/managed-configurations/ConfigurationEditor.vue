@@ -99,6 +99,7 @@ import {
 
 const props = defineProps<{
   kind: api.ConfigurationKind;
+  readOnly?: boolean;
   configurationRef?: string;
   projectRef?: string;
 }>();
@@ -306,6 +307,7 @@ const sourceVisible = computed(
 );
 const sourceEditable = computed(
   () =>
+    !props.readOnly &&
     configuration.value?.archived !== true &&
     (props.kind !== "ROLE_IMAGE" ||
       (configuration.value
@@ -1443,7 +1445,7 @@ watch(
         <History :size="18" />{{ $t("managed.history") }}
       </button>
       <button
-        v-if="copySource"
+        v-if="!readOnly && copySource"
         class="button"
         :disabled="busy || sourceBusy || dirty"
         @click="copyOpen = true"
@@ -1451,7 +1453,9 @@ watch(
         <Copy :size="18" />{{ $t("managed.copy") }}
       </button>
       <button
-        v-if="configuration && canArchiveConfiguration(configuration)"
+        v-if="
+          !readOnly && configuration && canArchiveConfiguration(configuration)
+        "
         class="button"
         :disabled="busy || sourceBusy || dirty || archiveAttempted"
         @click="archiveOpen = true"
@@ -1535,7 +1539,7 @@ watch(
       >
     </ModalDialog>
     <SttActivationPanel
-      v-if="kind === 'SYSTEM_STT' && configuration && revision"
+      v-if="!readOnly && kind === 'SYSTEM_STT' && configuration && revision"
       :configuration="configuration"
       :revision="revision"
       :disabled="busy || dirty"
@@ -1733,94 +1737,96 @@ watch(
       >
         <GitCompareArrows :size="18" />{{ $t("managed.diff") }}
       </button>
-      <RestoreRevisionButton
-        v-if="configuration && revision"
-        :configuration="configuration"
-        :revision="revision"
-        :disabled="busy || sourceBusy || dirty || restoreAttempted"
-        @restore="restoreFromHistory"
-      />
-      <button
-        class="button"
-        :disabled="!canSave"
-        :aria-describedby="
-          projectRequired ? 'managed-project-required' : undefined
-        "
-        @click="save"
-      >
-        <Save :size="18" />{{ $t("managed.saveDraft") }}
-      </button>
-      <button
-        v-if="
-          configuration && revision && canChangeDraft(configuration, revision)
-        "
-        class="button"
-        :disabled="busy || sourceBusy"
-        @click="discardOpen = true"
-      >
-        <Trash2 :size="18" />{{ $t("managed.discardDraft") }}
-      </button>
-      <button
-        v-if="configuration && revision"
-        class="button"
-        :disabled="
-          busy ||
-          sourceBusy ||
-          dirty ||
-          !promptScopeValid ||
-          !canValidate(configuration, revision)
-        "
-        @click="transition('validate')"
-      >
-        <CheckCheck :size="18" />{{ $t("managed.validate") }}
-      </button>
-      <button
-        v-if="configuration && revision"
-        class="button button--primary"
-        :disabled="
-          busy ||
-          sourceBusy ||
-          dirty ||
-          !promptScopeValid ||
-          !taskValid ||
-          !canPublish(configuration, revision)
-        "
-        @click="transition('publish')"
-      >
-        <Send :size="18" />{{ $t("managed.publish") }}
-      </button>
-      <button
-        v-if="
-          configuration &&
-          revision &&
-          kind === 'INTEGRATION_DEFINITION' &&
-          revision.state === 'VALID'
-        "
-        class="button"
-        :disabled="
-          busy ||
-          sourceBusy ||
-          dirty ||
-          !taskValid ||
-          !canPublish(configuration, revision)
-        "
-        @click="
-          requestAssistantIntegrationPublication({
-            configurationRef: configuration.ref,
-            revisionRef: revision.ref,
-          })
-        "
-      >
-        {{ $t("managed.publishWithAssistant") }}
-      </button>
-      <button
-        v-if="configuration && revision"
-        class="button"
-        :disabled="busy || sourceBusy || dirty || configuration.archived"
-        @click="showImpact()"
-      >
-        {{ $t("managed.impact") }}
-      </button>
+      <template v-if="!readOnly">
+        <RestoreRevisionButton
+          v-if="configuration && revision"
+          :configuration="configuration"
+          :revision="revision"
+          :disabled="busy || sourceBusy || dirty || restoreAttempted"
+          @restore="restoreFromHistory"
+        />
+        <button
+          class="button"
+          :disabled="!canSave"
+          :aria-describedby="
+            projectRequired ? 'managed-project-required' : undefined
+          "
+          @click="save"
+        >
+          <Save :size="18" />{{ $t("managed.saveDraft") }}
+        </button>
+        <button
+          v-if="
+            configuration && revision && canChangeDraft(configuration, revision)
+          "
+          class="button"
+          :disabled="busy || sourceBusy"
+          @click="discardOpen = true"
+        >
+          <Trash2 :size="18" />{{ $t("managed.discardDraft") }}
+        </button>
+        <button
+          v-if="configuration && revision"
+          class="button"
+          :disabled="
+            busy ||
+            sourceBusy ||
+            dirty ||
+            !promptScopeValid ||
+            !canValidate(configuration, revision)
+          "
+          @click="transition('validate')"
+        >
+          <CheckCheck :size="18" />{{ $t("managed.validate") }}
+        </button>
+        <button
+          v-if="configuration && revision"
+          class="button button--primary"
+          :disabled="
+            busy ||
+            sourceBusy ||
+            dirty ||
+            !promptScopeValid ||
+            !taskValid ||
+            !canPublish(configuration, revision)
+          "
+          @click="transition('publish')"
+        >
+          <Send :size="18" />{{ $t("managed.publish") }}
+        </button>
+        <button
+          v-if="
+            configuration &&
+            revision &&
+            kind === 'INTEGRATION_DEFINITION' &&
+            revision.state === 'VALID'
+          "
+          class="button"
+          :disabled="
+            busy ||
+            sourceBusy ||
+            dirty ||
+            !taskValid ||
+            !canPublish(configuration, revision)
+          "
+          @click="
+            requestAssistantIntegrationPublication({
+              configurationRef: configuration.ref,
+              revisionRef: revision.ref,
+            })
+          "
+        >
+          {{ $t("managed.publishWithAssistant") }}
+        </button>
+        <button
+          v-if="configuration && revision"
+          class="button"
+          :disabled="busy || sourceBusy || dirty || configuration.archived"
+          @click="showImpact()"
+        >
+          {{ $t("managed.impact") }}
+        </button>
+      </template>
     </footer>
     <ModalDialog
       v-if="discardOpen"

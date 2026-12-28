@@ -41,7 +41,7 @@ func RenderFiles(document Document) (map[string][]byte, error) {
 		return value
 	}
 	egress := make([]any, 0, len(document.Destinations))
-	for _, destination := range document.Destinations {
+	for _, destination := range append(append([]Destination{}, document.Destinations...), document.InteractionDestinations...) {
 		peers := make([]any, 0, len(destination.Addresses))
 		for _, pin := range destination.Addresses {
 			address := netip.MustParseAddr(pin)

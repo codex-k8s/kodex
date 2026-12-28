@@ -180,7 +180,6 @@ export function canConfigureCredential(
     (boundOpenApi || definitionRequiresCredential(definition)) &&
     connection.credentialPolicy === "PROJECT_SHARED" &&
     definition?.available === true &&
-    !connection.credentialsConfigured &&
     nextActions.includes("CONFIGURE_CREDENTIAL")
   );
 }

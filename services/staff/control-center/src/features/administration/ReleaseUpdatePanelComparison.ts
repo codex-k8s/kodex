@@ -109,7 +109,7 @@ function assess(
     if (index < 0 || (next[index] ?? 0n) < (current[index] ?? 0n))
       return "NO_NEWER_RELEASE";
   }
-  if (snapshot.profile !== candidate.profile) return "PROFILE_MISMATCH";
+  if (candidate.profile !== "web-only") return "PROFILE_MISMATCH";
   if (!matchingSchemas(snapshot.schemaHeads, candidate.schemaHeads))
     return "SCHEMA_CHANGE_REQUIRES_PLAN";
   return "SAME_SCHEMA_CANDIDATE";

@@ -1762,9 +1762,9 @@ type PreparedArtifact struct {
 // барьера и поколения. Владелец создаёт ребро делегирования и сохраняет корневого субъекта и политику;
 // ссылки в данных не доказывают это происхождение.
 type DelegateInput struct {
-	LeaseRef, Fence, TargetAgentRef, WorkflowStepKey, Task string
-	Generation                                             int64
-	Input                                                  map[string]any
+	LeaseRef, Fence, TargetAgentRef, WorkflowStepKey, Task, RetryChildRunRef string
+	Generation                                                               int64
+	Input                                                                    map[string]any
 }
 
 // ProposeAssistantPlanInput reports a fenced assistant proposal with operations and prepared content.

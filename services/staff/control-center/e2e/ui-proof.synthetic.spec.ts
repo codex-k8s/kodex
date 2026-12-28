@@ -28,7 +28,18 @@ for (const width of [390, 768, 1280, 1440, 1920, 2560, 2900]) {
       await options.evaluate((element) => {
         element.scrollTop = element.scrollHeight;
       });
-      await expect(options.getByRole("option")).toHaveCount(60);
+      await expect(page.locator("[data-picker-requests]")).toHaveText("2");
+      // После получения второй части виртуальный список оставляет в DOM только видимые строки.
+      await expect(options.getByRole("option").first()).toHaveAttribute(
+        "aria-setsize",
+        "60",
+      );
+      await options.evaluate((element) => {
+        element.scrollTop = element.scrollHeight;
+      });
+      await expect(
+        options.locator('[role="option"][aria-posinset="60"]'),
+      ).toBeInViewport();
       await expect(page.locator("[data-picker-requests]")).toHaveText("2");
       await page.keyboard.press("Escape");
       await expect(page.locator(".async-picker__trigger")).toBeFocused();

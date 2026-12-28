@@ -33,7 +33,7 @@ while (($# > 0)); do
 done
 
 [[ -n "$context" ]] || fail 'exact Kubernetes context is required'
-[[ "$profile" == web-only || "$profile" == web-with-mattermost ]] || fail 'profile is invalid'
+[[ "$profile" == web-only ]] || fail 'profile is invalid'
 [[ "$public_tls_mode" == deferred || "$public_tls_mode" == enabled ]] ||
   fail 'public TLS mode is invalid'
 [[ -f "$owner_pat_file" && -s "$owner_pat_file" && ! -L "$owner_pat_file" ]] ||
@@ -166,7 +166,7 @@ find_run() {
 build_title="Build Kodex $source_sha"
 build_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 gh workflow run build-release.yml --repo "$repository" --ref main \
-  -f "source_sha=$source_sha" -f "deployment_profile=$profile"
+  -f "source_sha=$source_sha"
 build_run_id=$(find_run build-release.yml "$build_title" "$build_started_at")
 gh run watch "$build_run_id" --repo "$repository" --exit-status --interval 10 ||
   fail "release build failed: $build_run_id"
@@ -184,7 +184,7 @@ render_title="Render Kodex $source_sha from $build_run_id"
 render_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 gh workflow run deploy-production.yml --repo "$repository" --ref main \
   -f "source_sha=$source_sha" -f "build_run_id=$build_run_id" \
-  -f "release_lock_sha256=$release_lock_sha256" -f "deployment_profile=$profile"
+  -f "release_lock_sha256=$release_lock_sha256"
 render_run_id=$(find_run deploy-production.yml "$render_title" "$render_started_at")
 gh run watch "$render_run_id" --repo "$repository" --exit-status --interval 10 ||
   fail "release render failed: $render_run_id"

@@ -50,17 +50,7 @@ FROM control_plane.integration_connections WHERE ref=$1`, connectionRef, agent.R
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE control_plane.integration_connections SET credential_materialization_ref='ack_fixture_credential' WHERE ref=$1`, connectionRef); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `WITH revision AS (
-INSERT INTO control_plane.integration_credential_revisions
-(ref,organization_id,connection_id,revision,secret_ref,secret_uid,secret_resource_version,content_sha256,created_by)
-SELECT 'ack_credential_revision',organization_id,id,1,'kodex-system/kodex-integration-credentials#ack-token',gen_random_uuid(),'1',repeat('d',64),created_by
-FROM control_plane.integration_connections WHERE ref=$1 RETURNING id,connection_id)
-UPDATE control_plane.integration_connections connection SET credential_revision_id=revision.id FROM revision WHERE connection.id=revision.connection_id`, connectionRef); err != nil {
-		t.Fatal(err)
-	}
+	seedInteractionCredential(t, ctx, pool, connectionRef, "ack")
 	acceptor := interactionDeliveryFixturePrincipal(t, ctx, repository, "platform.interactions.messages.accept")
 	message := command.Command{Kind: command.AcceptInteractionMessage, Principal: acceptor, Mutation: value.Mutation{IdempotencyKey: "ack-accept"}, Payload: command.InteractionMessageInput{
 		ConnectionRef: connectionRef, ExternalTeamRef: "team-ref", ExternalChannelRef: "channel-ref", ExternalUserDigest: strings.Repeat("b", 64),
@@ -122,4 +112,21 @@ JOIN control_plane.runs run ON run.id=delivery.root_run_id WHERE run.ref=$1 AND 
 		t.Fatalf("ACK completion replay: %v", err)
 	}
 	return accepted.Run.Ref
+}
+
+// seedInteractionCredential pins a synthetic credential revision without reading any secrets.
+// seedInteractionCredential закрепляет тестовую ревизию учётных данных без чтения секретов.
+func seedInteractionCredential(t *testing.T, ctx context.Context, pool *pgxpool.Pool, connectionRef, prefix string) {
+	t.Helper()
+	if _, err := pool.Exec(ctx, `UPDATE control_plane.integration_connections SET credential_materialization_ref=$2 WHERE ref=$1`, connectionRef, prefix+"_fixture_credential"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `WITH revision AS (
+INSERT INTO control_plane.integration_credential_revisions
+(ref,organization_id,connection_id,revision,secret_ref,secret_uid,secret_resource_version,content_sha256,created_by)
+SELECT $2,organization_id,id,1,'kodex-system/kodex-integration-credentials#ack-token',gen_random_uuid(),'1',repeat('d',64),created_by
+FROM control_plane.integration_connections WHERE ref=$1 RETURNING id,connection_id)
+UPDATE control_plane.integration_connections connection SET credential_revision_id=revision.id FROM revision WHERE connection.id=revision.connection_id`, connectionRef, prefix+"_credential_revision"); err != nil {
+		t.Fatal(err)
+	}
 }

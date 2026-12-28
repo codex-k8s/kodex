@@ -35,6 +35,7 @@ import {
   runGraphFitTransform,
   runGraphInitialFitOptions,
   runGraphContinuationTurns,
+  runGraphRetryAttempts,
   runGraphMaximumZoom,
   runGraphMinimumZoom,
   type RunGraphNodeData,
@@ -134,6 +135,9 @@ const legendStates = computed(() =>
 );
 const layout = computed(() =>
   layoutRunGraph(visibleGraph.value.nodes, visibleGraph.value.edges),
+);
+const retryAttempts = computed(() =>
+  runGraphRetryAttempts(props.nodes, props.edges),
 );
 const continuationTurns = computed(() =>
   runGraphContinuationTurns(props.nodes, props.edges),
@@ -344,7 +348,7 @@ function edgeDisplayLabel(edge: RunEdge): string {
     case "CALLBACK_TO":
       return t("runs.callback");
     case "RETRY_OF":
-      return t("runs.retry");
+      return t("runs.graphRetry");
     case "CONTINUES":
       return t("runs.continueTask");
     case "WAITING_FOR":
@@ -361,22 +365,43 @@ function edgeLegendLabel(type: RunEdge["type"]): string {
     case "CONTINUES":
       return t("runs.continueTask");
     case "RETRY_OF":
-      return t("runs.retry");
+      return t("runs.graphRetry");
     case "WAITING_FOR":
       return t("states.WAITING");
   }
 }
 
 function edgeAccessibleLabel(edge: RunEdge): string {
-  const source = nodeByRef.value.get(edge.sourceNodeRef)?.displayName ?? "";
-  const target = nodeByRef.value.get(edge.targetNodeRef)?.displayName ?? "";
+  const title = (ref: string) => {
+    const node = nodeByRef.value.get(ref);
+    const attempt = retryAttempts.value.get(ref);
+    if (!node) return "";
+    return attempt
+      ? [
+          node.displayName,
+          t(
+            node.type === "ROOT_PROCESS"
+              ? "runs.graphRunAttempt"
+              : "runs.graphAttempt",
+            { attempt },
+          ),
+        ].join(" · ")
+      : node.displayName;
+  };
+  const source = title(edge.sourceNodeRef);
+  const target = title(edge.targetNodeRef);
   return [source, edgeDisplayLabel(edge), target].filter(Boolean).join(" → ");
 }
 
 function nodeAccessibleLabel(node: RunNode, retryAttempt?: number): string {
   return [
     retryAttempt
-      ? t("runs.graphRunAttempt", { attempt: retryAttempt })
+      ? t(
+          node.type === "ROOT_PROCESS"
+            ? "runs.graphRunAttempt"
+            : "runs.graphAttempt",
+          { attempt: retryAttempt },
+        )
       : nodeKindLabel(node),
     node.displayName,
     continuationTurns.value.has(node.ref)

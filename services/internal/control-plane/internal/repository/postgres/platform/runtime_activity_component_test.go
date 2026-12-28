@@ -416,3 +416,30 @@ func verifyDiagnosticRoleChange(t *testing.T, ctx context.Context, repository *R
 		}
 	}
 }
+
+// TestChatModelRequestStatus checks both pre-token and interrupted attempts without carrying diagnostic data.
+// TestChatModelRequestStatus проверяет отказы до и после начала ответа без передачи диагностики.
+func TestChatModelRequestStatus(t *testing.T) {
+	var zero int64
+	for _, failure := range []string{"STREAM_CLOSED", "TRANSPORT", "", "PRIVATE_MARKER"} {
+		input := runtimecontract.ModelMeasurement{Ref: diagnosticFixtureRequestRef, Source: "HTTP_REQUEST", Phase: "NORMAL", Outcome: "FAILED", Failure: failure, Completeness: "PARTIAL", DurationMS: &zero}
+		if failure == "STREAM_CLOSED" {
+			input.TTFTMS = &zero
+		}
+		event := entity.RunEvent{Type: "TURN_PROGRESS", Delta: entity.RunEventDelta{ModelMeasurement: &input, Execution: &entity.RunEventExecution{}}}
+		projectChatEvent(&event)
+		status := event.ModelRequestStatus
+		if event.Delta.ModelMeasurement != nil || (status == nil) != (failure == "PRIVATE_MARKER") {
+			t.Fatal("ordinary history included a diagnostic or an invalid status")
+		}
+		if status != nil && (status.Phase != "NORMAL" || status.Outcome != "FAILED" || status.Failure != failure || status.Started != (input.TTFTMS != nil)) {
+			t.Fatal("invalid request state")
+		}
+		event.Delta.ModelMeasurement = &input
+		event.Delta.Execution = nil
+		projectChatEvent(&event)
+		if event.ModelRequestStatus != nil {
+			t.Fatal("status without execution")
+		}
+	}
+}

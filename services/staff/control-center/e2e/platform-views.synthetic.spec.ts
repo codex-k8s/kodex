@@ -177,6 +177,7 @@ async function installViews(
   page: Page,
   noProjects: boolean,
   populated = false,
+  canCreateProject = true,
 ) {
   const failures: string[] = [];
   page.on("pageerror", () => failures.push("pageerror"));
@@ -221,7 +222,10 @@ async function installViews(
     "/bootstrap": bootstrap,
     "/session": syntheticBrowserSession(),
     "/overview": overview,
-    "/projects": { items: projects, nextActions: ["CREATE_PROJECT"] },
+    "/projects": {
+      items: projects,
+      nextActions: canCreateProject ? ["CREATE_PROJECT"] : [],
+    },
     "/projects/trash": { items: [trash] },
     [base]: project,
     [`${base}/agents`]: agentPage,
@@ -326,7 +330,7 @@ async function installViews(
               trashedProjects: [trash],
               trashPage: {},
               page: {},
-              nextActions: ["CREATE_PROJECT"],
+              nextActions: canCreateProject ? ["CREATE_PROJECT"] : [],
             },
             overview: { overview },
             ...(input.projectRef ? { selectedProject: { project } } : {}),
@@ -454,6 +458,22 @@ async function installViews(
   });
   return failures;
 }
+test("Пустой каталог без права создания направляет к администратору", async ({
+  page,
+}) => {
+  const failures = await installViews(page, true, false, false);
+  await page.goto("/projects?create=1");
+  await expect(page.locator("main")).toContainText("Нет доступных проектов");
+  await expect(page.locator("main")).not.toContainText(
+    "Создайте первый Проект",
+  );
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Новый Проект" })).toHaveCount(
+    0,
+  );
+  expect(failures).toEqual([]);
+});
+
 const scenarios = [
   ["/", ".home-project"],
   [`/onboarding?step=model&projectRef=${project.ref}`, ".setup-sidebar"],
@@ -1522,7 +1542,7 @@ test("обслуживание через отдельный сервис про
   await check.click();
   await expect(panel).toContainText("Сервис отвечает. Основной API недоступен");
   await expect(panel).not.toContainText(
-    "Панель получила данные через основной API",
+    "Сейчас панель работает через основной API",
   );
   await expect(panel).not.toContainText(
     "Проверьте состояние через основной канал",
@@ -1533,7 +1553,7 @@ test("обслуживание через отдельный сервис про
   relayStatus = 200;
   await check.click();
   await expect(panel).toContainText(
-    "Панель получила данные через основной API",
+    "Сейчас панель работает через основной API",
   );
   await expect(transfer).toBeVisible();
   await transfer.click();

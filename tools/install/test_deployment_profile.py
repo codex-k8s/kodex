@@ -134,7 +134,7 @@ class ProfileTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.renders = {}
-        for profile in ("web-only", "web-with-mattermost"):
+        for profile in ("web-only",):
             result = subprocess.run(["kubectl", "kustomize", str(ROOT / "deploy/k8s/profiles" / profile)],
                                     capture_output=True, text=True, timeout=60, check=True)
             raw = result.stdout.replace("__KODEX_PUBLIC_HOST__", "app.example.invalid")
@@ -148,10 +148,7 @@ class ProfileTest(unittest.TestCase):
 
     def test_maintenance_channel_uses_the_installed_image_and_bundled_sso(self):
         for source in self.renders.values():
-            raw=yaml.safe_dump_all(source)
-            for key, value in (("INGRESS_CLASS","traefik"), ("INGRESS_NAMESPACE","ingress"), ("INGRESS_POD_NAME","traefik")):
-                raw=raw.replace("__KODEX_" + key + "__",value)
-            resources=list(yaml.safe_load_all(raw.replace("0"*64,"a"*64)))
+            resources=list(yaml.safe_load_all(self.installed_source(source)))
             profile=BUNDLED | {"maintenance_channel":True}
             rendered=transform(resources,profile,"app.example.invalid")
             channel,=[r for r in rendered if r["kind"]=="Deployment" and r["metadata"]["name"]=="control-maintenance"]
@@ -372,6 +369,34 @@ class ProfileTest(unittest.TestCase):
             wrong=copy.deepcopy(profile);wrong["public_tls"]["ingress"][key]=value
             with self.subTest(key=key,value=value),self.assertRaises(Rejected):validate(wrong)
 
+    def test_desktop_renders_the_reviewed_inputs_only(self):
+        from tempfile import TemporaryDirectory
+        import portable_deployment_profile as screen
+        import portable_wizard as wizard
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            source, lock = home / "input.yaml", home / "release.json"
+            source.write_text(self.installed_source(self.renders["web-only"]))
+            lock.write_text(json.dumps({"source_sha": "a"*40, "schema_heads": {
+                "control-plane": 5, "email-bridge": 2, "internal-rpc-authority": 8}}))
+            config = dict(BUNDLED, maintenance_channel=True)
+            fields = dict(profile=json.dumps(config), input=str(source), release=str(lock), host="app.example.invalid")
+            review, _, result = screen.prepare(fields)
+            self.assertIn("control-maintenance", review.summary)
+            folder = home / screen.save(fields, review, directory)
+            self.assertEqual((folder / "render.yaml").read_bytes(), result)
+            self.assertEqual(read_render_profile(list(yaml.safe_load_all(result))), config)
+            self.assertEqual(json.loads((folder / "profile.json").read_bytes()), config)
+            self.assertEqual((folder / "render.yaml").stat().st_mode & 0o777, 0o600)
+            lock.write_bytes(lock.read_bytes()+b" ")
+            with self.assertRaisesRegex(wizard.Rejected, "CHANGED"):
+                screen.save(fields, review, directory)
+            self.assertEqual(len(list(home.glob("kodex-profile-*"))), 1)
+            with self.assertRaises(Rejected):
+                screen.prepare(dict(fields, profile='{"version":1,"version":1}'))
+            with self.assertRaises(Rejected):
+                screen.prepare(dict(fields, host='other.example.invalid'))
+
     def test_profile_is_sealed_in_render(self):
         result = transform(self.renders["web-only"], EXTERNAL, "app.example.invalid")
         result[-1]["data"].update({"source.sha": "1" * 40, "release-lock.sha256": "1" * 64,
@@ -386,6 +411,14 @@ class ProfileTest(unittest.TestCase):
             candidate = [r for r in resources if (r["kind"], r["metadata"]["name"]) != (kind, name)]
             with self.assertRaises(Rejected): transform(candidate, EXTERNAL, "app.example.invalid")
         with self.assertRaises(Rejected): transform(resources, EXTERNAL, "foreign.example.invalid")
+
+
+    @staticmethod
+    def installed_source(source):
+        raw=yaml.safe_dump_all(source)
+        for key, value in (("INGRESS_CLASS","traefik"), ("INGRESS_NAMESPACE","ingress"), ("INGRESS_POD_NAME","traefik")):
+            raw=raw.replace("__KODEX_" + key + "__",value)
+        return raw.replace("0"*64,"a"*64)
 
 
 if __name__ == "__main__":

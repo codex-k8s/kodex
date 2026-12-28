@@ -13,17 +13,17 @@ describe("safeSummary", () => {
 
   it("удаляет markdown-разметку и opaque refs", () => {
     const result = safeSummary(
-      "**Готово:** см. [`результат`](https://example.test) `run_secret123456`.",
+      "**Готово:** см. [`результат`](https://example.test) `run_secret123456-`.",
     );
 
     expect(result.text).toBe("Готово: см. результат.");
-    expect(result.text).not.toContain("run_secret123456");
+    expect(result.text).not.toContain("run_secret123456-");
     expect(result.text).not.toContain("https://");
   });
 
   it("убирает подпись и пустые скобки вместе с внутренней ссылкой", () => {
     const result = safeSummary(
-      "Процесс: «Проверка», ref `wfl_9Dw3bS7-1Mc-mUvrYPiVjOP7`. Источник (`run_secret123456`).",
+      "Процесс: «Проверка», ref `wfl_9Dw3bS7-1Mc-mUvrYPiVjOP7`. Источник (`run_secret123456-`).",
     );
 
     expect(result.text).toBe("Процесс: «Проверка». Источник.");

@@ -98,6 +98,10 @@ func selectWorkMessageControl(recipient *workMessageAdmission, control workMessa
 			recipient.state, recipient.reason = "FAILED", errs.WorkspaceSnapshotFailedReason
 		case control.hasTurn:
 			recipient.state = "RESUMED"
+		case !control.hasPending && control.hasCheckpoint && recipient.canReopen:
+			// Unpause an idle conversation without replaying the interrupted task or starting a model request.
+			// Снимаем паузу в свободной сессии без повтора прерванной задачи и запроса к модели.
+			recipient.state = "RESUMED"
 		case !control.hasPending:
 			recipient.state, recipient.reason = "FAILED", "SESSION_NO_PENDING_DELIVERY"
 		case !control.hasCheckpoint || !recipient.canReopen:

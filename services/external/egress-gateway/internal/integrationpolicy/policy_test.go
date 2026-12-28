@@ -189,3 +189,31 @@ func TestReadinessAcceptsOnlyFreshPublicDNSWithPinnedOverlap(t *testing.T) {
 		t.Fatal("mixed private DNS answer passed readiness")
 	}
 }
+
+// TestInteractionIsolation checks both directions of listener isolation and rejects stale or private pins.
+// TestInteractionIsolation проверяет разделение портов в обе стороны и отвергает старые и закрытые адреса.
+func TestInteractionIsolation(t *testing.T) {
+	d := document(t)
+	d.InteractionDestinations = []shared.Destination{{Hostname: "chat.example.test", Port: 443, Addresses: []string{"1.1.1.1"}}}
+	if d.Validate() == nil {
+		t.Fatal("stale owner digest accepted")
+	}
+	d.SourceDigest = shared.ScopedSourceDigest([]string{"api.example.test"}, []string{"chat.example.test"})
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := Load(raw, d.Digest(), base(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel := active.Interaction()
+	if active.Allows("chat.example.test", 443) || channel.Allows("api.example.test", 443) || !channel.Allows("chat.example.test", 443) || !active.Allows("api.example.test", 443) ||
+		channel.AllowsLiteral("chat.example.test", 443, netip.MustParseAddr("8.8.8.8")) {
+		t.Fatal("cross-listener access")
+	}
+	d.InteractionDestinations[0].Addresses = append(d.InteractionDestinations[0].Addresses, "127.0.0.1")
+	if d.Validate() == nil {
+		t.Fatal("mixed DNS accepted")
+	}
+}

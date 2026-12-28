@@ -10,7 +10,7 @@ import yaml
 def main():
     """Сверить оба публичных профиля без API-запросов и вывода содержимого ConfigMap."""
     root = Path(__file__).resolve().parents[2]
-    for profile in ("web-only", "web-with-mattermost"):
+    for profile in ("web-only",):
         environment = dict(os.environ, KUBECONFIG="/dev/null")
         raw = subprocess.check_output(
             ["kubectl", "--kubeconfig=/dev/null", "--context=render-only", "kustomize", str(root / "deploy/k8s/profiles" / profile)],

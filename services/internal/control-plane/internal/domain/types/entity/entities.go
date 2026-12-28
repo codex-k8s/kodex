@@ -855,22 +855,22 @@ type AssistantRunPin struct {
 // assistant/readiness views. Текст и изменяемые коллекции форма автоматически не скрывает, не
 // замораживает и не авторизует.
 type Run struct {
-	QueueReason                                                          string
-	Ref, ProjectRef, SessionRef, RootRunRef, ParentRunRef, RetryOfRunRef string
-	InputAttachmentSetRef                                                string
-	Title, Task, State, Source, ResultSummary, SafeErrorCode             string
-	SafeErrorMessage, InitiatorName, TitleSource, ActivitySummary        string
-	Target                                                               RunTarget
-	Attempt                                                              int32
-	GraphRevision, EventSequence, Version                                int64
-	Input                                                                map[string]any
-	Usage                                                                TokenUsage
-	ArtifactRefs, GateRefs, NextActions                                  []string
-	Incidents                                                            []Incident
-	AssistantPin                                                         *AssistantRunPin
-	SessionReadiness                                                     *RunSessionReadiness
-	CreatedAt                                                            time.Time
-	StartedAt, FinishedAt                                                *time.Time
+	QueueReason                                                                 string
+	Ref, ProjectRef, SessionRef, RootRunRef, ParentRunRef, RetryOfRunRef        string
+	InputAttachmentSetRef                                                       string
+	Title, Task, State, Source, ResultSummary, SafeErrorCode                    string
+	SafeErrorMessage, InitiatorName, InitiatorRef, TitleSource, ActivitySummary string
+	Target                                                                      RunTarget
+	Attempt                                                                     int32
+	GraphRevision, EventSequence, Version                                       int64
+	Input                                                                       map[string]any
+	Usage                                                                       TokenUsage
+	ArtifactRefs, GateRefs, NextActions                                         []string
+	Incidents                                                                   []Incident
+	AssistantPin                                                                *AssistantRunPin
+	SessionReadiness                                                            *RunSessionReadiness
+	CreatedAt                                                                   time.Time
+	StartedAt, FinishedAt                                                       *time.Time
 }
 
 // RunNode describes one graph execution node with parent/agent/turn/attempt,
@@ -1035,6 +1035,7 @@ type RunFileReadPreview struct {
 // графа, время, исполнителя и необязательные tool/delta views; сохранение формы само доменное событие
 // не публикует и маршрутизацию не проверяет.
 type RunEvent struct {
+	ModelRequestStatus                                                     *ModelRequestStatus
 	Ref, RunRef, Type, NodeRef, EdgeRef, GateRef, ArtifactRef, IncidentRef string
 	Summary, Progress, RunState, NodeState, MessageKind                    string
 	Sequence, GraphRevision                                                int64
@@ -1605,4 +1606,11 @@ type WorkflowReworkPreview struct {
 	Authors       []WorkflowReworkStepPreview `json:"authors"`
 	Rechecks      []WorkflowReworkStepPreview `json:"rechecks"`
 	BlockReason   string                      `json:"blockReason,omitempty"`
+}
+
+// ModelRequestStatus is a read-only projection of an authorized HTTP attempt without diagnostic metadata.
+// ModelRequestStatus отражает исход видимой попытки HTTP без диагностических сведений только для чтения.
+type ModelRequestStatus struct {
+	Phase, Outcome, Failure string
+	Started                 bool
 }

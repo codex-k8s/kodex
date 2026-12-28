@@ -106,6 +106,8 @@ func testIntegrationGitSourcePreview(t *testing.T, ctx context.Context, reposito
 		t.Fatalf("published history and consumed preview: %v", err)
 	}
 
+	verifyPublishedGitConsumer(t, ctx, repository, service, owner, published)
+
 	draft, err = service.Execute(ctx, command.Command{Kind: command.CreateIntegrationDefinition, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "git-preview-archive-draft"},
 		Payload:  command.ManagedConfigurationInput{Name: "Abandoned source package", ContentFormat: "JSON", Content: string(raw)},
@@ -207,5 +209,42 @@ func testIntegrationGitPreviewConnectionRevocation(t *testing.T, ctx context.Con
 	if err != nil || observed.ManagedBy != "UI" || observed.CurrentRevision != nil || observed.GitSource.Preview == nil ||
 		len(revisions) != 1 || revisions[0].State != "DRAFT" {
 		t.Fatalf("denied publication changed owner or draft: %v", err)
+	}
+}
+
+// verifyPublishedGitConsumer binds the reviewed revision, verifies its execution path and checks revocation.
+// verifyPublishedGitConsumer привязывает проверенную ревизию, проверяет исполнение и последующий отзыв доступа.
+func verifyPublishedGitConsumer(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner value.Principal, published command.Result) {
+	t.Helper()
+	created, err := service.Execute(ctx, command.Command{Kind: command.CreateConnection, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "git-reviewed-create"}, Payload: command.ConnectionInput{DefinitionKey: "synthetic", Name: "Reviewed Git consumer", PublicConfiguration: map[string]any{"journal": "reviewed-git"}}})
+	if err != nil || created.Connection == nil {
+		t.Fatalf("create Git consumer: %v", err)
+	}
+	ref := created.Connection.Ref
+	config, revision := published.ManagedConfiguration, published.ManagedRevision
+	impact, err := service.GetManagedConfigurationImpact(ctx, owner, config.Ref, revision.Ref, query.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bind := command.Command{Kind: command.RebindIntegrationDefinition, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "git-reviewed-binding", ExpectedVersion: &config.Version}, Payload: command.ManagedConfigurationInput{
+			ConfigurationRef: config.Ref, RevisionRef: revision.Ref, ImpactDigest: impact.Digest,
+			Consumers: []entity.ManagedConfigurationConsumer{{Kind: "INTEGRATION_CONNECTION", Ref: ref, ExpectedAbsent: true}}}}
+	if _, err := service.Execute(ctx, bind); err != nil {
+		t.Fatal("bind Git package", err)
+	}
+	if _, err := service.Execute(ctx, bind); err != nil {
+		t.Fatal("recover Git package binding", err)
+	}
+	active, _ := exercisePinnedPackage(t, ctx, repository, service, owner, ref, published, "GIT")
+	disabled, err := service.Execute(ctx, command.Command{Kind: command.SetConnectionEnabled, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "git-reviewed-disable", ExpectedVersion: &active.Version}, Payload: command.ConnectionInput{Ref: ref, Enabled: false}})
+	if err != nil || disabled.Connection == nil || disabled.Connection.Enabled || disabled.Connection.State != "DISABLED" {
+		t.Fatalf("revoke Git consumer: %v", err)
+	}
+	if _, err := service.Execute(ctx, command.Command{Kind: command.TestConnection, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "git-reviewed-retest", ExpectedVersion: &disabled.Connection.Version}, Payload: command.ConnectionInput{Ref: ref}}); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("disabled Git consumer must reject new jobs: %v", err)
 	}
 }

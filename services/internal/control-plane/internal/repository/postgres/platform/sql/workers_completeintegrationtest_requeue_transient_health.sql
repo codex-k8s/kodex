@@ -11,7 +11,9 @@ WHERE id=$1::uuid AND state='CLAIMED' AND lease_ref=$2 AND generation=$3
     LEFT JOIN control_plane.integration_credential_revisions cr ON cr.id=c.credential_revision_id
     WHERE c.id=t.connection_id AND c.organization_id=t.organization_id
       AND c.enabled AND c.state='TESTING' AND d.enabled
-      AND d.adapter_owner='integration-gateway' AND d.execution_route='MANAGED_MCP' AND d.adapter_readiness='READY'
+      AND d.adapter_readiness='READY'
+      AND ((d.adapter_owner='integration-gateway' AND d.execution_route='MANAGED_MCP')
+        OR (d.adapter_owner='interaction-gateway' AND d.execution_route='INTERACTION' AND d.stable_key='mattermost'))
       AND t.input_snapshot->>'connectionRef'=c.ref
       AND (t.input_snapshot->>'connectionVersion')::bigint=c.version
       AND t.input_snapshot->'configuration'=c.public_configuration

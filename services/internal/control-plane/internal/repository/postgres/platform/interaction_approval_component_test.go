@@ -16,9 +16,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// interactionApprovalFixture seeds a succeeded Run, root node and notification grant for optional
+// interactionApprovalFixture seeds a succeeded Run, root node and one delivery grant for optional
 // delivery approval without executing the external effect.
-// interactionApprovalFixture подготавливает успешный Run, корневой узел и разрешение уведомления
+// interactionApprovalFixture подготавливает успешный Run, корневой узел и одно разрешение доставки
 // для подтверждения необязательной доставки без исполнения внешнего эффекта.
 //
 //go:embed testdata/sql/interaction_approval_fixture.sql
@@ -32,9 +32,9 @@ var interactionApprovalFixture string
 var interactionApprovalRoot string
 
 // interactionApprovalReadback reads approval, delivery and core Run state/version plus the exact
-// notification count from durable owner tables.
+// delivery count from durable owner tables.
 // interactionApprovalReadback читает состояние подтверждения, доставки и основного Run, его версию
-// и точное количество уведомлений из устойчивых таблиц владельца.
+// и точное количество доставок из устойчивых таблиц владельца.
 //
 //go:embed testdata/sql/interaction_approval_readback.sql
 var interactionApprovalReadback string
@@ -53,7 +53,7 @@ var interactionApprovalTamper string
 // testInteractionDeliveryApproval проверяет подтверждение, отказ, отмену, устаревшие привязки,
 // отзыв разрешений и идемпотентные квитанции необязательной доставки без изменения успешного
 // основного Run; внешнее завершение искусственное.
-func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, repository *Repository, pool *pgxpool.Pool, owner value.Principal, connectionRef, originalRunRef string) {
+func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, repository *Repository, pool *pgxpool.Pool, owner value.Principal, connectionRef, originalRunRef, capability string) {
 	t.Helper()
 	service, err := platformservice.New(repository)
 	if err != nil {
@@ -71,7 +71,7 @@ func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, reposito
 	completer := interactionDeliveryFixturePrincipal(t, ctx, repository, "platform.interactions.deliveries.complete")
 	for _, decision := range []string{"APPROVE", "REJECT", "CANCEL", "PIN_STALE", "OWNER_REVOKE"} {
 		t.Run("delivery_gate_"+decision, func(t *testing.T) {
-			key := "approval_" + strings.ToLower(decision)
+			key := "approval_" + strings.TrimPrefix(capability, "mattermost.") + "_" + strings.ToLower(decision)
 			tx, err := pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -79,7 +79,7 @@ func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, reposito
 			defer func() { _ = tx.Rollback(ctx) }()
 			var runID, projectID string
 			if err := tx.QueryRow(ctx, interactionApprovalFixture, pgx.StrictNamedArgs{
-				"run_ref": key + "_run", "node_ref": key + "_node", "grant_ref": "approval_notifications_grant",
+				"run_ref": key + "_run", "node_ref": key + "_node", "grant_ref": "approval_" + strings.TrimPrefix(capability, "mattermost.") + "_grant", "capability": capability,
 				"original_run_ref": originalRunRef, "connection_ref": connectionRef,
 			}).Scan(&runID, &projectID); err != nil {
 				t.Fatal(err)
@@ -99,7 +99,7 @@ func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, reposito
 			var runVersion, deliveryCount int64
 			readback := func() {
 				t.Helper()
-				if err := pool.QueryRow(ctx, interactionApprovalReadback, key+"_run").Scan(&gateRef, &gateState, &deliveryRef, &deliveryState, &runState, &runVersion, &deliveryCount); err != nil {
+				if err := pool.QueryRow(ctx, interactionApprovalReadback, key+"_run", capability).Scan(&gateRef, &gateState, &deliveryRef, &deliveryState, &runState, &runVersion, &deliveryCount); err != nil {
 					t.Fatal(err)
 				}
 				if runState != "SUCCEEDED" || deliveryCount != 1 {
@@ -142,7 +142,7 @@ func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, reposito
 				}
 				_, err = service.Execute(ctx, command.Command{Kind: command.ChangeIntegrationGrant, Principal: owner,
 					Mutation: value.Mutation{IdempotencyKey: key + "-withdraw", ExpectedVersion: &connection.Version},
-					Payload:  command.IntegrationGrantInput{ApprovalPolicy: "HUMAN_EACH_EFFECT", ConnectionRef: connectionRef, CapabilityKey: "mattermost.notifications", AgentRef: run.Target.Ref, Enabled: false}})
+					Payload:  command.IntegrationGrantInput{ApprovalPolicy: "HUMAN_EACH_EFFECT", ConnectionRef: connectionRef, CapabilityKey: capability, AgentRef: run.Target.Ref, Enabled: false}})
 				if err != nil {
 					t.Fatalf("withdraw delivery authority: %v", err)
 				}
@@ -204,7 +204,7 @@ func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, reposito
 			_, err = service.Execute(ctx, command.Command{Kind: command.CompleteInteractionDelivery, Principal: completer,
 				Mutation: value.Mutation{IdempotencyKey: key + "-complete"}, Payload: command.InteractionDeliveryInput{
 					DeliveryRef: deliveryRef, LeaseRef: stringMap(claim, "leaseRef"), Fence: stringMap(claim, "fence"), Generation: claim["generation"].(int64),
-					Success: true, ExternalPostRef: "approval-post", ExternalThreadRef: "approval-post", ExternalTeamRef: "team-ref", ExternalChannelRef: "channel-ref",
+					Success: true, ExternalPostRef: key + "-post", ExternalThreadRef: key + "-post", ExternalTeamRef: "team-ref", ExternalChannelRef: "channel-ref",
 				}})
 			if err != nil {
 				t.Fatalf("approved effect completion: %v", err)

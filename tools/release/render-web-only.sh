@@ -36,11 +36,10 @@ usage() {
     '  [--clamav-mode enabled|disabled; default enabled]' \
     '  [--artifact-antivirus-mode required|disabled; default required, disabled marks ordinary files NOT_SCANNED]' \
     '  [--disable-monitoring-resources; no Prometheus Operator resources]' \
-    '  [--profile <web-only|web-with-mattermost>]' \
+    '  [--profile <web-only>]' \
     '  [--ssh-compose-connection <public-connection.json>; repeatable]' \
     '  [--image-policy-inputs-mode direct|versioned; default direct]' \
-    '  [--provider-apparmor-profile <empty|kodex-provider-runtime>; optional runtime-only projection]' \
-    '  [--mattermost-host <dns>; required for web-with-mattermost]' >&2
+    '  [--provider-apparmor-profile <empty|kodex-provider-runtime>; optional runtime-only projection]' >&2
 }
 
 provider_apparmor_profile=""
@@ -91,7 +90,6 @@ session_workspace_profile=disabled
 artifact_antivirus_mode=required
 image_policy_inputs_mode=direct
 disable_monitoring_resources=false
-mattermost_host=""
 profile="web-only"
 ssh_compose_connections=()
 
@@ -142,7 +140,6 @@ while (($# > 0)); do
     --clamav-mode) clamav_mode="${2:-}"; shift 2 ;;
     --artifact-antivirus-mode) artifact_antivirus_mode="${2:-}"; shift 2 ;;
     --disable-monitoring-resources) disable_monitoring_resources=true; shift ;;
-    --mattermost-host) mattermost_host="${2:-}"; shift 2 ;;
     --profile) profile="${2:-}"; shift 2 ;;
     --ssh-compose-connection) ssh_compose_connections+=("${2:-}"); shift 2 ;;
     --help) usage; exit 0 ;;
@@ -202,7 +199,7 @@ fi
 if [[ -n "$model_provider_configuration" ]]; then
   [[ "$(jq -r '.role_base_runtime_engine // "opencode"' "$lock_file")" == opencode ]] || fail 'OpenCode requires a matching role-base runtime profile'
 fi
-[[ "$profile" == "web-only" || "$profile" == "web-with-mattermost" ]] || fail 'release profile is invalid'
+[[ "$profile" == "web-only" ]] || fail 'release profile is invalid'
 [[ "$lock_sha256" =~ ^[a-f0-9]{64}$ && "$lock_sha256" != 0000000000000000000000000000000000000000000000000000000000000000 ]] ||
   fail 'release lock SHA-256 is invalid'
 [[ -n "$output" ]] || fail 'output path is required'
@@ -228,12 +225,6 @@ for dns_label in "$ingress_class" "$cluster_issuer" "$ingress_namespace" "$ingre
 done
 [[ "$oidc_target_port" =~ ^[1-9][0-9]{0,4}$ && "$oidc_target_port" -le 65535 ]] ||
   fail 'OIDC target port is invalid'
-if [[ "$profile" == "web-with-mattermost" ]]; then
-  [[ "$mattermost_host" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ && "$mattermost_host" == *.* ]] ||
-    fail 'Mattermost host is required and must be an exact lowercase DNS name'
-elif [[ -n "$mattermost_host" ]]; then
-  fail 'Mattermost host is forbidden for the web-only profile'
-fi
 
 for command_name in go kubectl yq jq sha256sum; do
   command -v "$command_name" >/dev/null 2>&1 || fail "$command_name is required"
@@ -482,13 +473,6 @@ OIDC_TARGET_PORT="$oidc_target_port" yq -i '
   )
 ' "$rendered"
 
-if [[ "$profile" == "web-with-mattermost" ]]; then
-  MATTERMOST_HOST="$mattermost_host" yq -i '
-    with(select(.kind == "ConfigMap" and .metadata.name == "interaction-gateway-runtime");
-      .data.INTERACTION_GATEWAY_ALLOWED_HOSTS = strenv(MATTERMOST_HOST)
-    )
-  ' "$rendered"
-fi
 
 runtime_contract_file="$repository_root/contracts/runtime-controller/v10/agent-runner-input.schema.json"
 runtime_contract_digest=$(jq -cS . "$runtime_contract_file" | sha256sum | awk '{print $1}')
@@ -701,11 +685,10 @@ fi
 
 egress_revision="release-${source_sha:0:12}"
 egress_policy=$(yq -r 'select(.kind == "ConfigMap" and (.metadata.name | test("^egress-gateway-policy-"))) | .data."policy.json"' "$rendered" |
-  jq -cS --arg revision "$egress_revision" --arg hostname "$release_source_hostname" --arg mattermost "$mattermost_host" '
+  jq -cS --arg revision "$egress_revision" --arg hostname "$release_source_hostname" '
     .metadata.revision = $revision |
     .spec.destinations = ((.spec.destinations + [{hostname:$hostname,port:443}] +
-      (if $hostname == "ghcr.io" then [{hostname:"pkg-containers.githubusercontent.com",port:443}] else [] end) +
-      (if $mattermost == "" then [] else [{hostname:$mattermost,port:443}] end)) |
+      (if $hostname == "ghcr.io" then [{hostname:"pkg-containers.githubusercontent.com",port:443}] else [] end)) |
       unique_by([.hostname,.port]) | sort_by(.hostname,.port))
   ')
 egress_policy_file="$temporary_directory/egress-policy.json"

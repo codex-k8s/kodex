@@ -49,9 +49,23 @@ updated: 2026-12-23
 
 `GET /api/v1/provider-definitions` возвращает `modelProbeAvailable` для доступного установленного определения. Control Plane вычисляет его из полного профиля тем же правилом, которым Broker выбирает поле лимита. Форма ищет точное определение аккаунта и показывает действие при положительном признаке и праве на проверку. При отсутствии признака действие скрыто.
 
-Проверка длится не дольше срока задания и ограничивает ответ 64 выходными токенами или меньшим пределом профиля. Положительное доказательство действует до 15 минут. Оно требует обычный текстовый ответ с тем же точным ID модели. Если провайдер возвращает другой ID, вызов остаётся неподтверждённым. Успех не подтверждает параметры рассуждений, тариф, работу инструментов или нативную сессию. Провайдер может тарифицировать и запрос, результат которого не удалось подтвердить.
+Разовая проверка может быть платной даже при ошибке. По умолчанию бюджет ответа составляет 64 токена, для Responses и моделей с настроенным рассуждением — 1024. Меньший лимит модели сохраняется. Подтверждение действует до 15 минут. Нужен завершённый текстовый ответ с точным ID модели. Частичный текст при исчерпании бюджета не подходит. После ошибки или потери ответа проверьте историю запросов провайдера перед ручным повтором. Автоматического повтора с другим полем лимита нет.
 
-Прямая проверка доступна для установленных прямых профилей OpenAI на `https://api.openai.com/v1`, Anthropic Messages на `https://api.anthropic.com/v1` и общего API Z.ai на `https://api.z.ai/api/paas/v4`. Chat Completions OpenAI задаёт `max_completion_tokens`, Responses задаёт `max_output_tokens`, Anthropic Messages и общий API Z.ai задают `max_tokens`. Для совместимого шлюза с неподтверждённым полем лимита проверка завершается до отправки POST. Для Z.ai Coding Plan используется штатный запуск через OpenCode на настроенном профиле. Условия подписки ограничивают вызовы поддерживаемыми инструментами. [FAQ Z.ai Coding Plan](https://docs.z.ai/devpack/faq) · [Реквизиты Z.ai](https://docs.z.ai/devpack/notice/api-key-management) · [Спецификация Chat Completions Z.ai](https://docs.z.ai/api-reference/llm/chat-completion) · [Сериализация OpenCode v2.4.6](https://github.com/anomalyco/opencode/blob/v2.4.6/packages/ai/src/protocols/openai-chat.ts)
+Для прямого маршрута в заявке выберите «Разовая проверка модели». Responses использует `max_output_tokens`, Messages — `max_tokens`. У Chat Completions обычное поле — `max_completion_tokens`. Если совместимый сервер принимает только `max_tokens`, укажите его в форме. Общий API Z.ai сохраняет этот вариант по умолчанию. Пример заявки для сервера с таким контрактом приведён ниже. Перед публикацией замените адрес и модель на утверждённые для вашей установки.
+
+```json
+{
+  "schema": "kodex.model-provider-registration/v1",
+  "provider_id": "office",
+  "base_url": "https://models.example.org/api/v1",
+  "api": "CHAT_COMPLETIONS",
+  "route_kind": "DIRECT",
+  "probe_mode": "MAX_TOKENS",
+  "models": [{"id":"office-chat","context_window_tokens":32768,"maximum_output_tokens":4096}]
+}
+```
+
+Если прямые вызовы запрещены условиями подписки, выберите «Запретить прямую проверку» (`probe_mode: DISABLED`). Для посредников и Z.ai Coding Plan проверка недоступна. Запустите OpenCode на настроенном профиле. Условия подписки ограничивают вызовы поддерживаемыми инструментами. [FAQ Z.ai Coding Plan](https://docs.z.ai/devpack/faq) · [Реквизиты Z.ai](https://docs.z.ai/devpack/notice/api-key-management) · [Спецификация Chat Completions Z.ai](https://docs.z.ai/api-reference/llm/chat-completion) · [Сериализация OpenCode v2.4.6](https://github.com/anomalyco/opencode/blob/v2.4.6/packages/ai/src/protocols/openai-chat.ts)
 
 Миграция `20261209001100` сохраняет прежние наблюдения и добавляет поле привязки пробы, допустимый источник и проекцию каталога. Control Plane, Secret Broker и Gateway обновляются в одном окне. После записи пробы более ранний Control Plane может считать её наблюдением полного каталога. Восстановление требует совместимой с новым источником версии и сохранения записанных данных.
 

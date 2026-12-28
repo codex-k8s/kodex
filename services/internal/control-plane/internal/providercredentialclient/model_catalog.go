@@ -86,6 +86,17 @@ func modelCatalogObservation(task platformrepo.ProviderModelCatalogTask, respons
 		return invalid()
 	}
 	result := platformrepo.ProviderModelCatalogObservation{AccountRef: task.AccountRef, CredentialRef: task.CredentialRef, ObservedAt: response.GetObservedAt().AsTime(), Models: []platformrepo.ProviderModelCatalogRecord{}}
+	if reason := response.GetProbeFailure(); reason != controlplanev1.ModelProbeFailure_MODEL_PROBE_FAILURE_UNSPECIFIED {
+		if task.ProbeModelID == "" || response.GetFailure() != controlplanev1.ProviderModelCatalogFailure_PROVIDER_MODEL_CATALOG_FAILURE_UNVERIFIED_SOURCE {
+			return invalid()
+		}
+		switch reason {
+		case controlplanev1.ModelProbeFailure_MODEL_PROBE_FAILURE_BUDGET, controlplanev1.ModelProbeFailure_MODEL_PROBE_FAILURE_TIMEOUT, controlplanev1.ModelProbeFailure_MODEL_PROBE_FAILURE_INVALID_REPLY:
+			result.ProbeFailure = strings.TrimPrefix(reason.String(), "MODEL_PROBE_FAILURE_")
+		default:
+			return invalid()
+		}
+	}
 	switch response.GetFailure() {
 	case controlplanev1.ProviderModelCatalogFailure_PROVIDER_MODEL_CATALOG_FAILURE_NONE:
 		result.Failure = "NONE"

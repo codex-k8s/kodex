@@ -1,6 +1,6 @@
 # Instance-scoped worker grants
 
-Компонент включён в свежие `web-only` и `web-with-mattermost` профили.
+Компонент включён в профиль `web-only`.
 Они используют schema и immutable control-plane с поддержкой grant v2 (#1220).
 При обновлении существующей установки оператор сначала доставляет additive
 migration и обновляет всех control-plane consumers: старый CP строго отвергает v2.

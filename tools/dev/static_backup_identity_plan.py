@@ -74,7 +74,7 @@ def validate_sts(sts, owner=None):
     args = [line.strip()[2:] for line in baseline.split("          args:\n", 1)[1].split("          ports:", 1)[0].splitlines()
             if line.strip().startswith("- ")]
     require(containers[0].get("args") == args and not containers[0].get("command"), "SEAWEED_ARGS_MISMATCH")
-    annotation_patterns = {"kodex.dev/deployment-profile": r"web-only|web-with-mattermost",
+    annotation_patterns = {"kodex.dev/deployment-profile": r"web-only",
                            "kodex.dev/source-revision": r"[a-f0-9]{40}",
                            **{key: r"[a-f0-9]{64}" for key in ("kodex.dev/render-sha256",
                               "kodex.dev/runtime-admission-policy-sha256", "kodex.dev/source-content-sha256")}}

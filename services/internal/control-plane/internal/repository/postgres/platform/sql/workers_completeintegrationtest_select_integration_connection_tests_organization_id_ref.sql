@@ -5,7 +5,7 @@ SELECT t.id::text,t.connection_id::text,c.ref,t.fence_digest,t.generation,t.stat
 FROM control_plane.integration_connection_tests t
 LEFT JOIN control_plane.integration_github_service_discovery discovery ON discovery.test_id=t.id
 JOIN control_plane.integration_connections c ON c.id=t.connection_id
-WHERE t.organization_id=$1::uuid AND t.ref=$2 AND t.claimed_workload=$3
+WHERE t.organization_id=$1::uuid AND t.ref=$2 AND t.claimed_workload=$3 AND t.state='CLAIMED'
   AND (NOT c.personal_telegram OR ($3='interaction-gateway' AND c.state='TESTING' AND c.enabled
     AND t.created_at>clock_timestamp()-INTERVAL '2 minutes'
     AND t.input_snapshot->>'connectionVersion'=c.version::text

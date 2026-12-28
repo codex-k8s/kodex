@@ -1331,16 +1331,19 @@ func (repository *Repository) completeIntegrationConnectionTest(ctx context.Cont
 	// Повторяется только exact owner READ-test при задержке проекции credential
 	// либо прежней сетевой проекции OpenAPI, но не произвольный provider failure.
 	projectionPending := payload.SafeErrorCode == credentialProjectionPendingCode
+	caller := input.Principal.CallerWorkload
+	canWait := caller == "integration-gateway" || (caller == "interaction-gateway" && definitionKey == "mattermost" && projectionPending)
 	if !payload.Success && (projectionPending || payload.SafeErrorCode == "INTEGRATION_UNAVAILABLE" && definitionKey == "openapi-mcp") &&
-		purpose == "OWNER_TEST" && input.Principal.CallerWorkload == "integration-gateway" && connectionEnabled && connectionState == "TESTING" &&
+		purpose == "OWNER_TEST" && canWait && connectionEnabled && connectionState == "TESTING" &&
 		attempt < 8 && time.Now().Before(createdAt.Add(90*time.Second)) {
 		definition, err := repository.integrationPackage(ctx, tx, scope.organizationID, connectionRef, definitionKey, definitionVersion, definitionDigest)
 		if err != nil {
 			return commandOutcome{}, err
 		}
 		health, exists := definition.CapabilityByOperation(definition.Spec.HealthCheck.Operation)
-		if !exists || health.Risk != "READ" || health.ApprovalPolicy != "NONE" ||
-			definition.Spec.AdapterOwner != "integration-gateway" || definition.Spec.ExecutionRoute != "MANAGED_MCP" || definition.Spec.Readiness != "READY" {
+		route, routeErr := integrationExecutionRoute(caller)
+		if routeErr != nil || !exists || health.Risk != "READ" || health.ApprovalPolicy != "NONE" ||
+			definition.Spec.AdapterOwner != caller || definition.Spec.ExecutionRoute != route || definition.Spec.Readiness != "READY" {
 			return commandOutcome{}, errs.ErrForbidden
 		}
 		var requeuedRef string
@@ -2027,7 +2030,7 @@ func (repository *Repository) completeIntegrationInvocationTx(ctx context.Contex
 	if !ok {
 		return commandOutcome{}, errs.ErrInvalid
 	}
-	if payload.Success && payload.UnknownOutcome || payload.UnknownOutcome != (payload.SafeErrorCode == "INTEGRATION_OUTCOME_UNKNOWN") ||
+	if payload.SafeErrorCode == credentialProjectionPendingCode || payload.Success && payload.UnknownOutcome || payload.UnknownOutcome != (payload.SafeErrorCode == "INTEGRATION_OUTCOME_UNKNOWN") ||
 		len(payload.ResultSummary) > 64<<10 ||
 		payload.Success && (payload.SafeErrorCode != "" || payload.EffectKey == "" || payload.InputDigest == "" ||
 			payload.ProviderEffectRef == "" || len(payload.ResponseDigest) != sha256.Size*2 || payload.ResultSummary == "") ||

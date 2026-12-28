@@ -24,7 +24,7 @@ class ImageUpgradeTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         heads = {'control-plane': 20261108000100, 'internal-rpc-authority': 20260912000200,
                  'email-bridge': 20260905000200}
-        for name in ('web-only', 'web-with-mattermost'):
+        for name in ('web-only',):
             with self.subTest(profile=name):
                 raw = subprocess.run(['kubectl', 'kustomize', str(root / 'deploy/k8s/profiles' / name)],
                                      capture_output=True, timeout=20, check=True).stdout
@@ -66,6 +66,60 @@ class ImageUpgradeTests(unittest.TestCase):
                     elif resource['kind'] == 'ConfigMap' and resource['metadata']['name'] == materializer.SCRIPT:
                         expected[index] = script
                 self.assertEqual(prepared[:-1], expected)
+
+    def test_profile_transition_only_changes_display_labels(self):
+        label = 'kodex.dev/profile'
+        def mark(job, value):
+            for obj in (job, job['spec']['template']):
+                obj.setdefault('metadata', {}).setdefault('labels', {})[label] = value
+
+        for same_schema in (True, False):
+            with self.subTest(same_schema=same_schema):
+                old, target, _, _, profile = fixture(20261108000100, 20261108000100) if same_schema else fixture()
+                if same_schema:
+                    profile.update(schema=upgrade.IMAGE_SCHEMA, upgrade_kind=upgrade.IMAGE_KIND)
+                previous, desired = completion.desired_jobs(old), completion.desired_jobs(target)
+                for name, job in previous.items():
+                    mark(job, 'web-with-mattermost')
+                    mark(desired[name], 'web-only')
+
+                def plan():
+                    before, after = yaml.safe_dump_all(old).encode(), yaml.safe_dump_all(target).encode()
+                    profile.update(previous_render_sha256=upgrade.sha(before), target_render_sha256=upgrade.sha(after))
+                    return completion.desired_jobs(upgrade.prepare(before, after, profile))
+
+                first = plan()
+                self.assertEqual(first, plan())
+                for name, job in previous.items():
+                    if same_schema or name != upgrade.MIGRATION:
+                        self.assertEqual(first[name], job)
+                    else:
+                        self.assertEqual(first[name]['metadata']['labels'][label], 'web-only')
+                        self.assertEqual(first[name]['spec']['backoffLimit'], 0)
+                if not same_schema:
+                    # Одна только новая метка не является новой миграцией.
+                    job = desired[upgrade.MIGRATION]
+                    image = job['spec']['template']['spec']['containers'][0]
+                    original = image['image']
+                    image['image'] = previous[upgrade.MIGRATION]['spec']['template']['spec']['containers'][0]['image']
+                    with self.assertRaisesRegex(Rejected, 'UPGRADE_NEW_MIGRATION_REQUIRED'):
+                        plan()
+                    image['image'] = original
+                job = desired[upgrade.PRESERVED[0]]
+                prior = previous[upgrade.PRESERVED[0]]
+                mark(prior, 'web-only')
+                mark(job, 'web-with-mattermost')
+                with self.assertRaisesRegex(Rejected, 'UPGRADE_BOOTSTRAP_EFFECT_CHANGED'):
+                    plan()
+                mark(prior, 'web-with-mattermost')
+                mark(job, 'web-only')
+                job['spec']['template']['metadata']['labels'][label] = 'web-with-mattermost'
+                with self.assertRaises(Rejected):
+                    plan()
+                mark(job, 'web-only')
+                job['metadata']['labels']['unexpected'] = 'drift'
+                with self.assertRaises(Rejected):
+                    plan()
 
     def prepared(self, version=20261108000100):
         old, target, before, after, profile = fixture(version, version)
@@ -446,7 +500,11 @@ class ImageUpgradeTests(unittest.TestCase):
 
     def test_each_schema_requires_its_proved_predecessor(self):
         for target, predecessor, skipped in (
-            (upgrade.CURRENT_IMAGE_SCHEMA, upgrade.AVAILABILITY_IMAGE_SCHEMA, upgrade.REHEARSAL_IMAGE_SCHEMA),
+            (upgrade.CURRENT_IMAGE_SCHEMA, upgrade.PROBE_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
+            (upgrade.CURRENT_IMAGE_SCHEMA, upgrade.PROJECT_FILES_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
+            (upgrade.PROBE_IMAGE_SCHEMA, upgrade.PROJECT_FILES_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
+            (upgrade.PROJECT_FILES_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA, upgrade.AVAILABILITY_IMAGE_SCHEMA),
+            (upgrade.RUN_VISIBILITY_SCHEMA, upgrade.AVAILABILITY_IMAGE_SCHEMA, upgrade.REHEARSAL_IMAGE_SCHEMA),
             (upgrade.AVAILABILITY_IMAGE_SCHEMA, upgrade.REHEARSAL_IMAGE_SCHEMA, upgrade.SKILL_FILE_IMAGE_SCHEMA),
             (upgrade.REHEARSAL_IMAGE_SCHEMA, upgrade.SKILL_FILE_IMAGE_SCHEMA, upgrade.INSTALLATION_BACKUP_IMAGE_SCHEMA),
             (upgrade.SKILL_FILE_IMAGE_SCHEMA, upgrade.INSTALLATION_BACKUP_IMAGE_SCHEMA, upgrade.ROUTE_DECISION_IMAGE_SCHEMA),

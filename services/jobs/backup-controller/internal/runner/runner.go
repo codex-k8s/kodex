@@ -4,6 +4,7 @@ package runner
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -248,7 +249,28 @@ func (runner *Runner) Backup(ctx context.Context) (result BackupResult, resultEr
 
 // Verify rechecks a manifest and all versioned payloads before ensuring its independent verification receipt.
 // RU: Verify повторно сверяет манифест и все версионированные данные до записи независимой квитанции проверки.
-func (runner *Runner) Verify(ctx context.Context, backupID string) (resultErr error) {
+func (runner *Runner) Verify(ctx context.Context, backupID string) error {
+	return runner.verify(ctx, backupID, "")
+}
+
+// VerifyReviewed requires the operator's reviewed manifest identity before the first write to the repository.
+// VerifyReviewed требует отпечаток просмотренного манифеста ещё до захвата блокировки репозитория.
+func (runner *Runner) VerifyReviewed(ctx context.Context, backupID, expected string) error {
+	if expected == "" {
+		return errors.New("reviewed manifest digest is required")
+	}
+	return runner.verify(ctx, backupID, expected)
+}
+
+// reviewedManifestDigest binds the exact S3 version and content without disclosing the object locator.
+// reviewedManifestDigest связывает версию S3 и содержимое, не раскрывая адрес объекта.
+func reviewedManifestDigest(receipt manifest.Receipt) string {
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(receipt.ChecksumSHA256+"\n"+receipt.VersionID)))
+}
+
+// verify compares the reviewed identity under the same lock as the payload check and immutable receipt write.
+// verify сравнивает отпечаток под той же блокировкой, что защищает проверку данных и запись квитанции.
+func (runner *Runner) verify(ctx context.Context, backupID, expected string) (resultErr error) {
 	lock, err := runner.repository.AcquireOperationLock(ctx, "verify", backupID, runner.now(), operationLockTTL)
 	if err != nil {
 		return verificationFailure("lock_acquire", err)
@@ -259,6 +281,9 @@ func (runner *Runner) Verify(ctx context.Context, backupID string) (resultErr er
 	value, receipt, err := runner.repository.LoadManifest(ctx, backupID)
 	if err != nil {
 		return verificationFailure("manifest_load", err)
+	}
+	if expected != "" && reviewedManifestDigest(receipt) != expected {
+		return verificationFailure("manifest_load", errors.New("reviewed manifest changed"))
 	}
 	if err := runner.repository.Verify(ctx, value, receipt, runner.workDirectory); err != nil {
 		return verificationFailure("payload_verify", err)

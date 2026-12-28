@@ -56,6 +56,22 @@ const ReadBrandingOperation = "platform.query.branding.get"
 // UpdateBrandingOperation выбирает версионную замену оформления организации.
 const UpdateBrandingOperation = "platform.command.branding.update"
 
+// ListSharedChatsOperation returns only personal chats currently shared with the actor.
+// ListSharedChatsOperation возвращает только личные чаты, доступные читателю.
+const ListSharedChatsOperation = "platform.query.shared-chats.list"
+
+// ReadSharedChatOperation reads a page of conversation text without granting execution access.
+// ReadSharedChatOperation читает страницу переписки без прав на исполнение.
+const ReadSharedChatOperation = "platform.query.shared-chat.read"
+
+// GetChatShareOperation reads the audience of the author's personal chat.
+// GetChatShareOperation показывает автору аудиторию личного чата.
+const GetChatShareOperation = "platform.query.chat-share.get"
+
+// ReplaceChatShareOperation replaces an author's audience at the expected version.
+// ReplaceChatShareOperation заменяет аудиторию автора по ожидаемой версии.
+const ReplaceChatShareOperation = "platform.command.chat-share.replace"
+
 // ListChatPinsOperation binds personal chat preferences to the signed current actor.
 // ListChatPinsOperation связывает персональные закрепления с проверенным субъектом.
 const ListChatPinsOperation = "platform.query.chat-pins.list"
@@ -186,6 +202,10 @@ func ControlAPIGatewayOperations() map[string]string {
 	return map[string]string{
 		ReadBrandingOperation:                                     controlplanev1.PlatformQueryService_GetBranding_FullMethodName,
 		UpdateBrandingOperation:                                   controlplanev1.PlatformCommandService_UpdateBranding_FullMethodName,
+		ListSharedChatsOperation:                                  controlplanev1.PlatformQueryService_ListSharedChats_FullMethodName,
+		ReadSharedChatOperation:                                   controlplanev1.PlatformQueryService_ReadSharedChat_FullMethodName,
+		GetChatShareOperation:                                     controlplanev1.PlatformQueryService_GetChatShare_FullMethodName,
+		ReplaceChatShareOperation:                                 controlplanev1.PlatformCommandService_ReplaceChatShare_FullMethodName,
 		ListChatPinsOperation:                                     controlplanev1.PlatformQueryService_ListChatPins_FullMethodName,
 		ReplaceChatPinsOperation:                                  controlplanev1.PlatformCommandService_ReplaceChatPins_FullMethodName,
 		ListProviderModelOffersOperation:                          controlplanev1.PlatformQueryService_ListProviderModelOffers_FullMethodName,

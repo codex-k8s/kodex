@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"strconv"
 	"time"
 
@@ -201,6 +202,7 @@ func checkGatewaySource(deployment *appsv1.Deployment, document shared.Document)
 		return ErrConflict
 	}
 	containers, basePins, files, mounts, listeners, ports := 0, 0, 0, 0, 0, 0
+	interactionListeners, interactionPorts := 0, 0
 	for _, container := range deployment.Spec.Template.Spec.Containers {
 		if container.Name != deploymentName {
 			continue
@@ -219,6 +221,12 @@ func checkGatewaySource(deployment *appsv1.Deployment, document shared.Document)
 					return ErrConflict
 				}
 			}
+			if item.Name == "EGRESS_GATEWAY_INTERACTION_CONNECT_LISTEN" {
+				interactionListeners++
+				if item.ValueFrom != nil || item.Value != ":8088" {
+					return ErrConflict
+				}
+			}
 			if item.Name == "EGRESS_GATEWAY_INTEGRATION_CONNECT_LISTEN" {
 				listeners++
 				if item.ValueFrom != nil || item.Value != ":8083" {
@@ -227,6 +235,12 @@ func checkGatewaySource(deployment *appsv1.Deployment, document shared.Document)
 			}
 		}
 		for _, port := range container.Ports {
+			if port.Name == "chat-connect" {
+				interactionPorts++
+				if port.ContainerPort != 8088 || port.Protocol != corev1.ProtocolTCP {
+					return ErrConflict
+				}
+			}
 			if port.Name == "openapi-connect" {
 				ports++
 				if port.ContainerPort != 8083 || port.Protocol != corev1.ProtocolTCP {
@@ -244,7 +258,7 @@ func checkGatewaySource(deployment *appsv1.Deployment, document shared.Document)
 			}
 		}
 	}
-	if containers != 1 || basePins != 1 || files != 1 || mounts != 1 || listeners != 1 || ports != 1 {
+	if containers != 1 || basePins != 1 || files != 1 || mounts != 1 || listeners != 1 || ports != 1 || interactionListeners != 1 || interactionPorts != 1 {
 		return ErrConflict
 	}
 	return nil
@@ -264,7 +278,9 @@ func checkOpenAPIServiceSource(service *corev1.Service, document shared.Document
 		len(service.Spec.Selector) != 3 ||
 		service.Spec.Selector["app.kubernetes.io/name"] != deploymentName ||
 		service.Spec.Selector["app.kubernetes.io/component"] != "platform-egress" ||
-		len(service.Spec.Ports) != 1 || service.Spec.Ports[0].Name != "openapi-connect" ||
+		len(service.Spec.Ports) != 2 || service.Spec.Ports[1].Name != "chat-connect" ||
+		service.Spec.Ports[1].Port != 8088 || service.Spec.Ports[1].Protocol != corev1.ProtocolTCP || service.Spec.Ports[1].NodePort != 0 ||
+		service.Spec.Ports[1].TargetPort != intstr.FromString("chat-connect") || service.Spec.Ports[0].Name != "openapi-connect" ||
 		service.Spec.Ports[0].Port != 8083 || service.Spec.Ports[0].NodePort != 0 ||
 		service.Spec.Ports[0].Protocol != corev1.ProtocolTCP ||
 		service.Spec.Ports[0].TargetPort.StrVal != "openapi-connect" || service.Spec.Ports[0].TargetPort.IntVal != 0 {
@@ -409,7 +425,7 @@ func validProjectionLabels(current, expected map[string]string) bool {
 			continue
 		}
 		if key == "kodex.dev/profile" {
-			if value != "web-only" && value != "web-with-mattermost" {
+			if value != "web-only" {
 				return false
 			}
 			continue

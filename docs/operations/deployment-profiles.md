@@ -12,7 +12,7 @@ updated: 2026-10-02
 
 ## `web-only`
 
-`deploy/k8s/profiles/web-only` — основной и самодостаточный профиль. Он включает:
+`deploy/k8s/profiles/web-only` — единственный профиль поставки. Он включает:
 
 - `staff-control-center` и `control-api-gateway`;
 - `platform-state`: fresh PostgreSQL для `control-plane` и internal RPC
@@ -26,24 +26,37 @@ updated: 2026-10-02
 - `backup-controller` с owner-created credentials, PostgreSQL CA bundle,
   retention и отдельным owner-gated restore drill.
 
-Mattermost, Git providers и внешние business systems отсутствуют и не входят в
+Подключения Mattermost, Git и внешних бизнес-систем не входят в
 startup/readiness. Kubernetes является средой выполнения самой платформы и
 role Pod, но Kubernetes connection как пользовательская интеграция не обязателен.
 
-## `web-with-mattermost`
+## Подключение Mattermost
 
-`deploy/k8s/profiles/web-with-mattermost` расширяет `web-only` отдельным
-`interaction-gateway`. Четыре capabilities включаются независимо:
+Шлюз `interaction-gateway` входит в поставку и обслуживает также Telegram.
+После установки администратор открывает «Интеграции», добавляет подключение
+Mattermost и указывает HTTPS-адрес, команду, канал и ссылку на секрет.
+Права на входящие сообщения, уведомления, передачу результатов и согласование
+назначаются отдельно. Смена подключения не требует переустановки.
 
-- inbound messages;
-- notifications;
-- result mirror;
-- Human Gate decisions.
+Контроллер публикует точные адреса включённых подключений через отдельный
+порт CONNECT 8088. При неподходящем ответе DNS адрес исключается из разрешённых.
+Проверьте публикацию нового поколения и TLS перед повторной проверкой связи.
+При отключении сохраняются история и ссылки на секреты. При неизвестном
+результате отправки сначала сверьте журнал с сообщениями канала.
 
-Профиль не содержит server URL, домен, Team/Channel ID или credentials в коде.
-Exact allowed hosts и credential references материализуются владельцем перед
-развертыванием. Недоступность Mattermost отражается как отдельный delivery
-incident и не меняет core Run outcome.
+## Переход на единый профиль
+
+1. Сохраните резервную копию и исходный подписанный комплект. Действующая
+   установка со старым профилем Mattermost распознаётся по подтверждённому
+   состоянию. Старые подписи и файлы выпуска оставьте без изменений.
+2. Обновите установку штатным мастером до поставки `web-only`. Если обновление
+   прервалось, повторно откройте мастер с тем же каталогом и комплектом,
+   сверьте состояние выполненного шага и продолжите с незавершённого шага.
+3. Проверьте подключения, ссылки на секреты, историю и права в разделе
+   интеграций. Параметры старого развёртывания сами по себе не создают
+   подключение. Проверьте доставку в отдельном канале.
+4. Для возврата к предыдущему выпуску используйте согласованную резервную
+   копию и соответствующий ей проверенный комплект по инструкции восстановления.
 
 ## Общие инварианты
 
@@ -88,9 +101,7 @@ Manifest не содержит secret values. До применения Stateful
 ## Render
 
 Release lock создаёт `tools/release/build-release.sh`. Поддерживаемый manifest
-рендерит `tools/release/render-web-only.sh` с `--profile web-only` либо
-`--profile web-with-mattermost`. Несмотря на историческое имя скрипта, параметр
-профиля является авторитетным.
+рендерит `tools/release/render-web-only.sh` с профилем `web-only`.
 
 `build-release.sh` первым собирает закреплённый в репозитории
 `infra/admission-tools/Dockerfile`, получает digest из BuildKit metadata и
@@ -98,13 +109,7 @@ Release lock создаёт `tools/release/build-release.sh`. Поддержив
 tools image не используется: build dependency и runtime pull reference
 материализуются из одного digest в том же release lock.
 
-Для `web-with-mattermost` render дополнительно требует
-`--mattermost-host <exact-dns>`. Он одновременно материализует installation-level
-allowlist interaction adapter и тот же exact destination в egress policy. В
-`web-only` этот параметр запрещён. Release workflow читает значение только из
-installation variable `KODEX_MATTERMOST_HOST` и не хранит домен в коде.
-
-Оба профиля требуют три installation-level параметра Kubernetes API:
+Для установки нужны три параметра Kubernetes API.
 
 - `KODEX_KUBERNETES_API_SERVICE_CIDR` — один host CIDR ClusterIP сервиса
   `kubernetes`;

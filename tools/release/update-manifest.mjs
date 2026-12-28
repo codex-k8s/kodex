@@ -173,7 +173,8 @@ export function assessUpdate(manifest, installed, { explicit = false } = {}) {
     if (!current || !candidate) return "INSTALLED_VERSION_UNKNOWN";
     if (compareVersions(candidate, current) <= 0) return "NO_NEWER_RELEASE";
   }
-  if (installed.profile !== manifest.profile) return "PROFILE_MISMATCH";
+  // Прошлый профиль допустим только у проверенной установленной версии.
+  if (manifest.profile !== "web-only") return "PROFILE_MISMATCH";
   if (schemaNames.some((name) => installed.schemaHeads[name] !== manifest.schemaHeads[name])) return "SCHEMA_CHANGE_REQUIRES_PLAN";
   return "SAME_SCHEMA_CANDIDATE";
 }

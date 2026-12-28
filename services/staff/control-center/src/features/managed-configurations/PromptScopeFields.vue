@@ -9,6 +9,7 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import { unwrap, asProblem, type AppProblem } from "@/shared/api/problem";
 import { requestSignal } from "@/shared/api/client";
+import LocalEntityPicker from "@/shared/ui/LocalEntityPicker.vue";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import type { AsyncEntityOptionPage } from "@/shared/ui/async-entity-picker";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
@@ -48,6 +49,12 @@ const revisionRef = computed(
     workflow.value?.draft?.ref ??
     workflow.value?.revisionRef,
 );
+const stages = computed(() =>
+  (body.value?.steps ?? []).map((item) => ({
+    ref: item.ref,
+    title: item.name,
+  })),
+);
 const stage = computed(() =>
   body.value?.steps.find(
     (item) => item.ref === props.modelValue?.workflowStageKey,
@@ -85,12 +92,11 @@ watch(
   { immediate: true, flush: "sync" },
 );
 watch(
-  () =>
-    [
-      props.projectRef,
-      props.modelValue?.targetKind,
-      props.modelValue?.targetRef,
-    ] as const,
+  [
+    () => props.projectRef,
+    () => props.modelValue?.targetKind,
+    () => props.modelValue?.targetRef,
+  ] as const,
   async ([project, targetKind, ref]) => {
     controller?.abort();
     selected.value = undefined;
@@ -168,15 +174,14 @@ function selectTarget(value: unknown): void {
     templateKind: props.modelValue?.templateKind ?? "INSTRUCTIONS",
   });
 }
-function selectStage(event: Event): void {
+function selectStage(value: string): void {
   if (
     props.disabled ||
     !props.modelValue ||
     props.modelValue.targetKind !== kind.value ||
-    !(event.target instanceof HTMLSelectElement)
+    busy.value
   )
     return;
-  const value = event.target.value;
   const step = body.value?.steps.find((item) => item.ref === value);
   if (!step || !revisionRef.value) return;
   emit("update:modelValue", {
@@ -239,26 +244,23 @@ function selectTemplateKind(event: Event): void {
         :trigger-label="t('promptContext.scope')"
         @update:model-value="selectTarget"
       />
-      <label
+      <div
         v-if="
           kind === 'WORKFLOW_STAGE' &&
           workflow &&
           modelValue?.targetKind === kind
         "
-        >{{ t("promptContext.stage")
-        }}<select
-          :id="`${fieldPrefix}-stage`"
-          :name="`${fieldPrefix}-stage`"
-          :value="modelValue.workflowStageKey ?? ''"
-          :disabled="disabled || busy"
-          @change="selectStage"
-        >
-          <option value="" disabled>{{ t("promptContext.stage") }}</option>
-          <option v-for="item in body?.steps" :key="item.ref" :value="item.ref">
-            {{ item.name }}
-          </option>
-        </select></label
+        class="field"
       >
+        <span>{{ t("promptContext.stage") }}</span>
+        <LocalEntityPicker
+          :label="t('promptContext.stage')"
+          :model-value="modelValue.workflowStageKey"
+          :options="stages"
+          :disabled="disabled || busy"
+          @update:model-value="selectStage"
+        />
+      </div>
       <label v-if="modelValue?.targetKind === kind"
         >{{ t("promptContext.kind")
         }}<select

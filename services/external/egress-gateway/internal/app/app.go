@@ -265,6 +265,18 @@ func runActive(
 		return err
 	}
 	current.connects = append(current.connects, integrationServer)
+	interactionPolicy := integrationActive.Interaction()
+	interactionReadiness := integrationpolicy.NewReadiness(interactionPolicy, integrationResolver)
+	var interactionServer *gateway.Server
+	if integrationErr != nil {
+		interactionServer, err = gateway.NewReadinessOnly(runContext, config.InteractionConnectAddress, interactionReadiness, business)
+	} else {
+		interactionServer, err = gateway.New(runContext, config.InteractionConnectAddress, interactionPolicy, integrationResolver, &gateway.NetDialer{}, interactionReadiness, business)
+	}
+	if err != nil {
+		return err
+	}
+	current.connects = append(current.connects, interactionServer)
 	if config.NativeConnectAddress != "" {
 		nativeActive, nativeErr := integrationpolicy.LoadNativeFile(config.NativePolicyFile, config.NativeExpectedDigest, activePolicy)
 		if err := internalobservability.RegisterNativeReadiness(metrics.Register, nativeActive.Ready); err != nil {
@@ -286,7 +298,7 @@ func runActive(
 		return err
 	}
 	mailRefreshInterval := time.Duration(activePolicy.DNS().MinimumTTLSeconds) * time.Second
-	current.workers = serviceruntime.StartWorkers(runContext, mailReadiness.Run(mailRefreshInterval), integrationReadiness.Run(mailRefreshInterval))
+	current.workers = serviceruntime.StartWorkers(runContext, mailReadiness.Run(mailRefreshInterval), integrationReadiness.Run(mailRefreshInterval), interactionReadiness.Run(mailRefreshInterval))
 	workerResult := make(chan error, 1)
 	go func() { workerResult <- current.workers.Wait(runContext) }()
 	current.state.setProcess(processReady)
@@ -334,7 +346,7 @@ func runTechnicalOnly(
 	}
 	addresses := []string{config.ConnectAddress}
 	if config.Mode != "clamav" {
-		addresses = append(addresses, config.STTConnectAddress, config.MailConnectAddress, config.IntegrationConnectAddress)
+		addresses = append(addresses, config.STTConnectAddress, config.MailConnectAddress, config.IntegrationConnectAddress, config.InteractionConnectAddress)
 		if config.TelegramConnectAddress != "" {
 			addresses = append(addresses, config.TelegramConnectAddress)
 		}

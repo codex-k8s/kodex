@@ -100,11 +100,12 @@ var (
 // отказ без сырых provider ответов и credentials. Приватный stage выдаётся только через закрытое
 // преобразование DiagnosticStage.
 type ModelCatalog struct {
-	stage      catalogStage
-	ObservedAt time.Time
-	Source     ModelCatalogSource
-	Models     []CatalogModel
-	Failure    ModelCatalogFailure
+	stage        catalogStage
+	ObservedAt   time.Time
+	Source       ModelCatalogSource
+	Models       []CatalogModel
+	Failure      ModelCatalogFailure
+	ProbeFailure string
 }
 
 // CatalogModel records one safe model ID, ordered supported effort identifiers, its effort default and

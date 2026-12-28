@@ -208,7 +208,7 @@ readiness выполняет только readback текущего DB snapshot,
 Локально PASS: `go test -race ./internal/app ./internal/emailprojection`,
 targeted PostgreSQL `email_configuration` (включая immutable document и restore
 из пустого seed), `make test-email-bridge-render` и
-`make test-email-projection-render` для web-only/web-with-mattermost.
+`make test-email-projection-render` для web-only.
 Protected CP -> bridge, consumer reload и внешняя почта: NOT RUN.
 
 Локальные проверки `email_configuration` disposable PG и Go/race emailpolicy/app:

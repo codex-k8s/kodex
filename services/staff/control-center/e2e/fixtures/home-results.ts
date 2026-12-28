@@ -106,9 +106,15 @@ export async function checkHomeResults(
       expect(query.get("lifecycleState")).toBe("ACTIVE");
       const text = query.get("query") ?? "";
       if (text) expect(text).toBe(projectArtifact.fileName);
-      expect(query.getAll("sourceKinds")).toEqual(
-        text ? ["AGENT_RESULT", "INTEGRATION_RESULT"] : [],
-      );
+      const sources = query.getAll("sourceKinds");
+      if (!text && sources.includes("CONTROL_CENTER")) {
+        expect(sources).toEqual(["CONTROL_CENTER", "INTERACTION_ATTACHMENT"]);
+        await route.fulfill({
+          json: { items: [], total: 0, nextPageToken: "" },
+        });
+        return;
+      }
+      expect(sources).toEqual(["AGENT_RESULT", "INTEGRATION_RESULT"]);
       const cursor = query.get("pageToken");
       if (cursor) {
         expect(cursor).toBe("files-next");
@@ -173,7 +179,10 @@ export async function checkHomeResults(
   await expect(
     detail.getByRole("button", { name: "Скачать", exact: true }),
   ).toBeDisabled();
-  await expect(detail.getByText(artifactPath, { exact: true })).toBeVisible();
+  await expect(detail.getByText(artifactPath, { exact: true })).toHaveCount(0);
+  await expect(
+    detail.getByText("Хранилище организации", { exact: true }),
+  ).toBeVisible();
   const copy = detail.getByRole("button", {
     name: "Копировать путь",
     exact: true,
@@ -194,7 +203,7 @@ export async function checkHomeResults(
   });
   await copy.click();
   await expect(
-    detail.getByRole("button", { name: "Путь скопирован", exact: true }),
+    detail.getByText("Путь скопирован", { exact: true }),
   ).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     artifactPath,

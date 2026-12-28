@@ -43,7 +43,8 @@ def prepare_target(archive, target, prior):
     for name in completion.JOBS:
         upgrade.immutable_job(old[name])
         upgrade.immutable_job(new[name])
-        before, after = map(upgrade.without_images, (old[name], new[name]))
+        before = upgrade.without_images(upgrade.comparable_predecessor(old[name], new[name]))
+        after = upgrade.without_images(new[name])
         if name == upgrade.MIGRATION:
             for job in (before, after):
                 backoff = job['spec']['backoffLimit']

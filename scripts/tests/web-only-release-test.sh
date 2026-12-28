@@ -8,10 +8,7 @@ temporary_directory=$(mktemp -d)
 trap 'rm -rf -- "$temporary_directory"' EXIT
 render="$temporary_directory/render.yaml"
 kubectl kustomize "$repository_root/deploy/k8s/profiles/web-only" >"$render"
-optional_render="$temporary_directory/with-mattermost.yaml"
-kubectl kustomize "$repository_root/deploy/k8s/profiles/web-with-mattermost" >"$optional_render"
-# Реальные оба profiles должны доставлять совместимый opt-in всем consumers.
-PYTHONPATH="$repository_root/tools/install" python3 - "$render" "$optional_render" <<'PYTHON'
+PYTHONPATH="$repository_root/tools/install" python3 - "$render" <<'PYTHON'
 import sys,yaml
 from workspace_storage_profile import transform, PROFILE
 for path in sys.argv[1:]:
@@ -20,7 +17,7 @@ for path in sys.argv[1:]:
     for item in original:
         if item['kind']=='ConfigMap' and 'roleRuntimeContractRevision' in item.get('data',{}):
             item['data']['roleRuntimeContractRevision']='5'
-    # Проверяем конечную политику шлюза на обоих профилях. Порт 80 не открывает
+    # Проверяем конечную политику шлюза в едином профиле. Порт 80 не открывает
     # служебные адреса и не предоставляется потребителям шлюза.
     from ipaddress import ip_address, ip_network
     gateway=next(item for item in original if item['kind']=='NetworkPolicy' and item['metadata']['name']=='egress-gateway-exact-runtime-paths')
@@ -57,23 +54,11 @@ for gateway_environment in staging production; do
   ' >/dev/null || fail "standalone gateway overlay has an invalid boundary: $gateway_environment"
 done
 yq -o=json -I=0 '.' "$render" | jq -s '.' >"$temporary_directory/base.json"
-yq -o=json -I=0 '.' "$optional_render" | jq -s '.' >"$temporary_directory/optional.json"
-jq -n -e --slurpfile base "$temporary_directory/base.json" \
-  --slurpfile optional "$temporary_directory/optional.json" '
-  def identities: map(select(.kind != null) |
-    [.apiVersion, .kind, (.metadata.namespace // ""), .metadata.name]);
-  (($base[0] | identities) - ($optional[0] | identities) | length) == 0
-' >/dev/null || fail 'optional profile omits common deployment resources'
-for profile_render in "$render" "$optional_render"; do
+for profile_render in "$render"; do
   yq -r 'select(.kind == "ConfigMap" and .metadata.name == "internal-rpc-authority-publisher-target-registry") |
     .data."key-delivery-targets.yaml"' "$profile_render" |
     yq -o=json -I=0 '.' >"$profile_render.targets.json"
 done
-jq -n -e --slurpfile base "$render.targets.json" \
-  --slurpfile optional "$optional_render.targets.json" '
-  ($base[0].targets - $optional[0].targets | length) == 0 and
-  ($base[0] | del(.targets)) == ($optional[0] | del(.targets))
-' >/dev/null || fail 'optional profile changes or omits common authority targets'
 
 yq -o=json -I=0 '.' "$render" | jq -s -e '
   map(select(.kind != null)) as $resources |
@@ -732,7 +717,7 @@ local_builder_probe_transform=$(awk \
   "$repository_root/tools/dev/render-local.sh" | sed '$s/ |$//')
 [[ -n "$local_generic_probe_transform" && -n "$local_builder_probe_transform" ]] ||
   fail 'local builder startup transformations are absent'
-for profile_render in "$render" "$optional_render"; do
+for profile_render in "$render"; do
   check_builder_startup_probes "$profile_render" ||
     fail 'release builder probes do not preserve the maximum cold startup budget'
   SOURCE_REVISION=1 SOURCE_DIGEST=fixture DEPLOYMENT_PROFILE=fixture \

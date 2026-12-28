@@ -221,3 +221,21 @@ func TestPlatformClosureRejectsExpiredCredentialAndModeConfusion(t *testing.T) {
 		t.Fatal("valid legacy cookie crossed authority modes before owner resolution")
 	}
 }
+
+// TestLimitedReadUsesWindow checks that a blocked browser receives the remaining rate window and never reaches the handler.
+// TestLimitedReadUsesWindow проверяет, что браузер получает остаток окна лимита, а отклонённое чтение не доходит до обработчика.
+func TestLimitedReadUsesWindow(t *testing.T) {
+	f := newPlatformHTTPFixture(t)
+	f.security.limiter = ratelimit.New(ratelimit.Config{
+		Window: time.Minute, Limit: 1, MaximumKeys: 2, PreAuthConcurrency: 2,
+		GlobalHTTPConcurrency: 4, PerSubjectHTTPConcurrency: 2,
+		GlobalWebSocketConcurrency: 4, PerSubjectWebSocketConcurrency: 1,
+	})
+	if got := f.request(http.MethodGet, "/api/v1/projects", "https://app.example.invalid", ""); got.Code != 204 {
+		t.Fatalf("first read failed: %d", got.Code)
+	}
+	got := f.request(http.MethodGet, "/api/v1/projects", "https://app.example.invalid", "")
+	if got.Code != http.StatusTooManyRequests || got.Header().Get("Retry-After") != "60" || f.applicationCalls != 1 {
+		t.Fatalf("unexpected limit response: %d, delay %q, reads %d", got.Code, got.Header().Get("Retry-After"), f.applicationCalls)
+	}
+}

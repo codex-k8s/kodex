@@ -204,3 +204,20 @@ func assertNoCancellationServiceCode(t *testing.T, event *cp.RunEvent) {
 		t.Fatal("content or an unknown event was classified as service cancellation")
 	}
 }
+
+// TestFailedDelegationProjection accepts owner failure receipts but rejects arbitrary text and user messages.
+// TestFailedDelegationProjection принимает квитанции отказов владельца и отклоняет произвольный текст и сообщения пользователя.
+func TestFailedDelegationProjection(t *testing.T) {
+	for _, code := range []string{"CHILD_AGENT_FAILED_RETRYABLE", "CHILD_AGENT_FAILED_REVIEW"} {
+		event := &cp.RunEvent{Type: cp.RunEventType_RUN_EVENT_TYPE_CALLBACK_DELIVERED, MessageKind: cp.RunEventMessageKind_RUN_EVENT_MESSAGE_KIND_FINAL_MESSAGE, Summary: "i18n:" + code}
+		got, err := messageMap(event)
+		if err != nil || got["serviceCode"] != code {
+			t.Fatal("missing failure code", err)
+		}
+		event.Type = cp.RunEventType_RUN_EVENT_TYPE_TURN_COMPLETED
+		got, err = messageMap(event)
+		if err != nil || got["serviceCode"] != nil {
+			t.Fatal("forged callback")
+		}
+	}
+}

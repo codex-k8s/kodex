@@ -9,7 +9,7 @@ fail() {
 requested=${1:-}
 render=${2:?render path is required}
 case "$requested" in
-  ''|web-only|web-with-mattermost) ;;
+  ''|web-only) ;;
   *) fail 'deployment profile is invalid' ;;
 esac
 if [[ -e "$render" || -L "$render" ]]; then
@@ -20,10 +20,10 @@ if [[ -e "$render" || -L "$render" ]]; then
   ' "$render" | jq -s -er '
     select(length == 1) | .[0].data |
     (if has("deploymentProfile") then .deploymentProfile else "web-only" end) |
-    select(. == "web-only" or . == "web-with-mattermost")
+    select(. == "web-only" or . == "web-with-mattermost") | "web-only"
   ') || fail 'existing deployment profile is invalid'
   [[ -z "$requested" || "$requested" == "$stored" ]] ||
-    fail 'changing deployment profile requires an explicit disposable reset'
+    fail 'deployment profile is invalid'
   printf '%s\n' "$stored"
 else
   printf '%s\n' "${requested:-web-only}"

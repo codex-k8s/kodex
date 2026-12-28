@@ -23,9 +23,9 @@ func TestModelCatalogCasterPinsEmptyAndNonemptyPages(t *testing.T) {
 }
 
 // TestProviderDefinitionProbeBindsExactRoute checks that the public capability derives
-// from an available installed descriptor and that an equivalent key cannot qualify a custom endpoint.
+// from an available installed descriptor and that a compatible custom endpoint uses the same protocol.
 // TestProviderDefinitionProbeBindsExactRoute проверяет, что публичный признак берётся из
-// действующего дескриптора, а совпадающий ключ не квалифицирует пользовательский endpoint.
+// действующего дескриптора, а совместимый пользовательский адрес использует тот же протокол.
 func TestProviderDefinitionProbeBindsExactRoute(t *testing.T) {
 	profile := runtimecontract.ModelProviderConfiguration{
 		Schema: runtimecontract.ModelProviderConfigurationSchema, ManagedBy: "git",
@@ -42,8 +42,12 @@ func TestProviderDefinitionProbeBindsExactRoute(t *testing.T) {
 	custom := profile
 	custom.BaseURL = "https://gateway.example.invalid/v1"
 	definition.ModelProvider = &custom
+	if !castProviderDefinition(definition).GetModelProbeAvailable() {
+		t.Fatal("custom direct route not qualified")
+	}
+	custom.ProbeMode = "DISABLED"
 	if castProviderDefinition(definition).GetModelProbeAvailable() {
-		t.Fatal("custom endpoint inherited the probe capability from its provider key")
+		t.Fatal("disabled probe is available")
 	}
 	definition.ModelProvider, definition.Available = &profile, false
 	if castProviderDefinition(definition).GetModelProbeAvailable() {

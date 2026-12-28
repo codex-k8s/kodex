@@ -2485,6 +2485,7 @@ export type SubmitProviderRouteRegistration = {
     api: 'CHAT_COMPLETIONS' | 'RESPONSES' | 'MESSAGES';
     route_kind: 'DIRECT' | 'LITELLM' | 'VLLM';
     route_version?: string;
+    probe_mode?: 'DISABLED' | 'MAX_TOKENS' | 'MAX_COMPLETION_TOKENS';
     models: Array<{
         id: string;
         context_window_tokens: number;
@@ -3943,7 +3944,7 @@ export type RunDelta = {
 /**
  * Необязательный закрытый код служебного события до локализации; не полномочие и не привязка выполнения.
  */
-export type RunEventServiceCode = 'RUN_CANCELLED' | 'RUN_NODE_CANCELLED' | 'ASSISTANT_TURN_CANCELLED' | 'ROOT_PROCESS_COMPLETED';
+export type RunEventServiceCode = 'RUN_CANCELLED' | 'RUN_NODE_CANCELLED' | 'ASSISTANT_TURN_CANCELLED' | 'ROOT_PROCESS_COMPLETED' | 'CHILD_AGENT_FAILED_RETRYABLE' | 'CHILD_AGENT_FAILED_REVIEW';
 
 export type RunEvent = {
     ref: OpaqueRef;
@@ -3966,6 +3967,7 @@ export type RunEvent = {
      * Server-owned invocation binding только для новых INTEGRATION_ACTION_* completion-событий; не authority и не ссылка на общий агрегат.
      */
     integrationInvocationRef?: string;
+    modelRequestStatus?: ModelRequestStatus;
     modelMeasurement?: ModelMeasurement;
     modelCostEstimate?: ModelCostEstimate;
     execution?: RunEventExecution;
@@ -3988,11 +3990,19 @@ export type ModelCostEstimate = {
     currency?: string;
 };
 
+export type ModelRequestStatus = {
+    phase: ModelMeasurementPhase;
+    outcome: ModelMeasurementOutcome;
+    failure?: ModelMeasurementFailure;
+    started: boolean;
+};
+
 export type ModelMeasurement = {
     ref: string;
     source: ModelMeasurementSource;
     phase: ModelMeasurementPhase;
     outcome: ModelMeasurementOutcome;
+    failure?: ModelMeasurementFailure;
     completeness: ModelMeasurementCompleteness;
     durationMs?: number;
     ttftMs?: number;
@@ -4002,6 +4012,8 @@ export type ModelMeasurement = {
 export type ModelMeasurementSource = 'HTTP_REQUEST' | 'NATIVE_STEP';
 
 export type ModelMeasurementPhase = 'NORMAL' | 'COMPACTION' | 'AUXILIARY';
+
+export type ModelMeasurementFailure = 'AUTH' | 'RATE_LIMIT' | 'SERVER' | 'REQUEST' | 'TIMEOUT' | 'TRANSPORT' | 'STREAM_CLOSED' | 'STREAM_INVALID' | 'PROVIDER_ERROR' | 'UNKNOWN';
 
 export type ModelMeasurementOutcome = 'COMPLETED' | 'FAILED' | 'CANCELLED';
 
@@ -4238,6 +4250,51 @@ export type ChatPin = {
     workRef?: OpaqueRef;
     title: string;
     projectName?: string;
+};
+
+export type ChatAudienceMember = {
+    ref: OpaqueRef;
+    name: string;
+};
+
+export type ChatShareInput = {
+    audience: 'PRIVATE' | 'PROJECT' | 'MEMBERS';
+    recipients: Array<OpaqueRef>;
+};
+
+export type ChatShare = {
+    version: number;
+    audience: 'PRIVATE' | 'PROJECT' | 'MEMBERS';
+    recipients: Array<OpaqueRef>;
+    members: Array<ChatAudienceMember>;
+};
+
+export type SharedChat = {
+    sessionRef: OpaqueRef;
+    projectRef: OpaqueRef;
+    projectName: string;
+    title: string;
+    author: string;
+    agent: string;
+};
+
+export type SharedChatMessage = {
+    ref: OpaqueRef;
+    actor: string;
+    fromUser: boolean;
+    text: string;
+    occurredAt: string;
+};
+
+export type SharedChatPage = {
+    items: Array<SharedChat>;
+    nextCursor?: string;
+};
+
+export type SharedChatHistory = {
+    chat: SharedChat;
+    items: Array<SharedChatMessage>;
+    nextCursor?: string;
 };
 
 export type ChatPinPage = {
@@ -5015,7 +5072,7 @@ export type ProviderAccountVerification = {
     modelId?: string;
     requestedAt: Timestamp;
     completedAt?: Timestamp;
-    safeReason: 'VERIFICATION_PENDING' | 'CREDENTIAL_REACHABILITY_VERIFIED' | 'CREDENTIAL_VERIFICATION_FAILED' | 'VERIFICATION_SOURCE_CHANGED' | 'MODEL_PROBE_VERIFIED' | 'MODEL_PROBE_FAILED';
+    safeReason: 'VERIFICATION_PENDING' | 'CREDENTIAL_REACHABILITY_VERIFIED' | 'CREDENTIAL_VERIFICATION_FAILED' | 'VERIFICATION_SOURCE_CHANGED' | 'MODEL_PROBE_VERIFIED' | 'MODEL_PROBE_FAILED' | 'MODEL_PROBE_BUDGET' | 'MODEL_PROBE_TIMEOUT' | 'MODEL_PROBE_INVALID_REPLY' | 'MODEL_PROBE_AUTHORIZATION_REJECTED' | 'MODEL_PROBE_UNAVAILABLE';
 };
 
 export type ProviderAccountBlockerKind = 'AGENT' | 'PROVIDER_POOL' | 'AUTOMATION' | 'ACTIVE_TURN' | 'QUEUED_TURN' | 'WARM_RUNTIME';
@@ -6712,6 +6769,7 @@ export type RunEventWritable = {
      * Server-owned invocation binding только для новых INTEGRATION_ACTION_* completion-событий; не authority и не ссылка на общий агрегат.
      */
     integrationInvocationRef?: string;
+    modelRequestStatus?: ModelRequestStatus;
     modelMeasurement?: ModelMeasurement;
     modelCostEstimate?: ModelCostEstimate;
     execution?: RunEventExecution;
@@ -13366,6 +13424,123 @@ export type CommandWorkflowResponses = {
 };
 
 export type CommandWorkflowResponse = CommandWorkflowResponses[keyof CommandWorkflowResponses];
+
+export type ListSharedChatsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        search?: string;
+        projectRef?: OpaqueRef;
+        cursor?: string;
+    };
+    url: '/api/v1/chat/shared';
+};
+
+export type ListSharedChatsErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ListSharedChatsError = ListSharedChatsErrors[keyof ListSharedChatsErrors];
+
+export type ListSharedChatsResponses = {
+    /**
+     * Возвращает только личные чаты, доступные читателю.
+     */
+    200: SharedChatPage;
+};
+
+export type ListSharedChatsResponse = ListSharedChatsResponses[keyof ListSharedChatsResponses];
+
+export type ReadSharedChatData = {
+    body?: never;
+    path: {
+        sessionRef: OpaqueRef;
+    };
+    query?: {
+        cursor?: string;
+    };
+    url: '/api/v1/chat/shared/{sessionRef}';
+};
+
+export type ReadSharedChatErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ReadSharedChatError = ReadSharedChatErrors[keyof ReadSharedChatErrors];
+
+export type ReadSharedChatResponses = {
+    /**
+     * Читает страницу переписки без прав на исполнение.
+     */
+    200: SharedChatHistory;
+};
+
+export type ReadSharedChatResponse = ReadSharedChatResponses[keyof ReadSharedChatResponses];
+
+export type GetChatShareData = {
+    body?: never;
+    path: {
+        sessionRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/chat/shares/{sessionRef}';
+};
+
+export type GetChatShareErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type GetChatShareError = GetChatShareErrors[keyof GetChatShareErrors];
+
+export type GetChatShareResponses = {
+    /**
+     * Показывает автору аудиторию личного чата.
+     */
+    200: ChatShare;
+};
+
+export type GetChatShareResponse = GetChatShareResponses[keyof GetChatShareResponses];
+
+export type ReplaceChatShareData = {
+    body: ChatShareInput;
+    headers: {
+        'If-Match': string;
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        sessionRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/chat/shares/{sessionRef}';
+};
+
+export type ReplaceChatShareErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ReplaceChatShareError = ReplaceChatShareErrors[keyof ReplaceChatShareErrors];
+
+export type ReplaceChatShareResponses = {
+    /**
+     * Заменяет аудиторию автора по ожидаемой версии.
+     */
+    200: ChatShare;
+};
+
+export type ReplaceChatShareResponse = ReplaceChatShareResponses[keyof ReplaceChatShareResponses];
 
 export type ListChatPinsData = {
     body?: never;

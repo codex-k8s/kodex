@@ -168,7 +168,11 @@ WHERE run.organization_id=$1::uuid AND run.ref=$2 ORDER BY node.id LIMIT 1 RETUR
 		t.Fatal("mapped member acquired gateway gate authority")
 	}
 	_ = tx.Rollback(ctx)
-	testInteractionDeliveryApproval(t, ctx, repository, pool, owner, connectionRef, ackRunRef)
+	for _, capability := range []string{"mattermost.notifications", "mattermost.result_mirror"} {
+		t.Run(capability, func(t *testing.T) {
+			testInteractionDeliveryApproval(t, ctx, repository, pool, owner, connectionRef, ackRunRef, capability)
+		})
+	}
 	t.Run("mattermost_notifications", func(t *testing.T) {
 		testMattermostNotificationSubscriptions(t, ctx, repository, service, owner, connectionRef, ackRunRef)
 	})

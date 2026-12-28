@@ -176,7 +176,7 @@ async function save() {
       {{
         t("personalConnections.githubScope.identity", {
           login: page.login,
-          page: page.page,
+          count: repositories.length,
         })
       }}
     </p>

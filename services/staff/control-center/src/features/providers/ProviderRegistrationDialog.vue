@@ -54,6 +54,12 @@ function emptyModel(initial?: ProviderRegistrationModelDraft) {
 
 const seed = registrationSeed(props.initialModel);
 const input = reactive({ ...seed, models: seed.models.map(emptyModel) });
+watch(
+  () => [input.api, input.routeKind],
+  () => {
+    if (input.probeMode !== "DISABLED") input.probeMode = "";
+  },
+);
 const availableEfforts = computed(() => registrationEffortsForApi(input.api));
 
 function clearUnavailableDefault(model: ReturnType<typeof emptyModel>): void {
@@ -246,6 +252,23 @@ async function complete(action: "submit" | "export" | "review"): Promise<void> {
               :value="kind"
             >
               {{ t(`providers.registration.routes.${kind}`) }}
+            </option>
+          </select>
+        </label>
+        <label v-if="input.routeKind === 'DIRECT'" class="field">
+          <span>{{ t("providers.registration.probeMode") }}</span>
+          <select v-model="input.probeMode" name="provider-probe-mode">
+            <option value="">
+              {{ t("providers.registration.probeAuto") }}
+            </option>
+            <template v-if="input.api === 'CHAT_COMPLETIONS'">
+              <option value="MAX_COMPLETION_TOKENS">
+                max_completion_tokens
+              </option>
+              <option value="MAX_TOKENS">max_tokens</option>
+            </template>
+            <option value="DISABLED">
+              {{ t("providers.registration.probeDisabled") }}
             </option>
           </select>
         </label>

@@ -164,22 +164,28 @@ test("собственный GitHub: две страницы discovery, точн
     .getByRole("button", { name: "Найти доступные репозитории" })
     .click();
   await expect(
-    page.getByText("Подтверждённый аккаунт: synthetic-user. Страница 1."),
+    page.getByText(
+      "Подтверждённый аккаунт: synthetic-user. Репозиториев загружено: 1.",
+    ),
   ).toBeVisible();
   await page
     .getByRole("radio", { name: "Только выбранные репозитории" })
     .check();
   await page.getByRole("checkbox", { name: /personal\/repository/ }).check();
-  await page.getByRole("button", { name: "Следующая страница" }).click();
+  await page
+    .getByRole("checkbox", { name: /personal\/repository/ })
+    .scrollIntoViewIfNeeded();
   await expect(
-    page.getByText("Подтверждённый аккаунт: synthetic-user. Страница 2."),
+    page.getByText(
+      "Подтверждённый аккаунт: synthetic-user. Репозиториев загружено: 2.",
+    ),
   ).toBeVisible();
   await page
     .getByRole("checkbox", { name: /organization\/repository/ })
     .check();
   await expect(
     page.getByText(
-      "Выбрано 2 из 100. Выбор сохраняется при переходе между страницами.",
+      "Выбрано 2 из 100. Выбор сохраняется при поиске и прокрутке.",
     ),
   ).toBeVisible();
   await page

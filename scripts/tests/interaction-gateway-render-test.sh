@@ -6,7 +6,7 @@ repository_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 temporary_directory=$(mktemp -d)
 trap 'rm -rf -- "$temporary_directory"' EXIT
 
-for profile in web-only web-with-mattermost; do
+for profile in web-only; do
   kubectl kustomize "$repository_root/deploy/k8s/profiles/$profile" \
     >"$temporary_directory/$profile.yaml"
   yq -o=json -I=0 '.' "$temporary_directory/$profile.yaml" | jq -s -e \
@@ -20,7 +20,8 @@ for profile in web-only web-with-mattermost; do
       def env($name): [.env[]? | select(.name == $name)];
       ($deployments | length) == 1 and ($runtime | length) == 1 and
       $runtime[0].data.INTERACTION_GATEWAY_TELEGRAM_PROXY_URL == "http://egress-gateway.kodex-system.svc.cluster.local:8086" and
-      $runtime[0].data.INTERACTION_GATEWAY_ALLOWED_HOSTS == "" and
+      $runtime[0].data.INTERACTION_GATEWAY_ALLOWED_HOSTS == null and
+      $runtime[0].data.INTERACTION_GATEWAY_EGRESS_PROXY_URL == "http://egress-gateway-openapi.kodex-system.svc.cluster.local:8088" and
       $runtime[0].data.INTERACTION_GATEWAY_OPERATION_TIMEOUT == "30s" and
       $runtime[0].data.INTERACTION_GATEWAY_CONTROL_PLANE_TLS_SERVER_NAME == "control-plane.kodex-system.svc.cluster.local" and
       all($resources[]; .kind != "Deployment" or (.metadata.name != "mattermost" and .metadata.name != "mattermost-postgresql")) and

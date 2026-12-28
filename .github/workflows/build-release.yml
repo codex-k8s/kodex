@@ -8,14 +8,6 @@ on:
         description: Exact lowercase 40-hex Git SHA
         required: true
         type: string
-      deployment_profile:
-        description: Deployment profile
-        required: true
-        default: web-only
-        type: choice
-        options:
-          - web-only
-          - web-with-mattermost
 
 permissions:
   actions: read
@@ -67,7 +59,7 @@ jobs:
           REGISTRY_PUSH: ${{ vars.KODEX_REGISTRY_PUSH }}
           NODE_PULL: ${{ vars.KODEX_NODE_PULL }}
           REPOSITORY_PREFIX: ${{ vars.KODEX_REPOSITORY_PREFIX }}
-          DEPLOYMENT_PROFILE: ${{ inputs.deployment_profile }}
+          DEPLOYMENT_PROFILE: web-only
           REGISTRY_DOCKER_CONFIG_JSON: ${{ secrets.KODEX_RELEASE_REGISTRY_DOCKER_CONFIG_JSON }}
           HTTPS_PROXY: ${{ vars.KODEX_BUILD_PROXY }}
           HTTP_PROXY: ${{ vars.KODEX_BUILD_PROXY }}
@@ -96,7 +88,7 @@ jobs:
         shell: bash
         env:
           SOURCE_SHA: ${{ inputs.source_sha }}
-          DEPLOYMENT_PROFILE: ${{ inputs.deployment_profile }}
+          DEPLOYMENT_PROFILE: web-only
         run: |
           sha256sum release-lock.json | awk '{print $1}' > release-lock.sha256
           tools/release/validate-release-lock.sh \

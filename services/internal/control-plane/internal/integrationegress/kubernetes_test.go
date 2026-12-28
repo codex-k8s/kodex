@@ -34,7 +34,8 @@ func deploymentFixture(document shared.Document) *appsv1.Deployment {
 					{Name: "EGRESS_GATEWAY_EXPECTED_POLICY_DIGEST", Value: document.GatewayPolicyDigest},
 					{Name: "EGRESS_GATEWAY_INTEGRATION_POLICY_FILE", Value: "/var/run/config/kodex/egress-gateway-integration/integration-policy.json"},
 					{Name: "EGRESS_GATEWAY_INTEGRATION_CONNECT_LISTEN", Value: ":8083"},
-				}, Ports: []corev1.ContainerPort{{Name: "openapi-connect", ContainerPort: 8083, Protocol: corev1.ProtocolTCP}},
+					{Name: "EGRESS_GATEWAY_INTERACTION_CONNECT_LISTEN", Value: ":8088"},
+				}, Ports: []corev1.ContainerPort{{Name: "openapi-connect", ContainerPort: 8083, Protocol: corev1.ProtocolTCP}, {Name: "chat-connect", ContainerPort: 8088, Protocol: corev1.ProtocolTCP}},
 				VolumeMounts: []corev1.VolumeMount{{Name: "integration-policy", MountPath: "/var/run/config/kodex/egress-gateway-integration", ReadOnly: true}},
 			}},
 			Volumes: []corev1.Volume{{Name: "integration-policy", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{}}}},
@@ -53,7 +54,7 @@ func TestDeploymentSwitchIsExactAndFenced(t *testing.T) {
 	}
 	if deployment.Spec.Template.Annotations[generationAnnotation] != "1" ||
 		deployment.Spec.Template.Labels[generationLabel] != "1" ||
-		deployment.Spec.Template.Spec.Containers[0].Env[3].Value != document.Digest() ||
+		deployment.Spec.Template.Spec.Containers[0].Env[4].Value != document.Digest() ||
 		deployment.Spec.Template.Spec.Volumes[0].ConfigMap.Name != "egress-gateway-integration-"+document.Digest()[:24] {
 		t.Fatal("deployment did not mount exact immutable policy")
 	}
@@ -92,7 +93,7 @@ func openAPIServiceFixture() *corev1.Service {
 		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP,
 			Selector: map[string]string{"app.kubernetes.io/name": deploymentName, "app.kubernetes.io/component": "platform-egress", generationLabel: "1"},
 			Ports: []corev1.ServicePort{{Name: "openapi-connect", Port: 8083, Protocol: corev1.ProtocolTCP,
-				TargetPort: intstr.FromString("openapi-connect")}}}}
+				TargetPort: intstr.FromString("openapi-connect")}, {Name: "chat-connect", Port: 8088, Protocol: corev1.ProtocolTCP, TargetPort: intstr.FromString("chat-connect")}}}}
 }
 
 // TestOpenAPIServiceSwitchIsExactAndFenced checks exact generation switching/replay and rejects

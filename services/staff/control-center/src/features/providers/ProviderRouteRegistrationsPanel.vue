@@ -95,7 +95,13 @@ const titleId = useId();
               :disabled="Boolean(cancellingRef)"
               @click="emit('decide', item, false)"
             >
-              {{ $t("routeReview.approve") }}
+              {{
+                $t(
+                  item.review?.step === "VERIFIED"
+                    ? "routeReview.approve"
+                    : "routeReview.title",
+                )
+              }}
             </button>
             <button
               type="button"

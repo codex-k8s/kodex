@@ -50,6 +50,8 @@ readback всех database и полного checksum readback восстано�
 | Инициатор | Исходное состояние | Проверка | Успех | Закрытый отказ |
 | --- | --- | --- | --- | --- |
 | Periodic loop или команда `backup` | Нет operation lock | S3 versioning, PostgreSQL readiness, exact source inventory | `attempt -> payloads -> manifest -> verification` | Immutable `failure.json`; manifest без verification не виден retention |
+| Просмотр `inspect-candidate` | Известен точный ID копии | Чтение манифеста без проверки квитанции | Только REVIEW_REQUIRED | До подтверждения доступно новое чтение |
+| Мастер `verify-reviewed` | Повторный просмотр, явное подтверждение и BACKUP_CONTROLLER_REVIEWED_MANIFEST_SHA256 | Сверка версии объекта и SHA-256 манифеста под блокировкой, затем полный verify | Независимое чтение через inspect-backup | При неизвестном результате повторяется только чтение |
 | Команда `verify` | Есть immutable manifest | Полный checksum/version/ETag readback | Один semantic verification receipt | Повтор с другим manifest receipt конфликтует |
 | Retention | Есть verified catalog | Minimum age, keep count, последний успешный drill | Exact version deletion с пустым-prefix readback | Без restore point outcome `protected`, удалений нет |
 | Owner-created `restore-drill` | Есть свежий approval Secret | Exact backup, target fingerprint, отсутствующие DB, пустой S3 prefix | Intent, isolated restore, readback, drill receipt | Terminal failure; тот же restore ID не повторяется |

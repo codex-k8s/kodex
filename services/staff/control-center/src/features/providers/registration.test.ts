@@ -390,6 +390,7 @@ describe("заявка на модельный маршрут", () => {
       api: "",
       routeKind: "DIRECT",
       routeVersion: "",
+      probeMode: "",
       models: [
         {
           id: "vendor/catalog-model",
@@ -540,4 +541,24 @@ describe("заявка на модельный маршрут", () => {
       issue,
     });
   });
+});
+
+it("согласует поле лимита с протоколом и сохраняет запрет прямых запросов", () => {
+  const request = { ...draft, probeMode: "MAX_TOKENS" as const };
+  expect(buildProviderRegistration(request).registration?.probe_mode).toBe(
+    "MAX_TOKENS",
+  );
+  expect(
+    buildProviderRegistration({ ...request, api: "RESPONSES" }).registration,
+  ).toBeUndefined();
+  expect(
+    buildProviderRegistration({
+      ...request,
+      api: "RESPONSES",
+      probeMode: "DISABLED",
+    }).registration?.probe_mode,
+  ).toBe("DISABLED");
+  expect(buildProviderRegistration(draft).registration).not.toHaveProperty(
+    "probe_mode",
+  );
 });

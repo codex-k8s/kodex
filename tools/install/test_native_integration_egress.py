@@ -34,7 +34,7 @@ def fixture():
 class Tests(unittest.TestCase):
     def test_complete_desired_render_of_both_supported_profiles(self):
         root = Path(__file__).resolve().parents[2]
-        for name in ('web-only', 'web-with-mattermost'):
+        for name in ('web-only',):
             completed = subprocess.run(['kubectl', 'kustomize', str(root/'deploy/k8s/profiles'/name)], check=True, capture_output=True, timeout=30)
             resources = list(filter(None, yaml.safe_load_all(completed.stdout)))
             self.assertIsNone(profile.check(resources))

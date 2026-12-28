@@ -11,7 +11,7 @@ updated: 2026-09-05
 # stt-tts-service
 
 Активный stateless STT unit #1020 эпика #1018: входит в release image set,
-`web-only` и `web-with-mattermost`. TTS не реализован. Включение сервиса в
+`web-only`. TTS не реализован. Включение сервиса в
 render не является разрешением на deploy или свидетельством live acceptance.
 
 ## Сквозной контракт

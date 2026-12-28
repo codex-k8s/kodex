@@ -204,9 +204,12 @@ export async function checkFileSelection(
       const query = new URL(route.request().url()).searchParams;
       expect(query.get("lifecycleState")).toBe("ACTIVE");
       expect(query.get("sourceKind")).toBeNull();
-      // Текущий blank-query каталог читает все eligible sources и фильтрует tab локально.
+      // Сервер фильтрует источники выбранной вкладки до разбиения списка.
       expect(query.get("query") ?? "").toBe("");
-      expect(query.getAll("sourceKinds")).toEqual([]);
+      expect(query.getAll("sourceKinds")).toEqual([
+        "CONTROL_CENTER",
+        "INTERACTION_ATTACHMENT",
+      ]);
       if (query.get("pageToken")) {
         expect(query.get("pageToken")).toBe("files-next");
         await route.fulfill({
@@ -266,7 +269,7 @@ export async function checkFileSelection(
   );
   await expect(selected).toBeEnabled();
   await expect(page.locator(".files-workspace__count")).toHaveText(
-    "Загружено 7",
+    "Загружено 7 из 7",
   );
   await expect(page.locator("[data-artifact-ref]")).toHaveCount(7);
   await expect(page.locator(".files-workspace__count")).toBeVisible();

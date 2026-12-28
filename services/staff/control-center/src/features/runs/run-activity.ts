@@ -1,5 +1,8 @@
 import { preparationProgressKey } from "./runtime-text";
-import { validModelMeasurement } from "@/shared/api/model-measurement";
+import {
+  validModelMeasurement,
+  validModelRequestStatus,
+} from "@/shared/api/model-measurement";
 import type {
   Artifact,
   AttachmentSetPurpose,
@@ -23,6 +26,7 @@ export type PresentedRunEvent = RunEvent & {
 
 export interface RunActivityItem {
   graphFailure?: { runRef: string; version: number; code?: string };
+  modelRequestStatus?: RunEvent["modelRequestStatus"];
   modelMeasurement?: RunEvent["modelMeasurement"];
   modelCostEstimate?: RunEvent["modelCostEstimate"];
   id: string;
@@ -57,6 +61,7 @@ export interface RunActivityItem {
     | "NATIVE_SESSION_RECOVERING";
   serviceCancellationCode?: RunEvent["serviceCode"];
   serviceFailureCode?: string;
+  failedDelegation?: boolean;
   serviceCompletionCode?: "ROOT_PROCESS_COMPLETED";
   executionNodeType?: RunNode["type"];
   executionSafeErrorCode?: RunNode["safeErrorCode"];
@@ -314,7 +319,9 @@ export function workflowResultReceipt(item: RunActivityItem): boolean {
 }
 
 export function ordinaryChatItem(item: RunActivityItem): boolean {
-  if (item.modelMeasurement || item.childInstruction) return false;
+  if (item.modelMeasurement || item.modelRequestStatus || item.childInstruction)
+    return false;
+  if (item.failedDelegation) return true;
   if (
     (item.eventType === "DELEGATION_CREATED" &&
       item.messageKind === "USER_MESSAGE") ||
@@ -601,9 +608,18 @@ export function buildRunTranscriptItems(
       left.sequence - right.sequence || left.ref.localeCompare(right.ref),
   )) {
     if (isRedactedRunHistoryEvent(event)) continue;
+    const failureCode = event.serviceCode;
+    const failedDelegation =
+      event.type === "CALLBACK_DELIVERED" &&
+      event.messageKind === "FINAL_MESSAGE" &&
+      !event.message &&
+      !event.toolCall &&
+      (failureCode === "CHILD_AGENT_FAILED_RETRYABLE" ||
+        failureCode === "CHILD_AGENT_FAILED_REVIEW");
     const scope = executionKey(event.execution);
     if (
       scope &&
+      !failedDelegation &&
       !event.message &&
       event.messageKind === "FINAL_MESSAGE" &&
       // После ответа модели сервер ещё может отклонить публикацию или отменить ход.
@@ -703,11 +719,14 @@ export function buildRunTranscriptItems(
             : undefined) ??
         context.platform ??
         "",
-      summary: callback
-        ? "i18n:CALLBACK_CONTINUATION_PUBLIC"
-        : event.message
-          ? message?.text
-          : (presented.displaySummary ?? event.summary),
+      failedDelegation: failedDelegation || undefined,
+      summary: failedDelegation
+        ? `i18n:${failureCode}`
+        : callback
+          ? "i18n:CALLBACK_CONTINUATION_PUBLIC"
+          : event.message
+            ? message?.text
+            : (presented.displaySummary ?? event.summary),
       progress: message
         ? undefined
         : event.message
@@ -727,6 +746,15 @@ export function buildRunTranscriptItems(
         tool.state === "SUCCEEDED" &&
         event.type === "TOOL_CALL_RECORDED"
           ? { runRef: event.runRef, eventRef: event.ref }
+          : undefined,
+      modelRequestStatus:
+        scope &&
+        event.type === "TURN_PROGRESS" &&
+        !event.message &&
+        !event.toolCall &&
+        !event.modelMeasurement &&
+        validModelRequestStatus(event.modelRequestStatus)
+          ? event.modelRequestStatus
           : undefined,
       modelMeasurement:
         scope &&
@@ -985,6 +1013,7 @@ function isTranscriptService(item: RunActivityItem): boolean {
     !item.historical &&
     executionKey(item.execution) &&
     item.kind === "system" &&
+    !item.failedDelegation &&
     !item.phase &&
     !item.toolCall &&
     !item.artifact &&
@@ -1026,7 +1055,13 @@ export function activeTranscriptItemId(
     JSON.stringify([execution.runRef, execution.nodeRef, execution.sessionRef]);
   for (const item of items) {
     const scope = executionKey(item.execution);
-    if (!scope || !item.execution || item.historical || item.modelMeasurement)
+    if (
+      !scope ||
+      !item.execution ||
+      item.historical ||
+      item.modelMeasurement ||
+      item.modelRequestStatus
+    )
       continue;
     const key = sessionKey(item.execution);
     const previous = current.get(key);
@@ -1053,6 +1088,7 @@ export function activeTranscriptItemId(
       item.execution &&
       !item.historical &&
       !item.modelMeasurement &&
+      !item.modelRequestStatus &&
       item.kind !== "initiator" &&
       !(
         item.phase === "USER" && item.messageOrigin !== "CALLBACK_CONTINUATION"
@@ -1310,7 +1346,7 @@ export function presentRunTranscriptItems(
     )
       repeatedCommentary.add(previous.id);
     if (
-      !item.modelMeasurement ||
+      (!item.modelMeasurement && !item.modelRequestStatus) ||
       item.phase ||
       item.toolCall ||
       item.artifact ||

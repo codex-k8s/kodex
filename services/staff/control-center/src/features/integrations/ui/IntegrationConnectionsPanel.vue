@@ -524,8 +524,20 @@ function capabilityPreview(connection: IntegrationConnection): string {
                     class="icon-button"
                     type="button"
                     :disabled="busyRef === connection.ref"
-                    :title="t('integrations.configureCredential')"
-                    :aria-label="t('integrations.configureCredential')"
+                    :title="
+                      t(
+                        connection.credentialsConfigured
+                          ? 'integrations.replaceCredential'
+                          : 'integrations.configureCredential',
+                      )
+                    "
+                    :aria-label="
+                      t(
+                        connection.credentialsConfigured
+                          ? 'integrations.replaceCredential'
+                          : 'integrations.configureCredential',
+                      )
+                    "
                     @click="emit('credential', connection)"
                   >
                     <KeyRound :size="17" aria-hidden="true" />

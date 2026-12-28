@@ -96,8 +96,8 @@ test("Допуск к настройке личной почты требует 
 });
 test("control-plane policy preserves exact bindings and excludes STT continuation",() => {
   const policy=buildServicePolicy(source,classification);
-  assert.equal(source.policy_revision,129);
-  assert.equal(policy.bindings.length,562);
+  assert.equal(source.policy_revision,130);
+  assert.equal(policy.bindings.length,566);
   for (const [operation, method, caller] of [
     ["platform.runtime.ssh-compose.claim", "/controlplane.v1.RuntimeWorkService/ClaimSSHComposeInvocations", "integration-gateway"],
     ["platform.runtime.ssh-compose.renew", "/controlplane.v1.RuntimeWorkService/RenewSSHComposeInvocation", "integration-gateway"],
@@ -121,7 +121,7 @@ test("control-plane policy preserves exact bindings and excludes STT continuatio
     assert.equal(bindings[0].actor_mode,"SERVICE_OWNER_RESOLVED");
     assert.equal(bindings[0].project_required,false);
   }
-  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,404);
+  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,408);
   assert.equal(policy.bindings.filter(b=>b.actor_mode==="SERVICE_OWNER_RESOLVED").length,158);
   for (const binding of policy.bindings.filter(b=>b.full_method.includes(".ManagedSSH"))) {
     assert.match(binding.operation_id,/^platform\.(integrations|runtime)\.ssh\./);
@@ -225,6 +225,10 @@ test("Оформление, готовность служб и копия баз
   for (const [operation, method] of [
     ["platform.query.branding.get", "/controlplane.v1.PlatformQueryService/GetBranding"],
     ["platform.command.branding.update", "/controlplane.v1.PlatformCommandService/UpdateBranding"],
+    ["platform.query.shared-chats.list", "/controlplane.v1.PlatformQueryService/ListSharedChats"],
+    ["platform.query.shared-chat.read", "/controlplane.v1.PlatformQueryService/ReadSharedChat"],
+    ["platform.query.chat-share.get", "/controlplane.v1.PlatformQueryService/GetChatShare"],
+    ["platform.command.chat-share.replace", "/controlplane.v1.PlatformCommandService/ReplaceChatShare"],
     ["platform.command.maintenance.availability", "/controlplane.v1.PlatformCommandService/RequestInstallationAvailability"],
     ["platform.command.maintenance.backup", "/controlplane.v1.PlatformCommandService/RequestInstallationBackup"],
   ]) {

@@ -158,16 +158,22 @@ def load_profile(path):
     """Читает ограниченный профиль без повторяющихся имён полей."""
     with Path(path).open("rb") as stream:
         raw = stream.read(32769)
+    return parse_profile(raw)
+
+
+def parse_profile(raw):
+    """Проверяет те же байты из файла или редактора до использования полей."""
     require(len(raw) <= 32768, "PROFILE_SIZE_REJECTED")
 
-    def unique_object(pairs):
-        result = {}
-        for key, value in pairs:
-            require(key not in result, "DUPLICATE_PROFILE_FIELD")
-            result[key] = value
-        return result
-
     return validate(json.loads(raw, object_pairs_hook=unique_object))
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, "DUPLICATE_PROFILE_FIELD")
+        result[key] = value
+    return result
 
 
 def transform(resources, profile, public_host):
@@ -451,6 +457,20 @@ def verify_proxy_pods(deployment, pods, replica_sets, service, slices, profile=N
     require(endpoints == pod_uids and endpoints, "PROXY_ENDPOINT_SET_DRIFT")
 
 
+def render_profile(resources, profile, public_host, lock_bytes):
+    """Привязывает результат к тем же байтам ведомости, из которых прочитаны версии схем."""
+    lock = json.loads(lock_bytes, object_pairs_hook=unique_object)
+    require(isinstance(lock, dict) and isinstance(lock.get("schema_heads"), dict) and
+            set(lock["schema_heads"]) == {"control-plane", "internal-rpc-authority", "email-bridge"} and
+            all(type(v) is int and v > 0 for v in lock["schema_heads"].values()), "SCHEMA_PIN_SET_REJECTED")
+    result = transform(resources, profile, public_host)
+    result[-1]["data"]["source.sha"] = lock["source_sha"]
+    result[-1]["data"]["schema-heads.json"] = json.dumps(lock["schema_heads"], sort_keys=True)
+    result[-1]["data"]["release-lock.sha256"] = hashlib.sha256(lock_bytes).hexdigest()
+    read_render_profile(result)
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("validate", "render"))
@@ -466,15 +486,8 @@ def main():
             import yaml
             require(args.input and args.output and args.public_host, "RENDER_ARGUMENTS_REQUIRED")
             resources = list(filter(None, yaml.safe_load_all(Path(args.input).read_text())))
-            result = transform(resources, profile, args.public_host)
             require(args.release_lock, "RELEASE_LOCK_REQUIRED")
-            lock = json.loads(Path(args.release_lock).read_text())
-            require(isinstance(lock.get("schema_heads"), dict) and
-                    set(lock["schema_heads"]) == {"control-plane", "internal-rpc-authority", "email-bridge"} and
-                    all(type(v) is int and v > 0 for v in lock["schema_heads"].values()), "SCHEMA_PIN_SET_REJECTED")
-            result[-1]["data"]["source.sha"] = lock["source_sha"]
-            result[-1]["data"]["schema-heads.json"] = json.dumps(lock["schema_heads"], sort_keys=True)
-            result[-1]["data"]["release-lock.sha256"] = hashlib.sha256(Path(args.release_lock).read_bytes()).hexdigest()
+            result = render_profile(resources, profile, args.public_host, Path(args.release_lock).read_bytes())
             Path(args.output).write_text(yaml.safe_dump_all(result, sort_keys=False))
     except (Rejected, OSError, ValueError, KeyError, TypeError):
         raise SystemExit("Deployment profile rejected") from None

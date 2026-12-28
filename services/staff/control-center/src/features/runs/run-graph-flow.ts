@@ -393,6 +393,13 @@ export function runGraphContinuationTurns(
     participants.add(source.ref);
     participants.add(target.ref);
   }
+  return lineageNumbers(previous, participants);
+}
+
+function lineageNumbers(
+  previous: ReadonlyMap<string, string>,
+  participants: ReadonlySet<string>,
+): Map<string, number> {
   const turns = new Map<string, number>();
   const cyclic = new Set<string>();
   for (const ref of participants) {
@@ -424,38 +431,37 @@ export function runGraphRetryAttempts(
   nodes: RunNode[],
   edges: RunEdge[],
 ): Map<string, number> {
-  const roots = new Set(
-    nodes
-      .filter((node) => node.type === "ROOT_PROCESS")
-      .map((node) => node.ref),
-  );
-  const predecessor = new Map<string, string>();
+  const byRef = new Map(nodes.map((node) => [node.ref, node]));
+  const previous = new Map<string, string>();
   const participants = new Set<string>();
   for (const edge of edges) {
+    if (edge.type !== "RETRY_OF") continue;
+    const source = byRef.get(edge.sourceNodeRef),
+      target = byRef.get(edge.targetNodeRef);
+    if (!source || !target || source.type !== target.type) continue;
     if (
-      edge.type !== "RETRY_OF" ||
-      !roots.has(edge.sourceNodeRef) ||
-      !roots.has(edge.targetNodeRef)
+      source.type !== "ROOT_PROCESS" &&
+      !(
+        source.type === "AGENT_EXECUTION" &&
+        source.agentRef &&
+        source.agentRef === target.agentRef &&
+        source.runRef !== target.runRef &&
+        source.parentNodeRef &&
+        target.parentNodeRef &&
+        source.state === "FAILED" &&
+        !edge.serverWorkflowRetry
+      )
     )
       continue;
-    predecessor.set(edge.targetNodeRef, edge.sourceNodeRef);
-    participants.add(edge.sourceNodeRef);
-    participants.add(edge.targetNodeRef);
+    // Два предшественника делают нумерацию неоднозначной.
+    previous.set(
+      target.ref,
+      previous.has(target.ref) ? target.ref : source.ref,
+    );
+    participants.add(source.ref);
+    participants.add(target.ref);
   }
-  const attempts = new Map<string, number>();
-  for (const ref of participants) {
-    let current = ref;
-    const visited = new Set([ref]);
-    while (predecessor.has(current)) {
-      const previous = predecessor.get(current);
-      if (!previous) break;
-      if (visited.has(previous)) break;
-      visited.add(previous);
-      current = previous;
-    }
-    attempts.set(ref, visited.size);
-  }
-  return attempts;
+  return lineageNumbers(previous, participants);
 }
 
 function nodeSurface(node: RunNode): RunGraphNodeSurface {

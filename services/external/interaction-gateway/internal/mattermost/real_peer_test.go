@@ -135,7 +135,6 @@ func TestLocalMattermostPeer(t *testing.T) {
 		t.Fatal("bot credential unavailable")
 	}
 	adapter, _ := claimFixture(t, "mattermost.team.read", map[string]any{})
-	adapter.allowedHosts = map[string]struct{}{hostname: {}}
 	t.Run("adapter_rejects_tls12_only", func(t *testing.T) { exerciseTLS12OnlyPeer(t, adapter) })
 	credentialPath := t.TempDir()
 	if os.WriteFile(filepath.Join(credentialPath, "peer-token"), []byte(access.Token), 0400) != nil {

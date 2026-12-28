@@ -13,7 +13,6 @@ const props = defineProps<{
   compact?: boolean;
   onRetry?: () => void;
 }>();
-const emit = defineEmits<{ retry: [] }>();
 const translator = useI18n();
 const problemMessage = useProblemMessage();
 const heading = computed(() => {
@@ -96,7 +95,7 @@ const message = computed(() => {
       v-if="problem?.retryable && !compact && onRetry"
       class="button button--secondary"
       type="button"
-      @click="emit('retry')"
+      @click="onRetry()"
     >
       {{ $t("common.retry") }}
     </button>

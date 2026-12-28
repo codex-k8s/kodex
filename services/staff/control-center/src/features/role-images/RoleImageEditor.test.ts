@@ -313,7 +313,7 @@ describe("редактор исходника перед раскрываемы�
 
 describe("названия выбранных роли и окружения без метаданных", () => {
   it.each(["ru", "en"] as const)(
-    "сохраняет метаданные только в native options (%s)",
+    "показывает имя закреплённой роли без счётчика и запрещает её замену (%s)",
     async (locale) => {
       i18n.global.locale.value = locale;
       recipe.scopeKind = "PROJECT";
@@ -325,15 +325,16 @@ describe("названия выбранных роли и окружения б�
         ),
       ].map((match) => match[1]);
       expect(titles).toEqual([
-        "Помощник Kodex | Dev",
         i18n.global.t("role-environments.standard.name"),
       ]);
-      expect(html).toContain(
+      expect(html).toContain("Помощник Kodex | Dev");
+      expect(html).not.toContain(
         i18n.global.t("roleImages.agentsCount", { count: 1 }),
       );
       expect(html).toContain(i18n.global.t("roleImages.recommended"));
-      expect(html).toMatch(/<select[^>]*name="[^"]*-role"[^>]*disabled/);
-      expect(html).toContain(`value="${recipe.roleDefinitionRef ?? ""}"`);
+      expect(html).toMatch(
+        /<button[^>]*class="async-picker__trigger"[^>]*disabled/,
+      );
       expect(html).toContain(`value="${recipe.environment.environmentKey}"`);
     },
   );

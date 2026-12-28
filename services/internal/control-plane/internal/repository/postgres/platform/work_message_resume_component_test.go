@@ -610,3 +610,78 @@ WHERE ref=$1 AND state='CANCEL_PENDING'`, pendingIntent.Ref, seconds)
 		t.Fatalf("idempotent cancellation lost the reconciled outcome: %v", err)
 	}
 }
+
+// TestConfirmedAgentStopComponent binds cancellation to a settled receipt for this turn and
+// verifies an unrelated interruption or a real timeout never acquires the cancellation state.
+// TestConfirmedAgentStopComponent связывает отмену с квитанцией текущего хода и проверяет,
+// что прерывание без квитанции и фактический тайм-аут не превращаются в отмену.
+func TestConfirmedAgentStopComponent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 80*time.Second)
+	defer cancel()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	_, service, owner, worker, err := newRunComponentFixture(t, ctx, pool, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execute := func(kind command.Kind, actor value.Principal, key string, payload any) command.Result {
+		t.Helper()
+		result, err := service.Execute(ctx, command.Command{Kind: kind, Principal: actor,
+			Mutation: value.Mutation{IdempotencyKey: "confirmed-stop-" + key}, Payload: payload})
+		if err != nil {
+			t.Fatalf("execute %s: %v", kind, err)
+		}
+		return result
+	}
+	project := execute(command.CreateProject, owner, "project", command.ProjectInput{Name: "Stop fixture", Language: "en"}).Project
+	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "confirmed-stop-agent", "Lead")
+	for _, scenario := range []string{"confirmed", "no-receipt", "timeout"} {
+		t.Run(scenario, func(t *testing.T) {
+			root := execute(command.LaunchRun, owner, "root-"+scenario, command.LaunchRunInput{
+				ProjectRef: project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, Task: "Start the bounded fixture.",
+			}).Run
+			row := claimComponentExecution(t, ctx, service, worker, root.Ref, "confirmed-stop-"+scenario)
+			pin := command.LeaseInput{LeaseRef: stringMap(row, "leaseRef"), Fence: stringMap(row, "fence"), Generation: runtimeRevisionMapInt64(row, "generation")}
+			_, err := service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: "stop-request-" + scenario}, platformrepo.WorkMessageInput{RunRef: root.Ref, Mode: "STOP", SessionRefs: []string{root.SessionRef}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			claim, record := worker, worker
+			claim.Permission = "platform.runtime.session-deliveries.claim"
+			record.Permission = "platform.runtime.session-deliveries.record"
+			intent, err := service.ClaimSessionDelivery(ctx, claim, pin)
+			if err != nil || intent == nil || intent.Mode != "STOP" {
+				t.Fatalf("claim stop: %v", err)
+			}
+			if scenario != "no-receipt" {
+				receipt := runtimecontract.SessionDeliveryReceipt{Ref: intent.Ref, ClaimToken: intent.ClaimToken, NativeID: intent.NativeID, State: "STOPPED"}
+				if err := service.RecordSessionDelivery(ctx, record, pin, receipt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			code, summary, want := "RUNTIME_UNAVAILABLE", "i18n:RUNTIME_INTERRUPTED", "FAILED"
+			if scenario == "timeout" {
+				code, summary = "RUNTIME_LIMIT_EXCEEDED", "i18n:RUNTIME_LIMIT_EXCEEDED"
+			}
+			if scenario == "confirmed" {
+				want = "CANCELLED"
+			}
+			result := execute(command.CompleteExecution, worker, "finish-"+scenario, withCompletionFiles(command.CompleteExecutionInput{
+				LeaseRef: pin.LeaseRef, Fence: pin.Fence, Generation: pin.Generation, SafeErrorCode: code, ResultSummary: summary,
+				Usage: turnUsageFixture(), NativeSession: nativeCheckpointForClaimFixture(row),
+			}, nil))
+			if scenario == "confirmed" {
+				resume, err := service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: "stop-resume-empty"}, platformrepo.WorkMessageInput{RunRef: root.Ref, Mode: "RESUME", SessionRefs: []string{root.SessionRef}})
+				if err != nil || len(resume.Recipients) != 1 || resume.Recipients[0].State != "RESUMED" {
+					t.Fatalf("resume idle session: %v", err)
+				}
+				if idle := execute(command.ClaimExecution, worker, "empty-resume", command.LeaseInput{WorkloadInstance: "stop-fixture", Limit: 1}); len(idle.RuntimeItems) != 0 {
+					t.Fatal("resume repeated an interrupted turn")
+				}
+			}
+			if result.Run.State != want || result.Run.ResultSummary != summary || result.Event.NodeState != want {
+				t.Fatalf("run=%s node=%s expected=%s", result.Run.State, result.Event.NodeState, want)
+			}
+		})
+	}
+}

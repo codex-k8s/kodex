@@ -271,7 +271,7 @@ authority. Доступность control-plane и внешних систем �
 ## Disposable synthetic fixture
 
 Бинарь `cmd/integration-synthetic` является только локальной E2E-оснасткой и
-не входит в `web-only`, `web-with-mattermost`, staging или production render.
+не входит в `web-only`, staging или production render.
 `tools/dev/render-local.sh` добавляет его отдельным overlay в `kodex-system` и
 запускает через общий hot-reload runner.
 

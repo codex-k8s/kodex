@@ -17,9 +17,10 @@ import (
 // Active holds a validated integration projection and inherited gateway limits.
 // Active хранит проверенную проекцию интеграций и унаследованные лимиты gateway.
 type Active struct {
-	document shared.Document
-	digest   string
-	limits   policy.Limits
+	document    shared.Document
+	interaction bool
+	digest      string
+	limits      policy.Limits
 }
 
 // LoadFile bounds a projected integration policy before strict decoding.
@@ -55,6 +56,18 @@ func Load(raw []byte, expectedDigest string, base *policy.Active) (*Active, erro
 	return &Active{document: document, digest: expectedDigest, limits: base.Limits()}, nil
 }
 
+// Interaction selects only the separately validated destinations of the interaction worker.
+// Interaction оставляет только проверенные адреса службы взаимодействий.
+func (a *Active) Interaction() *Active {
+	if a == nil {
+		return nil
+	}
+	scoped := *a
+	scoped.interaction = true
+	scoped.document.Destinations = a.document.InteractionDestinations
+	return &scoped
+}
+
 // Revision derives the integration revision from its validated generation.
 // Revision формирует ревизию интеграций из проверенного поколения.
 func (a *Active) Revision() string {
@@ -72,6 +85,9 @@ func (a *Active) Limits() policy.Limits { return a.limits }
 // ProfileIdentity returns the fixed integration workload and operation identity.
 // ProfileIdentity возвращает фиксированную идентичность нагрузки и операции интеграций.
 func (a *Active) ProfileIdentity() (string, string, string) {
+	if a.interaction {
+		return "integration-interaction", "interaction-gateway", "interaction.mattermost"
+	}
 	return shared.ProfileName, shared.Workload, shared.Operation
 }
 

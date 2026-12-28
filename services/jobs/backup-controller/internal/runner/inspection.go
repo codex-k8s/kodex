@@ -20,8 +20,8 @@ type MetadataDatabase struct {
 	SchemaSHA256  string `json:"schemaSha256"`
 }
 
-// BackupMetadata is a bounded safe projection of one independently verified manifest.
-// BackupMetadata представляет ограниченную безопасную проекцию подтверждённого манифеста.
+// BackupMetadata is a bounded safe projection of one manifest with an explicit verification state.
+// BackupMetadata представляет ограниченную безопасную проекцию манифеста с отдельным состоянием проверки.
 type BackupMetadata struct {
 	BackupID              string             `json:"backupId"`
 	State                 string             `json:"state"`
@@ -63,6 +63,21 @@ func (runner *Runner) ListVerifiedMetadata(ctx context.Context) ([]string, error
 		result = append(result, value.BackupID)
 	}
 	return result, nil
+}
+
+// InspectCandidate projects a complete manifest without claiming its payload has been verified.
+// InspectCandidate показывает завершённый манифест без подтверждения содержимого копии.
+func (runner *Runner) InspectCandidate(ctx context.Context, backupID string) (BackupMetadata, error) {
+	value, receipt, err := runner.repository.LoadManifest(ctx, backupID)
+	if err != nil {
+		return BackupMetadata{}, err
+	}
+	candidate, err := projectBackupMetadata(value, receipt)
+	if err != nil {
+		return BackupMetadata{}, err
+	}
+	candidate.State = "REVIEW_REQUIRED"
+	return candidate, nil
 }
 
 // InspectBackup verifies exact manifest/verification binding before returning allowlisted metadata; it does not perform another payload verify or create a receipt.

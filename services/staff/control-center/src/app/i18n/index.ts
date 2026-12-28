@@ -103,12 +103,13 @@ const ru = {
         "Используется ваш личный ключ. Выберите все доступные вам репозитории либо конкретные личные и организационные репозитории. Перед каждым вызовом доступ проверяется заново.",
       discover: "Найти доступные репозитории",
       loading: "Проверяем подключение и доступ к репозиториям…",
-      identity: "Подтверждённый аккаунт: {login}. Страница {page}.",
+      identity:
+        "Подтверждённый аккаунт: {login}. Репозиториев загружено: {count}.",
       scope: "Область подключения",
       all: "Все актуально доступные репозитории",
       selected: "Только выбранные репозитории",
       count:
-        "Выбрано {count} из 100. Выбор сохраняется при переходе между страницами.",
+        "Выбрано {count} из 100. Выбор сохраняется при поиске и прокрутке.",
       organization: "организация",
       personal: "личный",
       private: "закрытый",
@@ -1629,6 +1630,8 @@ const ru = {
     settingsConflict:
       "Проект изменился. Скопируйте нужные правки и откройте настройки заново.",
     emptyTitle: "Создайте первый Проект",
+    noneAvailable: "Нет доступных проектов. Попросите администратора добавить вас в проект.",
+    noMatches: "По вашему запросу проекты не найдены.",
     emptyText:
       "Интеграции подключать не обязательно — начать можно с инструкций и задачи.",
     open: "Открыть Проект",
@@ -1696,6 +1699,7 @@ const ru = {
     },
   },
   project: {
+    unavailable: "Не удалось открыть проект. Проверьте подключение и доступ к проекту или выберите другой проект из списка.",
     subtitle: "Работа, сотрудники и процессы этого Проекта",
     agents: "Сотрудники",
     workflows: "Процессы",
@@ -1745,6 +1749,28 @@ const ru = {
     training: "Обучение",
     support: "Поддержка",
     calendar: "Планирование",
+  },
+  chatShare: {
+    manage: "Поделиться чатом",
+    inbox: "Доступные мне",
+    search: "Найти чат, проект, автора или сотрудника",
+    current: "Сейчас — {mode}",
+    hint: "Читатели увидят текст прошлых и новых сообщений. Вложения, вызовы инструментов и управление чатом останутся закрыты.",
+    PRIVATE: "Только я",
+    PROJECT: "Все с доступом к проекту",
+    MEMBERS: "Выбранные участники проекта",
+    future:
+      "Сейчас получателей — {count}. Чат увидят и те, кому откроют доступ к проекту позже.",
+    selected: "Выбрано — {count}.",
+    copy: "Скопировать ссылку",
+    copied: "Ссылка скопирована. Она работает только для выбранных читателей.",
+    manual: "Скопируйте ссылку из поля ниже.",
+    revoke: "Закрыть доступ",
+    readOnly:
+      "Только чтение. Новые сообщения показаны первыми. Текст обновляется автоматически. Вложения и действия исполнителя скрыты.",
+    empty: "Доступных чатов по этим условиям пока нет.",
+    denied:
+      "Чат недоступен. Автор мог закрыть доступ или у вас изменились права в проекте.",
   },
   chatNavigation: {
     archive: "В архив на этом устройстве · {name}",
@@ -3267,6 +3293,8 @@ const ru = {
     noNodeActivity: "Сообщения появятся после начала работы этого узла.",
     sessionNode: "Сессия",
     controlNode: "Контрольный этап",
+    graphRetry: "Повтор",
+    graphAttempt: "Попытка №{attempt}",
     graphRunAttempt: "Запуск №{attempt}",
     graphEmployeeTurn: "ход {turn}",
     graphRunHistory: "История запусков ({count})",
@@ -3727,6 +3755,10 @@ const ru = {
     openapiTemplateNextStep:
       "Привяжите опубликованное определение OpenAPI. После этого настройте учётные данные и проверьте подключение.",
     configureCredential: "Настроить учётные данные",
+    replaceCredential: "Заменить учётные данные",
+    replaceCredentialNamed: "Заменить учётные данные для «{name}»",
+    replaceCredentialHint:
+      "Новый ключ заменит действующий для всех пользователей этого подключения. После сохранения проверьте подключение.",
     boundCredentialDefinition:
       "Учётные данные относятся к опубликованному определению, привязанному к этому подключению.",
     configureCredentialNamed: "Настроить учётные данные: {name}",
@@ -4372,7 +4404,7 @@ const ru = {
       removeFromOrganization: "Удалить из организации",
       noPlatformRole: "Не назначена",
       organizationWide: "Область организации",
-      noProjectAccess: "Нет проектного доступа",
+      noProjectAccess: "Проектных назначений не найдено",
       presentationUnavailable:
         "Недоступно: сервер не вернул membership presentation",
       permissionCount: "Полномочий: {count}",
@@ -4994,6 +5026,9 @@ const ru = {
       api: "Протокол API",
       routeKind: "Тип маршрута",
       routeVersion: "Версия посредника",
+      probeMode: "Разовая проверка модели",
+      probeAuto: "Лимит по протоколу",
+      probeDisabled: "Запретить прямую проверку",
       chooseApi: "Выберите протокол",
       reasoningEfforts: "Степени рассуждений (необязательно)",
       defaultReasoningEffort: "Степень рассуждений по умолчанию",
@@ -5397,7 +5432,7 @@ const ru = {
       viaService:
         "Вы работаете через сервис обслуживания. Здесь можно проверить службы и запустить резервное копирование при наличии прав. Для завершения обслуживания вернитесь на основной канал.",
       transferFailed:
-        "Панель получила данные через основной API. Связь с сервисом обслуживания пока не подтверждена.",
+        "Связь с сервисом обслуживания прерывалась. Сейчас панель работает через основной API.",
       channelVerifiedAt: "Связь проверена в {time}",
       link: {
         lost: "Связь с обоими сервисами потеряна. Дождитесь восстановления основного API. Повторно отправлять команды не нужно.",
@@ -5508,6 +5543,8 @@ const ru = {
       SYSTEM_ASSISTANT: "Помощник Kodex",
     },
     resourceTypeValue: {
+      MODEL_PROVIDER_ROUTE_REGISTRATION: "Маршрут провайдера",
+      SESSION: "Сессия",
       SECRET: "Секрет",
       INSTALLATION: "Установка",
       ORGANIZATION: "Организация",
@@ -6569,11 +6606,12 @@ const en = {
         "Your personal credential is used. Choose all repositories currently accessible to you or select personal and organization repositories. Access is checked again before each call.",
       discover: "Find accessible repositories",
       loading: "Checking your connection and repository access…",
-      identity: "Verified account: {login}. Page {page}.",
+      identity: "Verified account: {login}. Repositories loaded: {count}.",
       scope: "Connection scope",
       all: "All currently accessible repositories",
       selected: "Selected repositories only",
-      count: "Selected {count} of 100. Selection is preserved across pages.",
+      count:
+        "Selected {count} of 100. Selection is preserved while searching and scrolling.",
       organization: "organization",
       personal: "personal",
       private: "private",
@@ -8256,6 +8294,8 @@ const en = {
     settingsConflict:
       "The project changed. Copy any edits you want to keep and reopen settings.",
     emptyTitle: "Create your first Project",
+    noneAvailable: "No projects are available. Ask an administrator to add you to a project.",
+    noMatches: "No projects match your search.",
     emptyText:
       "Integrations are optional — start with instructions and a task.",
     open: "Open Project",
@@ -8322,6 +8362,7 @@ const en = {
     },
   },
   project: {
+    unavailable: "Could not open this project. Check your connection and project access, or choose another project from the list.",
     subtitle: "Work, employees and processes in this Project",
     agents: "Employees",
     workflows: "Processes",
@@ -8370,6 +8411,28 @@ const en = {
     training: "Training",
     support: "Support",
     calendar: "Planning",
+  },
+  chatShare: {
+    manage: "Share chat",
+    inbox: "Shared with me",
+    search: "Find a chat, project, author or agent",
+    current: "Current access — {mode}",
+    hint: "Readers can see previous and future messages. Attachments, tool calls and chat controls remain private.",
+    PRIVATE: "Only me",
+    PROJECT: "Everyone with project access",
+    MEMBERS: "Selected project members",
+    future:
+      "Current recipients — {count}. People who get project access later will also see the conversation.",
+    selected: "Selected — {count}.",
+    copy: "Copy link",
+    copied: "Link copied. Only authorized readers can open it.",
+    manual: "Copy the link from the field below.",
+    revoke: "Revoke access",
+    readOnly:
+      "Read only. Newest messages first. The text updates automatically. Attachments and agent activity are hidden.",
+    empty: "No shared chats match your filters.",
+    denied:
+      "This chat is unavailable. The author may have revoked access or your project permissions may have changed.",
   },
   chatNavigation: {
     archive: "Archive on this device · {name}",
@@ -9743,6 +9806,8 @@ const en = {
     noNodeActivity: "Messages will appear after this node starts working.",
     sessionNode: "Session",
     controlNode: "Control stage",
+    graphRetry: "Retry",
+    graphAttempt: "Attempt #{attempt}",
     graphRunAttempt: "Run #{attempt}",
     graphEmployeeTurn: "turn {turn}",
     graphRunHistory: "Run history ({count})",
@@ -10199,6 +10264,10 @@ const en = {
     openapiTemplateNextStep:
       "Bind a published OpenAPI definition. Then configure credentials and test the connection.",
     configureCredential: "Configure credentials",
+    replaceCredential: "Replace credentials",
+    replaceCredentialNamed: "Replace credentials for {name}",
+    replaceCredentialHint:
+      "The new key will replace the current one for everyone using this connection. Test the connection after saving.",
     boundCredentialDefinition:
       "These credentials belong to the published definition bound to this connection.",
     configureCredentialNamed: "Configure credentials: {name}",
@@ -10838,7 +10907,7 @@ const en = {
       removeFromOrganization: "Remove from organization",
       noPlatformRole: "Not assigned",
       organizationWide: "Organization scope",
-      noProjectAccess: "No Project access",
+      noProjectAccess: "No project assignments found",
       presentationUnavailable:
         "Unavailable: the server did not return membership presentation",
       permissionCount: "Permissions: {count}",
@@ -11443,6 +11512,9 @@ const en = {
       api: "API protocol",
       routeKind: "Route type",
       routeVersion: "Proxy version",
+      probeMode: "One-time model test",
+      probeAuto: "Protocol default",
+      probeDisabled: "Disable direct testing",
       chooseApi: "Select a protocol",
       reasoningEfforts: "Reasoning efforts (optional)",
       defaultReasoningEffort: "Default reasoning effort",
@@ -11838,7 +11910,7 @@ const en = {
       viaService:
         "Using the maintenance service. You can check services and request a backup if authorized. Return to the main connection to end maintenance.",
       transferFailed:
-        "The panel received an update from the main API. The maintenance service connection is still unverified.",
+        "The maintenance connection was interrupted. The panel is now using the main API.",
       channelVerifiedAt: "Connection verified at {time}",
       link: {
         lost: "Both services are unreachable. Wait for the main API to recover. Do not resubmit commands.",
@@ -11950,6 +12022,8 @@ const en = {
       SYSTEM_ASSISTANT: "Kodex Assistant",
     },
     resourceTypeValue: {
+      MODEL_PROVIDER_ROUTE_REGISTRATION: "Provider route",
+      SESSION: "Session",
       SECRET: "Secret",
       INSTALLATION: "Installation",
       ORGANIZATION: "Organization",

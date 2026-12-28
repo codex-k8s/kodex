@@ -1,5 +1,8 @@
 import { validStageEvent } from "@/features/runs/run-stage-timing";
-import { validModelMeasurement } from "@/shared/api/model-measurement";
+import {
+  validModelMeasurement,
+  validModelRequestStatus,
+} from "@/shared/api/model-measurement";
 import type {
   Artifact,
   OwnerGate,
@@ -86,6 +89,8 @@ const serviceCodes: Record<RunEventServiceCode, true> = {
   RUN_NODE_CANCELLED: true,
   ASSISTANT_TURN_CANCELLED: true,
   ROOT_PROCESS_COMPLETED: true,
+  CHILD_AGENT_FAILED_RETRYABLE: true,
+  CHILD_AGENT_FAILED_REVIEW: true,
 };
 
 function isConsistent(event: RunEvent): boolean {
@@ -133,12 +138,16 @@ export function reduceRunEvent(
   if (event.sequence <= currentSequence) return "duplicate";
   if (!graph || event.sequence !== currentSequence + 1) return "gap";
   if (
-    event.modelMeasurement &&
+    (event.modelMeasurement !== undefined ||
+      event.modelRequestStatus !== undefined) &&
     (!event.execution ||
       event.type !== "TURN_PROGRESS" ||
       event.message ||
       event.toolCall ||
-      !validModelMeasurement(event.modelMeasurement))
+      (event.modelMeasurement !== undefined
+        ? event.modelRequestStatus !== undefined ||
+          !validModelMeasurement(event.modelMeasurement)
+        : !validModelRequestStatus(event.modelRequestStatus)))
   )
     return "invalid";
   if (!isConsistent(event) || event.graphRevision <= graph.revision)

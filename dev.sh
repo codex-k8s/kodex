@@ -13,7 +13,7 @@ usage() {
     "       $0 full-e2e [--check] [--skip-build] [--resource-prefix <slug>]" \
     "         [--target <test-make-target>]..." \
     '  [--state-directory <path>] [--cluster-marker <root-owned-path>]' \
-    '  [--profile web-only|web-with-mattermost] [--mattermost-host <exact-dns>]' \
+    '  [--profile web-only]' \
     '  [--security-profile protected|trusted-cluster]' \
     '  [--management-surfaces all|control-center-grafana|control-center]' \
     '  [--cert-manager-mode managed|existing] [--ingress-mode managed|existing]' \
@@ -42,7 +42,6 @@ cluster_marker=""
 expected_sha=""
 component_manifest=""
 requested_profile=""
-mattermost_host=""
 management_surfaces=control-center-grafana
 security_profile=protected
 cert_manager_mode=${KODEX_DEV_CERT_MANAGER_MODE:-managed}
@@ -63,7 +62,6 @@ while (($# > 0)); do
     --expected-sha) expected_sha=${2:-}; shift 2 ;;
     --component-manifest) component_manifest=${2:-}; shift 2 ;;
     --profile) requested_profile=${2:-}; shift 2 ;;
-    --mattermost-host) mattermost_host=${2:-}; shift 2 ;;
     --security-profile) security_profile=${2:-}; shift 2 ;;
     --management-surfaces) management_surfaces=${2:-}; shift 2 ;;
     --cert-manager-mode) cert_manager_mode=${2:-}; shift 2 ;;
@@ -95,7 +93,7 @@ if [[ -n "$component_manifest" ]]; then
 fi
 [[ "$state_directory" == /* && "$state_directory" != / && "$state_directory" != "$HOME" ]] ||
   fail 'state directory must be an exact safe absolute path'
-case "$requested_profile" in ''|web-only|web-with-mattermost) ;; *) fail 'deployment profile is invalid' ;; esac
+case "$requested_profile" in ''|web-only) ;; *) fail 'deployment profile is invalid' ;; esac
 deployment_profile=${requested_profile:-web-only}
 if [[ "$command_name" != down && -f "$state_directory/render.yaml" &&
   ! -L "$state_directory/render.yaml" ]]; then
@@ -106,14 +104,6 @@ fi
 if [[ "$command_name" != down ]]; then
   deployment_profile=$("$repository_root/tools/dev/resolve-local-profile.sh" \
     "$requested_profile" "$state_directory/render.yaml")
-fi
-mattermost_render_arguments=()
-if [[ "$command_name" == up ]]; then
-  python3 "$repository_root/tools/dev/validate-local-mattermost-host.py" "$deployment_profile" "$mattermost_host" ||
-    fail 'Mattermost host does not match the deployment profile'
-  [[ -z "$mattermost_host" ]] || mattermost_render_arguments+=(--mattermost-host "$mattermost_host")
-else
-  [[ -z "$mattermost_host" ]] || fail 'Mattermost host is accepted only by up'
 fi
 if [[ "$security_profile" == trusted-cluster ]]; then
   case "$state_directory" in
@@ -917,7 +907,6 @@ bash "$repository_root/tools/dev/prepare-local-integration-fixture.sh" \
 "$repository_root/tools/dev/render-local.sh" --source-root "$repository_root" \
   --mail-configuration "$state_directory/mail-source.json" \
   "${provider_render_arguments[@]}" \
-  "${mattermost_render_arguments[@]}" \
   --integration-fixture-bearer-token-file "$state_directory/integration-fixture-bearer-token" \
   --profile "$deployment_profile" \
   --security-profile "$security_profile" --host-uid "$(id -u)" --host-gid "$(id -g)" \

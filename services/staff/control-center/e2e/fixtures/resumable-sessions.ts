@@ -306,9 +306,10 @@ export async function checkResumableSessions(
   await previewDialog
     .getByRole("button", { name: "Закрыть", exact: true })
     .click();
+  await expect(previewDialog).toHaveCount(0);
   await expect(
-    page.locator(".prompt-target-preview .status-badge"),
-  ).toBeVisible();
+    page.locator('.launch-summary button[type="submit"]'),
+  ).toBeEnabled();
   await page
     .getByRole("textbox", { name: /^Задание\s/ })
     .fill("Продолжить с новым вводом");

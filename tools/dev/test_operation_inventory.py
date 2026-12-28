@@ -213,6 +213,23 @@ class RepositoryInventoryTest(unittest.TestCase):
         with patch("operation_inventory.inventory", return_value=self.rows):
             self.assertEqual(report(), REPORT.read_text(), "Review the CLI inventory and regenerate it")
 
+    def test_availability_matrix_covers_every_profile(self):
+        matrix = REPORT.with_name("api-release-drain-1229.md").read_text()
+        rows = matrix.split("### Выпуск, обновление и первая установка", 1)[1].split(
+            "### Дополнительные триггеры", 1)[0]
+        covered = set()
+        for row in rows.splitlines():
+            if not row.startswith("| `"):
+                continue
+            fields = [cell.strip() for cell in re.split(r"(?<!\\)\|", row)[1:-1]]
+            self.assertEqual(len(fields), 5, row[:140])
+            self.assertTrue(all(fields), row[:140])
+            covered.update(re.findall(r"`([^`]+)`", fields[0]))
+            for link in re.findall(r"\]\(([^)]+)\)", fields[1]):
+                if not link.startswith(("https://", "#")):
+                    self.assertTrue((REPORT.parent / link.split("#")[0]).is_file(), link)
+        self.assertEqual(set(PROFILES), covered)
+
     def test_report_links_and_columns(self):
         document = REPORT.read_text()
         for link in re.findall(r"\]\(([^)]+)\)", document):
@@ -260,7 +277,7 @@ class RepositoryInventoryTest(unittest.TestCase):
             group_modes(source, [*MODE_PROFILES[source][acquire], "release-upgrade"])
 
     def test_remote_backup_is_not_the_local_copy_action(self):
-        self.assertEqual(sum(path == BACKUP for path, _ in self.entries), 14)
+        self.assertEqual(sum(path == BACKUP for path, _ in self.entries), 16)
         self.assertEqual(self.entries[BACKUP, "serve"], "фоновый резерв")
         self.assertEqual(self.entries[BACKUP, "backup"], "резерв по запросу")
         self.assertEqual(self.entries[BACKUP, "inspect-verification"], "чтение резерва")
@@ -269,7 +286,7 @@ class RepositoryInventoryTest(unittest.TestCase):
         for action in ("targets-check", "targets-save", "targets-readback"):
             self.assertEqual(self.entries["tools/install/portable_restore_targets.py", action], "отпечаток целей")
         self.assertEqual(self.entries[BACKUP, "preflight-restore"], "готовность восстановления")
-        for command in ("preflight-restore", "inspect-restore-targets", "inspect-restore-cleanup"):
+        for command in ("inspect-candidate", "verify-reviewed", "preflight-restore", "inspect-restore-targets", "inspect-restore-cleanup", "cleanup-restore-drill"):
             self.assertEqual(self.entries["tools/install/portable_backup_catalog.py", command],
                              self.entries[BACKUP, command])
         self.assertEqual(self.entries[BACKUP, "restore-drill"], "пробное восстановление")
