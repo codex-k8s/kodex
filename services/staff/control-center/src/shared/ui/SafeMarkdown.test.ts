@@ -5,6 +5,8 @@ import { renderToString } from "@vue/server-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
+import ChatReplyCopy from "@/shared/ui/ChatReplyCopy.vue";
+import { captureSetupState } from "@/test-utils/setup-harness";
 
 async function render(content: string, preview = false): Promise<string> {
   const app = createSSRApp({
@@ -254,6 +256,24 @@ describe("исходный запуск в ответе сотрудника", (
     vi.unstubAllGlobals();
   });
 
+  it("копирует исходный Markdown без подмены текста подписью перехода", async () => {
+    vi.stubGlobal("location", new URL(origin));
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const markdown = origin + path + ". [Исходный ответ](" + path + ")";
+    const state = await captureSetupState(ChatReplyCopy, undefined, {
+      markdown,
+    });
+    try {
+      expect(await render(markdown, true)).toContain("Открыть исходный запуск");
+      expect(await render(markdown)).toContain("Исходный ответ</a>");
+      await (state.copy as () => Promise<void>)();
+      expect(writeText).toHaveBeenCalledWith(markdown);
+    } finally {
+      (state.reset as () => void)();
+    }
+  });
+
   it.each([origin, "example.invalid", ""])(
     "распознаёт %s до маскирования и оставляет пунктуацию за ссылкой",
     async (host) => {
@@ -297,6 +317,7 @@ describe("исходный запуск в ответе сотрудника", (
     "//example.invalid" + path,
     "javascript:" + origin + path,
     "https://example.invalid@outside.invalid" + path,
+    "https://user:PRIVATE_VALUE@example.invalid" + path,
     origin + "/x/.." + path,
     origin + path + "&token=PRIVATE_VALUE",
     origin + path + "&chat=1",

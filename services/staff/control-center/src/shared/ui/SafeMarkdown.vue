@@ -106,7 +106,7 @@ function appendText(tokens: InlineToken[], value: string): void {
     } else {
       tokens.push({
         type: "text",
-        text: safeText(address.split(/[?#]/, 1)[0] ?? ""),
+        text: /[@?#]/.test(address) ? "—" : safeText(address),
       });
     }
     offset = match.index + address.length;
