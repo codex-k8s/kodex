@@ -44,15 +44,29 @@ export function refreshAPIRules(policy, endpointIPs, endpointPorts) {
 
 async function main(args) {
   const mode = args.shift(), options = {};
-  while (args.length) { const key = args.shift(); requireValue(["--plan", "--output", "--approved-plan-sha", "--edge-plan", "--edge-plan-sha", "--reviewed-endpoints-sha256"].includes(key) &&
+  while (args.length) { const key = args.shift(); requireValue(["--plan", "--output", "--approved-plan-sha", "--edge-plan", "--edge-plan-sha", "--reviewed-endpoints-sha256", "--reviewed-policies-sha256"].includes(key) &&
     !Object.hasOwn(options, key) && args.length, "API_EGRESS_ARGUMENTS_INVALID"); options[key] = args.shift(); }
   requireValue(["plan", "reconcile", "install-timer", "readback", "timer-readback"].includes(mode), "API_EGRESS_ARGUMENTS_INVALID");
+  if (options["--reviewed-policies-sha256"] !== undefined)
+    requireValue(mode === "reconcile" && options["--reviewed-endpoints-sha256"], "API_EGRESS_ARGUMENTS_INVALID");
   const key = `${homedir()}/.kube/config`;
   if (process.env.KODEX_PORTABLE_CONNECTION_SHA256 !== undefined)
     return reconcile(mode, options, portableKubeconfig(key, context));
   const source = process.env.KUBECONFIG ?? key;
   requireValue((mode !== "install-timer" && mode !== "timer-readback") || source === key, invalidKey);
   return withOperatorSnapshot(source, context, snapshot => reconcile(mode, options, snapshot));
+}
+
+async function destinations(get) {
+  const slices = await get(["-n", "default", "get", "endpointslices", "-l", "kubernetes.io/service-name=kubernetes"]);
+  const endpointIPs = [...new Set(slices.items.filter(s => s.addressType === "IPv4").flatMap(s =>
+    s.endpoints.filter(e => e.conditions?.ready === true).flatMap(e => e.addresses)))].sort();
+  const endpointPorts = [...new Set(slices.items.flatMap(s => s.ports.filter(p => (p.protocol ?? "TCP") === "TCP").map(p => p.port)))].sort();
+  const nodes = await get(["get", "nodes", "-l", "node-role.kubernetes.io/control-plane"]);
+  const nodeAddresses = nodes.items.filter(n => n.status.conditions.some(c => c.type === "Ready" && c.status === "True"))
+    .flatMap(n => n.status.addresses.filter(a => a.type === "InternalIP").map(a => a.address));
+  requireValue(endpointIPs.every(ip => nodeAddresses.includes(ip)), "API_EGRESS_ENDPOINT_NOT_READY_CONTROL_PLANE");
+  return { endpointIPs, endpointPorts };
 }
 
 async function reconcile(mode, options, connection) {
@@ -70,18 +84,25 @@ async function reconcile(mode, options, connection) {
   const get = async argv => JSON.parse(await kube([...argv, "-o", "json"]));
   const cluster = await get(["get", "namespace", "kube-system"]), ns = await get(["get", "namespace", namespace]);
   const policies = (await get(["-n", namespace, "get", "networkpolicies"])).items.filter(p => bindings.has(p.metadata.name));
-  const slices = await get(["-n", "default", "get", "endpointslices", "-l", "kubernetes.io/service-name=kubernetes"]);
-  const endpointIPs = [...new Set(slices.items.filter(s => s.addressType === "IPv4").flatMap(s =>
-    s.endpoints.filter(e => e.conditions?.ready === true).flatMap(e => e.addresses)))].sort();
-  const endpointPorts = [...new Set(slices.items.flatMap(s => s.ports.filter(p => (p.protocol ?? "TCP") === "TCP").map(p => p.port)))].sort();
-  const nodes = await get(["get", "nodes", "-l", "node-role.kubernetes.io/control-plane"]);
-  const nodeAddresses = nodes.items.filter(n => n.status.conditions.some(c => c.type === "Ready" && c.status === "True"))
-    .flatMap(n => n.status.addresses.filter(a => a.type === "InternalIP").map(a => a.address));
-  requireValue(endpointIPs.every(ip => nodeAddresses.includes(ip)), "API_EGRESS_ENDPOINT_NOT_READY_CONTROL_PLANE");
-  for (const policy of policies) refreshAPIRules(policy, endpointIPs, endpointPorts);
+  const { endpointIPs, endpointPorts } = await destinations(get);
+  const reviewed = options["--reviewed-policies-sha256"];
+  // Долговечный план таймера хранит только состав. Отдельный снимок ручной
+  // операции связывает порядок записи, версии и обе спецификации каждого правила.
+  const ordered = [...policies].sort((a, b) => a.metadata.name.localeCompare(b.metadata.name));
+  const policyPins = ordered.map(policy => {
+    const { name, uid, resourceVersion, deletionTimestamp, labels, annotations, ownerReferences, finalizers } = policy.metadata;
+    requireValue(!deletionTimestamp && typeof resourceVersion === "string" && resourceVersion.length > 0,
+      "API_EGRESS_POLICY_VERSION_INVALID");
+    return { name, uid, resourceVersion, metadata: fingerprint({ labels, annotations, ownerReferences, finalizers }),
+      before: fingerprint(policy.spec),
+      after: fingerprint(refreshAPIRules(policy, endpointIPs, endpointPorts)) };
+  });
+  if (reviewed !== undefined)
+    requireValue(reviewed === fingerprint(policyPins), "API_EGRESS_REVIEWED_POLICIES_CHANGED");
   const snapshot = { schema: "kodex.local-api-egress/v1", context, clusterUID: cluster.metadata.uid, namespaceUID: ns.metadata.uid,
-    policies: policies.map(p => ({ name: p.metadata.name, uid: p.metadata.uid })).sort((a, b) => a.name.localeCompare(b.name)) };
+    policies: policyPins.map(({ name, uid }) => ({ name, uid })) };
   requireValue(snapshot.policies.length >= 5 && snapshot.policies.length <= 9 && snapshot.policies.every(p => p.uid) &&
+    new Set(snapshot.policies.map(p => p.name)).size === policies.length &&
     [...bindings.keys()].slice(0, 5).every(name => policies.some(p => p.metadata.name === name)), "API_EGRESS_POLICY_SET_INCOMPLETE");
   const endpointPin = fingerprint({endpointIPs, endpointPorts});
   if (options["--reviewed-endpoints-sha256"] !== undefined)
@@ -90,14 +111,16 @@ async function reconcile(mode, options, connection) {
     requireValue(options["--output"], "API_EGRESS_OUTPUT_REQUIRED");
     const output = await open(options["--output"], "wx", 0o600);
     try { await output.writeFile(JSON.stringify(snapshot)); await output.sync(); } finally { await output.close(); }
-    process.stdout.write(JSON.stringify({ status: "PASS", phase: "PLAN_ONLY", planSHA256: fingerprint(snapshot), endpointIPs, endpointPorts, policyCount: policies.length }) + "\n"); return;
+    process.stdout.write(JSON.stringify({ status: "PASS", phase: "PLAN_ONLY", planSHA256: fingerprint(snapshot),
+      endpointIPs, endpointPorts, policyCount: policies.length, policyPins }) + "\n"); return;
   }
   const plan = await readPrivateJSON(options["--plan"]);
   requireValue(equal(plan, snapshot) && options["--approved-plan-sha"] === fingerprint(plan), "API_EGRESS_PLAN_OR_APPROVAL_DRIFT");
   if (mode === "readback" || mode === "timer-readback") {
-    requireValue(policies.every(p => equal(refreshAPIRules(p, endpointIPs, endpointPorts), p.spec)), "API_EGRESS_READBACK_MISMATCH");
+    requireValue(policyPins.every(p => p.before === p.after), "API_EGRESS_READBACK_MISMATCH");
     if (mode === "readback") {
-      process.stdout.write(JSON.stringify({status:"PASS", phase:"EXACT_API_DESTINATIONS", policyCount: policies.length}) + "\n");
+      process.stdout.write(JSON.stringify({status:"PASS", phase:"EXACT_API_DESTINATIONS", policyCount: policies.length,
+        policyPins}) + "\n");
       return;
     }
   }
@@ -179,9 +202,11 @@ async function reconcile(mode, options, connection) {
     process.stdout.write(JSON.stringify({ status: "PASS", phase: "OPERATOR_TIMER_INSTALLED", policyCount: policies.length }) + "\n"); return;
   }
   let changed = 0;
-  for (const policy of policies) {
+  for (const policy of reviewed === undefined ? policies : ordered) {
     const after = refreshAPIRules(policy, endpointIPs, endpointPorts);
     if (equal(after, policy.spec)) continue;
+    if (reviewed !== undefined)
+      requireValue(fingerprint(await destinations(get)) === endpointPin, "API_EGRESS_DESTINATIONS_CHANGED");
     await kube(["-n", namespace, "patch", "networkpolicy", policy.metadata.name, "--type=json", "--patch-file=/dev/stdin", "-o", "name"], JSON.stringify([
       { op: "test", path: "/metadata/uid", value: policy.metadata.uid }, { op: "test", path: "/metadata/resourceVersion", value: policy.metadata.resourceVersion },
       { op: "test", path: "/spec", value: policy.spec }, { op: "replace", path: "/spec", value: after }]));

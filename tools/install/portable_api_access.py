@@ -9,7 +9,7 @@ import tempfile
 
 import portable_wizard as wizard
 from portable_local_history import LocalHistory
-from portable_operation import (INVALID, OperationPanel, Review, digest, invoke, prior,
+from portable_operation import (INVALID, UNRESOLVED, OperationPanel, Review, digest, invoke, prior,
                                 reconcile, witness, workspace)
 from portable_policy import fingerprint
 from portable_release_steps import target
@@ -34,7 +34,7 @@ def policy(config, params, mode, *extra):
 def local(config, mode, *args):
     raw = invoke(["node", "tools/deploy/reconcile-local-api-egress.mjs", mode, *args], 420,
                  kubeconfig=config["kubeconfig"], connection_binding=config.get("connection_binding"),
-                 user_bus=mode in ("install-timer", "timer-readback"))
+                 user_bus=mode in ("install-timer", "timer-readback"), keep=32 << 10)
     data = json.loads(raw, object_pairs_hook=wizard.unique_fields)
     wizard.require(data["status"] == "PASS", INVALID)
     return data
@@ -84,6 +84,13 @@ def prepare_local(config, folder, fields, proof):
     proof.update(plan=plan, endpoints=fingerprint(endpoints), edge=[])
     details = (f"Обновить правила kodex-system ({report['policyCount']}) для готовых узлов "
                f"{', '.join(report['endpointIPs'])} · TCP {report['endpointPorts']}.")
+    if proof["step"] == "reconcile":
+        rules = report["policyPins"]
+        wizard.require(len(rules) == report["policyCount"] and 5 <= len(rules) <= 9 and
+                       [{"name": p["name"], "uid": p["uid"]} for p in rules] == plan["policies"], INVALID)
+        proof["rules"] = rules
+        remaining = [p["name"] for p in rules if p["before"] != p["after"]]
+        details += ("\nИзменятся только правила " + ", ".join(remaining)) if remaining else "\nИзменений нет."
     if proof["step"] == "timer":
         details += ("\nВключить фоновую работу пользователя после выхода и запускать сверку "
                     "адресов API каждую минуту. Служба также запустится сразу.")
@@ -113,11 +120,48 @@ def run(config, folder, proof, apply):
     args = ["--plan", str(path), "--approved-plan-sha", pin, *proof["edge"]]
     timer = step == "timer"
     if apply:
-        local(config, "install-timer" if timer else "reconcile", *args,
+        pins = [] if timer else ["--reviewed-policies-sha256", fingerprint(proof["rules"])]
+        local(config, "install-timer" if timer else "reconcile", *args, *pins,
               "--reviewed-endpoints-sha256", proof["endpoints"])
+    if not timer:
+        args += ["--reviewed-endpoints-sha256", proof["endpoints"]]
     report = local(config, "timer-readback" if timer else "readback", *args)
     wizard.require(report["phase"] == ("OPERATOR_TIMER_VERIFIED" if timer else "EXACT_API_DESTINATIONS"), INVALID)
+    if "rules" in proof:
+        _, remaining = compare_rules(proof["rules"], report["policyPins"])
+        wizard.require(remaining == 0, INVALID)
     return report
+
+
+def compare_rules(reviewed, observed):
+    """Сверяет весь упорядоченный набор. Только точный начальный отрезок мог быть применён."""
+    changed = remaining = 0
+    wizard.require(len(reviewed) == len(observed), INVALID)
+    for before, now in zip(reviewed, observed):
+        if before == now:
+            remaining += int(before["before"] != before["after"])
+            continue
+        wizard.require(remaining == 0 and before["before"] != before["after"] and
+                       now["resourceVersion"] != before["resourceVersion"] and
+                       now == dict(before, before=before["after"], resourceVersion=now["resourceVersion"]), INVALID)
+        changed += 1
+    return changed, remaining
+
+
+def check_remainder(config, folder, identity, proof):
+    saved = folder / ("api-" + fingerprint(proof["plan"]) + ".json")
+    wizard.require(wizard.read_json(saved) == proof["plan"], INVALID)
+    current = dict(step="reconcile", cluster=identity[1], connection=digest(identity[0]))
+    prepare_local(config, folder, {}, current)
+    wizard.require(dict(current, rules=proof["rules"]) == proof, INVALID)
+    changed, remaining = compare_rules(proof["rules"], current["rules"])
+    if not remaining:
+        run(config, folder, proof, False)
+        return "VERIFIED", current, "Состояние подтверждено."
+    if not changed:
+        return "NOT_APPLIED", current, "Изменений нет. Заново проверьте и подтвердите план."
+    return "RESUMABLE", current, (f"Изменено правил — {changed}. Осталось — {remaining}. "
+                                  "Проверьте и подтвердите оставшиеся изменения.")
 
 
 def execute(action, fields, approved=None):
@@ -139,12 +183,31 @@ def execute(action, fields, approved=None):
                 proof = wizard.read_json(folder / (record["attempt"] + ".api.json"))
                 wizard.require(record["evidence"] == witness(digest(proof)) and proof["step"] == step and
                                proof["cluster"] == identity[1], INVALID)
+                if step == "reconcile" and "rules" in proof:
+                    state, current, message = check_remainder(config, folder, identity, proof)
+                    if record["state"] in UNRESOLVED:
+                        wizard.require(reconcile(folder, group, step, state, current, evidence=digest(proof)), INVALID)
+                    else:
+                        wizard.require(record["state"] == state and
+                                       (state == "VERIFIED" or record["proof"] == digest(current)), INVALID)
+                    return message + " Попытка " + record["attempt"]
                 result = run(config, folder, proof, False)
                 reconcile(folder, group, step, "VERIFIED", result, evidence=digest(proof))
                 return "Состояние подтверждено. Попытка " + record["attempt"]
         proof = dict(step=step, cluster=identity[1])
+        if step == "reconcile":
+            proof["connection"] = digest(identity[0])
         details = (prepare_policy(config, fields, proof) if step == "policy" else
                    prepare_local(config, folder, fields, proof))
+        if step == "reconcile":
+            group = history.latest()
+            record = prior(folder, group) if group else None
+            wizard.require(not record or record["state"] not in UNRESOLVED, "OPERATION_READBACK_REQUIRED")
+            if record and record["state"] == "RESUMABLE":
+                wizard.require(record["proof"] == digest(proof), INVALID)
+                details = "Продолжение попытки " + record["attempt"] + "\n" + details
+            elif record and record["state"] == "NOT_APPLIED":
+                details = "Новый план после попытки " + record["attempt"] + "\n" + details
         review = Review(step, f"{config['context']} · {identity[1]}\n{details}\n{folder}", (identity, digest(proof)))
         if action == "review":
             if step == "policy" and os.environ.get("KODEX_OWNER_APPROVED") != "true":
@@ -157,7 +220,7 @@ def execute(action, fields, approved=None):
             run(config, folder, proof, True)
             return "Применение и проверка завершены. Попытка " + attempt
 
-        return history.perform(digest(proof), review, approved, apply)
+        return history.perform(digest(proof), review, approved, apply, bind_remainder=step == "reconcile")
 
 
 class ApiAccessPanel(OperationPanel):
