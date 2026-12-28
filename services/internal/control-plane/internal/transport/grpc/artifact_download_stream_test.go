@@ -12,6 +12,7 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	repository "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/observability/artifactread"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -116,5 +117,39 @@ func TestArtifactDownloadRequiresAdmission(t *testing.T) {
 	}, time.Now)
 	if !reader.closed || status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("closed=%t code=%v", reader.closed, status.Code(err))
+	}
+}
+
+// TestArtifactDownloadAccessRecheckStage distinguishes a failure before metadata from a truncated
+// response after metadata, without changing the public status or sending any denied bytes.
+// TestArtifactDownloadAccessRecheckStage различает ошибку до отправки метаданных и обрыв после них.
+// Публичный статус сохраняется, запрещённые байты не передаются.
+func TestArtifactDownloadAccessRecheckStage(t *testing.T) {
+	for failAt, expected := range []string{artifactread.StageRecheckMetadata, artifactread.StageRecheckContent} {
+		checks, sent := 0, 0
+		reader := &downloadProbeReader{Reader: bytes.NewReader([]byte{1}), afterRead: func() {}}
+		download := repository.ArtifactDownload{
+			Artifact: entity.Artifact{FileName: "fixture.txt", SizeBytes: 1}, Reader: reader,
+			CheckAccess: func(context.Context) error {
+				checks++
+				if checks <= failAt {
+					return nil
+				}
+				diagnostic := artifactread.NewDiagnostic(artifactread.StageRecheckContent, artifactread.ClassPostgres, "53300")
+				return artifactread.WithAttempt(artifactread.WithFailure(errs.ErrUnavailable, diagnostic), 1, false)
+			},
+		}
+		err := sendArtifactDownload(t.Context(), download, func(frame *cp.DownloadArtifactResponse) error {
+			sent++
+			if len(frame.GetData()) != 0 {
+				t.Fatal("bytes sent after recheck failure")
+			}
+			return nil
+		}, time.Now)
+		d, ok := artifactread.From(err)
+		if !ok || d.Stage != expected || d.Class != artifactread.ClassPostgres || d.SQLState != "53300" || d.Attempt != 1 || d.RetryExhausted ||
+			!reader.closed || checks != failAt+1 || sent != failAt || status.Convert(err).String() != status.Convert(transportError(errs.ErrUnavailable)).String() {
+			t.Fatal("stream recheck changed public status, retry count, disclosure or diagnostic")
+		}
 	}
 }

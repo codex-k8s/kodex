@@ -13,6 +13,7 @@ import (
 	repository "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/observability/artifactread"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -510,6 +511,10 @@ func sendArtifactDownload(ctx context.Context, download repository.ArtifactDownl
 		return status.Error(codes.PermissionDenied, "artifact admission missing")
 	}
 	if err := download.CheckAccess(ctx); err != nil {
+		if diagnostic, ok := artifactread.From(err); ok && diagnostic.Stage == artifactread.StageRecheckContent {
+			diagnostic.Stage = artifactread.StageRecheckMetadata
+			err = artifactread.WithFailure(err, diagnostic)
+		}
 		return artifactDownloadTransportError(err)
 	}
 	if err := send(&controlplanev1.DownloadArtifactResponse{

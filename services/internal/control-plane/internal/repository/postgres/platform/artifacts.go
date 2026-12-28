@@ -1187,22 +1187,32 @@ func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, 
 			"revision_number": int64(0), "lock_head": false, "require_preview": purpose == "PREVIEW",
 		}
 		download.CheckAccess = func(checkCtx context.Context) error {
-			var currentArtifact, currentProject, currentRevision, scan string
-			err := repository.pool.QueryRow(checkCtx, queryArtifactsDownloadartifactSelectArtifactForGrant, args).
-				Scan(&currentArtifact, &currentProject, nil, &scan, &currentRevision, nil)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errs.ErrNotFound
-			}
-			if err != nil {
-				return errs.ErrUnavailable
-			}
-			if currentArtifact != artifactID || currentProject != projectID || currentRevision != revisionID || !artifactpolicy.ContentAdmitted(scan) {
-				return errs.ErrForbidden
-			}
-			return nil
+			row := repository.pool.QueryRow(checkCtx, queryArtifactsDownloadartifactSelectArtifactForGrant, args)
+			return checkDownloadAccessRow(row, artifactID, projectID, revisionID)
 		}
 	}
 	return download, nil
+}
+
+// checkDownloadAccessRow checks the original artifact, project, revision and scan state after commit.
+// The check must never restart the transaction that consumed the grant and recorded the audit.
+// checkDownloadAccessRow сверяет исходные файл, проект, ревизию и состояние сканирования после фиксации.
+// Такая проверка не запускает повторно транзакцию погашения разового допуска и записи аудита.
+func checkDownloadAccessRow(row pgx.Row, artifactID, projectID, revisionID string) error {
+	var currentArtifact, currentProject, currentRevision, scan string
+	err := row.Scan(&currentArtifact, &currentProject, nil, &scan, &currentRevision, nil)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errs.ErrNotFound
+	}
+	if err != nil {
+		diagnostic := artifactReadDiagnostic(artifactread.StageRecheckContent, err)
+		diagnostic.Attempt = 1
+		return artifactread.WithFailure(errs.ErrUnavailable, diagnostic)
+	}
+	if currentArtifact != artifactID || currentProject != projectID || currentRevision != revisionID || !artifactpolicy.ContentAdmitted(scan) {
+		return errs.ErrForbidden
+	}
+	return nil
 }
 
 // changeArtifactBinding requires a typed artifact/agent payload and expected version, reads the

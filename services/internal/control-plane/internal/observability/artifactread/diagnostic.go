@@ -61,6 +61,12 @@ const (
 	// StageRetry identifies exhaustion of the bounded artifact-read retry path rather than an additional resource action.
 	// StageRetry обозначает исчерпание ограниченных повторов чтения артефакта, а не дополнительное действие с ресурсом.
 	StageRetry = "RETRY_BUDGET"
+	// StageRecheckMetadata identifies a post-commit access check before any download metadata was sent.
+	// StageRecheckMetadata обозначает проверку доступа после фиксации допуска до отправки метаданных.
+	StageRecheckMetadata = "RECHECK_METADATA"
+	// StageRecheckContent identifies a post-commit access check before releasing a content chunk.
+	// StageRecheckContent обозначает проверку доступа после фиксации допуска перед отправкой части файла.
+	StageRecheckContent = "RECHECK_CONTENT"
 
 	// ClassUnknown is the normalized fallback when no supported failure class is available.
 	// ClassUnknown обозначает нормализованный запасной класс при отсутствии поддержанной категории отказа.
@@ -162,7 +168,7 @@ func normalize(value Diagnostic) Diagnostic {
 	switch value.Stage {
 	case StageScope, StageBegin, StageSelect, StageMetadata, StageEligibility,
 		StageRevision, StageGrantRef, StageGrantCreate, StageGrantConsume, StageContent,
-		StageStorage, StageAuditRef, StageAudit, StageCommit, StageRetry:
+		StageStorage, StageAuditRef, StageAudit, StageCommit, StageRetry, StageRecheckMetadata, StageRecheckContent:
 	default:
 		value.Stage = StageUnknown
 	}
