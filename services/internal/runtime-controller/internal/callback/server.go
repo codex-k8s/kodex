@@ -968,12 +968,22 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 		}
 	}
 	var result any
-	workflowCatalogInputRejected := false
 	startedAt := time.Now()
 	err = nil
 	// До запуска effect сохраняется только закрытая безопасная проекция.
 	// Если owner отклонил полномочия, сам инструмент не вызывается.
 	if err := server.recordToolCallPhase(request.Context(), input, params.Name, params.Arguments, nil, nil, rpc.ID, 0, 1); err != nil {
+		if params.Name == "get_workflow_catalog" {
+			failure := workflowReadFailure{"WORKFLOW_CATALOG_ADMISSION_FAILED", "The read was not started. Ask the operator to check access and activity recording."}
+			switch status.Code(err) {
+			case codes.Aborted:
+				failure = workflowReadFailure{"WORKFLOW_CATALOG_REPEAT_BLOCKED", "Duplicate or unsuccessful repeated request blocked. Check the original run's history."}
+			case codes.PermissionDenied, codes.NotFound, codes.Unauthenticated:
+				failure = workflowReadDiagnostic(params.Arguments, err)
+			}
+			server.writeWorkflowBlocker(writer, rpc.ID, failure)
+			return
+		}
 		server.writeMCPError(writer, rpc.ID, -32603, "Tool authorization unavailable")
 		return
 	}
@@ -1008,7 +1018,6 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 		result, err = server.launchWorkflow(request.Context(), input, params.Arguments, rpc.ID)
 	case "get_workflow_catalog":
 		err = validateWorkflowCatalogInput(params.Arguments)
-		workflowCatalogInputRejected = err != nil
 		if err == nil {
 			result, err = server.workflowCatalog(request.Context(), input, params.Arguments)
 		}
@@ -1065,6 +1074,14 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 			"tool", params.Name, "stage", "projection", "grpc_code", status.Code(projectionErr).String(),
 			"failure_class", controlFailureClass(projectionErr))
 	}
+	if params.Name == "get_workflow_catalog" && (err != nil || projectionErr != nil) {
+		failure := workflowReadDiagnostic(params.Arguments, err)
+		if projectionErr != nil {
+			failure = workflowReadFailure{"WORKFLOW_CATALOG_RECORDING_FAILED", "The catalog activity could not be recorded. Ask the operator to check activity recording."}
+		}
+		server.writeWorkflowBlocker(writer, rpc.ID, failure)
+		return
+	}
 	if projectionErr != nil {
 		err = errors.Join(err, projectionErr)
 	}
@@ -1074,12 +1091,6 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 		structured = map[string]any{"error_code": "TOOL_UNAVAILABLE", "retryable": false}
 		if params.Name == runtimecontract.PublicWebReadTool && projectionErr == nil {
 			structured = publicWebReadError(err)
-		}
-		if params.Name == "get_workflow_catalog" && workflowCatalogInputRejected && projectionErr == nil {
-			if guidance := workflowCatalogInputRecoveryGuidance(err); guidance != "" {
-				structured = map[string]any{"error_code": workflowCatalogInputInvalidCode, "retryable": true,
-					"guidance": guidance}
-			}
 		}
 		if runtimecontract.IsRuntimeFileTool(params.Name) && projectionErr == nil && errors.Is(err, errRuntimeFileInput) {
 			structured = map[string]any{"error_code": runtimeFileInputInvalidCode, "retryable": true,
@@ -2382,6 +2393,16 @@ func (server *Server) recordToolCallPhase(ctx context.Context, input runtimecont
 			if err != nil {
 				return err
 			}
+		}
+	}
+	if tool == "get_workflow_catalog" {
+		commitment, err := workflowCatalogRequestMAC(input, arguments)
+		if err != nil {
+			return err
+		}
+		parameters["catalogRequestMAC"] = commitment
+		if toolErr != nil {
+			safeResult = workflowReadDiagnostic(arguments, toolErr).code
 		}
 	}
 	if tool == "get_workflow_catalog" && revision == 2 && toolErr == nil {

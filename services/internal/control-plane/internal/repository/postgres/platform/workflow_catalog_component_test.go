@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,6 +121,7 @@ func TestExecutionWorkflowCatalogComponent(t *testing.T) {
 	}
 	lease := leases[0]
 	request := query.ExecutionWorkflowCatalog{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation")}
+	checkWorkflowReadAttempts(t, ctx, service, worker, request)
 	catalog, err := service.GetExecutionWorkflowCatalog(ctx, reader, request)
 	if err != nil || len(catalog.Items) != 1 {
 		t.Fatalf("discovery: %v count=%d", err, len(catalog.Items))
@@ -242,4 +244,52 @@ func TestExecutionWorkflowCatalogComponent(t *testing.T) {
 	if _, err = service.GetExecutionWorkflowCatalog(ctx, reader, active); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("closed origin remained readable: %v", err)
 	}
+}
+
+// checkWorkflowReadAttempts tests the database-backed admission limit, identical callback replay,
+// progress and independent pages on a real leased execution, without starting another workflow.
+// checkWorkflowReadAttempts проверяет устойчивый лимит, повтор callback, успешное чтение и разные
+// страницы в действующей аренде без запуска ещё одного процесса.
+func checkWorkflowReadAttempts(t *testing.T, ctx context.Context, service *serviceplatform.Service, worker value.Principal, lease query.ExecutionWorkflowCatalog) {
+	t.Helper()
+	worker.Permission = "platform.runtime.tool-call.record"
+	record := func(id, mac, state string, want error) {
+		t.Helper()
+		call := command.RunToolCallInput{LeaseRef: lease.LeaseRef, Fence: lease.Fence, Generation: lease.Generation, CallRef: "tcl_catalog_" + id, Tool: "get_workflow_catalog", CapabilityRef: "platform.run.launch", SafeParameters: map[string]any{catalogRequestKey: strings.Repeat(mac, 64)}, Revision: 1, State: state}
+		if state != "RUNNING" {
+			call.Revision = 2
+			call.SafeResult = "WORKFLOW_CATALOG_READ_UNAVAILABLE"
+			if state == "SUCCEEDED" {
+				call.SafeResult = "COMPLETED"
+			}
+		}
+		result, err := service.Execute(ctx, command.Command{Kind: command.RecordRunToolCall, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "catalog-tool-" + id + "-" + state}, Payload: call})
+		if !errors.Is(err, want) {
+			t.Fatalf("catalog %s %s: got %v, want %v", id, state, err, want)
+		}
+		if want == nil && (result.Event == nil || result.Event.ToolCall == nil || toolNotification(result.Event.ToolCall).SafeParameters[catalogRequestKey] != nil) {
+			t.Fatal("missing activity or private commitment in broadcast")
+		}
+		if id == "second" && state == "FAILED" && result.Event.ToolCall.SafeParameters["catalogBlocked"] != true {
+			t.Fatal("operator did not receive the repeat blocker")
+		}
+	}
+	record("first", "a", "RUNNING", nil)
+	record("first", "a", "FAILED", nil)
+	record("first", "a", "FAILED", nil)
+	record("first", "a", "RUNNING", errs.ErrConflict)
+	record("second", "a", "RUNNING", nil)
+	record("second", "a", "FAILED", nil)
+	record("third", "a", "RUNNING", errs.ErrConflict)
+	record("other", "b", "RUNNING", nil)
+	record("other", "b", "FAILED", nil)
+	record("fixed", "b", "RUNNING", nil)
+	record("fixed", "b", "SUCCEEDED", nil)
+	record("progress", "b", "RUNNING", nil)
+	record("progress", "b", "SUCCEEDED", nil)
+	record("concurrent1", "c", "RUNNING", nil)
+	record("concurrent2", "c", "RUNNING", nil)
+	record("concurrent3", "c", "RUNNING", errs.ErrConflict)
+	record("concurrent1", "c", "FAILED", nil)
+	record("concurrent2", "c", "FAILED", nil)
 }

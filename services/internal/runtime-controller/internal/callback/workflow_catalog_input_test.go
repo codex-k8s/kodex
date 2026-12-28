@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -26,6 +27,8 @@ type workflowCatalogInputClient struct {
 	activities []*cp.RecordRunToolCallRequest
 	ownerError error
 	failPhase  int64
+	denials    map[string]int
+	nextID     int
 }
 
 // GetExecutionWorkflowCatalog records an injected owner failure as one call, otherwise
@@ -46,6 +49,13 @@ func (c *workflowCatalogInputClient) GetExecutionWorkflowCatalog(ctx context.Con
 // RecordRunToolCall записывает activity pointers и при настройке отклоняет выбранную
 // phase с private audit canary; persistent event фактически не записывается.
 func (c *workflowCatalogInputClient) RecordRunToolCall(_ context.Context, request *cp.RecordRunToolCallRequest, _ ...grpc.CallOption) (*cp.RecordRunToolCallResponse, error) {
+	if c.denials != nil && request.Revision == 1 {
+		key, _ := request.SafeParameters.AsMap()["catalogRequestMAC"].(string)
+		if c.denials[key] >= 2 {
+			return nil, status.Error(codes.Aborted, "PRIVATE_OWNER_CANARY")
+		}
+		c.denials[key]++
+	}
 	c.activities = append(c.activities, request)
 	if request.Revision == c.failPhase {
 		return nil, status.Error(codes.Unavailable, "PRIVATE_AUDIT_CANARY")
@@ -80,7 +90,9 @@ func workflowCatalogInputCall(t *testing.T, server *Server, input runtimecontrac
 		t.Fatal("fixture encoding failed")
 	}
 	writer := httptest.NewRecorder()
-	server.callTool(writer, httptest.NewRequest("POST", "/mcp", nil), mcpRequest{ID: json.RawMessage(`"fixture"`), Params: params}, input)
+	client := server.control.Runtime.(*workflowCatalogInputClient)
+	client.nextID++
+	server.callTool(writer, httptest.NewRequest("POST", "/mcp", nil), mcpRequest{ID: json.RawMessage(strconv.Itoa(client.nextID)), Params: params}, input)
 	var response struct {
 		Result struct {
 			Structured map[string]any `json:"structuredContent"`
@@ -149,7 +161,7 @@ func TestWorkflowCatalogInputRecoveryLocalShape(t *testing.T) {
 					t.Fatal("recovery guidance omitted required boundary")
 				}
 			}
-			if len(client.activities) != 2 || client.activities[0].State != cp.RunToolCallState_RUN_TOOL_CALL_STATE_RUNNING || client.activities[1].State != cp.RunToolCallState_RUN_TOOL_CALL_STATE_FAILED || client.activities[1].SafeResult != "TOOL_UNAVAILABLE" || len(client.activities[1].SafeParameters.AsMap()) != 0 {
+			if len(client.activities) != 2 || client.activities[0].State != cp.RunToolCallState_RUN_TOOL_CALL_STATE_RUNNING || client.activities[1].State != cp.RunToolCallState_RUN_TOOL_CALL_STATE_FAILED || client.activities[1].SafeResult != workflowCatalogInputInvalidCode || len(client.activities[1].SafeParameters.AsMap()) != 1 {
 				t.Fatal("local recovery changed existing owner activity semantics")
 			}
 		})
@@ -168,7 +180,14 @@ func TestWorkflowCatalogInputRecoveryOwnerFailuresClosed(t *testing.T) {
 			server, input, client, args := workflowCatalogInputFixture(t)
 			client.ownerError = status.Error(code, "PRIVATE_OWNER_CANARY")
 			result := workflowCatalogInputCall(t, server, input, args)
-			if result["error_code"] != "TOOL_UNAVAILABLE" || result["retryable"] != false || result["guidance"] != nil || client.calls != 1 {
+			want := map[codes.Code]string{
+				codes.PermissionDenied: "WORKFLOW_CATALOG_ACCESS_UNAVAILABLE", codes.Unauthenticated: "WORKFLOW_CATALOG_ACCESS_UNAVAILABLE", codes.NotFound: "WORKFLOW_CATALOG_ACCESS_UNAVAILABLE",
+				codes.Aborted: "WORKFLOW_CATALOG_PIN_CONFLICT", codes.InvalidArgument: "WORKFLOW_CATALOG_REQUEST_REJECTED", codes.Unavailable: "WORKFLOW_CATALOG_READ_UNAVAILABLE", codes.DeadlineExceeded: "WORKFLOW_CATALOG_READ_UNAVAILABLE",
+			}[code]
+			if want == "" {
+				want = toolProjectionUnavailable
+			}
+			if result["error_code"] != want || result["retryable"] != false || result["guidance"] == nil || client.calls != 1 || len(client.activities) != 2 || client.activities[1].SafeResult != want {
 				t.Fatal("owner failure became recoverable or repeated")
 			}
 		})
@@ -199,7 +218,7 @@ func TestWorkflowCatalogInputRecoveryOwnerFailuresClosed(t *testing.T) {
 			server, input, client, args := workflowCatalogInputFixture(t)
 			change(client, args)
 			result := workflowCatalogInputCall(t, server, input, args)
-			if result["error_code"] != "TOOL_UNAVAILABLE" || result["retryable"] != false || result["guidance"] != nil || client.calls != 1 {
+			if result["error_code"] == workflowCatalogInputInvalidCode || result["retryable"] != false || result["guidance"] == nil || client.calls != 1 {
 				t.Fatal("projection or integrity failure acquired local input guidance")
 			}
 		})
@@ -216,7 +235,11 @@ func TestWorkflowCatalogInputRecoveryRequiresAcceptedAudit(t *testing.T) {
 		client.failPhase = phase
 		args["publication_read"] = nil
 		result := workflowCatalogInputCall(t, server, input, args)
-		if client.calls != 0 || result["retryable"] == true || result["error_code"] == "WORKFLOW_CATALOG_INPUT_INVALID" || result["guidance"] != nil {
+		want := "WORKFLOW_CATALOG_ADMISSION_FAILED"
+		if phase == 2 {
+			want = "WORKFLOW_CATALOG_RECORDING_FAILED"
+		}
+		if client.calls != 0 || result["retryable"] != false || result["error_code"] != want || result["guidance"] == nil {
 			t.Fatal("audit failure became corrective input guidance")
 		}
 	}
@@ -258,5 +281,86 @@ func TestWorkflowCatalogInputRecoveryRejectsJoinedMarker(t *testing.T) {
 		if workflowCatalogInputRecoveryGuidance(err) != "" {
 			t.Fatal("nonlocal or joined failure acquired corrective guidance")
 		}
+	}
+}
+
+// TestCatalogCommitmentSeparatesPagesAndModes covers semantic defaults, independent selectors,
+// invalid input, and fencing when the same query appears in another execution.
+// TestCatalogCommitmentSeparatesPagesAndModes проверяет значения по умолчанию, разные режимы,
+// ошибочный запрос и разделение одинакового запроса между исполнениями.
+func TestCatalogCommitmentSeparatesPagesAndModes(t *testing.T) {
+	_, input, _, args := workflowCatalogInputFixture(t)
+	seen := map[string]bool{}
+	for _, request := range []map[string]any{{}, {"query": "changed"}, {"query": nil}, {"page_token": "second"}, args, {"active_runs_read": publicationPins()}} {
+		digest, err := workflowCatalogRequestMAC(input, request)
+		if err != nil || len(digest) != 64 || seen[digest] {
+			t.Fatal("independent selectors shared a budget")
+		}
+		seen[digest] = true
+	}
+	canonical, _ := workflowCatalogRequestMAC(input, map[string]any{"query": "  ", "page_token": ""})
+	if !seen[canonical] {
+		t.Fatal("empty selector bypassed the limit")
+	}
+	page := args["publication_read"].(map[string]any)
+	page["offset_bytes"] = 0
+	digest, _ := workflowCatalogRequestMAC(input, args)
+	if !seen[digest] {
+		t.Fatal("explicit default bypassed the limit")
+	}
+	page["offset_bytes"] = 12
+	page["configuration_sha256"] = strings.Repeat("c", 64)
+	next, _ := workflowCatalogRequestMAC(input, args)
+	if seen[next] {
+		t.Fatal("pagination blocked")
+	}
+	input.LeaseFence += "new"
+	other, _ := workflowCatalogRequestMAC(input, args)
+	if next == other {
+		t.Fatal("commitment crossed execution fences")
+	}
+}
+
+// TestCatalogRepeatedReadBlocker simulates eight requests against a rejecting owner with
+// a two-admission limit. A different page can still be read, and no launch is dispatched.
+// TestCatalogRepeatedReadBlocker моделирует восемь вызовов при отказе владельца с двумя
+// допусками. Другая страница остаётся доступной, команда запуска не вызывается.
+func TestCatalogRepeatedReadBlocker(t *testing.T) {
+	server, input, client, args := workflowCatalogInputFixture(t)
+	client.denials = map[string]int{}
+	client.ownerError = status.Error(codes.Unavailable, "PRIVATE_OWNER_CANARY")
+	for i := range 8 {
+		result := workflowCatalogInputCall(t, server, input, args)
+		want := "WORKFLOW_CATALOG_READ_UNAVAILABLE"
+		if i >= 2 {
+			want = "WORKFLOW_CATALOG_REPEAT_BLOCKED"
+		}
+		if result["error_code"] != want || result["retryable"] != false || !strings.Contains(result["guidance"].(string), "never relaunch") {
+			t.Fatal("missing catalog blocker")
+		}
+	}
+	if client.calls != 2 || len(client.activities) != 4 {
+		t.Fatal("repeated denial reached the reader or created extra activity")
+	}
+	client.ownerError = nil
+	client.response = workflowCatalogFixture()
+	if result := workflowCatalogInputCall(t, server, input, map[string]any{}); result["error_code"] != nil {
+		t.Fatal("independent read was blocked")
+	}
+	if client.calls != 3 {
+		t.Fatal("independent selector lost its own admission")
+	}
+}
+
+// TestCatalogReadAndRecordingFailuresAreSeparate rejects publication of verified data when
+// the final audit write fails, without repeating the read.
+// TestCatalogReadAndRecordingFailuresAreSeparate запрещает выдачу проверенных данных при
+// сбое конечной записи аудита без повторного чтения.
+func TestCatalogReadAndRecordingFailuresAreSeparate(t *testing.T) {
+	server, input, client, args := workflowCatalogInputFixture(t)
+	client.failPhase = 2
+	result := workflowCatalogInputCall(t, server, input, args)
+	if client.calls != 1 || result["error_code"] != "WORKFLOW_CATALOG_RECORDING_FAILED" || result["configuration_page"] != nil || result["retryable"] != false {
+		t.Fatal("audit rejection disclosed the response or repeated the read")
 	}
 }

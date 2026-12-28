@@ -657,6 +657,28 @@ function fileReadPage(tool: NonNullable<RunActivityItem["toolCall"]>) {
     details: formatToolCode(value),
   };
 }
+function workflowCatalogFailure(
+  tool: NonNullable<RunActivityItem["toolCall"]>,
+) {
+  if (tool.tool !== "get_workflow_catalog" || tool.state !== "FAILED")
+    return undefined;
+  switch (tool.safeResult) {
+    case "WORKFLOW_CATALOG_ACCESS_UNAVAILABLE":
+    case "WORKFLOW_CATALOG_PIN_CONFLICT":
+    case "WORKFLOW_CATALOG_INPUT_INVALID":
+    case "WORKFLOW_CATALOG_REQUEST_REJECTED":
+    case "WORKFLOW_CATALOG_READ_UNAVAILABLE":
+    case "TOOL_UNAVAILABLE":
+      return [
+        t(`runs.workflowCatalogFailure.${tool.safeResult}`),
+        tool.safeParameters.catalogBlocked === true
+          ? t("runs.workflowCatalogFailure.blocked")
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+  }
+}
 function toolMetadata(tool: NonNullable<RunActivityItem["toolCall"]>) {
   const result = tool.safeResult.trim();
   if (
@@ -1865,6 +1887,12 @@ function time(value: string): string {
                       aria-hidden="true"
                     >
                       &nbsp;
+                    </p>
+                    <p
+                      v-else-if="workflowCatalogFailure(item.toolCall)"
+                      class="run-transcript__web"
+                    >
+                      {{ workflowCatalogFailure(item.toolCall) }}
                     </p>
                     <p
                       v-else-if="item.toolResult?.activity?.summary"

@@ -3121,6 +3121,21 @@ const ru = {
     fileReadEmpty: "Прочитан пустой файл.",
     fileReadEnd: "Достигнут конец файла.",
     fileReadMore: "В файле остались данные.",
+    workflowCatalogFailure: {
+      blocked: "Повтор этого запроса остановлен до следующего хода.",
+      WORKFLOW_CATALOG_ACCESS_UNAVAILABLE:
+        "Доступ к каталогу не подтверждён. Проверьте права сотрудника и доступ к проекту.",
+      WORKFLOW_CATALOG_PIN_CONFLICT:
+        "Версию публикации подтвердить не удалось. Проверьте исходный запуск в истории. Выбор новой версии требует подтверждения.",
+      WORKFLOW_CATALOG_INPUT_INVALID:
+        "Запрос к каталогу составлен неверно. Проверьте поля и исправьте запрос перед повтором.",
+      WORKFLOW_CATALOG_REQUEST_REJECTED:
+        "Каталог отклонил запрос. Проверьте параметры чтения и указатель страницы.",
+      WORKFLOW_CATALOG_READ_UNAVAILABLE:
+        "Чтение каталога прервалось. Проверьте доступность сервиса перед новым ходом.",
+      TOOL_UNAVAILABLE:
+        "Ответ каталога не подтверждён. Проверьте историю исходного запуска и не запускайте процесс повторно.",
+    },
     fileReadReceipt: "Технические сведения о чтении",
     fileReadShow: "Показать фрагмент",
     fileReadHide: "Скрыть фрагмент",
@@ -9645,6 +9660,21 @@ const en = {
     fileReadEmpty: "Read an empty file.",
     fileReadEnd: "Reached the end of the file.",
     fileReadMore: "More data remains in the file.",
+    workflowCatalogFailure: {
+      blocked: "Further attempts with this request are blocked for this turn.",
+      WORKFLOW_CATALOG_ACCESS_UNAVAILABLE:
+        "Catalog access could not be confirmed. Check agent permissions and project access.",
+      WORKFLOW_CATALOG_PIN_CONFLICT:
+        "The publication version could not be confirmed. Check the original run in the history. Confirm any new version explicitly.",
+      WORKFLOW_CATALOG_INPUT_INVALID:
+        "Invalid catalog request. Check the fields and correct the request before retrying.",
+      WORKFLOW_CATALOG_REQUEST_REJECTED:
+        "The catalog rejected the request. Check the read parameters and page cursor.",
+      WORKFLOW_CATALOG_READ_UNAVAILABLE:
+        "The catalog read was interrupted. Check service availability before a new turn.",
+      TOOL_UNAVAILABLE:
+        "The catalog response could not be verified. Check the original run in the history and avoid launching it again.",
+    },
     fileReadReceipt: "Technical read details",
     fileReadShow: "Show excerpt",
     fileReadHide: "Hide excerpt",

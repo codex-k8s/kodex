@@ -123,6 +123,10 @@ func (repository *Repository) Execute(ctx context.Context, input command.Command
 		if json.Unmarshal(storedPayload, &result) != nil {
 			return command.Result{}, errs.ErrConflict
 		}
+		// Квитанция начала чтения не даёт повторного допуска после рестарта контроллера.
+		if call, ok := input.Payload.(command.RunToolCallInput); ok && input.Kind == command.RecordRunToolCall && call.Tool == "get_workflow_catalog" && call.State == "RUNNING" {
+			return command.Result{}, errs.ErrConflict
+		}
 		if err := repository.validateImpactOwnerReceipt(ctx, tx, scope, input, result); err != nil {
 			return command.Result{}, err
 		}

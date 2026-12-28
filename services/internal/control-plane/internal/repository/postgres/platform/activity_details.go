@@ -96,6 +96,7 @@ func validActivityDetails(input command.RunToolCallInput) bool {
 func toolNotification(call *entity.RunToolCall) entity.RunToolCall {
 	notification := *call
 	notification.SafeParameters = maps.Clone(call.SafeParameters)
+	delete(notification.SafeParameters, catalogRequestKey)
 	delete(notification.SafeParameters, runtimecontract.UserActivityKey)
 	delete(notification.SafeParameters, "searchActivity")
 	delete(notification.SafeParameters, "workspaceActivity")
@@ -117,6 +118,7 @@ func (repository *Repository) restrictActivityDetails(ctx context.Context, tx pg
 			continue
 		}
 		params := tool.SafeParameters
+		delete(params, catalogRequestKey)
 		_, hadDetails := params[runtimecontract.UserActivityKey]
 		if !initiator {
 			*tool = toolNotification(tool)
