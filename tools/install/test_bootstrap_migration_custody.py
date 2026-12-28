@@ -22,12 +22,14 @@ from test_deployment_profile import BUNDLED
 
 
 class MigrationCustodyTests(unittest.TestCase):
+    previous_profile = 'web-with-mattermost'
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         old, _, _, _, _ = fixture()
-        self.set_job_profile(old, 'web-with-mattermost')
+        self.set_job_profile(old, self.previous_profile)
         self.old = old
         old[0]['metadata']['labels']['app.kubernetes.io/managed-by'] = 'kodex-install'
         old[0]['data']['release-lock.sha256'] = 'c' * 64

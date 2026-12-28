@@ -12,7 +12,7 @@ MATTERMOST_GATE_REQUEST:
     Kodex: {{.title}}
     {{.context}}
 
-    Ответьте в этой ветке: «одобрить», «отклонить», «изменения: комментарий» или «отменить».
+    Отправьте в эту ветку «одобрить», «отклонить» или «отменить».
 MATTERMOST_RUN_ACCEPTED:
   other: Задание принято. Выполнение и результат доступны в Control Center.
 MATTERMOST_GATE_RESOLVED:
@@ -21,7 +21,7 @@ MATTERMOST_GATE_STALE:
   other: Это решение уже принято в другой поверхности. Откройте актуальное состояние в Control Center.
 MATTERMOST_GATE_COMMAND_HELP:
   other: >-
-    Ответьте «одобрить», «отклонить», «изменения: комментарий» или «отменить».
+    Ответьте «одобрить», «отклонить» или «отменить».
 MATTERMOST_INBOUND_ROUTE_UNAVAILABLE:
   other: Для этого подключения не настроен единственный получатель входящих сообщений.
 MATTERMOST_EVENT_ALREADY_PROCESSED:

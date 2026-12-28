@@ -11,4 +11,12 @@ WHERE mapping.organization_id=@organization_id::uuid AND connection.ref=@connect
   AND connection.enabled AND connection.state IN ('CONNECTED','DEGRADED')
   AND mapping.state='ACTIVE' AND subject.active AND subject.kind='USER'
   AND mapping.external_team_ref=@team_ref AND mapping.external_channel_ref=@channel_ref AND mapping.external_user_digest=@user_digest
+  AND NOT EXISTS (
+      SELECT 1 FROM control_plane.interaction_message_receipts receipt
+      WHERE receipt.organization_id = mapping.organization_id
+        AND receipt.connection_id = mapping.connection_id
+        AND receipt.external_event_digest = @event_digest
+        AND (receipt.identity_id IS DISTINCT FROM mapping.id
+             OR receipt.subject_id IS DISTINCT FROM subject.id)
+  )
 FOR SHARE OF mapping,connection,subject,membership;

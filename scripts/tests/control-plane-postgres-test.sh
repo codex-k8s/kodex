@@ -26,6 +26,11 @@ upgrade_timeout=180s
 owner_timeout=120s
 owner_process_timeout=140s
 upgrade_test='^TestWorkflowReviewQAEvidenceForwardUpgrade$'
+if [[ "$test_pattern" == --mattermost-connected-upgrade || "$test_pattern" == --mattermost-absent-upgrade ]]; then
+  upgrade_test='^TestMattermostAbsentUpgrade$'
+  if [[ "$test_pattern" == --mattermost-connected-upgrade ]]; then upgrade_test='^TestMattermostConnectedUpgrade$'; fi
+  test_pattern=--review-qa-upgrade
+fi
 if [[ "$test_pattern" == --artifact-retention-grant-upgrade ]]; then
   upgrade_test='^TestArtifactRetentionGrantCatalogMigration$'
   test_pattern=--review-qa-upgrade

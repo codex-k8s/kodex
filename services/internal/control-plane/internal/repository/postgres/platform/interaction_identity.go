@@ -57,14 +57,10 @@ var queryInteractionIdentityRevoke string
 //go:embed sql/interaction_identity_list.sql
 var queryInteractionIdentityList string
 
-// queryInteractionIdentityResolve embeds exact active Mattermost
-// connection-version/team/channel/user-digest mapping to an active USER with organization
-// membership, under SHARE locks. It returns the mapped human identity/role; a caller-supplied user
-// locator alone is not sufficient.
-// queryInteractionIdentityResolve встраивает exact active Mattermost
-// connection-version/team/channel/user-digest mapping к active USER с organization membership под
-// SHARE locks. Возвращает mapped human identity/role; одного caller-supplied user locator
-// недостаточно.
+// queryInteractionIdentityResolve locks an active connection, mapping, user and membership.
+// An event consumed under another binding cannot reuse either a command or a delivery receipt.
+// queryInteractionIdentityResolve блокирует активные подключение, привязку, пользователя и членство.
+// После смены привязки старое событие не получает ни квитанцию команды, ни квитанцию доставки.
 //
 //go:embed sql/interaction_identity_resolve.sql
 var queryInteractionIdentityResolve string
@@ -238,7 +234,9 @@ func (repository *Repository) ListInteractionIdentities(ctx context.Context, pri
 func (repository *Repository) resolveInteractionIdentity(ctx context.Context, tx pgx.Tx, current scope, input command.InteractionMessageInput) (scope, error) {
 	human := current
 	err := tx.QueryRow(ctx, queryInteractionIdentityResolve, pgx.StrictNamedArgs{"organization_id": current.organizationID,
-		"connection_ref": input.ConnectionRef, "team_ref": input.ExternalTeamRef, "channel_ref": input.ExternalChannelRef, "user_digest": input.ExternalUserDigest}).Scan(&human.actorID, &human.actorRef, &human.actorName, &human.role, &human.interactionIdentityID)
+		"connection_ref": input.ConnectionRef, "team_ref": input.ExternalTeamRef, "channel_ref": input.ExternalChannelRef, "user_digest": input.ExternalUserDigest,
+		"event_digest": interactionDigest(input.ConnectionRef, input.ExternalEventRef),
+	}).Scan(&human.actorID, &human.actorRef, &human.actorName, &human.role, &human.interactionIdentityID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return scope{}, errs.ErrForbidden
 	}

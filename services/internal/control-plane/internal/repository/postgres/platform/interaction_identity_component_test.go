@@ -168,6 +168,27 @@ WHERE run.organization_id=$1::uuid AND run.ref=$2 ORDER BY node.id LIMIT 1 RETUR
 		t.Fatal("mapped member acquired gateway gate authority")
 	}
 	_ = tx.Rollback(ctx)
+	t.Run("event_from_previous_binding", func(t *testing.T) {
+		acceptor := interactionDeliveryFixturePrincipal(t, ctx, repository, "platform.interactions.messages.accept")
+		replay := message
+		replay.ExternalEventRef, replay.ExternalPostRef, replay.ExternalRootPostRef = "ack-event", "ack-post", "ack-root"
+		replay.Message = "Prepare bounded result"
+		for _, key := range []string{"ack-accept", "ack-replay-after-rebind"} {
+			result, err := service.Execute(ctx, command.Command{Kind: command.AcceptInteractionMessage, Principal: acceptor,
+				Mutation: value.Mutation{IdempotencyKey: key}, Payload: replay})
+			if !errors.Is(err, errs.ErrForbidden) || result.Run != nil || result.Runtime != nil {
+				t.Errorf("previous event replay with %s returned run=%t runtime=%t err=%v", key, result.Run != nil, result.Runtime != nil, err)
+			}
+		}
+		var receipts, acks int
+		err = pool.QueryRow(ctx, `SELECT count(DISTINCT r.id),count(d.id)
+FROM control_plane.interaction_message_receipts r JOIN control_plane.integration_connections c ON c.id=r.connection_id
+LEFT JOIN control_plane.interaction_deliveries d ON d.acceptance_receipt_id=r.id
+WHERE c.ref=$1 AND r.external_event_digest=$2`, connectionRef, interactionDigest(connectionRef, replay.ExternalEventRef)).Scan(&receipts, &acks)
+		if err != nil || receipts != 1 || acks != 1 {
+			t.Fatal("duplicate receipt or acknowledgement after reconnect")
+		}
+	})
 	for _, capability := range []string{"mattermost.notifications", "mattermost.result_mirror"} {
 		t.Run(capability, func(t *testing.T) {
 			testInteractionDeliveryApproval(t, ctx, repository, pool, owner, connectionRef, ackRunRef, capability)

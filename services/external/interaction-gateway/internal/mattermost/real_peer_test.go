@@ -30,11 +30,12 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// TestLocalMattermostPeer exercises the production adapter against an isolated Mattermost server,
-// using a synthetic owner admission and exact REST readback for both notification audiences.
-// TestLocalMattermostPeer проверяет штатный адаптер с изолированным Mattermost, синтетическим
-// допуском владельца и точным REST-чтением результата для обеих аудиторий уведомлений.
+// TestLocalMattermostPeer verifies provider-side TLS, real delivery readback and separate
+// inbound and gate subscriptions against a disposable server with synthetic owner admission.
+// TestLocalMattermostPeer проверяет TLS, чтение реальных доставок и раздельные подписки
+// на сообщения и решения у одноразового сервера с тестовым допуском владельца.
 func TestLocalMattermostPeer(t *testing.T) {
+	t.Setenv("SSL_CERT_FILE", "/fixture/server.crt")
 	const hostname = "mattermost.fixture.test"
 	const base = "https://" + hostname + ":8443"
 	cert, err := os.ReadFile("/fixture/server.crt")
@@ -172,6 +173,8 @@ func TestLocalMattermostPeer(t *testing.T) {
 	if err != nil {
 		t.Fatal("fixture proxy URL")
 	}
+	adapter.proxy = proxyURL
+	verified := make(chan string, 64)
 	var providerWrites, tls13Writes atomic.Int64
 	adapter.newTransport = func(endpoint *url.URL) http.RoundTripper {
 		transport := adapter.defaultTransport(endpoint).(*http.Transport)
@@ -183,19 +186,28 @@ func TestLocalMattermostPeer(t *testing.T) {
 				providerWrites.Add(1)
 			}
 			response, err := transport.RoundTrip(request)
+			if request.Method == http.MethodGet && strings.HasPrefix(request.URL.Path, "/api/v4/posts/") && err == nil && response.StatusCode == http.StatusOK {
+				select {
+				case verified <- strings.TrimPrefix(request.URL.Path, "/api/v4/posts/"):
+				default:
+					response.Body.Close()
+					return nil, errUnavailable
+				}
+			}
 			if write && err == nil && response.TLS != nil && response.TLS.Version == tls.VersionTLS13 {
 				tls13Writes.Add(1)
 			}
 			return response, err
 		})
 	}
+	credential := &cp.IntegrationCredentialRevision{Ref: "credential-fixture", Revision: 1, SecretRef: credentialSecretPrefix + "peer-token", SecretUid: "00000000-0000-4000-8000-000000000001", SecretResourceVersion: "1", ContentSha256: hex.EncodeToString(tokenDigest[:])}
 	for _, audience := range []string{"project", "direct"} {
 		t.Run(audience, func(t *testing.T) {
 			claim := systemDeliveryFixture(t, adapter)
 			claim.BaseUrl, claim.TeamName, claim.ChannelName = "https://"+hostname, "delivery-fixture", "notification-fixture"
 			claim.CapabilityKey, claim.SourceCapabilityKey, claim.ApprovalGateRef, claim.ApprovalGateVersion = integrationpackage.MattermostNotificationKey, "", "", 0
 			claim.Lease = &cp.WorkLease{Ref: "lease_fixture", Fence: "fence_fixture", Generation: 1}
-			claim.CredentialDescriptor = &cp.IntegrationCredentialRevision{Ref: "credential-fixture", Revision: 1, SecretRef: credentialSecretPrefix + "peer-token", SecretUid: "00000000-0000-4000-8000-000000000001", SecretResourceVersion: "1", ContentSha256: hex.EncodeToString(tokenDigest[:])}
+			claim.CredentialDescriptor = credential
 			snap := integrationpackage.MattermostNotificationSnapshot{SubscriptionRef: "mns_fixture", SubscriptionVersion: 1, ScopeDigest: strings.Repeat("c", 64), EventType: "TEST", ProjectRef: "prj_fixture", PublicOrigin: "https://control.example.test", ExpiresAt: time.Now().UTC().Add(time.Hour)}
 			if audience == "direct" {
 				snap.RecipientUserID, snap.BindingTeamID, snap.BindingChannelID = recipient.ID, team.ID, channel.ID
@@ -287,6 +299,29 @@ func TestLocalMattermostPeer(t *testing.T) {
 			}
 			t.Log("Exact post persisted once and all adapter writes negotiated TLS 1.3")
 		})
+	}
+	peer := peerChannel{adapter: adapter, credential: credential, base: "https://" + hostname, channel: channel.ID, team: team.ID, bot: bot.UserID, author: admin.ID, verified: verified}
+	peer.post = func(message, root string) string {
+		var post oid
+		call("POST", "/posts", map[string]string{"channel_id": channel.ID, "message": message, "root_id": root}, adminToken, 201, &post)
+		return post.ID
+	}
+	peer.read = func(id string) peerPost {
+		var post peerPost
+		call("GET", "/posts/"+id, nil, access.Token, 200, &post)
+		return post
+	}
+	otherPassword := password()
+	call("POST", "/users", map[string]string{"email": "other@example.test", "username": "fixture-other", "password": otherPassword}, adminToken, 201, nil)
+	other := call("POST", "/users/login", map[string]string{"login_id": "fixture-other", "password": otherPassword}, "", 200, nil).Get("Token")
+	if other == "" {
+		t.Fatal("missing participant session")
+	}
+	call("POST", "/posts", map[string]string{"channel_id": channel.ID, "message": "no channel membership"}, other, http.StatusForbidden, nil)
+	writes, protected := providerWrites.Load(), tls13Writes.Load()
+	peer.exercise(t)
+	if providerWrites.Load()-writes != 3 || tls13Writes.Load()-protected != 3 {
+		t.Fatal("unexpected effect count or unprotected request")
 	}
 }
 

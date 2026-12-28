@@ -19,8 +19,11 @@ from test_bootstrap_upgrade import controller_defaults
 
 
 class MigrationRolloutTests(unittest.TestCase):
+    previous_profile = fixtures.MigrationCustodyTests.previous_profile
+
     def setUp(self):
         fixture = fixtures.MigrationCustodyTests()
+        fixture.previous_profile = self.previous_profile
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         self.fixture = fixture
@@ -270,6 +273,12 @@ class MigrationRolloutTests(unittest.TestCase):
         self.state.namespace_uid = uuid(998)
         with self.assertRaisesRegex(Rejected, 'COMPLETION_CLUSTER_IDENTITY_MISMATCH'):
             self.verify()
+
+
+class WebOnlyMigrationRolloutTests(MigrationRolloutTests):
+    """Те же проверки частичной замены и потерянного ответа для установки без Mattermost."""
+
+    previous_profile = 'web-only'
 
 
 if __name__ == '__main__':
