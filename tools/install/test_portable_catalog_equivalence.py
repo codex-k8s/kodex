@@ -179,7 +179,7 @@ class MemoryRepository(RepositoryReader):
 
     def do_DELETE(self):
         entry = self.server.objects.get(self.key)
-        if self.server.denied or not entry:
+        if self.server.denied or getattr(self.server, "deny_delete", False) or not entry:
             self.send_error(403)
             return
         receipt = entry[0]
@@ -187,6 +187,8 @@ class MemoryRepository(RepositoryReader):
             allowed = self.headers.get("If-Match") == '"' + receipt["etag"] + '"'
         else:
             allowed = self.params.get("versionId") == [receipt["versionId"]]
+            if self.server.bucket == RESTORED:
+                allowed = allowed and self.headers.get("If-Match") == receipt["etag"]
         if not allowed:
             self.send_error(412)
             return
@@ -219,6 +221,9 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
 
     def test_targets(self):
         self.sandbox("targets")
+
+    def test_cleanup(self):
+        self.sandbox("cleanup")
 
     def test_preflight(self):
         self.sandbox("preflight")
@@ -297,7 +302,7 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
     def start_fixture(self):
         self.assertEqual(Path.cwd(), Path("/tmp"))
         self.assertEqual(if_nameindex(), [(1, "lo")])
-        self.assertIn(self.case, ("backup", "drill", "verify", "targets", "preflight", "create", "retention", "acl", "database"))
+        self.assertIn(self.case, ("backup", "drill", "verify", "targets", "cleanup", "preflight", "create", "retention", "acl", "database"))
         self.assertTrue(BINARY.is_file() and os.stat("/etc/ssl").st_dev != os.stat("/etc").st_dev)
         self.assertEqual(Path(__file__).parent, Path("/src/tools/install"))
         os.umask(0o077)
@@ -314,7 +319,7 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
         self.server = HTTPServer(("127.0.0.1", 0), MemoryRepository)
         self.server.bucket = BUCKET
         self.server.denied = False
-        self.server.methods = ("GET", "HEAD") if self.case not in ("verify", "create", "retention") else (
+        self.server.methods = ("GET", "HEAD") if self.case not in ("verify", "create", "retention", "cleanup") else (
             "GET", "HEAD", "PUT", "DELETE")
         self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         self.server.objects, self.server.calls, self.server.corrupt = documents(), [], None
@@ -338,7 +343,7 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
             del env["BACKUP_CONTROLLER_REPOSITORY_CREDENTIALS_FILE"]
         if action not in ("preflight-restore", "list-verified") and self.case not in ("retention", "create"):
             env["BACKUP_CONTROLLER_BACKUP_ID"] = BACKUP
-        if action in ("inspect-restore-drill", "inspect-restore-targets", "inspect-restore-cleanup"):
+        if action in ("inspect-restore-drill", "inspect-restore-targets", "inspect-restore-cleanup", "cleanup-restore-drill"):
             env.update(BACKUP_CONTROLLER_RESTORE_ID="rehearsal", BACKUP_CONTROLLER_EXPECTED_APPROVAL_ID="approval",
                        BACKUP_CONTROLLER_EXPECTED_TARGET_SHA256=target)
         env.update(extra or {})
@@ -446,8 +451,10 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
         self.assertEqual(Path("/etc/hosts").read_text(), "127.0.0.1 localhost " + SERVICE + " " + " ".join(DATABASE_HOSTS) + "\n")
         # Точный адрес ограничен политикой тестового профиля. Здесь он всегда loopback,
         # сеть узла недоступна, в запросах используются только вымышленные реквизиты.
-        endpoint = HTTPServer(("127.0.0.1", 8333), RepositoryReader)
+        endpoint = HTTPServer(("127.0.0.1", 8333), MemoryRepository)
         endpoint.bucket, endpoint.methods = RESTORED, ("GET", "HEAD")
+        if self.case == "cleanup":
+            endpoint.methods += ("DELETE",)
         endpoint.objects, endpoint.denied, endpoint.corrupt = {}, False, None
         endpoint.calls = self.server.calls
         thread = threading.Thread(target=endpoint.serve_forever)
@@ -472,6 +479,47 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
                                       expiresAt=expires, targetSetSha256=self.target)))
         PROOF.chmod(0o400)
 
+    def check_cleanup(self, restored, entry, extra):
+        action = "cleanup-restore-drill"
+        key = restored["key"]
+        source = self.server.objects.copy()
+        expected = dict(operation=action, state="EMPTY", remainingObjects=0)
+        self.actions = panel.ACTIONS | panel.CLEANUP_ACTIONS
+        self.assertTrue(self.button(action).instate(("disabled",)))
+
+        def preview():
+            self.console("inspect-restore-drill", target=self.target)
+            return self.console("inspect-restore-cleanup", target=self.target, append=True, extra=extra)
+
+        self.assertEqual(preview()["remainingObjects"], 1)
+        self.assertIn("S3 · 1", self.invoke("inspect-restore-cleanup", "ok"))
+        self.server.calls.clear()
+        self.invoke(action, "cancel")
+        self.assertEqual(self.endpoint.objects, {key: entry})
+        # Обе ветви повторяют проверку перед записью и независимо читают результат после неё.
+        preview()
+        self.assertEqual(self.console(action, target=self.target, extra=extra, append=True), expected)
+        self.assertEqual(self.console("inspect-restore-cleanup", target=self.target, extra=extra, append=True),
+                         dict(expected, operation="inspect-restore-cleanup"))
+        self.assertEqual(self.endpoint.objects, {})
+        self.assertEqual([call for call in self.expected if call[0] == "DELETE" and call[1] != LOCK],
+                         [("DELETE", key, None, [restored["versionId"]])])
+        self.endpoint.objects[key] = entry
+        self.assertIn("Очистка подтверждена", self.invoke(action, "ok"))
+        self.assertEqual(self.endpoint.objects, {})
+        self.assertTrue(self.button(action).instate(("disabled",)))
+        # Модель утраты права удаления с сохранённым чтением.
+        self.endpoint.objects[key] = entry
+        self.endpoint.deny_delete = True
+        preview()
+        self.invoke("inspect-restore-cleanup", "ok")
+        preview()
+        self.console(action, ok=False, target=self.target, extra=extra, append=True)
+        self.assertIn("Очистка не подтверждена", self.invoke(action, "ok"))
+        self.assertTrue(self.button(action).instate(("disabled",)))
+        self.assertEqual(self.endpoint.objects, {key: entry})
+        self.assertEqual(self.server.objects, source)
+
     def check_targets(self):
         extra = dict(BACKUP_CONTROLLER_RESTORE_TARGETS_FILE=str(TARGETS))
         drill = json.loads(self.server.objects[BASE + "restore-drills/rehearsal.json"][1])
@@ -492,6 +540,8 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
             return
         self.endpoint.objects[restored["key"]] = entry
         extra["BACKUP_CONTROLLER_RESTORE_APPROVAL_FILE"] = str(PROOF)
+        if self.case == "cleanup":
+            return self.check_cleanup(restored, entry, extra)
         for action, state in (("inspect-restore-targets", "RESTORED_CONTENT_PRESENT"),
                               ("inspect-restore-cleanup", "REMAINING")):
             self.console("inspect-restore-drill", target=self.target)
@@ -775,7 +825,7 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
         entry = next(w for w in descendants(recovery) if isinstance(w, ttk.Combobox))
         entry.set("Стенд")
         self.target = TARGET
-        if self.case in ("targets", "preflight"):
+        if self.case in ("targets", "preflight", "cleanup"):
             self.setup_targets()
             self.frame = recovery
             self.fill("Цели · targets.json", TARGETS)
@@ -817,7 +867,7 @@ class CatalogEquivalence(NetworkTools, unittest.TestCase):
         if self.case == "verify":
             self.verify_candidate(pin)
             return
-        if self.case in ("targets", "preflight"):
+        if self.case in ("targets", "preflight", "cleanup"):
             self.check_targets()
             return
         if self.case == "backup":
