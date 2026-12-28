@@ -4532,11 +4532,6 @@ onBeforeUnmount(() => {
   display: flex;
   overflow: hidden;
 }
-.run-page-body :deep(.modal--full .modal__footer:empty),
-.run-page-body :deep(.modal--xl .modal__footer:empty),
-.run-page-body :deep(.modal--lg .modal__footer:empty) {
-  display: none;
-}
 @media (prefers-reduced-motion: reduce) {
   .run-toolbar-action--attention {
     animation: none;

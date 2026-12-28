@@ -153,6 +153,9 @@ onBeforeUnmount(() => {
 .modal__footer {
   overflow-wrap: anywhere;
 }
+.modal__footer:empty {
+  display: none;
+}
 .modal__footer > :slotted(*) {
   max-width: 100%;
 }

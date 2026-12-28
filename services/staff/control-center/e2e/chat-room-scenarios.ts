@@ -249,6 +249,7 @@ export async function chatRoomScenario(
   }
   await button("Создать беседу").click();
   await modal.getByLabel("Название беседы").fill(room.title);
+  await expect(modal.locator(".modal__footer")).toBeHidden();
   if (await modal.locator("select").count())
     await modal.locator("select").selectOption(projectRef);
   for (const entry of [peer, bot, second])
