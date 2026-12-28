@@ -320,6 +320,8 @@ ARTIFACT_UPLOADED:
   other: File uploaded
 ARTIFACT_DOWNLOADED:
   other: File downloaded
+CHAT_OVERVIEW_READ:
+  other: "Read a conversation in chat overview mode"
 CHAT_SHARE_PRIVATE:
   other: Chat sharing disabled
 CHAT_SHARE_PROJECT:
@@ -960,6 +962,10 @@ PERMISSION_AGENT_AVATAR_MANAGE_NAME:
   other: Manage AI employee avatars
 PERMISSION_AGENT_AVATAR_MANAGE_DESCRIPTION:
   other: Set and remove a prepared image artifact for an assigned AI employee
+PERMISSION_CHAT_OVERVIEW_NAME:
+  other: "View other users’ chats"
+PERMISSION_CHAT_OVERVIEW_DESCRIPTION:
+  other: "Allow an administrator to read agent conversations in accessible projects without granting file access."
 PERMISSION_PROVIDER_ROUTE_APPROVE_NAME:
   other: "Review provider routes"
 PERMISSION_PROVIDER_ROUTE_APPROVE_DESCRIPTION:

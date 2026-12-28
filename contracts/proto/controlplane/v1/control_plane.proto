@@ -3155,6 +3155,7 @@ message SharedChatMessage {
 message SharedChatPage {
   repeated SharedChat items = 1;
   string next_cursor = 2;
+  bool can_overview = 3;
 }
 message SharedChatHistory {
   SharedChat chat = 1;
@@ -3165,11 +3166,13 @@ message ListSharedChatsRequest {
   string search = 1;
   string cursor = 2;
   string project_ref = 3;
+  bool overview = 4;
 }
 message ListSharedChatsResponse { SharedChatPage page = 1; }
 message ReadSharedChatRequest {
   string session_ref = 1;
   string cursor = 2;
+  bool overview = 3;
 }
 message ReadSharedChatResponse { SharedChatHistory history = 1; }
 message GetChatShareRequest { string session_ref = 1; }

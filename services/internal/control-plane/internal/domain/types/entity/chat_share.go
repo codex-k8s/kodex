@@ -40,8 +40,9 @@ type SharedChatMessage struct {
 // SharedChatPage describes one ordered page with an optional cursor.
 // SharedChatPage описывает страницу с курсором.
 type SharedChatPage struct {
-	Items      []SharedChat
-	NextCursor string
+	CanOverview bool
+	Items       []SharedChat
+	NextCursor  string
 }
 
 // SharedChatHistory describes the current text window and its origin.

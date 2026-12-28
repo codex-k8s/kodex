@@ -22510,8 +22510,9 @@ type SharedChatMessage struct {
 
 // SharedChatPage defines model for SharedChatPage.
 type SharedChatPage struct {
-	Items      []SharedChat `json:"items"`
-	NextCursor *string      `json:"nextCursor,omitempty"`
+	CanOverview bool         `json:"canOverview"`
+	Items       []SharedChat `json:"items"`
+	NextCursor  *string      `json:"nextCursor,omitempty"`
 }
 
 // ShippedIntegrationDefinitionCopySource defines model for ShippedIntegrationDefinitionCopySource.
@@ -24352,6 +24353,8 @@ type ReplaceChatPinsParams struct {
 
 // ListSharedChatsParams defines parameters for ListSharedChats.
 type ListSharedChatsParams struct {
+	// Overview Только для уполномоченного просмотра чужих чатов
+	Overview   *bool      `form:"overview,omitempty" json:"overview,omitempty"`
 	Search     *string    `form:"search,omitempty" json:"search,omitempty"`
 	ProjectRef *OpaqueRef `form:"projectRef,omitempty" json:"projectRef,omitempty"`
 	Cursor     *string    `form:"cursor,omitempty" json:"cursor,omitempty"`
@@ -24359,7 +24362,9 @@ type ListSharedChatsParams struct {
 
 // ReadSharedChatParams defines parameters for ReadSharedChat.
 type ReadSharedChatParams struct {
-	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+	// Overview Только для уполномоченного просмотра чужих чатов
+	Overview *bool   `form:"overview,omitempty" json:"overview,omitempty"`
+	Cursor   *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
 // ReplaceChatShareParams defines parameters for ReplaceChatShare.
@@ -37792,6 +37797,19 @@ func (siw *ServerInterfaceWrapper) ListSharedChats(w http.ResponseWriter, r *htt
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListSharedChatsParams
 
+	// ------------- Optional query parameter "overview" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "overview", r.URL.Query(), &params.Overview, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "overview"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "overview", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "search" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "search", r.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -37865,6 +37883,19 @@ func (siw *ServerInterfaceWrapper) ReadSharedChat(w http.ResponseWriter, r *http
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ReadSharedChatParams
+
+	// ------------- Optional query parameter "overview" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "overview", r.URL.Query(), &params.Overview, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "overview"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "overview", Err: err})
+		}
+		return
+	}
 
 	// ------------- Optional query parameter "cursor" -------------
 

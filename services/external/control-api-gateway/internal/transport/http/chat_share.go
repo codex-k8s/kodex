@@ -14,14 +14,14 @@ import (
 // ListSharedChats Returns only personal chats currently shared with the actor.
 // ListSharedChats Возвращает только личные чаты, доступные читателю.
 func (server *Server) ListSharedChats(w http.ResponseWriter, r *http.Request, params generated.ListSharedChatsParams) {
-	response, err := server.control.Query.ListSharedChats(r.Context(), &controlplanev1.ListSharedChatsRequest{Search: stringValue(params.Search), Cursor: stringValue(params.Cursor), ProjectRef: stringValue(params.ProjectRef)})
+	response, err := server.control.Query.ListSharedChats(r.Context(), &controlplanev1.ListSharedChatsRequest{Overview: boolValue(params.Overview), Search: stringValue(params.Search), Cursor: stringValue(params.Cursor), ProjectRef: stringValue(params.ProjectRef)})
 	writeSharedChat(w, response.GetPage(), err)
 }
 
 // ReadSharedChat Reads a page of conversation text without granting execution access.
 // ReadSharedChat Читает страницу переписки без прав на исполнение.
 func (server *Server) ReadSharedChat(w http.ResponseWriter, r *http.Request, sessionRef generated.SessionRef, params generated.ReadSharedChatParams) {
-	response, err := server.control.Query.ReadSharedChat(r.Context(), &controlplanev1.ReadSharedChatRequest{SessionRef: sessionRef, Cursor: stringValue(params.Cursor)})
+	response, err := server.control.Query.ReadSharedChat(r.Context(), &controlplanev1.ReadSharedChatRequest{Overview: boolValue(params.Overview), SessionRef: sessionRef, Cursor: stringValue(params.Cursor)})
 	writeSharedChat(w, response.GetHistory(), err)
 }
 

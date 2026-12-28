@@ -77,6 +77,16 @@ const providerRouteDecisionFixtureVersion int64 = 20261222000200
 //go:embed testdata/provider_route_decisions_catalog.json
 var providerRouteDecisionCatalogJSON []byte
 
+// chatOverviewFixtureVersion identifies the organization-level chat oversight grant.
+// chatOverviewFixtureVersion определяет схему с правом обзора чатов в организации.
+const chatOverviewFixtureVersion int64 = 20261228000100
+
+// chatOverviewCatalogJSON pins both catalog profiles and the updated Goose history.
+// chatOverviewCatalogJSON закрепляет оба профиля каталога и новую историю Goose.
+//
+//go:embed testdata/chat_overview_catalog.json
+var chatOverviewCatalogJSON []byte
+
 // chatSharesFixtureVersion records the chat audience schema.
 // chatSharesFixtureVersion фиксирует схему с доступом к личным чатам.
 const chatSharesFixtureVersion int64 = 20261224000200
@@ -280,6 +290,8 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 		raw = resultPurgeCatalogPinJSON
 	case privateChatFixtureVersion:
 		raw = privateChatCatalogPinJSON
+	case chatOverviewFixtureVersion:
+		raw = chatOverviewCatalogJSON
 	case chatSharesFixtureVersion:
 		raw = chatSharesCatalogJSON
 	case probeDiagnosticsFixtureVersion:
@@ -329,7 +341,7 @@ func usesWorkspaceReleaseCatalog(version int64) bool {
 		version == runtimeInspectionFixtureVersion || version == providerModelProbeFixtureVersion ||
 		version == queuedWorkflowInitialStepFixtureVersion || version == resultPurgeFixtureVersion || version == agentFileLimitsFixtureVersion ||
 		version == sessionDeliveryLimitsFixtureVersion || version == privateChatFixtureVersion || version == providerRouteDecisionFixtureVersion || version == installationBackupFixtureVersion || version == skillFileVisibilityFixtureVersion || version == backupRehearsalFixtureVersion || version == availabilityFixtureVersion ||
-		version == runtimeFileRunTargetFixtureVersion || version == projectFileFoldersFixtureVersion || version == probeDiagnosticsFixtureVersion || version == chatSharesFixtureVersion
+		version == runtimeFileRunTargetFixtureVersion || version == projectFileFoldersFixtureVersion || version == probeDiagnosticsFixtureVersion || version == chatSharesFixtureVersion || version == chatOverviewFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.

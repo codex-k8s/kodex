@@ -1753,6 +1753,8 @@ const ru = {
   chatShare: {
     manage: "Поделиться чатом",
     inbox: "Доступные мне",
+    overview: "Показать все чужие чаты с сотрудниками",
+    overviewHint: "Просмотр только для чтения. Доступны тексты бесед в разрешённых проектах. Просмотры записываются в журнал аудита.",
     search: "Найти чат, проект, автора или сотрудника",
     current: "Сейчас — {mode}",
     hint: "Читатели увидят текст прошлых и новых сообщений. Вложения, вызовы инструментов и управление чатом останутся закрыты.",
@@ -8446,6 +8448,8 @@ const en = {
   chatShare: {
     manage: "Share chat",
     inbox: "Shared with me",
+    overview: "Show all other users’ chats with agents",
+    overviewHint: "Read-only access to conversations in permitted projects. Views are recorded in the audit log.",
     search: "Find a chat, project, author or agent",
     current: "Current access — {mode}",
     hint: "Readers can see previous and future messages. Attachments, tool calls and chat controls remain private.",

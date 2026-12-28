@@ -18,7 +18,7 @@ WHERE s.organization_id=@organization_id::uuid AND s.target_type='AGENT'
   AND (@cursor::text='' OR s.ref>@cursor)
   AND ((@owner::boolean AND reader.id=author.id)
        OR (NOT @owner AND reader.id<>author.id AND
-           (sh.audience='PROJECT' OR (sh.audience='MEMBERS' AND reader.ref=ANY(sh.recipients)))))
+           (@overview::boolean OR sh.audience='PROJECT' OR (sh.audience='MEMBERS' AND reader.ref=ANY(sh.recipients)))))
   AND control_plane.chat_project_access(s.organization_id,author.id,p.id)
   AND control_plane.chat_project_access(s.organization_id,reader.id,p.id)
   AND (@search::text='' OR strpos(lower(concat_ws(' ',r.title,p.name,author.display_name,a.name)),lower(@search))>0)

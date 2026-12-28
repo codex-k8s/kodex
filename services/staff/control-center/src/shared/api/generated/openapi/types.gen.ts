@@ -4287,6 +4287,7 @@ export type SharedChatMessage = {
 };
 
 export type SharedChatPage = {
+    canOverview: boolean;
     items: Array<SharedChat>;
     nextCursor?: string;
 };
@@ -13429,6 +13430,10 @@ export type ListSharedChatsData = {
     body?: never;
     path?: never;
     query?: {
+        /**
+         * Только для уполномоченного просмотра чужих чатов
+         */
+        overview?: boolean;
         search?: string;
         projectRef?: OpaqueRef;
         cursor?: string;
@@ -13460,6 +13465,10 @@ export type ReadSharedChatData = {
         sessionRef: OpaqueRef;
     };
     query?: {
+        /**
+         * Только для уполномоченного просмотра чужих чатов
+         */
+        overview?: boolean;
         cursor?: string;
     };
     url: '/api/v1/chat/shared/{sessionRef}';

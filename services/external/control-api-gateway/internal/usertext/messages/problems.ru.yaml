@@ -320,6 +320,8 @@ ARTIFACT_UPLOADED:
   other: Файл загружен
 ARTIFACT_DOWNLOADED:
   other: Файл скачан
+CHAT_OVERVIEW_READ:
+  other: "Просмотр переписки в режиме обзора чатов"
 CHAT_SHARE_PRIVATE:
   other: Общий доступ к чату закрыт
 CHAT_SHARE_PROJECT:
@@ -960,6 +962,10 @@ PERMISSION_AGENT_AVATAR_MANAGE_NAME:
   other: Управление аватаром ИИ-сотрудника
 PERMISSION_AGENT_AVATAR_MANAGE_DESCRIPTION:
   other: Установка и удаление готового image artifact для назначенного ИИ-сотрудника
+PERMISSION_CHAT_OVERVIEW_NAME:
+  other: "Просматривать чужие чаты"
+PERMISSION_CHAT_OVERVIEW_DESCRIPTION:
+  other: "Разрешить администратору читать текст бесед с сотрудниками в доступных проектах без доступа к файлам."
 PERMISSION_PROVIDER_ROUTE_APPROVE_NAME:
   other: "Принимать решения о маршрутах провайдеров"
 PERMISSION_PROVIDER_ROUTE_APPROVE_DESCRIPTION:

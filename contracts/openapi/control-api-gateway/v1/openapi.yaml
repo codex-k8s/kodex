@@ -4846,6 +4846,7 @@ paths:
       operationId: listSharedChats
       description: Возвращает только личные чаты, доступные читателю.
       parameters:
+        - { name: overview, in: query, description: Только для уполномоченного просмотра чужих чатов, schema: { type: boolean } }
         - { name: search, in: query, schema: { type: string, maxLength: 160 } }
         - { name: projectRef, in: query, schema: { $ref: "#/components/schemas/OpaqueRef" } }
         - { name: cursor, in: query, schema: { type: string, maxLength: 96 } }
@@ -4862,6 +4863,7 @@ paths:
       operationId: readSharedChat
       description: Читает страницу переписки без прав на исполнение.
       parameters:
+        - { name: overview, in: query, description: Только для уполномоченного просмотра чужих чатов, schema: { type: boolean } }
         - { $ref: "#/components/parameters/SessionRef" }
         - { name: cursor, in: query, schema: { type: string, maxLength: 96 } }
       responses:
@@ -20314,8 +20316,9 @@ components:
     SharedChatPage:
       type: object
       additionalProperties: false
-      required: [items]
+      required: [items, canOverview]
       properties:
+        canOverview: { type: boolean }
         items: { type: array, maxItems: 30, items: { $ref: "#/components/schemas/SharedChat" } }
         nextCursor: { type: string }
     SharedChatHistory:

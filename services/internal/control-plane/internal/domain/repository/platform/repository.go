@@ -970,10 +970,10 @@ type Repository interface {
 	// ListChatPins возвращает версионную персональную коллекцию с текущей проверкой доступа.
 	// ListSharedChats Returns only personal chats currently shared with the actor.
 	// ListSharedChats Возвращает только личные чаты, доступные читателю.
-	ListSharedChats(context.Context, value.Principal, string, string, string) (entity.SharedChatPage, error)
+	ListSharedChats(context.Context, value.Principal, string, string, string, bool) (entity.SharedChatPage, error)
 	// ReadSharedChat Reads a page of conversation text without granting execution access.
 	// ReadSharedChat Читает страницу переписки без прав на исполнение.
-	ReadSharedChat(context.Context, value.Principal, string, string) (entity.SharedChatHistory, error)
+	ReadSharedChat(context.Context, value.Principal, string, string, bool) (entity.SharedChatHistory, error)
 	// GetChatShare Reads the audience of the author's personal chat.
 	// GetChatShare Показывает автору аудиторию личного чата.
 	GetChatShare(context.Context, value.Principal, string) (entity.ChatShare, error)

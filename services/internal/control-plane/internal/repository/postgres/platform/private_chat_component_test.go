@@ -91,15 +91,38 @@ func TestPrivateAgentChatComponent(t *testing.T) {
 		outsider, outRef := previewAuthorityActor(t, ctx, repository, service, owner, "outside-chat", []string{"project.view"}, entity.AccessScope{Kind: "PROJECT", ProjectRef: other.Ref})
 		denied := func(p value.Principal) {
 			t.Helper()
-			if _, err := service.ReadSharedChat(ctx, p, ref, ""); !errors.Is(err, errs.ErrNotFound) {
+			if _, err := service.ReadSharedChat(ctx, p, ref, "", false); !errors.Is(err, errs.ErrNotFound) {
 				t.Fatalf("shared link: %v", err)
 			}
-			if page, err := service.ListSharedChats(ctx, p, "", "", ""); err != nil || len(page.Items) != 0 {
+			if page, err := service.ListSharedChats(ctx, p, "", "", "", false); err != nil || len(page.Items) != 0 {
 				t.Fatalf("private list: %v %d", err, len(page.Items))
 			}
 		}
 		denied(owner)
 		denied(peer)
+		page, err := service.ListSharedChats(ctx, owner, "", "", project.Ref, false)
+		if err != nil || !page.CanOverview || len(page.Items) != 0 {
+			t.Fatalf("default owner view: %v, %d, %t", err, len(page.Items), page.CanOverview)
+		}
+		page, err = service.ListSharedChats(ctx, owner, "", "", project.Ref, true)
+		if err != nil || len(page.Items) != 1 || page.Items[0].SessionRef != ref {
+			t.Fatalf("explicit overview: %v, %d", err, len(page.Items))
+		}
+		preview, err := service.ReadSharedChat(ctx, owner, ref, "", true)
+		if err != nil || len(preview.Items) == 0 {
+			t.Fatalf("owner preview: %v", err)
+		}
+		if _, err := service.GetArtifact(ctx, owner, file.Ref); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatalf("overview granted attachment: %v", err)
+		}
+		denied(owner)
+		if _, err := service.ListSharedChats(ctx, peer, "", "", project.Ref, true); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("peer overview: %v", err)
+		}
+		if _, err := service.ReadSharedChat(ctx, peer, ref, "", true); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("peer direct read: %v", err)
+		}
+
 		cur, err := service.GetChatShare(ctx, member, ref)
 		if err != nil || cur.Version != 1 || cur.Audience != "PRIVATE" {
 			t.Fatalf("initial share %v %v", cur, err)
@@ -129,17 +152,17 @@ func TestPrivateAgentChatComponent(t *testing.T) {
 		denied(outsider)
 		denied(member)
 		for _, p := range []value.Principal{owner, peer, late} {
-			page, err := service.ListSharedChats(ctx, p, "PrIvAcY", "", project.Ref)
+			page, err := service.ListSharedChats(ctx, p, "PrIvAcY", "", project.Ref, false)
 			if err != nil || len(page.Items) != 1 || page.Items[0].SessionRef != ref || page.Items[0].Author == "" {
 				t.Fatalf("shared list: %v %v", page, err)
 			}
-			if page, err := service.ListSharedChats(ctx, p, "", ref, project.Ref); err != nil || len(page.Items) != 0 {
+			if page, err := service.ListSharedChats(ctx, p, "", ref, project.Ref, false); err != nil || len(page.Items) != 0 {
 				t.Fatal("cursor repeated a chat")
 			}
-			if page, err := service.ListSharedChats(ctx, p, "nonmatching", "", project.Ref); err != nil || len(page.Items) != 0 {
+			if page, err := service.ListSharedChats(ctx, p, "nonmatching", "", project.Ref, false); err != nil || len(page.Items) != 0 {
 				t.Fatal("ignored search")
 			}
-			history, err := service.ReadSharedChat(ctx, p, ref, "")
+			history, err := service.ReadSharedChat(ctx, p, ref, "", false)
 			if err != nil || len(history.Items) == 0 || history.Items[len(history.Items)-1].Text != "Personal analysis" {
 				t.Fatalf("shared messages: %v %v", history, err)
 			}
@@ -155,7 +178,7 @@ func TestPrivateAgentChatComponent(t *testing.T) {
 		}
 		denied(owner)
 		denied(late)
-		if _, err := service.ReadSharedChat(ctx, peer, ref, ""); err != nil {
+		if _, err := service.ReadSharedChat(ctx, peer, ref, "", false); err != nil {
 			t.Fatal(err)
 		}
 		bindings, _, err := service.ListAccessBindings(ctx, owner, query.AccessBindingFilter{SubjectRef: peerRef, ProjectRef: project.Ref, Page: query.Page{Size: 10}})

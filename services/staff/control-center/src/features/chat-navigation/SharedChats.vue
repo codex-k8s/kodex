@@ -22,6 +22,9 @@ const router = useRouter();
 const route = useRoute();
 const { locale } = useI18n();
 const search = ref("");
+const canOverview = ref(false);
+// Режим открывается только явным действием в этом окне, без сохранения в URL.
+const overview = ref(false);
 const list = ref<SharedChat[]>([]);
 const chat = ref<SharedChat>();
 const messages = ref<SharedChatMessage[]>([]);
@@ -30,7 +33,12 @@ const busy = ref(false);
 const problem = ref<AppProblem>();
 const directory = computed(() => props.target === "list");
 const context = computed(() =>
-  JSON.stringify([props.target, props.projectRef, search.value]),
+  JSON.stringify([
+    props.target,
+    props.projectRef,
+    search.value,
+    overview.value,
+  ]),
 );
 const denied = computed(
   () =>
@@ -67,7 +75,10 @@ async function load(more = false) {
   controller = active;
   busy.value = true;
   const signal = requestSignal(active.signal);
-  const query = { cursor: more ? cursor.value : undefined };
+  const query = {
+    overview: overview.value || undefined,
+    cursor: more ? cursor.value : undefined,
+  };
   try {
     if (directory.value) {
       const { data } = await unwrap(
@@ -81,6 +92,7 @@ async function load(more = false) {
         }),
       );
       if (active.signal.aborted) return;
+      canOverview.value = data.canOverview;
       if (
         !more &&
         data.items.every(
@@ -96,6 +108,7 @@ async function load(more = false) {
           const response = await unwrap(
             listSharedChats({
               query: {
+                ...query,
                 cursor: next,
                 search: search.value.trim() || undefined,
                 projectRef: props.projectRef,
@@ -158,6 +171,14 @@ async function load(more = false) {
   }
 }
 watch(
+  () => props.projectRef,
+  () => {
+    canOverview.value = false;
+    overview.value = false;
+  },
+  { flush: "sync" },
+);
+watch(
   context,
   () => {
     invalidate();
@@ -186,6 +207,13 @@ onBeforeUnmount(() => {
     @close="navigate()"
   >
     <div class="shared">
+      <label v-if="directory && (canOverview || overview)" class="overview">
+        <input v-model="overview" type="checkbox" />
+        {{ $t("chatShare.overview") }}
+      </label>
+      <p v-if="overview" role="status" class="muted">
+        {{ $t("chatShare.overviewHint") }}
+      </p>
       <template v-if="directory">
         <input
           v-model="search"
@@ -261,6 +289,13 @@ onBeforeUnmount(() => {
   </ModalDialog>
 </template>
 <style scoped>
+.overview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  cursor: pointer;
+}
 .shared {
   display: grid;
   gap: 12px;

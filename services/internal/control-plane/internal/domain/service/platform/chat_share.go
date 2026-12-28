@@ -9,22 +9,22 @@ import (
 
 // ListSharedChats Returns only personal chats currently shared with the actor.
 // ListSharedChats Возвращает только личные чаты, доступные читателю.
-func (service *Service) ListSharedChats(ctx context.Context, principal value.Principal, search string, cursor string, projectRef string) (entity.SharedChatPage, error) {
+func (service *Service) ListSharedChats(ctx context.Context, principal value.Principal, search string, cursor string, projectRef string, overview bool) (entity.SharedChatPage, error) {
 	p, err := service.principal(ctx, principal)
 	if err != nil {
 		return entity.SharedChatPage{}, err
 	}
-	return service.repository.ListSharedChats(ctx, p, search, cursor, projectRef)
+	return service.repository.ListSharedChats(ctx, p, search, cursor, projectRef, overview)
 }
 
 // ReadSharedChat Reads a page of conversation text without granting execution access.
 // ReadSharedChat Читает страницу переписки без прав на исполнение.
-func (service *Service) ReadSharedChat(ctx context.Context, principal value.Principal, sessionRef string, cursor string) (entity.SharedChatHistory, error) {
+func (service *Service) ReadSharedChat(ctx context.Context, principal value.Principal, sessionRef string, cursor string, overview bool) (entity.SharedChatHistory, error) {
 	p, err := service.principal(ctx, principal)
 	if err != nil {
 		return entity.SharedChatHistory{}, err
 	}
-	return service.repository.ReadSharedChat(ctx, p, sessionRef, cursor)
+	return service.repository.ReadSharedChat(ctx, p, sessionRef, cursor, overview)
 }
 
 // GetChatShare Reads the audience of the author's personal chat.

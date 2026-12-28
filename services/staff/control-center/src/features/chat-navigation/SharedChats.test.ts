@@ -26,6 +26,8 @@ vi.mock("@/shared/api/client", () => ({
 }));
 
 interface Directory {
+  canOverview: Ref<boolean>;
+  overview: Ref<boolean>;
   list: Ref<{ sessionRef: string }[]>;
   cursor: Ref<string>;
   load(more: boolean): Promise<void>;
@@ -95,4 +97,30 @@ it("при обновлении первой страницы перепрове
   expect(state.cursor.value).toBe("");
   expect(state.list.value).toEqual(first.items);
   expect(reads.readSharedChat).not.toHaveBeenCalled();
+});
+
+it("включает обзор только явно и убирает прежнюю выдачу до повторной проверки", async () => {
+  const ordinary = { canOverview: true, items: [] };
+  const inspected = {
+    canOverview: true,
+    items: [{ sessionRef: "one", title: "Только в режиме обзора" }],
+  };
+  reads.listSharedChats
+    .mockImplementationOnce(() => apiResponse(ordinary))
+    .mockImplementationOnce(() => apiResponse(inspected))
+    .mockImplementationOnce(() => apiResponse(ordinary));
+  const state = await view();
+  expect(state.canOverview.value).toBe(true);
+  expect(state.overview.value).toBe(false);
+  state.overview.value = true;
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.list.value).toEqual(inspected.items);
+  state.overview.value = false;
+  expect(state.list.value).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(
+    reads.listSharedChats.mock.calls.map(([options]) =>
+      Reflect.get(options.query, "overview"),
+    ),
+  ).toEqual([undefined, true, undefined]);
 });

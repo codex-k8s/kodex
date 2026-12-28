@@ -27994,6 +27994,7 @@ type SharedChatPage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Items         []*SharedChat          `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
 	NextCursor    string                 `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
+	CanOverview   bool                   `protobuf:"varint,3,opt,name=can_overview,json=canOverview,proto3" json:"can_overview,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -28040,6 +28041,13 @@ func (x *SharedChatPage) GetNextCursor() string {
 		return x.NextCursor
 	}
 	return ""
+}
+
+func (x *SharedChatPage) GetCanOverview() bool {
+	if x != nil {
+		return x.CanOverview
+	}
+	return false
 }
 
 type SharedChatHistory struct {
@@ -28107,6 +28115,7 @@ type ListSharedChatsRequest struct {
 	Search        string                 `protobuf:"bytes,1,opt,name=search,proto3" json:"search,omitempty"`
 	Cursor        string                 `protobuf:"bytes,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
 	ProjectRef    string                 `protobuf:"bytes,3,opt,name=project_ref,json=projectRef,proto3" json:"project_ref,omitempty"`
+	Overview      bool                   `protobuf:"varint,4,opt,name=overview,proto3" json:"overview,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -28162,6 +28171,13 @@ func (x *ListSharedChatsRequest) GetProjectRef() string {
 	return ""
 }
 
+func (x *ListSharedChatsRequest) GetOverview() bool {
+	if x != nil {
+		return x.Overview
+	}
+	return false
+}
+
 type ListSharedChatsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Page          *SharedChatPage        `protobuf:"bytes,1,opt,name=page,proto3" json:"page,omitempty"`
@@ -28210,6 +28226,7 @@ type ReadSharedChatRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SessionRef    string                 `protobuf:"bytes,1,opt,name=session_ref,json=sessionRef,proto3" json:"session_ref,omitempty"`
 	Cursor        string                 `protobuf:"bytes,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	Overview      bool                   `protobuf:"varint,3,opt,name=overview,proto3" json:"overview,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -28256,6 +28273,13 @@ func (x *ReadSharedChatRequest) GetCursor() string {
 		return x.Cursor
 	}
 	return ""
+}
+
+func (x *ReadSharedChatRequest) GetOverview() bool {
+	if x != nil {
+		return x.Overview
+	}
+	return false
 }
 
 type ReadSharedChatResponse struct {
@@ -105954,27 +105978,30 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\tfrom_user\x18\x03 \x01(\bR\bfromUser\x12\x12\n" +
 	"\x04text\x18\x04 \x01(\tR\x04text\x12\x1f\n" +
 	"\voccurred_at\x18\x05 \x01(\tR\n" +
-	"occurredAt\"d\n" +
+	"occurredAt\"\x87\x01\n" +
 	"\x0eSharedChatPage\x121\n" +
 	"\x05items\x18\x01 \x03(\v2\x1b.controlplane.v1.SharedChatR\x05items\x12\x1f\n" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +
-	"nextCursor\"\x9f\x01\n" +
+	"nextCursor\x12!\n" +
+	"\fcan_overview\x18\x03 \x01(\bR\vcanOverview\"\x9f\x01\n" +
 	"\x11SharedChatHistory\x12/\n" +
 	"\x04chat\x18\x01 \x01(\v2\x1b.controlplane.v1.SharedChatR\x04chat\x128\n" +
 	"\x05items\x18\x02 \x03(\v2\".controlplane.v1.SharedChatMessageR\x05items\x12\x1f\n" +
 	"\vnext_cursor\x18\x03 \x01(\tR\n" +
-	"nextCursor\"i\n" +
+	"nextCursor\"\x85\x01\n" +
 	"\x16ListSharedChatsRequest\x12\x16\n" +
 	"\x06search\x18\x01 \x01(\tR\x06search\x12\x16\n" +
 	"\x06cursor\x18\x02 \x01(\tR\x06cursor\x12\x1f\n" +
 	"\vproject_ref\x18\x03 \x01(\tR\n" +
-	"projectRef\"N\n" +
+	"projectRef\x12\x1a\n" +
+	"\boverview\x18\x04 \x01(\bR\boverview\"N\n" +
 	"\x17ListSharedChatsResponse\x123\n" +
-	"\x04page\x18\x01 \x01(\v2\x1f.controlplane.v1.SharedChatPageR\x04page\"P\n" +
+	"\x04page\x18\x01 \x01(\v2\x1f.controlplane.v1.SharedChatPageR\x04page\"l\n" +
 	"\x15ReadSharedChatRequest\x12\x1f\n" +
 	"\vsession_ref\x18\x01 \x01(\tR\n" +
 	"sessionRef\x12\x16\n" +
-	"\x06cursor\x18\x02 \x01(\tR\x06cursor\"V\n" +
+	"\x06cursor\x18\x02 \x01(\tR\x06cursor\x12\x1a\n" +
+	"\boverview\x18\x03 \x01(\bR\boverview\"V\n" +
 	"\x16ReadSharedChatResponse\x12<\n" +
 	"\ahistory\x18\x01 \x01(\v2\".controlplane.v1.SharedChatHistoryR\ahistory\"6\n" +
 	"\x13GetChatShareRequest\x12\x1f\n" +
