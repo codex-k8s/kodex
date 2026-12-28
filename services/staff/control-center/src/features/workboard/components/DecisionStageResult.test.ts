@@ -166,6 +166,15 @@ async function view(gate: OwnerGate, read: () => Promise<StageWorkspace>) {
 }
 
 describe("Результат этапа в карточке решения", () => {
+  it("не объявляет исходное многоточие доказательством сокращения", async () => {
+    const { gate } = fixture(1000);
+    gate.contextSummary = "я".repeat(999) + "…";
+    const ui = await view(gate, vi.fn());
+    const html = await ui.render();
+    expect(html).toContain("Текст может быть сокращён");
+    expect(html).toContain("Показать полный результат");
+  });
+
   it.each([999, 1000, 1001, 5000])(
     "раскрывает %i символов без обрезки, в том числе исходный Markdown",
     async (length) => {
@@ -175,9 +184,11 @@ describe("Результат этапа в карточке решения", () 
       const ui = await view(gate, read);
       const preview = await ui.render();
       expect(preview).toContain("Показать полный результат");
-      expect(preview.includes("Результат показан в сокращении")).toBe(
-        length > 1000,
-      );
+      expect(
+        preview.includes(
+          "Предпросмотр до 1 000 символов. Текст может быть сокращён.",
+        ),
+      ).toBe(length > 1000);
       expect(preview).not.toContain('href="https://example.invalid/info"');
       expect(read).not.toHaveBeenCalled();
       await ui.toggle();

@@ -4320,7 +4320,8 @@ const ru = {
     showResult: "Показать полный результат",
     hideResult: "Свернуть результат",
     resultPreview: "Предпросмотр результата",
-    shortenedResult: "Результат показан в сокращении",
+    shortenedResult:
+      "Предпросмотр до 1 000 символов. Текст может быть сокращён.",
     resultSource: "Исходный текст Markdown",
     resultUnavailable:
       "Полный результат недоступен. Проверьте доступ к запуску или повторите попытку.",
@@ -10868,7 +10869,8 @@ const en = {
     showResult: "Show full result",
     hideResult: "Collapse result",
     resultPreview: "Result preview",
-    shortenedResult: "The result is shortened",
+    shortenedResult:
+      "Preview limited to 1,000 characters. The text may be truncated.",
     resultSource: "Markdown source",
     resultUnavailable:
       "The full result is unavailable. Check your run access or retry.",
