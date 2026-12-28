@@ -370,7 +370,7 @@ func TestSearchActivityPhases(t *testing.T) {
 	args := map[string]any{"grant_ref": grant.Ref, "input": map[string]any{"query": map[string]any{"url": "https://example.org/page?token=NEVER", "f": "raw"}}}
 	result := integrationToolResult{OK: true, InvocationRef: "inv_fixture123", Result: `{"body_json":"{\"markdown\":\"Текст\"}"}`, state: "SUCCEEDED", inputSHA256: strings.Repeat("a", 64)}
 	for _, revision := range []int64{1, 2} {
-		if err := server.recordToolCallPhase(t.Context(), input, "invoke_integration", args, result, nil, json.RawMessage(`"request"`), 0, revision); err != nil {
+		if _, err := server.recordToolCallPhase(t.Context(), input, "invoke_integration", args, result, nil, json.RawMessage(`"request"`), 0, revision); err != nil {
 			t.Fatal(err)
 		}
 		fields := client.projection.SafeParameters.AsMap()["searchActivity"].(map[string]any)
@@ -387,7 +387,7 @@ func TestSearchActivityPhases(t *testing.T) {
 	args["input"] = map[string]any{"query": map[string]any{"q": "fixture", "format": "json"}}
 	result.Result = `{"body_json":"{\"results\":[],\"unresponsive_engines\":[[\"bing\",\"too many requests\"],[\"duckduckgo\",\"NEVER\"]]}"}`
 	for _, revision := range []int64{1, 2} {
-		if err := server.recordToolCallPhase(t.Context(), input, "invoke_integration", args, result, nil, json.RawMessage(`"search"`), 0, revision); err != nil {
+		if _, err := server.recordToolCallPhase(t.Context(), input, "invoke_integration", args, result, nil, json.RawMessage(`"search"`), 0, revision); err != nil {
 			t.Fatal(err)
 		}
 		fields := client.projection.SafeParameters.AsMap()["searchActivity"].(map[string]any)

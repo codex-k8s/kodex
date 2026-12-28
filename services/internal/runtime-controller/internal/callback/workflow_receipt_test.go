@@ -129,7 +129,7 @@ func TestWorkflowCatalogReceiptRejectsForgedResultBeforeTerminalWrite(t *testing
 		t.Fatal("fixture decode")
 	}
 	for _, result := range []any{nil, value.wire, decoded, reconstructed, workflowCatalogToolResult{wire: value.wire}, string(wire)} {
-		if err := server.recordToolCall(t.Context(), input, "get_workflow_catalog", args, result, nil, json.RawMessage(`"forged"`), time.Millisecond); err == nil {
+		if _, err := server.recordToolCall(t.Context(), input, "get_workflow_catalog", args, result, nil, json.RawMessage(`"forged"`), time.Millisecond); err == nil {
 			t.Fatal("forged JSON acquired proof")
 		}
 	}
@@ -209,7 +209,7 @@ func TestWorkflowCatalogReceiptBindingAndMalformedClosedFailures(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			server, input, client, args, value := actualWorkflowReceipt(t, workflowModePublication)
 			mutate(&input, args, &value)
-			if err := server.recordToolCall(t.Context(), input, "get_workflow_catalog", args, value, nil, json.RawMessage(`"invalid"`), time.Millisecond); err == nil || len(client.activities) != 0 {
+			if _, err := server.recordToolCall(t.Context(), input, "get_workflow_catalog", args, value, nil, json.RawMessage(`"invalid"`), time.Millisecond); err == nil || len(client.activities) != 0 {
 				t.Fatal("bad proof wrote success")
 			}
 		})

@@ -55,7 +55,7 @@ func TestConfigurationCatalogActivityKeepsSelectedSchemas(t *testing.T) {
 	owner := &toolProjectionOwner{}
 	server := toolProjectionServer(owner)
 	for _, revision := range []int64{1, 2} {
-		if err := server.recordToolCallPhase(t.Context(), input, "get_configuration_catalog",
+		if _, err := server.recordToolCallPhase(t.Context(), input, "get_configuration_catalog",
 			arguments, value, nil, json.RawMessage(`"request-catalog1"`), 9*time.Millisecond, revision); err != nil {
 			t.Fatal(err)
 		}
@@ -259,7 +259,7 @@ func TestMCPProjectionRetryNeverRedispatchesIntegration(t *testing.T) {
 func TestProjectionStillRejectsMissingOwnerEvent(t *testing.T) {
 	owner := &toolProjectionOwner{empty: true}
 	input := runtimecontract.RunnerInput{IntegrationGrants: []runtimecontract.RunnerIntegrationGrant{integrationGrantFixture()}}
-	err := toolProjectionServer(owner).recordToolCallPhase(t.Context(), input, "invoke_integration", map[string]any{"grant_ref": input.IntegrationGrants[0].Ref, "input": map[string]any{"value": "synthetic"}}, nil, nil, json.RawMessage(`"request-empty1"`), 0, 2)
+	_, err := toolProjectionServer(owner).recordToolCallPhase(t.Context(), input, "invoke_integration", map[string]any{"grant_ref": input.IntegrationGrants[0].Ref, "input": map[string]any{"value": "synthetic"}}, nil, nil, json.RawMessage(`"request-empty1"`), 0, 2)
 	if err == nil || len(owner.requests) != 1 {
 		t.Fatal("empty owner event was accepted or blindly retried")
 	}

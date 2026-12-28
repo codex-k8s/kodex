@@ -21,18 +21,27 @@ func workflowCatalogRequestMAC(input runtimecontract.RunnerInput, args map[strin
 	if input.LeaseFence == "" {
 		return "", errWorkflowReceipt
 	}
-	var selector any = args
-	if mode, offset, maximum, ok := workflowCatalogRequestMetadata(args); ok {
+	// Only an actual owner query can establish a new retry budget. All malformed
+	// selectors share one correction, and publication byte slicing is local.
+	// Новый лимит определяется фактическим запросом владельцу. Для ошибочных
+	// форм есть одно исправление. Нарезка публикации выполняется локально.
+	var selector any = "invalid"
+	if mode, _, _, ok := workflowCatalogRequestMetadata(args); ok {
 		query, _ := args["query"].(string)
 		page, _ := args["page_token"].(string)
-		normalized := []any{mode, strings.TrimSpace(query), page, offset, maximum}
+		// Keep the existing default-page encoding across controller replacement.
+		// Сохраняем представление первой страницы при замене контроллера.
+		normalized := []any{mode, strings.TrimSpace(query), page, 0, 0}
+		if mode == workflowModePublication {
+			normalized[4] = maximumAssistantConfigurationPageBytes
+		}
 		for _, key := range []string{"publication_read", "active_runs_read"} {
 			if selected, ok := args[key].(map[string]any); ok {
 				pins, err := workflowCatalogReadPins(selected)
 				if err != nil {
 					return "", errWorkflowReceipt
 				}
-				normalized = append(normalized, pins.WorkflowRef, pins.PublishedRef, pins.SpecDigest, pins.WorkflowVersion, selected["configuration_sha256"])
+				normalized = append(normalized, pins.WorkflowRef, pins.PublishedRef, pins.SpecDigest, pins.WorkflowVersion, nil)
 			}
 		}
 		selector = normalized

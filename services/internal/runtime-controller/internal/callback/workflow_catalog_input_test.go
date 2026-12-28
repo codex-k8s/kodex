@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 // workflowCatalogInputClient wraps a catalog fake with injectable owner/audit errors
@@ -24,11 +25,12 @@ import (
 // и activity recording для различения local-input recovery и remote failures.
 type workflowCatalogInputClient struct {
 	*workflowCatalogClient
-	activities []*cp.RecordRunToolCallRequest
-	ownerError error
-	failPhase  int64
-	denials    map[string]int
-	nextID     int
+	activities   []*cp.RecordRunToolCallRequest
+	ownerError   error
+	failPhase    int64
+	denials      map[string]int
+	nextID       int
+	wrongReceipt bool
 }
 
 // GetExecutionWorkflowCatalog records an injected owner failure as one call, otherwise
@@ -60,7 +62,22 @@ func (c *workflowCatalogInputClient) RecordRunToolCall(_ context.Context, reques
 	if request.Revision == c.failPhase {
 		return nil, status.Error(codes.Unavailable, "PRIVATE_AUDIT_CANARY")
 	}
-	return &cp.RecordRunToolCallResponse{Event: &cp.RunEvent{Ref: "evt_fixture01"}}, nil
+	parameters := request.SafeParameters.AsMap()
+	key, _ := parameters["catalogRequestMAC"].(string)
+	if request.State == cp.RunToolCallState_RUN_TOOL_CALL_STATE_SUCCEEDED {
+		delete(c.denials, key)
+	} else if request.State == cp.RunToolCallState_RUN_TOOL_CALL_STATE_FAILED && c.denials[key] >= 2 {
+		parameters["catalogBlocked"] = true
+	}
+	fields, err := structpb.NewStruct(parameters)
+	if err != nil {
+		return nil, err
+	}
+	call := &cp.RunToolCall{Ref: request.CallRef, Tool: request.Tool, State: request.State, Revision: request.Revision, SafeResult: request.SafeResult, SafeParameters: fields}
+	if c.wrongReceipt {
+		call.Ref = "tcl_other"
+	}
+	return &cp.RecordRunToolCallResponse{Event: &cp.RunEvent{Ref: "evt_fixture01", ToolCall: call}}, nil
 }
 
 // workflowCatalogInputFixture wraps a fresh publication fixture in the recovery fake
@@ -311,8 +328,8 @@ func TestCatalogCommitmentSeparatesPagesAndModes(t *testing.T) {
 	page["offset_bytes"] = 12
 	page["configuration_sha256"] = strings.Repeat("c", 64)
 	next, _ := workflowCatalogRequestMAC(input, args)
-	if seen[next] {
-		t.Fatal("pagination blocked")
+	if next != digest {
+		t.Fatal("local slicing changed the owner request budget")
 	}
 	input.LeaseFence += "new"
 	other, _ := workflowCatalogRequestMAC(input, args)
@@ -330,6 +347,12 @@ func TestCatalogRepeatedReadBlocker(t *testing.T) {
 	client.denials = map[string]int{}
 	client.ownerError = status.Error(codes.Unavailable, "PRIVATE_OWNER_CANARY")
 	for i := range 8 {
+		page := args["publication_read"].(map[string]any)
+		page["maximum_bytes"] = 4 + i
+		if i >= 4 {
+			page["offset_bytes"] = i
+			page["configuration_sha256"] = strings.Repeat("c", 64)
+		}
 		result := workflowCatalogInputCall(t, server, input, args)
 		want := "WORKFLOW_CATALOG_READ_UNAVAILABLE"
 		if i >= 2 {
@@ -362,5 +385,49 @@ func TestCatalogReadAndRecordingFailuresAreSeparate(t *testing.T) {
 	result := workflowCatalogInputCall(t, server, input, args)
 	if client.calls != 1 || result["error_code"] != "WORKFLOW_CATALOG_RECORDING_FAILED" || result["configuration_page"] != nil || result["retryable"] != false {
 		t.Fatal("audit rejection disclosed the response or repeated the read")
+	}
+}
+
+// TestCatalogCorrectionReceipt allows one correction only after a matching owner receipt.
+// TestCatalogCorrectionReceipt разрешает одно исправление после сверки квитанции владельца.
+func TestCatalogCorrectionReceipt(t *testing.T) {
+	server, input, client, valid := workflowCatalogInputFixture(t)
+	client.denials = map[string]int{}
+	for i := range 8 {
+		result := workflowCatalogInputCall(t, server, input, map[string]any{"query": i})
+		want := "WORKFLOW_CATALOG_REPEAT_BLOCKED"
+		if i == 0 {
+			want = workflowCatalogInputInvalidCode
+		}
+		if result["error_code"] != want || result["retryable"] != (i == 0) || client.calls != 0 {
+			t.Fatal("invalid selector failed to respect the owner correction budget")
+		}
+	}
+	if len(client.activities) != 4 || workflowCatalogInputCall(t, server, input, valid)["error_code"] != nil {
+		t.Fatal("invalid input blocked a valid correction or produced extra events")
+	}
+	client.denials = nil
+	client.wrongReceipt = true
+	result := workflowCatalogInputCall(t, server, input, map[string]any{"query": false})
+	if result["error_code"] != "WORKFLOW_CATALOG_RECORDING_FAILED" || result["retryable"] != false {
+		t.Fatal("an unrelated receipt authorized correction")
+	}
+}
+
+// TestCatalogProgressRestoresBudget follows verified byte offsets past the failure limit.
+// TestCatalogProgressRestoresBudget читает подтверждённые страницы за пределами лимита отказов.
+func TestCatalogProgressRestoresBudget(t *testing.T) {
+	server, input, client, args := workflowCatalogInputFixture(t)
+	client.denials = map[string]int{}
+	page := args["publication_read"].(map[string]any)
+	page["maximum_bytes"] = 8
+	for i := range 6 {
+		result := workflowCatalogInputCall(t, server, input, args)
+		part, ok := result["configuration_page"].(map[string]any)
+		if !ok || part["offset_bytes"] != float64(i*8) {
+			t.Fatal("valid continuation was blocked or skipped bytes")
+		}
+		page["offset_bytes"] = part["next_offset_bytes"]
+		page["configuration_sha256"] = result["configuration_sha256"]
 	}
 }
