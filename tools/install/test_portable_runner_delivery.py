@@ -33,6 +33,7 @@ class RunnerDelivery(DesktopFixture):
             path = self.root / key
             wizard.write_json(path, self.plan if key == "plan" else {"private": "private-sentinel"})
             self.fields[key] = str(path)
+        self.connection = {"resolvedKubeconfigSHA256": "e" * 64}
         self.calls = []
         self.ready = True
         self.reply = None
@@ -48,14 +49,19 @@ class RunnerDelivery(DesktopFixture):
 
     @contextmanager
     def target(self, fields):
-        yield dict(context=fields["context"], kubeconfig="pinned"), ({}, self.uid, "a" * 40)
+        yield dict(context=fields["context"], kubeconfig="pinned"), (self.connection, self.uid, "a" * 40)
 
     @contextmanager
     def sealed(self, fields):
-        yield dict(context=fields["context"], kubeconfig="pinned"), {}
+        yield dict(context=fields["context"], kubeconfig="pinned"), self.connection
 
     def invoke(self, argv, *_args, **kwargs):
         self.assertEqual(kwargs["kubeconfig"], "pinned")
+        if "--kubeconfig" in argv:
+            self.assertEqual(argv[argv.index("--kubeconfig") + 1], self.fields["kubeconfig"])
+            self.assertEqual(kwargs.get("connection_binding"), self.connection)
+        else:
+            self.assertIsNone(kwargs.get("connection_binding"))
         self.calls.append(argv)
         if argv[2] == "plan":
             output = Path(argv[argv.index("--output") + 1])

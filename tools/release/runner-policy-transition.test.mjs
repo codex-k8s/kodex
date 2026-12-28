@@ -878,3 +878,42 @@ test("сверка потерянного ответа проверяет сос
     assert.throws(() => inspect(...args), /RUNNER_POLICY_PHASE_READBACK_MISMATCH|Проверка этой фазы/);
   }
 });
+
+test("Переходы политики и образа исполнителя не перечитывают исходный путь между запросами", t => {
+  const directory = mkdtempSync(join(tmpdir(), "runner-connection-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const original = join(directory, "selected"), snapshot = join(directory, "snapshot");
+  const raw = JSON.stringify({ "current-context": "fixture",
+    contexts: [{ name: "fixture", context: { cluster: "c", user: "u" } }],
+    clusters: [{ name: "c", cluster: { server: "https://synthetic.invalid" } }],
+    users: [{ name: "u", user: { token: "private-sentinel" } }] });
+  writeFileSync(snapshot, raw, { mode: 0o600 });
+  const calls = join(directory, "calls");
+  writeFileSync(join(directory, "kubectl"), `#!/bin/sh
+[ "$1" = --kubeconfig ] || exit 1
+if [ "$6" = config ] && [ "$7" = view ]; then
+  /bin/cat "$2"
+  exit
+fi
+printf '%s\\n' "$2" >> "$CALLS"
+if [ "$2" != "$KUBECONFIG" ] || ! /usr/bin/cmp -s "$2" "$ORIGINAL"; then exit 1; fi
+printf changed > "$ORIGINAL"
+printf '%s' '{"metadata":{"uid":"fixture"},"spec":{"template":{"spec":{"containers":[{"name":"image-admission-controller","env":[{"name":"IMAGE_ADMISSION_CONTROLLER_POLICY_CONFIG_MAP","value":"synthetic"}]}]}}}}'
+`, { mode: 0o700 });
+  const env = { PATH: directory, KUBECONFIG: snapshot, CALLS: calls, ORIGINAL: original,
+    KODEX_PORTABLE_CONNECTION_SHA256: createHash("sha256").update(raw).digest("hex") };
+  for (const cli of ["runner-policy-transition.mjs", "default-runner-transition.mjs"]) {
+    writeFileSync(original, raw, { mode: 0o600 });
+    writeFileSync(calls, "", { mode: 0o600 });
+    const run = () => spawnSync(process.execPath, [fileURLToPath(new URL(cli, import.meta.url)), "inspect",
+      "--context", "fixture", "--kubeconfig", original], { env, encoding: "utf8", timeout: 10000 });
+    const result = run();
+    assert.equal(result.status, 1);
+    assert.doesNotMatch(result.stderr + result.stdout, /private-sentinel/);
+    assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), [snapshot, snapshot]);
+    const rejected = run();
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /^PORTABLE_KUBERNETES_CONNECTION_REJECTED/);
+    assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), [snapshot, snapshot]);
+  }
+});

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { portableKubeconfig } from "./portable-kubernetes-transport.mjs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, writeFileSync, writeSync } from "node:fs";
@@ -167,7 +168,8 @@ function main(args) {
   requireValue(typeof kubeconfig==="string"&&kubeconfig.startsWith("/")&&!/[\r\n\0]/.test(kubeconfig)&&
     lstatSync(kubeconfig).isFile()&&!lstatSync(kubeconfig).isSymbolicLink()&&realpathSync(kubeconfig)===kubeconfig,"EXACT_KUBECONFIG_REQUIRED");
   const context=options["--context"];requireValue(/^[A-Za-z0-9_.:@/-]{1,160}$/.test(context??"")&&!/prod/i.test(context),"STAGING_CONTEXT_REQUIRED");
-  const kube=(argv,input)=>execFileSync("kubectl",["--kubeconfig",kubeconfig,"--context",context,"--request-timeout=30s",...argv],{input,encoding:"utf8",timeout:335000,maxBuffer:8<<20,stdio:[input?"pipe":"ignore","pipe","pipe"]});
+  const transport=portableKubeconfig(kubeconfig,context);
+  const kube=(argv,input)=>execFileSync("kubectl",["--kubeconfig",transport,"--context",context,"--request-timeout=30s",...argv],{input,encoding:"utf8",timeout:335000,maxBuffer:8<<20,stdio:[input?"pipe":"ignore","pipe","pipe"]});
   const get=(name)=>JSON.parse(kube(["-n",namespace,"get","deployment",name,"-o","json"]));
   const admissionController=get("image-admission-controller"), admissionApp=admissionController.spec.template.spec.containers.filter((item)=>item.name==="image-admission-controller");
   const policyEntries=admissionApp[0]?.env?.filter((item)=>item.name==="IMAGE_ADMISSION_CONTROLLER_POLICY_CONFIG_MAP")??[];

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { portableKubeconfig } from "./portable-kubernetes-transport.mjs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { openSync, closeSync, writeSync, fsyncSync, readFileSync, lstatSync, realpathSync } from "node:fs";
@@ -190,7 +191,8 @@ function main(args) {
     requireValue(["apply", "recovery-apply"].includes(command), "ROLLOUT_TIMEOUT_REQUIRES_APPLY");
     rolloutBudget(buildKitDeploymentName, rolloutTimeout);
   }
-  const kubectl = (args, input, timeout = 310_000) => execFileSync(options["--k3s-sudo"] ? "sudo" : "kubectl", [...(options["--k3s-sudo"] ? ["-n", "k3s", "kubectl"] : []), "--kubeconfig", kubeconfig, "--context", context, "--namespace", namespace, ...args],
+  const transport = portableKubeconfig(kubeconfig, context);
+  const kubectl = (args, input, timeout = 310_000) => execFileSync(options["--k3s-sudo"] ? "sudo" : "kubectl", [...(options["--k3s-sudo"] ? ["-n", "k3s", "kubectl"] : []), "--kubeconfig", transport, "--context", context, "--namespace", namespace, ...args],
     { encoding: "utf8", input, timeout, maxBuffer: 16 << 20, stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] });
   const waitForDeployment = name => {
     const budget = rolloutBudget(name, rolloutTimeout);

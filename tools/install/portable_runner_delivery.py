@@ -408,7 +408,8 @@ def execute(action, fields, approved=None):
             wizard.require(inputs(fields) == (params, hashes, plan) and previous == journal_hash(), INVALID)
 
         def run():
-            raw = invoke(argv, 10800, keep=4 << 20, kubeconfig=pinned["kubeconfig"])
+            raw = invoke(argv, 10800, keep=4 << 20, kubeconfig=pinned["kubeconfig"],
+                         connection_binding=identity[0] if tool in ("policy", "default") else None)
             verify()
             wizard.require(inputs(fields) == (params, hashes, plan), INVALID)
             message, resolution = result(tool, step, phase, plan, raw, output, binding)
