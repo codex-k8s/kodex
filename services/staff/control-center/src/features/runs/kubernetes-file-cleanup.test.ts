@@ -143,3 +143,50 @@ it("при потере ответа сверяет принятие очист�
   expect(h.model.uncertain.value).toBe(false);
   expect(h.model.canRepair.value).toBe(false);
 });
+
+it("после потери ответа сохраняет ключ при перерисовке, повторном открытии и до получения квитанции", async () => {
+  const h = harness();
+  await vi.waitFor(() => expect(h.model.canRepair.value).toBe(true));
+  h.port.repairKubernetesFileCleanup.mockRejectedValue(new Error("Lost ACK"));
+  await h.model.repair(() => Promise.resolve(true));
+  const key: unknown = h.port.repairKubernetesFileCleanup.mock.calls[0]?.[3];
+  h.context.value = { ...h.context.value, active: true };
+  await vi.waitFor(() => expect(h.model.busy.value).toBe(false));
+  expect(h.model.uncertain.value).toBe(true);
+  expect(h.port.readKubernetesFileCleanup).toHaveBeenCalledTimes(2);
+  scope?.stop();
+  const reopened = harness();
+  await vi.waitFor(() => expect(reopened.model.current.value).toBeDefined());
+  expect(reopened.port.readKubernetesFileCleanup).toHaveBeenCalledWith(
+    "inv_synthetic",
+    "kfs_synthetic",
+    expect.any(AbortSignal),
+    key,
+  );
+  expect(reopened.model.canRepair.value).toBe(false);
+  await reopened.model.repair(() => Promise.resolve(true));
+  expect(reopened.port.repairKubernetesFileCleanup).not.toHaveBeenCalled();
+  reopened.port.readKubernetesFileCleanup.mockResolvedValueOnce(
+    cleanupFixture(true),
+  );
+  await reopened.model.refresh();
+  expect(reopened.model.uncertain.value).toBe(false);
+  scope?.stop();
+  const verified = harness();
+  await vi.waitFor(() => expect(verified.model.current.value).toBeDefined());
+  expect(verified.port.readKubernetesFileCleanup.mock.calls[0]?.[3]).toBe("");
+});
+
+it("смена пользователя исключает перенос ключа неподтверждённой операции", async () => {
+  const h = harness();
+  await vi.waitFor(() => expect(h.model.canRepair.value).toBe(true));
+  h.port.repairKubernetesFileCleanup.mockRejectedValue(new Error("Lost ACK"));
+  await h.model.repair(() => Promise.resolve(true));
+  expect(h.model.uncertain.value).toBe(true);
+  resetOwnerRequests();
+  expect(h.model.inactive.value).toBe(true);
+  scope?.stop();
+  const next = harness();
+  await vi.waitFor(() => expect(next.model.canRepair.value).toBe(true));
+  expect(next.port.readKubernetesFileCleanup.mock.calls[0]?.[3]).toBe("");
+});

@@ -42,7 +42,7 @@ function confirmRepair() {
     <h5>{{ t("kubernetesFile.cleanupTitle") }}</h5>
     <p>{{ sourceRef }}</p>
     <ProblemNotice v-if="problem" :problem="problem" />
-    <p v-if="uncertain" role="status">
+    <p v-if="uncertain && !busy" role="status">
       {{ t("kubernetesFile.cleanupUncertain") }}
     </p>
     <template v-if="current">

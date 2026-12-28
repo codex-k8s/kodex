@@ -142,3 +142,39 @@ it("проверяет конкретный источник и удаляет �
   expect(h.model.items.value).toEqual([]);
   expect(h.model.cleanupItems.value).toEqual([]);
 });
+
+it("повторная отрисовка не отменяет проверку доступа к завершённому вызову", async () => {
+  vi.useFakeTimers();
+  const h = harness();
+  await vi.advanceTimersByTimeAsync(0);
+  h.context.value = { ...h.context.value, active: false };
+  await vi.advanceTimersByTimeAsync(8000);
+  h.context.value = { ...h.context.value };
+  await vi.advanceTimersByTimeAsync(0);
+  expect(h.port.listKubernetesFileInputs).toHaveBeenCalledTimes(1);
+  h.port.listKubernetesFileInputs.mockRejectedValueOnce(
+    new AppProblem({
+      status: 403,
+      code: "FORBIDDEN",
+      kind: "forbidden",
+      retryable: false,
+    }),
+  );
+  h.port.listKubernetesFileCleanup.mockResolvedValueOnce([]);
+  await vi.advanceTimersByTimeAsync(7000);
+  expect(h.model.items.value).toEqual([]);
+  expect(h.port.listKubernetesFileCleanup).toHaveBeenCalledTimes(1);
+});
+
+it("при проверке одного источника убирает соседнюю строку с отозванным доступом", async () => {
+  const h = harness();
+  await vi.waitFor(() => expect(h.model.items.value).toHaveLength(1));
+  h.port.listKubernetesFileInputs.mockResolvedValueOnce([
+    h.value,
+    { ...h.value, sourceRef: "kfs_second000" },
+  ]);
+  await h.model.refresh();
+  expect(h.model.items.value).toHaveLength(2);
+  await h.model.refresh(h.value.sourceRef);
+  expect(h.model.items.value).toEqual([h.value]);
+});
