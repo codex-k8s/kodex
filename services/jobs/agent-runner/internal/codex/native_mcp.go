@@ -20,8 +20,9 @@ type nativeMCPResponseKey struct{}
 // nativeMCPResponse restores the SDK transport ID after the owner consumes the stable native identity.
 // nativeMCPResponse восстанавливает SDK transport ID после передачи stable native identity владельцу.
 type nativeMCPResponse struct {
-	Original  json.RawMessage
-	Forwarded json.RawMessage
+	Original   json.RawMessage
+	Forwarded  json.RawMessage
+	diagnostic *nativeToolDiagnostic
 }
 
 // bindNativeMCPRequest verifies the image hook before replacing an SDK-generated transport ID.
@@ -53,7 +54,7 @@ func bindNativeMCPRequest(request *http.Request, input model.Input, token string
 			return native.ErrProtocol
 		}
 		forwarded, _ := json.Marshal(id)
-		*request = *request.WithContext(context.WithValue(request.Context(), nativeMCPResponseKey{}, nativeMCPResponse{Original: rpc.ID, Forwarded: forwarded}))
+		*request = *request.WithContext(context.WithValue(request.Context(), nativeMCPResponseKey{}, nativeMCPResponse{Original: rpc.ID, Forwarded: forwarded, diagnostic: newNativeToolDiagnostic(input, server, clean)}))
 		rpc.Params, rpc.ID = clean, forwarded
 		raw, err = json.Marshal(rpc)
 		if err != nil {
@@ -88,6 +89,9 @@ func restoreNativeMCPResponse(response *http.Response) error {
 	}
 	if err != nil || closeErr != nil || len(raw) > 2<<20 || internalrpcauth.DecodeStrictMCPResponseJSON(raw, &rpc) != nil || rpc.JSONRPC != "2.0" || !bytes.Equal(rpc.ID, binding.Forwarded) {
 		return native.ErrProtocol
+	}
+	if binding.diagnostic != nil {
+		binding.diagnostic.observe(response.StatusCode, rpc.Result, rpc.Error)
 	}
 	rpc.ID = binding.Original
 	raw, err = json.Marshal(rpc)

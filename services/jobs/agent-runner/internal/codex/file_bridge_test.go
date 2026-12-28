@@ -35,6 +35,7 @@ import (
 func TestFileBridgeNonRootProtocol(t *testing.T) {
 	if os.Getenv("KODEX_FILE_BRIDGE_TEST") == "1" {
 		runFileBridgeFixture(t)
+		t.Run("native-tool-diagnostics", runNativeToolDiagnosticFixture)
 		return
 	}
 	executable, err := os.Executable()
@@ -153,7 +154,7 @@ func runFileBridgeFixture(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	bridge, err := startProviderMCPBridge(t.Context(), proxy.SocketPath(), proxy.LocalBearerToken(), input)
+	bridge, err := startProviderMCPBridge(t.Context(), proxy.SocketPath(), proxy.LocalBearerToken(), input, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

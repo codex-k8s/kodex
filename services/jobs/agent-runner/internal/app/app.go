@@ -325,7 +325,7 @@ func prepareRuntimeTurn(ctx context.Context, input model.Input, client *callback
 // runTurn prepares once, reports readiness/progress, builds the prompt and executes the broker once while validating and delivering typed activity. It preserves measured usage on execution/deadline/activity failures and independently closes the proxy; a nil return means callback delivery succeeded, not necessarily that the model task succeeded.
 // runTurn один раз готовит ход, сообщает readiness/progress, строит prompt и однократно выполняет broker с проверкой и доставкой typed activity. Сохраняет измеренный расход при execution/deadline/activity failures и независимо закрывает прокси; nil означает успешную доставку callback, не обязательно успех задачи модели.
 func runTurn(ctx context.Context, input model.Input, client *callback.Client, workingPathReady func(), runtime turnRuntime) error {
-	runtime.logger = turnLogger(runtime.logger, input)
+	runtime.logger = model.TurnLogger(runtime.logger, input)
 	client = client.WithLogger(runtime.logger)
 	if record := runtime.workspaceFailure; record != nil {
 		runtime.workspaceFailure = func(cause error) error {
