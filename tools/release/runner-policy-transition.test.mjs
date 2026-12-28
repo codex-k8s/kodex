@@ -422,7 +422,7 @@ function contractFixture(directory, objects, f) {
   mkdirSync(release, { recursive: true });
   const cli = join(release, "runner-policy-transition.mjs");
   copyFileSync(new URL("./runner-policy-transition.mjs", import.meta.url), cli);
-  for (const name of ["migration-owner-database.mjs", "portable-runner-target.mjs", "scoped-release.mjs",
+  for (const name of ["migration-owner-database.mjs", "portable-runner-target.mjs", "scoped-release.mjs", "portable-kubernetes-transport.mjs",
     "runner-policy-model.mjs", "role-base-source.py", "runner-policy-readback.sql"]) {
     symlinkSync(new URL("./" + name, import.meta.url), join(release, name));
   }
