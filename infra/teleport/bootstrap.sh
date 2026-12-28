@@ -105,7 +105,7 @@ if [[ -n "$reviewed" ]]; then
 fi
 
 route_inventory() {
-  local inventory object value uid revision managers
+  local completeness=${1:-partial} inventory object value uid revision managers previous
   [[ "$(kubectl config current-context)" == "$context" ]] || fail 'Kubernetes context changed'
   inventory=""
   for object in namespace/teleport \
@@ -125,6 +125,9 @@ route_inventory() {
       value=$(kubectl -n "$namespace" get "$object" --ignore-not-found --show-managed-fields=true \
         -o "go-template=$identity_template")
     fi
+    if [[ -z "$value" && "$completeness" == complete ]]; then
+      fail "published Teleport route object is absent: $object"
+    fi
     if [[ -n "$value" ]]; then
       read -r uid revision managers <<<"$value"
       [[ "$uid" =~ ^[a-zA-Z0-9-]+$ && "$revision" =~ ^[0-9]+$ ]] || fail 'route object identity rejected'
@@ -136,11 +139,18 @@ route_inventory() {
         kubectl -n "$namespace" get deployment,statefulset,service,ingress -l app.kubernetes.io/instance=teleport -o json |
           jq -e '.items == []' >/dev/null || fail 'legacy Teleport objects require separate review'
       fi
+      # Секрет TLS выпускает cert-manager. Он может появиться или смениться
+      # в ходе выпуска сертификата. Остальные существующие UID закреплены
+      # при подтверждении и не должны смениться в процессе публикации.
+      previous=${revisions[$object]:-}
       if [[ "$object" == secret/teleport-tls ]]; then
         [[ " $managers " == *' issuer '* && -n "${revisions[certificates.cert-manager.io/teleport-tls]}" ]] ||
           fail 'unrecognized TLS secret owner'
       else
         [[ " $managers " == *' route '* ]] || fail 'unrecognized route owner'
+        if [[ "$completeness" == complete && -n "$previous" && "${previous%% *}" != "$uid" ]]; then
+          fail 'published Teleport route object was replaced'
+        fi
       fi
     fi
     revisions[$object]=$value
@@ -284,11 +294,18 @@ if [[ "$mode" == apply ]]; then
     ' | publish clusterrolebinding/kodex-teleport-dev-observers
 fi
 
+# В том числе после неопределённого результата apply. Прежняя опись могла
+# быть пустой. Для подтверждения требуются все объекты и стабильная версия
+# на протяжении сверки конфигурации и публичного входа.
+route_inventory complete
+before_readback=$route_sha
 kubectl -n "$namespace" get certificate "$certificate_name" -o json | jq -e \
   --arg host "$host" --arg issuer "$cluster_issuer" '
+    .metadata.generation as $generation |
     .spec.secretName == "teleport-tls" and .spec.dnsNames == [$host] and
-    .spec.issuerRef.name == $issuer and .spec.issuerRef.kind == "ClusterIssuer" and
-    any(.status.conditions[]?; .type == "Ready" and .status == "True")
+    .spec.issuerRef == {name:$issuer, kind:"ClusterIssuer", group:"cert-manager.io"} and
+    any(.status.conditions[]?; .type == "Ready" and .status == "True" and
+      (.observedGeneration == null or .observedGeneration == $generation))
   ' >/dev/null || fail 'Teleport certificate readback failed'
 kubectl -n "$namespace" get service "$service_name" -o json | jq -e '
   .spec.clusterIP != null and
@@ -338,4 +355,6 @@ kubectl get clusterrolebinding "$binding_name" -o json | jq -e \
 curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
   "https://$host/webapi/ping" | jq -e '.auth.type == "github"' >/dev/null ||
   fail 'Teleport public GitHub authentication endpoint readback failed'
+route_inventory complete
+[[ "$before_readback" == "$route_sha" ]] || fail 'Teleport route changed during readback'
 printf 'Kodex Teleport route bootstrap completed: %s\n' "$mode"

@@ -148,17 +148,19 @@ def server(step, action, fields, folder, approved):
                 return message + "\n" + receipt(folder, scope, STEPS)
 
         bootstrap("host", config, "readback" if route else "preflight", owner)
+        # Отпечаток разрешает только запись. Сверка после неё читает новую опись.
+        publish_route = []
         if route:
             inventory = bootstrap("route", config, "preflight", route)
-            route.extend(["--reviewed-route-sha256", inventory])
+            publish_route = [*route, "--reviewed-route-sha256", inventory]
             change += "\nОпись до публикации " + inventory
         review = Review(step, f"{host} · {org}/{team}\nКластер {uid} · исходники {revision}\n{change}",
-                        (folder, identity, scope, pins, files, tuple(route)))
+                        (folder, identity, scope, pins, files, tuple(publish_route)))
         if action == "review":
             return review
 
         def apply():
-            bootstrap(step, config, "apply", route or owner)
+            bootstrap(step, config, "apply", publish_route or owner)
             readback()
             return message
 
