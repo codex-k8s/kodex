@@ -378,6 +378,19 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertEqual(self.entries[desk, "api-cancel"], self.entries["tools/release/component-api-maintenance.mjs", "cancel"])
         self.assertEqual(self.entries[desk, "cancel-stop"], self.entries["tools/release/backup-controller-maintenance-cli.mjs", "cancel-stop"])
 
+    def test_change_delivery_and_upgrade_are_executable_subprofiles(self):
+        desk = "tools/install/portable_change_delivery.py"
+        for key, name in (("frontend", "frontend-dependency-transition"), ("registry", "stable-image-publication"),
+                          ("components", "component-publication"), ("telegram", "telegram-resource-create"),
+                          ("port", "telegram-port-repair"), ("egress", "telegram-egress-revision-candidate")):
+            self.assertEqual(self.entries[desk, key], self.paths[f"tools/release/{name}.mjs"])
+        upgrade = "tools/install/portable_upgrade_delivery.py"
+        self.assertEqual(self.entries[upgrade, "resume"], self.entries[PORTABLE, "resume-workloads"])
+        self.assertEqual(self.entries[upgrade, "observe"], self.entries[PORTABLE, "upgrade"])
+        self.assertEqual(self.entries[upgrade, "capture"], self.entries[UPDATE, "verify-stage"])
+        self.assertEqual(self.entries["tools/install/portable_local_transition.py", "proxy"],
+                         self.paths["tools/dev/reconcile-local-proxy-session-store.mjs"])
+
     def test_installer_cleanup_caps_scope_and_distinguishes_developer_only_tools(self):
         for name in ("inventory", "cleanup", "apply", "images"):
             self.assertEqual(self.entries["tools/install/portable_cleanup.py", "storage"],

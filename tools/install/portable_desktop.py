@@ -319,12 +319,24 @@ def main():
             import portable_node_cache
             portable_node_cache.NodeCachePanel(root, values["context"].get(), values["kubeconfig"].get())
 
+    def open_upgrade_delivery():
+        if not busy:
+            import portable_upgrade_delivery
+            portable_upgrade_delivery.UpgradeDeliveryPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    def open_local_transition():
+        if not busy:
+            import portable_local_transition
+            portable_local_transition.LocalTransitionPanel(root, values["context"].get(), values["kubeconfig"].get())
+
     local_tools = ttk.Frame(target)
     local_tools.grid(row=target.grid_size()[1], column=0, columnspan=3, sticky="ew", padx=4, pady=4)
     for index, (name, callback) in enumerate((("Установка по компонентам…", open_components),
                                              ("Очистка прежней установки…", open_cleanup),
                                              ("Локальные кэши…", open_local_cache),
-                                             ("Кэш исполнителей на узлах…", open_node_cache))):
+                                             ("Кэш исполнителей на узлах…", open_node_cache),
+                                             ("Продолжение установки и обновление…", open_upgrade_delivery),
+                                             ("Перенастройка стенда…", open_local_transition))):
         row, column = divmod(index, 2)
         local_tools.columnconfigure(column, weight=1)
         button = ttk.Button(local_tools, text=name, command=callback)
@@ -680,12 +692,21 @@ def main():
             import portable_database
             portable_database.DatabasePanel(root)
 
+    def open_change_delivery():
+        if not busy:
+            import portable_change_delivery
+            portable_change_delivery.ChangeDeliveryPanel(root, values["context"].get(), values["kubeconfig"].get())
+
     release_tools = ttk.Frame(release)
     release_tools.grid(row=14, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
-    for name, callback in (("Сеансы и вход…", open_sessions), ("Контроллер и очередь…", open_runtime),
-                           ("Базы данных и права копии…", open_database)):
+    for index, (name, callback) in enumerate((("Сеансы и вход…", open_sessions),
+                                             ("Контроллер и очередь…", open_runtime),
+                                             ("Базы данных и права копии…", open_database),
+                                             ("Интерфейс, Telegram и образы…", open_change_delivery))):
+        row, column = divmod(index, 2)
+        release_tools.columnconfigure(column, weight=1)
         button = ttk.Button(release_tools, text=name, command=callback)
-        button.pack(side="left", fill="x", expand=True)
+        button.grid(row=row, column=column, sticky="ew", padx=3, pady=3)
         controls.append(button)
 
     def toggle():

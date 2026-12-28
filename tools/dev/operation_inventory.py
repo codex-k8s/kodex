@@ -133,7 +133,7 @@ PROFILES.update({
         "test_deployment_profile.py, test_portable_desktop.py"),
     "вход поставки": ("Передать управление переносимой установке", "Оператор установки",
         "Мастер → Рассчитать план или Проверить установку", "install.sh → portable-release.sh --mode",
-        "Часть. Доступность каждой фазы указана отдельно", "test_portable_wizard.py"),
+        "Настольный. Режимы install.sh --portable-release запускаются по фазам из раздела «Установка». У каждой фазы собственная проверка ниже", "test_portable_wizard.py"),
     "применение": ("План, проверка новой или существующей цели, установка и сверка по UID и дайджесту",
         "Оператор с файлами выпуска, для доступа к цели kubeconfig", "Мастер → Рассчитать план, Проверить установку, Установить, Сверить состояние",
         "portable_wizard → portable-release.sh → deploy-platform.sh", "Настольный. preflight-install автоматически выбирается для новой установки",
@@ -143,16 +143,16 @@ PROFILES.update({
         "Настольный. Сначала --resume-check-only, затем повторная сверка и применение", "test_portable_wizard.py"),
     "восстановление установки": ("Продолжить частичный запуск рабочих служб после первой публикации полномочий",
         "Оператор с исходным приватным каталогом, kubeconfig цели, правами чтения, pods/exec PostgreSQL и применения ресурсов поставки",
-        "Мастер → Установка → Этап для продолжения → Часть служб запущена → Проверить установку → Проверить продолжение → Продолжить установку → Сверить состояние",
+        "Мастер → Установка → Продолжение установки и обновление → Продолжить частичную установку или Сверить продолжение установки",
         "portable_wizard.resume_workloads → portable-release.sh --mode resume-workloads → authority_registry.py preflight-workloads → deploy-platform.sh",
-        "Часть. Исходный манифест или одно исправление маршрутов Kubernetes API либо группы egress-gateway. Проверка --resume-check-only, привязка --expected-resume-inventory-sha256, подтверждение и однократное применение. Сочетания исправлений, смена образов, наблюдаемости, BuildKit, ClamAV и песочницы доступны через CLI",
-        "test_portable_desktop.py, test_portable_wizard.py, test_upgrade_delivery.py, test_authority_registry.py, test_kubernetes_api_profile.py"),
+        "Настольный. Подтверждение после --resume-check-only с --expected-resume-inventory-sha256. Составной профиль BuildKit, API, egress, ClamAV, AppArmor, наблюдаемости и образов",
+        "test_portable_upgrade_delivery.py, test_portable_desktop.py, test_portable_wizard.py, test_upgrade_delivery.py, test_authority_registry.py, test_kubernetes_api_profile.py"),
     "обновление установки": ("Обновить установку и сверить состояние после прерывания",
         "Оператор цели, kubeconfig, обе UID, SHA-256 рендера, версия обслуживания и квитанция обновления",
-        "Мастер → Установка → Рассчитать план → Проверить очередь… → Обновить без миграций… либо Сверить обновление…",
+        "Мастер → Установка → Проверить очередь → Обновить без миграций либо Продолжение установки и обновление → Обновить после миграции",
         "portable-release.sh → deploy-platform.sh → bootstrap_upgrade.py и installation_parked_queue.py",
-        "Часть. Мастер применяет подготовленное обновление одной схемы с проверкой очереди и сверяет прерванную попытку. Подготовка квитанции обновления и миграции остаются в CLI",
-        "test_bootstrap_upgrade.py, test_installation_parked_queue.py, test_portable_desktop.py"),
+        "Настольный. План по двум манифестам, получение квитанции установки, повторная проверка очереди либо обновление после принятой миграции и сверка исхода",
+        "test_portable_upgrade_delivery.py, test_bootstrap_upgrade.py, test_installation_parked_queue.py, test_portable_desktop.py"),
     "проверка выпуска в браузере": ("Проверить файлы официального релиза, Ed25519, тег, коммит, образы, хеши и совместимость со снимком установки",
         "organization.manage для всей организации, локальные файлы и независимо проверенный SHA коммита",
         "/administration → Обновления → Проверить файлы релиза → Сверить снимок установки → Сравнить с релизом",
@@ -175,9 +175,9 @@ PROFILES.update({
         "test_portable_release_acquisition.py, test_portable_desktop.py, update-release-source.test.mjs, update-manifest.test.mjs"),
     "подготовка обновления": ("Подготовить кандидата обновления и проверить квитанцию и файл фиксации версий",
         "organization.manage для всей организации. Запись на узле требует прав оператора, доверенного ключа и приватного каталога",
-        "/administration → Обновления → Проверить файлы релиза → Сверить снимок установки → Сверить квитанцию подготовки. Мастер → Выпуск → Подготовить обновление",
+        "/administration → Обновления → Проверить файлы релиза → Сверить снимок установки → Сверить квитанцию подготовки. Мастер → Выпуск → Подготовить обновление → Установка → Продолжение установки и обновление",
         "check-update.mjs stage → stage-receipt.json → verify-stage --output-lock. В браузере ReleaseUpdatePanelComparison и ReleaseUpdatePanelHandoff",
-        "Часть. Мастер для точного тега выполняет record, stage и verify-stage. Веб сверяет квитанцию, независимые хеши и файл для рендера. Поиск переносит старший тег с закреплённой ревизией. Подготовка рендера остаётся в CLI",
+        "Настольный и веб. Мастер для точного тега выполняет record, stage и verify-stage. Веб сверяет квитанцию, независимые хеши и файл для рендера. Поиск переносит старший тег с закреплённой ревизией. Сборка манифеста из двух выпусков и получение квитанции доступны в мастере",
         "test_portable_release_acquisition.py, test_portable_desktop.py, release-bundle.test.ts, e2e/release-update.synthetic.spec.ts, update-release-source.test.mjs"),
     "потоки": internal("Создать и проверить три потока JetStream для Control Plane, отзыва сессий и состояния браузера",
         "Учётная запись bootstrap NATS", "deploy-platform.sh → control-plane-broker-bootstrap → cli broker bootstrap", "go test ./cmd/cli в control-plane"),
@@ -515,10 +515,12 @@ PROFILES.update({
         "Оператор Kubernetes и затронутого узла"),
     "исполнитель узла": internal("Установить или проверить маркер и локальную конфигурацию реестра на узле",
         "Ограниченный исполнитель узла", "Этап стабильного выпуска → stable-native-marker-worker.sh или stable-node-registry-worker.sh", "stable-native-marker.test.mjs, stable-node-registry.test.mjs"),
-    "публикация образов": release("Подготовить, проверить и опубликовать образы выпуска",
-        "component-publication, stable-image-publication и publish-official-oci",
-        "выбор источника и реестра, сверка дайджеста, подтверждение публикации и проверка доступности", "component-publication.test.mjs, stable-image-publication.test.mjs",
-        "Издатель с правом записи в конкретный реестр"),
+    "публикация образов": ("Подготовить, проверить и опубликовать образы выпуска",
+        "Издатель с правом записи в конкретный реестр или оператор проверки состояния узлов",
+        "Мастер → Выпуск → Интерфейс, Telegram и образы → Публикация образа в реестре или Проверка образов компонентов",
+        "portable_change_delivery → component-publication и stable-image-publication. Официальный GHCR → publish-official-oci.yml → publish-official-oci.py",
+        "Настольный. Регистрация образа и загрузка узлами проверяются отдельно. Выпуск в GHCR выполняется только в CI с допуском verify-github-owner-gate.sh",
+        "test_portable_change_delivery.py, component-publication.test.mjs, stable-image-publication.test.mjs"),
     "сборка выпуска": internal("Подготовить исходники, инструменты и сборку выпуска, проверить происхождение образов",
         "CI или сборщик, для выгрузки ограниченное право записи в реестр", "Сборка выпуска → build-release.sh или build-stable-local.sh → сборщики и издатели OCI",
         "Сверка манифеста и дайджестов полученного выпуска"),
@@ -552,17 +554,24 @@ PROFILES.update({
         "portable_sessions → proxy-session-store, proxy-session-cookies и websocket-transition",
         "Настольный. Создание с отдельной проверкой готовности, закрытая копия, переключение и срок старых билетов. Вход проверяют отдельно",
         "test_portable_sessions.py, proxy-session-store.test.mjs, websocket-transition.test.mjs"),
-    "зависимости клиента": release("Провести совместимый переход зависимостей интерфейса и шлюза",
-        "frontend-dependency-transition.mjs", "сверка версий, план по этапам, подтверждение и проверка готовности либо плана отката", "frontend-dependency-transition.test.mjs"),
+    "зависимости клиента": ("Заменить согласованную пару исходников и кэша зависимостей интерфейса",
+        "Оператор выпуска с доступом к каталогу зависимостей, Docker и Deployment интерфейса",
+        "Мастер → Выпуск → Интерфейс, Telegram и образы → Зависимости интерфейса",
+        "portable_change_delivery → frontend-dependency-transition.mjs",
+        "Настольный. Контрольный план, план возврата, подтверждение и проверка готовности. Изменение обёрток требует отдельного выпуска",
+        "test_portable_change_delivery.py, frontend-dependency-transition.test.mjs"),
     "связанные токены": ("Сверить парное обновление Control Plane и Integration Gateway для профиля персональных токенов",
         "Оператор с допуском на чтение состояния установки, узлов, PostgreSQL и журналов",
         "Мастер → Политика RPC → Сверить парное обновление служб → Собрать план, Повторно сверить план, Сверить итог",
         "paired-token-release-cli.mjs → проверка исполнителей, образов, подтверждений перехода и изоляции API",
         "Настольный. Только чтение в период изоляции API. План и итог не запускают обновление или возврат трафика",
         "test_portable_paired_release.py, paired-token-release-cli.test.mjs, paired-token-release-terminal.test.mjs"),
-    "подключение Telegram": release("Создать ресурсы подключения, подготовить исходящий доступ и исправить состояние перехода",
-        "telegram-resource-create, telegram-egress-revision-candidate и telegram-port-repair",
-        "сверка источника, план перехода, подтверждение и проверка восстановления после отклонения", "telegram-deployment.cli.test.mjs"),
+    "подключение Telegram": ("Создать ресурсы подключения, подготовить исходящий доступ и исправить состояние перехода",
+        "Оператор выпуска с правами на целевые ресурсы Kubernetes",
+        "Мастер → Выпуск → Интерфейс, Telegram и образы → Telegram. Исправление по плану в Миграциях и остановке служб",
+        "portable_change_delivery → telegram-resource-create, telegram-egress-revision-candidate и telegram-port-repair",
+        "Настольный. Создание без активации, загрузка образа, проверка после прерывания. telegram-authority-owner.native.mjs запускается только в изолированных тестах PostgreSQL",
+        "test_portable_change_delivery.py, telegram-resource-create.test.mjs, telegram-port-repair.test.mjs"),
     "сканер": release_step("Обновить службу проверки артефактов", "artifact-scanner-release.mjs",
         "Сканер артефактов",
         "artifact-scanner-release.test.mjs"),
@@ -640,9 +649,12 @@ PROFILES.update({
     "образы стенда": internal("Собрать, загрузить и проверить локальные образы выбранных компонентов",
         "Разработчик с локальным сборщиком и доступом к реестру стенда", "Развёртывание dev.sh up → локальная сборка и загрузка образов",
         "test_build_local_backup_controller.py и проверка состава локального образа"),
-    "перенастройка стенда": missing("Сменить версии ограничений локальных исполнителей либо согласовать материалы и доступ",
-        "Оператор одноразового стенда с доступом к целевым политикам", "Локальная миграция, восстановление и сверка компонентов в tools/dev",
-        "сравнение версий, подтверждение адресного изменения и сверка сохранённых ограничений", "test_transition_runtime_initializer_mounts.py"),
+    "перенастройка стенда": ("Сменить версии ограничений локальных исполнителей либо согласовать материалы и доступ",
+        "Оператор одноразового стенда с доступом к целевым политикам",
+        "Мастер → Установка → Перенастройка стенда",
+        "portable_local_transition → transition-runtime-initializer-mounts.py, recover-local-image-admission-reader, reconcile-local-material и reconcile-local-proxy-session-store",
+        "Настольный. Миграцию правил в манифесте выполняет deploy-local.sh через migrate-worker-grant-strategy.sh. Запись материалов и создание хранилища сеансов при запуске выполняет dev.sh",
+        "test_portable_local_transition.py, test_transition_runtime_initializer_mounts.py"),
     "локальная ёмкость": ("Проверить и изменить резерв диска, размещение данных или лимит CPU PostgreSQL",
         "Оператор локального узла с разрешением на конкретное изменение",
         "Мастер → Вход и сеть → Ресурсы локального стенда → Подготовить план, Применить, Сверить состояние",
@@ -667,6 +679,19 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_change_delivery.py": {
+        "зависимости клиента": ("frontend", "rollback-plan", "observe", "review", "receipt"),
+        "публикация образов": ("registry", "components", "retained-plan", "prepare", "readback", "qualify"),
+        "подключение Telegram": ("telegram", "egress", "port", "plan", "apply", "status"),
+    },
+    "tools/install/portable_upgrade_delivery.py": {
+        "подготовка обновления": ("prepare", "capture", "review"),
+        "обновление установки": ("apply", "observe", "receipt"),
+        "восстановление установки": ("resume", "inspect"),
+    },
+    "tools/install/portable_local_transition.py": {
+        "перенастройка стенда": ("initializer", "reader", "egress", "proxy", "review", "apply", "readback"),
+    },
     "tools/install/portable_cleanup.py": {
         "чистка установки": ("inventory", "admission", "producers", "workloads", "pods", "storage", "claims", "objects",
                              "namespaces", "image-plan", "images", "review", "apply", "readback"),
@@ -1441,6 +1466,8 @@ def javascript_modes(source):
 
 
 DESKTOP_ACTIONS = {
+    "tools/install/portable_change_delivery.py", "tools/install/portable_upgrade_delivery.py",
+    "tools/install/portable_local_transition.py",
     "tools/install/maintenance_backup_service.py", "tools/install/portable_authority.py",
     "tools/install/portable_authority_restore.py", "tools/install/portable_availability.py",
     "tools/install/portable_backup.py", "tools/install/portable_backup_catalog.py",
@@ -1546,15 +1573,21 @@ def scan(path, source):
                         and ast.unparse(node.targets[0]) == "OPERATIONS")
             modes.update(ast.literal_eval(node.value))
         names = {"ACTIONS"}
-        if path.endswith("/portable_trust_delivery.py"):
-            names.update(("STEPS", "TOOLS"))
+        if path.endswith(("/portable_trust_delivery.py", "/portable_change_delivery.py", "/portable_upgrade_delivery.py")):
+            names.add("STEPS")
+            if not path.endswith("/portable_upgrade_delivery.py"):
+                names.add("TOOLS")
             if "from portable_maintenance import ACTIONS" in source:
-                source += "\n" + helper_source("tools/install/portable_maintenance.py")
+                shared = ast.parse(helper_source("tools/install/portable_maintenance.py"))
+                buttons = next(node for node in shared.body if isinstance(node, ast.Assign)
+                               and ast.unparse(node.targets[0]) == "ACTIONS")
+                modes.update(ast.literal_eval(buttons.value))
+                names.remove("ACTIONS")
         if path.endswith(("/portable_authority.py", "/portable_release_steps.py")):
             names.add("TOOLS")
         if path.endswith("/portable_maintenance.py"):
             names.update(("TOOLS", "IMMUTABLE", "LEGACY", "REPAIRS", "MODES"))
-        if path.endswith(("/portable_cleanup.py", "/portable_local_cache.py", "/portable_node_cache.py",
+        if path.endswith(("/portable_local_transition.py", "/portable_cleanup.py", "/portable_local_cache.py", "/portable_node_cache.py",
                           "/portable_local_secret.py", "/portable_database.py", "/portable_runtime.py", "/portable_authority_restore.py", "/portable_sessions.py", "/portable_manual_route.py", "/portable_drill.py", "/portable_backup_run.py")):
             names.add("STEPS")
         if path.endswith("/portable_capacity.py"):
@@ -1638,7 +1671,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.21.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.22.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -1654,7 +1687,7 @@ def report():
         "Для восстановления доверия оператор отдельно задаёт `INTERNAL_RPC_AUTHORITY_RESTORE_ACTION`, "
         "`INTERNAL_RPC_AUTHORITY_RESTORE_ID`, `INTERNAL_RPC_AUTHORITY_DATABASE_CLUSTER_ID` и `INTERNAL_RPC_AUTHORITY_RECOVERY_TARGET`. "
         "Для prepare-reviewed и complete-reviewed обязателен `INTERNAL_RPC_AUTHORITY_EXPECTED_BACKUP_MANIFEST_SHA256`. Доступ определяют серверные проверки, служебные идентичности и допуски соответствующего контура.",
-        "", "## Приоритеты незакрытых сценариев", "",
+        "", "## Как найти операцию", "",
         "1. **Восстановление и доступ к данным.** В [мастере и администрации](../runbooks/portable-install.md) "
         "доступна локальная копия Control Plane. Мастер также читает [копии из S3](#чтение-копий-и-квитанций-из-s3), "
         "сверяет содержимое, записывает квитанцию проверки после подтверждения, сверяет квитанцию пробы и отпечаток целей с файлом допуска. Для [репозитория резервных копий](backup-restore.md) "
@@ -1676,12 +1709,12 @@ def report():
         "Мастер ищет релиз в Git, позволяет повторить проверку и готовит комплект для точного тега при совпадении схем. Мастер [обновляет службы с сохранённой очередью и сверяет прерванную попытку](image-only-upgrade-2067.md). При несовпадении схем подготовка обновления требует дополнительных проверок. "
         "Для неизменного плана новой установки мастер поддерживает `resume-authority-published` и `resume-authority-bootstrap`. "
         "Если часть служб уже запущена, [мастер](../runbooks/portable-install.md) "
-        "продолжает установку через `resume-workloads` по исходному плану или после одного исправления "
-        "маршрутов Kubernetes API либо группы egress-gateway. Другие изменения остаются в CLI.",
+        "продолжает установку через `resume-workloads` по исходному плану или по составному профилю. "
+        "Откройте «Установка → Продолжение установки и обновление».",
         "4. **Миграции и выпуск.** Вкладка «Политика RPC» поддерживает перечисленные ниже переходы. Для произвольной "
         "[смены версии полномочий](authority-rotation-1390.md), [активации актуальности](authority-freshness-1313.md), "
         "[ограниченных миграций](control-plane-immutable-migration-1855.md) и [отдельных выпусков компонентов](independent-releases.md) "
-        "проверяйте каждый профиль. Для адресных выпусков откройте [Пошаговое обновление служб](../runbooks/portable-install.md).",
+        "для каждого профиля проверяйте целевую ревизию. Для адресных выпусков откройте [Пошаговое обновление служб](../runbooks/portable-install.md).",
         "", "## Как сверять покрытие", "",
         "Пути и действия соотнесены с [маршрутами Control Center](../../services/staff/control-center/src/app/router/index.ts), "
         "[OpenAPI](../../contracts/openapi/control-api-gateway/v1/openapi.yaml), [мастером](../../tools/install/portable_desktop.py) "

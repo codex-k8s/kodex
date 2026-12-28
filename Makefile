@@ -176,6 +176,9 @@ test-install-contract:
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_cleanup.py'
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_local_cache.py'
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_node_cache.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_local_transition.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_upgrade_delivery.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_change_delivery.py'
 	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_portable_sandbox.py'
 	@$(MAKE) --no-print-directory test-portable-backup-views
 	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_release_acquisition.py'
