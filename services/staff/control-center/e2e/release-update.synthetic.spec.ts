@@ -265,7 +265,21 @@ test("подпись проверяется локально, отчёт и пр
   await expect(selection).toHaveValue("");
   await expect(alert).toHaveCount(0);
   const manual = panel.getByLabel("Ожидаемый тег");
-  await manual.fill(tag);
+  await panel.getByText("Выбрать старший тег из файла").click();
+  const tags = panel.getByLabel("Список тегов");
+  await tags.setInputFiles({
+    name: "tags.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(["v2.0.0-rc.2", tag, "v2.0.0-rc.10"])),
+  });
+  const useTag = panel.getByRole("button", { name: "Подставить тег" });
+  await expect(useTag).toContainText(tag);
+  await panel.getByLabel("Канал для списка тегов").selectOption("rc");
+  await expect(useTag).toContainText("v2.0.0-rc.10");
+  await panel.getByLabel("Канал для списка тегов").selectOption("stable");
+  await useTag.click();
+  await expect(manual).toHaveValue(tag);
+  await expect(tags).toHaveValue("");
   await sha.fill(sourceSHA);
   await selection.setInputFiles(files);
   await check.click();

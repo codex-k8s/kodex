@@ -1,7 +1,9 @@
 import type { ReleaseUpdateStatus } from "@/shared/api/generated/openapi/types.gen";
 import { hasExactKeys, isRecord } from "@/shared/lib/exact-object";
 import {
+  isNewerRelease,
   isStableUpdateTag,
+  releaseVersion,
   isUpdateTag,
 } from "@/shared/lib/release-update-tag";
 import {
@@ -78,22 +80,6 @@ function readSnapshot(bytes: ArrayBuffer): Snapshot | undefined {
   };
 }
 
-// Как в update-manifest.mjs, компоненты номера не ограничены точностью Number.
-// Финальная версия старше любого RC того же номера.
-function version(tag: string | null) {
-  if (!tag) return;
-  const match =
-    /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.([1-9][0-9]*))?$/u.exec(
-      tag,
-    );
-  if (!match) return;
-  return [
-    ...match.slice(1, 4).map(BigInt),
-    match[4] ? 0n : 1n,
-    BigInt(match[4] ?? "0"),
-  ];
-}
-
 function assess(
   snapshot: Snapshot,
   candidate: VerifiedBundle["manifest"],
@@ -102,12 +88,10 @@ function assess(
   if (exact) {
     if (snapshot.tag === candidate.tag) return "NO_NEWER_RELEASE";
   } else {
-    const current = version(snapshot.tag),
-      next = version(candidate.tag);
+    const current = releaseVersion(snapshot.tag),
+      next = releaseVersion(candidate.tag);
     if (!current || !next) return "INSTALLED_VERSION_UNKNOWN";
-    const index = next.findIndex((value, i) => value !== current[i]);
-    if (index < 0 || (next[index] ?? 0n) < (current[index] ?? 0n))
-      return "NO_NEWER_RELEASE";
+    if (!isNewerRelease(next, current)) return "NO_NEWER_RELEASE";
   }
   if (candidate.profile !== "web-only") return "PROFILE_MISMATCH";
   if (!matchingSchemas(snapshot.schemaHeads, candidate.schemaHeads))
@@ -200,7 +184,7 @@ export async function checkInstallation(
       !["stable", "rc"].includes(channel) ||
       (channel === "stable"
         ? !isStableUpdateTag(manifest.tag)
-        : !exact && !version(manifest.tag))
+        : !exact && !releaseVersion(manifest.tag))
     )
       return { ok: false, reason: "channel" };
     const outcome = assess(snapshot, manifest, exact);

@@ -313,6 +313,10 @@ def execute(action, fields, previous=None):
         reviewed = acquire(tag, source, target, saved)
     except (OSError, KeyError, TypeError, ValueError):
         raise wizard.Rejected('RELEASE_REJECTED') from None
+    if fields.get('release_candidate'):
+        selected, source_sha, lock = fields['release_candidate']
+        wizard.require((selected, source_sha) == (reviewed.tag, reviewed.revision) and
+                       (lock is None or lock == reviewed.lock), 'RELEASE_CHANGED')
     if action != 'release-save':
         return reviewed
     wizard.require(reviewed == previous, 'RELEASE_CHANGED')

@@ -468,7 +468,28 @@ def main():
             button.grid(row=3,column=index,padx=4,pady=8,sticky="ew")
 
     release = tab("Выпуск")
+    release_candidate = None
+
+    def forget_candidate(*_):
+        nonlocal release_candidate
+        release_candidate = None
+
+    def select_candidate(candidate):
+        nonlocal release_candidate
+        values["release_tag"].set(candidate[0])
+        release_candidate = candidate
+        status.set("Тег выбран. Проверьте выпуск перед сохранением комплекта.")
+
+    def find_release():
+        if not busy:
+            import portable_release_discovery
+            portable_release_discovery.DiscoveryPanel(root, select_candidate)
+
     field(release, "release_tag", "Точный тег")
+    values["release_tag"].trace_add("write", forget_candidate)
+    find_button = ttk.Button(release, text="Найти выпуск…", command=find_release)
+    find_button.grid(row=0, column=2)
+    controls.append(find_button)
     field(release, "release_output", "Куда сохранить (0700)", path=True)
     field(release, "release_bundle", "Местный комплект (0700)", path=True)
     ttk.Label(release, text=(
@@ -606,6 +627,7 @@ def main():
             for field_value in stage_results.values():
                 field_value.set("")
         if action in releases.ACTIONS:
+            fields["release_candidate"] = release_candidate
             if action == "release-save":
                 if not previous_release or previous_release.saved:
                     return

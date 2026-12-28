@@ -142,9 +142,11 @@ PROFILES.update({
     "подпись выпуска": internal("Собрать и подписать комплект для публикации", "Издатель с ключом подписания",
         "Подготовка официального выпуска → check-update.mjs prepare", "update-manifest.test.mjs"),
     "поиск выпуска": ("Выбор канала и кандидата обновления, запись и чтение проверки",
-        "Проверка на узле установки с доступом к данным версии. Просмотр администрации с organization.manage",
-        "Администрирование → Обновления → Как установить по тегу", "check-update.mjs → сохранённый результат → GET /api/v1/administration → releaseUpdate",
-        "Часть. Веб показывает результат и позволяет выбрать канал для локального сравнения. Нет запуска поиска в Git или повтора после ошибки", "update-check-status.test.mjs, update-status-projection.test.mjs"),
+        "На узле установки доступ к подписанному выпуску и снимку, в веб-интерфейсе organization.manage",
+        "Администрирование → Обновления → Проверить файлы релиза → Выбрать старший тег из файла. Мастер → Выпуск → Найти выпуск",
+        "GET /api/v1/administration → releaseUpdate. ReleaseTagPicker соответствует select. На узле check-update.mjs discover, poll, record, status",
+        "Веб показывает отчёт платформы, при отсутствии кандидата выбирает тег локально. Мастер проверяет Git и снимок, ведёт отдельный отчёт с ключом издателя поставки",
+        "release-tag-selection.test.ts, release-update.synthetic.spec.ts, test_portable_release_discovery.py, update-check-status.test.mjs"),
     "получение выпуска": ("Получить подписанные файлы выпуска на узле установки",
         "Оператор ОС с доверенной поставкой, доступом к GitHub и своим каталогом 0700. Доступ к кластеру не требуется",
         "Администрирование → Обновления для сравнения. Мастер → Выпуск → Проверить выпуск, Сохранить комплект, Сверить сохранённый",
@@ -155,7 +157,7 @@ PROFILES.update({
         "organization.manage для всей организации. Запись на узле требует прав оператора, доверенного ключа и приватного каталога",
         "/administration → Обновления → Проверить файлы релиза → Сверить снимок установки → Сверить квитанцию подготовки. Мастер → Выпуск → Подготовить обновление",
         "check-update.mjs stage → stage-receipt.json → verify-stage --output-lock. В браузере ReleaseUpdatePanelComparison и ReleaseUpdatePanelHandoff",
-        "Часть. Мастер для точного тега выполняет record, stage и verify-stage. Веб сверяет квитанцию, независимые хеши и файл для рендера. Автовыбор старшего тега и подготовка рендера остаются в CLI",
+        "Часть. Мастер для точного тега выполняет record, stage и verify-stage. Веб сверяет квитанцию, независимые хеши и файл для рендера. Поиск переносит старший тег с закреплённой ревизией. Подготовка рендера остаётся в CLI",
         "test_portable_release_acquisition.py, test_portable_desktop.py, release-bundle.test.ts, e2e/release-update.synthetic.spec.ts, update-release-source.test.mjs"),
     "потоки": internal("Создать и проверить три потока JetStream для Control Plane, отзыва сессий и состояния браузера",
         "Учётная запись bootstrap NATS", "deploy-platform.sh → control-plane-broker-bootstrap → cli broker bootstrap", "go test ./cmd/cli в control-plane"),
@@ -581,6 +583,9 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_release_discovery.py": {
+        "поиск выпуска": ("discover", "poll", "record", "status"),
+    },
     "tools/install/portable_sandbox.py": {
         "изоляция провайдера": ("enable", "disable", "reconcile", "plan", "apply", "readback", "resume"),
     },
@@ -1226,7 +1231,8 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_sandbox.py", "tools/install/portable_diagnostics.py",
+DESKTOP_ACTIONS = {"tools/install/portable_release_discovery.py",
+                   "tools/install/portable_sandbox.py", "tools/install/portable_diagnostics.py",
                    "tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
                    "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
                    "tools/install/portable_availability.py", "tools/install/portable_backup.py", "tools/install/maintenance_backup_service.py", "tools/install/portable_policy.py",
@@ -1395,7 +1401,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.6.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.7.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -1429,7 +1435,7 @@ def report():
         "3. **Обновление и продолжение.** [Панель обновлений](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanel.vue) "
         "читает состояние и открывает [локальную проверку файлов](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanelBundle.vue). "
         "[Подписанный комплект](image-only-upgrade-2067.md) можно получить в мастере на узле установки. "
-        "Мастер готовит комплект для точного тега при совпадении схем. Мастер [обновляет службы с сохранённой очередью и сверяет прерванную попытку](image-only-upgrade-2067.md). При несовпадении схем подготовка обновления требует дополнительных проверок. "
+        "Мастер ищет релиз в Git, позволяет повторить проверку и готовит комплект для точного тега при совпадении схем. Мастер [обновляет службы с сохранённой очередью и сверяет прерванную попытку](image-only-upgrade-2067.md). При несовпадении схем подготовка обновления требует дополнительных проверок. "
         "Для неизменного плана новой установки мастер поддерживает `resume-authority-published` и `resume-authority-bootstrap`. "
         "Если часть служб уже запущена, [мастер](../runbooks/portable-install.md) "
         "продолжает установку через `resume-workloads` по исходному плану или после одного исправления "

@@ -171,6 +171,7 @@ test-install-contract:
 	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_portable_sandbox.py'
 	@$(MAKE) --no-print-directory test-portable-backup-views
 	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_release_acquisition.py'
+	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_release_discovery.py'
 	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_portable_availability.py'
 	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_maintenance_channel.py'
 	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_portable_backup.py'

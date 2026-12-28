@@ -324,6 +324,11 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertIn(("dev.sh", "full-e2e"), self.entries)
         self.assertIn(("tools/dev/deploy-local.sh", "runtime-rbac"), self.entries)
 
+    def test_graphical_release_discovery_preserves_official_source(self):
+        for mode in ("discover", "poll", "record", "status"):
+            self.assertEqual(self.entries["tools/install/portable_release_discovery.py", mode], self.entries[UPDATE, mode])
+        self.assertIn("ReleaseTagPicker", PROFILES[self.entries[UPDATE, "select"]][3])
+
     def test_graphical_provider_modes_have_one_guarded_executor(self):
         for mode in ("enable", "disable", "reconcile", "plan", "apply", "readback", "resume"):
             self.assertEqual(self.entries["tools/install/portable_sandbox.py", mode], "изоляция провайдера")
