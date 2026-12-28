@@ -266,6 +266,13 @@ export async function chatRoomScenario(
   await button("К исходному сообщению").click();
   await expect(previous).toBeFocused();
   await expect(previous.locator(".thumbnails img")).toHaveCount(10);
+  // Новые сообщения должны прокручивать только ленту, поля ввода остаются на месте.
+  await expect(modal.locator(".feed")).toBeVisible();
+  expect(
+    await modal
+      .locator(".modal__body")
+      .evaluate((body) => body.scrollHeight - body.clientHeight),
+  ).toBeLessThanOrEqual(2);
   await checkWidth();
   const thumb = previous.locator(".thumbnails button").first();
   await thumb.focus();

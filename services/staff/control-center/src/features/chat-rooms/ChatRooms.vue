@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTranscriptScroll } from "@/features/runs/transcript-scroll";
 import { supportViewRef } from "@/shared/api/support-context";
 import {
   computed,
@@ -70,6 +71,24 @@ const date = computed(
 let controller: AbortController | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
+const following = ref(true);
+function latest() {
+  const view = feed.value;
+  if (view) view.scrollTop = view.scrollHeight;
+}
+const scrollState = useTranscriptScroll(
+  feed,
+  following,
+  latest,
+  () => !suspended.value && !editing.value && !jumping.value,
+);
+function readPosition() {
+  const view = feed.value;
+  if (!view) return;
+  following.value = view.scrollHeight - view.scrollTop - view.clientHeight < 60;
+  scrollState.remember();
+}
+
 function navigate(target?: string) {
   void router.replace({ query: { ...route.query, chatRoom: target } });
 }
@@ -96,6 +115,7 @@ function focusMessage(ref: string) {
     feed.value?.querySelectorAll<HTMLElement>("article") ?? [],
   ).find((item) => item.dataset.message === ref);
   if (target) {
+    following.value = false;
     target.focus({ preventScroll: true });
     target.scrollIntoView({ block: "center" });
   }
@@ -151,9 +171,13 @@ async function load(more = false, scroll = false) {
       signal.throwIfAborted();
       const view = feed.value;
       if (view) {
-        if (more) view.scrollTop += view.scrollHeight - oldHeight;
-        else if (first || atBottom || scroll)
-          view.scrollTop = view.scrollHeight;
+        if (more) {
+          view.scrollTop += view.scrollHeight - oldHeight;
+          readPosition();
+        } else if (first || atBottom || scroll) {
+          following.value = true;
+          latest();
+        }
       }
     }
     issue.value = undefined;
@@ -244,6 +268,7 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <ModalDialog
+    class="chat-room-modal"
     :title="
       creating
         ? labels.create
@@ -336,6 +361,7 @@ onBeforeUnmount(() => {
         <div
           v-if="!suspended"
           ref="feed"
+          @scroll.passive="readPosition"
           class="feed"
           role="log"
           :aria-label="room.title"
@@ -484,12 +510,15 @@ onBeforeUnmount(() => {
   min-width: 12ch;
   overflow-wrap: anywhere;
 }
+.chat-room-modal :deep(.modal__body:has(> .thread)) {
+  display: flex;
+  flex-direction: column;
+}
 .thread {
   display: flex;
   flex-direction: column;
   gap: 8px;
   height: min(70dvh, 750px);
-  max-height: calc(100dvh - 212px);
   min-height: 300px;
 }
 .roster,
@@ -589,9 +618,6 @@ time {
   background: var(--accent-soft);
 }
 @media (max-width: 520px) {
-  .thread {
-    max-height: calc(88dvh - 142px);
-  }
   article {
     max-width: 97%;
     padding: 8px;

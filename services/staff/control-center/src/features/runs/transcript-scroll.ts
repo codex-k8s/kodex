@@ -12,7 +12,7 @@ interface ReadingAnchor {
 export function readingAnchor(log: HTMLElement): ReadingAnchor | undefined {
   const box = log.getBoundingClientRect();
   const entries = log.querySelectorAll<HTMLElement>(
-    ".run-activity-item, .run-transcript__tool-group > details > summary, .assistant-message",
+    ".run-activity-item, .run-transcript__tool-group > details > summary, .assistant-message, :scope > [data-message]",
   );
   for (const item of entries) {
     const rect = item.getBoundingClientRect();
@@ -113,7 +113,7 @@ export function useTranscriptScroll(
     const current = new Set<Element>([
       log,
       ...log.querySelectorAll(
-        ".run-activity-list, :scope > .assistant-message",
+        ".run-activity-list, :scope > .assistant-message, :scope > [data-message]",
       ),
     ]);
     for (const node of observed)

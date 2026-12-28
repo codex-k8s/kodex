@@ -229,7 +229,7 @@ async function download(item: Item) {
   max-width: 510px;
 }
 .thumbnails button {
-  background: transparent;
+  background: var(--surface);
   padding: 0;
   border: 0;
   cursor: zoom-in;
@@ -241,7 +241,7 @@ async function download(item: Item) {
   height: 100%;
   aspect-ratio: 1;
   display: block;
-  object-fit: cover;
+  object-fit: contain;
   max-height: 200px;
 }
 .attachment {
