@@ -309,10 +309,18 @@ async function closeFolderUpload(): Promise<void> {
       : searchInput.value;
   target?.focus({ preventScroll: true });
 }
+// Подтверждение находится за пределами карточки. Закрываем его сразу,
+// даже если смена выбора совпала с нажатием кнопки в диалоге.
+let pendingRevoke: AbortController | undefined;
+watch([selected, uploadTarget], () => pendingRevoke?.abort(), {
+  flush: "sync",
+});
 async function revokeFolderAccess(): Promise<void> {
   const target = uploadTarget.value;
   const node = selected.value;
   if (
+    supportReadOnly ||
+    pendingRevoke ||
     !target ||
     !node ||
     target.kind === "PROJECT" ||
@@ -321,14 +329,20 @@ async function revokeFolderAccess(): Promise<void> {
     actionBusy.value
   )
     return;
-  if (
-    !(await requestConfirmation(
+  const dialog = vfsActionController();
+  pendingRevoke = dialog;
+  try {
+    const confirmed = await requestConfirmation(
       russian.value
         ? `Убрать доступ к «${node.name}» через эту папку?`
         : `Remove access to “${node.name}” through this folder?`,
-    ))
-  )
-    return;
+      dialog.signal,
+    );
+    if (!confirmed || dialog.signal.aborted) return;
+  } finally {
+    pendingRevoke = undefined;
+    dialog.abort();
+  }
   if (
     selected.value !== node ||
     uploadTarget.value !== target ||
@@ -620,6 +634,7 @@ watch(actionBusy, (busy) => {
   if (!busy && refreshPending) refreshCatalog();
 });
 onBeforeUnmount(() => {
+  pendingRevoke?.abort();
   controller?.abort();
   actionController?.abort();
   if (timer) clearTimeout(timer);

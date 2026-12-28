@@ -16,7 +16,17 @@ import type {
   VfsNode,
   VfsUploadTarget,
 } from "@/shared/api/generated/openapi/types.gen";
+import {
+  confirmationState,
+  resolveConfirmation,
+} from "@/shared/ui/confirmation";
+import { bindArtifactToVfsFolder } from "./api";
 import VfsBrowser from "./VfsBrowser.vue";
+
+vi.mock("./api", async (original) => ({
+  ...(await original<typeof import("./api")>()),
+  bindArtifactToVfsFolder: vi.fn(),
+}));
 
 const loadPage = vi.hoisted(() => vi.fn());
 const verification = ref(0);
@@ -59,6 +69,8 @@ const node = {
 };
 type State = {
   actionBusy: Ref<boolean>;
+  uploadTarget: Ref<VfsUploadTarget | undefined>;
+  revokeFolderAccess: () => Promise<void>;
   query: Ref<string>;
   load: (more?: boolean) => Promise<void>;
   loading: Ref<boolean>;
@@ -128,6 +140,7 @@ async function mount(projectRef?: string, query = "", nextPageToken = "") {
 
 afterEach(() => {
   unmount?.();
+  resolveConfirmation(false);
   setSupportContext("");
   vi.unstubAllGlobals();
   vi.resetAllMocks();
@@ -135,6 +148,61 @@ afterEach(() => {
 });
 
 describe("Обновление доступа в структуре файлов", () => {
+  async function openRevoke() {
+    const { state, snapshot, first } = await mount(target.projectRef);
+    state.uploadTarget.value = {
+      ...target,
+      kind: "AGENT",
+      targetRef: "agt_test",
+    };
+    state.open({ ...first, parentPath: target.path, nextActions: ["BIND"] });
+    const pending = state.revokeFolderAccess();
+    expect(confirmationState.message).toContain(first.name);
+    return { state, snapshot, pending };
+  }
+
+  it.each([
+    "отзыв",
+    "выбор",
+    "папка",
+    "выход",
+    "выход сразу после подтверждения",
+  ])(
+    "не оставляет имя и не применяет старое подтверждение при смене контекста — %s",
+    async (change) => {
+      const { state, snapshot, pending } = await openRevoke();
+      if (change === "отзыв") {
+        loadPage.mockImplementationOnce(() => new Promise(() => {}));
+        snapshot.artifactGeneration++;
+        await nextTick();
+      } else if (change === "выбор") state.selected.value = undefined;
+      else if (change === "папка") state.uploadTarget.value = undefined;
+      else {
+        if (change === "выход сразу после подтверждения")
+          resolveConfirmation(true);
+        unmount?.();
+        unmount = undefined;
+      }
+      expect(confirmationState.open).toBe(false);
+      expect(confirmationState.message).toBe("");
+      await pending;
+      expect(bindArtifactToVfsFolder).not.toHaveBeenCalled();
+    },
+  );
+
+  it("оставляет доступным явное подтверждение для действующей папки", async () => {
+    const { state, pending } = await openRevoke();
+    const current = state.uploadTarget.value;
+    loadPage.mockResolvedValueOnce({ items: [], total: 0, nextPageToken: "" });
+    resolveConfirmation(true);
+    await pending;
+    expect(bindArtifactToVfsFolder).toHaveBeenCalledExactlyOnceWith(
+      { ref: node.entityRef, version: node.version },
+      current,
+      false,
+      expect.any(AbortSignal),
+    );
+  });
   it.each([undefined, target.projectRef])(
     "прячет отозванный файл до ответа и сохраняет поиск (%s)",
     async (projectRef) => {
