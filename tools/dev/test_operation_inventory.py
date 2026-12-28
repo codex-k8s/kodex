@@ -337,6 +337,16 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertEqual(self.entries[desk, "reset-apply"], "сброс хоста")
         self.assertNotEqual(self.entries[desk, "host"], self.entries[desk, "reset-apply"])
 
+    def test_release_steps_are_bound_to_actual_executor_profiles(self):
+        desk = "tools/install/portable_release_steps.py"
+        tools = {mode for path, mode in self.entries if path == desk} - {"plan", "apply", "status"}
+        self.assertEqual(len(tools), 19)
+        for tool in tools:
+            path = "tools/" + ("deploy" if tool == "artifact-scanner-release" else "release") + "/" + tool + ".mjs"
+            group = self.entries[desk, tool]
+            self.assertEqual({name for entry, name, *_ in self.rows if entry == path}, {group})
+            self.assertIn("Пошаговое обновление", PROFILES[group][2])
+
     def test_paired_release_only_offers_readback(self):
         desk = "tools/install/portable_paired_release.py"
         self.assertEqual({mode for path, mode in self.entries if path == desk}, {"plan", "status", "terminal-status"})

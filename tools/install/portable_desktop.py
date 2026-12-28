@@ -554,6 +554,15 @@ def main():
         ttk.Entry(release, textvariable=variable, state="readonly", width=58).grid(
             row=row, column=1, columnspan=2, sticky="ew", padx=6, pady=3)
 
+    def open_release_steps():
+        if not busy:
+            import portable_release_steps
+            portable_release_steps.ReleasePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    release_steps = ttk.Button(release, text="Пошаговое обновление служб…", command=open_release_steps)
+    release_steps.grid(row=12, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    controls.append(release_steps)
+
     def toggle():
         prepare_button.state(["disabled" if busy or not (release_review and release_review.saved) else "!disabled"])
         schema_button.state(["disabled" if busy or not release_review else "!disabled"])

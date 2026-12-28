@@ -417,6 +417,12 @@ def release(purpose, executor, step, check, access="Оператор выпус�
     return missing(purpose, access, executor, step, check)
 
 
+def release_step(purpose, executor, step, check, access="Оператор выпуска с правами на целевые ресурсы Kubernetes"):
+    return (purpose, access, "Мастер → Выпуск → Пошаговое обновление служб → " + step, executor,
+            "Настольный. Закрытые шаги исполнителя, повторная сверка цели и отдельное подтверждение",
+            "test_portable_release_steps.py, " + check)
+
+
 PROFILES.update({
     "отмена остановки": release("Отменить начатое закрытие API", "component-api-maintenance.mjs --action cancel",
         "сверка исходного плана, подтверждение отмены и проверка доступности", "component-api-maintenance-cli.test.mjs"),
@@ -443,21 +449,21 @@ PROFILES.update({
     "возврат доверия": release("Проверить нарушение доступности и восстановить чтение полномочий",
         "authority-freshness-outage и authority-reader-recovery",
         "предварительная проверка области, подтверждение, контроль отказа и сверка восстановления", "authority-freshness-outage.test.mjs, authority-reader-recovery.test.mjs"),
-    "адресный выпуск": release("Провести ограниченный выпуск или восстановить выбранный компонент",
+    "адресный выпуск": release_step("Провести ограниченный выпуск или восстановить выбранный компонент",
         "scoped-release.mjs, restore-hot-go.mjs и application-restart.mjs",
-        "выбор компонента и ревизии, план, подтверждение, наблюдение и проверка восстановления", "scoped-release.test.mjs"),
-    "стабильный выпуск": release("Обновить компонент, интерфейс или инфраструктуру по закреплённым образам",
+        "Ограниченный выпуск, Перезапуск службы или Возврат к локальной сборке Go", "scoped-release.test.mjs"),
+    "стабильный выпуск": release_step("Обновить компонент, интерфейс или инфраструктуру по закреплённым образам",
         "stable-…-release.mjs и stable-platform-infra.mjs",
-        "выбор компонента, сверка исходного состояния, план, подтверждение и проверка перехода или отката", "stable-go-release.test.mjs, stable-frontend-release.test.mjs"),
-    "публичное переключение": release("Сменить публичные клиенты и направить трафик на подготовленные службы",
-        "stable-public-clients.mjs и stable-public-cutover.mjs",
-        "проверка адресов и клиентов, подтверждение, продолжение и проверка трафика после возврата", "stable-public-cutover.test.mjs"),
+        "Службы Go, Control Center, Проверка допуска образов, Инфраструктура платформы, Системные пакеты Helm, встроенные компоненты K3s и Traefik", "stable-go-release.test.mjs, stable-frontend-release.test.mjs"),
+    "публичное переключение": release_step("Сменить публичные клиенты и направить трафик на подготовленные службы",
+        "stable-public-identity-plan, stable-public-helm, stable-public-clients.mjs и stable-public-cutover.mjs",
+        "Исходное состояние, Клиенты публичного входа, Публичные пакеты Helm или Переключение публичных адресов", "stable-public-cutover.test.mjs"),
     "план инфраструктуры": internal("Подготовить состав компонентов и планы Helm, сетевых маршрутов и входа",
         "Оператор с доступом к конфигурации выпуска", "Подготовка стабильного выпуска → stable-inventory, stable-…-plan и получение закреплённых пакетов",
         "stable-inventory.test.mjs, stable-public-identity-plan.test.mjs"),
-    "доступ реестра": release("Настроить получение образов, маршрутизацию и состояние реестра на узле",
+    "доступ реестра": release_step("Настроить получение образов, маршрутизацию и состояние реестра на узле",
         "stable-node-registry, stable-registry-release, stable-pull-bootstrap и node-registry-host-route",
-        "проверка источника и доступа, план по узлам, подтверждение и сверка получения образов", "stable-node-registry.test.mjs",
+        "Зеркало, Подготовка получения образов, Служба реестра или Маршрут к реестру на узлах", "stable-node-registry.test.mjs",
         "Оператор Kubernetes и затронутого узла"),
     "исполнитель узла": internal("Установить или проверить маркер и локальную конфигурацию реестра на узле",
         "Ограниченный исполнитель узла", "Этап стабильного выпуска → stable-native-marker-worker.sh или stable-node-registry-worker.sh", "stable-native-marker.test.mjs, stable-node-registry.test.mjs"),
@@ -503,9 +509,9 @@ PROFILES.update({
     "подключение Telegram": release("Создать ресурсы подключения, подготовить исходящий доступ и исправить состояние перехода",
         "telegram-resource-create, telegram-egress-revision-candidate и telegram-port-repair",
         "сверка источника, план перехода, подтверждение и проверка восстановления после отклонения", "telegram-deployment.cli.test.mjs"),
-    "сканер": release("Обновить службу проверки артефактов", "artifact-scanner-release.mjs",
-        "план доставки версии, подтверждение и проверка фактического образа. Настройка антивируса в администрации не меняет образ",
-        "Сверка версии после развёртывания на одноразовой цели"),
+    "сканер": release_step("Обновить службу проверки артефактов", "artifact-scanner-release.mjs",
+        "Сканер артефактов",
+        "artifact-scanner-release.test.mjs"),
     "доступ API": release("Сверить сетевые ограничения доступа к Kubernetes API и обновить адреса",
         "kubernetes-api-egress.sh и reconcile-local-api-egress.mjs",
         "проверка адресов цели, подтверждение и сверка политик и расписания проверки", "Проверка итоговых NetworkPolicy на изолированной установке"),
@@ -598,6 +604,17 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_release_steps.py": {
+        "адресный выпуск": ("application-restart", "restore-hot-go", "scoped-release"),
+        "стабильный выпуск": ("plan", "apply", "status", "stable-go-release", "stable-frontend-release",
+            "stable-admission-release", "stable-platform-infra", "stable-system-helm-release",
+            "stable-native-addon-release", "stable-native-traefik-release"),
+        "доступ реестра": ("stable-node-registry", "stable-pull-bootstrap", "stable-registry-release",
+            "node-registry-host-route"),
+        "публичное переключение": ("stable-public-clients", "stable-public-cutover", "stable-public-helm",
+            "stable-public-identity-plan"),
+        "сканер": ("artifact-scanner-release",),
+    },
     "tools/install/portable_components.py": {
         "состав установки": ("plan", "apply", "status"),
         "подготовка хоста": ("host",),
@@ -876,8 +893,8 @@ def registered_paths():
             "worker-grant-transition.mjs"
         ),
         "план инфраструктуры": (
-            "fetch-stable-charts.mjs stable-inventory.mjs stable-native-plan.mjs stable-public-helm.mjs "
-            "stable-public-identity-plan.mjs stable-system-helm-plan.mjs"
+            "fetch-stable-charts.mjs stable-inventory.mjs stable-native-plan.mjs "
+            "stable-system-helm-plan.mjs"
         ),
         "подготовка миграции": "component-migration-adoption.mjs component-migration-archive.mjs",
         "подключение Telegram": (
@@ -893,7 +910,8 @@ def registered_paths():
         ),
         "происхождение": "authority-legacy-provenance-repair.mjs",
         "публикация образов": "component-publication.mjs publish-official-oci.py stable-image-publication.mjs",
-        "публичное переключение": "stable-public-clients.mjs stable-public-cutover.mjs",
+        "публичное переключение": ("stable-public-clients.mjs stable-public-cutover.mjs stable-public-helm.mjs "
+            "stable-public-identity-plan.mjs"),
         "ремонт метаданных": "evicted-pod-metadata-recovery.py",
         "сборка выпуска": (
             "build-recipe.py build-release.sh build-stable-local.sh buildctl-chunked.py create-application-source.mjs "
@@ -1261,7 +1279,7 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
+DESKTOP_ACTIONS = {"tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
                    "tools/install/portable_sandbox.py", "tools/install/portable_diagnostics.py",
                    "tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
                    "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
@@ -1354,6 +1372,8 @@ def scan(path, source):
                         and ast.unparse(node.targets[0]) == "OPERATIONS")
             modes.update(ast.literal_eval(node.value))
         names = {"ACTIONS"}
+        if path.endswith("/portable_release_steps.py"):
+            names.add("TOOLS")
         if path.endswith("/portable_components.py"):
             names.add("PARTS")
         if path.endswith("/portable_sandbox.py"):
@@ -1433,7 +1453,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.10.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.11.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -1476,7 +1496,7 @@ def report():
         "4. **Миграции и выпуск.** Вкладка «Политика RPC» поддерживает перечисленные ниже переходы. Для произвольной "
         "[смены версии полномочий](authority-rotation-1390.md), [активации актуальности](authority-freshness-1313.md), "
         "[ограниченных миграций](control-plane-immutable-migration-1855.md) и [отдельных выпусков компонентов](independent-releases.md) "
-        "проверяйте каждый профиль. Просмотр готовности служб сам по себе этих действий не выполняет.",
+        "проверяйте каждый профиль. Для адресных выпусков откройте [Пошаговое обновление служб](../runbooks/portable-install.md).",
         "", "## Как сверять покрытие", "",
         "Пути и действия соотнесены с [маршрутами Control Center](../../services/staff/control-center/src/app/router/index.ts), "
         "[OpenAPI](../../contracts/openapi/control-api-gateway/v1/openapi.yaml), [мастером](../../tools/install/portable_desktop.py) "

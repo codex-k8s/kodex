@@ -12,8 +12,9 @@ import { activeDeploymentPods } from "./stable-archive-transition.mjs";
 
 const base = fileURLToPath(new URL("../../deploy/k8s/base/image-supply-chain/", import.meta.url));
 const names = Object.keys(registryRoles), helperImage = "registry.local.kodex/kodex/registry-pull-authorizer@sha256:" + "b".repeat(64);
-const templates = ["registry.yaml", "evidence-registry.yaml", "staging-read-registry.yaml"].flatMap(file =>
-  execFileSync("yq", ["eval-all", "-N", "-o=json", "-I=0", 'select(.kind == "Deployment")', base + file], { encoding: "utf8" }).trim().split("\n").filter(Boolean).map(JSON.parse));
+// Основной образ и контейнер защиты сертификата добавляются при сборке Kustomize.
+const templates = execFileSync("yq", ["eval-all", "-N", "-o=json", "-I=0", 'select(.kind == "Deployment")', "-"],
+  { input: execFileSync("kustomize", ["build", base]), encoding: "utf8" }).trim().split("\n").filter(Boolean).map(JSON.parse);
 
 function fixture() {
   const directory = mkdtempSync(join(tmpdir(), "kodex-registry-transition-fixture-")), resources = new Map(), trace = [], flags = {};

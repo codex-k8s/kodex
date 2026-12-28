@@ -17,6 +17,10 @@ UNKNOWN = ("Результат не подтверждён. Сначала св�
 INVALID = "OPERATION_INPUT_CHANGED"
 
 
+class Pending(str):
+    """Исполнитель принял команду, но не подтвердил её завершение."""
+
+
 @dataclass(frozen=True)
 class Review:
     action: str
@@ -24,10 +28,12 @@ class Review:
     binding: tuple = field(repr=False)
 
 
-def invoke(argv, timeout, *, cwd=wizard.ROOT, keep=4096, payload=None):
+def invoke(argv, timeout, *, cwd=wizard.ROOT, keep=4096, payload=None, kubeconfig=None):
     """Фиксированный вызов из доверенного обработчика. В окно не передаются вывод и ошибки процесса."""
     env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG") if key in os.environ}
     env.update(KUBECTL_KUBERC="false", KUBERC="off", PYTHONDONTWRITEBYTECODE="1")
+    if kubeconfig:
+        env["KUBECONFIG"] = kubeconfig
     with subprocess.Popen(argv, cwd=cwd, stdin=subprocess.PIPE if payload else subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, start_new_session=True,
                           umask=0o077) as child:
@@ -78,7 +84,7 @@ def prior(folder, group):
     result = folder / f"{group}-{data['attempt']}.done.json"
     if result.exists():
         completed = wizard.read_json(result)
-        wizard.require(completed == dict(data, state="VERIFIED"), INVALID)
+        wizard.require(completed in (dict(data, state="VERIFIED"), dict(data, state="PENDING")), INVALID)
         return completed
     wizard.require(data["state"] == "STARTED", INVALID)
     return data
@@ -90,6 +96,8 @@ def receipt(folder, group, actions):
         return "В этом каталоге ещё нет попыток."
     stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(record["time"]))
     status = "Исполнитель подтвердил завершение." if record["state"] == "VERIFIED" else UNKNOWN
+    if record["state"] == "PENDING":
+        status = "Исполнитель принял запрос. Дождитесь завершения и отдельно сверьте состояние цели."
     return f"{stamp} · {actions[record['action']]} · {record['attempt']}\n{status}"
 
 
@@ -105,7 +113,8 @@ def perform(folder, group, review, approved, operation):
         wizard.write_json(folder / (group + "-last.json"), record, replace=True)
         wizard.sync_directory(folder)
         result = operation()
-        wizard.write_json(folder / f"{group}-{attempt}.done.json", dict(record, state="VERIFIED"))
+        state = "PENDING" if isinstance(result, Pending) else "VERIFIED"
+        wizard.write_json(folder / f"{group}-{attempt}.done.json", dict(record, state=state))
         wizard.sync_directory(folder)
         return result
 
