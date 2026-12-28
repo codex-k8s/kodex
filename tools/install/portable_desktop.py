@@ -476,6 +476,15 @@ def main():
         else:
             button.grid(row=3,column=index,padx=4,pady=8,sticky="ew")
 
+    def open_paired_release():
+        if not busy:
+            import portable_paired_release
+            portable_paired_release.PairedReleasePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    paired_release = ttk.Button(rpc, text="Сверить парное обновление служб…", command=open_paired_release)
+    paired_release.grid(row=5, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    controls.append(paired_release)
+
     release = tab("Выпуск")
     release_candidate = None
 

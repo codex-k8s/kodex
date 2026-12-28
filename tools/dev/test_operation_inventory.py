@@ -329,6 +329,12 @@ class RepositoryInventoryTest(unittest.TestCase):
             self.assertEqual(self.entries["tools/install/portable_release_discovery.py", mode], self.entries[UPDATE, mode])
         self.assertIn("ReleaseTagPicker", PROFILES[self.entries[UPDATE, "select"]][3])
 
+    def test_paired_release_only_offers_readback(self):
+        desk = "tools/install/portable_paired_release.py"
+        self.assertEqual({mode for path, mode in self.entries if path == desk}, {"plan", "status", "terminal-status"})
+        for mode in ("plan", "status", "terminal-status"):
+            self.assertEqual(self.entries[desk, mode], self.entries["tools/release/paired-token-release-cli.mjs", mode])
+
     def test_provider_setup_and_recovery_share_cli_profiles(self):
         for tool, actions in (("model-provider", ("validate", "preset-zai-coding-plan", "prepare-registration", "prepare-auth")),
                               ("provider-bootstrap", ("verify-metadata", "seed", "recover", "import"))):

@@ -485,9 +485,12 @@ PROFILES.update({
         "выбор окна и цели, резервирование, подтверждение смены и сверка действующих подключений", "proxy-session-store.test.mjs, websocket-transition.test.mjs"),
     "зависимости клиента": release("Провести совместимый переход зависимостей интерфейса и шлюза",
         "frontend-dependency-transition.mjs", "сверка версий, план по этапам, подтверждение и проверка готовности либо плана отката", "frontend-dependency-transition.test.mjs"),
-    "связанные токены": release("Сверить согласованный выпуск пары токенов и итоговое состояние",
-        "paired-token-release-cli.mjs → проверка доказательств публикации",
-        "загрузка проверенного плана, сопоставление исполнителей, показ незавершённых состояний и сверка итога", "Сценарии paired-token-release-2067.md"),
+    "связанные токены": ("Сверить парное обновление Control Plane и Integration Gateway для профиля персональных токенов",
+        "Оператор с допуском на чтение состояния установки, узлов, PostgreSQL и журналов",
+        "Мастер → Политика RPC → Сверить парное обновление служб → Собрать план, Повторно сверить план, Сверить итог",
+        "paired-token-release-cli.mjs → проверка исполнителей, образов, подтверждений перехода и изоляции API",
+        "Настольный. Только чтение в период изоляции API. План и итог не запускают обновление или возврат трафика",
+        "test_portable_paired_release.py, paired-token-release-cli.test.mjs, paired-token-release-terminal.test.mjs"),
     "подключение Telegram": release("Создать ресурсы подключения, подготовить исходящий доступ и исправить состояние перехода",
         "telegram-resource-create, telegram-egress-revision-candidate и telegram-port-repair",
         "сверка источника, план перехода, подтверждение и проверка восстановления после отклонения", "telegram-deployment.cli.test.mjs"),
@@ -586,6 +589,9 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_paired_release.py": {
+        "связанные токены": ("plan", "status", "terminal-status"),
+    },
     "tools/install/portable_provider.py": {
         "первичный провайдер": ("validate", "preset-zai-coding-plan", "prepare-registration", "prepare-auth",
                                 "verify-metadata", "seed", "recover", "import"),
@@ -1238,7 +1244,7 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
+DESKTOP_ACTIONS = {"tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
                    "tools/install/portable_sandbox.py", "tools/install/portable_diagnostics.py",
                    "tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
                    "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
@@ -1408,7 +1414,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.8.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.9.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
