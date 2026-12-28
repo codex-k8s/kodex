@@ -74,6 +74,7 @@ class RegistryActivationTest(unittest.TestCase):
                                 env=self.env | {"MODE": mode} | options,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
         external = result.stdout
+        self.assertNotIn(b"PRIVATE_SOURCE", external)
         for path in (self.root / "calls.jsonl", self.receipt, self.effects):
             if path.exists():
                 external += path.read_bytes()
@@ -154,6 +155,46 @@ class RegistryActivationTest(unittest.TestCase):
         self.use_bare_profile()
         self.command()
         self.receipt.write_text("starting bare " + "e"*32 + " 8180:0:1:0:12:2026-01-01 01:02:03 +0000;\n")
+        self.command("readback", success=False)
+        self.assertEqual(self.command(success=False), [])
+
+    def test_require_canonical_registry_source_before_apply_and_readback(self):
+        self.use_bare_profile()
+        host = self.root / "host"
+        config = host / "etc/rancher/k3s/config.yaml"
+        source = config.read_bytes()
+        for key in ("private-registry", "private-registry+"):
+            config.write_text(json.dumps({key: "/PRIVATE_SOURCE"}))
+            self.assertEqual(self.command(success=False), [])
+            self.assertFalse(self.config.exists())
+        config.write_bytes(source)
+        unit = host / "etc/systemd/system/k3s.service"
+        definition = unit.read_text()
+        for flag in ("--private-registry", "--config"):
+            unit.write_text(definition.replace("server --config", f"server {flag}=/PRIVATE_SOURCE --config"))
+            self.assertEqual(self.command(success=False), [])
+        unit.write_text(definition)
+        defaults = host / "etc/default/k3s"
+        defaults.write_text("K3S_CONFIG_FILE=/PRIVATE_SOURCE\n")
+        self.assertEqual(self.command(success=False), [])
+        defaults.write_text("")
+        self.assertEqual(self.command(success=False, DENY_PROCESS_ENV="1"), [])
+        self.assertEqual(self.command(success=False, UNIT_DROP_IN="/PRIVATE_SOURCE"), [])
+        self.assertEqual(self.command(success=False, MANAGER_ENV="K3S_PRIVATE_REGISTRY=/PRIVATE_SOURCE"), [])
+        self.assertEqual(self.command().count("restart"), 1)
+        process = host / "proc/4331/environ"
+        process.write_bytes(b"LANG=C\x00K3S_PRIVATE_REGISTRY=/PRIVATE_SOURCE\x00")
+        self.command("readback", success=False)
+        process.write_bytes(b"LANG=C\x00")
+        self.command("readback")
+        extra = config.with_name("config.yaml.d")
+        extra.mkdir()
+        (extra / "override.yaml").write_text("private-registry: /PRIVATE_SOURCE\n")
+        self.command("readback", success=False)
+        self.assertEqual(self.command(success=False), [])
+        (extra / "override.yaml").unlink()
+        extra.rmdir()
+        config.write_text('{"private-registry":"/PRIVATE_SOURCE"}')
         self.command("readback", success=False)
         self.assertEqual(self.command(success=False), [])
 

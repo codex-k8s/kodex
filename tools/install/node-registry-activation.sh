@@ -26,6 +26,7 @@ registry_begin() {
   registry_work=$3
   registry_context=$(kubectl config current-context)
   [[ -n "$registry_context" ]] || fail 'Kubernetes context is unavailable'
+  registry_server=/etc/rancher/k3s/config.yaml
   registry_config=/etc/rancher/k3s/registries.yaml
   registry_receipt=/run/kodex-k3s-registry.activation
   registry_privilege=()
@@ -48,6 +49,8 @@ registry_begin() {
     registry_root test ! -L "$registry_tls_dir" || fail 'unexpected K3s TLS directory link'
   fi
   registry_cluster=$(registry_identity) || fail 'local K3s API identity is not confirmed'
+  registry_server_version=$(registry_metadata "$registry_server")
+  [[ "$registry_server_version" != absent ]] || fail 'K3s server configuration is missing'
   registry_initial=$(registry_snapshot)
 }
 
@@ -166,7 +169,7 @@ registry_select_tls() {
 }
 
 registry_snapshot() {
-  printf 'v2:%s;' "$registry_cluster"
+  printf 'v2:%s;%s;' "$registry_cluster" "$registry_server_version"
   local target info
   for target in "${registry_targets[@]}"; do
     info=$(registry_metadata "$target") || return 1
@@ -174,17 +177,59 @@ registry_snapshot() {
   done
 }
 
+# Поддерживается только unit из prepare-host.sh. Контрольная сумма охватывает
+# точные ExecStart и необязательный EnvironmentFile. Проверяем и будущий запуск,
+# и окружение текущего процесса, не возвращая содержимое окружения в журнал.
+registry_server_profile() {
+  local pid=$1 unit=/etc/systemd/system/k3s.service defaults=/etc/default/k3s digest matches status=0
+  local overrides='K3S_(CONFIG_FILE|PRIVATE_REGISTRY|DISABLE_DEFAULT_REGISTRY_ENDPOINT)='
+  digest=$(registry_root sha256sum "$unit") || fail 'K3s service definition is unavailable'
+  [[ "${digest%% *}" == d0c7c7d65bad46bf2eb903b504245737a004a303764f4d12800be717a2600433 ]] ||
+    fail 'K3s service definition is outside the supported installation profile'
+  registry_root test ! -L "$defaults" || fail 'K3s environment file is a link'
+  if ! registry_root test ! -e "$defaults"; then
+    if ! registry_root test -f "$defaults" || ! registry_root test ! -s "$defaults"; then
+      fail 'custom K3s environment files are unsupported'
+    fi
+  fi
+  registry_root systemctl show --property=Environment --value 2>/dev/null |
+    awk -v pattern="$overrides" '$0 ~ pattern { rejected = 1 } END { exit rejected + 0 }' ||
+    fail 'systemd environment overrides are unsupported'
+  # Отказ sudo тоже возвращает 1. Требуем явный нулевой счётчик от grep.
+  matches=$(registry_root grep -azcE "^$overrides" "/proc/$pid/environ" 2>/dev/null) || status=$?
+  [[ "$status" == 1 && "$matches" == 0 ]] || fail 'K3s process environment is unconfirmed'
+  if ! registry_root test ! -L "$registry_server.d" || ! registry_root test ! -e "$registry_server.d"; then
+    fail 'K3s configuration drop-ins are unsupported'
+  fi
+  # Разрешаем только ключи установщика. В частности, private-registry,
+  # private-registry+ и второй документ YAML не могут подменить путь.
+  registry_root yq -o=json "$registry_server" 2>/dev/null |
+    jq -se 'length == 1 and (.[0] | type == "object" and
+      ((keys - ["write-kubeconfig-mode","secrets-encryption","resolv-conf","disable",
+        "tls-san","kubelet-arg","advertise-address","disable-default-registry-endpoint"]) == []) and
+      ((has("disable-default-registry-endpoint") | not) or
+        (."disable-default-registry-endpoint" | type == "boolean")))' >/dev/null 2>&1 ||
+    fail 'K3s server registry overrides are unsupported'
+  [[ "$(registry_metadata "$registry_server")" == "$registry_server_version" ]] ||
+    fail 'K3s server configuration changed'
+}
+
 registry_running() {
-  local snapshot
-  snapshot=$(registry_root systemctl show k3s --property=LoadState,ActiveState,SubState,NeedDaemonReload,InvocationID) ||
+  local snapshot pid
+  snapshot=$(registry_root systemctl show k3s --all --property=LoadState,ActiveState,SubState,NeedDaemonReload,InvocationID,MainPID,FragmentPath,DropInPaths) ||
     fail 'K3s service state is unavailable'
   registry_invocation=$(sed -n 's/^InvocationID=//p' <<<"$snapshot")
-  [[ "$registry_invocation" =~ ^[0-9a-f]{32}$ && "$registry_invocation" != 00000000000000000000000000000000 &&
+  pid=$(sed -n 's/^MainPID=//p' <<<"$snapshot")
+  [[ "$pid" =~ ^[1-9][0-9]*$ && "$registry_invocation" =~ ^[0-9a-f]{32}$ && "$registry_invocation" != 00000000000000000000000000000000 &&
      "$(LC_ALL=C sort <<<"$snapshot")" == "ActiveState=active
+DropInPaths=
+FragmentPath=/etc/systemd/system/k3s.service
 InvocationID=$registry_invocation
 LoadState=loaded
+MainPID=$pid
 NeedDaemonReload=no
 SubState=running" ]] || fail 'K3s is not running with a confirmed configuration'
+  registry_server_profile "$pid"
 }
 
 registry_ready() {
@@ -295,7 +340,7 @@ registry_activate() {
     done
   fi
   registry_guard
-  [[ "$registry_initial" == "v2:$registry_cluster;$(registry_metadata "$registry_config");"* ]] ||
+  [[ "$registry_initial" == "v2:$registry_cluster;$(registry_metadata "$registry_server");$(registry_metadata "$registry_config");"* ]] ||
     fail 'K3s registry changed before publication'
   registry_replace "${registry_sources[0]}" "$registry_config"
   registry_initial=$(registry_snapshot)

@@ -1,5 +1,6 @@
 """Изолированные команды K3s и k3d для проверок конфигурации реестра."""
 
+from pathlib import Path
 import subprocess
 
 
@@ -137,14 +138,18 @@ fi
 args=()
 for arg in "$@"; do
   case "$arg" in
-    /etc/rancher/k3s|/etc/rancher/k3s/*|/run/kodex-k3s-registry.activation*) args+=("$root/host$arg") ;;
+    /etc/rancher/k3s|/etc/rancher/k3s/*|/run/kodex-k3s-registry.activation*|/etc/default/k3s|/etc/systemd/system/k3s.service|/proc/4331/environ) args+=("$root/host$arg") ;;
     /*|*..*) exit 85 ;;
     *) args+=("$arg") ;;
   esac
 done
 case "$name $*" in
-  'systemctl show k3s '*)
+  'systemctl show --property=Environment --value')
+    echo "${MANAGER_ENV:-}"
+    exit 0 ;;
+  'systemctl show k3s --all '*)
     [[ -z "${STATE_ERROR:-}" ]] || exit 1
+    printf 'MainPID=4331\nFragmentPath=/etc/systemd/system/k3s.service\nDropInPaths=%s\n' "${UNIT_DROP_IN:-}"
     printf 'LoadState=loaded\nActiveState=active\nSubState=running\nNeedDaemonReload=no\nInvocationID=%s\n' "$(<"$root/instance")"
     exit 0 ;;
   'systemctl restart k3s')
@@ -157,7 +162,10 @@ case "$name $*" in
     exit 0 ;;
 esac
 case "$name" in
-  flock|cat|test|cmp) "$name" "${args[@]}" ;;
+  grep)
+    [[ -z "${DENY_PROCESS_ENV:-}" ]] || exit 1
+    grep "${args[@]}" ;;
+  flock|cat|test|cmp|sha256sum) "$name" "${args[@]}" ;;
   stat) stat "${args[@]}" | sed -E 's/^([0-9a-f]+):[0-9]+(:|$)/\1:0\2/' ;;
   yq) cat "${args[1]}" ;;
   mktemp)
@@ -185,6 +193,17 @@ def registry_fixture(root):
         path.chmod(0o700)
     (root / "host/etc/rancher/k3s").mkdir(parents=True, mode=0o700)
     (root / "host/etc/rancher/k3s/k3s.yaml").touch(mode=0o600)
+    config = root / "host/etc/rancher/k3s/config.yaml"
+    config.touch(mode=0o600)
+    config.write_text('{"write-kubeconfig-mode":"0600"}')
+    unit = root / "host/etc/systemd/system/k3s.service"
+    unit.parent.mkdir(parents=True)
+    installer = (Path(__file__).resolve().parents[2] / "tools/install/prepare-host.sh").read_text()
+    unit.write_text(installer.split("cat >/etc/systemd/system/k3s.service <<'EOF'\n")[1].split("\nEOF\n")[0] + "\n")
+    (root / "host/etc/default").mkdir()
+    process = root / "host/proc/4331/environ"
+    process.parent.mkdir(parents=True)
+    process.write_bytes(b"LANG=C\x00")
     (root / "host/run").mkdir(mode=0o700)
     (root / "instance").write_text("1"*32)
     return root / "host/etc/rancher/k3s/registries.yaml"
