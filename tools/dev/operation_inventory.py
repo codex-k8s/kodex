@@ -1732,7 +1732,12 @@ LOCAL = "test_portable_local_equivalence.LocalEquivalence."
 CONTINUATION = "test_portable_continuation_equivalence.Continuation."
 SANDBOX = "test_portable_sandbox_equivalence.SandboxEquivalence."
 MIGRATION = "test_portable_migration_equivalence.Migration."
+SERVICE_MODE = "test_portable_service_mode_equivalence.ServiceModeEquivalence."
 PAIRS = {
+    "маршруты": (RESULT, "Цикл online и SQL-представление заявок для Control Center на временном PostgreSQL 18 после потери ответа, истечения свидетельства и смены результата TLS. Без отрисовки, реального подключения и выпуска маршрута",
+                  ("test_portable_registration_equivalence.Registration.test_verification_and_expiry",)),
+    "обслуживание": (PREFLIGHT, "Версия обслуживания из SSR Control Center в capture/verify очереди, её смена и снятие режима. Отдельно план и статус закрытия API до миграции истории файлов в мастере и CLI на модели Kubernetes и БД. Без переключения трафика и ротации",
+                    (SERVICE_MODE + "test_version", SERVICE_MODE + "test_close")),
     "чистка установки": (RESULT, "Одинаковые инвентаризация, план и DELETE одной службы на локальной модели HTTPS. Отмена, отказ доступа, дрейф версии, исключение пространства и сверка после потери ответа. Без удаления томов и образов",
                           ("test_portable_cleanup_equivalence.Cleanup.test_workload",)),
     "запуск мастера": (RESULT, "Оба входа install.sh в изоляции, построение реального плана одного выпуска и сравнение всей квитанции. Отказ при подмене SHA. Без подключения к кластеру и установки",
@@ -1965,7 +1970,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.42.0", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.43.0", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -2166,8 +2171,8 @@ def report():
         "Группа `--group observations` запускает обе программы в Bubblewrap без сети. Синтетический kubeconfig "
         "расположен внутри изоляции по штатному пути. Метаданные Kubernetes, слои реестра и журнал "
         "исполнителя предоставляет тестовый kubectl. Сверка контроллера использует одноразовый репозиторий Git. "
-        "Для `--group archive` нужны непривилегированный пользователь, полный комплект PostgreSQL 18 в PATH "
-        "и минимум 4 ГиБ свободного места для штатной проверки каталога. Тест заменяет kubectl, запускает "
+        "Для групп `archive` и `registration` нужны непривилегированный пользователь, полный комплект PostgreSQL 18 в PATH "
+        "и минимум 4 ГиБ свободного места для штатной проверки каталога. В группе `archive` тест заменяет kubectl, запускает "
         "PostgreSQL без TCP и независимо восстанавливает обе копии с проверкой данных в отдельных базах.",
         "",
         "В группе `--group trust` мастер и CLI внутри Bubblewrap создают отдельные планы. Тест сравнивает все "
@@ -2200,7 +2205,7 @@ def report():
         "Группы `provider` и `route` сверяют подготовку провайдера и публикацию ручного маршрута по моделям установки "
         "без запросов к поставщику и подключения к действующим службам.",
         "",
-        "В группах `admission`, `managed_file` и `release_web` нужны установленные зависимости Control Center. "
+        "В группах `admission`, `managed_file`, `service_mode` и `release_web` нужны установленные зависимости Control Center. "
         "Сравнение использует компоненты или модели веб-приложения. Живой вход и проверка в браузере проводятся отдельно.",
         "",
         "В группе `--group edge` сравниваются создание плана для двух кластеров, применение и сверка. "

@@ -14,6 +14,8 @@ class InventoryTest(unittest.TestCase):
     def test_comparison_index_distinguishes_static_steps_from_real_gui_pairs(self):
         index = comparison_index()
         self.assertEqual(set(index), set(PROFILES))
+        self.assertEqual([name for name, (level, _, _) in index.items() if level == UNPAIRED], [],
+                         "Для самостоятельного профиля нужна парная проверка CLI и интерфейса")
         self.assertEqual(index["состав установки"][0], PREFLIGHT)
         self.assertEqual(index["материалы"][0], PREFLIGHT)
         self.assertEqual(index["архив сессии"][0], INTERNAL)
