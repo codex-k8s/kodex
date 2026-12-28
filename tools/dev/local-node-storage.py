@@ -568,9 +568,10 @@ def rollback(value, fingerprint):
 def main():
     try:
         parser = argparse.ArgumentParser(allow_abbrev=False)
-        parser.add_argument('mode', choices=('audit', 'apply', 'resume', 'repair-boot', 'readback', 'retire', 'rollback', 'guard'))
+        parser.add_argument('mode', choices=('audit', 'preview', 'apply', 'resume', 'repair-boot', 'readback', 'retire', 'rollback', 'guard'))
         parser.add_argument('--expected-sha')
         parser.add_argument('--expected-fingerprint')
+        parser.add_argument('--expected-journal')
         options = parser.parse_args()
         require(os.geteuid() == 0, 'ROOT_REQUIRED')
         # Guard запускается systemd внутри apply; он читает durable journal,
@@ -594,6 +595,12 @@ def main():
                 result = apply(options.expected_sha, options.expected_fingerprint)
             else:
                 value = journal()
+                if options.mode == 'preview':
+                    print(json.dumps({'status': 'PASS', 'phase': value['phase'], 'sourceSha': value['sourceSha'],
+                                      'fingerprint': value['fingerprint'], 'journalDigest': digest(value)}), flush=True)
+                    return 0
+                if options.expected_journal is not None:
+                    require(digest(value) == options.expected_journal, 'JOURNAL_CHANGED')
                 result = repair_boot(value, options.expected_sha, options.expected_fingerprint) \
                     if options.mode == 'repair-boot' else resume(value, options.expected_sha, options.expected_fingerprint) \
                     if options.mode == 'resume' else readback(value) if options.mode == 'readback' else \

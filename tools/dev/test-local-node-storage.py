@@ -463,6 +463,26 @@ class MockTests(unittest.TestCase):
         self.run.side_effect = ['invalid\n']
         self.failure('CONTAINER_ID_INVALID', STORAGE.exclusive_volume)
 
+    def test_preview_pins_journal_without_image_list_and_blocks_changed_phase(self):
+        journal = {"sourceSha": SHA, "phase": "VERIFIED", "fingerprint": "a"*64, "pinnedImages": [IMAGE]}
+        self.stack.enter_context(patch.object(STORAGE.os, "geteuid", return_value=0))
+        self.stack.enter_context(patch.object(STORAGE.os, "open", return_value=10))
+        self.stack.enter_context(patch.object(STORAGE.os, "fstat", return_value=SimpleNamespace(
+            st_uid=0, st_mode=stat.S_IFREG | 0o600, st_nlink=1)))
+        self.stack.enter_context(patch.object(STORAGE.os, "fdopen", side_effect=lambda *a, **k: io.StringIO()))
+        self.stack.enter_context(patch.object(STORAGE.fcntl, "flock"))
+        self.mock("journal", return_value=journal)
+        remove = self.mock("retire")
+        with patch("sys.argv", ["storage", "preview"]), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(STORAGE.main(), 0)
+        self.assertNotIn(IMAGE, out.getvalue())
+        proof = json.loads(out.getvalue())["journalDigest"]
+        journal["phase"] = "RETIRED"
+        with patch("sys.argv", ["storage", "retire", "--expected-journal", proof]), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(STORAGE.main(), 1)
+        self.assertEqual(json.loads(out.getvalue())["error"], "JOURNAL_CHANGED")
+        remove.assert_not_called()
+
     def test_main_redacts_foreign_error_and_guard_avoids_operation_lock(self):
         self.stack.enter_context(patch.object(STORAGE.os, 'geteuid', return_value=0))
         self.mock('journal', side_effect=OSError('PRIVACY_SENTINEL'))
