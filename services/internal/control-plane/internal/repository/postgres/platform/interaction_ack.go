@@ -28,17 +28,14 @@ func retireInteractionDeliveries(ctx context.Context, tx pgx.Tx, organizationID,
 	return nil
 }
 
-// retireChangedInteractionDeliveries selects only the connection or grant just changed by the owner.
-// retireChangedInteractionDeliveries проверяет только что изменённое владельцем подключение или разрешение.
-func retireChangedInteractionDeliveries(ctx context.Context, tx pgx.Tx, organizationID string, input command.Command, result command.Result) error {
+// retireChangedInteractionDeliveries selects only the connection or identity just changed by the owner.
+// retireChangedInteractionDeliveries проверяет только что изменённое владельцем подключение или привязку пользователя.
+func retireChangedInteractionDeliveries(ctx context.Context, tx pgx.Tx, organizationID string, result command.Result) error {
 	if c := result.Connection; c != nil && c.DefinitionKey == "mattermost" && c.Ref != "" {
 		return retireInteractionDeliveries(ctx, tx, organizationID, c.Ref, "")
 	}
 	if i := result.InteractionIdentity; i != nil && i.ConnectionRef != "" {
 		return retireInteractionDeliveries(ctx, tx, organizationID, i.ConnectionRef, "")
-	}
-	if g, ok := input.Payload.(command.AgentBindingInput); ok && input.Kind == command.ChangeAgentGrant && !g.Enabled && g.BindingRef != "" {
-		return retireInteractionDeliveries(ctx, tx, organizationID, "", g.BindingRef)
 	}
 	return nil
 }

@@ -183,7 +183,7 @@ func (repository *Repository) Execute(ctx context.Context, input command.Command
 			return command.Result{}, err
 		}
 	}
-	if err := retireChangedInteractionDeliveries(ctx, tx, scope.organizationID, input, outcome.result); err != nil {
+	if err := retireChangedInteractionDeliveries(ctx, tx, scope.organizationID, outcome.result); err != nil {
 		return command.Result{}, err
 	}
 	if err := repository.reconcileWorkflowLaunches(ctx, tx, scope, launchProjects); err != nil {
@@ -1434,6 +1434,19 @@ func (repository *Repository) changeAgentBinding(ctx context.Context, tx pgx.Tx,
 		return commandOutcome{}, errs.ErrVersionMismatch
 	}
 	if input.Kind == command.ChangeAgentGrant {
+		if !payload.Enabled {
+			if _, err := tx.Exec(ctx, queryCommandsChangeagentbindingRevokeIntegrationGrant, scope.organizationID, payload.BindingRef, payload.AgentRef); err != nil {
+				return commandOutcome{}, errs.ErrUnavailable
+			}
+		}
+		// После отзыва и перед повторным включением закрываем также старую очередь
+		// отключённого разрешения. Остальные разрешения подключения не меняются.
+		if err := repository.cancelInteractionIntents(ctx, tx, scope, "", payload.BindingRef); err != nil {
+			return commandOutcome{}, err
+		}
+		if err := retireInteractionDeliveries(ctx, tx, scope.organizationID, "", payload.BindingRef); err != nil {
+			return commandOutcome{}, err
+		}
 		if payload.Enabled {
 			if err := repository.requireNoninteractiveAgentGrantCredentials(ctx, tx, scope, projectID, payload.AgentRef, payload.BindingRef); err != nil {
 				return commandOutcome{}, err
@@ -1441,10 +1454,6 @@ func (repository *Repository) changeAgentBinding(ctx context.Context, tx pgx.Tx,
 			tag, err := tx.Exec(ctx, queryCommandsChangeagentbindingEnableIntegrationGrant, scope.organizationID, payload.BindingRef, payload.AgentRef)
 			if err != nil || tag.RowsAffected() != 1 {
 				return commandOutcome{}, errs.ErrNotFound
-			}
-		} else {
-			if _, err := tx.Exec(ctx, queryCommandsChangeagentbindingRevokeIntegrationGrant, scope.organizationID, payload.BindingRef, payload.AgentRef); err != nil {
-				return commandOutcome{}, errs.ErrUnavailable
 			}
 		}
 	} else if input.Kind == command.ChangeAgentCapability {

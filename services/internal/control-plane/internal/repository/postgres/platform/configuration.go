@@ -696,7 +696,7 @@ func (repository *Repository) changeConnection(ctx context.Context, tx pgx.Tx, s
 				return commandOutcome{}, err
 			}
 			args := pgx.StrictNamedArgs{"organization_id": scope.organizationID, "connection_ref": payload.Ref}
-			if err := repository.cancelInteractionIntents(ctx, tx, scope, payload.Ref); err != nil {
+			if err := repository.cancelInteractionIntents(ctx, tx, scope, payload.Ref, ""); err != nil {
 				return commandOutcome{}, err
 			}
 			if _, err := tx.Exec(ctx, queryConfigurationChangeconnectionUpdateIntegrationGrantsEnabledVersionUpdatedAt, args); err != nil {
@@ -1109,7 +1109,7 @@ func (repository *Repository) changeIntegrationGrant(ctx context.Context, tx pgx
 			return commandOutcome{}, errs.ErrNotFound
 		}
 	}
-	if err := repository.cancelInteractionIntents(ctx, tx, scope, payload.ConnectionRef); err != nil {
+	if err := repository.cancelInteractionIntents(ctx, tx, scope, payload.ConnectionRef, ""); err != nil {
 		return commandOutcome{}, err
 	}
 	if err := repository.invalidateSSHComposeDependencies(ctx, tx, scope.organizationID, scope.actorID, scope.correlationRef, "", "", grantRef); err != nil {

@@ -69,7 +69,7 @@ func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, reposito
 	}
 	claimant := interactionDeliveryFixturePrincipal(t, ctx, repository, "platform.interactions.deliveries.claim")
 	completer := interactionDeliveryFixturePrincipal(t, ctx, repository, "platform.interactions.deliveries.complete")
-	for _, decision := range []string{"APPROVE", "REJECT", "CANCEL", "PIN_STALE", "OWNER_REVOKE"} {
+	for _, decision := range []string{"APPROVE", "REJECT", "CANCEL", "PIN_STALE", "AGENT_REVOKE_OPEN", "AGENT_REVOKE_DUE", "AGENT_REVOKE_CLAIMED", "AGENT_REVOKE_LEGACY", "OWNER_REVOKE"} {
 		t.Run("delivery_gate_"+decision, func(t *testing.T) {
 			key := "approval_" + strings.TrimPrefix(capability, "mattermost.") + "_" + strings.ToLower(decision)
 			tx, err := pool.Begin(ctx)
@@ -130,6 +130,50 @@ func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, reposito
 			gate, err := service.GetOwnerGate(ctx, owner, gateRef)
 			if err != nil || gate.ContextSummary == "" || len(gate.AllowedDecisions) != 3 {
 				t.Fatal("optional approval lacks authoritative readback")
+			}
+			if strings.HasPrefix(decision, "AGENT_REVOKE_") {
+				run, err := service.GetRun(ctx, owner, originalRunRef)
+				if err != nil {
+					t.Fatal(err)
+				}
+				agent, err := service.GetAgent(ctx, owner, run.Target.Ref)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantGate, wantDelivery := "CANCELLED", "CANCELLED"
+				execute := newComponentCommandExecutor(t, ctx, service, key+"-")
+				if decision != "AGENT_REVOKE_OPEN" {
+					execute(command.ResolveOwnerGate, owner, "approve", &gate.Version, command.GateResolutionInput{GateRef: gateRef, Decision: "APPROVE"})
+					wantGate = "APPROVED"
+				}
+				if decision == "AGENT_REVOKE_CLAIMED" {
+					if claim := claimForRun(); claim == nil || claim["deliveryRef"] != deliveryRef {
+						t.Fatal("expected approved delivery lease")
+					}
+					wantDelivery = "UNKNOWN_OUTCOME"
+				}
+				binding := command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: "approval_" + strings.TrimPrefix(capability, "mattermost.") + "_grant"}
+				version := agent.Version
+				if decision == "AGENT_REVOKE_LEGACY" {
+					// В старой версии отзыв мог оставить уже одобренную отправку в очереди.
+					if tag, err := pool.Exec(ctx, queryCommandsChangeagentbindingRevokeIntegrationGrant, current.organizationID, binding.BindingRef, binding.AgentRef); err != nil || tag.RowsAffected() != 1 {
+						t.Fatal("could not restore disabled grant fixture", err)
+					}
+				} else {
+					disabled := execute(command.ChangeAgentGrant, owner, "revoke", &version, binding)
+					version = disabled.Agent.Version
+					readback()
+					if gateState != wantGate || deliveryState != wantDelivery || runVersion != initialVersion {
+						t.Errorf("agent revocation left gate=%s delivery=%s", gateState, deliveryState)
+					}
+				}
+				binding.Enabled = true
+				execute(command.ChangeAgentGrant, owner, "restore", &version, binding)
+				readback()
+				if claimForRun() != nil || gateState != wantGate || deliveryState != wantDelivery || runVersion != initialVersion {
+					t.Fatal("enabling agent grant restored an obsolete delivery")
+				}
+				return
 			}
 			if decision == "OWNER_REVOKE" {
 				connection, err := service.GetIntegrationConnection(ctx, owner, connectionRef)

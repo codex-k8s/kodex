@@ -6,7 +6,13 @@ WITH closed AS (
         lease_ref=NULL,fence_digest=NULL,workload_instance=NULL,lease_expires_at=NULL,
         completed_at=clock_timestamp(),version=delivery.version+1,updated_at=clock_timestamp()
     FROM control_plane.integration_connections connection
-    WHERE connection.organization_id=@organization_id::uuid AND connection.ref=@connection_ref
+    WHERE connection.organization_id=@organization_id::uuid
+      AND ((@connection_ref::text<>'' AND connection.ref=@connection_ref AND @grant_ref::text='')
+           OR (@connection_ref='' AND @grant_ref<>'' AND EXISTS (
+               SELECT 1 FROM control_plane.integration_grants g
+               WHERE g.organization_id=connection.organization_id AND g.connection_id=connection.id
+                 AND g.id=delivery.grant_id AND g.ref=@grant_ref AND NOT g.enabled
+           )))
       AND delivery.connection_id=connection.id AND delivery.organization_id=connection.organization_id
       AND delivery.approval_gate_id IS NOT NULL
       AND delivery.state IN ('WAITING_APPROVAL','DUE','FAILED','CLAIMED')
