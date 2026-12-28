@@ -201,7 +201,13 @@ async function copy() {
             :disabled="busy"
           />{{ $t("chatShare." + mode) }}</label
         >
-        <template v-if="draft.audience === 'MEMBERS'">
+        <p
+          v-if="draft.audience === 'MEMBERS' && !current.members.length"
+          role="status"
+        >
+          {{ $t("chatShare.noReaders") }}
+        </p>
+        <template v-else-if="draft.audience === 'MEMBERS'">
           <input
             v-model="filter"
             type="search"
@@ -228,7 +234,9 @@ async function copy() {
                 >{{ m.ref }}</small
               ></label
             >
-            <p v-if="!visible?.length">{{ $t("common.empty") }}</p>
+            <p v-if="!visible?.length" role="status">
+              {{ $t("app.searchEmpty") }}
+            </p>
           </div>
           <p>
             {{ $t("chatShare.selected", { count: selected.length }) }}

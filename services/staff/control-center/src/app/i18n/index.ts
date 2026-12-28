@@ -1779,6 +1779,8 @@ const ru = {
     future:
       "Сейчас получателей — {count}. Чат увидят и те, кому откроют доступ к проекту позже.",
     selected: "Выбрано — {count}.",
+    noReaders:
+      "В проекте пока нет участников, которым можно открыть доступ к чату.",
     copy: "Скопировать ссылку",
     copied: "Ссылка скопирована. Она работает только для выбранных читателей.",
     manual: "Скопируйте ссылку из поля ниже.",
@@ -8490,6 +8492,7 @@ const en = {
     future:
       "Current recipients — {count}. People who get project access later will also see the conversation.",
     selected: "Selected — {count}.",
+    noReaders: "No project members are eligible to read this chat yet.",
     copy: "Copy link",
     copied: "Link copied. Only authorized readers can open it.",
     manual: "Copy the link from the field below.",
