@@ -6,7 +6,7 @@ import producerMetadata from './fixtures/telegram-producer-metadata.cjs';
 import {telegramIntroductionResources} from './telegram-introduction-inventory.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mkdtempSync,writeFileSync,readFileSync,rmSync,mkdirSync,copyFileSync} from 'node:fs';
+import {chmodSync,mkdtempSync,writeFileSync,readFileSync,rmSync,mkdirSync,copyFileSync} from 'node:fs';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join,dirname} from 'node:path';
@@ -169,6 +169,17 @@ function cliFixture(t,{revision='a'.repeat(40),syntheticSource=false,authorityTr
     execFileSync('git',['init','--quiet',source]);
     execFileSync('git',['-C',source,'remote','add','origin','https://github.com/codex-k8s/kodex.git']);
     execFileSync('git',['-C',source,'add','.']);
+    // Публичные файлы в тестовой копии получают права чистой выгрузки Git,
+    // даже если у локального автора закрытая маска. Исходники и журналы не трогаем.
+    const entries=execFileSync('git',['-C',source,'ls-files','--stage','-z'],{encoding:'utf8'});
+    const directories=new Set([source]);
+    for(const entry of entries.split('\0').filter(Boolean)){
+      const [,mode,relative]=/^(100644|100755) [a-f0-9]{40} 0\t(.+)$/.exec(entry);
+      const file=join(source,relative);
+      chmodSync(file,mode==='100755'?0o755:0o644);
+      for(let dir=dirname(file);!directories.has(dir);dir=dirname(dir))directories.add(dir);
+    }
+    for(const dir of directories)chmodSync(dir,0o755);
     execFileSync('git',['-C',source,'-c','user.name=Synthetic fixture','-c','user.email=fixture@example.invalid','commit','--quiet','-m','Изолированная fixture106']);
     revision=execFileSync('git',['-C',source,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
   }
