@@ -117,14 +117,16 @@ export class SessionRenewalCoordinator {
   }
 
   release(): void {
-    const current = this.read();
-    if (
-      this.lease &&
-      current?.owner === this.lease.owner &&
-      current.token === this.lease.token
-    )
-      this.storage.removeItem(sessionRenewalLeaseKey);
+    const lease = this.lease;
     this.lease = undefined;
+    if (!lease) return;
+    try {
+      const current = this.read();
+      if (current?.owner === lease.owner && current.token === lease.token)
+        this.storage.removeItem(sessionRenewalLeaseKey);
+    } catch {
+      // При отказе хранилища аренда истечёт сама. Выход должен продолжиться.
+    }
   }
 
   private read(): RenewalLease | undefined {

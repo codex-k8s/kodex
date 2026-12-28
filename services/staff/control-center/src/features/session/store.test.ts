@@ -622,6 +622,53 @@ describe("BFF session lifecycle", () => {
     expect(api.getBootstrapState).toHaveBeenCalledTimes(2);
     expect(session.phase).toBe("authenticated");
   });
+  test.each(["getItem", "removeItem"] as const)(
+    "блокировка %s после входа не удерживает личный экран при выходе",
+    async (operation) => {
+      const session = useSessionStore();
+      await session.probe();
+      vi.spyOn(window.localStorage, operation).mockImplementation(() => {
+        throw new DOMException("storage disabled", "SecurityError");
+      });
+      await expect(session.logout()).resolves.toBeUndefined();
+      expect(api.deleteOwnerSession).toHaveBeenCalledOnce();
+      expect(session.phase).toBe("unauthenticated");
+      expect(session.connectionIdentity).toBe("");
+      expect(session.authenticatedBootstrap).toBeUndefined();
+    },
+  );
+  test("запрет очистки хранилища не отменяет выход из соседней вкладки", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    vi.spyOn(window.sessionStorage, "removeItem").mockImplementation(() => {
+      throw new DOMException("storage disabled", "SecurityError");
+    });
+    window.dispatchEvent(
+      Object.assign(new Event("storage"), {
+        key: "kodex.session.logout",
+        newValue: String(Date.now()),
+      }),
+    );
+    expect(session.phase).toBe("unauthenticated");
+    expect(session.authenticatedBootstrap).toBeUndefined();
+    expect(api.deleteOwnerSession).not.toHaveBeenCalled();
+  });
+  test("время старого выхода фиксируется до запроса, даже если ответ задержан", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    const startedAt = Date.now();
+    const write = vi.spyOn(window.localStorage, "setItem");
+    api.deleteOwnerSession.mockImplementationOnce(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+      return { data: undefined };
+    });
+    await session.logout();
+    expect(write).toHaveBeenCalledWith(
+      "kodex.session.logout",
+      String(startedAt),
+    );
+    expect(values.has("kodex.session.logout")).toBe(false);
+  });
   test("завершает соседнюю вкладку и отбрасывает запоздалый ответ без повторного выхода", async () => {
     const session = useSessionStore();
     await session.probe();
@@ -673,7 +720,7 @@ describe("BFF session lifecycle", () => {
     expect(session.phase).toBe("unauthenticated");
     expect(postMessage).toHaveBeenCalledWith({
       type: "session-logout",
-      completedAt: Date.now(),
+      startedAt: Date.now(),
     });
   });
   test("при смене поколения нельзя оставить данные прежнего профиля", async () => {

@@ -208,15 +208,20 @@ export const useSessionStore = defineStore("session", () => {
   // Соседняя вкладка может только закрыть старый экран. Открыть новый
   // профиль можно лишь после проверки обеих частей сеанса на сервере.
   let sessionStartedAt = Date.now();
-  function observeLogout(completedAt: unknown): void {
+  function observeLogout(startedAt: unknown): void {
     if (
       loggingOut ||
       (!metadata.value && phase.value !== "checking") ||
-      typeof completedAt !== "number" ||
-      !Number.isSafeInteger(completedAt) ||
-      completedAt < sessionStartedAt
+      typeof startedAt !== "number" ||
+      !Number.isSafeInteger(startedAt)
     )
       return;
+    if (startedAt < sessionStartedAt) {
+      // Новый вход мог завершиться раньше ответа на прежний DELETE.
+      // Сверяем поколение с сервером вместо закрытия нового профиля.
+      void refreshMetadata();
+      return;
+    }
     setUnauthenticated();
   }
   function logoutStorage(event: StorageEvent): void {
@@ -224,18 +229,17 @@ export const useSessionStore = defineStore("session", () => {
       observeLogout(Number(event.newValue));
   }
   function logoutMessage(event: MessageEvent<unknown>): void {
-    const data = event.data as { type?: unknown; completedAt?: unknown } | null;
-    if (data?.type === "session-logout") observeLogout(data.completedAt);
+    const data = event.data as { type?: unknown; startedAt?: unknown } | null;
+    if (data?.type === "session-logout") observeLogout(data.startedAt);
   }
-  function finishLogout(): void {
+  function finishLogout(startedAt: number): void {
     setUnauthenticated();
-    const completedAt = Date.now();
     try {
-      window.localStorage.setItem(logoutSignalKey, String(completedAt));
+      window.localStorage.setItem(logoutSignalKey, String(startedAt));
       window.localStorage.removeItem(logoutSignalKey);
     } catch {
       try {
-        renewalChannel?.postMessage({ type: "session-logout", completedAt });
+        renewalChannel?.postMessage({ type: "session-logout", startedAt });
       } catch {
         // При закрытии документа канал мог уже завершить работу.
       }
@@ -446,12 +450,24 @@ export const useSessionStore = defineStore("session", () => {
   }
 
   function setUnauthenticated(): void {
-    void cancelRenewal();
     generation += 1;
     revision.value = 0;
     metadata.value = undefined;
     authenticatedBootstrap.value = undefined;
     timing = undefined;
+    pendingRuntimeSecretRevealState.value = undefined;
+    pendingEmailConfirmation.value = undefined;
+    loginFailed.value = false;
+    phase.value = "unauthenticated";
+    void cancelRenewal();
+    try {
+      clearSessionRecovery();
+    } catch {
+      // Запрет хранилища не отменяет закрытие экрана и отзыв доступа.
+    }
+  }
+
+  function clearSessionRecovery(): void {
     window.sessionStorage.removeItem(authorizationStateKey);
     recordLoginReturnPath(window.sessionStorage);
     rememberMaintenanceLink();
@@ -472,10 +488,6 @@ export const useSessionStore = defineStore("session", () => {
     window.sessionStorage.removeItem(
       runtimeEnvironmentPolicyReauthCompletionStorageKey,
     );
-    pendingRuntimeSecretRevealState.value = undefined;
-    pendingEmailConfirmation.value = undefined;
-    loginFailed.value = false;
-    phase.value = "unauthenticated";
   }
 
   async function probe(
@@ -963,6 +975,7 @@ export const useSessionStore = defineStore("session", () => {
 
   async function logout(): Promise<void> {
     if (revision.value < 1) return;
+    const startedAt = Date.now();
     loggingOut = true;
     const pendingRenewal = cancelRenewal();
     try {
@@ -980,7 +993,7 @@ export const useSessionStore = defineStore("session", () => {
               signal: requestSignal(),
             }),
           );
-          finishLogout();
+          finishLogout(startedAt);
           const oidc = runtimeConfig().oidc;
           if (oidc.endSessionUrl) {
             const endSession = new URL(oidc.endSessionUrl);
@@ -999,7 +1012,7 @@ export const useSessionStore = defineStore("session", () => {
             normalized.kind === "unauthorized" ||
             normalized.code === "OWNER_CONTEXT_CHANGED"
           ) {
-            finishLogout();
+            finishLogout(startedAt);
             return;
           }
           if (attempt === 0 && normalized.retryable) continue;
