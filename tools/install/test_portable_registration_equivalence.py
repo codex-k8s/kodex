@@ -1,4 +1,4 @@
-"""Сверка цикла доказательства маршрута с представлением заявок в Control Center на временной PostgreSQL."""
+"""Сверка состояния маршрута в PostgreSQL 18 со списком заявок и диалогом решения в Control Center."""
 
 import json
 import os
@@ -10,9 +10,103 @@ from unittest.mock import patch
 
 import provider_catalog_online as online
 from test_portable_archive_equivalence import LocalDatabase
+from test_portable_observations_equivalence import ObservationSandbox
+import test_portable_release_web_equivalence as web
 
 
-class Registration(LocalDatabase, unittest.TestCase):
+# В изоляцию попадают только поля видимой проекции временной заявки.
+# Транспорт HTTP имитируется. Проверку формата и обе панели выполняет Control Center.
+COMPONENT_TEST = "e2e/registration-review.test.ts"
+RENDER = r"""
+import { readFileSync } from 'node:fs';
+import { renderToString } from '@vue/server-renderer';
+import { createSSRApp, h } from 'vue';
+import { createI18n } from 'vue-i18n';
+import { expect, it, vi } from 'vitest';
+import Panel from '@/features/providers/ProviderRouteRegistrationsPanel.vue';
+import Decision from '@/features/providers/ProviderRouteDecisionDialog.vue';
+import { decodeProviderRouteRegistration } from '@/features/providers/route-registration';
+import { routeReviewMessages } from '@/features/providers/route-review-messages';
+
+it('Показывает только действующее решение о доступе к адресам', async () => {
+  const values = JSON.parse(readFileSync('/tmp/registrations.json', 'utf8'));
+  const ru = routeReviewMessages.ru;
+  async function render(component, props) {
+    const app = createSSRApp({ render: () => h(component, props) });
+    app.use(createI18n({ legacy: false, locale: 'ru', missingWarn: false,
+      messages: { ru: { routeReview: ru } } }));
+    return await renderToString(app);
+  }
+  expect(values.map(value => value.review.step)).toEqual([
+    'WAITING', 'CHECKING', 'VERIFIED', 'WAITING', 'CHECKING', 'CHECK_FAILED',
+  ]);
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    for (const value of values) {
+      const item = decodeProviderRouteRegistration(value);
+      const review = item.review!;
+      const ready = review.step === 'VERIFIED';
+      const props = { loading: false, items: [item] };
+      const owner = await render(Panel, { ...props, canDecide: true });
+      const reader = await render(Panel, { ...props, canDecide: false });
+      for (const html of [owner, reader]) {
+        expect(html).toContain(item.providerId);
+        expect(html).toContain(item.ref);
+        expect(html).toContain(ru.steps[review.step]);
+        expect(html.includes(ru.reasons.TLS_FAILED)).toBe(review.step === 'CHECK_FAILED');
+      }
+      expect(reader).not.toContain(ru.decline);
+      expect(reader).not.toContain(ru.approve);
+      expect(owner).toContain(ru.decline);
+      expect(owner.includes(ru.approve)).toBe(ready);
+      const dialog = await render(Decision, { item, decline: false, loading: false });
+      expect(dialog).toContain(ru.steps[review.step]);
+      expect(dialog).toContain(review.baseUrl);
+      expect(dialog).toContain(review.protocol);
+      expect(dialog).toContain(review.modelIds.join(', '));
+      expect(dialog.includes(ru.confirm)).toBe(ready);
+      expect(dialog.includes('type="checkbox"')).toBe(ready);
+      expect(dialog.includes(ru.network)).toBe(ready);
+      expect(dialog.includes(ru.reasons.TLS_FAILED)).toBe(review.step === 'CHECK_FAILED');
+      expect(dialog).toMatch(/<button[^>]*disabled[^>]*>\s*Одобрить\s*<\/button>/);
+      if (ready) {
+        expect(dialog).toContain(review.addresses!.join(', '));
+        expect(review.planSha256).toBe(value.review.planSha256);
+        // Проверяем локальное истечение уже открытого подтверждения до обновления списка.
+        const stale = decodeProviderRouteRegistration({ ...value, review: { ...review, expiresAt: "2000-01-01T00:00:00Z" } });
+        const expired = await render(Decision, { item: stale, decline: false, loading: false });
+        expect(expired).toContain(ru.expired);
+        expect(expired).not.toContain(ru.confirm);
+        expect(expired).not.toContain('type="checkbox"');
+        expect(() => decodeProviderRouteRegistration({ ...value, review: { ...review, planSha256: undefined } })).toThrow();
+      } else {
+        expect(review.planSha256).toBeUndefined();
+        expect(review.addresses).toBeUndefined();
+        for (const address of values[2].review.addresses) expect(dialog).not.toContain(address);
+      }
+    }
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
+});
+"""
+
+
+def response(row):
+    """Форма HTTP-ответа повторяет поля providerRouteRegistrationView без исполнения шлюза."""
+    review = dict(step=row["step"], protocol=row["protocol"], modelIds=row["model_ids"], baseUrl=row["base_url"])
+    for column, key in (("addresses", "addresses"), ("plan_sha256", "planSha256"), ("expires_at", "expiresAt"),
+                        ("reason_code", "reasonCode")):
+        if row[column] not in (None, ""):
+            review[key] = row[column]
+    return dict(ref=row["ref"], version=row["version"], providerId=row["provider_id"],
+                definitionKey="opencode-" + row["provider_id"], registrationSha256=row["registration_sha256"],
+                submittedAt=row["submitted_at"], updatedAt=row["updated_at"], state=row["state"], review=review)
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY"), "Xvfb required")
+class Registration(LocalDatabase, ObservationSandbox, unittest.TestCase):
     def setUp(self):
         if not shutil.which("postgres"):
             self.skipTest("PostgreSQL 18 required on PATH")
@@ -58,12 +152,15 @@ class Registration(LocalDatabase, unittest.TestCase):
         sha = online.rollout.digest(online.rollout.compact(plan))
         pins = ["203.0.113.2/32", "2001:db8::2/128"]
         committed = []
+        rows = []
 
         def observe():
-            return json.loads(self.sql("postgres", """
+            row = json.loads(self.sql("postgres", """
                 SELECT to_jsonb(v) FROM control_plane.provider_route_review_status v
                 WHERE v.organization_id=1 AND v.ref='preg_'||repeat('r',24)
             """))
+            rows.append(response(row))
+            return row
 
         def execute(target, owner, statement):
             self.assertEqual((target, owner), (state, binding))
@@ -103,3 +200,19 @@ class Registration(LocalDatabase, unittest.TestCase):
         self.assertEqual((failed["step"], failed["reason_code"], failed["version"]), (result["step"], "TLS_FAILED", 1))
         self.assertIsNone(failed["plan_sha256"])
         self.assertEqual(committed, ["VERIFIED", "CHECK_FAILED"])
+        source = self.root / "registration-review.test.ts"
+        source.write_text(RENDER)
+        data = self.root / "registrations.json"
+        data.write_text(json.dumps(rows))
+        mounts = [*web.app_mounts(self.root), "--ro-bind", source, web.APP / COMPONENT_TEST,
+                  "--ro-bind", data, "/tmp/registrations.json"]
+        self.sandbox(__file__, "view", "#!/bin/sh\nexit 1\n", mounts)
+
+
+if __name__ == "__main__":
+    if Path.cwd() != Path("/src") or not Path("/tmp/registrations.json").is_file():
+        raise SystemExit("Isolated fixture required")
+    case = Registration()
+    tests = web.run_suite(case, COMPONENT_TEST)
+    case.assertEqual([test["status"] for test in tests], ["passed"])
+    print("PASS")
