@@ -1,9 +1,22 @@
 """Изолированные команды K3s и k3d для проверок конфигурации реестра."""
 
+import subprocess
+
+
+def node_credentials(root):
+    # У клиента и доверенной CA сервера разные издатели, как в установщике.
+    for stem in ("ca", "client"):
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                        "-nodes", "-days", "1", "-subj", "/CN=fixture-" + stem,
+                        "-keyout", str(root / (stem + ".key")), "-out", str(root / (stem + ".crt"))],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=5)
+    return {name: (root / name).read_text() for name in ("ca.crt", "client.crt", "client.key")}
+
+
 # Полные node scripts исполняются только против этих fake commands. Host/cluster
 # команды не доступны: argv/env проверяется перед каждой синтетической операцией.
 NODE_WRAPPER = r'''#!/usr/bin/python3 -S
-import json, os, pathlib, shutil, stat, subprocess, sys
+import json, os, pathlib, stat, sys
 root = pathlib.Path(os.environ["FIXTURE_ROOT"])
 values = json.loads((root / "values.json").read_text())
 secrets = [*values.values(), *[value.rstrip("\n") for value in values.values()]]
@@ -37,7 +50,19 @@ if name == "yq":
 if name == "kubectl":
     if args == ["config", "current-context"]:
         print(os.environ["EXPECTED_CONTEXT"])
+    elif args[:2] == ["config", "view"]:
+        cluster = {"server": os.environ.get("TARGET_SERVER", "https://127.0.0.1:6443"),
+                   "certificate-authority-data": os.environ.get("TARGET_CA", "Y2E=")}
+        if os.environ.get("INSECURE"):
+            cluster["insecure-skip-tls-verify"] = True
+        print(json.dumps([{"name":"fixture", "cluster":cluster}]))
+    elif args[:3] == ["get", "namespace", "kube-system"]:
+        uid = os.environ.get("TARGET_UID", "11111111-1111-1111-1111-111111111111")
+        if os.environ.get("STALE_UID") and (root / "ready").exists():
+            uid = "22222222-2222-2222-2222-222222222222"
+        print(uid)
     elif args[:2] == ["get", "--raw=/readyz"]:
+        (root / "ready").touch()
         if os.environ.get("STALE_READY"):
             (root / "instance").write_text("f"*32)
         print("ok")
@@ -94,6 +119,21 @@ shift
 for var in $(compgen -e); do [[ "${!var}" != *SENTINEL* ]]; done
 name=$1
 shift
+if [[ "$name" == /usr/local/bin/kubectl ]]; then
+  [[ "$1" == --kubeconfig=/etc/rancher/k3s/k3s.yaml ]]
+  shift
+  case "$*" in
+    "config view --minify --raw -o jsonpath={.clusters}")
+      echo '[{"name":"fixture","cluster":{"server":"https://127.0.0.1:6443","certificate-authority-data":"Y2E="}}]' ;;
+    "get namespace kube-system -o jsonpath={.metadata.uid} --request-timeout=8s")
+      echo "${LOCAL_UID:-11111111-1111-1111-1111-111111111111}" ;;
+    "get --raw=/readyz --request-timeout=3s")
+      [[ -z "${LOCAL_NOT_READY:-}" ]] || exit 1
+      echo ok ;;
+    *) exit 88 ;;
+  esac
+  exit 0
+fi
 args=()
 for arg in "$@"; do
   case "$arg" in
@@ -118,17 +158,21 @@ case "$name $*" in
 esac
 case "$name" in
   flock|cat|test|cmp) "$name" "${args[@]}" ;;
-  stat) stat "${args[@]}" | sed -E 's/^([0-9a-f]+):[0-9]+:/\1:0:/' ;;
+  stat) stat "${args[@]}" | sed -E 's/^([0-9a-f]+):[0-9]+(:|$)/\1:0\2/' ;;
   yq) cat "${args[1]}" ;;
   mktemp)
     [[ "$MODE" == apply ]]
     file=$(mktemp "${args[@]}")
     echo "${file#"$root/host"}" ;;
-  mv|tee|install|rm)
+  mv|tee|install|rm|mkdir)
     [[ "$MODE" == apply ]]
     if [[ "$name" == mv && "${FAIL_MOVE:-}" == "${args[-1]##*/}" ]]; then exit 1; fi
     echo "$name" >>"$root/effects"
-    "$name" "${args[@]}" ;;
+    "$name" "${args[@]}"
+    if [[ "$name" == mv && "${args[-1]}" == "$root/host/run/kodex-k3s-registry.activation" &&
+          -n "${STALE_AT_INTENT:-}" ]]; then
+      printf '%032d' 2 >"$root/instance"
+    fi ;;
   *) exit 82 ;;
 esac
 '''
@@ -137,9 +181,10 @@ esac
 def registry_fixture(root):
     for name in ("jq", "yq", "kubectl", "sudo", "systemctl", "sleep"):
         path = root / name
-        path.write_text(NODE_SUDO if name == "sudo" else NODE_WRAPPER)
+        path.write_text({"sudo": NODE_SUDO, "sleep": "#!/bin/sh\nexit 0\n"}.get(name, NODE_WRAPPER))
         path.chmod(0o700)
     (root / "host/etc/rancher/k3s").mkdir(parents=True, mode=0o700)
+    (root / "host/etc/rancher/k3s/k3s.yaml").touch(mode=0o600)
     (root / "host/run").mkdir(mode=0o700)
     (root / "instance").write_text("1"*32)
     return root / "host/etc/rancher/k3s/registries.yaml"

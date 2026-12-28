@@ -37,16 +37,12 @@ if [[ "$context" == k3d-* ]]; then
     --context "$context" --material-directory "$material_directory" \
     --promoted-pull-host "$promoted_pull_host" "${platform_registry_arguments[@]}"
 fi
-for command_name in jq kubectl sha256sum stat sudo systemctl yq; do
+for command_name in jq kubectl openssl sha256sum stat sudo systemctl yq; do
   command -v "$command_name" >/dev/null 2>&1 || fail "$command_name is required"
 done
 
 kodex_node_registry_read_material
 
-system_directory=/etc/rancher/k3s/kodex-registry
-system_ca="$system_directory/ca.crt"
-system_certificate="$system_directory/client.crt"
-system_private_key="$system_directory/client.key"
 temporary_directory=$(mktemp -d)
 trap 'rm -rf -- "$temporary_directory"; unset username password' EXIT
 
@@ -59,10 +55,14 @@ source "$script_directory/../install/node-registry-activation.sh"
 registry_begin local "$mode" "$temporary_directory" "$ca_file" "$certificate_file" "$private_key_file" "$context"
 existing_json_file="$temporary_directory/existing.json"
 printf '{}\n' >"$existing_json_file"
-if [[ "$registry_initial" != absent\;* ]]; then
+if [[ "$registry_initial" != *\;absent\; ]]; then
   sudo -n yq -o=json "$registry_config" 2>/dev/null |
     jq -c 'if type == "object" then . else {} end' >"$existing_json_file"
 fi
+registry_select_tls "$existing_json_file" "$promoted_pull_host"
+system_ca="$registry_generation/ca.crt"
+system_certificate="$registry_generation/client.crt"
+system_private_key="$registry_generation/client.key"
 expected_json_file="$temporary_directory/expected.json"
 kodex_node_registry_render
 registry_activate

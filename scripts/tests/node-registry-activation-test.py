@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from node_registry_fixture import registry_fixture
+from node_registry_fixture import node_credentials, registry_fixture
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -28,17 +28,22 @@ class RegistryActivationTest(unittest.TestCase):
         self.tmp = self.root / "tmp"
         self.tmp.mkdir(mode=0o700)
         self.credentials = {}
-        for name in ("username", "password", "source-user", "source-pass", "client.crt", "client.key", "ca.crt"):
+        for name in ("username", "password", "source-user", "source-pass"):
             self.rotate(name)
+        self.rotate_tls()
         self.script = ROOT / "tools/dev/configure-local-node-registry.sh"
         self.args = ["--context", "local-fixture", "--material-directory", str(self.material.parent),
                      "--promoted-pull-host", "pull.fixture.invalid"]
         self.env = dict(PATH=f"{self.root}:/usr/bin:/bin", FIXTURE_ROOT=str(self.root),
                         TMPDIR=str(self.tmp), REAL_JQ=shutil.which("jq"), EXPECTED_CONTEXT="local-fixture")
 
-    def rotate(self, name):
+    def rotate_tls(self):
+        for name, value in node_credentials(self.root).items():
+            self.rotate(name, value)
+
+    def rotate(self, name, value=None):
         key = str(len(self.credentials))
-        value = f"SENTINEL_{name}_REGISTRY_0123456789_{key}_SYNTHETIC"
+        value = value or f"SENTINEL_{name}_REGISTRY_0123456789_{key}_SYNTHETIC"
         self.credentials[key] = value
         (self.root / "values.json").write_text(json.dumps(self.credentials))
         file = self.material / name
@@ -101,13 +106,65 @@ class RegistryActivationTest(unittest.TestCase):
     def test_local_tls_rotation_and_partial_install(self):
         self.command()
         self.assertEqual(self.command(), [])
-        self.rotate("client.key")
-        self.rotate("client.crt")
-        self.assertNotIn("restart", self.command(success=False, FAIL_MOVE="client.crt"))
+        old_yaml = self.config.read_bytes()
+        files = self.active_tls()
+        self.rotate_tls()
+        for failed in ("client.crt", "client.key", "registries.yaml"):
+            self.assertNotIn("restart", self.command(success=False, FAIL_MOVE=failed))
+            self.assertEqual(self.config.read_bytes(), old_yaml)
+            self.assertEqual(self.active_tls(), files)
         self.command("readback", success=False)
         self.assertEqual(self.command().count("restart"), 1)
         self.command("readback")
         self.assertEqual(self.command(), [])
+        self.assertTrue(self.active_tls().keys().isdisjoint(files.keys()))
+
+    def active_tls(self):
+        tls = json.loads(self.config.read_text())["configs"]["pull.fixture.invalid"]["tls"]
+        self.assertEqual(len({Path(path).parent for path in tls.values()}), 1)
+        return {name: (self.root / "host" / name.lstrip("/")).read_bytes() for name in tls.values()}
+
+    def test_reject_mixed_credentials_before_publish(self):
+        self.command()
+        before = self.active_tls()
+        self.rotate("client.key", node_credentials(self.root)["client.key"])
+        self.assertEqual(self.command(success=False), [])
+        self.assertEqual(self.active_tls(), before)
+
+    def test_cluster_identity_before_restart_and_after_readiness(self):
+        self.use_bare_profile()
+        for mismatch in (dict(TARGET_SERVER="https://other.invalid"), dict(TARGET_CA="b3RoZXI="),
+                         dict(TARGET_UID="b"*32), dict(LOCAL_UID="b"*32), dict(INSECURE="1")):
+            self.assertEqual(self.command(success=False, **mismatch), [])
+            self.assertFalse(self.config.exists())
+        self.assertEqual(self.command(success=False, STALE_UID="1").count("restart"), 1)
+        self.assertEqual(self.command(success=False, LOCAL_UID="b"*32, TARGET_UID="b"*32), [])
+        self.assertNotIn("restart", self.command())
+        self.command("readback", success=False, TARGET_CA="b3RoZXI=")
+        self.command("readback", success=False, LOCAL_NOT_READY="1")
+
+    def test_foreign_restart_during_intent_blocks_second_restart(self):
+        self.use_bare_profile()
+        self.assertNotIn("restart", self.command(success=False, STALE_AT_INTENT="1"))
+        self.assertTrue(self.receipt.read_text().startswith("starting "))
+        self.command("readback")
+        self.assertNotIn("restart", self.command())
+
+    def test_unbound_restart_intent_needs_manual_reconciliation(self):
+        self.use_bare_profile()
+        self.command()
+        self.receipt.write_text("starting bare " + "e"*32 + " 8180:0:1:0:12:2026-01-01 01:02:03 +0000;\n")
+        self.command("readback", success=False)
+        self.assertEqual(self.command(success=False), [])
+
+    def test_timezone_cannot_restart_a_confirmed_or_pending_activation(self):
+        self.use_bare_profile()
+        self.command(TZ="UTC")
+        self.assertEqual(self.command(TZ="Asia/Yekaterinburg"), [])
+        self.rotate("source-pass")
+        self.command(success=False, TZ="UTC", LOST_RESPONSE="1")
+        self.command("readback", TZ="Asia/Yekaterinburg")
+        self.assertNotIn("restart", self.command(TZ="Asia/Yekaterinburg"))
 
     def test_no_blind_retry_and_unconfirmed_generation(self):
         self.use_bare_profile()

@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from node_registry_fixture import NODE_WRAPPER, registry_fixture
+from node_registry_fixture import NODE_WRAPPER, node_credentials, registry_fixture
 
 ROOT = Path(__file__).resolve().parents[2]
 SEED = ROOT / "tools/dev/seed-local-image-supply-chain.sh"
@@ -224,6 +224,9 @@ class CredentialFiles(unittest.TestCase):
                       "client.key": "SENTINEL_NODE_PRIVATE_KEY\n", "username": "SENTINEL_NODE_USER",
                       "password": 'SENTINEL_NODE_PASSWORD_LONG_"_\\_雪_0123456789',
                       "legacy_password": "SENTINEL_OLD_NODE_PASSWORD_0123456789"}
+            local = "k3d" not in script_path.name
+            if local:
+                values.update(node_credentials(root))
             if trailing_newlines:
                 for name in ("username", "password"):
                     values[name] += "\n\n"
@@ -245,7 +248,6 @@ class CredentialFiles(unittest.TestCase):
                 "tls": {"ca_file": "/etc/rancher/k3s/kodex-registry/ca.crt",
                         "cert_file": "/etc/rancher/k3s/kodex-registry/client.crt",
                         "key_file": "/etc/rancher/k3s/kodex-registry/client.key"}}}
-            local = "k3d" not in script_path.name
             configuration = registry_fixture(root) if local else root / "configuration.json"
             if existing != "absent":
                 document = expected if mode == "readback" else prior if existing == "object" else None
@@ -285,7 +287,16 @@ class CredentialFiles(unittest.TestCase):
             for secret in [*values.values(), *[value.rstrip("\n") for value in values.values()]]:
                 self.assertNotIn(secret, calls+result.stdout+result.stderr)
             if not failed:
-                self.assertEqual(json.loads(configuration.read_text()), expected)
+                actual = json.loads(configuration.read_text())
+                if local:
+                    tls = actual["configs"][host]["tls"]
+                    generation = str(Path(tls["ca_file"]).parent)
+                    self.assertRegex(generation, r"^/etc/rancher/k3s/kodex-registry/g-[0-9a-f]{32}$")
+                    for key, path in expected["configs"][host]["tls"].items():
+                        name = Path(path).name
+                        expected["configs"][host]["tls"][key] = generation + "/" + name
+                        self.assertEqual((root / "host" / generation.lstrip("/") / name).read_text(), values[name])
+                self.assertEqual(actual, expected)
             if mode == "readback":
                 for call in map(json.loads, calls.splitlines()):
                     if call[0] == "docker":

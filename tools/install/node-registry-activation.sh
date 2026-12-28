@@ -18,7 +18,7 @@ registry_guard() {
 
 registry_begin() {
   local dependency
-  for dependency in flock stat cmp mktemp timeout; do
+  for dependency in flock stat cmp mktemp timeout sha256sum; do
     command -v "$dependency" >/dev/null || fail "$dependency is required"
   done
   registry_profile=$1
@@ -35,8 +35,7 @@ registry_begin() {
     [[ "$registry_context" == "$7" ]] || fail 'Kubernetes context changed'
     registry_privilege=(sudo -n)
     registry_tls_dir=/etc/rancher/k3s/kodex-registry
-    registry_sources+=("$4" "$5" "$6")
-    registry_targets+=("$registry_tls_dir/ca.crt" "$registry_tls_dir/client.crt" "$registry_tls_dir/client.key")
+    registry_copy_tls "$4" "$5" "$6"
   fi
   registry_root test -d /etc/rancher/k3s || fail 'K3s configuration directory is missing'
   registry_root test ! -L /etc/rancher/k3s || fail 'unexpected K3s directory link'
@@ -48,6 +47,7 @@ registry_begin() {
   if [[ "$registry_profile" == local ]]; then
     registry_root test ! -L "$registry_tls_dir" || fail 'unexpected K3s TLS directory link'
   fi
+  registry_cluster=$(registry_identity) || fail 'local K3s API identity is not confirmed'
   registry_initial=$(registry_snapshot)
 }
 
@@ -60,14 +60,113 @@ registry_metadata() {
     printf 'absent'
     return
   fi
-  details=$(registry_root stat -c '%f:%u:%h:%d:%i:%z' "$path") ||
+  details=$(registry_root stat -c '%f:%u:%h:%d:%i:%Z:%z' "$path") ||
     fail 'K3s registry metadata unavailable'
   # 0x8180 — обычный файл 0600. Допускаем только root и одну ссылку.
-  [[ "$details" == 8180:0:1:* ]] || fail 'K3s registry file is not private and root-owned'
-  printf '%s' "$details"
+  # %Z даёт секунды UTC. Из %z берём только целые наносекунды, без даты и зоны.
+  [[ "$details" =~ ^(8180:0:1:[0-9]+:[0-9]+:[0-9]+):.*\.([0-9]{9})[[:space:]] ]] ||
+    fail 'K3s registry file is not private and root-owned'
+  printf '%s.%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+}
+
+# Сверяем выбранный контекст с профилем, который prepare-host.sh создаёт
+# на этом сервере. Системный клиент читает только локальный файл K3s.
+registry_local_api() {
+  registry_root /usr/local/bin/kubectl --kubeconfig=/etc/rancher/k3s/k3s.yaml "$@"
+}
+
+registry_cluster_pin() {
+  jq -cSe '
+    select(type == "array" and length == 1) | .[0].cluster |
+    select(.server == "https://127.0.0.1:6443" and
+      (."certificate-authority-data" | type == "string" and length > 0) and
+      ((keys - ["server","certificate-authority-data","disable-compression"]) == [])) |
+    [.server, ."certificate-authority-data"]
+  ' | sha256sum | cut -d' ' -f1
+}
+
+registry_identity() {
+  local trusted selected uid current
+  local -a view=(config view --minify --raw -o 'jsonpath={.clusters}')
+  local -a query=(get namespace kube-system -o 'jsonpath={.metadata.uid}' --request-timeout=8s)
+  [[ "$(registry_metadata /etc/rancher/k3s/k3s.yaml)" == 8180:* ]] || return 1
+  trusted=$(registry_local_api "${view[@]}" | registry_cluster_pin) || return 1
+  selected=$(kubectl "${view[@]}" --context="$registry_context" | registry_cluster_pin) || return 1
+  [[ "$trusted" == "$selected" && "$trusted" =~ ^[0-9a-f]{64}$ ]] || return 1
+  uid=$(registry_local_api "${query[@]}") || return 1
+  current=$(kubectl "${query[@]}" --context="$registry_context") || return 1
+  [[ "$uid" =~ ^[A-Za-z0-9-]{16,128}$ && "$uid" == "$current" ]] || return 1
+  printf '%s:%s' "$uid" "$trusted"
+}
+
+registry_require_cluster() {
+  local observed
+  observed=$(registry_identity) || fail 'K3s registry target is unavailable'
+  [[ "$observed" == "$registry_cluster" ]] || fail 'K3s registry target changed'
+}
+
+# Локальная CA аутентифицирует сервер. Клиентский сертификат выпускает
+# отдельная pki-node-pull, поэтому его ключ проверяем независимо от этой CA.
+registry_copy_tls() {
+  local item cert key
+  registry_sources+=("$registry_work/ca.crt" "$registry_work/client.crt" "$registry_work/client.key")
+  for item in 1 2 3; do
+    cat -- "${!item}" >"${registry_sources[item]}"
+  done
+  for item in 1 2; do
+    openssl x509 -in "${registry_sources[item]}" -noout -checkend 0 >/dev/null 2>&1 ||
+      fail 'K3s registry certificate is invalid or expired'
+  done
+  cert=$(openssl x509 -in "${registry_sources[2]}" -noout -pubkey 2>/dev/null) ||
+    fail 'K3s registry certificate read failed'
+  key=$(openssl pkey -in "${registry_sources[3]}" -passin pass: -pubout 2>/dev/null) ||
+    fail 'K3s registry private key read failed'
+  [[ -n "$cert" && "$cert" == "$key" ]] || fail 'K3s registry key and certificate differ'
+}
+
+registry_private_directory() {
+  local attributes
+  attributes=$(registry_root stat -c '%f:%u' "$1") || fail 'K3s TLS directory is absent'
+  [[ "$attributes" == 41c0:0 ]] || fail 'K3s TLS directory is not private and root-owned'
+}
+
+# Действующее поколение не меняем. После подготовки нового набора единственная
+# точка переключения для K3s — атомарная замена registries.yaml.
+registry_select_tls() {
+  local active directory file index status expanded
+  registry_new_generation=true
+  active=$(jq -er --arg host "$2" '.configs[$host].tls.ca_file // ""' "$1") ||
+    fail 'K3s registry TLS reference is unavailable'
+  if registry_root test -e "$registry_tls_dir"; then
+    registry_private_directory "$registry_tls_dir"
+  fi
+  if [[ "$active" == "$registry_tls_dir/"* && "${active#"$registry_tls_dir/"}" =~ ^g-[0-9a-f]{32}/ca\.crt$ ]]; then
+    directory=${active%/*}
+    registry_private_directory "$directory"
+    registry_new_generation=false
+    for index in 1 2 3; do
+      file="$directory/${registry_sources[index]##*/}"
+      [[ "$(registry_metadata "$file")" == 8180:* ]] || fail 'K3s registry generation is incomplete'
+      status=0
+      registry_root cmp -s - "$file" <"${registry_sources[index]}" || status=$?
+      ((status < 2)) || fail 'K3s registry generation comparison failed'
+      if ((status != 0)); then registry_new_generation=true; fi
+    done
+  fi
+  if [[ "$registry_new_generation" == true ]]; then
+    [[ "$registry_mode" == apply ]] || fail 'K3s registry TLS generation is unconfirmed'
+    directory="$registry_tls_dir/g-$(tr -d '-' </proc/sys/kernel/random/uuid)"
+    [[ "${directory##*/}" =~ ^g-[0-9a-f]{32}$ ]] || fail 'K3s registry generation name is invalid'
+  fi
+  registry_generation=$directory
+  registry_targets+=("$directory/ca.crt" "$directory/client.crt" "$directory/client.key")
+  expanded=$(registry_snapshot)
+  [[ "$expanded" == "$registry_initial"* ]] || fail 'K3s registry changed during TLS preparation'
+  registry_initial=$expanded
 }
 
 registry_snapshot() {
+  printf 'v2:%s;' "$registry_cluster"
   local target info
   for target in "${registry_targets[@]}"; do
     info=$(registry_metadata "$target") || return 1
@@ -91,7 +190,10 @@ SubState=running" ]] || fail 'K3s is not running with a confirmed configuration'
 registry_ready() {
   local attempt response deadline=$((SECONDS + 240))
   for ((attempt=0; attempt<120 && SECONDS<deadline; attempt++)); do
-    if response=$(kubectl get --raw=/readyz --context="$registry_context" --request-timeout=3s 2>/dev/null) && [[ "$response" == ok ]]; then
+    if response=$(registry_local_api get --raw=/readyz --request-timeout=3s 2>/dev/null) &&
+       [[ "$response" == ok ]] &&
+       response=$(kubectl get --raw=/readyz --context="$registry_context" --request-timeout=3s 2>/dev/null) &&
+       [[ "$response" == ok ]]; then
       return
     fi
     sleep 2
@@ -133,6 +235,7 @@ registry_record() {
 registry_confirm() {
   local current=$registry_invocation after
   registry_ready
+  registry_require_cluster
   registry_running
   registry_guard
   after=$(registry_snapshot)
@@ -152,6 +255,9 @@ registry_activate() {
   if [[ "$record_state" != absent ]]; then
     receipt=$(registry_root cat "$registry_receipt") || fail 'K3s activation record is unavailable'
     read -r activation_state profile previous files <<<"$receipt"
+    if [[ "$files" == v2:* && "$files" != "v2:$registry_cluster;"* ]]; then
+      fail 'K3s activation belongs to another cluster'
+    fi
     [[ "$receipt" != *$'\n'* && "$activation_state" =~ ^(starting|active)$ &&
        "$profile" =~ ^(bare|local)$ && "$previous" =~ ^[0-9a-f]{32}$ && -n "$files" ]] ||
       fail 'K3s registry activation record is invalid'
@@ -172,13 +278,26 @@ registry_activate() {
     return
   fi
   [[ "$registry_mode" == apply ]] || fail 'K3s registry activation is unconfirmed'
-  if [[ "$registry_profile" == local ]]; then
-    registry_root install -d -m 0700 "$registry_tls_dir"
+  registry_require_cluster
+  if [[ "$registry_profile" == local && "$registry_new_generation" == true ]]; then
+    if registry_root test ! -e "$registry_tls_dir"; then registry_root mkdir -m 0700 "$registry_tls_dir"; fi
+    registry_private_directory "$registry_tls_dir"
+    registry_root mkdir -m 0700 "$registry_generation"
+    for index in 1 2 3; do
+      registry_replace "${registry_sources[index]}" "${registry_targets[index]}"
+    done
   fi
-  # Публикуем ссылки на TLS только после подготовки материалов.
-  for ((index=${#registry_targets[@]}-1; index>=0; index--)); do
-    registry_replace "${registry_sources[index]}" "${registry_targets[index]}"
-  done
+  if [[ "$registry_profile" == local ]]; then
+    registry_private_directory "$registry_generation"
+    for index in 1 2 3; do
+      registry_root cmp -s - "${registry_targets[index]}" <"${registry_sources[index]}" ||
+        fail 'K3s staged TLS generation changed'
+    done
+  fi
+  registry_guard
+  [[ "$registry_initial" == "v2:$registry_cluster;$(registry_metadata "$registry_config");"* ]] ||
+    fail 'K3s registry changed before publication'
+  registry_replace "${registry_sources[0]}" "$registry_config"
   registry_initial=$(registry_snapshot)
   registry_files_match || fail 'K3s registry changed before activation'
   registry_guard
@@ -187,7 +306,15 @@ registry_activate() {
   [[ "$registry_invocation" == "$previous" ]] || fail 'K3s service changed during preparation'
   before=$(registry_snapshot)
   [[ "$before" == "$registry_initial" ]] || fail 'K3s registry changed before restart'
+  registry_require_cluster
   registry_record starting
+  # Проверка API и запись намерения занимают время. За этот промежуток
+  # другой процесс мог заменить файлы или самостоятельно запустить службу.
+  registry_guard
+  registry_running
+  before=$(registry_snapshot)
+  [[ "$registry_invocation" == "$previous" && "$before" == "$registry_initial" ]] ||
+    fail 'K3s service or registry changed during restart authorization'
   timeout -k 5s 240s "${registry_privilege[@]}" systemctl restart k3s || fail 'K3s registry restart not confirmed; inspect before retry'
   registry_running
   [[ "$previous" != "$registry_invocation" ]] || fail 'K3s service did not restart'
