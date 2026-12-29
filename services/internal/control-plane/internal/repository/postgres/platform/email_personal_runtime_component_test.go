@@ -63,6 +63,10 @@ func personalEmailReadRuntimeFixture(t *testing.T, ctx context.Context, r *Repos
 		previewAuthorityGrant(t, ctx, service, admin, "email-runtime-project-"+actor.actorRef, actor.actorRef,
 			[]string{"project.view", "agent.view", "agent.launch", "run.view"}, entity.AccessScope{Kind: "PROJECT", ProjectRef: projects[index]})
 	}
+	// Only the original user can see this private chat, and approval and cancellation still require explicit rights.
+	// Только инициатор видит свой личный чат. Для согласования и отмены ему всё равно нужны явные права.
+	previewAuthorityGrant(t, ctx, service, admin, "email-owner-decisions", a.actorRef,
+		[]string{"gate.resolve", "run.cancel"}, entity.AccessScope{Kind: "PROJECT", ProjectRef: projects[0]})
 	t.Log("personal email runtime: independent project launch rights granted")
 	previewAuthorityGrant(t, ctx, service, admin, "email-other-metadata", b.actorRef, []string{"integration.view", "integration.manage"}, entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "INTEGRATION", ResourceRef: connection.Ref})
 	t.Log("personal email runtime: independent connection metadata rights granted")
@@ -110,6 +114,9 @@ func personalEmailReadRuntimeFixture(t *testing.T, ctx context.Context, r *Repos
 	launched, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "email-personal-read-root"}, Payload: command.LaunchRunInput{ProjectRef: projects[0], Target: entity.RunTarget{Type: "AGENT", Ref: agents[0].Ref}, Task: "Read own synthetic mailbox"}})
 	if err != nil || launched.Run == nil {
 		t.Fatal("launch personal mailbox root", err)
+	}
+	if _, err := service.GetRun(ctx, admin, launched.Run.Ref); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatal("administrator could inspect a private mailbox run", err)
 	}
 	_, runtime, gateway := resolveIntegrationEffectTestPrincipals(t, ctx, r)
 	claimed, err := service.Execute(ctx, command.Command{Kind: command.ClaimExecution, Principal: runtime, Mutation: value.Mutation{IdempotencyKey: "email-personal-runtime-claim"}, Payload: command.LeaseInput{WorkloadInstance: "personal-email-runtime", Limit: 1}})
@@ -279,7 +286,7 @@ func personalEmailReadRuntimeFixture(t *testing.T, ctx context.Context, r *Repos
 			}
 			for _, call := range pending {
 				stored, err := service.GetIntegrationInvocation(ctx, gateway, stringMap(call, "invocationRef"))
-				gate, gateErr := service.GetOwnerGate(ctx, admin, stringMap(call, "gateRef"))
+				gate, gateErr := service.GetOwnerGate(ctx, owner, stringMap(call, "gateRef"))
 				if err != nil || stringMap(stored, "state") != "CANCELLED" || gateErr != nil || gate.State != "CANCELLED" {
 					t.Fatal("owner revoke did not atomically close pending mailbox call and Gate", err, gateErr)
 				}
@@ -294,18 +301,18 @@ func personalEmailReadRuntimeFixture(t *testing.T, ctx context.Context, r *Repos
 				t.Fatal("revoked mailbox accepted stale READ completion")
 			}
 		}
-		current, err := service.GetRun(ctx, admin, launched.Run.Ref)
+		current, err := service.GetRun(ctx, owner, launched.Run.Ref)
 		if err != nil {
 			t.Fatal(err)
 		}
-		cancelled, err := service.Execute(ctx, command.Command{Kind: command.CancelRun, Principal: admin, Mutation: value.Mutation{IdempotencyKey: "email-personal-read-cancel", ExpectedVersion: &current.Version}, Payload: command.RunCommandInput{RunRef: current.Ref}})
+		cancelled, err := service.Execute(ctx, command.Command{Kind: command.CancelRun, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "email-personal-read-cancel", ExpectedVersion: &current.Version}, Payload: command.RunCommandInput{RunRef: current.Ref}})
 		if err != nil || cancelled.Run == nil || cancelled.Run.State != "CANCELLED" {
 			t.Fatal("close synthetic email root", err)
 		}
 		if _, err := service.ResolveEmailAuthorization(ctx, email, observerAuthorization); !errors.Is(err, errs.ErrForbidden) {
 			t.Fatal("cancelled root retained mailbox READ authorization", err)
 		}
-		child, err := service.GetRun(ctx, admin, stringMap(childLease, "runRef"))
+		child, err := service.GetRun(ctx, owner, stringMap(childLease, "runRef"))
 		if err != nil || child.State != "CANCELLED" {
 			t.Fatal("parent cancellation retained a delegated mailbox child", err)
 		}

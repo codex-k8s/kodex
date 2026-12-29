@@ -4,7 +4,7 @@ title: Защищённые агрегаты и граф фонового вып
 type: guide
 status: approved
 owner: architect
-version: 1.1.109
+version: 1.1.110
 updated: 2026-12-29
 ---
 
@@ -1120,6 +1120,13 @@ payload actor, tenant, source и parent/root lineage не являются autho
 current session/turn/attempt/input, policy, schedule/occurrence/`ScheduledRun`,
 delivery ID, canonical payload digest и фактический post/interaction receipt.
 Общая permission или actor ID из payload не разрешают решение.
+
+Для проектного согласования до сверки версии, разбора решения и выдачи
+сохранённой квитанции проверяется тот же доступ к корневому запуску, что при
+чтении карточки. Если `run.view` или правила личного чата закрывают запуск,
+любая версия команды возвращает `NOT_FOUND`, включая повтор после решения.
+Затем отдельно требуется `gate.resolve`. Для согласования текста дополнительно
+проверяется принадлежность запуска инициатору.
 
 - До авторитетного receipt доставки решение закрыто отклоняется.
 - Истёкшая карточка не выдаётся на доставку.
