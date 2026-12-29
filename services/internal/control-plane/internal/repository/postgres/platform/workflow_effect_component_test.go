@@ -523,6 +523,12 @@ GROUP BY i.id`, stringMap(invocation, "invocationRef"), wantNotice).Scan(&genera
 			t.Fatal("canonical expiry did not reclaim the same node with a fresh immutable execution")
 		}
 		retry := fresh[0]
+		if podStopped {
+			assertResumedIntegrationFeedback(t, origin, retry, integrationContinuationSnapshot{
+				InvocationRef: stringMap(invocation, "invocationRef"), State: "SUCCEEDED", ReceiptRef: receipt,
+				OwnerDecision: integrationContinuationDecision{GateRef: gate.Ref, GateVersion: gate.Version + 1, Decision: "APPROVE"},
+			})
+		}
 		if mode == "pod-after" {
 			clock, err := runtimecontract.DecodeRuntimeExecutionDeadline(retry["executionDeadline"])
 			if err != nil || clock == nil || len(clock.Clocks) != 2 || !clock.EffectiveDeadlineAt.After(time.Now()) {

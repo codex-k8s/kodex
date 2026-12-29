@@ -78,3 +78,48 @@ func decodeIntegrationContinuationTask(t *testing.T, task string) integrationCon
 	}
 	return snapshot
 }
+
+// assertResumedIntegrationFeedback reads the actual final runner notice and verifies the unchanged
+// task alongside the exact decision, provider status and receipt for this interrupted generation.
+// assertResumedIntegrationFeedback читает последнее уведомление исполнителя из выдачи и сверяет
+// исходную задачу, точное решение, статус провайдера и квитанцию прерванного исполнения.
+func assertResumedIntegrationFeedback(t *testing.T, origin, resumed map[string]any, expected integrationContinuationSnapshot) {
+	t.Helper()
+	if task := stringMap(origin, "task"); task == "" || task != stringMap(resumed, "task") ||
+		stringMap(resumed, "turnRef") != stringMap(origin, "turnRef") ||
+		runtimeRevisionMapInt64(resumed, "attempt") != runtimeRevisionMapInt64(origin, "attempt") {
+		t.Fatal("resumed execution changed the submitted task, turn or attempt")
+	}
+	input := runtimecontract.RunnerInput{
+		Mode:               runtimecontract.RunnerModeTurn,
+		RuntimeRevisionRef: stringMap(resumed, "runtimeRevisionRef"), SessionRef: stringMap(resumed, "sessionRef"),
+		TurnRef: stringMap(resumed, "turnRef"), Attempt: int32(runtimeRevisionMapInt64(resumed, "attempt")),
+		Capabilities:                  runtimeRevisionStringSlice(resumed["capabilities"]),
+		PromptServiceTemplateRevision: stringMap(resumed, "promptServiceTemplateRevision"),
+		SessionContext:                runtimeRevisionSessionContext(resumed["sessionContext"]),
+	}
+	if ok, err := runtimecontract.ValidateRuntimeSessionContext(input); err != nil || !ok {
+		t.Fatal("missing or invalid resumed runner notice", err)
+	}
+	var notice runtimecontract.PromptServiceEnvelope
+	if err := json.Unmarshal([]byte(input.SessionContext[len(input.SessionContext)-1].Content), &notice); err != nil {
+		t.Fatal(err)
+	}
+	for _, section := range notice.Sections {
+		if section.Source != "PLATFORM" || section.Slot != "INPUT" {
+			continue
+		}
+		var payload struct {
+			Outcomes []struct {
+				Schema string `json:"schema"`
+				integrationContinuationSnapshot
+			} `json:"integrationOutcomes"`
+		}
+		if json.Unmarshal([]byte(section.Content), &payload) != nil || len(payload.Outcomes) != 1 ||
+			payload.Outcomes[0].Schema != "kodex.integration-outcome.v1" || payload.Outcomes[0].integrationContinuationSnapshot != expected {
+			t.Fatal("runner input lost the authoritative decision or terminal effect outcome")
+		}
+		return
+	}
+	t.Fatal("resumed runner notice has no platform input")
+}

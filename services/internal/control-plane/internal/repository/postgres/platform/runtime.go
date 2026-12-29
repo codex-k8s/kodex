@@ -1290,11 +1290,18 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			if err != nil {
 				return commandOutcome{}, runtimeEligibilityDiagnostic(runtimeReasonSessionResume, err)
 			}
+			outcomes, err := resumedGateOutcomes(ctx, tx, scope, candidate)
+			if err != nil {
+				return commandOutcome{}, runtimeEligibilityDiagnostic(runtimeReasonContinuationTaskProjection, err)
+			}
 			var continuationNotice *preparedContinuationNotice
-			if candidate.turnNumber > 1 {
-				continuationNotice, err = repository.prepareRuntimeContinuationNotice(ctx, tx, scope, snapshot, promptSnapshot)
+			if candidate.turnNumber > 1 || len(outcomes) > 0 {
+				continuationNotice, err = repository.prepareRuntimeContinuationNotice(ctx, tx, scope, snapshot, promptSnapshot, outcomes...)
 				if err != nil {
 					return commandOutcome{}, fmt.Errorf("prepare continuation notice: %w", err)
+				}
+				if continuationNotice == nil && len(outcomes) > 0 {
+					return commandOutcome{}, runtimeEligibilityDiagnostic(runtimeReasonContinuationPreviousRead, errs.ErrConflict)
 				}
 			}
 			eligibilityStage = "file_catalog"

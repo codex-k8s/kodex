@@ -104,7 +104,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 	}
 	execute(t, command.ChangeIntegrationGrant, owner, "grant", &currentConnection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, CapabilityKey: "github.pull_request.review.create", AgentRef: agent.Ref, Enabled: true, ApprovalPolicy: "HUMAN_EACH_EFFECT"})
 	previousInvocation := ""
-	for _, decision := range []string{"NO_GATE", "APPROVE_EVICTED", "APPROVE_EVICTED_CONTINUATION", "APPROVE_LOST_WRITER", "APPROVE_THEN_LOST_WRITER", "APPROVE_LOST_WRITER_LIVE", "APPROVE_THEN_TIMEOUT", "APPROVE_THEN_EXITED", "APPROVE_INTERRUPTED", "APPROVE_LATE_CHECKPOINT", "APPROVE", "APPROVE_STOPPED", "APPROVE_THEN_STOPPED", "APPROVE_THEN_COMPLETE", "APPROVE_FAILED", "REJECT", "CANCEL", "CANCEL_WITH_PENDING_WRITE", "CANCEL_WITH_UNKNOWN_WRITE", "EMPTY_REJECT", "TERMINAL", "APPROVE_LONG_INLINE", "APPROVE_LARGE", "APPROVE_EARLY_ALIAS", "APPROVE_NEW_INTENT", "APPROVE_UNKNOWN_ALIAS", "EXPIRED_ALIAS", "APPROVE_REVOKED", "APPROVE_REVOKED_STOPPED", "APPROVE_REVOKED_EARLY"} {
+	for _, decision := range []string{"NO_GATE", "APPROVE_EVICTED", "APPROVE_EVICTED_CONTINUATION", "APPROVE_EVICTED_CONTINUATION_FAILED", "APPROVE_LOST_WRITER", "APPROVE_THEN_LOST_WRITER", "APPROVE_LOST_WRITER_LIVE", "APPROVE_THEN_TIMEOUT", "APPROVE_THEN_EXITED", "APPROVE_INTERRUPTED", "APPROVE_LATE_CHECKPOINT", "APPROVE", "APPROVE_STOPPED", "APPROVE_THEN_STOPPED", "APPROVE_THEN_COMPLETE", "APPROVE_FAILED", "REJECT", "CANCEL", "CANCEL_WITH_PENDING_WRITE", "CANCEL_WITH_UNKNOWN_WRITE", "EMPTY_REJECT", "TERMINAL", "APPROVE_LONG_INLINE", "APPROVE_LARGE", "APPROVE_EARLY_ALIAS", "APPROVE_NEW_INTENT", "APPROVE_UNKNOWN_ALIAS", "EXPIRED_ALIAS", "APPROVE_REVOKED", "APPROVE_REVOKED_STOPPED", "APPROVE_REVOKED_EARLY"} {
 		t.Run(decision, func(t *testing.T) {
 			actor := owner
 			var launch *entity.AccessBinding
@@ -121,7 +121,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				return execute(t, command.ClaimExecution, worker, decision+key, nil, command.LeaseInput{WorkloadInstance: "feedback-runtime", Limit: 1}).RuntimeItems
 			}
 			lostWriter := strings.Contains(decision, "LOST_WRITER")
-			if decision == "APPROVE_EVICTED_CONTINUATION" || decision == "APPROVE_LOST_WRITER_LIVE" {
+			if strings.HasPrefix(decision, "APPROVE_EVICTED_CONTINUATION") || decision == "APPROVE_LOST_WRITER_LIVE" {
 				first := claimComponentExecution(t, ctx, service, worker, run.Ref, decision+"-first")
 				completeClaimedExecution(t, ctx, service, worker, first, decision+"-first", false)
 				run = execute(t, command.AddSessionTurn, actor, decision+"-second", nil, command.SessionTurnInput{
@@ -239,8 +239,9 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 			}
 			early := decision == "APPROVE_REVOKED_EARLY" || decision == "APPROVE_EARLY_ALIAS" || decision == "APPROVE_NEW_INTENT" || decision == "APPROVE_UNKNOWN_ALIAS"
 			interruption := map[string]string{
-				"APPROVE_EVICTED_CONTINUATION": "i18n:RUNTIME_ENVIRONMENT_EVICTED",
-				"APPROVE_EVICTED":              "i18n:RUNTIME_ENVIRONMENT_EVICTED", "APPROVE_THEN_TIMEOUT": runtimeTimeoutSummary,
+				"APPROVE_EVICTED_CONTINUATION":        "i18n:RUNTIME_ENVIRONMENT_EVICTED",
+				"APPROVE_EVICTED_CONTINUATION_FAILED": "i18n:RUNTIME_ENVIRONMENT_EVICTED",
+				"APPROVE_EVICTED":                     "i18n:RUNTIME_ENVIRONMENT_EVICTED", "APPROVE_THEN_TIMEOUT": runtimeTimeoutSummary,
 				"APPROVE_THEN_EXITED": "i18n:RUNTIME_WORKLOAD_EXITED", "APPROVE_INTERRUPTED": runtimeInterruptedSummary,
 				"APPROVE_LATE_CHECKPOINT": "i18n:RUNTIME_PROVIDER_UNAVAILABLE",
 			}[decision]
@@ -529,11 +530,11 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				if decision == "APPROVE_UNKNOWN_ALIAS" {
 					completion.UnknownOutcome = true
 					completion.SafeErrorCode = "INTEGRATION_OUTCOME_UNKNOWN"
-				} else if decision != "APPROVE_FAILED" {
+				} else if decision != "APPROVE_FAILED" && decision != "APPROVE_EVICTED_CONTINUATION_FAILED" {
 					summary := `{"fixture":"exact provider result, not owner instructions"}`
-					if decision == "APPROVE_LONG_INLINE" || decision == "APPROVE_LARGE" {
+					if decision == "APPROVE_LONG_INLINE" || decision == "APPROVE_LARGE" || decision == "APPROVE_EVICTED" {
 						repeat := 700
-						if decision == "APPROVE_LARGE" {
+						if decision != "APPROVE_LONG_INLINE" {
 							repeat = 5000
 						}
 						summary = string(asJSON(map[string]any{"body": strings.Repeat("Synthetic ", repeat) + "🧪 конец", "object_id": "fixture-tail-after-4000", "version": 2}))
@@ -558,8 +559,23 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 					if len(resumed) != 1 || stringMap(resumed[0], "nodeRef") != stringMap(origin, "nodeRef") || runtimeRevisionMapInt64(resumed[0], "generation") <= runtimeRevisionMapInt64(origin, "generation") {
 						t.Fatal("stopped ordinary session did not resume at a fresh generation")
 					}
+					expected := integrationContinuationSnapshot{
+						InvocationRef: stringMap(invocation, "invocationRef"), State: "FAILED", SafeErrorCode: completion.SafeErrorCode,
+						OwnerDecision: integrationContinuationDecision{GateRef: gate.Ref, GateVersion: resolved.Gate.Version, Decision: actualDecision, Comment: comment},
+					}
+					if completion.Success {
+						stored, err := service.GetIntegrationInvocation(ctx, worker, expected.InvocationRef)
+						if err != nil || stringMap(stored, "effectReceiptRef") == "" {
+							t.Fatal("terminal success lost the original receipt", err)
+						}
+						expected.State, expected.ReceiptRef = "SUCCEEDED", stringMap(stored, "effectReceiptRef")
+					}
+					assertResumedIntegrationFeedback(t, origin, resumed[0], expected)
 					origin = resumed[0]
 					completeOrigin()
+					if extra, err := service.ClaimIntegrationInvocations(ctx, gateway, "feedback-after-resume", 1); err != nil || len(extra) != 0 {
+						t.Fatal("resumed session received a second external lease", err)
+					}
 					current, err := service.GetRun(ctx, owner, run.Ref)
 					if err != nil || current.State != "SUCCEEDED" {
 						t.Fatal("resumed session did not finish its original run", err)
