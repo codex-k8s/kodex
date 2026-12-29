@@ -34,11 +34,11 @@ var queryRuntimeDeadlineStart string
 var queryRuntimeDeadlineRead string
 
 // queryRuntimeDeadlineExpired locks a bounded ordered page of expired run rows with active roots
-// and an active run or open gate, skipping locked rows. It returns one representative execution
-// node per run; the caller terminalizes the complete root graph, not just this candidate row.
-// queryRuntimeDeadlineExpired блокирует ограниченную страницу просроченных run с активным корнем и
-// активным run либо открытым gate, пропуская заблокированные строки. Возвращает один execution
-// node на run; вызывающий завершает весь корневой граф, не только кандидата.
+// and an active execution, open gate or outstanding server workflow write, skipping locked rows.
+// It returns one execution node per run so the caller can close the full root graph atomically.
+// queryRuntimeDeadlineExpired блокирует ограниченную страницу просроченных запусков с активным
+// корнем и текущим исполнением, открытым решением либо незавершённой записью серверного процесса.
+// Пропускает занятые строки и возвращает по узлу на запуск для атомарного завершения всего графа.
 //
 //go:embed sql/runtime_deadline__expired.sql
 var queryRuntimeDeadlineExpired string

@@ -132,7 +132,7 @@ func TestWorkflowServerGateIsolationComponent(t *testing.T) {
 // TestWorkflowProviderInterruptionComponent останавливает модель до и после
 // решения и проверяет выдачу аренд и квитанций на границе тестовой интеграции.
 func TestWorkflowProviderInterruptionComponent(t *testing.T) {
-	for _, mode := range []string{"pod-before", "pod-after", "provider-before", "provider-after", "provider-rejected", "provider-revoked", "provider-invalid"} {
+	for _, mode := range []string{"pod-before", "pod-after", "provider-before", "provider-after", "provider-rejected", "provider-revoked", "provider-invalid", "provider-ready-timeout", "provider-running-timeout"} {
 		t.Run(mode, func(t *testing.T) { runWorkflowEffectRejoinScenario(t, mode) })
 	}
 }
@@ -206,6 +206,10 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 	draft := entity.WorkflowVersion{ExecutionMode: "SERVER_DAG_V1", Name: "Receipt recovery", Purpose: "Сохранить эффект при исправлении обязательного файла.", CoordinatorAgentRef: manager.Ref, Concurrency: 2, TimeoutSeconds: 240, ResultSchema: map[string]any{}, Steps: []entity.WorkflowStep{{Key: "a", Position: 1, Name: "PR", AgentRef: writer.Ref, Instructions: "Создать PR и обязательный report.md; повторно не писать Git при восстановлении.", TimeoutSeconds: 120, RequiredCapabilityKeys: []string{runtimecontract.ArtifactCapability, "github.pull_request.create", "github.issue.comment.create"}, ResultRequirements: []entity.WorkflowResultRequirement{{Key: "pr", Kind: "PULL_REQUEST", Repository: "fixture/repository"}, {Key: "report", Kind: "ARTIFACT", FileName: "report.md", MediaType: "text/markdown"}}}}}
 	if mode == "pod-after" {
 		draft.TimeoutSeconds, draft.Steps[0].TimeoutSeconds = 12, 12
+	}
+	waitForStep := mode == "provider-ready-timeout" || mode == "provider-running-timeout"
+	if waitForStep {
+		draft.Steps[0].TimeoutSeconds = 6
 	}
 	if bundle {
 		draft.Steps[0].RequiredCapabilityKeys = append(draft.Steps[0].RequiredCapabilityKeys, repositoryBundleOperation)
@@ -391,6 +395,60 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 		stopPod()
 	}
 	gateway := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "integration-gateway", Operation: "platform.runtime.integrations.claim"}, "integration-gateway")
+	if waitForStep {
+		before := readWorkflowGateExecutionProof(t, f, origin)
+		if before.root != "RUNNING" || before.physical != "FAILED" || before.node != "FAILED" || before.ownOpen != 0 || before.receipts != 0 {
+			t.Fatalf("unexpected state before step deadline: %s %s %s", before.root, before.physical, before.node)
+		}
+		initial, err := service.GetIntegrationInvocation(ctx, worker, stringMap(invocation, "invocationRef"))
+		if err != nil || stringMap(initial, "state") != "READY" || stringMap(initial, "effectReceiptRef") != "" {
+			t.Fatal("expected an approved write without an external lease or a receipt")
+		}
+		wantState, wantCode := "CANCELLED", "RUNTIME_TIMEOUT"
+		if mode == "provider-running-timeout" {
+			issued, err := service.ClaimIntegrationInvocations(ctx, gateway, "effect-once", 1)
+			if err != nil || len(issued) != 1 || stringMap(issued[0], "invocationRef") != stringMap(invocation, "invocationRef") {
+				t.Fatal("expected one approved external lease before the deadline")
+			}
+			wantState, wantCode = "UNKNOWN_OUTCOME", "INTEGRATION_OUTCOME_UNKNOWN"
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("fixture expired before the step deadline")
+		case <-time.After(time.Duration(draft.Steps[0].TimeoutSeconds)*time.Second + 100*time.Millisecond):
+		}
+		_, lease, _ := workflowJournalFixture(t, ctx, pool, stringMap(origin, "nodeRef"), stringMap(origin, "leaseRef"))
+		var source claimableExecution
+		var at time.Time
+		err = pool.QueryRow(ctx, queryOwnerGateEarlierExecution, pgx.StrictNamedArgs{
+			"organization_id": current.organizationID, "root_run_id": lease["rootRunID"], "expires_at": time.Now(),
+		}).Scan(&source.nodeID, &source.nodeRef, &source.runID, &source.runRef, &source.rootRunID, &source.projectID, &source.projectRef, &at)
+		if err != nil || source.nodeRef != stringMap(origin, "nodeRef") || source.runRef != stringMap(origin, "runRef") || at.After(time.Now()) {
+			t.Fatal("gate expiry missed the earlier deadline of the stopped writer")
+		}
+		for _, key := range []string{"effect-deadline", "effect-deadline-again"} {
+			if claims := f.claims(key); len(claims) != 0 {
+				t.Fatal("expired step issued a model lease")
+			}
+			if work, err := service.ClaimIntegrationInvocations(ctx, gateway, key, 1); err != nil || len(work) != 0 {
+				t.Fatal("expired step issued an external lease")
+			}
+			after := readWorkflowGateExecutionProof(t, f, origin)
+			stored, err := service.GetIntegrationInvocation(ctx, worker, stringMap(invocation, "invocationRef"))
+			if err != nil || after.root != "FAILED" || after.models != 0 || after.receipts != 0 || stringMap(stored, "state") != wantState || stringMap(stored, "safeErrorCode") != wantCode {
+				t.Fatalf("step deadline left root=%s effect=%s code=%s receipts=%d", after.root, stringMap(stored, "state"), stringMap(stored, "safeErrorCode"), after.receipts)
+			}
+			closed, err := service.GetRun(ctx, owner, run.Ref)
+			if err != nil || closed.SafeErrorCode != "RUNTIME_TIMEOUT" {
+				t.Fatal("missing terminal workflow timeout")
+			}
+			decision, err := service.GetOwnerGate(ctx, owner, gate.Ref)
+			if err != nil || decision.State != "APPROVED" {
+				t.Fatal("step deadline rewrote the human decision")
+			}
+		}
+		return
+	}
 	work, err := service.ClaimIntegrationInvocations(ctx, gateway, "effect-gateway", 1)
 	if mode == "provider-rejected" || mode == "provider-revoked" || mode == "provider-invalid" {
 		p := readWorkflowGateExecutionProof(t, f, origin)

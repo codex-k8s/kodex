@@ -28,7 +28,15 @@ WHERE run.organization_id=@organization_id::uuid
   AND (run.state IN ('QUEUED','RUNNING','WAITING_HUMAN','CANCELLING') OR EXISTS (
     SELECT 1 FROM control_plane.owner_gates gate JOIN control_plane.run_nodes gate_node ON gate_node.id=gate.node_id
     WHERE gate.organization_id=run.organization_id AND gate_node.run_id=run.id AND gate.state='OPEN'
-  ))
+  ) OR (run.state IN ('FAILED','SUCCEEDED') AND EXISTS (
+    -- После остановки модели одобренная запись остаётся частью бюджета этапа.
+    -- Учитываем её до результата или перехода к отдельной сверке.
+    SELECT 1 FROM control_plane.integration_invocations action
+    JOIN control_plane.workflow_versions version ON version.id=run.workflow_version_id
+      AND version.organization_id=run.organization_id AND version.spec->>'ExecutionMode'='SERVER_DAG_V1'
+    WHERE action.organization_id=run.organization_id AND action.run_id=run.id
+      AND action.risk<>'READ' AND action.state IN ('READY','RUNNING') AND action.effect_receipt_id IS NULL
+  )))
   AND run.execution_deadline_at<=instant.checked_at
   AND run.execution_deadline_at+duration.paused<=instant.checked_at
 ORDER BY run.execution_deadline_at+duration.paused,run.id

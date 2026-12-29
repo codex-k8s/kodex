@@ -4,7 +4,7 @@ title: Истечение часов серверного workflow
 type: operation
 status: approved
 owner: manager
-version: 1.1.0
+version: 1.1.1
 updated: 2026-12-29
 ---
 
@@ -29,6 +29,8 @@ SERVER_DAG_V1 root не исполняет coordinator initial: его anchor п
 | Первый claim | Root/step clocks стартуют однократно; queued ожидание до первого claim не сокращает срок. |
 | Открытое согласование | При отсутствии `approvalTimeoutSeconds` решение не истекает. Срок Pod действует только до конца физической попытки. |
 | Одобрение после остановки Pod | Сервер учитывает остаток бюджета, сверяет полномочия и состояние действия. Для новой аренды модели нужен подтверждённый снимок и завершённое внешнее действие. |
+| Модель завершилась, согласованная запись ещё ожидает исполнения | В `SERVER_DAG_V1` у записи `READY` продолжает идти бюджет физического этапа. Если бюджет исчерпан, следующий опрос завершает корень с `RUNTIME_TIMEOUT` и отменяет невыданную запись без квитанции. Решение владельца сохраняется. |
+| Работник уже получил согласованную запись | Для `RUNNING` без подтверждённого результата при истечении срока остаётся `UNKNOWN_OUTCOME`. Допустима только сверка. Завершённые действия и записи на сверке повторно не закрывают процесс. |
 | Root overdue, есть PLANNED successors | Runtime claim tick закрывает root FAILED/RUNTIME_TIMEOUT; ROOT_PROCESS FAILED, неисполняемые anchors CANCELLED с прежними materialization/turn/RR. |
 | Все anchors уже в child runs | Отсутствие AGENT_EXECUTION в root не скрывает root clock; тот же root процесс остаётся владельцем timeout. |
 | Ранний physical step clock | Terminal attribution остаётся у настоящего AGENT_EXECUTION этого child; root закрывается тем же полным envelope. |
@@ -61,9 +63,9 @@ recovery с PLANNED successor, root без физических AGENT nodes, р�
 Публичная bounded точка проверки (disposable PostgreSQL слушает только loopback):
 
 ```bash
-GOMAXPROCS=2 KUBECONFIG=/dev/null KODEX_TEST_POSTGRES_NETWORK=host \
-  timeout --kill-after=10s 240s bash scripts/tests/control-plane-postgres-test.sh \
-  '^TestServerWorkflowRootDeadlineComponent$'
+GOMAXPROCS=2 KUBECONFIG=/dev/null KODEX_TEST_POSTGRES_STORAGE=ram \
+  timeout --kill-after=10s 510s bash scripts/tests/control-plane-postgres-test.sh \
+  '^(TestServerWorkflowRootDeadlineComponent|TestWorkflowProviderInterruptionComponent)$'
 ```
 
 Сопутствующие legacy deadline и system-assistant terminal-storage сценарии
