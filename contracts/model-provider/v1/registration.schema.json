@@ -6,9 +6,6 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "provider_id", "base_url", "api", "route_kind", "models"],
-  "if": { "properties": { "base_url": { "pattern": "^http://" } } },
-  "then": { "required": ["route_kind", "api"], "properties": { "route_kind": { "const": "DIRECT" }, "models": { "maxItems": 0 } } },
-  "else": { "properties": { "models": { "minItems": 1 } } },
   "properties": {
     "schema": { "const": "kodex.model-provider-registration/v1" },
     "provider_id": { "type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" },
@@ -53,6 +50,11 @@
   "if": { "properties": { "route_kind": { "enum": ["LITELLM", "VLLM"] } } },
   "then": { "required": ["route_version"] },
   "allOf": [
+    {
+      "if": { "properties": { "base_url": { "pattern": "^http://" } } },
+      "then": { "required": ["route_kind", "api"], "properties": { "route_kind": { "const": "DIRECT" }, "models": { "maxItems": 0 } } },
+      "else": { "properties": { "models": { "minItems": 1 } } }
+    },
     {
       "if": { "properties": { "probe_mode": { "enum": ["MAX_TOKENS", "MAX_COMPLETION_TOKENS"] } }, "required": ["probe_mode"] },
       "then": { "properties": { "api": { "const": "CHAT_COMPLETIONS" }, "route_kind": { "const": "DIRECT" } } }
