@@ -2427,6 +2427,10 @@ export type TemplateVariablePage = {
 export type ModelCapability = {
     id: string;
     providerDefinitionKey: string;
+    contextWindowTokens?: number;
+    maximumOutputTokens?: number;
+    inputModalities?: Array<string>;
+    outputModalities?: Array<string>;
     reasoningEfforts: Array<string>;
     defaultReasoningEffort: string;
     available: boolean;
@@ -2487,6 +2491,9 @@ export type SubmitProviderRouteRegistration = {
     route_kind: 'DIRECT' | 'LITELLM' | 'VLLM';
     route_version?: string;
     probe_mode?: 'DISABLED' | 'MAX_TOKENS' | 'MAX_COMPLETION_TOKENS';
+    /**
+     * Для прямого локального HTTP нужен пустой список. Для HTTPS нужна хотя бы одна модель.
+     */
     models: Array<{
         id: string;
         context_window_tokens: number;
@@ -2503,6 +2510,10 @@ export type SubmitProviderRouteRegistration = {
 export type ProviderRegistrationReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export type ProviderDefinition = {
+    /**
+     * Локальный маршрут передаёт ключ и запросы по HTTP открытым текстом.
+     */
+    localHttp?: boolean;
     /**
      * Установленный и доступный профиль поддерживает прямую проверку модели. Отсутствие поля означает недоступность.
      */
@@ -5161,7 +5172,7 @@ export type ProviderAccountVerification = {
     modelId?: string;
     requestedAt: Timestamp;
     completedAt?: Timestamp;
-    safeReason: 'VERIFICATION_PENDING' | 'CREDENTIAL_REACHABILITY_VERIFIED' | 'CREDENTIAL_VERIFICATION_FAILED' | 'VERIFICATION_SOURCE_CHANGED' | 'MODEL_PROBE_VERIFIED' | 'MODEL_PROBE_FAILED' | 'MODEL_PROBE_BUDGET' | 'MODEL_PROBE_TIMEOUT' | 'MODEL_PROBE_INVALID_REPLY' | 'MODEL_PROBE_AUTHORIZATION_REJECTED' | 'MODEL_PROBE_UNAVAILABLE';
+    safeReason: 'VERIFICATION_PENDING' | 'CREDENTIAL_REACHABILITY_VERIFIED' | 'CREDENTIAL_VERIFICATION_FAILED' | 'VERIFICATION_SOURCE_CHANGED' | 'MODEL_PROBE_VERIFIED' | 'MODEL_PROBE_FAILED' | 'MODEL_PROBE_BUDGET' | 'MODEL_PROBE_TIMEOUT' | 'MODEL_PROBE_INVALID_REPLY' | 'MODEL_PROBE_NETWORK' | 'MODEL_PROBE_AUTHORIZATION_REJECTED' | 'MODEL_PROBE_UNAVAILABLE';
 };
 
 export type ProviderAccountBlockerKind = 'AGENT' | 'PROVIDER_POOL' | 'AUTOMATION' | 'ACTIVE_TURN' | 'QUEUED_TURN' | 'WARM_RUNTIME';

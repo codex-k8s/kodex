@@ -8265,6 +8265,7 @@ const (
 	MODELPROBEBUDGET                ProviderAccountVerificationSafeReason = "MODEL_PROBE_BUDGET"
 	MODELPROBEFAILED                ProviderAccountVerificationSafeReason = "MODEL_PROBE_FAILED"
 	MODELPROBEINVALIDREPLY          ProviderAccountVerificationSafeReason = "MODEL_PROBE_INVALID_REPLY"
+	MODELPROBENETWORK               ProviderAccountVerificationSafeReason = "MODEL_PROBE_NETWORK"
 	MODELPROBETIMEOUT               ProviderAccountVerificationSafeReason = "MODEL_PROBE_TIMEOUT"
 	MODELPROBEUNAVAILABLE           ProviderAccountVerificationSafeReason = "MODEL_PROBE_UNAVAILABLE"
 	MODELPROBEVERIFIED              ProviderAccountVerificationSafeReason = "MODEL_PROBE_VERIFIED"
@@ -8286,6 +8287,8 @@ func (e ProviderAccountVerificationSafeReason) Valid() bool {
 	case MODELPROBEFAILED:
 		return true
 	case MODELPROBEINVALIDREPLY:
+		return true
+	case MODELPROBENETWORK:
 		return true
 	case MODELPROBETIMEOUT:
 		return true
@@ -18854,9 +18857,13 @@ type ModelCacheResolutionStatus string
 // ModelCapability defines model for ModelCapability.
 type ModelCapability struct {
 	Available                   bool        `json:"available"`
+	ContextWindowTokens         *int32      `json:"contextWindowTokens,omitempty"`
 	DefaultReasoningEffort      string      `json:"defaultReasoningEffort"`
 	EligibleProviderAccountRefs []OpaqueRef `json:"eligibleProviderAccountRefs"`
 	Id                          string      `json:"id"`
+	InputModalities             *[]string   `json:"inputModalities,omitempty"`
+	MaximumOutputTokens         *int32      `json:"maximumOutputTokens,omitempty"`
+	OutputModalities            *[]string   `json:"outputModalities,omitempty"`
 	ProviderDefinitionKey       string      `json:"providerDefinitionKey"`
 	ReadinessBlockers           []string    `json:"readinessBlockers"`
 	ReasoningEfforts            []string    `json:"reasoningEfforts"`
@@ -20163,8 +20170,11 @@ type ProviderDefinition struct {
 	Description          string                                   `json:"description"`
 	EngineVersion        *ProviderDefinitionEngineVersion         `json:"engineVersion,omitempty"`
 	Key                  string                                   `json:"key"`
-	ManagedBy            *ProviderDefinitionManagedBy             `json:"managedBy,omitempty"`
-	ModelIds             []string                                 `json:"modelIds"`
+
+	// LocalHttp Локальный маршрут передаёт ключ и запросы по HTTP открытым текстом.
+	LocalHttp *bool                        `json:"localHttp,omitempty"`
+	ManagedBy *ProviderDefinitionManagedBy `json:"managedBy,omitempty"`
+	ModelIds  []string                     `json:"modelIds"`
 
 	// ModelProbeAvailable Установленный и доступный профиль поддерживает прямую проверку модели. Отсутствие поля означает недоступность.
 	ModelProbeAvailable *bool              `json:"modelProbeAvailable,omitempty"`
@@ -22778,7 +22788,9 @@ type StartSupportViewInput struct {
 type SubmitProviderRouteRegistration struct {
 	Api     SubmitProviderRouteRegistrationApi `json:"api"`
 	BaseUrl string                             `json:"base_url"`
-	Models  []struct {
+
+	// Models Для прямого локального HTTP нужен пустой список. Для HTTPS нужна хотя бы одна модель.
+	Models []struct {
 		ContextWindowTokens int                                              `json:"context_window_tokens"`
 		Id                  string                                           `json:"id"`
 		ImageInput          *SubmitProviderRouteRegistrationModelsImageInput `json:"image_input,omitempty"`

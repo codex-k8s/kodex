@@ -7316,6 +7316,8 @@ message ProviderDefinition {
   bool model_probe_available = 15;
   // SHA-256 исходных параметров заявки для активного установленного профиля.
   string registration_sha256 = 16;
+  // Маршрут передаёт ключ и запросы локальному серверу открытым текстом.
+  bool local_http = 17;
 }
 message ListProviderDefinitionsRequest {
   PageRequest page = 1;
@@ -7334,6 +7336,11 @@ message ModelCapability {
   bool available = 5;
   repeated string eligible_provider_account_refs = 6;
   repeated string readiness_blockers = 7;
+  // Заявленные провайдером характеристики не меняют полномочия и ограничения исполнения.
+  optional int32 context_window_tokens = 8;
+  optional int32 maximum_output_tokens = 9;
+  repeated string input_modalities = 10;
+  repeated string output_modalities = 11;
 }
 
 message ListModelCapabilitiesRequest {
@@ -9445,6 +9452,11 @@ message ProviderModelCatalogRecord {
   bool is_default = 4;
   // Дайджест установочного дескриптора, по которому брокер квалифицировал явную модельную policy.
   string reasoning_qualification_sha256 = 5;
+  // Заявленные провайдером характеристики не меняют полномочия и ограничения исполнения.
+  optional int32 context_window_tokens = 6;
+  optional int32 maximum_output_tokens = 7;
+  repeated string input_modalities = 8;
+  repeated string output_modalities = 9;
 }
 
 // Все поля сверяются с active owner task в proof issuance до credential read.
@@ -9532,6 +9544,7 @@ enum ModelProbeFailure {
   MODEL_PROBE_FAILURE_BUDGET = 1;
   MODEL_PROBE_FAILURE_TIMEOUT = 2;
   MODEL_PROBE_FAILURE_INVALID_REPLY = 3;
+  MODEL_PROBE_FAILURE_NETWORK = 4;
 }
 
 message ObserveProviderModelCatalogResponse {

@@ -7777,6 +7777,7 @@ const (
 	ModelProbeFailure_MODEL_PROBE_FAILURE_BUDGET        ModelProbeFailure = 1
 	ModelProbeFailure_MODEL_PROBE_FAILURE_TIMEOUT       ModelProbeFailure = 2
 	ModelProbeFailure_MODEL_PROBE_FAILURE_INVALID_REPLY ModelProbeFailure = 3
+	ModelProbeFailure_MODEL_PROBE_FAILURE_NETWORK       ModelProbeFailure = 4
 )
 
 // Enum value maps for ModelProbeFailure.
@@ -7786,12 +7787,14 @@ var (
 		1: "MODEL_PROBE_FAILURE_BUDGET",
 		2: "MODEL_PROBE_FAILURE_TIMEOUT",
 		3: "MODEL_PROBE_FAILURE_INVALID_REPLY",
+		4: "MODEL_PROBE_FAILURE_NETWORK",
 	}
 	ModelProbeFailure_value = map[string]int32{
 		"MODEL_PROBE_FAILURE_UNSPECIFIED":   0,
 		"MODEL_PROBE_FAILURE_BUDGET":        1,
 		"MODEL_PROBE_FAILURE_TIMEOUT":       2,
 		"MODEL_PROBE_FAILURE_INVALID_REPLY": 3,
+		"MODEL_PROBE_FAILURE_NETWORK":       4,
 	}
 )
 
@@ -67672,8 +67675,10 @@ type ProviderDefinition struct {
 	ModelProbeAvailable bool `protobuf:"varint,15,opt,name=model_probe_available,json=modelProbeAvailable,proto3" json:"model_probe_available,omitempty"`
 	// SHA-256 исходных параметров заявки для активного установленного профиля.
 	RegistrationSha256 string `protobuf:"bytes,16,opt,name=registration_sha256,json=registrationSha256,proto3" json:"registration_sha256,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Маршрут передаёт ключ и запросы локальному серверу открытым текстом.
+	LocalHttp     bool `protobuf:"varint,17,opt,name=local_http,json=localHttp,proto3" json:"local_http,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ProviderDefinition) Reset() {
@@ -67818,6 +67823,13 @@ func (x *ProviderDefinition) GetRegistrationSha256() string {
 	return ""
 }
 
+func (x *ProviderDefinition) GetLocalHttp() bool {
+	if x != nil {
+		return x.LocalHttp
+	}
+	return false
+}
+
 type ListProviderDefinitionsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Page          *PageRequest           `protobuf:"bytes,1,opt,name=page,proto3" json:"page,omitempty"`
@@ -67931,8 +67943,13 @@ type ModelCapability struct {
 	Available                   bool                   `protobuf:"varint,5,opt,name=available,proto3" json:"available,omitempty"`
 	EligibleProviderAccountRefs []string               `protobuf:"bytes,6,rep,name=eligible_provider_account_refs,json=eligibleProviderAccountRefs,proto3" json:"eligible_provider_account_refs,omitempty"`
 	ReadinessBlockers           []string               `protobuf:"bytes,7,rep,name=readiness_blockers,json=readinessBlockers,proto3" json:"readiness_blockers,omitempty"`
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	// Заявленные провайдером характеристики не меняют полномочия и ограничения исполнения.
+	ContextWindowTokens *int32   `protobuf:"varint,8,opt,name=context_window_tokens,json=contextWindowTokens,proto3,oneof" json:"context_window_tokens,omitempty"`
+	MaximumOutputTokens *int32   `protobuf:"varint,9,opt,name=maximum_output_tokens,json=maximumOutputTokens,proto3,oneof" json:"maximum_output_tokens,omitempty"`
+	InputModalities     []string `protobuf:"bytes,10,rep,name=input_modalities,json=inputModalities,proto3" json:"input_modalities,omitempty"`
+	OutputModalities    []string `protobuf:"bytes,11,rep,name=output_modalities,json=outputModalities,proto3" json:"output_modalities,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ModelCapability) Reset() {
@@ -68010,6 +68027,34 @@ func (x *ModelCapability) GetEligibleProviderAccountRefs() []string {
 func (x *ModelCapability) GetReadinessBlockers() []string {
 	if x != nil {
 		return x.ReadinessBlockers
+	}
+	return nil
+}
+
+func (x *ModelCapability) GetContextWindowTokens() int32 {
+	if x != nil && x.ContextWindowTokens != nil {
+		return *x.ContextWindowTokens
+	}
+	return 0
+}
+
+func (x *ModelCapability) GetMaximumOutputTokens() int32 {
+	if x != nil && x.MaximumOutputTokens != nil {
+		return *x.MaximumOutputTokens
+	}
+	return 0
+}
+
+func (x *ModelCapability) GetInputModalities() []string {
+	if x != nil {
+		return x.InputModalities
+	}
+	return nil
+}
+
+func (x *ModelCapability) GetOutputModalities() []string {
+	if x != nil {
+		return x.OutputModalities
 	}
 	return nil
 }
@@ -86499,8 +86544,13 @@ type ProviderModelCatalogRecord struct {
 	IsDefault              bool                   `protobuf:"varint,4,opt,name=is_default,json=isDefault,proto3" json:"is_default,omitempty"`
 	// Дайджест установочного дескриптора, по которому брокер квалифицировал явную модельную policy.
 	ReasoningQualificationSha256 string `protobuf:"bytes,5,opt,name=reasoning_qualification_sha256,json=reasoningQualificationSha256,proto3" json:"reasoning_qualification_sha256,omitempty"`
-	unknownFields                protoimpl.UnknownFields
-	sizeCache                    protoimpl.SizeCache
+	// Заявленные провайдером характеристики не меняют полномочия и ограничения исполнения.
+	ContextWindowTokens *int32   `protobuf:"varint,6,opt,name=context_window_tokens,json=contextWindowTokens,proto3,oneof" json:"context_window_tokens,omitempty"`
+	MaximumOutputTokens *int32   `protobuf:"varint,7,opt,name=maximum_output_tokens,json=maximumOutputTokens,proto3,oneof" json:"maximum_output_tokens,omitempty"`
+	InputModalities     []string `protobuf:"bytes,8,rep,name=input_modalities,json=inputModalities,proto3" json:"input_modalities,omitempty"`
+	OutputModalities    []string `protobuf:"bytes,9,rep,name=output_modalities,json=outputModalities,proto3" json:"output_modalities,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ProviderModelCatalogRecord) Reset() {
@@ -86566,6 +86616,34 @@ func (x *ProviderModelCatalogRecord) GetReasoningQualificationSha256() string {
 		return x.ReasoningQualificationSha256
 	}
 	return ""
+}
+
+func (x *ProviderModelCatalogRecord) GetContextWindowTokens() int32 {
+	if x != nil && x.ContextWindowTokens != nil {
+		return *x.ContextWindowTokens
+	}
+	return 0
+}
+
+func (x *ProviderModelCatalogRecord) GetMaximumOutputTokens() int32 {
+	if x != nil && x.MaximumOutputTokens != nil {
+		return *x.MaximumOutputTokens
+	}
+	return 0
+}
+
+func (x *ProviderModelCatalogRecord) GetInputModalities() []string {
+	if x != nil {
+		return x.InputModalities
+	}
+	return nil
+}
+
+func (x *ProviderModelCatalogRecord) GetOutputModalities() []string {
+	if x != nil {
+		return x.OutputModalities
+	}
+	return nil
 }
 
 // Все pins назначает owner task; binding сам по себе не является authority.
@@ -110827,7 +110905,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
 	"value_type\x18\x02 \x01(\tR\tvalueType\x12 \n" +
-	"\vdescription\x18\x03 \x01(\tR\vdescription\"\xc9\x05\n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\"\xe8\x05\n" +
 	"\x12ProviderDefinition\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -110846,13 +110924,15 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x0fsource_revision\x18\r \x01(\tR\x0esourceRevision\x12%\n" +
 	"\x0eengine_version\x18\x0e \x01(\tR\rengineVersion\x122\n" +
 	"\x15model_probe_available\x18\x0f \x01(\bR\x13modelProbeAvailable\x12/\n" +
-	"\x13registration_sha256\x18\x10 \x01(\tR\x12registrationSha256\"h\n" +
+	"\x13registration_sha256\x18\x10 \x01(\tR\x12registrationSha256\x12\x1d\n" +
+	"\n" +
+	"local_http\x18\x11 \x01(\bR\tlocalHttp\"h\n" +
 	"\x1eListProviderDefinitionsRequest\x120\n" +
 	"\x04page\x18\x01 \x01(\v2\x1c.controlplane.v1.PageRequestR\x04page\x12\x14\n" +
 	"\x05query\x18\x02 \x01(\tR\x05query\"\x97\x01\n" +
 	"\x1fListProviderDefinitionsResponse\x12E\n" +
 	"\vdefinitions\x18\x01 \x03(\v2#.controlplane.v1.ProviderDefinitionR\vdefinitions\x12-\n" +
-	"\x04page\x18\x02 \x01(\v2\x19.controlplane.v1.PageInfoR\x04page\"\xd2\x02\n" +
+	"\x04page\x18\x02 \x01(\v2\x19.controlplane.v1.PageInfoR\x04page\"\xd0\x04\n" +
 	"\x0fModelCapability\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x126\n" +
 	"\x17provider_definition_key\x18\x02 \x01(\tR\x15providerDefinitionKey\x12+\n" +
@@ -110860,7 +110940,14 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x18default_reasoning_effort\x18\x04 \x01(\tR\x16defaultReasoningEffort\x12\x1c\n" +
 	"\tavailable\x18\x05 \x01(\bR\tavailable\x12C\n" +
 	"\x1eeligible_provider_account_refs\x18\x06 \x03(\tR\x1beligibleProviderAccountRefs\x12-\n" +
-	"\x12readiness_blockers\x18\a \x03(\tR\x11readinessBlockers\"\xc4\x02\n" +
+	"\x12readiness_blockers\x18\a \x03(\tR\x11readinessBlockers\x127\n" +
+	"\x15context_window_tokens\x18\b \x01(\x05H\x00R\x13contextWindowTokens\x88\x01\x01\x127\n" +
+	"\x15maximum_output_tokens\x18\t \x01(\x05H\x01R\x13maximumOutputTokens\x88\x01\x01\x12)\n" +
+	"\x10input_modalities\x18\n" +
+	" \x03(\tR\x0finputModalities\x12+\n" +
+	"\x11output_modalities\x18\v \x03(\tR\x10outputModalitiesB\x18\n" +
+	"\x16_context_window_tokensB\x18\n" +
+	"\x16_maximum_output_tokens\"\xc4\x02\n" +
 	"\x1cListModelCapabilitiesRequest\x126\n" +
 	"\x17provider_definition_key\x18\x01 \x01(\tR\x15providerDefinitionKey\x120\n" +
 	"\x14provider_account_ref\x18\x02 \x01(\tR\x12providerAccountRef\x12\x14\n" +
@@ -112386,14 +112473,20 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"secret_uid\x18\x02 \x01(\tR\tsecretUid\x126\n" +
 	"\x17secret_resource_version\x18\x03 \x01(\tR\x15secretResourceVersion\x12%\n" +
 	"\x0econtent_sha256\x18\x04 \x01(\tR\rcontentSha256\"5\n" +
-	"3CheckProviderCredentialMaterializerReadinessRequest\"\xf8\x01\n" +
+	"3CheckProviderCredentialMaterializerReadinessRequest\"\xf6\x03\n" +
 	"\x1aProviderModelCatalogRecord\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x128\n" +
 	"\x18default_reasoning_effort\x18\x02 \x01(\tR\x16defaultReasoningEffort\x12+\n" +
 	"\x11reasoning_efforts\x18\x03 \x03(\tR\x10reasoningEfforts\x12\x1d\n" +
 	"\n" +
 	"is_default\x18\x04 \x01(\bR\tisDefault\x12D\n" +
-	"\x1ereasoning_qualification_sha256\x18\x05 \x01(\tR\x1creasoningQualificationSha256\"\xed\x03\n" +
+	"\x1ereasoning_qualification_sha256\x18\x05 \x01(\tR\x1creasoningQualificationSha256\x127\n" +
+	"\x15context_window_tokens\x18\x06 \x01(\x05H\x00R\x13contextWindowTokens\x88\x01\x01\x127\n" +
+	"\x15maximum_output_tokens\x18\a \x01(\x05H\x01R\x13maximumOutputTokens\x88\x01\x01\x12)\n" +
+	"\x10input_modalities\x18\b \x03(\tR\x0finputModalities\x12+\n" +
+	"\x11output_modalities\x18\t \x03(\tR\x10outputModalitiesB\x18\n" +
+	"\x16_context_window_tokensB\x18\n" +
+	"\x16_maximum_output_tokens\"\xed\x03\n" +
 	" ProviderCredentialRenewalBinding\x12\x19\n" +
 	"\btask_ref\x18\x01 \x01(\tR\ataskRef\x12\x1f\n" +
 	"\vclaimant_id\x18\x02 \x01(\tR\n" +
@@ -115093,12 +115186,13 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"-PROVIDER_CREDENTIAL_RENEWAL_STATE_UNSPECIFIED\x10\x00\x12-\n" +
 	")PROVIDER_CREDENTIAL_RENEWAL_STATE_RUNNING\x10\x01\x12/\n" +
 	"+PROVIDER_CREDENTIAL_RENEWAL_STATE_SUCCEEDED\x10\x02\x125\n" +
-	"1PROVIDER_CREDENTIAL_RENEWAL_STATE_UNKNOWN_OUTCOME\x10\x03*\xa0\x01\n" +
+	"1PROVIDER_CREDENTIAL_RENEWAL_STATE_UNKNOWN_OUTCOME\x10\x03*\xc1\x01\n" +
 	"\x11ModelProbeFailure\x12#\n" +
 	"\x1fMODEL_PROBE_FAILURE_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aMODEL_PROBE_FAILURE_BUDGET\x10\x01\x12\x1f\n" +
 	"\x1bMODEL_PROBE_FAILURE_TIMEOUT\x10\x02\x12%\n" +
-	"!MODEL_PROBE_FAILURE_INVALID_REPLY\x10\x03*\xcc\x01\n" +
+	"!MODEL_PROBE_FAILURE_INVALID_REPLY\x10\x03\x12\x1f\n" +
+	"\x1bMODEL_PROBE_FAILURE_NETWORK\x10\x04*\xcc\x01\n" +
 	"$ProviderAuthorizationObservationMode\x127\n" +
 	"3PROVIDER_AUTHORIZATION_OBSERVATION_MODE_UNSPECIFIED\x10\x00\x120\n" +
 	",PROVIDER_AUTHORIZATION_OBSERVATION_MODE_POLL\x10\x01\x129\n" +
@@ -120159,6 +120253,7 @@ func file_controlplane_v1_control_plane_proto_init() {
 	}
 	file_controlplane_v1_control_plane_proto_msgTypes[730].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[731].OneofWrappers = []any{}
+	file_controlplane_v1_control_plane_proto_msgTypes[764].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[840].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[843].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[845].OneofWrappers = []any{
@@ -120177,6 +120272,7 @@ func file_controlplane_v1_control_plane_proto_init() {
 		(*EmailExecutionBinding_InvocationRef)(nil),
 		(*EmailExecutionBinding_ConnectionTestRef)(nil),
 	}
+	file_controlplane_v1_control_plane_proto_msgTypes[1036].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[1132].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[1133].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[1134].OneofWrappers = []any{}
