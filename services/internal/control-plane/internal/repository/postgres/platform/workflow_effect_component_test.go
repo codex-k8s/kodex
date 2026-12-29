@@ -132,6 +132,9 @@ func TestWorkflowServerGateIsolationComponent(t *testing.T) {
 // TestWorkflowProviderInterruptionComponent проверяет обе политики согласования
 // при остановке модели до и после решения, включая выдачу аренд и квитанций.
 func TestWorkflowProviderInterruptionComponent(t *testing.T) {
+	for _, mode := range []string{"journal-update", "journal-undeclared", "journal-revoked"} {
+		t.Run(mode, func(t *testing.T) { runWorkflowEffectRejoinScenario(t, mode) })
+	}
 	for _, prefix := range []string{"", "scoped-"} {
 		for _, mode := range []string{"pod-before", "pod-after", "provider-before", "provider-after", "provider-rejected", "provider-revoked", "provider-invalid", "provider-ready-timeout", "provider-running-timeout"} {
 			t.Run(prefix+mode, func(t *testing.T) { runWorkflowEffectRejoinScenario(t, prefix+mode) })
@@ -166,6 +169,10 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 	writer := createLifecycleAgent(t, ctx, service, owner, project.Ref, "effect-writer", "Автор PR")
 	f.managerRef, f.agents["a"] = manager.Ref, writer.Ref
 	writer = *f.execute(command.ChangeAgentCapability, "effect-artifact", &writer.Version, command.AgentBindingInput{AgentRef: writer.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true}).Agent
+	if strings.HasPrefix(mode, "journal-") {
+		runWorkflowJournalUpdate(f, mode)
+		return
+	}
 	var independent entity.Agent
 	if mode == "parallel-open-gates" {
 		independent = createLifecycleAgent(t, ctx, service, owner, project.Ref, "effect-independent", "Независимый исполнитель")
@@ -708,4 +715,129 @@ GROUP BY i.id`, stringMap(invocation, "invocationRef"), wantNotice).Scan(&genera
 	if _, err := resolve(retry, "effect-terminal-call", "github.pull_request.create", input); err == nil {
 		t.Fatal("terminal root admitted receipt rejoin")
 	}
+}
+
+// runWorkflowJournalUpdate exercises one published journal slot through the actual owner ledger.
+// Only provider completion is simulated. The same agent grant cannot authorize an undeclared step.
+// runWorkflowJournalUpdate проверяет опубликованную запись журнала через реальный учёт сервиса.
+// Имитируется ответ провайдера. Разрешение сотрудника не заменяет назначение действия на этапе.
+func runWorkflowJournalUpdate(f *workflowRecoveryRegression, mode string) {
+	t, ctx := f.t, f.ctx
+	t.Helper()
+	const write = "synthetic.journal.write"
+	connection := f.execute(command.CreateConnection, "journal-connection", nil, command.ConnectionInput{
+		DefinitionKey: "synthetic", Name: "Workflow journal", PublicConfiguration: map[string]any{"journal": "workflow"},
+	}).Connection
+	var version int64
+	if err := f.pool.QueryRow(ctx, bootstrapComponentConnectIntegrationQuery, connection.Ref).Scan(&version); err != nil {
+		t.Fatal("connect workflow journal", err)
+	}
+	f.execute(command.ChangeIntegrationGrant, "journal-grant", &version, command.IntegrationGrantInput{
+		ConnectionRef: connection.Ref, AgentRef: f.agents["a"], CapabilityKey: write, ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: true,
+	})
+	step := entity.WorkflowStep{Key: "a", Position: 1, Name: "Журнал", AgentRef: f.agents["a"], Instructions: "Обновить журнал и сохранить report.md.", TimeoutSeconds: 120,
+		RequiredCapabilityKeys: []string{runtimecontract.ArtifactCapability},
+		ResultRequirements:     []entity.WorkflowResultRequirement{{Key: "report", Kind: "ARTIFACT", FileName: "report.md", MediaType: "text/markdown"}},
+	}
+	if mode != "journal-undeclared" {
+		step.RequiredCapabilityKeys = append(step.RequiredCapabilityKeys, write)
+	}
+	draft := entity.WorkflowVersion{ExecutionMode: "SERVER_DAG_V1", Name: "Workflow journal", Purpose: "Проверить обновление журнала.", CoordinatorAgentRef: f.managerRef,
+		Concurrency: 1, TimeoutSeconds: 240, ResultSchema: map[string]any{}, Steps: []entity.WorkflowStep{step}}
+	workflow := f.execute(command.CreateWorkflow, "journal-create", nil, command.WorkflowInput{ProjectRef: f.projectRef, Name: draft.Name, Purpose: draft.Purpose, CoordinatorAgentRef: f.managerRef, Draft: &draft}).Workflow
+	workflow = f.execute(command.ValidateWorkflow, "journal-validate", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref}).Workflow
+	workflow = f.execute(command.PublishWorkflow, "journal-publish", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref}).Workflow
+	f.runRef = f.execute(command.LaunchRun, "journal-launch", nil, command.LaunchRunInput{ProjectRef: f.projectRef, Task: "Обновить журнал ровно один раз.", Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}}).Run.Ref
+	items := f.claims("journal-origin")
+	if len(items) != 1 || stringMap(items[0], "agentRef") != f.agents["a"] {
+		t.Fatal("published journal step was not dispatched")
+	}
+	origin := items[0]
+	current, _, _ := workflowJournalFixture(t, ctx, f.pool, stringMap(origin, "nodeRef"), stringMap(origin, "leaseRef"))
+	assertLedger := func(expected [6]int64) {
+		t.Helper()
+		var proof [6]int64
+		if err := f.pool.QueryRow(ctx, queryWorkflowEffectProof, pgx.StrictNamedArgs{"run_ref": f.runRef, "organization_id": current.organizationID}).Scan(&proof[0], &proof[1], &proof[2], &proof[3], &proof[4], &proof[5]); err != nil || proof != expected {
+			t.Fatalf("unexpected journal effect counts: got=%v want=%v err=%v", proof, expected, err)
+		}
+	}
+	resolve := func(item map[string]any, key, body string) (map[string]any, error) {
+		return f.service.ResolveIntegrationInvocation(ctx, f.worker, map[string]string{
+			"run_ref": stringMap(item, "runRef"), "node_ref": stringMap(item, "nodeRef"), "connection_ref": connection.Ref, "capability_key": write, "idempotency_key": key,
+		}, map[string]any{"action": "UPDATE", "expected_sequence": 1, "value": body})
+	}
+	if mode == "journal-revoked" {
+		currentConnection, err := f.service.GetIntegrationConnection(ctx, f.owner, connection.Ref)
+		if err != nil {
+			t.Fatal("read current workflow journal grant", err)
+		}
+		f.execute(command.ChangeIntegrationGrant, "journal-revoke", &currentConnection.Version, command.IntegrationGrantInput{
+			ConnectionRef: connection.Ref, AgentRef: f.agents["a"], CapabilityKey: write, ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: false,
+		})
+	}
+	invocation, err := resolve(origin, "journal-update", "updated")
+	if mode != "journal-update" {
+		if !errors.Is(err, errs.ErrForbidden) {
+			t.Fatal("unauthorized journal update was not denied", completionOutcomeClass(err))
+		}
+		assertLedger([6]int64{})
+		return
+	}
+	if err != nil || stringMap(invocation, "state") != "WAITING_APPROVAL" {
+		t.Fatal("open an exact journal intent on the published step", completionOutcomeClass(err))
+	}
+	assertLedger([6]int64{1, 0, 1, 0, 1, 1})
+	gate, err := f.service.GetOwnerGate(ctx, f.owner, stringMap(invocation, "gateRef"))
+	if err != nil || gate.State != "OPEN" {
+		t.Fatal("read journal gate", err)
+	}
+	gateway := resolvedTestPrincipal(t, ctx, f.repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "integration-gateway", Operation: "platform.runtime.integrations.claim"}, "integration-gateway")
+	f.execute(command.CompleteExecution, "journal-evicted", nil, gateInterruptionFixture(origin, "i18n:RUNTIME_ENVIRONMENT_EVICTED"))
+	if work, err := f.service.ClaimIntegrationInvocations(ctx, gateway, "journal-before", 1); err != nil || len(work) != 0 || len(f.claims("journal-waiting")) != 0 {
+		t.Fatal("journal action or model ran before approval", err)
+	}
+	f.execute(command.ResolveOwnerGate, "journal-decision", &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"})
+	claims, err := f.service.ClaimIntegrationInvocations(ctx, gateway, "journal-gateway", 1)
+	ref := stringMap(invocation, "invocationRef")
+	if err != nil || len(claims) != 1 || stringMap(claims[0], "invocationRef") != ref || runtimeRevisionMapInt64(claims[0], "generation") != 1 {
+		t.Fatal("approved journal update did not receive exactly one claim", err)
+	}
+	work := claims[0]
+	summary := string(asJSON(map[string]any{"journal": "workflow", "effect_key": stringMap(work, "effectKey"), "sequence": 2, "value": "updated", "count": 1}))
+	_, err = f.service.Execute(ctx, command.Command{Kind: command.CompleteIntegrationInvocation, Principal: gateway, Mutation: value.Mutation{IdempotencyKey: "journal-effect-complete"}, Payload: command.IntegrationInvocationInput{
+		InvocationRef: ref, LeaseRef: stringMap(work, "leaseRef"), Fence: stringMap(work, "fence"), Generation: runtimeRevisionMapInt64(work, "generation"), Success: true,
+		ResultSummary: summary, EffectKey: stringMap(work, "effectKey"), InputDigest: stringMap(work, "inputDigest"), ProviderEffectRef: "synthetic-journal:workflow", ResponseDigest: workflowResultSHA([]byte(summary)),
+	}})
+	if err != nil {
+		t.Fatal("commit journal receipt", err)
+	}
+	state, err := f.service.GetIntegrationInvocation(ctx, f.worker, ref)
+	receipt := stringMap(state, "effectReceiptRef")
+	if err != nil || receipt == "" || stringMap(state, "state") != "SUCCEEDED" {
+		t.Fatal("confirmed journal receipt missing", err)
+	}
+	next := f.claims("journal-resume")
+	if len(next) != 1 || stringMap(next[0], "nodeRef") != stringMap(origin, "nodeRef") || runtimeRevisionMapInt64(next[0], "generation") <= runtimeRevisionMapInt64(origin, "generation") {
+		t.Fatal("journal execution did not resume on the same step")
+	}
+	assertResumedIntegrationFeedback(t, origin, next[0], integrationContinuationSnapshot{
+		InvocationRef: ref, ReceiptRef: receipt, State: "SUCCEEDED", OwnerDecision: integrationContinuationDecision{GateRef: gate.Ref, GateVersion: gate.Version + 1, Decision: "APPROVE"},
+	})
+	if _, err := resolve(next[0], "journal-changed", "changed"); !errors.Is(err, errs.ErrConflict) {
+		t.Fatal("changed input reused journal approval", err)
+	}
+	for _, key := range []string{"journal-rejoin", "journal-rejoin-again"} {
+		rejoined, err := resolve(next[0], key, "updated")
+		if err != nil || stringMap(rejoined, "invocationRef") != ref || stringMap(rejoined, "receiptRef") != receipt || rejoined["workflowRejoined"] != true {
+			t.Fatal("resumed journal did not reuse the original receipt", err)
+		}
+	}
+	if more, err := f.service.ClaimIntegrationInvocations(ctx, gateway, "journal-after", 1); err != nil || len(more) != 0 {
+		t.Fatal("journal replay requested another external write", err)
+	}
+	f.complete("journal-done", next[0], "report.md", true)
+	if f.read().state != "SUCCEEDED" {
+		t.Fatal("journal workflow did not complete")
+	}
+	assertLedger([6]int64{1, 1, 1, 1, 1, 0})
 }
