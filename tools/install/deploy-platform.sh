@@ -747,7 +747,7 @@ public_tls_preflight() {
   local http_timeout_seconds=${KODEX_PUBLIC_TLS_HTTP_TIMEOUT_SECONDS:-10}
   local allowed_ipv4_raw=${KODEX_PUBLIC_TLS_ALLOWED_IPV4_ADDRESSES:-}
   local allowed_ipv6_raw=${KODEX_PUBLIC_TLS_ALLOWED_IPV6_ADDRESSES:-}
-  local allowed_ipv4_output allowed_ipv6_output san dns_output address
+  local allowed_ipv4_output allowed_ipv6_output san dns_output address normalized names
   local -a allowed_ipv4=() allowed_ipv6=() sans=() san_ipv4=() san_ipv6=()
   local -a observed_ipv4=() observed_ipv6=()
 
@@ -807,17 +807,24 @@ public_tls_preflight() {
   mapfile -t allowed_ipv6 <<<"$allowed_ipv6_output"
   [[ -n "$allowed_ipv4_output" || -n "$allowed_ipv6_output" ]] ||
     fail 'at least one public TLS allowed address is required'
-  mapfile -t sans < <(jq -r '.spec.dnsNames[]' "$certificate_file")
+  names=$(jq -er '.spec.dnsNames[]' "$certificate_file") || fail 'cannot enumerate public TLS SANs'
+  mapfile -t sans <<<"$names"
 
   for san in "${sans[@]}"; do
     dns_output=$(timeout "$((dns_timeout_seconds + 2))s" \
       dig +time="$dns_timeout_seconds" +tries=1 +short A "$san") ||
       fail "public TLS DNS A lookup failed: $san"
-    mapfile -t san_ipv4 < <(canonical_dns_addresses 4 <<<"$dns_output")
+    normalized=$(canonical_dns_addresses 4 <<<"$dns_output") ||
+      fail "cannot normalize public TLS IPv4 addresses: $san"
+    san_ipv4=()
+    [[ -z "$normalized" ]] || mapfile -t san_ipv4 <<<"$normalized"
     dns_output=$(timeout "$((dns_timeout_seconds + 2))s" \
       dig +time="$dns_timeout_seconds" +tries=1 +short AAAA "$san") ||
       fail "public TLS DNS AAAA lookup failed: $san"
-    mapfile -t san_ipv6 < <(canonical_dns_addresses 6 <<<"$dns_output")
+    normalized=$(canonical_dns_addresses 6 <<<"$dns_output") ||
+      fail "cannot normalize public TLS IPv6 addresses: $san"
+    san_ipv6=()
+    [[ -z "$normalized" ]] || mapfile -t san_ipv6 <<<"$normalized"
     ((${#san_ipv4[@]} + ${#san_ipv6[@]} > 0)) ||
       fail "public TLS SAN has no A or AAAA records: $san"
     for address in "${san_ipv4[@]}"; do
@@ -834,9 +841,13 @@ public_tls_preflight() {
     done
   done
 
-  [[ "$(printf '%s\n' "${observed_ipv4[@]}" | sed '/^$/d' | sort -u)" == "$allowed_ipv4_output" ]] ||
+  normalized=$(printf '%s\n' "${observed_ipv4[@]}" | sed '/^$/d' | sort -u) ||
+    fail 'cannot collect public TLS IPv4 addresses'
+  [[ "$normalized" == "$allowed_ipv4_output" ]] ||
     fail 'public TLS allowed IPv4 addresses differ from the rendered SAN DNS snapshot'
-  [[ "$(printf '%s\n' "${observed_ipv6[@]}" | sed '/^$/d' | sort -u)" == "$allowed_ipv6_output" ]] ||
+  normalized=$(printf '%s\n' "${observed_ipv6[@]}" | sed '/^$/d' | sort -u) ||
+    fail 'cannot collect public TLS IPv6 addresses'
+  [[ "$normalized" == "$allowed_ipv6_output" ]] ||
     fail 'public TLS allowed IPv6 addresses differ from the rendered SAN DNS snapshot'
 }
 
@@ -1196,7 +1207,10 @@ if [[ "$mode" == resume-workloads ]]; then
          .metadata.name == "internal-rpc-authority-publisher-exact-paths"))
     '
   fi
-  if yq -e 'select(.kind == "ConfigMap" and .metadata.labels."kodex.dev/provider-sandbox-profile" == "v1")' "$render_file" >/dev/null; then
+  sandbox_profile=$(yq -N -r '
+    select(.kind == "ConfigMap" and .metadata.labels."kodex.dev/provider-sandbox-profile" == "v1") | .kind
+  ' "$render_file") || fail 'cannot read provider sandbox profile from release render'
+  if [[ -n "$sandbox_profile" ]]; then
     apply_render bootstrap-provider-sandbox '
       select((.kind == "ConfigMap" and .metadata.labels."kodex.dev/provider-sandbox-profile" == "v1") or
         (.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "runtime-role-pod-exact-secret-projection"))

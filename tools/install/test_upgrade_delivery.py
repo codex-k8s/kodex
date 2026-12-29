@@ -272,6 +272,104 @@ kubectl(){ printf '%s\n' "${3:-}" >>"$test_calls"; [[ "$*" == *" --ignore-not-fo
             self.assertEqual(result.stdout.splitlines(),['/synthetic/tools/install/portable_state.py','readback',
                 '--context','synthetic','--render','/synthetic/render.yaml']+arguments)
 
+    def test_public_tls_rejects_failed_san_and_dns_reads_with_partial_stdout(self):
+        functions = TEXT[TEXT.index('canonical_address_list() {'):TEXT.index('if [[ "$mode" == defer-public-tls ]]; then')]
+        setup = r'''
+set -euo pipefail
+context=fixture
+temporary_directory="$HOME"
+render_file="$HOME/render"
+export KODEX_DEPLOY_PUBLIC_CERTIFICATE_NAME=fixture
+KODEX_PUBLIC_TLS_ALLOWED_IPV4_ADDRESSES=192.0.2.1
+KODEX_PUBLIC_TLS_ALLOWED_IPV6_ADDRESSES=2001:db8::1
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+kubectl(){
+  [[ "$*" == '--context fixture get clusterissuer.cert-manager.io/fixture -o json' ]] || exit 91
+  printf '{"apiVersion":"cert-manager.io/v1","kind":"ClusterIssuer","metadata":{"name":"fixture"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}\n'
+}
+timeout(){ shift; "$@"; }
+dig(){
+  if [[ "$scenario" == split ]]; then
+    [[ "$4 $5" != 'A recovery.example.org' && "$4 $5" != 'AAAA control.example.org' ]] || return 0
+  fi
+  case "$4" in A) echo 192.0.2.1 ;; AAAA) echo 2001:db8::1 ;; *) exit 92 ;; esac
+}
+curl(){
+  while [[ "$1" != --resolve ]]; do shift; done
+  printf '%s\n' "$2" >&3
+  printf 404
+}
+jq(){
+  if [[ "$scenario" == sans && "$2" == '.spec.dnsNames[]' ]]; then
+    printf 'control.example.org\n'
+    return 1
+  fi
+  command jq "$@"
+}
+python3(){
+  command python3 "$@" || return 1
+  if [[ "$1" == -c && "$scenario" == "dns-$3" ]]; then return 1; fi
+}
+sort(){
+  command sort "$@" || return 1
+  if [[ "$scenario" == sort ]]; then return 1; fi
+}
+exec 3>&1
+public_tls_preflight
+'''
+        hosts = ['control.example.org', 'recovery.example.org']
+        endpoints = [f'{host}:80:{ip}' for host in hosts for ip in ('192.0.2.1', '[2001:db8::1]')]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'check.sh').write_text(functions + setup)
+            (root/'dns-address-normalization.sh').write_bytes((ROOT/'tools/install/dns-address-normalization.sh').read_bytes())
+            (root/'render').write_text(yaml.safe_dump(dict(apiVersion='cert-manager.io/v1', kind='Certificate',
+                metadata=dict(namespace='kodex-system', name='fixture', labels={
+                    'app.kubernetes.io/part-of': 'kodex', 'kodex.dev/owner-intent': 'true'}),
+                spec=dict(dnsNames=hosts, issuerRef=dict(name='fixture', kind='ClusterIssuer')))))
+            for scenario in ('sans', 'dns-4', 'dns-6', 'sort', 'both', 'split'):
+                with self.subTest(scenario=scenario):
+                    result = subprocess.run(['bash', str(root/'check.sh')], env=dict(
+                        HOME=directory, PATH=os.environ['PATH'], scenario=scenario),
+                        capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 0 if scenario in ('both', 'split') else 42, result.stderr)
+                    expected = endpoints if scenario in ('both', 'sort') else endpoints[::3] if scenario == 'split' else []
+                    self.assertEqual(result.stdout.splitlines(), expected)
+
+    def test_provider_sandbox_resume_distinguishes_absent_profile_and_failed_selection(self):
+        start = TEXT.index('  apply_render bootstrap-observability ')
+        block = TEXT[start:TEXT.index('  if [[ "$clamav_storage_profile"', start)]
+        setup = r'''
+set -euo pipefail
+repair_api_endpoints=false
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+yq(){
+  command yq "$@" || return 1
+  if [[ "$scenario" == failed ]]; then return 1; fi
+}
+apply_render(){
+  [[ "$1" != bootstrap-observability ]] || return 0
+  [[ "$1" == bootstrap-provider-sandbox ]] || exit 91
+  command yq -N -r "$2 | .metadata.name" "$render_file"
+}
+'''
+        binding = 'runtime-role-pod-exact-secret-projection'
+        for scenario in ('failed', 'present', 'absent'):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                render = Path(directory)/'render'
+                labels = {} if scenario == 'absent' else {'kodex.dev/provider-sandbox-profile': 'v1'}
+                render.write_text(yaml.safe_dump_all([
+                    dict(kind='ConfigMap', metadata=dict(name='fixture', labels=labels)),
+                    dict(kind='ConfigMap', metadata=dict(name='unrelated')),
+                    dict(kind='ValidatingAdmissionPolicyBinding', metadata=dict(name=binding)),
+                ]))
+                result = subprocess.run(['bash'], input=setup + block + '\necho continued\n',
+                    env=dict(PATH=os.environ['PATH'], render_file=str(render), scenario=scenario),
+                    capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 42 if scenario == 'failed' else 0, result.stderr)
+                expected = {'failed': [], 'absent': ['continued'], 'present': ['fixture', binding, 'continued']}
+                self.assertEqual(result.stdout.splitlines(), expected[scenario])
+
     def test_denied_context_job_or_render_cannot_confirm_success_with_stdout(self):
         setup = r'''
 set -euo pipefail
