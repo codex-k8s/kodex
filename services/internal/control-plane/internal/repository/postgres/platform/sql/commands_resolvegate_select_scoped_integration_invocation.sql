@@ -20,16 +20,27 @@ WHERE i.id=$1::uuid AND i.organization_id=$2::uuid AND i.state='WAITING_APPROVAL
        AND control_plane.owned_organization_assistant_run(gate.organization_id,r.root_run_id)))
   AND gate.root_run_id=root.id AND gate.state='OPEN'
   AND root.state='WAITING_HUMAN' AND (n.state IN ('RUNNING','SUCCEEDED') OR (
-      n.state='QUEUED' AND n.finished_at IS NULL AND n.type='AGENT_EXECUTION'
+      -- После остановки OpenCode решение остаётся привязано к последней попытке.
+      -- Завершённый с ошибкой шаг допустим только с сохранённой привязкой процесса.
+      n.type='AGENT_EXECUTION' AND r.target_type='AGENT'
       AND n.run_id=r.id AND n.root_run_id=root.id AND n.organization_id=i.organization_id
-      AND r.id=root.id AND root.target_type='AGENT' AND root.workflow_version_id IS NULL
       AND r.organization_id=i.organization_id AND i.approval_policy='HUMAN_SCOPED'
+      AND root.organization_id=i.organization_id AND root.project_id=r.project_id
+      AND ((r.id=root.id AND n.state='QUEUED' AND root.workflow_version_id IS NULL)
+          OR (r.id<>root.id AND root.target_type='WORKFLOW' AND n.workflow_business_attempt>0 AND EXISTS (
+              SELECT 1 FROM control_plane.workflow_versions version
+              WHERE version.id=root.workflow_version_id AND version.id=r.workflow_version_id
+                  AND version.organization_id=i.organization_id AND version.spec->>'ExecutionMode'='SERVER_DAG_V1')))
       AND EXISTS (
           SELECT 1 FROM control_plane.runtime_revisions revision
-          JOIN control_plane.runtime_leases expired ON expired.runtime_revision_id=revision.id
-              AND expired.organization_id=i.organization_id AND expired.run_id=r.id AND expired.node_id=n.id
-              AND expired.generation=revision.generation AND expired.input_digest=revision.input_digest
-              AND expired.state='EXPIRED' AND expired.expires_at<=clock_timestamp()
+          JOIN control_plane.runtime_leases lease ON lease.runtime_revision_id=revision.id
+              AND lease.organization_id=i.organization_id AND lease.run_id=r.id AND lease.node_id=n.id
+              AND lease.generation=revision.generation AND lease.input_digest=revision.input_digest
+              AND gate.created_at>=lease.created_at
+              AND ((n.state='QUEUED' AND n.finished_at IS NULL AND lease.state='EXPIRED' AND lease.expires_at<=clock_timestamp())
+                  OR (n.state='FAILED' AND r.state='FAILED' AND n.finished_at IS NOT NULL AND lease.state='COMPLETED'
+                      AND n.workflow_captured_artifacts->>'runtimeRevisionId'=revision.id::text
+                      AND n.workflow_captured_artifacts->>'leaseId'=lease.id::text))
           WHERE revision.organization_id=i.organization_id AND revision.project_id=r.project_id
               AND revision.node_id=n.id AND revision.run_id=r.id AND revision.root_run_id=root.id
               AND revision.session_id=r.session_id AND revision.turn_id=n.turn_id AND revision.agent_id=n.agent_id

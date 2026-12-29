@@ -14,7 +14,7 @@ WHERE i.organization_id=@organization_id::uuid AND i.state='READY' AND i.generat
     AND i.effect_receipt_id IS NULL AND i.lease_ref IS NULL AND i.effect_fence_digest IS NULL
     AND i.claimed_workload='' AND i.claimed_lease_ref='' AND i.claimed_fence_digest=''
     AND i.risk<>'READ' AND (i.approval_policy='HUMAN_EACH_EFFECT'
-        OR (i.approval_policy='HUMAN_SCOPED' AND r.id=root.id AND n.state IN ('QUEUED','SUCCEEDED')))
+        OR (i.approval_policy='HUMAN_SCOPED' AND (r.id<>root.id OR n.state IN ('QUEUED','SUCCEEDED'))))
     AND d.adapter_owner=@workload AND d.execution_route=@route
     AND c.definition_key NOT IN ('ssh-compose','kubernetes-managed','ssh-managed','ssh-execute','email')
     AND i.operation NOT IN ('github.repository.bundle.publish','mattermost.inbound','mattermost.gate_decisions')

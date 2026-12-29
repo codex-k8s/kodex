@@ -48,9 +48,9 @@ CROSS JOIN LATERAL (
     ) AS awaiting_result,
     r.project_id IS NOT NULL AND i.risk<>'READ'
       AND NOT ($5::boolean OR $7::boolean OR $9::boolean) AND c.definition_key<>'email'
-      AND ((r.id=root.id AND root.target_type='AGENT' AND root.workflow_version_id IS NULL
-          AND i.approval_policy IN ('HUMAN_EACH_EFFECT','HUMAN_SCOPED'))
-        OR (i.approval_policy='HUMAN_EACH_EFFECT' AND root.target_type='WORKFLOW' AND EXISTS (
+      AND i.approval_policy IN ('HUMAN_EACH_EFFECT','HUMAN_SCOPED')
+      AND ((r.id=root.id AND root.target_type='AGENT' AND root.workflow_version_id IS NULL)
+        OR (root.target_type='WORKFLOW' AND EXISTS (
           SELECT 1 FROM control_plane.workflow_versions version
           WHERE version.id=root.workflow_version_id AND version.organization_id=i.organization_id
             AND version.spec->>'ExecutionMode'='SERVER_DAG_V1'
@@ -111,7 +111,7 @@ WHERE i.organization_id=$1::uuid
           AND continuation.source_node_id=n.id AND continuation.type='CONTINUES')
     ))
     AND i.risk<>'READ' AND (i.approval_policy='HUMAN_EACH_EFFECT'
-      OR (i.approval_policy='HUMAN_SCOPED' AND r.id=root.id AND n.state IN ('QUEUED','SUCCEEDED')))
+      OR (i.approval_policy='HUMAN_SCOPED' AND (r.id=root.id OR resumed.ordinary_write)))
     AND (i.state<>'READY' OR i.generation=0)
     AND n.type='AGENT_EXECUTION' AND n.materialization_state='MATERIALIZED'
     AND n.run_id=r.id AND n.root_run_id=root.id

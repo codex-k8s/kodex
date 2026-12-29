@@ -127,13 +127,15 @@ func TestWorkflowServerGateIsolationComponent(t *testing.T) {
 	runWorkflowEffectRejoinScenario(t, "parallel-open-gates")
 }
 
-// TestWorkflowProviderInterruptionComponent stops the model before and after the
-// decision and counts leases and receipts at the synthetic integration boundary.
-// TestWorkflowProviderInterruptionComponent останавливает модель до и после
-// решения и проверяет выдачу аренд и квитанций на границе тестовой интеграции.
+// TestWorkflowProviderInterruptionComponent checks both approval policies across
+// model interruption before and after the decision, including leases and receipts.
+// TestWorkflowProviderInterruptionComponent проверяет обе политики согласования
+// при остановке модели до и после решения, включая выдачу аренд и квитанций.
 func TestWorkflowProviderInterruptionComponent(t *testing.T) {
-	for _, mode := range []string{"pod-before", "pod-after", "provider-before", "provider-after", "provider-rejected", "provider-revoked", "provider-invalid", "provider-ready-timeout", "provider-running-timeout"} {
-		t.Run(mode, func(t *testing.T) { runWorkflowEffectRejoinScenario(t, mode) })
+	for _, prefix := range []string{"", "scoped-"} {
+		for _, mode := range []string{"pod-before", "pod-after", "provider-before", "provider-after", "provider-rejected", "provider-revoked", "provider-invalid", "provider-ready-timeout", "provider-running-timeout"} {
+			t.Run(prefix+mode, func(t *testing.T) { runWorkflowEffectRejoinScenario(t, prefix+mode) })
+		}
 	}
 }
 
@@ -146,6 +148,7 @@ func gateInterruptionFixture(origin map[string]any, summary string) command.Comp
 // runWorkflowEffectRejoinScenario creates one isolated native graph; revocation is an owner command, never fixture SQL.
 // runWorkflowEffectRejoinScenario создаёт isolated native graph; revoke выполняется owner command, а не fixture SQL.
 func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
+	mode, scoped := strings.CutPrefix(mode, "scoped-")
 	revoke, bundle := mode == "current-grant-revoked", mode == "bundle-new-source-refs" || mode == "parallel-open-gates"
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
 	defer cancel()
@@ -181,8 +184,16 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 	if bundle {
 		capabilities = append(capabilities, repositoryBundleOperation)
 	}
+	policy := "HUMAN_EACH_EFFECT"
+	if scoped {
+		policy = "HUMAN_SCOPED"
+	}
 	for _, capability := range capabilities {
-		connection = *f.execute(command.ChangeIntegrationGrant, "effect-grant-"+capability, &connection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, AgentRef: writer.Ref, CapabilityKey: capability, ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: true}).Connection
+		grant := command.IntegrationGrantInput{ConnectionRef: connection.Ref, AgentRef: writer.Ref, CapabilityKey: capability, ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: true}
+		if scoped && capability == "github.pull_request.create" {
+			grant.ApprovalPolicy, grant.ApprovalScopePaths = policy, []string{"/head", "/base"}
+		}
+		connection = *f.execute(command.ChangeIntegrationGrant, "effect-grant-"+capability, &connection.Version, grant).Connection
 	}
 	var bundleSources []entity.Artifact
 	var bundleArchive, bundleManifest []byte
@@ -341,7 +352,7 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 		if err != nil {
 			t.Fatal("read fresh owner grant version")
 		}
-		f.execute(command.ChangeIntegrationGrant, "effect-revoke", &connection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, AgentRef: writer.Ref, CapabilityKey: "github.pull_request.create", ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: false})
+		f.execute(command.ChangeIntegrationGrant, "effect-revoke", &connection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, AgentRef: writer.Ref, CapabilityKey: "github.pull_request.create", ApprovalPolicy: policy, Enabled: false})
 	}
 	interrupted := strings.HasPrefix(mode, "provider-")
 	podStopped := strings.HasPrefix(mode, "pod-")
@@ -456,8 +467,12 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 			t.Fatal("unapproved or revoked effect issued work or a receipt")
 		}
 		if mode != "provider-rejected" {
+			wantCode, wantNotice := "INTEGRATION_NOT_STARTED", "i18n:INTEGRATION_NOT_STARTED"
+			if scoped && mode == "provider-revoked" {
+				wantCode, wantNotice = "INTEGRATION_APPROVAL_REVOKED", "i18n:INTEGRATION_ACTION_FAILED"
+			}
 			state, err := service.GetIntegrationInvocation(ctx, worker, stringMap(invocation, "invocationRef"))
-			if err != nil || stringMap(state, "state") != "FAILED" || stringMap(state, "safeErrorCode") != "INTEGRATION_NOT_STARTED" || stringMap(state, "effectReceiptRef") != "" {
+			if err != nil || stringMap(state, "state") != "FAILED" || stringMap(state, "safeErrorCode") != wantCode || stringMap(state, "effectReceiptRef") != "" {
 				t.Fatal("approved but inadmissible effect was not closed without a receipt", err)
 			}
 			if again, err := service.ClaimIntegrationInvocations(ctx, gateway, "effect-retry-denied", 1); err != nil || len(again) != 0 {
@@ -467,8 +482,8 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 			if err := pool.QueryRow(ctx, `SELECT i.generation, count(e.id)
 FROM control_plane.integration_invocations i
 JOIN control_plane.run_events e ON e.organization_id=i.organization_id AND e.safe_delta->>'IntegrationInvocationRef'=i.ref
-WHERE i.ref=$1 AND e.type='TURN_PROGRESS' AND e.safe_summary='i18n:INTEGRATION_NOT_STARTED'
-GROUP BY i.id`, stringMap(invocation, "invocationRef")).Scan(&generation, &events); err != nil || generation != 0 || events != 1 {
+WHERE i.ref=$1 AND e.type='TURN_PROGRESS' AND e.safe_summary=$2
+GROUP BY i.id`, stringMap(invocation, "invocationRef"), wantNotice).Scan(&generation, &events); err != nil || generation != 0 || events != 1 {
 				t.Fatal("expected one notice and no external lease for the unstarted write", err)
 			}
 			if next := f.claims("effect-denied-manager"); len(next) != 1 || stringMap(next[0], "agentRef") != manager.Ref {
