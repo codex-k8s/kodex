@@ -1,3 +1,19 @@
+// Четыре служебные строки проверены при выборе согласования. Дальше идёт
+// ровно тот же left(run.result_summary, 4000), что и в снимке доставки.
+export function mattermostMirrorResult(
+  contextSummary: string,
+  marker?: string,
+) {
+  const result = contextSummary.split("\n").slice(4).join("\n");
+  if (
+    !result.trim() ||
+    Array.from(result).length > 4000 ||
+    (marker !== undefined && !result.includes(marker))
+  )
+    throw new Error("Unexpected Mattermost approval result");
+  return result;
+}
+
 // Ответ ограничен последней страницей выделенного канала. Проверяем каждый
 // пост отдельно, чтобы два уведомления не подменяли уведомление и результат.
 export function mattermostPosts(
@@ -5,6 +21,7 @@ export function mattermostPosts(
   channelId: string,
   title: string,
   resultMarker: string,
+  approvedResult: string | null,
 ) {
   if (!posts || typeof posts !== "object" || Array.isArray(posts)) {
     throw new Error("Invalid Mattermost posts");
@@ -20,11 +37,18 @@ export function mattermostPosts(
     )
       continue;
     const [heading, ...lines] = post.message.split(/\r?\n/);
-    const notification = heading === `Kodex: «${title}»`;
-    const mirror = heading === `Kodex: результат «${title}»`;
+    const status =
+      heading === `Kodex: «${title}»`
+        ? "Состояние: завершено"
+        : heading === `Kodex: “${title}”`
+          ? "State: succeeded"
+          : null;
+    const mirror =
+      heading === `Kodex: результат «${title}»` ||
+      heading === `Kodex: result for “${title}”`;
     if (post.message.includes(resultMarker) && !mirror)
       throw new Error("Result content outside approved mirror");
-    if (!notification && !mirror) continue;
+    if (!status && !mirror) continue;
     if (
       !id ||
       !("id" in post) ||
@@ -34,16 +58,17 @@ export function mattermostPosts(
       ("delete_at" in post && post.delete_at !== 0)
     )
       throw new Error("Unexpected Mattermost post identity or state");
-    if (notification) {
-      if (lines.join("\n") !== "Состояние: завершено")
-        throw new Error("Unexpected Mattermost run status");
+    const body = lines.join("\n");
+    if (status) {
+      if (body !== status) throw new Error("Unexpected Mattermost run status");
       notifications++;
     } else {
       if (
-        !/^Файлов: [1-9]\d*$/.test(lines.pop() ?? "") ||
-        !lines.join("\n").includes(resultMarker)
+        approvedResult === null ||
+        !body.includes(resultMarker) ||
+        body !== approvedResult.replaceAll("\r\n", "\n")
       )
-        throw new Error("Incomplete Mattermost result");
+        throw new Error("Unexpected Mattermost result");
       results++;
     }
   }

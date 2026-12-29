@@ -1,6 +1,9 @@
 import { expect, type Page } from "@playwright/test";
 import type { OwnerGate } from "../../src/shared/api/generated/openapi/types.gen";
 
+import { grantOperations } from "./grant-wizard";
+import { mattermostMirrorResult } from "./mattermost-posts";
+
 // На отдельной установке разрешаем только указанные доставки нового запуска.
 // Сопоставляем адрес и действие с ответом на запрос самой страницы, до клика.
 export async function approveTestDeliveries(
@@ -10,6 +13,7 @@ export async function approveTestDeliveries(
   title: string,
   channel: string,
   targets: readonly (readonly [string, string])[],
+  resultMarker?: string,
 ) {
   // Дожидаемся смены документа, чтобы не принять запоздалый ответ
   // предыдущей страницы. Повторять запрос на одобрение нельзя.
@@ -53,6 +57,16 @@ export async function approveTestDeliveries(
     approved.add(gate.ref);
     return { gate, name, operation };
   });
+  const mirrors = plan.filter(
+    ({ operation }) =>
+      operation === grantOperations["mattermost.result_mirror"],
+  );
+  if (mirrors.length !== 1 || !mirrors[0])
+    throw new Error("Unexpected Mattermost mirror scope");
+  const approvedResult = mattermostMirrorResult(
+    mirrors[0].gate.contextSummary,
+    resultMarker,
+  );
   const decisions = page
     .locator(".run-workspace-toolbar")
     .getByRole("button", { name: "Решения", exact: true });
@@ -86,4 +100,5 @@ export async function approveTestDeliveries(
     await expect(entry).toHaveCount(0);
     await expect(entries).toHaveCount(plan.length - index - 1);
   }
+  return approvedResult;
 }

@@ -101,18 +101,22 @@ test("необязательная Mattermost-доставка зеркалир�
   const runRef = await launchAgent(page, task);
   await waitForTerminalSuccess(page);
   const runTitle = (await page.locator(".page-header h1").innerText()).trim();
-  expect(runTitle).toContain(marker);
-  expect(await readPosts(request, token, runTitle, resultMarker)).toEqual({
+  const deliveryTitle = Array.from(runTitle).slice(0, 300).join("");
+  expect(deliveryTitle).toContain(marker);
+  expect(
+    await readPosts(request, token, deliveryTitle, resultMarker, null),
+  ).toEqual({
     notifications: 0,
     results: 0,
   });
-  await approveTestDeliveries(
+  const approvedResult = await approveTestDeliveries(
     page,
     projectRef,
     runRef,
-    runTitle,
+    deliveryTitle,
     mattermost.channelName,
     deliveries,
+    resultMarker,
   );
 
   // Завершение необязательной доставки читается при открытии запуска.
@@ -138,18 +142,28 @@ test("необязательная Mattermost-доставка зеркалир�
   );
   const expected = { notifications: 1, results: 1 };
   await expect
-    .poll(() => readPosts(request, token, runTitle, resultMarker), {
-      timeout: 180_000,
-      intervals: [1_000, 2_000, 5_000],
-    })
+    .poll(
+      () =>
+        readPosts(request, token, deliveryTitle, resultMarker, approvedResult),
+      {
+        timeout: 180_000,
+        intervals: [1_000, 2_000, 5_000],
+      },
+    )
     .toEqual(expected);
   await gotoWithRetry(page, `/projects/${projectRef}/runs/${runRef}?chat=1`);
   await expect(
     page.locator('.result-file__name[title="customer-result.txt"]').first(),
   ).toBeVisible();
-  expect(await readPosts(request, token, runTitle, resultMarker)).toEqual(
-    expected,
-  );
+  expect(
+    await readPosts(
+      request,
+      token,
+      deliveryTitle,
+      resultMarker,
+      approvedResult,
+    ),
+  ).toEqual(expected);
 });
 
 async function createProject(page: Page): Promise<string> {
@@ -170,6 +184,7 @@ async function readPosts(
   token: string,
   title: string,
   resultMarker: string,
+  approvedResult: string | null,
 ) {
   const headers = { Authorization: `Bearer ${token}` };
   const channelResponse = await request.get(
@@ -195,5 +210,11 @@ async function readPosts(
     );
   }
   const body = (await postsResponse.json()) as { posts?: unknown };
-  return mattermostPosts(body.posts, channel.id, title, resultMarker);
+  return mattermostPosts(
+    body.posts,
+    channel.id,
+    title,
+    resultMarker,
+    approvedResult,
+  );
 }
