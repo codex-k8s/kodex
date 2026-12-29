@@ -141,6 +141,32 @@ class Operator:
         raw, summary = self.bytes_info(base64.b64decode(value["data"]["keyring.json"], validate=True))
         return raw, summary, (meta["uid"], meta["resourceVersion"])
 
+    def verified_projection(self, snapshot, identity):
+        # Подтверждение брокера и неизменяемая копия нужны для одной и той же
+        # версии Secret. Сама проверка не воссоздаёт отсутствующий резерв.
+        serving = self.serving()
+        require(serving and serving[2] == identity and snapshot[2] == serving[1])
+        raw, summary, _ = serving
+        backup = self.get("secret", self.name(summary))
+        require(backup and self.validate_backup(backup, snapshot, summary) == raw)
+        self.same(snapshot)
+        return raw, summary
+
+    def rotation(self, raw, summary, snapshot, *, prepare):
+        # Из оболочки поступают только идентификаторы прочитанных объектов.
+        guard_uid, uid, version = json.load(sys.stdin)
+        require(snapshot[1] and snapshot[1]["metadata"]["uid"] == guard_uid)
+        identity = uid, version
+        current = self.verified_projection(snapshot, identity)
+        if prepare:
+            require(summary["revision"] == current[1]["revision"] + 1)
+            self.backup(raw, summary, snapshot)
+            # За время создания резерва могли смениться guard, проекция или
+            # доступность прежней копии. В таком случае CAS не начинаем.
+            require(self.verified_projection(snapshot, identity) == current)
+        else:
+            require(current == (raw, summary))
+
     def preserve(self):
         snapshot = self.snapshot()
         serving = self.serving()
@@ -183,7 +209,8 @@ class Operator:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("preserve", "export", "backup", "validate-restore", "validate-genesis"))
+    parser.add_argument("mode", choices=("preserve", "export", "backup", "validate-restore", "validate-genesis",
+                                         "prepare-rotation", "verify-rotation"))
     parser.add_argument("--context", required=True)
     parser.add_argument("--kubeconfig-file")
     parser.add_argument("--keyring-file")
@@ -204,6 +231,8 @@ def main():
         if args.mode == "validate-restore":
             require(snapshot[2] == summary)
             operator.same(snapshot)
+        elif args.mode in ("prepare-rotation", "verify-rotation"):
+            operator.rotation(raw, summary, snapshot, prepare=args.mode == "prepare-rotation")
         else:
             operator.backup(raw, summary, snapshot)
 
