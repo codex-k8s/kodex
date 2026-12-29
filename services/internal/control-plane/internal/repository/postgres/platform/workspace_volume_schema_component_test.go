@@ -97,6 +97,16 @@ const gatePauseFixtureVersion int64 = 20261229000200
 //go:embed testdata/workflow_gate_pause_catalog.json
 var gatePauseCatalogJSON []byte
 
+// textReviewFixtureVersion marks the schema that pins the reviewed chat message.
+// textReviewFixtureVersion обозначает схему с привязкой к согласуемому сообщению чата.
+const textReviewFixtureVersion int64 = 20261230000100
+
+// textReviewCatalogJSON binds test migrations to the measured catalogs with and without backup access.
+// textReviewCatalogJSON связывает миграции с проверенными каталогами с доступом и без доступа для резервного копирования.
+//
+//go:embed testdata/chat_text_review_catalog.json
+var textReviewCatalogJSON []byte
+
 // roomOutputsFixtureVersion identifies the schema that checks access to files in completed room replies.
 // roomOutputsFixtureVersion определяет схему, проверяющую доступ к файлам ответов общей беседы.
 const roomOutputsFixtureVersion int64 = 20261228000400
@@ -352,6 +362,8 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 		raw = privateChatCatalogPinJSON
 	case gatePauseFixtureVersion:
 		raw = gatePauseCatalogJSON
+	case textReviewFixtureVersion:
+		raw = textReviewCatalogJSON
 	case localProvidersFixtureVersion:
 		raw = localProvidersCatalogJSON
 	case roomOutputsFixtureVersion:
@@ -413,7 +425,7 @@ func usesWorkspaceReleaseCatalog(version int64) bool {
 		version == runtimeInspectionFixtureVersion || version == providerModelProbeFixtureVersion ||
 		version == queuedWorkflowInitialStepFixtureVersion || version == resultPurgeFixtureVersion || version == agentFileLimitsFixtureVersion ||
 		version == sessionDeliveryLimitsFixtureVersion || version == privateChatFixtureVersion || version == providerRouteDecisionFixtureVersion || version == installationBackupFixtureVersion || version == skillFileVisibilityFixtureVersion || version == backupRehearsalFixtureVersion || version == availabilityFixtureVersion ||
-		version == runtimeFileRunTargetFixtureVersion || version == projectFileFoldersFixtureVersion || version == probeDiagnosticsFixtureVersion || version == chatSharesFixtureVersion || version == chatOverviewFixtureVersion || version == privateFilesFixtureVersion || version == chatRoomsFixtureVersion || version == supportViewsFixtureVersion || version == roomOutputsFixtureVersion || version == localProvidersFixtureVersion || version == gatePauseFixtureVersion
+		version == runtimeFileRunTargetFixtureVersion || version == projectFileFoldersFixtureVersion || version == probeDiagnosticsFixtureVersion || version == chatSharesFixtureVersion || version == chatOverviewFixtureVersion || version == privateFilesFixtureVersion || version == chatRoomsFixtureVersion || version == supportViewsFixtureVersion || version == roomOutputsFixtureVersion || version == localProvidersFixtureVersion || version == gatePauseFixtureVersion || version == textReviewFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.

@@ -563,7 +563,7 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
                 message = popup.call_args.kwargs["detail"]
                 self.assertIn("Число промежуточных выпусков — 15", popup.call_args.args[1])
                 self.assertIn("Не включайте обслуживание", popup.call_args.args[1])
-                for text in ("20261214000100", "20261229000200", "Переходов по каталогу · 16",
+                for text in ("20261214000100", "20261230000100", "Переходов по каталогу · 16",
                              "125 → 127", "127 → 128", "128 → 129", "129 → 130", "Пробное восстановление"):
                     self.assertIn(text, message)
             for row in (5, 6, 7):
