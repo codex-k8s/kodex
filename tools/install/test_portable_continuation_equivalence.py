@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -16,9 +17,41 @@ import portable_desktop as desktop
 import portable_wizard as wizard
 from test_portable_gui import NetworkTools, descendants
 import test_portable_wizard as fixtures
+from test_portable_observations_equivalence import ObservationSandbox, BASE
+import test_portable_continuation_fixture as simulated
 
 
-class Continuation(NetworkTools, unittest.TestCase):
+class InstallationWindow:
+    def controls(self, root, tabs, pages, timeout=8):
+        entries = {item.grid_info()["row"]: item for item in pages["Установка"].winfo_children()
+                   if isinstance(item, ttk.Entry)}
+        for row, value in ((0, self.target.state), (1, self.target.state / "installation.json")):
+            entries[row].delete(0, "end")
+            entries[row].insert(0, str(value))
+        stage = next(item for item in descendants(pages["Установка"]) if isinstance(item, ttk.Combobox))
+        stage.set(desktop.RESUME_STAGES[self.stage])
+        buttons = {item.cget("text"): item for item in descendants(root) if isinstance(item, ttk.Button)}
+
+        def click(action, accept=False):
+            button = buttons[desktop.ACTIONS[action]]
+            self.assertTrue(button.instate(("!disabled",)), action)
+            with patch("tkinter.messagebox.askokcancel", return_value=accept) as confirm:
+                button.invoke()
+                if action == "resume":
+                    confirm.assert_called_once()
+                    self.assertEqual(confirm.call_args.kwargs["default"], "cancel")
+                    self.assertIn(desktop.RESUME_STAGES[self.stage], confirm.call_args.args[1])
+            deadline = time.monotonic() + timeout
+            while buttons[desktop.ACTIONS["preflight"]].instate(("disabled",)):
+                self.assertLess(time.monotonic(), deadline)
+                root.update()
+                time.sleep(.01)
+            return str(tabs.master.winfo_children()[-1].cget("text"))
+
+        return buttons, click
+
+
+class Continuation(InstallationWindow, NetworkTools, unittest.TestCase):
     def prepare(self):
         target = fixtures.WizardTest()
         self.addCleanup(target.doCleanups)
@@ -80,31 +113,7 @@ class Continuation(NetworkTools, unittest.TestCase):
         return nullcontext(Child())
 
     def gui(self, root, tabs, pages):
-        entries = {item.grid_info()["row"]: item for item in pages["Установка"].winfo_children()
-                   if isinstance(item, ttk.Entry)}
-        for row, value in ((0, self.target.state), (1, self.target.state / "installation.json")):
-            entries[row].delete(0, "end")
-            entries[row].insert(0, str(value))
-        stage = next(item for item in descendants(pages["Установка"]) if isinstance(item, ttk.Combobox))
-        stage.set(desktop.RESUME_STAGES[self.stage])
-        buttons = {item.cget("text"): item for item in descendants(root) if isinstance(item, ttk.Button)}
-
-        def click(action, accept=False):
-            button = buttons[desktop.ACTIONS[action]]
-            self.assertTrue(button.instate(("!disabled",)), action)
-            with patch("tkinter.messagebox.askokcancel", return_value=accept) as confirm:
-                button.invoke()
-                if action == "resume":
-                    confirm.assert_called_once()
-                    self.assertEqual(confirm.call_args.kwargs["default"], "cancel")
-                    self.assertIn(desktop.RESUME_STAGES[self.stage], confirm.call_args.args[1])
-            deadline = time.monotonic() + 8
-            while buttons[desktop.ACTIONS["preflight"]].instate(("disabled",)):
-                self.assertLess(time.monotonic(), deadline)
-                root.update()
-                time.sleep(.01)
-            return str(tabs.master.winfo_children()[-1].cget("text"))
-
+        buttons, click = self.controls(root, tabs, pages)
         click("preflight")
         if self.completed:
             if self.stage in wizard.WORKLOAD_PROFILES:
@@ -182,3 +191,192 @@ class Continuation(NetworkTools, unittest.TestCase):
 
     def test_egress(self):
         self.compare("workloads-egress")
+
+
+class NativeContinuation(InstallationWindow, ObservationSandbox, unittest.TestCase):
+    def isolated(self, stage):
+        self.sandbox(__file__, stage, "#!/bin/sh\nexec /usr/bin/python3 -IS /src/tools/install/"
+                     'test_portable_continuation_fixture.py "$@"\n',
+                     mounts=["--ro-bind", wizard.ROOT / "install.sh", "/src/install.sh", "--ro-bind",
+                             shutil.which("yq"), BASE / "yq", "--ro-bind", shutil.which("awk"), BASE / "awk"], timeout=220,
+                     extra_files=("install/portable-release.sh", "install/deploy-platform.sh",
+                                  "install/dns-address-normalization.sh"))
+
+    def test_resume_published(self):
+        self.isolated("published")
+
+    def test_resume_initial(self):
+        self.isolated("initial")
+
+    def test_resume_workloads(self):
+        self.isolated("workloads")
+
+    def prepare(self):
+        self.target = fixtures.WizardTest()
+        self.target.setUp()
+        simulated.interrupted(self.target, self.stage)
+
+    def cli_path(self):
+        target = self.target
+        mode = {"initial": "resume-authority-bootstrap", "published": "resume-authority-published",
+                "workloads": "resume-workloads"}[self.stage]
+        config, state = target.config, target.state
+        common = ["--render", config["render"], "--render-sha256", config["render_sha256"],
+                  "--context", "fixture", "--kubeconfig", config["kubeconfig"],
+                  "--expected-cluster-uid", fixtures.CLUSTER, "--expected-installation-namespace", fixtures.NAMESPACE,
+                  "--bootstrap-completion-receipt", str(target.completion[0]),
+                  "--bootstrap-completion-sha256", target.completion[1]]
+        command = [str(wizard.ROOT / "install.sh"), "--portable-release", "--mode"]
+        resume = [*command, mode, *common]
+        if self.stage == "workloads":
+            resume += ["--previous-render", str(state / "preimage/candidate-render.yaml"),
+                       "--previous-render-sha256", config["render_sha256"], "--preserve-observability-profile",
+                       "--buildkit-runtime-profile", "standard"]
+        check = [*resume, "--resume-check-only"]
+        model = simulated.state()
+        simulated.persist(model | {"runs": 1})
+        self.assertIn("Authority registry profile rejected", self.cli(check, ok=False))
+        self.assertEqual(simulated.state(), model | {"runs": 1})
+        simulated.persist(model)
+        proof = json.loads(self.cli(check).splitlines()[-1])
+        self.assertEqual(simulated.state(), model)
+        self.assertEqual(proof["migrations"], "VERIFIED_NOT_REPEATED")
+        if self.stage == "workloads":
+            self.inventory = proof["inventorySHA256"]
+            resume.extend(["--expected-resume-inventory-sha256", self.inventory])
+            changed = simulated.replacement()
+            simulated.persist(changed)
+            self.assertIn("workload resume inventory mismatch", self.cli(
+                [*resume, "--preimage-directory", str(state / "changed")], ok=False))
+            self.assertEqual(changed, simulated.state())
+            simulated.persist(model)
+        output = self.cli([*resume, "--preimage-directory", str(state / "resumed")], timeout=90)
+        self.assertIn("Kodex platform deployment completed: " + mode, output)
+        self.assertIn("Kodex platform deployment completed: readback", output)
+        self.assertIn("BOOTSTRAP_COMPLETION_VERIFIED", output)
+        self.check_evidence(state / "resumed")
+        result = simulated.state()
+        self.assertIn("Kodex platform deployment completed: readback", self.cli([*command, "readback", *common]))
+        self.assertEqual(result, simulated.state())
+
+    def check_evidence(self, directory):
+        self.assertEqual((directory / "candidate-render.yaml").read_bytes(),
+                         Path(self.target.config["render"]).read_bytes())
+        self.assertEqual((directory / "bootstrap-completion-input.json").read_bytes(),
+                         self.target.completion[0].read_bytes())
+        if self.stage == "workloads":
+            reviewed = directory / "reviewed-resource-inventory.json"
+            self.assertEqual(wizard.checksum(reviewed.read_bytes()), self.inventory)
+        self.assertEqual((directory / "resource-inventory.json").stat().st_mode & 0o777, 0o600)
+
+    def workloads(self, root, tabs, pages):
+        import portable_upgrade_delivery as panel
+        buttons, _ = self.controls(root, tabs, pages)
+        entries = {item.grid_info()["row"]: item for item in pages["Установка"].winfo_children()
+                   if isinstance(item, ttk.Entry)}
+        for row, key in ((3, "context"), (4, "kubeconfig")):
+            entries[row].delete(0, "end")
+            entries[row].insert(0, self.target.config[key])
+        panel_class = panel.UpgradeDeliveryPanel
+        opened = []
+        with patch.object(panel, "UpgradeDeliveryPanel", side_effect=lambda *a: opened.append(panel_class(*a))):
+            buttons["Продолжение установки и обновление…"].invoke()
+        ui, = opened
+        root.update()
+        self.assertTrue(ui.window.winfo_viewable())
+        ui.values["step"].set(panel.STEPS["inspect" if self.done else "resume"])
+        ui.values["directory"].set(str(self.target.state))
+
+        def click(action, accept=False):
+            button = ui.action_buttons[action]
+            self.assertTrue(button.instate(("!disabled",)))
+            with patch("tkinter.messagebox.askokcancel", return_value=accept) as confirm:
+                button.invoke()
+                if action == "apply":
+                    confirm.assert_called_once()
+                    self.assertEqual(confirm.call_args.kwargs["default"], "cancel")
+            deadline = time.monotonic() + 80
+            while ui.pending:
+                self.assertLess(time.monotonic(), deadline)
+                root.update()
+                time.sleep(.01)
+            return ui.status.get()
+
+        if self.done:
+            self.assertIn(self.target.config["render_sha256"], click("receipt"))
+            self.assertIn("Сверить результат запуска служб", click("review"))
+            self.assertIn("Запуск служб подтверждён", click("apply", True))
+            return
+        model = simulated.state()
+        simulated.persist(model | {"runs": 1})
+        click("review")
+        self.assertTrue(ui.action_buttons["apply"].instate(("disabled",)))
+        self.assertEqual(simulated.state(), model | {"runs": 1})
+        simulated.persist(model)
+        review = click("review")
+        self.assertIn("Служб найдено · 2", review)
+        self.assertIn(self.inventory, review)
+        click("apply")
+        self.assertEqual(simulated.state(), model)
+        self.assertFalse(wizard.workload_started(self.target.state))
+        changed = simulated.replacement()
+        simulated.persist(changed)
+        self.assertNotIn("Запуск рабочих служб подтверждён", click("apply", True))
+        self.assertFalse(wizard.workload_started(self.target.state))
+        self.assertEqual(changed, simulated.state())
+        simulated.persist(model)
+        self.assertIn(self.inventory, click("review"))
+        self.assertIn("Запуск рабочих служб подтверждён", click("apply", True))
+        intent = wizard.read_json(self.target.state / wizard.WORKLOAD_ATTEMPT / "intent.json")
+        self.assertEqual(intent["inventorySHA256"], self.inventory)
+
+    def gui(self, root, tabs, pages):
+        _, click = self.controls(root, tabs, pages, timeout=80)
+        click("preflight")
+        if self.done:
+            self.assertIn("Состояние проверено", click("readback"))
+            return
+        model = simulated.state()
+        simulated.persist(model | {"runs": 1})
+        self.assertNotIn(self.message, click("resume-plan"))
+        self.assertEqual(simulated.state(), model | {"runs": 1})
+        simulated.persist(model)
+        click("preflight")
+        self.assertIn(self.message, click("resume-plan"))
+        click("resume")
+        self.assertEqual(simulated.state(), model)
+        self.assertIn("Установка продолжена и проверена", click("resume", True))
+        self.assertIn("Состояние проверено", click("resume", True))
+
+    def run_isolated(self, stage):
+        self.stage = stage
+        self.message = "Публикаций ещё нет" if stage == "initial" else "Политика опубликована"
+        self.prepare()
+        self.cli_path()
+        cli = simulated.state()
+        self.assertEqual(cli["history"], 1)
+        expected = ["create/" + name for name in simulated.SERVICES]
+        if stage == "workloads":
+            expected.remove("create/control-plane")
+        else:
+            expected.append("create/" + simulated.JOB)
+        if stage == "initial":
+            expected = ["patch/" + simulated.REGISTRY, "patch/" + simulated.PUBLISHER, *expected]
+        self.assertEqual(cli["events"], expected)
+        self.target.doCleanups()
+        self.prepare()
+        self.done = False
+        self.in_desktop(self.workloads if stage == "workloads" else self.gui)
+        self.assertEqual(simulated.state(), cli)
+        preimage, = self.target.state.glob("*/preimage")
+        self.check_evidence(preimage)
+        self.done = True
+        self.in_desktop(self.workloads if stage == "workloads" else self.gui)
+        self.assertEqual(simulated.state(), cli)
+        self.target.doCleanups()
+
+
+if __name__ == "__main__":
+    simulated.setup()
+    NativeContinuation().run_isolated(sys.argv[1])
+    print("PASS")
