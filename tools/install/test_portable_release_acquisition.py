@@ -14,7 +14,10 @@ import unittest
 from unittest.mock import patch
 
 import portable_release_acquisition as release
+import portable_release_discovery as discovery
+import portable_upgrade_delivery as delivery
 import portable_wizard as wizard
+import test_bootstrap_upgrade as bootstrap
 import test_verified_installed_release as publisher
 
 
@@ -25,11 +28,10 @@ class SignedFixture:
     """Сетевые ответы и издатель принадлежат только тесту. Команда и валидатор — из поставки."""
 
     def __init__(self, case, tag=TAG):
-        self.tag = tag
         example = publisher.VerifiedInstalledReleaseTest()
         case.addCleanup(example.doCleanups)
         example.setUp()
-        example.signed(self.tag)
+        example.signed(tag)
         self.example = example
         self.root = example.root
         self.output = self.root / 'destination'
@@ -38,9 +40,19 @@ class SignedFixture:
         self.assets.chmod(0o700)
         for file in self.assets.iterdir():
             file.chmod(0o600)
+        self.serve(tag, publisher.SOURCE)
+        self.node = self.root / 'node'
+        launch = shlex.join([shutil.which('node'), '--import', str(self.root / 'offline.mjs')])
+        issuer = shlex.join(['--public-key', str(example.public), '--signer-sha256', example.signer])
+        self.node.write_text(f'#!/bin/sh\nexec {launch} "$@" {issuer}\n')
+        self.node.chmod(0o700)
+        case.enterContext(patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH']))
+
+    def serve(self, tag, revision):
+        self.tag = tag
         self.fields = dict(release_tag=tag, release_output=str(self.output), release_bundle='')
         self.git = self.root / 'git'
-        self.git.write_text(f"#!/bin/sh\nprintf '%s\\trefs/tags/%s\\n' {publisher.SOURCE} {tag}\n")
+        self.git.write_text(f"#!/bin/sh\nprintf '%s\\trefs/tags/%s\\n' {revision} {tag}\n")
         self.git.chmod(0o700)
         shim = self.root / 'offline.mjs'
         shim.write_text("""
@@ -54,22 +66,18 @@ globalThis.fetch = async (url) => {
   return new Response(readFileSync(new URL('./assets/' + name, import.meta.url)));
 };
 """.replace("TAG", json.dumps(tag)))
-        self.node = self.root / 'node'
-        launch = shlex.join([shutil.which('node'), '--import', str(shim)])
-        issuer = shlex.join(['--public-key', str(example.public), '--signer-sha256', example.signer])
-        self.node.write_text(f'#!/bin/sh\nexec {launch} "$@" {issuer}\n')
-        self.node.chmod(0o700)
-        case.enterContext(patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH']))
 
     def local(self):
         return dict(self.fields, release_bundle=str(self.assets))
 
-    def sign_schema(self, control_plane):
+    def sign_schema(self, control_plane, *, tag=None, revision=publisher.SOURCE):
+        if tag:
+            self.serve(tag, revision)
         example = self.example
         heads = publisher.HEADS | {'control-plane': control_plane}
-        example.lock_path.write_text(json.dumps(dict(example.lock, schema_heads=heads)))
+        example.lock_path.write_text(json.dumps(dict(example.lock, schema_heads=heads, source_sha=revision)))
         example.lock_sha = wizard.checksum(example.lock_path.read_bytes())
-        with patch.object(publisher, 'HEADS', heads):
+        with patch.object(publisher, 'HEADS', heads), patch.object(publisher, 'SOURCE', revision):
             example.signed(self.tag)
 
 
@@ -98,7 +106,7 @@ class BetaReleaseTest(unittest.TestCase):
                     publication.publish(args, None)
             resolve.assert_not_called()
 
-    def test_prealpha_to_beta_keeps_signed_lock_and_exact_selection(self):
+    def test_same_schema_prealpha_to_beta_keeps_signed_lock_and_exact_selection(self):
         tag = 'v0.1.0-beta.1'
         fixture = SignedFixture(self, tag)
         review = release.execute('release-review', fixture.fields)
@@ -115,6 +123,74 @@ class BetaReleaseTest(unittest.TestCase):
         receipt = json.loads(files['stage-receipt.json'])
         self.assertEqual(receipt['selectedTag'], tag)
         self.assertEqual(receipt['currentTag'], 'v0.1.0-prealpha.11')
+
+    def test_prealpha_11_to_beta_1_requires_signed_forward_upgrade(self):
+        # Оба комплекта подписаны одним тестовым издателем. Снимок воспроизводит
+        # подтверждённую исходную версию, а не схему выбранного обновления.
+        fixture = SignedFixture(self, 'v0.1.0-prealpha.11')
+        fixture.sign_schema(20261229000100)
+        previous = release.execute('release-review', fixture.local())
+        before = json.loads(previous.assets['release-lock.json'])['schema_heads']
+        snapshot = fixture.root / 'installation-release.json'
+        snapshot.write_text(json.dumps(dict(profile=previous.profile, tag=previous.tag, schemaHeads=before)))
+        snapshot.chmod(0o600)
+        fixture.sign_schema(20261230000200, tag='v0.1.0-beta.1', revision='b' * 40)
+        review = release.execute('release-review', fixture.fields)
+        target = release.execute('release-save', fixture.fields, review)
+        after = json.loads(target.assets['release-lock.json'])['schema_heads']
+        self.assertEqual(after, before | {'control-plane': 20261230000200})
+        self.assertEqual(release.schema_steps(previous.control_plane), (target.control_plane,))
+
+        selection = release.prepare_selection(target, str(snapshot))
+        self.assertEqual(selection.channel, 'rc')
+        with patch.object(discovery, 'describe', wraps=discovery.describe) as describe:
+            result = discovery.check('poll', dict(channel=selection.channel, tag=target.tag, snapshot=str(snapshot)))
+        self.assertEqual(describe.call_args.args[0]['status'], 'SCHEMA_CHANGE_REQUIRES_PLAN')
+        self.assertIsNone(result.selection)
+        self.assertIn(discovery.MESSAGES['SCHEMA_CHANGE_REQUIRES_PLAN'], result.summary)
+        with self.assertRaisesRegex(wizard.Rejected, '^STAGE_PLAN$'):
+            release.stage(selection)
+        self.assertEqual(list(fixture.output.iterdir()), [target.directory])
+        self.assertEqual(release.read_assets(target.target), target.assets)
+        self.assertEqual(snapshot.read_bytes(), selection.snapshot)
+
+        # «Собрать манифест обновления» сохраняет прежние задания bootstrap.
+        # Единственное новое задание миграции выполняет три шага по порядку.
+        upgrade = release.upgrade
+        old, new, *_ = bootstrap.fixture(previous.control_plane, target.control_plane)
+        fields = dict(step=delivery.STEPS['prepare'], schema='С резервированием', directory=str(fixture.root))
+        for key, resources, signed, heads in (('previous', old, previous, before), ('target', new, target, after)):
+            data = upgrade.installation(resources)
+            self.assertEqual(data['source.sha'], signed.revision)
+            data.update({'schema-heads.json': json.dumps(heads), 'release-lock.sha256': signed.lock})
+            path = fixture.root / (key + '.yaml')
+            upgrade.write_new(path, upgrade.render_bytes(resources))
+            fields[key] = str(path)
+        plan = delivery.execute('review', fields)
+        self.assertIn('20261229000100 → 20261230000200', plan.details)
+        delivery.execute('apply', fields, plan)
+        output, = fixture.root.glob('upgrade-*.yaml')
+        self.assertIn(wizard.checksum(output.read_bytes()), delivery.execute('receipt', fields))
+        prepared = upgrade.decode_render(output.read_bytes())
+        profile, _ = upgrade.render_profile(prepared)
+        self.assertEqual(profile['schema'], upgrade.SCHEMA)
+        self.assertEqual((profile['from_schema_heads'], profile['to_schema_heads']), (before, after))
+        jobs = upgrade.completion.desired_jobs(prepared)
+        self.assertEqual(jobs[upgrade.MIGRATION]['spec']['backoffLimit'], 0)
+        self.assertEqual(jobs[upgrade.MIGRATION]['spec']['template'],
+                         upgrade.completion.desired_jobs(new)[upgrade.MIGRATION]['spec']['template'])
+        prior_jobs = upgrade.completion.desired_jobs(old)
+        for name in upgrade.PRESERVED:
+            self.assertEqual(jobs[name], prior_jobs[name])
+        steps = [(version, name) for version, name, _ in release.rehearsal.MIGRATIONS
+                 if previous.control_plane < version <= target.control_plane]
+        self.assertEqual(steps, [(20261229000200, 'wait_for_human'), (20261230000100, 'chat_text_review'),
+                                 (20261230000200, 'jira_description')])
+        for version, _ in steps:
+            with self.subTest(version=version), patch.dict(upgrade.EXACT_CATALOG_PROOFS):
+                del upgrade.EXACT_CATALOG_PROOFS[version]
+                with self.assertRaisesRegex(upgrade.Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
+                    delivery.execute('review', fields)
 
 
 class SchemaGuideTest(unittest.TestCase):
