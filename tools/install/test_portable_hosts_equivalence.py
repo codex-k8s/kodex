@@ -18,6 +18,7 @@ import portable_operation
 import test_portable_release_fixture as release
 from test_portable_gui import descendants
 import test_portable_host_fixture as fixture
+import test_portable_prepare_host_fixture as prepare
 from test_portable_observations_equivalence import BASE, CONFIG, CONTEXT, ObservationSandbox
 
 
@@ -37,9 +38,9 @@ except Exception:
 
 @unittest.skipUnless(os.environ.get("DISPLAY"), "Xvfb required")
 class HostEquivalence(ObservationSandbox, unittest.TestCase):
-    def isolated(self, case):
+    def isolated(self, case, staged=None):
         # Идентификатор 0 только во вложенном пространстве без capabilities.
-        user = "0" if case in ("host", "reset") else "1001"
+        user = "0" if case in ("host", "reset") or staged else "1001"
         mounts = ["--uid", user, "--gid", user, "--cap-drop", "ALL",
                   "--tmpfs", "/usr/local", "--dir", "/usr/local/bin", "--dir", "/run/systemd/system",
                   "--dir", "/etc/systemd/system", "--dir", "/home/s/.local/state/kodex-dev",
@@ -59,7 +60,12 @@ class HostEquivalence(ObservationSandbox, unittest.TestCase):
                       "install/secret-projections.json", "install/generate-material.sh", "install/materialize-secrets.sh",
                       "install/nats-runtime-users.tsv", "install/materialize-nats-runtime-users.sh",
                       "install/reconcile-nats-runtime-users.sh"]
-        self.sandbox(__file__, case, CLIENT, mounts, extra_files=extra)
+        if staged:
+            archives, report, lock = staged
+            prepare.mount(mounts, panel.wizard.ROOT, archives, report)
+            self.sandbox(__file__, case, prepare.DRIVER.decode(), mounts, extra_files=extra, client_lock=lock)
+        else:
+            self.sandbox(__file__, case, CLIENT, mounts, extra_files=extra)
 
     def test_egress(self):
         self.isolated("egress")
@@ -75,6 +81,7 @@ class HostEquivalence(ObservationSandbox, unittest.TestCase):
 
     def test_host(self):
         self.isolated("host")
+        prepare.compare(self)
 
     def test_reset(self):
         self.isolated("reset")
@@ -205,7 +212,7 @@ class HostEquivalence(ObservationSandbox, unittest.TestCase):
         self.assertEqual(keep.read_bytes(), b"fixture")
         self.check_fixture()
 
-    def host(self):
+    def select_host(self):
         self.actions = panel.ACTIVE
         config = panel.write(BASE, "configuration", (
             "KODEX_INSTALL_MODE=bare-metal\nKODEX_NAMESPACE=kodex-system\nKODEX_KUBECONFIG=/home/s/.kube/config\n"
@@ -214,6 +221,53 @@ class HostEquivalence(ObservationSandbox, unittest.TestCase):
         self.fill("Файл .kodex-env (0600)", config)
         self.toggle(panel.PARTS["host"])
         self.toggle("Сохранён второй вход SSH")
+
+    def complete_host(self):
+        desktop = self.case == "host-gui"
+        command = [panel.HOST, "--mode", "apply", "--server-public-ip", "192.0.2.9",
+                   "--server-public-ipv6-address", "", "--operator-user", "operator"]
+        if desktop:
+            self.select_host()
+            self.assertIn("Узел ·", self.operation("plan"))
+            self.assertIn("Узел подготовлен", self.operation("apply", "ok"))
+        else:
+            os.umask(0o022)
+            self.assertIn("host preparation completed: apply", self.cli(command))
+        expected = prepare.result(self)
+        self.assertEqual(prepare.UNIT.stat().st_mode & 0o777, 0o644)
+        self.assertTrue(all(mode & 0o005 == 0o005 for mode in expected["access"].values()))
+        command[2] = "readback"
+
+        def verify():
+            if desktop:
+                status = self.operation("status")
+                self.assertIn("Локальные проверки узла прошли", status)
+                self.assertIn("Исполнитель подтвердил завершение", status)
+            else:
+                self.assertIn("host preparation completed: readback", self.cli(command))
+            self.assertEqual(prepare.result(self), expected)
+
+        verify()
+        directory = Path("/usr/local/node")
+        directory.chmod(0o700)
+        if desktop:
+            self.assertIn("Проверьте права", self.operation("status"))
+        else:
+            self.assertIn("shared tool directory is inaccessible", self.cli(command, ok=False))
+        directory.chmod(expected["access"][str(directory)])
+        original = prepare.SSH.read_bytes()
+        prepare.SSH.write_bytes(original.replace(b"PasswordAuthentication no", b"PasswordAuthentication yes"))
+        if desktop:
+            self.assertIn("Проверьте права", self.operation("status"))
+        else:
+            self.assertIn("password authentication is enabled", self.cli(command, ok=False))
+        prepare.SSH.write_bytes(original)
+        verify()
+        self.check_fixture()
+        Path("/report/result").write_text(json.dumps(expected))
+
+    def host(self):
+        self.select_host()
         system = Path("/etc/os-release")
         system.write_text("ID=unsupported\n")
         direct = [panel.HOST, "--mode", "preflight", "--server-public-ip", "192.0.2.9",
@@ -390,10 +444,16 @@ if __name__ == "__main__":
     case.folder = BASE / "journal"
     case.folder.mkdir(mode=0o700)
     case.mode("ok")
-    if case.case in ("reset", "host"):
+    if case.case in ("reset", "host", "host-cli", "host-gui"):
         with Path("/etc/machine-id").open("x") as machine:
             machine.write("1" * 32 + "\n")
-    if case.case == "egress":
+    if case.case in ("host-cli", "host-gui"):
+        prepare.initialize()
+        if case.case == "host-cli":
+            case.complete_host()
+        else:
+            case.open_tool("Установка по компонентам…", CONTEXT, CONFIG, case.complete_host, "Установка")
+    elif case.case == "egress":
         case.open_tool("Перенастройка стенда…", CONTEXT, CONFIG, case.egress, "Установка")
     elif case.case == "cache":
         case.open_tool("Локальные кэши…", CONTEXT, CONFIG, case.cache, "Установка")

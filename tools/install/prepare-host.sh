@@ -559,14 +559,16 @@ if [[ "$mode" == apply ]]; then
   trap 'rm -rf -- "$temporary_directory"' EXIT
   download_artifact go "$temporary_directory/go.tar.gz"
   rm -rf -- /usr/local/go
-  tar -xzf "$temporary_directory/go.tar.gz" -C /usr/local
+  # Мастер работает с umask 077. Только деревья общих инструментов должны
+  # оставаться доступны оператору без root, в том числе каталоги из архива.
+  (umask 022; tar -xzf "$temporary_directory/go.tar.gz" -C /usr/local)
   ln -sfn /usr/local/go/bin/go /usr/local/bin/go
   ln -sfn /usr/local/go/bin/gofmt /usr/local/bin/gofmt
 
   download_artifact node "$temporary_directory/node.tar.xz"
   rm -rf -- /usr/local/node
-  mkdir -p /usr/local/node
-  tar -xJf "$temporary_directory/node.tar.xz" -C /usr/local/node --strip-components=1
+  install -d -m 0755 /usr/local/node
+  (umask 022; tar -xJf "$temporary_directory/node.tar.xz" -C /usr/local/node --strip-components=1)
   for node_command in node npm npx corepack; do
     ln -sfn "/usr/local/node/bin/$node_command" "/usr/local/bin/$node_command"
   done
@@ -621,7 +623,7 @@ EOF
     ' /etc/rancher/k3s/config.yaml
   fi
   chmod 0600 /etc/rancher/k3s/config.yaml
-  cat >/etc/systemd/system/k3s.service <<'EOF'
+  install -m 0644 /dev/stdin /etc/systemd/system/k3s.service <<'EOF'
 [Unit]
 Description=Lightweight Kubernetes
 Documentation=https://docs.k3s.io/
@@ -656,6 +658,13 @@ EOF
 fi
 
 systemctl is-active --quiet k3s || fail 'k3s service is not active'
+# Проверка версии от root успешна даже при недоступности общих каталогов
+# для остальных пользователей. Учитываем права прохода по обоим деревьям.
+for directory in /usr/local/go /usr/local/go/bin /usr/local/node /usr/local/node/bin; do
+  [[ -d "$directory" && ! -L "$directory" ]] || fail "shared tool directory is absent: $directory"
+  permissions=$(stat -c '%a' "$directory")
+  (( (8#$permissions & 5) == 5 )) || fail "shared tool directory is inaccessible: $directory"
+done
 for command_name in certutil cosign dig docker go helm node npm kubectl nsc tsh yq; do
   command -v "$command_name" >/dev/null 2>&1 || fail "installed command is absent: $command_name"
 done
