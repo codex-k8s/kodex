@@ -2,6 +2,7 @@ package workload
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -346,13 +347,29 @@ func TestRuntimeImagePreparationAdmissionIdentity(t *testing.T) {
 	}
 }
 
-// TestRuntimeImagePreparationColdHandoff simulates a 59-second image pull across a controller restart.
+// TestRuntimeImagePreparationColdHandoff replays a 59-second image pull across a controller restart.
+// The isolated registry fixture may supply its verified manifest digest and measured duration.
 // The complete receipt must remain fresh through the last Kubernetes read before credential materialization.
-// TestRuntimeImagePreparationColdHandoff моделирует загрузку образа за 59 секунд с перезапуском контроллера.
+// TestRuntimeImagePreparationColdHandoff воспроизводит загрузку образа за 59 секунд с перезапуском контроллера.
+// Изолированный тест реестра может передать проверенный дайджест манифеста и измеренную длительность.
 // Квитанция должна оставаться свежей до последнего чтения Kubernetes перед выдачей учётных данных.
 func TestRuntimeImagePreparationColdHandoff(t *testing.T) {
+	pull := 59 * time.Second
+	measured := os.Getenv("KODEX_TEST_COLD_PULL_DURATION")
+	digest := os.Getenv("KODEX_TEST_COLD_PULL_DIGEST")
+	if measured != "" || digest != "" {
+		var err error
+		pull, err = time.ParseDuration(measured)
+		if err != nil || pull < 59*time.Second || pull >= 95*time.Second || digest == "" {
+			t.Fatal("invalid cold pull fixture")
+		}
+	}
 	synctest.Test(t, func(t *testing.T) {
 		manager, work := imagePreparationFixture(t)
+		if digest != "" {
+			work.RoleImage.Digest = digest
+			work.RoleImage.Reference = manager.config.PromotedRoleImageRepository + "@" + digest
+		}
 		work.DeadlineUnix = time.Now().Add(180 * time.Second).Unix()
 		var err error
 		work.InputDigest, err = work.Digest()
@@ -377,7 +394,7 @@ func TestRuntimeImagePreparationColdHandoff(t *testing.T) {
 			t.Fatal("cold preparation closed at the projection deadline", err)
 		}
 		restarted := &Manager{config: manager.config, client: client}
-		time.Sleep(28 * time.Second)
+		time.Sleep(pull - 31*time.Second)
 		started := metav1.Now()
 		time.Sleep(time.Second)
 		pod.Status.Phase = corev1.PodSucceeded

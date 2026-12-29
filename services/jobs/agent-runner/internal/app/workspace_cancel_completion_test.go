@@ -6,13 +6,16 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/callback"
@@ -70,6 +73,86 @@ func checkWorkspaceDiagnostic(t *testing.T, store, succeeded bool) {
 	if err := os.WriteFile(termination, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
+	runWorkspaceDiagnosticTurn(t, store, succeeded, termination, io.Discard)
+}
+
+// TestWorkspaceFailureAfterLogRemoval runs the failed join in another process, then reads
+// the original termination file only after process exit and removal of the stderr log.
+// TestWorkspaceFailureAfterLogRemoval воспроизводит отказ в другом процессе и читает
+// исходный файл завершения только после выхода процесса и удаления журнала stderr.
+func TestWorkspaceFailureAfterLogRemoval(t *testing.T) {
+	const marker = "KODEX_TEST_WORKSPACE_DIAGNOSTIC"
+	mode := os.Getenv(marker)
+	if mode == "child" || mode == "container-child" {
+		dir, err := os.Getwd()
+		if err != nil || !strings.HasPrefix(filepath.Base(filepath.Dir(dir)), t.Name()) {
+			t.Fatal("unexpected workspace diagnostic fixture directory")
+		}
+		termination := "termination"
+		if mode == "container-child" {
+			// В одноразовом контейнере один тестовый файл смонтирован дважды.
+			// Не допускаем запись в чужой файл завершения даже при ошибочном запуске.
+			actual, err := os.Stat(initializationTerminationPath)
+			fixture, fixtureErr := os.Stat("/synthetic-termination")
+			if os.Geteuid() != 10001 || err != nil || fixtureErr != nil || !os.SameFile(actual, fixture) || actual.Size() != 0 {
+				t.Fatal("unexpected workspace termination fixture")
+			}
+			termination = initializationTerminationPath
+		}
+		runWorkspaceDiagnosticTurn(t, true, true, termination, os.Stderr)
+		return
+	}
+	dir := t.TempDir()
+	child := "child"
+	record := filepath.Join(dir, "termination")
+	if mode == "container" {
+		child, record = "container-child", initializationTerminationPath
+	} else if err := os.WriteFile(record, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(dir, "stderr")
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "-test.run=^"+t.Name()+"$", "-test.timeout=15s")
+	cmd.Dir = dir
+	cmd.Env = []string{marker + "=" + child, "TMPDIR=" + dir, "GOMAXPROCS=2"}
+	cmd.Stderr = logFile
+	runErr := cmd.Run()
+	if err := logFile.Close(); err != nil || runErr != nil {
+		t.Fatal("workspace diagnostic subprocess failed", runErr, err)
+	}
+	if data, err := os.ReadFile(logPath); err != nil || !bytes.Contains(data, []byte(`"quiescence_stage":"EXECUTOR_JOIN"`)) {
+		t.Fatal("child did not log the executor join failure")
+	}
+	if err := os.Remove(logPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(logPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("fixture stderr still exists")
+	}
+	raw, err := os.ReadFile(record)
+	if err != nil || string(raw) != `{"schema":"kodex.workspace-quiescence-failure.v1","stage":"EXECUTOR_JOIN"}` {
+		t.Fatal("unsafe or missing executor join diagnostic after log removal")
+	}
+	if _, err := runtimecontract.DecodeWorkspaceQuiescence(raw); err == nil {
+		t.Fatal("executor diagnostic accepted as positive workspace join")
+	}
+}
+
+// runWorkspaceDiagnosticTurn checks the real callback sequence with an isolated termination
+// file and a second log destination for the subprocess fixture.
+// runWorkspaceDiagnosticTurn проверяет порядок обратных вызовов с изолированным файлом
+// завершения и дополнительным приёмником журнала для тестового процесса.
+func runWorkspaceDiagnosticTurn(t *testing.T, store, succeeded bool, termination string, trace io.Writer) {
+	t.Helper()
 	diagnostics, executions := 0, 0
 	input := acceptanceTurnFixture(t, "agent")
 	input.Provider = "opencode"
@@ -109,7 +192,7 @@ func checkWorkspaceDiagnostic(t *testing.T, store, succeeded bool) {
 	defer cancel()
 	var logs bytes.Buffer
 	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	slog.SetDefault(slog.New(slog.NewJSONHandler(io.MultiWriter(&logs, trace), nil)))
 	defer slog.SetDefault(previous)
 	runtime := turnRuntime{
 		logger: slog.Default(),
@@ -128,6 +211,9 @@ func checkWorkspaceDiagnostic(t *testing.T, store, succeeded bool) {
 			diagnostics++
 			if !store {
 				return os.ErrPermission
+			}
+			if termination == initializationTerminationPath {
+				return recordWorkspaceQuiescenceFailure(cause)
 			}
 			return writeWorkspaceQuiescenceFailure(termination, cause)
 		},
