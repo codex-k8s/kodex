@@ -1,4 +1,4 @@
-"""Сравнение планов CLI с окнами пробы. В Bubblewrap работает только модель API Kubernetes."""
+"""Сравнение шагов CLI с окнами пробы. В Bubblewrap работает только модель API Kubernetes."""
 
 import base64
 from datetime import datetime, timedelta, timezone
@@ -30,7 +30,7 @@ MANIFEST = "sha256:" + "f" * 64
 
 # Этот клиент не умеет исполнять переданную команду и читает только данные текущей пробы.
 CLIENT = r'''#!/usr/bin/python3 -IS
-import json, os, sys
+import base64, json, os, sys
 from pathlib import Path
 root = Path(__file__).parent
 config = Path("/home/s/.kube/config")
@@ -113,6 +113,100 @@ check(a[2] == "--request-timeout=20s")
 a = a[3:]
 if a == ["get", "namespace", "kodex-system", "-o", "jsonpath={.metadata.labels}"]:
     emit(namespaces["kodex-system"]["metadata"]["labels"])
+if (root / "reader-target").exists():
+    target = (root / "reader-target").read_text()
+    check(target in ("reader-cli", "reader-gui"))
+    state = root / target
+    name = "qa-reader-fixture"
+    namespace = "kodex-system"
+    selectors = ["-n", namespace, "get"]
+    resources = {"secret": "Secret", "configmap": "ConfigMap", "job": "Job", "pod": "Pod"}
+    uids = {kind: "20000000-0000-4000-8000-00000000000" + str(i)
+            for i, kind in enumerate(resources.values(), 1)}
+    labels = read("plan")["labels"]
+    values = {"admin-password": "a" * 64, "kodex_backup_reader": "b" * 64}
+
+    def trace(*action):
+        with (state / "actions").open("a") as stream:
+            print(*action, file=stream)
+
+    if a[0] == "create":
+        doc = json.load(sys.stdin)
+        kind = doc["kind"]
+        check(kind in ("Secret", "ConfigMap", "Job"))
+        check(doc["metadata"] == dict(namespace=namespace, name=name, labels=labels))
+        if a == ["create", "--dry-run=server", "-f", "-", "-o", "name"]:
+            check(kind == "Job")
+            trace("dry-run", kind)
+            (state / "preview").write_text(json.dumps(doc))
+            print("job.batch/" + name)
+            sys.exit(0)
+        check(a == ["create", "-f", "-", "-o", "jsonpath={.metadata.uid}"])
+        if kind == "Secret":
+            check(doc["immutable"] is True and doc["type"] == "Opaque")
+            check(doc.pop("data") == {k: base64.b64encode(v.encode()).decode() for k, v in values.items()})
+        elif kind == "ConfigMap":
+            check(doc["immutable"] is True and list(doc["data"]) == ["reconcile.sh"])
+        else:
+            check(doc == read(target + "/preview"))
+        trace("create", kind)
+        with (state / kind).open("x") as stream:
+            json.dump(doc, stream)
+        sys.stdout.write(uids[kind])
+        sys.exit(0)
+    if a == selectors + ["pods", "-l", "app.kubernetes.io/name=backup-controller", "-o",
+                         r'jsonpath={range .items[*]}{.status.phase}{"\n"}{end}']:
+        trace("check-consumers")
+        print("Succeeded")
+        sys.exit(0)
+    if a == selectors + ["pods", "-l", "batch.kubernetes.io/controller-uid=" + uids["Job"], "-o", "json"]:
+        trace("check-owner")
+        meta = dict(uid=uids["Pod"], namespace=namespace, labels=labels, name=name + "-pod",
+                    ownerReferences=[dict(kind="Job", uid=uids["Job"], controller=True)])
+        emit({"items": [dict(metadata=meta, status=dict(phase="Succeeded"))]})
+    if a == ["-n", namespace, "logs", "pod/" + name + "-pod", "-c", "reconcile", "--tail=20"]:
+        trace("read-logs")
+        print("PostgreSQL backup reader reconciliation verified")
+        sys.exit(0)
+    if a[:3] == selectors and a[3] == "secret" and a[5] == "-o" and a[6].startswith("jsonpath={.data."):
+        key = a[6][len("jsonpath={.data."):-1]
+        check(a[6] == "jsonpath={.data." + key + "}" and len(a) == 7)
+        trace("read-key", a[4], key)
+        if a[4] == name:
+            check((state / "Secret").exists() and key in values)
+            value = values[key]
+        elif (a[4], key) == ("kodex-postgresql-bootstrap", "password"):
+            value = values["admin-password"]
+        else:
+            check((a[4], key) == ("kodex-postgresql-runtime-credentials", "kodex_backup_reader"))
+            value = values[key] + "\n"
+        sys.stdout.write(base64.b64encode(value.encode()).decode())
+        sys.exit(0)
+    if a[:3] == selectors and a[4] in (name, name + "-pod"):
+        kind = resources[a[3].lower()]
+        check(a[4] == (name + "-pod" if kind == "Pod" else name))
+        if a[5:] == ["--ignore-not-found", "-o", "jsonpath={.metadata.uid}"]:
+            if (state / kind).exists():
+                sys.stdout.write(uids[kind])
+            sys.exit(0)
+        doc = read(target + "/" + ("Job" if kind == "Pod" else kind))
+        if a[5:] == ["-o", "jsonpath={.metadata.labels}"]:
+            emit(doc["metadata"]["labels"])
+        if a[5:] == ["-o", 'jsonpath={.metadata.uid}{"|"}{.metadata.resourceVersion}']:
+            sys.stdout.write(uids[kind] + "|42")
+            sys.exit(0)
+        if kind == "ConfigMap":
+            check(a[5:] == ["-o", r"jsonpath={.data.reconcile\.sh}"])
+            sys.stdout.write(doc["data"]["reconcile.sh"])
+            sys.exit(0)
+        check(kind == "Job" and a[5:] == ["-o", "json"])
+        doc["metadata"]["uid"] = uids[kind]
+        doc["spec"].update(completions=1, parallelism=1, suspend=False, completionMode="NonIndexed")
+        doc["status"] = dict(succeeded=1)
+        if mode == "retry":
+            trace("retry-drift")
+            doc["spec"]["backoffLimit"] = 1
+        emit(doc)
 check(a[0] == "-n" and a[2] == "get" and a[5:] == ["-o", 'jsonpath={.metadata.uid}{"|"}{.metadata.resourceVersion}'])
 if a[3] == "namespace":
     check(a[1] == a[4])
@@ -241,8 +335,102 @@ class RecoveryEquivalence(ObservationSandbox, unittest.TestCase):
             self.assertTrue((BASE / "changed").exists())
             self.assertNotIn("Задание создано", report)
             self.assertFalse(list(self.directory.glob("reader-apply-*.json*")))
+            self.reader_result(cli, output, generated, sha, table, button)
 
         self.window("Проба на отдельном стенде", drive)
+
+    def reader_result(self, cli, plan, generated, sha, table, button):
+        # Одинаковые исходные данные в двух независимых моделях кластера.
+        # Журнал отклонённого изменения выше остаётся на месте.
+        left, right = BASE / "reader-cli", BASE / "reader-gui"
+        folder = BASE / "success"
+        for path in (left, right, folder):
+            path.mkdir(mode=0o700)
+        target = BASE / "reader-target"
+        proof = BASE / "cli-receipt"
+        pins = ["--plan", plan, "--approved-plan-sha", sha]
+        apply = cli + ["apply", *pins, "--output", proof]
+        readback = cli + ["readback", *pins, "--receipt", proof]
+        target.write_text(left.name)
+        self.mode("normal")
+        self.assertEqual(json.loads(self.cli(apply)), dict(state="JOB_CREATED_NOT_VERIFIED"))
+        self.assertIn("BACKUP_READER_ATTEMPT_REQUIRES_READBACK", self.cli(apply, ok=False))
+        self.mode("retry")
+        self.assertIn("BACKUP_READER_JOB_SPEC_CHANGED", self.cli(readback, ok=False))
+        self.mode("normal")
+        result = json.loads(self.cli(readback))
+        self.assertEqual(result, dict(state="READER_AUTHENTICATION_VERIFIED", planSHA256=sha,
+                                     databases=["control_plane", "internal_rpc_authority"],
+                                     jobUID="20000000-0000-4000-8000-000000000003",
+                                     podUID="20000000-0000-4000-8000-000000000004"))
+        self.assertEqual(json.loads(self.cli(readback)), result)
+
+        def step(name, receipt=None):
+            self.fill("Шаг", panel.STEPS["reader-" + name])
+            self.frame.update_idletasks()
+            self.fill("Личный каталог (0700)", folder)
+            self.fill(panel.PARAMS["approved-plan-sha"][0], sha)
+            for key, path in (("plan", generated), ("receipt", receipt)):
+                if path:
+                    table.selection_set(key)
+                    with patch("tkinter.filedialog.askopenfilename", return_value=str(path)):
+                        button.invoke()
+            self.assertIn(sha, self.operation("review"))
+
+        target.write_text(right.name)
+        step("apply")
+        self.operation("apply", "cancel")
+        self.assertFalse(list(right.iterdir()))
+        report = self.operation("apply", "ok")
+        self.assertIn("Задание создано", report)
+        self.assertIn("Дождитесь завершения", self.operation("receipt"))
+        receipt, = folder.glob("reader-apply-*.json")
+        self.assertIn(receipt.name, report)
+        for suffix in ("", ".intent", ".secret", ".config", ".job"):
+            first, second = (Path(str(path) + suffix) for path in (proof, receipt))
+            for path in (first, second):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertTrue(all(c * 64 not in path.read_text() for c in "ab"))
+            self.assertTrue(first.read_bytes() == second.read_bytes(), "reader receipts differ")
+        step("apply")
+        self.assertNotIn("Задание создано", self.operation("apply", "ok"))
+        self.assertIn("Дождитесь завершения", self.operation("receipt"))
+        self.mode("retry")
+        step("readback", receipt)
+        self.assertNotIn("Исполнитель подтвердил", self.operation("apply", "ok"))
+        self.assertFalse(list(folder.glob("*.resolution.json")))
+        self.mode("normal")
+        step("readback", receipt)
+        self.assertIn("Исходная попытка подтверждена", self.operation("apply", "ok"))
+        step("readback", receipt)
+        self.assertIn("Исполнитель подтвердил шаг", self.operation("apply", "ok"))
+        step("apply")
+        self.assertIn("подтвердил завершение", self.operation("receipt"))
+        self.assertIn(sha, self.operation("review"))
+        self.assertIn("Повторный запуск не выполнялся", self.operation("apply", "ok"))
+        for item in ("actions", "preview", "Secret", "ConfigMap", "Job"):
+            self.assertTrue((left / item).read_bytes() == (right / item).read_bytes(), item)
+        self.assertEqual((right / "actions").read_text().splitlines(), [
+            "check-consumers", "dry-run Job", "read-key kodex-postgresql-bootstrap password",
+            "read-key kodex-postgresql-runtime-credentials kodex_backup_reader", "create Secret",
+            "read-key qa-reader-fixture admin-password", "read-key qa-reader-fixture kodex_backup_reader",
+            "create ConfigMap", "check-consumers", "create Job", "retry-drift",
+            "check-owner", "read-logs", "check-owner", "read-logs"])
+        # Отдельно проверяем, что новый путь квитанции не разрешает CLI
+        # повторить создание прежней цели или повторно прочитать ключи.
+        target.write_text(left.name)
+        self.assertIn("TARGET_ALREADY_EXISTS_READBACK_REQUIRED",
+                      self.cli(apply[:-1] + [BASE / "second"], ok=False))
+        self.assertEqual((left / "actions").read_text(), (right / "actions").read_text() + "check-consumers\n")
+        job = json.loads((right / "Job").read_bytes())["spec"]
+        self.assertEqual((job["backoffLimit"], job["activeDeadlineSeconds"]), (0, 180))
+        pod = job["template"]["spec"]
+        self.assertFalse(pod["automountServiceAccountToken"])
+        self.assertEqual(pod["serviceAccountName"], "backup-controller")
+        container, = pod["containers"]
+        self.assertIn(dict(name="KODEX_RUNTIME_CREDENTIAL_SCOPE", value="backup-reader"), container["env"])
+        self.assertEqual([item["key"] for volume in pod["volumes"] if "secret" in volume
+                          for item in volume["secret"]["items"]], ["kodex_backup_reader", "admin-password"])
 
     def restore(self):
         from tkinter import Text
