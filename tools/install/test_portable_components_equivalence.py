@@ -24,6 +24,7 @@ from pathlib import Path
 base = Path(sys.argv[0]).resolve().parent
 args = sys.argv[1:]
 if Path(sys.argv[0]).name == "helm":
+    assert os.environ["HELM_DRIVER"] == "secret"
     if args[0] == "pull":
         (Path(args[args.index("--destination")+1]) / "test.tgz").write_bytes(b"fixture-chart")
     else:
@@ -63,6 +64,10 @@ if (base / "mode").exists():
     command = args[4:]
     mode = (base / "mode").read_text()
     if command == ["get", "--raw=/readyz"]:
+        sys.exit(0)
+    if command[:5] == ["-n","cert-manager","get","secrets","-l"]:
+        release = "kodex-trust-manager" if mode.startswith("trust-") else "cert-manager"
+        assert command[5:] == ["owner=helm,name=" + release, "-o", "name"]
         sys.exit(0)
     if mode.startswith("trust-"):
         if command in (["get", "namespace", "cert-manager"],

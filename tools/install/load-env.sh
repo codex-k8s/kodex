@@ -76,3 +76,44 @@ kodex_require_env() {
     }
   done
 }
+
+# Для установки с записью выпусков поддерживается штатное хранилище
+# Secret. Другой драйвер может принять существующий выпуск за новую установку.
+kodex_helm_target() {
+  case "${HELM_DRIVER:-secret}" in
+    secret|secrets) ;;
+    *) fail 'Helm Secret storage is required; review the existing release before changing the driver' ;;
+  esac
+  unset -v "${!HELM_KUBE@}" HELM_DRIVER_SQL_CONNECTION_STRING
+  export HELM_DRIVER=secret HELM_KUBECONTEXT="$1" KUBECTL_KUBERC=false KUBERC=off
+}
+
+# Helm может пропустить повреждённую запись или вернуть предыдущую версию.
+# Отсутствие подтверждает только успешное чтение пустой описи этого выпуска.
+kodex_helm_status() {
+  local release=$1 namespace=$2 records record revision newest=0
+  local prefix="secret/sh.helm.release.v1.$release.v"
+  records=$(kubectl -n "$namespace" get secrets -l "owner=helm,name=$release" -o name 2>/dev/null) || return 1
+  if [[ -z "$records" ]]; then
+    printf 'absent\n'
+    return 0
+  fi
+  while IFS= read -r record; do
+    revision=${record#"$prefix"}
+    [[ "$revision" != "$record" && "$revision" =~ ^[1-9][0-9]{0,9}$ ]] || return 1
+    if ((revision > newest)); then newest=$revision; fi
+  done <<<"$records"
+  helm status "$release" --namespace "$namespace" -o json 2>/dev/null |
+    jq -er --arg name "$release" --arg ns "$namespace" --argjson version "$newest" '
+      select(.name == $name and .namespace == $ns and .version == $version) |
+      .info.status | strings | select(. != "absent")' 2>/dev/null
+}
+
+kodex_helm_require_ready() {
+  local release=$1 namespace=$2 status
+  status=$(kodex_helm_status "$release" "$namespace") || fail "Helm release history is unreadable: $release"
+  case "$status" in
+    absent|deployed|failed|uninstalled) ;;
+    *) fail "Helm release requires explicit recovery: $release" ;;
+  esac
+}

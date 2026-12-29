@@ -72,10 +72,9 @@ while (($# > 0)); do
 done
 
 [[ -n "$context" ]] || fail 'exact context is required'
-# Helm не использует обёртку kubectl. Чужие параметры подключения
-# не должны переопределять выбранную цель при прямом запуске или из мастера.
-unset -v "${!HELM_KUBE@}"
-export HELM_KUBECONTEXT="$context"
+# shellcheck source=../../tools/install/load-env.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../tools/install/load-env.sh"
+kodex_helm_target "$context"
 case "$monitoring_scope" in cluster|kodex) ;; *) fail 'monitoring scope is invalid' ;; esac
 if [[ -n "$kubeconfig" ]]; then
   [[ "$kubeconfig" == /* && -f "$kubeconfig" ]] || fail 'absolute kubeconfig is required'
@@ -191,18 +190,15 @@ download_chart() {
 }
 
 recover_interrupted_helm_release() {
-  local release=$1 namespace=$2 status_json status rollback_revision
-  if ! status_json=$(helm status "$release" --namespace "$namespace" -o json 2>/dev/null); then
-    return 0
-  fi
-  status=$(jq -er '.info.status' <<<"$status_json") ||
-    fail "Helm release status is unreadable: $release"
+  local release=$1 namespace=$2 phase=${3:-recover} status rollback_revision
+  status=$(kodex_helm_status "$release" "$namespace") || fail "Helm release history is unreadable: $release"
   case "$status" in
     pending-upgrade|pending-rollback)
       [[ "$release" != kodex-monitoring || "$monitoring_scope" != kodex ]] ||
         fail 'scoped monitoring requires explicit compatible recovery, not Helm history rollback'
       [[ "$release" != oauth2-control-center ]] ||
         fail 'proxy session backend requires explicit compatible recovery, not Helm history rollback'
+      [[ "$phase" != inspect ]] || return 0
       rollback_revision=$(helm history "$release" --namespace "$namespace" --max 20 -o json |
         jq -er '
           [.[] | select(.status == "deployed" or .status == "superseded")] |
@@ -211,9 +207,8 @@ recover_interrupted_helm_release() {
       helm rollback "$release" "$rollback_revision" --namespace "$namespace" \
         --wait --timeout 10m >/dev/null || fail "Helm rollback failed: $release"
       ;;
-    pending-install|pending-uninstall)
-      fail "Helm release requires explicit recovery: $release ($status)"
-      ;;
+    absent|deployed|failed|uninstalled) ;;
+    *) fail "Helm release requires explicit recovery: $release" ;;
   esac
 }
 
@@ -456,6 +451,18 @@ PY
   fi
 fi
 
+# Сверяем всю выбранную группу до изменения пространств, маршрутов и сертификатов.
+if [[ ( "$mode" == apply-monitoring || "$mode" == reconcile ) && "$include_grafana" == true ]]; then
+  recover_interrupted_helm_release kodex-monitoring observability inspect
+fi
+if [[ "$mode" == apply-surfaces || "$mode" == reconcile ]]; then
+  if [[ "$include_headlamp" == true ]]; then
+    recover_interrupted_helm_release kodex-headlamp platform-admin inspect
+  fi
+  for binding in "${secret_bindings[@]}"; do
+    recover_interrupted_helm_release "oauth2-${binding%%:*}" "${binding#*:}" inspect
+  done
+fi
 if [[ "$include_grafana" == true && "$mode" != readback ]]; then
   observability_namespace="$temporary_directory/observability-namespace.yaml"
   yq 'select(.metadata.name == "observability")' "$script_directory/namespaces.yaml" \

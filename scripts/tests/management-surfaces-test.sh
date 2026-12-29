@@ -68,9 +68,12 @@ surface_bootstrap_line=$(grep -n 'infra/management-surfaces/bootstrap.sh' "$dev_
   "$session_store_line" -lt "$surface_bootstrap_line" ]] ||
   fail 'local proxy session store is not reconciled before management surfaces'
 (
+  # shellcheck source=../../tools/install/load-env.sh
+  source "$repository_root/tools/install/load-env.sh"
+  kubectl() { printf 'secret/sh.helm.release.v1.oauth2-control-center.v3\n'; }
   helm() {
     case "$1" in
-      status) printf '{"info":{"status":"pending-upgrade"}}\n' ;;
+      status) printf '{"name":"oauth2-control-center","namespace":"kodex-system","version":3,"info":{"status":"pending-upgrade"}}\n' ;;
       history)
         printf '[{"revision":1,"status":"superseded"},{"revision":2,"status":"deployed"},{"revision":3,"status":"pending-upgrade"}]\n'
         ;;
@@ -78,13 +81,20 @@ surface_bootstrap_line=$(grep -n 'infra/management-surfaces/bootstrap.sh' "$dev_
       *) return 1 ;;
     esac
   }
+  [[ "$(kodex_helm_status oauth2-control-center kodex-system)" == pending-upgrade ]] || exit 1
+  # Из исполняемого сценария нужна только функция, без запуска установки.
+  # shellcheck source=/dev/null
   source <(sed -n '/^recover_interrupted_helm_release() {$/,/^}$/p' "$bootstrap")
-  if (recover_interrupted_helm_release oauth2-control-center kodex-system) 2>/dev/null; then
+  if reason=$(recover_interrupted_helm_release oauth2-control-center kodex-system 2>&1); then
     exit 1
   fi
+  [[ "$reason" == *'proxy session backend requires explicit compatible recovery'* ]]
 ) || fail 'Control Center session-store release accepted an incompatible Helm rollback'
+# Проверяем буквальные команды сценария до подстановки переменных.
+# shellcheck disable=SC2016
 routes_apply_line=$(grep -n 'kubectl apply --server-side --field-manager=kodex-management -f "$routes"' \
   "$bootstrap" | cut -d: -f1)
+# shellcheck disable=SC2016
 oauth2_upgrade_line=$(grep -n 'helm upgrade --install "oauth2-$surface"' "$bootstrap" | cut -d: -f1 | head -n 1)
 [[ -n "$routes_apply_line" && -n "$oauth2_upgrade_line" &&
   "$routes_apply_line" -lt "$oauth2_upgrade_line" ]] ||
@@ -209,6 +219,9 @@ cat >"$temporary_directory/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 arguments=" $* "
+if [[ "$arguments" == *' get secrets -l owner=helm,name='*' -o name ' ]]; then
+  exit 0
+fi
 if [[ "$*" == 'config current-context' ]]; then
   printf 'fixture-context\n'
   exit 0

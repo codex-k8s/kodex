@@ -122,6 +122,7 @@ def yaml(file, select="."):
 
 def helm():
     assert os.environ["HELM_KUBECONTEXT"] == "fixture"
+    assert os.environ["HELM_DRIVER"] == "secret"
     if args[0] == "pull":
         name = args[1].split("/")[-1] + "-" + arg("--version") + ".tgz"
         (Path(arg("--destination")) / name).write_bytes(b"fixture-chart")
@@ -246,6 +247,12 @@ def kubernetes():
         send("fixture")
     if cmd == ["get", "--raw=/readyz"]:
         record("ready")
+        send()
+    if cmd[:1] == ["-n"] and cmd[2:5] == ["get", "secrets", "-l"]:
+        assert cmd[1] in ("kodex-ci", "kodex-ci-deploy")
+        suffix = "build" if cmd[1] == "kodex-ci" else "deploy"
+        assert cmd[5] in ("owner=helm,name=kodex-" + suffix, "owner=helm,name=kodex-arc-" + suffix)
+        assert cmd[6:] == ["-o","name"]
         send()
     if cmd[:2] == ["version", "-o"]:
         send(dict(serverVersion=dict(minor="34")))

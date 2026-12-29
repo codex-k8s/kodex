@@ -28,15 +28,16 @@ def encode(raw):
 def release(status, storage="secrets"):
     name = "other" if status == "unrelated" else "teleport"
     damaged = status == "damaged"
-    if damaged or status == "unrelated":
+    revision = "2" if status == "stale" else "1"
+    if damaged or status in ("unrelated", "stale"):
         status = "deployed"
     data = dict(name=name, namespace="teleport", version=1, info=dict(status=status),
                 chart=dict(metadata=dict(name="teleport", version="1.0.0", apiVersion="v2")))
     raw = encode(gzip.compress(json.dumps(data).encode()))
     if damaged:
         raw = "invalid-fixture-content"
-    record = dict(apiVersion="v1", metadata=dict(namespace="teleport", name=f"sh.helm.release.v1.{name}.v1",
-                  labels=dict(owner="helm", name=name, status=status, version="1")))
+    record = dict(apiVersion="v1", metadata=dict(namespace="teleport", name=f"sh.helm.release.v1.{name}.v{revision}",
+                  labels=dict(owner="helm", name=name, status=status, version=revision)))
     if storage == "secrets":
         return record | dict(kind="Secret", type="helm.sh/release.v1", data=dict(release=encode(raw.encode())))
     return record | dict(kind="ConfigMap", data=dict(release=raw))
@@ -118,7 +119,7 @@ class Cluster(BaseHTTPRequestHandler):
         self.send(dict(kind="Status", reason="NotFound", status="Failure", code=404), 404)
 
 
-def check():
+def check(run):
     if Path.cwd() != Path("/src") or socket.if_nameindex() != [(1, "lo")]:
         raise RuntimeError("Isolation required")
     os.umask(0o077)
@@ -143,7 +144,7 @@ def check():
         thread = threading.Thread(target=api.serve_forever, daemon=True)
         thread.start()
         try:
-            exercise(api, origin, cert)
+            run(api, origin, cert)
         finally:
             api.shutdown()
             thread.join()
@@ -197,28 +198,32 @@ def exercise(api, origin, cert):
     run("deny-secrets", HELM_DRIVER="configmap")
 
 
+def run_fixture(self, entry, *paths):
+    args = ["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", "/usr", "/usr",
+            "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
+            "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--chdir", "/src", "--clearenv",
+            "--setenv", "HOME", HOME, "--setenv", "KUBECONFIG", HOME / "config",
+            "--setenv", "PATH", "/tools:/usr/bin:/bin", "--setenv", "GOMAXPROCS", "1"]
+    for name in ("helm", "kubectl", "yq"):
+        path = shutil.which(name)
+        self.assertTrue(path, name)
+        args.extend(["--ro-bind", path, "/tools/" + name])
+    for path in (*paths, Path(__file__).resolve()):
+        args.extend(["--ro-bind", path, "/src/" + str(path.relative_to(ROOT))])
+    args.extend(["/usr/bin/python3", "-B", "/src/tools/install/" + entry.name, "--fixture"])
+    result = subprocess.run(args, timeout=80, capture_output=True)
+    self.assertEqual(result.returncode, 0, result.stderr.decode()[-800:])
+    self.assertEqual(result.stdout.strip(), b"PASS")
+
+
 class PreviousHelm(unittest.TestCase):
     def test_existing_release_is_preserved(self):
-        args = ["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", "/usr", "/usr",
-                "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
-                "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--chdir", "/src", "--clearenv",
-                "--setenv", "HOME", HOME, "--setenv", "KUBECONFIG", HOME / "config",
-                "--setenv", "PATH", "/tools:/usr/bin:/bin", "--setenv", "GOMAXPROCS", "1"]
-        for name in ("helm", "kubectl", "yq"):
-            path = shutil.which(name)
-            self.assertTrue(path, name)
-            args.extend(["--ro-bind", path, "/tools/" + name])
-        for path in (BOOTSTRAP, Path(__file__).resolve()):
-            args.extend(["--ro-bind", path, "/src/" + str(path.relative_to(ROOT))])
-        args.extend([sys.executable, "-B", "/src/tools/install/" + Path(__file__).name, "--fixture"])
-        result = subprocess.run(args, timeout=80, capture_output=True)
-        self.assertEqual(result.returncode, 0, result.stderr.decode()[-800:])
-        self.assertEqual(result.stdout.strip(), b"PASS")
+        run_fixture(self, Path(__file__), BOOTSTRAP)
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--fixture"]:
-        check()
+        check(exercise)
         print("PASS")
     else:
         unittest.main()

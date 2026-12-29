@@ -31,10 +31,9 @@ done
 
 case "$mode" in preflight|apply|readback) ;; *) fail 'mode is invalid' ;; esac
 [[ -n "$context" ]] || fail 'exact Kubernetes context is required'
-# Helm не использует обёртку kubectl. Чужие параметры подключения
-# не должны переопределять выбранную цель при прямом запуске или из мастера.
-unset -v "${!HELM_KUBE@}"
-export HELM_KUBECONTEXT="$context"
+# shellcheck source=load-env.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/load-env.sh"
+kodex_helm_target "$context"
 [[ "$acme_email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] ||
   fail 'ACME email is invalid'
 [[ "$ingress_class" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] ||
@@ -67,6 +66,7 @@ if [[ "$mode" == preflight ]]; then
 fi
 
 if [[ "$mode" == apply ]]; then
+  kodex_helm_require_ready cert-manager cert-manager
   kubectl create namespace cert-manager --dry-run=client -o yaml |
     kubectl apply --server-side --field-manager=kodex-install -f - >/dev/null
   helm upgrade --install cert-manager "$archive" --namespace cert-manager \

@@ -23,10 +23,9 @@ while (($# > 0)); do
 done
 
 [[ -n "$expected_context" ]] || fail 'exact context is required'
-# Helm не использует обёртку kubectl. Чужие параметры подключения
-# не должны переопределять выбранную цель при прямом запуске или из мастера.
-unset -v "${!HELM_KUBE@}"
-export HELM_KUBECONTEXT="$expected_context"
+# shellcheck source=../../tools/install/load-env.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../tools/install/load-env.sh"
+kodex_helm_target "$expected_context"
 [[ "$mode" == preflight || "$mode" == apply-controllers || "$mode" == readback ]] ||
   fail 'mode is invalid'
 
@@ -117,6 +116,7 @@ require_ready_deployment_by_selector() {
 }
 
 if [[ "$mode" == apply-controllers ]]; then
+  kodex_helm_require_ready kodex-trust-manager cert-manager
   python3 "$script_directory/../../tools/install/ensure_namespace.py" --context "$expected_context" --namespace kodex-trust
 
   trust_chart=$(download_chart trust-manager)

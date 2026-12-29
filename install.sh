@@ -125,6 +125,9 @@ any_component_selected() {
   done
   return 1
 }
+if any_component_selected cert-manager trust management arc; then
+  kodex_helm_target "$KODEX_KUBE_CONTEXT"
+fi
 material_directory=${KODEX_MATERIAL_DIRECTORY:-$repository_root/.kodex-material}
 [[ "$material_directory" == /* ]] || material_directory="$repository_root/$material_directory"
 if component_selected host && [[ "$KODEX_INSTALL_MODE" != bare-metal ]]; then

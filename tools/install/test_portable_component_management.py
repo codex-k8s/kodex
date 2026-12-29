@@ -39,13 +39,14 @@ def yaml(path, expr):
 
 
 if Path(__file__).name == "helm":
+    assert os.environ["HELM_DRIVER"] == "secret"
     assert os.environ["HELM_KUBECONTEXT"] == "fixture"
     assert os.environ["KUBECONFIG"] == os.environ["KODEX_TARGET_KUBECONFIG"]
     if args[:2] == ["pull","oauth2-proxy"]:
         (Path(args[-1]) / "proxy.tgz").write_bytes(b"proxy")
         done()
     if args == ["status","oauth2-control-center","--namespace","kodex-system","-o","json"]:
-        done(dict(info=dict(status="deployed")))
+        done(dict(name="oauth2-control-center", namespace="kodex-system", version=2, info=dict(status="deployed")))
     if args[:3] == ["upgrade","--install","oauth2-control-center"]:
         assert args[4:7] == ["--namespace","kodex-system","--values"]
         assert args[8:] == ["--wait","--timeout","10m"] and (state / "routes").exists()
@@ -68,6 +69,10 @@ elif Path(__file__).name == "kubectl":
     if a[:1] == ["config"] or a[:2] == ["get","namespace"]:
         os.execv(base / "basic", [str(base / "basic"), *args])
     if a == ["get","--raw=/readyz"]:
+        done()
+    if a == ["-n","kodex-system","get","secrets","-l","owner=helm,name=oauth2-control-center","-o","name"]:
+        print("secret/sh.helm.release.v1.oauth2-control-center.v2")
+        print("secret/sh.helm.release.v1.oauth2-control-center.v1")
         done()
     if a == ["-n","default","get","service","kubernetes","-o","json"]:
         done(dict(spec=dict(clusterIP="10.43.0.1")))
