@@ -16,18 +16,17 @@ const props = defineProps<{
   canProbe: boolean;
   checking: boolean;
 }>();
-const emit = defineEmits<{ probe: [id: string] }>();
+const emit = defineEmits<{ refresh: []; probe: [id: string] }>();
 const modelId = ref("");
 const validId = computed(() => modelIdPattern.test(modelId.value.trim()));
 const pending = computed(
   () => props.checking || props.account.verification?.state === "PENDING",
 );
+const canRefresh = computed(() =>
+  accountAllows(props.account, "REFRESH_AUTHORIZATION"),
+);
 const canSubmit = computed(
-  () =>
-    props.canProbe &&
-    accountAllows(props.account, "REFRESH_AUTHORIZATION") &&
-    validId.value &&
-    !pending.value,
+  () => props.canProbe && canRefresh.value && validId.value && !pending.value,
 );
 const catalog = shallowRef<ModelCapabilityPage>();
 const loading = ref(false);
@@ -170,15 +169,25 @@ onScopeDispose(reset);
       </button>
     </template>
     <button
+      v-if="problem || catalog?.catalogStatus?.state === 'PENDING'"
       class="button"
       type="button"
       :disabled="pending || loading"
       @click="load()"
     >
+      {{ $t("routeReview.local.reload") }}
+    </button>
+    <button
+      v-else-if="canRefresh"
+      class="button"
+      type="button"
+      :disabled="pending || loading"
+      @click="emit('refresh')"
+    >
       {{ $t("routeReview.local.refresh") }}
     </button>
     <form
-      v-if="canProbe && accountAllows(account, 'REFRESH_AUTHORIZATION')"
+      v-if="canProbe && canRefresh"
       @submit.prevent="canSubmit && emit('probe', modelId.trim())"
     >
       <p>{{ $t("routeReview.local.manual") }}</p>

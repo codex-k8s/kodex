@@ -1733,7 +1733,14 @@ for (const width of [320, 390, 1440]) {
     let definitionKey = "";
     let sha256 = "";
     let providerId = "";
-    let phase = "UNVERIFIED_SOURCE";
+    let serverResult = "UNVERIFIED_SOURCE";
+    let phase = serverResult;
+    let refreshed = false;
+    let failProjection = false;
+    let releaseRefresh!: () => void;
+    const heldRefresh = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
     let writes = 0;
     let checks = 0;
     const consoleErrors: string[] = [];
@@ -1852,21 +1859,32 @@ for (const width of [320, 390, 1440]) {
         expect(route.request().headers()["if-match"]).toBe(
           `"${String(account.version)}"`,
         );
-        const probe = checks > 1;
+        expect(route.request().method()).toBe("POST");
+        const probe = route.request().postData() !== null;
         if (probe) {
           expect(route.request().postDataJSON()).toEqual({
             modelId: "llama/test",
           });
           phase = "NONE";
+        } else {
+          phase = serverResult;
+          if (phase === "NONE") {
+            await heldRefresh;
+            refreshed = true;
+            failProjection = true;
+          }
         }
         account = {
           ...account,
+          nextActions: refreshed
+            ? ["CONFIGURE_CREDENTIAL"]
+            : account.nextActions,
           version: account.version + 1,
           verification: {
             ref: "pverify_local_" + String(checks),
             accountVersion: account.version,
             credentialRevision: 1,
-            state: probe ? "VERIFIED" : "FAILED",
+            state: phase === "NONE" ? "VERIFIED" : "FAILED",
             scope: probe
               ? "MODEL_EXECUTION_PROBE"
               : "CREDENTIALED_CATALOG_REACHABILITY",
@@ -1875,7 +1893,9 @@ for (const width of [320, 390, 1440]) {
             completedAt: "2026-12-29T05:10:01Z",
             safeReason: probe
               ? "MODEL_PROBE_VERIFIED"
-              : "CREDENTIAL_VERIFICATION_FAILED",
+              : refreshed
+                ? "CREDENTIAL_REACHABILITY_VERIFIED"
+                : "CREDENTIAL_VERIFICATION_FAILED",
           },
         };
         await route.fulfill({ json: account });
@@ -1885,7 +1905,12 @@ for (const width of [320, 390, 1440]) {
       const query = new URL(route.request().url()).searchParams;
       expect(query.get("providerAccountRef")).toBe(accountRef);
       expect(query.get("providerDefinitionKey")).toBe(definitionKey);
-      const digest = "d".repeat(64);
+      if (failProjection) {
+        failProjection = false;
+        await route.fulfill({ json: { catalogDigest: "invalid" } });
+        return;
+      }
+      const digest = (refreshed ? "e" : "d").repeat(64);
       const ok = phase === "NONE";
       await route.fulfill({
         json: {
@@ -1906,9 +1931,11 @@ for (const width of [320, 390, 1440]) {
                   eligibleProviderAccountRefs: [accountRef],
                   defaultReasoningEffort: "",
                   reasoningEfforts: [],
-                  contextWindowTokens: 32768,
-                  maximumOutputTokens: 4096,
-                  inputModalities: ["text", "image"],
+                  contextWindowTokens: refreshed ? 65536 : 32768,
+                  maximumOutputTokens: refreshed ? 8192 : 4096,
+                  inputModalities: refreshed
+                    ? ["text", "audio"]
+                    : ["text", "image"],
                   outputModalities: ["text"],
                 },
               ]
@@ -1934,6 +1961,9 @@ for (const width of [320, 390, 1440]) {
     const modal = page.getByRole("dialog");
     const password = modal.locator('input[type="password"]');
     await expect(password).toHaveCount(0);
+    await expect(
+      modal.getByText(/полный адрес каталога с \/api\/v1\/models/),
+    ).toBeVisible();
     await modal.getByLabel("Базовый URL").fill(baseUrl + "/models/");
     await modal.getByRole("combobox").selectOption(api);
     const next = modal.getByRole("button", { name: "Проверить адрес" });
@@ -1970,14 +2000,18 @@ for (const width of [320, 390, 1440]) {
       modal.getByText(/не вернул совместимый список моделей/),
     ).toBeVisible();
     await expect(password).toHaveCount(0);
+    const updateModels = modal.getByRole("button", {
+      name: "Обновить список моделей",
+    });
+    await expect(
+      modal.getByRole("button", { name: "Проверить сейчас" }),
+    ).toHaveCount(0);
     for (const [failure, expression] of [
       ["AUTHORIZATION_REJECTED", /Сервер отклонил ключ/],
       ["UNAVAILABLE", /Не удалось подключиться к серверу/],
     ] as const) {
-      phase = failure;
-      await modal
-        .getByRole("button", { name: "Обновить список моделей" })
-        .click();
+      serverResult = failure;
+      await updateModels.click();
       await expect(modal.getByText(expression)).toBeVisible();
     }
     await modal.getByLabel("Точный ID модели").fill("llama/test");
@@ -1995,6 +2029,22 @@ for (const width of [320, 390, 1440]) {
     expect(
       await modal.evaluate((node) => node.scrollWidth <= node.clientWidth),
     ).toBe(true);
+    serverResult = "NONE";
+    try {
+      await updateModels.click();
+      await expect.poll(() => checks).toBe(5);
+      await expect(updateModels).toBeDisabled();
+      await expect(modal.getByText(/32768 \/ 4096/)).toHaveCount(0);
+    } finally {
+      releaseRefresh();
+    }
+    await modal
+      .getByRole("button", { name: "Повторить загрузку списка" })
+      .click();
+    await expect(modal.getByText(/65536 \/ 8192/)).toBeVisible();
+    await expect(modal.getByText(/text, audio \/ text/)).toBeVisible();
+    await expect(updateModels).toHaveCount(0);
+    await expect(modal.getByLabel("Точный ID модели")).toHaveCount(0);
     await modal.getByRole("button", { name: "Переавторизовать" }).click();
     await expect(modal.getByText(/передаются открытым текстом/)).toBeVisible();
     await expect(password).toHaveValue("");
@@ -2010,7 +2060,7 @@ for (const width of [320, 390, 1440]) {
       ),
     ).toBe(false);
     expect(writes).toBe(1);
-    expect(checks).toBe(2);
+    expect(checks).toBe(5);
     expect(consoleErrors).toEqual([]);
     expect(fixture.failures).toEqual([]);
   });

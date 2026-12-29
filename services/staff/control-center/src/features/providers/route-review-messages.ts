@@ -5,6 +5,8 @@ export const routeReviewMessages = {
       steps:
         "Укажите адрес и тип API. После проверки адреса подтвердите сетевой доступ. Ключ понадобится после публикации маршрута.",
       url: "Базовый URL",
+      urlHint:
+        "Можно вставить полный адрес каталога с /api/v1/models. Для подключения оставим /api/v1.",
       normalized: "Адрес для подключения — {url}",
       api: "Тип API",
       apiKey: "API-ключ",
@@ -28,6 +30,7 @@ export const routeReviewMessages = {
         "Если сервер не выдаёт список, введите точный ID модели для пробного запроса.",
       invalidModel: "Укажите допустимый ID модели длиной до 128 символов.",
       refresh: "Обновить список моделей",
+      reload: "Повторить загрузку списка",
       more: "Показать ещё",
       failure: {
         UNAVAILABLE:
@@ -88,6 +91,8 @@ export const routeReviewMessages = {
       steps:
         "Enter the endpoint and API type. Review the network addresses and approve access. You will need the key once the route is published.",
       url: "Base URL",
+      urlHint:
+        "You can paste the full catalog URL ending in /api/v1/models. The connection will use /api/v1.",
       normalized: "Connecting to {url}",
       api: "API type",
       apiKey: "API key",
@@ -112,6 +117,7 @@ export const routeReviewMessages = {
         "If the server does not list models, enter the exact model ID to send a test request.",
       invalidModel: "Enter a valid model ID of up to 128 characters.",
       refresh: "Refresh model list",
+      reload: "Retry loading the list",
       more: "Show more",
       failure: {
         UNAVAILABLE:

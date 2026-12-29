@@ -78,12 +78,16 @@ async function submit() {
           required
           :disabled="busy"
           maxlength="512"
-          placeholder="http://192.168.10.50:8080/v1"
+          placeholder="http://192.168.10.50:8080/api/v1"
+          :aria-describedby="formId + '-url-hint'"
           data-dialog-initial-focus
           autocomplete="off"
           spellcheck="false"
           :aria-invalid="invalidUrl || undefined"
         />
+        <small :id="formId + '-url-hint'">{{
+          $t("routeReview.local.urlHint")
+        }}</small>
         <small v-if="endpoint && endpoint !== baseUrl.trim()">{{
           $t("routeReview.local.normalized", { url: endpoint })
         }}</small>

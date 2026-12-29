@@ -980,16 +980,29 @@ function probeModel(account: ProviderAccount, modelId: string): void {
   void runAuthorizationAction((current) => store.verifyModel(current, modelId));
 }
 
-function verifyLocalModel(modelId: string): void {
+function canVerifyLocalAccount(): boolean {
   const account = authorizationAccount.value;
+  return (
+    !!account &&
+    account.state === "AUTHORIZED" &&
+    canAddLocal.value &&
+    localAuthorization.value &&
+    !replacingApiKey.value &&
+    accountAllows(account, "REFRESH_AUTHORIZATION") &&
+    account.verification?.state !== "PENDING" &&
+    !authorizationRecoveryPending.value &&
+    !busyRefs.value.includes(account.ref)
+  );
+}
+
+function refreshLocalModels(): void {
+  if (canVerifyLocalAccount()) void refreshAuthorization();
+}
+
+function verifyLocalModel(modelId: string): void {
   if (
-    !account ||
-    !canAddLocal.value ||
-    !localAuthorization.value ||
-    !authorizationDefinition.value?.modelProbeAvailable ||
-    !accountAllows(account, "REFRESH_AUTHORIZATION") ||
-    account.verification?.state === "PENDING" ||
-    busyRefs.value.includes(account.ref)
+    !canVerifyLocalAccount() ||
+    !authorizationDefinition.value?.modelProbeAvailable
   )
     return;
   void runAuthorizationAction((current) => store.verifyModel(current, modelId));
@@ -2076,6 +2089,7 @@ onBeforeUnmount(() => {
           <section v-else class="authorization-panel">
             <button
               v-if="
+                !localAuthorization &&
                 accountAllows(authorizationAccount, 'REFRESH_AUTHORIZATION')
               "
               class="button"
@@ -2169,8 +2183,12 @@ onBeforeUnmount(() => {
               "
               :key="authorizationAccount.ref"
               :account="authorizationAccount"
-              :checking="busyRefs.includes(authorizationAccount.ref)"
+              :checking="
+                authorizationRecoveryPending ||
+                busyRefs.includes(authorizationAccount.ref)
+              "
               :can-probe="authorizationDefinition?.modelProbeAvailable === true"
+              @refresh="refreshLocalModels"
               @probe="verifyLocalModel"
             />
           </section>
