@@ -1,6 +1,7 @@
 """Планы доверия и удержания заданий допуска в закрытом контуре без кластера."""
 
 from datetime import datetime, timedelta, timezone
+import base64
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 import portable_runner_delivery as runner
 import portable_trust_delivery as trust
+import test_portable_issuer_fixture as material
 from portable_operation import digest
 from test_portable_gui import descendants
 from test_portable_trust_fixture import BASE, CLIENT, CONFIG, CONTEXT, DesktopPair
@@ -23,7 +25,7 @@ EFFECT = BASE / "patch"
 WATCH = "authority-freshness-fixture"
 SIDECAR = "internal-rpc-authority-issuer"
 
-STUB = CLIENT + r'''
+STUB = CLIENT + material.CLIENT + r'''
 if a == ["config","current-context"]:
     emit("k3d-kodex")
 if a == ["get","namespace","kube-system","-o","json"]:
@@ -158,7 +160,7 @@ class DeliveryEquivalence(DesktopPair, unittest.TestCase):
                      trust.wizard.ROOT / DATA / "migration-job.yaml", BASE / "migration-job.yaml"], timeout=100)
 
     def test_issuer(self):
-        self.sandbox(__file__, "material", STUB)
+        material.sandbox(self, __file__, trust.wizard.ROOT, STUB)
 
     def test_hold(self):
         self.sandbox(__file__, "proof", STUB)
@@ -192,10 +194,22 @@ class DeliveryEquivalence(DesktopPair, unittest.TestCase):
         # Родительские каталоги точек монтирования создаёт bwrap в tmpfs.
         for path in (Path("infra"), Path("infra/public-ingress")):
             path.chmod(0o755)
+        material.ROLE_SQL.parent.mkdir(parents=True)
+        for path in material.ROLE_SQL.parents:
+            path.chmod(0o755)
+        material.ROLE_SQL.write_bytes((BASE / "role.sql").read_bytes())
+        material.ROLE_SQL.chmod(0o644)
+        self.cli(["git", "add", "services"])
+        self.cli(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                  "commit", "-qm", "Проверка роли"])
         self.cli(["git", "remote", "add", "origin", "https://github.com/codex-k8s/kodex.git"])
         directory = BASE / "material"
         directory.mkdir(mode=0o700)
         self.cli(["node", "--input-type=module", "-e", MATERIAL])
+        self.private = []
+        for name in ("postgresql-password","postgresql-dsn","private.jwk"):
+            raw = (directory / name).read_bytes()
+            self.private.extend((raw, base64.b64encode(raw)))
         self.fill("Подготовленные ключи (0700)", directory)
         return ["--material", directory, "--cluster-uid", uid(1), "--namespace-uid", uid(2), "--kubeconfig", CONFIG]
 
@@ -247,6 +261,7 @@ class DeliveryEquivalence(DesktopPair, unittest.TestCase):
             self.assertEqual(actual["publicTrustAppend"]["uid"], uid(6))
             for p in (BASE / "material").iterdir():
                 self.assertTrue(p.read_bytes() not in path.read_bytes() + message.encode() + result.encode())
+            self.verify_issuer(script, path, trust.fingerprint(actual))
             return
         phase = "apply" if tool == "proof" else "observe"
         self.fill("Шаг", module.STEPS[phase])
@@ -261,6 +276,70 @@ class DeliveryEquivalence(DesktopPair, unittest.TestCase):
             self.apply_sidecar(script, command, path)
         else:
             self.apply_hold(command, path, actual["target"])
+
+    def safe(self, message):
+        super().safe(message)
+        self.assertFalse(any(value in message.encode() for value in getattr(self, "private", ())))
+
+    def verify_issuer(self, script, path, sha):
+        def direct(step, status, message):
+            command = [*script, step, "--context", CONTEXT, "--kubeconfig", CONFIG, "--plan", CONSOLE]
+            if step != "preflight":
+                command.extend(("--evidence", CONSOLE.with_suffix(".jsonl")))
+            if step in ("apply", "activate-login"):
+                command.extend(("--material", BASE / "material", "--approved-plan-sha", sha))
+            result = self.cli(command, ok=bool(status))
+            if status:
+                data = json.loads(result)
+                self.assertEqual((data["status"],data["planSHA256"]), (status,sha))
+            else:
+                self.assertIn("ARTIFACT_RETENTION_ISSUER_", result)
+
+        def desktop(step, status, message):
+            self.fill("Шаг", trust.STEPS[step])
+            self.window.update()
+            self.choose("plan", path)
+            self.assertIn(sha, self.invoke("review"))
+            self.assertIn(message if status else "Результат не подтверждён", self.invoke("apply", True))
+
+        results = []
+        for side, run, plan in (("direct", direct, CONSOLE), ("desktop", desktop, path)):
+            db = material.Database()
+            try:
+                db.start(side, sha)
+                run("preflight", None, "")
+                db.migrate()
+                run("preflight", "ISSUER_ROLE_READY", "Роль издателя проверена")
+                self.mode("lost")
+                run("apply", None, "")
+                self.assertEqual(json.loads(material.STATE.read_bytes())["actions"], [material.SIGNER])
+                self.mode("ready")
+                run("status", "MATERIAL_PENDING", "Часть объектов ожидает доставки")
+                run("apply", "MATERIAL_STAGED", "Материал доставлен")
+                run("status", "MATERIAL_STAGED", "Материал доставлен")
+                db.login(False)
+                self.mode("replaced")
+                run("status", None, "")
+                self.mode("ready")
+                run("activate-login", "LOGIN_INITIALIZED", "Вход издателя подтверждён")
+                run("status", "LOGIN_INITIALIZED", "Вход издателя подтверждён")
+                run("activate-login", "LOGIN_INITIALIZED", "Вход издателя подтверждён")
+                run("status", "LOGIN_INITIALIZED", "Вход издателя подтверждён")
+                journal = plan.with_suffix(".jsonl")
+                entries = [json.loads(row) for row in journal.read_text().splitlines()]
+                events = [(row["type"], row["resource"]) for row in entries if "resource" in row]
+                self.assertEqual([kind for kind, _ in events], ["INTENT", "UNKNOWN", "ACK"] + 3*["INTENT", "ACK"])
+                results.append((db.result(), events))
+                db.revoke()
+                run("status", None, "")
+                self.assertEqual(json.loads(material.STATE.read_bytes())["actions"], results[-1][0])
+                for doc in (journal, *self.folder.glob("*")):
+                    if doc.is_file():
+                        self.assertFalse(any(value in doc.read_bytes() for value in self.private))
+                self.assertFalse((BASE / "unexpected").exists())
+            finally:
+                self.assertTrue(db.doCleanups())
+        self.assertEqual(results[0], results[1])
 
     def freshness(self):
         stage_public_source([(BASE / "migration-job.yaml", DATA / "migration-job.yaml")])
