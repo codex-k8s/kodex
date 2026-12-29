@@ -61,3 +61,26 @@ test("masks copied credentials and binary data inside tool result text", () => {
   assert.match(content, /"state":"ok"/);
   assert.match(content, /INLINE_DATA [0-9]+ bytes sha256:[a-f0-9]{64}/);
 });
+
+test("маскирует текстовые присваивания в ответах инструментов до сохранения", () => {
+  for (const field of ["token", "private_key", "signature", "X_API_KEY", "accessToken", "KODEX_DIAGNOSTIC_SECRET"]) {
+    const marker = "fixture-authorization-marker";
+    const content = `result: ${field} = "${marker} with spaces"\npublic=visible`;
+    const result = sanitizeModelInput({messages: [{role: "tool", content}]}, {});
+    assert.equal(result.status, "CAPTURED");
+    assert.equal(result.json.includes(marker), false, field);
+    assert.ok(result.json.includes("public=visible"));
+    assert.ok(result.json.includes("[REDACTED]"));
+  }
+});
+
+test("скрывает многострочный ключ целиком, даже если конец фрагмента отсутствует", () => {
+  for (const kind of ["PRIVATE KEY", "RSA PRIVATE KEY", "OPENSSH PRIVATE KEY"]) {
+    const prefix = `private_key=-----BEGIN ${kind}-----\nfixture-key-body\n`;
+    const content = `${prefix}-----END ${kind}-----\npublic=visible\n${prefix}`;
+    const result = sanitizeModelInput({messages: [{role: "tool", content}]}, {});
+    assert.equal(result.status, "CAPTURED");
+    assert.doesNotMatch(result.json, /fixture-key-body/);
+    assert.match(result.json, /public=visible/);
+  }
+});

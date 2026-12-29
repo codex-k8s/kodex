@@ -52,11 +52,21 @@ var modelInputSnapshotRead string
 //go:embed sql/model_input_snapshot_access.sql
 var modelInputSnapshotAccess string
 
+// modelInputPageSize caps the visible manifests, excluding the lookahead row.
+// modelInputPageSize ограничивает видимые манифесты без учёта строки для проверки следующей страницы.
 const modelInputPageSize = 30
 
 // formedPromptSecrets matches inline authentication and common standalone credentials.
 // formedPromptSecrets распознаёт реквизиты в строках аутентификации и распространённые отдельные токены.
-var formedPromptSecrets = regexp.MustCompile(`(?i)\b((?:authorization|proxy.authorization|cookie|set.cookie|api[ _-]?key|credentials?|(?:access|refresh|bot|session|id)[ _-]?token|password|passwd|secret|client[ _-]?secret|kodex[ _-]?diagnostic[ _-]?secret)\s*[:=]\s*)(?:Bearer\s+|Basic\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,;}\]]+)|\b(?:(?:Bearer|Basic)\s+[A-Za-z0-9._~+\/=:-]+|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{12,})\b|(?s:-----BEGIN [^-]+PRIVATE KEY-----.*?-----END [^-]+PRIVATE KEY-----)`)
+var formedPromptSecrets = regexp.MustCompile(`(?i)\b((?:authorization|proxy.authorization|cookie|set.cookie|api[ _-]?key|credentials?|(?:access|refresh|bot|session|id)[ _-]?token|password|passwd|secret|client[ _-]?secret|kodex[ _-]?diagnostic[ _-]?secret)\s*[:=]\s*)(?:Bearer\s+|Basic\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,;}\]]+)|\b(?:(?:Bearer|Basic)\s+[A-Za-z0-9._~+\/=:-]+|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{12,})\b`)
+
+// formedPromptPrivateKey consumes complete and truncated PEM blocks before assignments can strip their opening markers.
+// formedPromptPrivateKey удаляет полные и оборванные блоки PEM до того, как обработка присваиваний уберёт начало блока.
+var formedPromptPrivateKey = regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
+
+// formedPromptAssignment matches plain assignments outside URLs so adjacent public query parameters survive.
+// formedPromptAssignment распознаёт присваивания вне ссылок, сохраняя соседние открытые параметры URL.
+var formedPromptAssignment = regexp.MustCompile(`(?i)(^|[^?&\w])(?:(?:token|signature|private[_ -]?key|x[_ -]?api[_ -]?key)\s*[:=]\s*)(?:(?:Bearer|Basic)\s+)?(?:\[REDACTED\]|"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\s,;}\]]+)`)
 
 // formedPromptJWT matches compact signed tokens copied without an authorization label.
 // formedPromptJWT распознаёт компактные подписанные токены, скопированные без пометки авторизации.
@@ -72,13 +82,15 @@ var formedPromptCookieLine = regexp.MustCompile(`(?i)\b(?:cookie|set[-_ ]cookie)
 
 // formedPromptURLSecrets removes signed URL values and inline data from projected template text.
 // formedPromptURLSecrets удаляет значения из подписанных ссылок и встроенное содержимое в тексте шаблонов.
-var formedPromptURLSecrets = regexp.MustCompile(`(?i)([?&][^\s&=#]*(?:signature|credential|token|api[_-]?key|password|secret)[^\s&=#]*=)[^\s&#"'<>]+|\bdata:[^;,\s]+(?:;[^,\s]+)?,[^\s"'<>]+`)
+var formedPromptURLSecrets = regexp.MustCompile(`(?i)([?&][^\s&=#]*(?:signature|credential|token|private[_-]?key|api[_-]?key|password|secret)[^\s&=#]*=)[^\s&#"'<>]+|\bdata:[^;,\s]+(?:;[^,\s]+)?,[^\s"'<>]+`)
 
 // redactFormedPromptText preserves surrounding prose while removing recognizable credential and binary values.
 // redactFormedPromptText сохраняет текст вокруг распознаваемых реквизитов и двоичных значений.
 func redactFormedPromptText(text string) string {
+	text = formedPromptPrivateKey.ReplaceAllString(text, "[REDACTED]")
 	text = formedPromptQuotedSecrets.ReplaceAllString(text, `${1}"[REDACTED]"`)
 	text = formedPromptCookieLine.ReplaceAllString(text, "[REDACTED]")
+	text = formedPromptAssignment.ReplaceAllString(text, "${1}[REDACTED]")
 	text = formedPromptSecrets.ReplaceAllString(text, "[REDACTED]")
 	text = formedPromptJWT.ReplaceAllString(text, "[REDACTED]")
 	return formedPromptURLSecrets.ReplaceAllString(text, "${1}[REDACTED]")
@@ -149,7 +161,8 @@ func (repository *Repository) GetRunModelInputs(ctx context.Context, principal v
 	if err != nil {
 		return entity.ModelInputRead{}, concealAccessDenial(err, errs.ErrNotFound)
 	}
-	if err := repository.requireAccess(ctx, tx, current, "run.view", target); err != nil {
+	runUntil, err := repository.requireAccessUntil(ctx, tx, current, "run.view", target)
+	if err != nil {
 		return entity.ModelInputRead{}, concealAccessDenial(err, errs.ErrNotFound)
 	}
 	var active bool
@@ -161,11 +174,13 @@ func (repository *Repository) GetRunModelInputs(ctx context.Context, principal v
 	if !active {
 		return entity.ModelInputRead{}, errs.ErrNotFound
 	}
-	if err := repository.requireAccess(ctx, tx, current, "prompt.full.view", target); err != nil {
+	promptUntil, err := repository.requireAccessUntil(ctx, tx, current, "prompt.full.view", target)
+	if err != nil {
 		return entity.ModelInputRead{}, err
 	}
-	if !principal.InteractiveAuthenticationIsFresh(time.Now().UTC(), 5*time.Minute) {
-		return entity.ModelInputRead{}, errs.ErrFreshAuthenticationRequired
+	deadline := earlierAccessDeadline(runUntil, promptUntil)
+	if err := checkModelInputDisclosure(principal, deadline, time.Now()); err != nil {
+		return entity.ModelInputRead{}, err
 	}
 	limit := modelInputPageSize + 1
 	if filter.RequestRef != "" {
@@ -183,11 +198,17 @@ func (repository *Repository) GetRunModelInputs(ctx context.Context, principal v
 	for rows.Next() {
 		var item entity.ModelInputSnapshot
 		var body, formed []byte
+		var expiresAt time.Time
 		if rows.Scan(&item.RequestRef, &item.Phase, &item.Kind, &item.Status, &item.OccurredAt,
 			&item.RuntimeRevisionRef, &item.SessionRef, &item.TurnRef, &item.Provider, &item.Model,
-			&item.PartCount, &item.TotalBytes, &item.SHA256, &body, &formed) != nil {
+			&item.PartCount, &item.TotalBytes, &item.SHA256, &expiresAt, &body, &formed) != nil {
 			return entity.ModelInputRead{}, errs.ErrUnavailable
 		}
+		if expiresAt.IsZero() {
+			return entity.ModelInputRead{}, errs.ErrUnavailable
+		}
+		now := time.Now()
+		deadline = earlierAccessDeadline(deadline, now.Add(expiresAt.Sub(now)))
 		if filter.RequestRef == "" {
 			result.Items = append(result.Items, item)
 			continue
@@ -220,7 +241,22 @@ func (repository *Repository) GetRunModelInputs(ctx context.Context, principal v
 	if err := tx.Commit(ctx); err != nil {
 		return entity.ModelInputRead{}, errs.ErrUnavailable
 	}
+	if err := checkModelInputDisclosure(principal, deadline, time.Now()); err != nil {
+		return entity.ModelInputRead{}, err
+	}
 	return result, nil
+}
+
+// checkModelInputDisclosure guards both the query and its release after commit against expiry of access, retention or interactive authentication.
+// checkModelInputDisclosure проверяет сроки доступа, хранения и интерактивного входа перед запросом и перед выдачей после фиксации транзакции.
+func checkModelInputDisclosure(principal value.Principal, deadline, now time.Time) error {
+	if !deadline.IsZero() && !now.Before(deadline) {
+		return errs.ErrNotFound
+	}
+	if !principal.InteractiveAuthenticationIsFresh(now, 5*time.Minute) {
+		return errs.ErrFreshAuthenticationRequired
+	}
+	return nil
 }
 
 // formedModelInputPart reads existing historical assembly bytes and applies a stable redaction before pagination.

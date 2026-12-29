@@ -3,9 +3,12 @@ package platform
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
 
 // TestRedactFormedPromptText removes credentials and file data embedded in historical markup.
@@ -42,5 +45,51 @@ func TestFormedModelInputPartSizeLimit(t *testing.T) {
 	part, err := formedModelInputPart(&snapshot, formed, 0)
 	if err != nil || len(part) != 0 || snapshot.Status != "SIZE_LIMIT" || snapshot.PartCount != 0 || snapshot.TotalBytes != int64(len(formed)) || snapshot.SHA256 != "" {
 		t.Fatalf("formed snapshot overflow returned invalid manifest or bytes: status=%q size=%d err=%v", snapshot.Status, snapshot.TotalBytes, err)
+	}
+}
+
+// TestFormedPromptAssignments checks plain text redaction with the same markers as the native adapter.
+// TestFormedPromptAssignments проверяет маскирование обычного текста теми же маркерами, что и нативный адаптер.
+func TestFormedPromptAssignments(t *testing.T) {
+	for _, field := range []string{"token", "private_key", "signature", "X_API_KEY", "accessToken", "KODEX_DIAGNOSTIC_SECRET"} {
+		const marker = "fixture-authorization-marker"
+		text := "result: " + field + " = \"" + marker + " with spaces\"\npublic=visible"
+		clean := redactFormedPromptText(text)
+		if strings.Contains(clean, marker) || !strings.Contains(clean, "public=visible") || !strings.Contains(clean, "[REDACTED]") {
+			t.Errorf("invalid assignment redaction for %s", field)
+		}
+	}
+}
+
+// TestModelInputDisclosureDeadline checks that a successful preflight cannot release expired content even with a fresh identity.
+// TestModelInputDisclosureDeadline проверяет, что после успешной начальной проверки даже свежий вход не разрешает выдачу истёкшего снимка.
+func TestModelInputDisclosureDeadline(t *testing.T) {
+	started := time.Now()
+	principal := value.Principal{CredentialAuthenticatedAt: started.Add(-5 * time.Minute), CredentialACR: "interactive", CredentialAMR: []string{"pwd"}}
+	deadline := started.Add(time.Second)
+	if err := checkModelInputDisclosure(principal, deadline, started); err != nil {
+		t.Fatalf("valid initial access refused: %v", err)
+	}
+	if err := checkModelInputDisclosure(principal, deadline, started.Add(time.Nanosecond)); err != errs.ErrFreshAuthenticationRequired {
+		t.Fatalf("expired authentication returned %v", err)
+	}
+	principal.CredentialAuthenticatedAt = started
+	if err := checkModelInputDisclosure(principal, deadline, deadline); err != errs.ErrNotFound {
+		t.Fatalf("expired access or retention returned %v", err)
+	}
+	if err := checkModelInputDisclosure(principal, time.Time{}, deadline); err != nil {
+		t.Fatalf("unbounded access refused: %v", err)
+	}
+}
+
+// TestFormedPromptPrivateKey removes complete and truncated multiline key blocks without suppressing adjacent public fields.
+// TestFormedPromptPrivateKey удаляет полные и оборванные многострочные блоки ключей, сохраняя соседние открытые поля.
+func TestFormedPromptPrivateKey(t *testing.T) {
+	for _, kind := range []string{"PRIVATE KEY", "RSA PRIVATE KEY", "OPENSSH PRIVATE KEY"} {
+		prefix := "private_key=-----BEGIN " + kind + "-----\nfixture-key-body\n"
+		clean := redactFormedPromptText(prefix + "-----END " + kind + "-----\npublic=visible\n" + prefix)
+		if strings.Contains(clean, "fixture-key-body") || !strings.Contains(clean, "public=visible") {
+			t.Errorf("invalid multiline key redaction for %s", kind)
+		}
 	}
 }
