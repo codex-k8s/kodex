@@ -516,6 +516,15 @@ class RepositoryInventoryTest(unittest.TestCase):
             self.assertEqual(self.entries["tools/install/portable_local_secret.py", mode],
                              self.paths["tools/dev/runtime-secret-maintenance.sh"])
 
+    def test_catalog_recovery_binds_both_paths_to_the_existing_migration(self):
+        desk = "tools/install/portable_maintenance.py"
+        cli = "tools/release/control-plane-migration.mjs"
+        flag = "--artifact-grant-catalog-recovery-sha"
+        mode = "apply-artifact-grant-catalog"
+        self.assertIn(flag, surface(cli, (ROOT / cli).read_text())[1])
+        self.assertIn(flag, scan(desk, (ROOT / desk).read_text())[2])
+        self.assertEqual(self.entries[desk, "artifact-grant-catalog"], self.entries[cli, mode])
+
     def test_database_panel_covers_all_migration_identities_and_the_reviewed_acl(self):
         desk = "tools/install/portable_database.py"
         self.assertEqual(self.entries[desk, "check"], self.entries[CONTROL, "check"])
