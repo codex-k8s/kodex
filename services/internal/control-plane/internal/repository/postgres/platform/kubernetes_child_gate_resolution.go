@@ -92,7 +92,7 @@ func (repository *Repository) resolveKubernetesChildGate(ctx context.Context, tx
 	if !contains(visible.NextActions, "RESOLVE_GATE") {
 		return empty, true, errs.ErrForbidden
 	}
-	if err := repository.projectOwnerGateScope(ctx, tx, current, &visible, true); err != nil {
+	if _, err := repository.projectOwnerGateScope(ctx, tx, current, &visible, true); err != nil {
 		return empty, true, err
 	}
 	snapshot, err := kubernetesOperationSnapshotDigestFromClaim(owner, fenceDigest, generation)

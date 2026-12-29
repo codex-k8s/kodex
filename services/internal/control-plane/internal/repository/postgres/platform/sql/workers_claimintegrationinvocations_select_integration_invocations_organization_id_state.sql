@@ -17,6 +17,45 @@ JOIN control_plane.runs root ON root.id=r.root_run_id
 JOIN control_plane.subjects initiator ON initiator.id=root.initiated_by
 LEFT JOIN control_plane.integration_credential_revisions cr ON cr.id=c.credential_revision_id AND c.credential_policy='PROJECT_SHARED'
 LEFT JOIN control_plane.integration_approval_scopes approval ON approval.id=i.approval_scope_id
+-- После завершения хода порядок завершения и решения влияет на состояние корня,
+-- но не отменяет проверку полномочий, редакции и намерения перед внешней записью.
+CROSS JOIN LATERAL (
+  SELECT
+    n.state='SUCCEEDED' AND (root.state='WAITING_HUMAN' OR (
+      root.state='RUNNING' AND n.finished_at IS NOT NULL AND EXISTS (
+        -- Отрицательное решение другого Gate уже поставило continuation в очередь.
+        -- Только exact native continuation без writer допускает завершение одобренного effect.
+        SELECT 1 FROM control_plane.run_edges continuation
+        JOIN control_plane.run_nodes queued ON queued.id=continuation.target_node_id
+          AND queued.organization_id=i.organization_id AND queued.root_run_id=root.id
+          AND queued.run_id=r.id AND queued.parent_node_id=n.id AND queued.agent_id=n.agent_id
+          AND queued.type='AGENT_EXECUTION' AND queued.state='QUEUED' AND queued.attempt=n.attempt+1
+        JOIN control_plane.session_turns turn ON turn.id=queued.turn_id
+          AND turn.session_id=r.session_id AND turn.run_id=r.id AND turn.state='QUEUED'
+        JOIN control_plane.session_storage storage ON storage.session_id=r.session_id
+          AND storage.organization_id=i.organization_id AND storage.state='LIVE'
+          AND storage.native_checkpoint IS NOT NULL AND storage.native_writer_lease_ref IS NULL
+        WHERE continuation.organization_id=i.organization_id AND continuation.root_run_id=root.id
+          AND continuation.source_node_id=n.id AND continuation.type='CONTINUES'
+      )
+    )) AND EXISTS (
+      SELECT 1 FROM control_plane.owner_gates approved_gate
+      WHERE approved_gate.integration_invocation_id=i.id
+        AND approved_gate.organization_id=i.organization_id
+        AND approved_gate.root_run_id=r.root_run_id
+        AND approved_gate.project_id IS NOT DISTINCT FROM r.project_id
+        AND approved_gate.state='APPROVED'
+    ) AS awaiting_result,
+    r.project_id IS NOT NULL AND i.risk<>'READ'
+      AND NOT ($5::boolean OR $7::boolean OR $9::boolean) AND c.definition_key<>'email'
+      AND ((r.id=root.id AND root.target_type='AGENT' AND root.workflow_version_id IS NULL
+          AND i.approval_policy IN ('HUMAN_EACH_EFFECT','HUMAN_SCOPED'))
+        OR (i.approval_policy='HUMAN_EACH_EFFECT' AND root.target_type='WORKFLOW' AND EXISTS (
+          SELECT 1 FROM control_plane.workflow_versions version
+          WHERE version.id=root.workflow_version_id AND version.organization_id=i.organization_id
+            AND version.spec->>'ExecutionMode'='SERVER_DAG_V1'
+        ))) AS ordinary_write
+) resumed
 WHERE i.organization_id=$1::uuid
   AND (c.definition_key='ssh-compose')=$5::boolean
   AND (c.definition_key='kubernetes-managed')=$7::boolean
@@ -51,9 +90,10 @@ WHERE i.organization_id=$1::uuid
       AND ((n.state='QUEUED' AND n.finished_at IS NULL
           AND (r.state='RUNNING' OR (r.id=root.id AND r.state='WAITING_HUMAN')))
         OR (n.state='SUCCEEDED' AND (r.state='SUCCEEDED' OR r.id=root.id) AND n.finished_at IS NOT NULL
-          AND root.state='RUNNING' AND NOT EXISTS (SELECT 1 FROM control_plane.run_edges continuation
+          AND ((resumed.ordinary_write AND resumed.awaiting_result)
+            OR (root.state='RUNNING' AND NOT EXISTS (SELECT 1 FROM control_plane.run_edges continuation
             WHERE continuation.organization_id=i.organization_id AND continuation.root_run_id=root.id
-              AND continuation.source_node_id=n.id AND continuation.type='CONTINUES'))
+              AND continuation.source_node_id=n.id AND continuation.type='CONTINUES'))))
         OR (n.state='FAILED' AND r.state='FAILED' AND n.finished_at IS NOT NULL
           AND n.safe_error_code='PROVIDER_UNAVAILABLE' AND r.safe_error_code=n.safe_error_code)))
     OR (
@@ -189,31 +229,8 @@ WHERE i.organization_id=$1::uuid
           AND intent.value->>'originBusinessAttempt'=n.workflow_business_attempt::text
       )))
   ) OR (
-    n.state='SUCCEEDED' AND (root.state='WAITING_HUMAN' OR (
-      root.state='RUNNING' AND n.finished_at IS NOT NULL AND EXISTS (
-        -- Отрицательное решение другого Gate уже поставило continuation в очередь.
-        -- Только exact native continuation без writer допускает завершение одобренного effect.
-        SELECT 1 FROM control_plane.run_edges continuation
-        JOIN control_plane.run_nodes queued ON queued.id=continuation.target_node_id
-          AND queued.organization_id=i.organization_id AND queued.root_run_id=root.id
-          AND queued.run_id=r.id AND queued.parent_node_id=n.id AND queued.agent_id=n.agent_id
-          AND queued.type='AGENT_EXECUTION' AND queued.state='QUEUED' AND queued.attempt=n.attempt+1
-        JOIN control_plane.session_turns turn ON turn.id=queued.turn_id
-          AND turn.session_id=r.session_id AND turn.run_id=r.id AND turn.state='QUEUED'
-        JOIN control_plane.session_storage storage ON storage.session_id=r.session_id
-          AND storage.organization_id=i.organization_id AND storage.state='LIVE'
-          AND storage.native_checkpoint IS NOT NULL AND storage.native_writer_lease_ref IS NULL
-        WHERE continuation.organization_id=i.organization_id AND continuation.root_run_id=root.id
-          AND continuation.source_node_id=n.id AND continuation.type='CONTINUES'
-      )
-    )) AND EXISTS (
-      SELECT 1 FROM control_plane.owner_gates approved_gate
-      WHERE approved_gate.integration_invocation_id=i.id
-        AND approved_gate.organization_id=i.organization_id
-        AND approved_gate.root_run_id=r.root_run_id
-        AND approved_gate.project_id IS NOT DISTINCT FROM r.project_id
-        AND approved_gate.state='APPROVED'
-    )
+    -- Прочие адаптеры и прежние процессы сохраняют собственный протокол выдачи.
+    resumed.awaiting_result AND NOT resumed.ordinary_write
   ) OR (
     n.state='SUCCEEDED' AND n.finished_at IS NOT NULL AND n.owner_rework_gate_id IS NOT NULL
     AND i.risk='READ' AND i.approval_policy='NONE' AND NOT i.mailbox_gate_required

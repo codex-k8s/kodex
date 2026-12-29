@@ -103,9 +103,18 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 	}
 	execute(t, command.ChangeIntegrationGrant, owner, "grant", &currentConnection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, CapabilityKey: "github.pull_request.review.create", AgentRef: agent.Ref, Enabled: true, ApprovalPolicy: "HUMAN_EACH_EFFECT"})
 	previousInvocation := ""
-	for _, decision := range []string{"NO_GATE", "APPROVE_EVICTED", "APPROVE_THEN_TIMEOUT", "APPROVE_THEN_EXITED", "APPROVE_INTERRUPTED", "APPROVE_LATE_CHECKPOINT", "APPROVE", "APPROVE_STOPPED", "APPROVE_THEN_STOPPED", "APPROVE_THEN_COMPLETE", "APPROVE_FAILED", "REJECT", "CANCEL", "CANCEL_WITH_PENDING_WRITE", "CANCEL_WITH_UNKNOWN_WRITE", "EMPTY_REJECT", "TERMINAL", "APPROVE_LONG_INLINE", "APPROVE_LARGE", "APPROVE_EARLY_ALIAS", "APPROVE_NEW_INTENT", "APPROVE_UNKNOWN_ALIAS", "EXPIRED_ALIAS"} {
+	for _, decision := range []string{"NO_GATE", "APPROVE_EVICTED", "APPROVE_THEN_TIMEOUT", "APPROVE_THEN_EXITED", "APPROVE_INTERRUPTED", "APPROVE_LATE_CHECKPOINT", "APPROVE", "APPROVE_STOPPED", "APPROVE_THEN_STOPPED", "APPROVE_THEN_COMPLETE", "APPROVE_FAILED", "REJECT", "CANCEL", "CANCEL_WITH_PENDING_WRITE", "CANCEL_WITH_UNKNOWN_WRITE", "EMPTY_REJECT", "TERMINAL", "APPROVE_LONG_INLINE", "APPROVE_LARGE", "APPROVE_EARLY_ALIAS", "APPROVE_NEW_INTENT", "APPROVE_UNKNOWN_ALIAS", "EXPIRED_ALIAS", "APPROVE_REVOKED", "APPROVE_REVOKED_STOPPED"} {
 		t.Run(decision, func(t *testing.T) {
-			run := execute(t, command.LaunchRun, owner, decision+"-run", nil, command.LaunchRunInput{ProjectRef: project.Ref, Title: "Feedback effect", Task: "Preserve canonical input", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
+			actor := owner
+			var launch *entity.AccessBinding
+			if strings.HasPrefix(decision, "APPROVE_REVOKED") {
+				var subject string
+				access := entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref}
+				actor, subject = previewAuthorityActor(t, ctx, r, service, owner, "feedback-author-"+decision, []string{"project.view", "agent.view", "run.view", "gate.resolve"}, access)
+				launch = previewAuthorityGrant(t, ctx, service, owner, "feedback-launch-"+decision, subject, []string{"agent.launch"}, access)
+				previewAuthorityGrant(t, ctx, service, owner, "feedback-integration-"+decision, subject, []string{"integration.view", "integration.manage"}, entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "INTEGRATION", ResourceRef: connection.Ref})
+			}
+			run := execute(t, command.LaunchRun, actor, decision+"-run", nil, command.LaunchRunInput{ProjectRef: project.Ref, Title: "Feedback effect", Task: "Preserve canonical input", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
 			claimed := execute(t, command.ClaimExecution, worker, decision+"-origin", nil, command.LeaseInput{WorkloadInstance: "feedback-runtime", Limit: 1}).RuntimeItems
 			if len(claimed) != 1 {
 				t.Fatal("origin was not claimed")
@@ -212,7 +221,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				"APPROVE_THEN_EXITED": "i18n:RUNTIME_WORKLOAD_EXITED", "APPROVE_INTERRUPTED": runtimeInterruptedSummary,
 				"APPROVE_LATE_CHECKPOINT": "i18n:RUNTIME_PROVIDER_UNAVAILABLE",
 			}[decision]
-			stopped := decision == "APPROVE_STOPPED" || decision == "APPROVE_THEN_STOPPED" || interruption != ""
+			stopped := decision == "APPROVE_STOPPED" || decision == "APPROVE_REVOKED_STOPPED" || decision == "APPROVE_THEN_STOPPED" || interruption != ""
 			stopRuntime := func() {
 				f := &workflowRecoveryRegression{t: t, ctx: ctx, pool: pool, repository: r, service: service, owner: owner, worker: worker, runRef: run.Ref}
 				if interruption != "" {
@@ -227,7 +236,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 						}
 					}
 					if decision == "APPROVE_LATE_CHECKPOINT" {
-						pending, err := service.GetOwnerGate(ctx, owner, stringMap(invocation, "gateRef"))
+						pending, err := service.GetOwnerGate(ctx, actor, stringMap(invocation, "gateRef"))
 						if err != nil || pending.State != "OPEN" || len(f.claims("feedback-no-checkpoint")) != 0 {
 							t.Fatal("missing initial checkpoint dropped the approval or issued another writer", err)
 						}
@@ -249,7 +258,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 			} else if !early && !stopped && decision != "APPROVE_THEN_COMPLETE" {
 				completeOrigin()
 			}
-			gate, err := service.GetOwnerGate(ctx, owner, stringMap(invocation, "gateRef"))
+			gate, err := service.GetOwnerGate(ctx, actor, stringMap(invocation, "gateRef"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -323,14 +332,32 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				}
 				return
 			}
-			if err := mutate(owner, "feedback-stale-"+decision, gate.Version+1); !errors.Is(err, errs.ErrVersionMismatch) {
+			if err := mutate(actor, "feedback-stale-"+decision, gate.Version+1); !errors.Is(err, errs.ErrVersionMismatch) {
 				t.Fatalf("stale decision accepted: %v", err)
 			}
-			resolved := execute(t, command.ResolveOwnerGate, owner, decision+"-resolve", &gate.Version, payload)
+			resolved := execute(t, command.ResolveOwnerGate, actor, decision+"-resolve", &gate.Version, payload)
 			if resolved.Gate.DecisionComment != comment || resolved.Gate.Version != gate.Version+1 {
 				t.Fatal("owner gate lost exact decision")
 			}
-			execute(t, command.ResolveOwnerGate, owner, decision+"-resolve", &gate.Version, payload)
+			execute(t, command.ResolveOwnerGate, actor, decision+"-resolve", &gate.Version, payload)
+			if launch != nil {
+				execute(t, command.RevokeAccessBinding, owner, decision+"-revoke-launch", &launch.Version, command.AccessBindingInput{BindingRef: launch.Ref})
+				for range 2 {
+					if work, err := service.ClaimIntegrationInvocations(ctx, gateway, "feedback-revoked", 1); err != nil || len(work) != 0 {
+						t.Fatalf("revoked agent launch admitted %d leases: %v", len(work), err)
+					}
+				}
+				state, err := service.GetIntegrationInvocation(ctx, worker, stringMap(invocation, "invocationRef"))
+				if err != nil || stringMap(state, "state") != "FAILED" || stringMap(state, "safeErrorCode") != integrationNotStarted || stringMap(state, "effectReceiptRef") != "" {
+					t.Fatal("revocation left an approved action unsettled", err)
+				}
+				models := execute(t, command.ClaimExecution, worker, decision+"-resume", nil, command.LeaseInput{WorkloadInstance: "feedback-runtime", Limit: 1}).RuntimeItems
+				current, err := service.GetRun(ctx, actor, run.Ref)
+				if err != nil || len(models) != 0 || current.State != "FAILED" {
+					t.Fatalf("revoked run did not close: models=%d state=%s error=%v", len(models), current.State, err)
+				}
+				return
+			}
 			if stopped && strings.HasPrefix(decision, "APPROVE_THEN_") {
 				stopRuntime()
 			} else if decision == "APPROVE_THEN_COMPLETE" {

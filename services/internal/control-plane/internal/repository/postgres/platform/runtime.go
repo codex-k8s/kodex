@@ -752,6 +752,21 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			if !originAllowed {
 				return commandOutcome{}, errs.ErrForbidden
 			}
+			// A continuation or a replacement lease in a direct chat requires current launch authority.
+			// A denied claim closes the graph through the existing eligibility failure path.
+			// Продолжение личного чата и повторная выдача аренды требуют действующего права запуска.
+			// Отказ завершает граф через штатную обработку утраты доступа.
+			if candidate.runID == candidate.rootRunID && candidate.projectID != "" && candidate.source == "CONTROL_CENTER" &&
+				candidate.workflowRef == "" && candidate.stableKey == "" && (candidate.turnNumber > 1 || candidate.generation > 1) {
+				initiator := scope
+				initiator.actorRef = candidate.initiatorRef
+				if err := repository.requireAccess(ctx, tx, initiator, "agent.launch", entity.AccessScope{
+					Kind: "RESOURCE_INSTANCE", ResourceKind: "AGENT", ResourceRef: candidate.agentRef, ProjectRef: candidate.projectRef,
+				}); err != nil {
+					eligibilityStage = "continuation"
+					return commandOutcome{}, runtimeEligibilityDiagnostic(runtimeReasonSessionResume, err)
+				}
+			}
 			if err := repository.validateRequiredWorkflowAuthorities(ctx, tx, scope, candidate.rootRunID); err != nil {
 				return commandOutcome{}, err
 			}

@@ -29,7 +29,7 @@ WHERE i.organization_id=@organization_id::uuid AND i.state='READY' AND i.generat
             AND gate.root_run_id=root.id AND gate.project_id=r.project_id
             AND gate.scope_kind='PROJECT' AND gate.state='APPROVED' AND gate.decision='APPROVE')
     AND ((n.state IN ('FAILED','SUCCEEDED') AND n.finished_at IS NOT NULL)
-        OR (n.state='QUEUED' AND r.state='RUNNING' AND EXISTS (
+        OR (n.state='QUEUED' AND (r.state='RUNNING' OR (r.id=root.id AND r.state='WAITING_HUMAN')) AND EXISTS (
             SELECT 1 FROM control_plane.session_storage storage
             WHERE storage.session_id=r.session_id AND storage.organization_id=i.organization_id
                 AND storage.project_id=r.project_id AND storage.native_checkpoint IS NOT NULL

@@ -45,7 +45,8 @@ func (repository *Repository) projectGateIntent(ctx context.Context, runner quer
 	if gate == nil {
 		return nil
 	}
-	if err := repository.projectOwnerGateScope(ctx, runner, current, gate, actorScoped); err != nil {
+	sourceVisible, err := repository.projectOwnerGateScope(ctx, runner, current, gate, actorScoped)
+	if err != nil {
 		return err
 	}
 	var integration, delivery, completesRun, textReview bool
@@ -57,7 +58,7 @@ func (repository *Repository) projectGateIntent(ctx context.Context, runner quer
 	if current.actorID != "" {
 		actorID = current.actorID
 	}
-	err := runner.QueryRow(ctx, queryOwnerGateIntent, current.organizationID, gate.Ref, current.role, actorID, actorScoped, current.authorityProjectID).Scan(
+	err = runner.QueryRow(ctx, queryOwnerGateIntent, current.organizationID, gate.Ref, current.role, actorID, actorScoped, current.authorityProjectID).Scan(
 		&gate.SourceAttachmentSetRef, &integration, &delivery, &completesRun,
 		&intent.ConnectionRef, &intent.ConnectionName, &intent.DefinitionKey, &intent.CapabilityKey, &intent.Operation,
 		&intent.EffectKey, &intent.ResourceKind, &scopeJSON, &intent.ResourceScopeDigest, &input, &inputDigest, &risk, &approval,
@@ -78,7 +79,7 @@ func (repository *Repository) projectGateIntent(ctx context.Context, runner quer
 		}
 		gate.SourceAttachmentSetRef = ""
 		gate.TextReview = nil
-		if actorScoped && reviewJSON != nil {
+		if actorScoped && sourceVisible && reviewJSON != nil {
 			review, err := decodeChatTextReview(reviewJSON)
 			if err != nil {
 				return err
