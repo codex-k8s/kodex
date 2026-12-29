@@ -99,7 +99,17 @@ func publicRuntimeRevisionIdentity(v *cp.PublicRuntimeRevisionIdentity) (generat
 	if v.GetTurnRef() != "" && (!opaqueHTTPReference.MatchString(v.GetTurnRef()) || len(v.GetTurnRef()) > 96) {
 		return generated.PublicRuntimeRevisionIdentity{}, false
 	}
-	return generated.PublicRuntimeRevisionIdentity{Ref: v.GetRef(), Version: v.GetVersion(), RunRef: v.GetRunRef(), SessionRef: v.GetSessionRef(), TurnRef: optionalManagedString(v.GetTurnRef()), Attempt: int(v.GetAttempt()), RevisionDigest: v.GetRevisionDigest(), CreatedAt: v.GetCreatedAt().AsTime()}, true
+	result := generated.PublicRuntimeRevisionIdentity{Ref: v.GetRef(), Version: v.GetVersion(), RunRef: v.GetRunRef(), SessionRef: v.GetSessionRef(), TurnRef: optionalManagedString(v.GetTurnRef()), Attempt: int(v.GetAttempt()), RevisionDigest: v.GetRevisionDigest(), CreatedAt: v.GetCreatedAt().AsTime()}
+	if selection := v.GetSelection(); selection != nil {
+		reason := generated.RuntimeModelSelectionReason(strings.TrimPrefix(selection.GetReason().String(), "RUNTIME_MODEL_SELECTION_REASON_"))
+		account := selection.GetAccountRef()
+		if !reason.Valid() || !opaqueHTTPReference.MatchString(account) || !strings.HasPrefix(account, "pacc_") || len(account) > 96 ||
+			!modelProviderKey.MatchString(selection.GetProviderDefinitionKey()) || !providerUsageModel.MatchString(selection.GetModel()) {
+			return generated.PublicRuntimeRevisionIdentity{}, false
+		}
+		result.Selection = &generated.RuntimeModelSelection{AccountRef: account, ProviderDefinitionKey: selection.GetProviderDefinitionKey(), Model: selection.GetModel(), Reason: reason}
+	}
+	return result, true
 }
 
 // runtimeRevisionDiffValue enforces component-specific ref/revision/digest/version combinations,

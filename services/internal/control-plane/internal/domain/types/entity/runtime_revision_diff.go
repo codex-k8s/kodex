@@ -13,6 +13,15 @@ type PublicRuntimeRevisionIdentity struct {
 	Version                                          int64
 	Attempt                                          int32
 	CreatedAt                                        time.Time
+	Selection                                        *RuntimeModelSelection
+}
+
+// RuntimeModelSelection pairs the original routing decision with the provider and model of this revision.
+// Protected reads omit the whole selection when the caller cannot inspect the account.
+// RuntimeModelSelection связывает исходный выбор маршрута с провайдером и моделью конкретной ревизии.
+// Защищённое чтение скрывает весь блок при отсутствии доступа к аккаунту.
+type RuntimeModelSelection struct {
+	AccountRef, ProviderDefinitionKey, Model, Reason string
 }
 
 // RuntimeRevisionDiffValue is the public reference, version, digest, and revision metadata for one

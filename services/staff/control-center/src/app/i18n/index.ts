@@ -430,6 +430,16 @@ const ru = {
   },
   runtimeDiff: {
     title: "Изменения ревизии выполнения",
+    selection: {
+      title: "Маршрут модели",
+      account: "Учётная запись",
+      PRIMARY: "Выбрана основная учётная запись.",
+      PRIMARY_UNAVAILABLE:
+        "При создании сессии основной маршрут был недоступен. Выбран резервный.",
+      PERSONAL: "Используется личная учётная запись инициатора.",
+      LEAST_USED: "Выбрана наименее загруженная учётная запись.",
+      WEIGHTED: "Учтены нагрузка и вес учётной записи.",
+    },
     help: "Сравнение уже материализованной ревизии с предыдущей ревизией этой сессии.",
     previous: "Предыдущая ревизия",
     current: "Текущая ревизия",
@@ -6989,6 +6999,16 @@ const en = {
   },
   runtimeDiff: {
     title: "Runtime revision changes",
+    selection: {
+      title: "Model route",
+      account: "Account",
+      PRIMARY: "The primary account was selected.",
+      PRIMARY_UNAVAILABLE:
+        "The primary route was unavailable when the session started. The backup was selected.",
+      PERSONAL: "The session uses the initiator’s personal account.",
+      LEAST_USED: "The least used account was selected.",
+      WEIGHTED: "Account usage and weight determined the selection.",
+    },
     help: "Compare the materialized revision with its predecessor in the same session.",
     previous: "Previous revision",
     current: "Current revision",

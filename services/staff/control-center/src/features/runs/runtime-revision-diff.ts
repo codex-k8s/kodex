@@ -23,8 +23,30 @@ const components: readonly RuntimeRevisionDiffChange["component"][] = [
 function present(value: unknown): boolean {
   return typeof value === "object" && value !== null;
 }
+function validSelection(
+  value: PublicRuntimeRevisionIdentity["selection"],
+): boolean {
+  if (value === undefined) return true;
+  return (
+    present(value) &&
+    typeof value.accountRef === "string" &&
+    /^pacc_[A-Za-z0-9_-]{3,91}$/.test(value.accountRef) &&
+    typeof value.providerDefinitionKey === "string" &&
+    /^[a-z][a-z0-9_-]{0,79}$/.test(value.providerDefinitionKey) &&
+    typeof value.model === "string" &&
+    /^[A-Za-z0-9._:/-]{1,128}$/.test(value.model) &&
+    [
+      "PRIMARY",
+      "PRIMARY_UNAVAILABLE",
+      "PERSONAL",
+      "LEAST_USED",
+      "WEIGHTED",
+    ].includes(value.reason)
+  );
+}
 function validIdentity(value: PublicRuntimeRevisionIdentity): boolean {
   return (
+    validSelection(value.selection) &&
     typeof value.ref === "string" &&
     value.ref.length > 0 &&
     Number.isSafeInteger(value.version) &&

@@ -4123,6 +4123,17 @@ export type PublicRuntimeRevisionIdentity = {
     attempt: number;
     revisionDigest: string;
     createdAt: Timestamp;
+    selection?: RuntimeModelSelection;
+};
+
+/**
+ * Выбор модели при создании сессии. Доступен только при праве чтения соответствующего аккаунта.
+ */
+export type RuntimeModelSelection = {
+    accountRef: string;
+    providerDefinitionKey: string;
+    model: string;
+    reason: 'PRIMARY' | 'PRIMARY_UNAVAILABLE' | 'PERSONAL' | 'LEAST_USED' | 'WEIGHTED';
 };
 
 /**

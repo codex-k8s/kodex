@@ -67,15 +67,28 @@ function descriptors(value: RuntimeRevisionDiffValue | undefined): string[] {
     />
     <template v-else-if="diff">
       <div class="runtime-diff__identities">
-        <div>
-          <strong>{{ $t("runtimeDiff.previous") }}</strong>
-          <p>{{ diff.previous?.ref ?? $t("runtimeDiff.first") }}</p>
-          <code>{{ diff.previous?.revisionDigest }}</code>
-        </div>
-        <div>
-          <strong>{{ $t("runtimeDiff.current") }}</strong>
-          <p>{{ diff.current.ref }} · v{{ diff.current.version }}</p>
-          <code>{{ diff.current.revisionDigest }}</code>
+        <div
+          v-for="(revision, index) in [diff.previous, diff.current]"
+          :key="index"
+        >
+          <strong>{{
+            $t(index ? "runtimeDiff.current" : "runtimeDiff.previous")
+          }}</strong>
+          <p v-if="revision">{{ revision.ref }} · v{{ revision.version }}</p>
+          <p v-else>{{ $t("runtimeDiff.first") }}</p>
+          <code v-if="revision">{{ revision.revisionDigest }}</code>
+          <template v-if="revision?.selection">
+            <strong>{{ $t("runtimeDiff.selection.title") }}</strong>
+            <p>
+              {{ $t(`runtimeDiff.selection.${revision.selection.reason}`) }}
+            </p>
+            <code
+              >{{ revision.selection.providerDefinitionKey }} ·
+              {{ revision.selection.model }}</code
+            >
+            <small>{{ $t("runtimeDiff.selection.account") }}</small>
+            <code>{{ revision.selection.accountRef }}</code>
+          </template>
         </div>
       </div>
       <p v-if="!diff.changes.length">{{ $t("runtimeDiff.noChanges") }}</p>

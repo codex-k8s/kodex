@@ -125,11 +125,20 @@ func TestPersonalModelAccountLaunchComponent(t *testing.T) {
 	if len(items) != 1 || stringMap(items[0], "runRef") != launch.Ref || stringMap(items[0], "providerAccountRef") != self.Ref {
 		t.Fatalf("claim did not retain the launching owner's selected account: %d", len(items))
 	}
+	diff, err := service.GetRuntimeRevisionDiff(ctx, owner, launch.Ref, "")
+	if err != nil || diff.Current.Selection == nil || diff.Current.Selection.AccountRef != self.Ref || diff.Current.Selection.Reason != "PERSONAL" || diff.Current.Selection.Model != model || diff.Current.Selection.ProviderDefinitionKey != provider.DefinitionKey() {
+		t.Fatal("missing personal account in the owner's history", err)
+	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
+	for _, selection := range []entity.RuntimeModelSelection{{AccountRef: other.Ref, Reason: "PERSONAL"}, {AccountRef: other.Ref, Reason: "PRIMARY"}, {AccountRef: self.Ref, Reason: "PRIMARY"}} {
+		if _, err := repository.authorizeModelSelection(ctx, tx, scope{organizationID: owner.AuthorityTenant, actorID: owner.ActorID}, owner.CallerWorkload, selection); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatal("personal account history bypassed owner or policy check", err)
+		}
+	}
 	_, err = repository.selectReadyProviderAccountForAgent(ctx, tx, owner.AuthorityTenant, agent.Ref, peer.ActorID)
 	if !errors.Is(err, errs.ErrPersonalModelAccountRequired) {
 		t.Fatal("user without a ready account borrowed a shared or peer account", err)

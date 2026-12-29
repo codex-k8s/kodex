@@ -4244,6 +4244,8 @@ message PublicRuntimeRevisionIdentity {
   int32 attempt = 6;
   string revision_digest = 7;
   google.protobuf.Timestamp created_at = 8;
+  // Возвращается только при доступе к выбранному аккаунту.
+  RuntimeModelSelection selection = 9;
 }
 
 enum RuntimeRevisionDiffComponent {
@@ -11603,4 +11605,22 @@ message ModelRequestStatus {
   string outcome = 2;
   string failure = 3;
   optional bool started = 4;
+}
+
+// Причина выбора в момент создания сессии, без текущего состояния ключа.
+enum RuntimeModelSelectionReason {
+  RUNTIME_MODEL_SELECTION_REASON_UNSPECIFIED = 0;
+  RUNTIME_MODEL_SELECTION_REASON_PRIMARY = 1;
+  RUNTIME_MODEL_SELECTION_REASON_PRIMARY_UNAVAILABLE = 2;
+  RUNTIME_MODEL_SELECTION_REASON_PERSONAL = 3;
+  RUNTIME_MODEL_SELECTION_REASON_LEAST_USED = 4;
+  RUNTIME_MODEL_SELECTION_REASON_WEIGHTED = 5;
+}
+
+// Диагностика конкретной ревизии без реквизитов и содержимого запросов.
+message RuntimeModelSelection {
+  string account_ref = 1;
+  string provider_definition_key = 2;
+  string model = 3;
+  RuntimeModelSelectionReason reason = 4;
 }

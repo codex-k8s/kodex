@@ -60,6 +60,40 @@ describe("runtime revision diff boundary", () => {
       ),
     ).resolves.toEqual({ current, changes: [] });
   });
+  it("сохраняет причину выбора резерва даже при отсутствии изменений", async () => {
+    const selection = {
+      accountRef: "pacc_reserve",
+      providerDefinitionKey: "opencode-local",
+      model: "model/alternate",
+      reason: "PRIMARY_UNAVAILABLE",
+    };
+    const data = { current: { ...current, selection }, changes: [] };
+    respond(data);
+    await expect(
+      loadRuntimeRevisionDiff(
+        "run_current",
+        "session_one",
+        new AbortController().signal,
+      ),
+    ).resolves.toEqual(data);
+    for (const invalid of [
+      null,
+      {},
+      { ...selection, accountRef: "pcred_test" },
+      { ...selection, reason: "OTHER" },
+      { ...selection, providerDefinitionKey: "invalid/url" },
+      { ...selection, model: "" },
+    ]) {
+      respond({ current: { ...current, selection: invalid }, changes: [] });
+      await expect(
+        loadRuntimeRevisionDiff(
+          "run_current",
+          "session_one",
+          new AbortController().signal,
+        ),
+      ).rejects.toThrow("boundary");
+    }
+  });
   it.each([
     { current: { ...current, runRef: "foreign" }, changes: [] },
     {

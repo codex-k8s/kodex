@@ -575,8 +575,21 @@ SET enabled=$2,state=CASE WHEN $2 THEN 'AUTHORIZED' ELSE 'DISABLED' END WHERE re
 		stringMap(lease, "runtimeModel") != secondary.Model || stringMap(lease, "runtimeKey") != secondary.RuntimeProfileRef {
 		t.Fatal("claim did not materialize the pinned alternate provider route")
 	}
+	verifySelection := func() {
+		t.Helper()
+		diff, err := service.GetRuntimeRevisionDiff(ctx, owner, fallback.Run.Ref, stringMap(lease, "runtimeRevisionRef"))
+		if err != nil || diff.Current.Selection == nil {
+			t.Fatal("missing authorized selection", err)
+		}
+		selected := diff.Current.Selection
+		if selected.AccountRef != secondaryRef || selected.ProviderDefinitionKey != second.DefinitionKey() || selected.Reason != "PRIMARY_UNAVAILABLE" || selected.Model != secondary.Model {
+			t.Fatal("historical fallback selection did not match the revision")
+		}
+	}
+	verifySelection()
 	setEnabled(primaryRef, true)
 	setEnabled(secondaryRef, false)
+	verifySelection()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)

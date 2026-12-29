@@ -20241,6 +20241,20 @@ components:
         attempt: { type: integer, minimum: 1, maximum: 2147483647 }
         revisionDigest: { type: string, pattern: "^[a-f0-9]{64}$" }
         createdAt: { $ref: "#/components/schemas/Timestamp" }
+        selection: { $ref: "#/components/schemas/RuntimeModelSelection" }
+    RuntimeModelSelection:
+      type: object
+      additionalProperties: false
+      description: Выбор модели при создании сессии. Доступен только при праве чтения соответствующего аккаунта.
+      required: [accountRef, providerDefinitionKey, model, reason]
+      properties:
+        accountRef: { type: string, pattern: "^pacc_[A-Za-z0-9_-]{3,91}$" }
+        providerDefinitionKey:
+          { type: string, pattern: "^[a-z][a-z0-9_-]{0,79}$" }
+        model: { type: string, minLength: 1, maxLength: 128 }
+        reason:
+          type: string
+          enum: [PRIMARY, PRIMARY_UNAVAILABLE, PERSONAL, LEAST_USED, WEIGHTED]
     RuntimeRevisionDiffValue:
       type: object
       additionalProperties: false

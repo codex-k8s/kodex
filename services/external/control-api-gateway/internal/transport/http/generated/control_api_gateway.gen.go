@@ -10630,6 +10630,33 @@ func (e RuntimeKubernetesAccessProfileNamespace) Valid() bool {
 	}
 }
 
+// Defines values for RuntimeModelSelectionReason.
+const (
+	RuntimeModelSelectionReasonLEASTUSED          RuntimeModelSelectionReason = "LEAST_USED"
+	RuntimeModelSelectionReasonPERSONAL           RuntimeModelSelectionReason = "PERSONAL"
+	RuntimeModelSelectionReasonPRIMARY            RuntimeModelSelectionReason = "PRIMARY"
+	RuntimeModelSelectionReasonPRIMARYUNAVAILABLE RuntimeModelSelectionReason = "PRIMARY_UNAVAILABLE"
+	RuntimeModelSelectionReasonWEIGHTED           RuntimeModelSelectionReason = "WEIGHTED"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeModelSelectionReason enum.
+func (e RuntimeModelSelectionReason) Valid() bool {
+	switch e {
+	case RuntimeModelSelectionReasonLEASTUSED:
+		return true
+	case RuntimeModelSelectionReasonPERSONAL:
+		return true
+	case RuntimeModelSelectionReasonPRIMARY:
+		return true
+	case RuntimeModelSelectionReasonPRIMARYUNAVAILABLE:
+		return true
+	case RuntimeModelSelectionReasonWEIGHTED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuntimeNetworkDestination.
 const (
 	DNS             RuntimeNetworkDestination = "DNS"
@@ -14976,16 +15003,16 @@ func (e ListVFSNodesParamsLifecycleState) Valid() bool {
 
 // Defines values for SearchVFSParamsLifecycleState.
 const (
-	ACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
-	DELETED SearchVFSParamsLifecycleState = "DELETED"
+	SearchVFSParamsLifecycleStateACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
+	SearchVFSParamsLifecycleStateDELETED SearchVFSParamsLifecycleState = "DELETED"
 )
 
 // Valid indicates whether the value is a known member of the SearchVFSParamsLifecycleState enum.
 func (e SearchVFSParamsLifecycleState) Valid() bool {
 	switch e {
-	case ACTIVE:
+	case SearchVFSParamsLifecycleStateACTIVE:
 		return true
-	case DELETED:
+	case SearchVFSParamsLifecycleStateDELETED:
 		return true
 	default:
 		return false
@@ -20410,14 +20437,17 @@ type ProviderUsageState string
 
 // PublicRuntimeRevisionIdentity defines model for PublicRuntimeRevisionIdentity.
 type PublicRuntimeRevisionIdentity struct {
-	Attempt        int        `json:"attempt"`
-	CreatedAt      Timestamp  `json:"createdAt"`
-	Ref            OpaqueRef  `json:"ref"`
-	RevisionDigest string     `json:"revisionDigest"`
-	RunRef         OpaqueRef  `json:"runRef"`
-	SessionRef     OpaqueRef  `json:"sessionRef"`
-	TurnRef        *OpaqueRef `json:"turnRef,omitempty"`
-	Version        int64      `json:"version"`
+	Attempt        int       `json:"attempt"`
+	CreatedAt      Timestamp `json:"createdAt"`
+	Ref            OpaqueRef `json:"ref"`
+	RevisionDigest string    `json:"revisionDigest"`
+	RunRef         OpaqueRef `json:"runRef"`
+
+	// Selection Выбор модели при создании сессии. Доступен только при праве чтения соответствующего аккаунта.
+	Selection  *RuntimeModelSelection `json:"selection,omitempty"`
+	SessionRef OpaqueRef              `json:"sessionRef"`
+	TurnRef    *OpaqueRef             `json:"turnRef,omitempty"`
+	Version    int64                  `json:"version"`
 }
 
 // ReleaseUpdateStatus defines model for ReleaseUpdateStatus.
@@ -21668,6 +21698,17 @@ type RuntimeKubernetesAccessProfile struct {
 
 // RuntimeKubernetesAccessProfileNamespace defines model for RuntimeKubernetesAccessProfile.Namespace.
 type RuntimeKubernetesAccessProfileNamespace string
+
+// RuntimeModelSelection Выбор модели при создании сессии. Доступен только при праве чтения соответствующего аккаунта.
+type RuntimeModelSelection struct {
+	AccountRef            string                      `json:"accountRef"`
+	Model                 string                      `json:"model"`
+	ProviderDefinitionKey string                      `json:"providerDefinitionKey"`
+	Reason                RuntimeModelSelectionReason `json:"reason"`
+}
+
+// RuntimeModelSelectionReason defines model for RuntimeModelSelection.Reason.
+type RuntimeModelSelectionReason string
 
 // RuntimeNetworkDestination defines model for RuntimeNetworkDestination.
 type RuntimeNetworkDestination string
