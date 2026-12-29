@@ -1,8 +1,23 @@
 import { describe, expect, it } from "vitest";
 import type { OwnerGate } from "@/shared/api/generated/openapi/types.gen";
-import { useTextReview, verifiedReviewText } from "./text-review";
+import {
+  reviewCommentTooLong,
+  useTextReview,
+  verifiedReviewText,
+} from "./text-review";
 
 describe("Точная редакция ответа чата", () => {
+  it("считает замечания по символам Unicode, включая эмодзи", () => {
+    for (const full of [
+      "я".repeat(4000),
+      "📝".repeat(4000),
+      "я📝".repeat(1999) + "ж!",
+    ]) {
+      expect(reviewCommentTooLong(full)).toBe(false);
+      expect(reviewCommentTooLong(full + "?")).toBe(true);
+    }
+  });
+
   it("сверяет последние байты, перевод строки, номер редакции и область чата", async () => {
     const markdown =
       "# Описание\r\n\r\n" +

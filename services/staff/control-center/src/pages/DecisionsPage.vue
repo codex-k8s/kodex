@@ -3,7 +3,10 @@ import { supportViewRef } from "@/shared/api/support-context";
 import { hasStageResult } from "@/features/workboard/stage-result";
 import DecisionStageResult from "@/features/workboard/components/DecisionStageResult.vue";
 import ChatTextReview from "@/features/workboard/components/ChatTextReview.vue";
-import { useTextReview } from "@/features/workboard/text-review";
+import {
+  reviewCommentTooLong,
+  useTextReview,
+} from "@/features/workboard/text-review";
 import KubernetesChildGatePanel from "@/features/workboard/components/KubernetesChildGatePanel.vue";
 import { validKubernetesChildGate } from "@/features/workboard/kubernetes-child-gate";
 import { useServerMessage } from "@/shared/ui/server-message";
@@ -737,8 +740,13 @@ async function decide(gate: OwnerGate): Promise<void> {
     decision === "APPROVE" && selectedIntegrationConsent
       ? { ...selectedIntegrationConsent }
       : undefined;
-  const comment = comments.value[gate.ref]?.trim() ?? "";
-  if (requiresDecisionComment(decision) && !comment) {
+  const draft = comments.value[gate.ref] ?? "";
+  if (gate.textReview && reviewCommentTooLong(draft)) {
+    validationMessages.value[gate.ref] = t("decisions.commentTooLong");
+    return;
+  }
+  const comment = gate.textReview ? draft : draft.trim();
+  if (requiresDecisionComment(decision) && !comment.trim()) {
     validationMessages.value[gate.ref] =
       decision === "REQUEST_CHANGES"
         ? t("decisions.changesRequired")
@@ -1369,8 +1377,15 @@ const serverMessage = useServerMessage();
                 · {{ formatDate(selected.gate.decidedAt) }}
               </template>
             </p>
-            <p v-if="selected.gate.decisionComment">
-              {{ serverMessage(selected.gate.decisionComment) }}
+            <p
+              v-if="selected.gate.decisionComment"
+              :class="{ 'review-feedback': selected.gate.textReview }"
+            >
+              {{
+                selected.gate.textReview
+                  ? selected.gate.decisionComment
+                  : serverMessage(selected.gate.decisionComment)
+              }}
             </p>
           </section>
 
@@ -1434,7 +1449,7 @@ const serverMessage = useServerMessage();
               </span>
               <VoiceTextarea
                 v-model="comments[selected.gate.ref]"
-                maxlength="4000"
+                :maxlength="selected.gate.textReview ? undefined : 4000"
                 :required="requiresDecisionComment(selectedDecision)"
                 :disabled="busyRef === selected.gate.ref"
                 :aria-invalid="Boolean(validationMessages[selected.gate.ref])"
@@ -1890,6 +1905,10 @@ const serverMessage = useServerMessage();
 .decision-option__copy small {
   color: var(--danger);
   font-size: 0.7rem;
+}
+.review-feedback {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .decision-comment {
   margin-top: 18px;

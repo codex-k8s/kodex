@@ -4362,6 +4362,7 @@ const ru = {
       "Перечислите проверяемые изменения, необходимые для повторного решения",
     rejectPlaceholder: "Укажите причину, которая будет записана в аудит",
     changesRequired: "Опишите необходимые изменения.",
+    commentTooLong: "Сократите комментарий до 4000 символов.",
     rejectionRequired: "Укажите причину отклонения.",
     attachmentsPending:
       "Дождитесь загрузки вложений или исправьте ошибку файла.",
@@ -10929,6 +10930,7 @@ const en = {
       "List verifiable changes required before another decision",
     rejectPlaceholder: "Enter the reason to record in the audit trail",
     changesRequired: "Describe the required changes.",
+    commentTooLong: "Shorten the comment to 4000 characters.",
     rejectionRequired: "Enter a reason for rejection.",
     attachmentsPending:
       "Wait for attachments to upload or resolve the file error.",

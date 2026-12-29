@@ -1,6 +1,12 @@
 import { ref } from "vue";
 import type { OwnerGate } from "@/shared/api/generated/openapi/types.gen";
 
+// maxlength в HTML считает кодовые единицы UTF-16. API ограничивает число символов Unicode.
+export function reviewCommentTooLong(text: string): boolean {
+  if (text.length <= 4000) return false;
+  return text.length > 8000 || Array.from(text).length > 4000;
+}
+
 // Сопоставляем компактную карточку с адресным чтением и исходными байтами Markdown.
 export async function verifiedReviewText(
   gate: OwnerGate,
