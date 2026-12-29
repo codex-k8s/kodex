@@ -16953,7 +16953,6 @@ components:
         engineVersion: { type: string, enum: ["2.4.6"] }
         runtimePolicies:
           type: array
-          maxItems: 128
           items: { $ref: "#/components/schemas/ModelExecutionPolicy" }
         key:
           {
@@ -16974,7 +16973,6 @@ components:
           {
             type: array,
             uniqueItems: true,
-            maxItems: 64,
             items: { type: string, maxLength: 160 },
           }
         defaultModelId: { type: string, maxLength: 160 }

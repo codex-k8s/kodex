@@ -116,7 +116,7 @@ func castProviderDefinition(value entity.ProviderDefinition) *controlplanev1.Pro
 		result.ManagedBy = profile.ManagedBy
 		result.SourceRevision = profile.SourceRevision
 		result.EngineVersion = profile.EngineVersion
-		result.RuntimePolicies = castModelExecutionPolicies(*profile)
+		result.RuntimePolicies = castModelExecutionPolicies(*profile, value.Models)
 		result.ModelProbeAvailable = value.Available && profile.DefinitionKey() == value.Key && profile.ModelProbeLimitField() != ""
 		if value.Available && profile.DefinitionKey() == value.Key {
 			result.RegistrationSha256 = modelcatalog.RegistrationSHA256(*profile)

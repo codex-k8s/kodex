@@ -56,9 +56,12 @@ func (repository *Repository) bootstrapAgentRuntime(ctx context.Context, tx pgx.
 	environmentVersionRef, _ := newRef("renvv")
 	bindingRef, _ := newRef("aenv")
 	var updatedAgentID, runtimeEnvironmentID, runtimeEnvironmentVersionID, currentRuntimeEnvironmentVersionID string
-	candidates, err := captureRuntimeCatalogPins(ctx, tx, scope{organizationID: organizationID}, runtime.Provider, runtime.Model, nil)
+	candidates, err := captureRuntimeCatalogPins(ctx, tx, scope{organizationID: organizationID, actorID: createdBy}, runtime.Provider, runtime.Model, nil)
 	if errors.Is(err, errs.ErrConflict) {
-		candidates, err = bootstrapUnpinnedCatalogCandidates(ctx, tx, organizationID, runtime.Provider)
+		if profile := repository.configuredModelProvider(runtime.Provider); profile != nil && runtimecontract.IsLocalModelProviderURL(profile.BaseURL) {
+			return errs.ErrConflict
+		}
+		candidates, err = bootstrapUnpinnedCatalogCandidates(ctx, tx, organizationID, createdBy, runtime.Provider)
 	}
 	if err != nil {
 		return err
@@ -473,7 +476,7 @@ func (repository *Repository) publishAgentRuntimeConfigurationWithOverlay(ctx co
 			var provider, defaultModel, revision string
 			var count int32
 			err := tx.QueryRow(ctx, queryRuntimeConfigurationValidateAccounts, scope.organizationID,
-				account.RuntimeProfileRef, []string{account.AccountRef}).Scan(&provider, &defaultModel, &revision, &count)
+				account.RuntimeProfileRef, []string{account.AccountRef}, scope.actorID).Scan(&provider, &defaultModel, &revision, &count)
 			if errors.Is(err, pgx.ErrNoRows) || err == nil && (count != 1 || provider != account.ProviderDefinitionKey) {
 				return commandOutcome{}, fmt.Errorf("validate alternative provider profile and account: %w", errs.ErrConflict)
 			}
@@ -489,7 +492,7 @@ func (repository *Repository) publishAgentRuntimeConfigurationWithOverlay(ctx co
 	}
 	var provider, defaultModel, runtimeRevision string
 	var eligible int32
-	err = tx.QueryRow(ctx, queryRuntimeConfigurationValidateAccounts, scope.organizationID, payload.RuntimeProfileRef, accountRefs).
+	err = tx.QueryRow(ctx, queryRuntimeConfigurationValidateAccounts, scope.organizationID, payload.RuntimeProfileRef, accountRefs, scope.actorID).
 		Scan(&provider, &defaultModel, &runtimeRevision, &eligible)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && eligible != int32(len(accountRefs)) {
 		return commandOutcome{}, fmt.Errorf("validate primary provider profile and accounts: %w", errs.ErrConflict)

@@ -982,7 +982,7 @@ func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope 
 	if runtimeKey == "" {
 		runtimeKey = repository.defaultRuntimeProfileKey()
 	}
-	runtime, err := resolveEnabledRuntime(ctx, tx, runtimeKey)
+	runtime, err := resolveEnabledRuntime(ctx, tx, scope.organizationID, scope.actorID, runtimeKey)
 	if err != nil {
 		return commandOutcome{}, err
 	}
@@ -1018,6 +1018,9 @@ func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope 
 		return commandOutcome{}, err
 	}
 	if err := repository.bootstrapAgentRuntime(ctx, tx, scope.organizationID, agentID, projectID, runtime, scope.actorID); err != nil {
+		if errors.Is(err, errs.ErrConflict) {
+			return commandOutcome{}, errs.ErrConflict
+		}
 		return commandOutcome{}, fmt.Errorf("bootstrap agent runtime configuration: %v: %w", err, errs.ErrUnavailable)
 	}
 	instructionRef, _ := newRef("ins")
@@ -1076,9 +1079,9 @@ func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope 
 // resolveEnabledRuntime читает enabled runtime profile selection, возвращая zero/NotFound при
 // отсутствии строки и zero/Unavailable при read failure. Ready помечает лишь этот catalog
 // selection и не является внешним provider probe.
-func resolveEnabledRuntime(ctx context.Context, tx pgx.Tx, ref string) (entity.RuntimeSelection, error) {
+func resolveEnabledRuntime(ctx context.Context, tx pgx.Tx, organizationID, actorID, ref string) (entity.RuntimeSelection, error) {
 	var runtime entity.RuntimeSelection
-	err := tx.QueryRow(ctx, queryCommandsResolveEnabledRuntimeProfile, ref).Scan(&runtime.Ref, &runtime.Name, &runtime.Provider, &runtime.Model, &runtime.RuntimeRevision)
+	err := tx.QueryRow(ctx, queryCommandsResolveEnabledRuntimeProfile, pgx.StrictNamedArgs{"organization_id": organizationID, "actor_id": actorID, "profile_ref": ref}).Scan(&runtime.Ref, &runtime.Name, &runtime.Provider, &runtime.Model, &runtime.RuntimeRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return entity.RuntimeSelection{}, errs.ErrNotFound
 	}

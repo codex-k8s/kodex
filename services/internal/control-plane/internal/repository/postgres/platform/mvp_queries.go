@@ -93,7 +93,7 @@ func (repository *Repository) ListProviderDefinitions(ctx context.Context, princ
 	}
 	for index := range items {
 		item := &items[index]
-		catalog, err := readModelCatalogTx(ctx, tx, current, item.Key, "")
+		catalog, err := readModelCatalogForViewerTx(ctx, tx, current, item.Key, "", &current.actorID)
 		if err != nil {
 			return nil, "", err
 		}
@@ -179,7 +179,7 @@ func (repository *Repository) ListModelCapabilities(ctx context.Context, princip
 			return entity.ModelCatalog{}, errs.ErrNotFound
 		}
 	}
-	catalog, err := readModelCatalogTx(ctx, tx, current, definitionKey, accountRef)
+	catalog, err := readModelCatalogForViewerTx(ctx, tx, current, definitionKey, accountRef, &current.actorID)
 	if err != nil {
 		return entity.ModelCatalog{}, err
 	}
@@ -227,19 +227,25 @@ func (repository *Repository) ListModelCapabilities(ctx context.Context, princip
 	return entity.ModelCatalog{Models: items, Total: total, NextPageToken: next, Revision: revision, Digest: digest, Status: catalog.Status}, nil
 }
 
-// readModelCatalogTx reads bounded strict catalog records in the caller transaction and merges
+// readModelCatalogTx checks catalog evidence inside a previously authorized execution or owner transaction.
+// readModelCatalogTx сверяет каталог внутри уже авторизованной транзакции запуска или владельца состояния.
+func readModelCatalogTx(ctx context.Context, tx pgx.Tx, current scope, definitionKey, accountRef string) (entity.ModelCatalog, error) {
+	return readModelCatalogForViewerTx(ctx, tx, current, definitionKey, accountRef, nil)
+}
+
+// readModelCatalogForViewerTx applies exact account visibility for local user reads. It reads bounded strict catalog records in the caller transaction and merges
 // models by provider/model key. Conflicting reasoning capabilities remove all eligible accounts
 // for that model; otherwise any eligible account clears blockers. It sorts models/blockers and
 // computes content-only revision/digest from source parts, excluding observed eligibility/time.
 // Missing requested-account status is NotFound and corrupt/read failures are Unavailable.
-// readModelCatalogTx читает ограниченные строгие записи каталога в транзакции вызывающего и
+// readModelCatalogForViewerTx проверяет видимость локального аккаунта при пользовательском чтении. Читает ограниченные строгие записи каталога в транзакции вызывающего и
 // объединяет модели по provider/model key. Противоречивые reasoning capabilities убирают все
 // eligible accounts модели; иначе любой доступный аккаунт очищает blockers. Сортирует
 // модели/blockers, вычисляет content-only revision/digest из source parts без observed
 // eligibility/time. Отсутствие статуса запрошенного аккаунта даёт NotFound, повреждение/отказ
 // чтения — Unavailable.
-func readModelCatalogTx(ctx context.Context, tx pgx.Tx, current scope, definitionKey, accountRef string) (entity.ModelCatalog, error) {
-	rows, err := tx.Query(ctx, queryMVPListModelCapabilities, pgx.StrictNamedArgs{"organization_id": current.organizationID, "provider_definition_key": definitionKey, "provider_account_ref": accountRef})
+func readModelCatalogForViewerTx(ctx context.Context, tx pgx.Tx, current scope, definitionKey, accountRef string, viewerID *string) (entity.ModelCatalog, error) {
+	rows, err := tx.Query(ctx, queryMVPListModelCapabilities, pgx.StrictNamedArgs{"organization_id": current.organizationID, "viewer_id": viewerID, "provider_definition_key": definitionKey, "provider_account_ref": accountRef})
 	if err != nil {
 		return entity.ModelCatalog{}, errs.ErrUnavailable
 	}

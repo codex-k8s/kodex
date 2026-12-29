@@ -74,8 +74,8 @@ var queryRuntimeCatalogLockAgent string
 // bootstrapUnpinnedCatalogCandidates читает упорядоченный bootstrap пул в выделенный срез
 // кандидатов веса один без catalog pins. Ошибки запроса, Scan и iteration отбрасывают результат
 // как Unavailable; до исполнения обязательны последующие capture и validation.
-func bootstrapUnpinnedCatalogCandidates(ctx context.Context, tx pgx.Tx, organizationID, provider string) ([]entity.ProviderAccountCandidate, error) {
-	rows, err := tx.Query(ctx, queryRuntimeCatalogBootstrapAccounts, organizationID, provider)
+func bootstrapUnpinnedCatalogCandidates(ctx context.Context, tx pgx.Tx, organizationID, actorID, provider string) ([]entity.ProviderAccountCandidate, error) {
+	rows, err := tx.Query(ctx, queryRuntimeCatalogBootstrapAccounts, organizationID, provider, actorID)
 	if err != nil {
 		return nil, errs.ErrUnavailable
 	}
@@ -312,7 +312,7 @@ func readRuntimeCatalogConfiguration(ctx context.Context, tx pgx.Tx, organizatio
 // собственный ожидаемый снимок; capture не заменяет незаметно выбор владельца.
 func captureRuntimeCatalogPins(ctx context.Context, tx pgx.Tx, current scope, provider, model string, candidates []entity.ProviderAccountCandidate) ([]entity.ProviderAccountCandidate, error) {
 	if candidates == nil {
-		accounts, err := bootstrapUnpinnedCatalogCandidates(ctx, tx, current.organizationID, provider)
+		accounts, err := bootstrapUnpinnedCatalogCandidates(ctx, tx, current.organizationID, current.actorID, provider)
 		if err != nil {
 			return nil, err
 		}

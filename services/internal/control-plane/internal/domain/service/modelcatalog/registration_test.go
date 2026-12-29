@@ -215,7 +215,10 @@ func TestLocalRegistrationBindsExactPublishedRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, digest, err := input.Canonical()
-	if err != nil || string(body) != document {
+	// This value is computed independently by tools/install/provider_catalog_rollout.py.
+	// Это значение независимо вычисляет tools/install/provider_catalog_rollout.py.
+	const expected = "f53ce8d5c2c706fb46ba92685c0543699f9eca5e0af373e033b9c207a44a13ae"
+	if err != nil || string(body) != document || digest != expected {
 		t.Fatal("local proposal changed during canonicalization", err)
 	}
 	profile := registrationProfileFixture()

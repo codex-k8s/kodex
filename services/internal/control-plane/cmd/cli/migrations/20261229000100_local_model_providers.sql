@@ -215,6 +215,10 @@ CREATE OR REPLACE FUNCTION control_plane.provider_effective_model_catalog(
         SELECT event.content_digest, event.models FROM control_plane.provider_model_catalog_observations event
         WHERE event.organization_id = tenant_id AND event.provider_account_id = account_id
           AND event.failure = 'NONE' AND event.source IN ('REMOTE_API', 'REMOTE_CODEX')
+          AND (event.local_route_digest IS NULL OR (
+               event.local_route_digest = configuration_digest
+               AND event.account_version BETWEEN authority_version AND provider_effective_model_catalog.account_version
+               AND event.provider_credential_revision_id IS NOT DISTINCT FROM credential_id))
         ORDER BY event.created_at DESC, event.id DESC LIMIT 1
     ), remote AS (
         SELECT latest.* FROM latest
@@ -239,7 +243,10 @@ CREATE OR REPLACE FUNCTION control_plane.provider_effective_model_catalog(
     ), probes AS (
         SELECT min(event.observed_at) AS observed_at, min(event.expires_at) AS expires_at,
                min(event.id::text) AS observation_ref,
-               jsonb_agg(event.models->0 ORDER BY event.probe_model_id) AS models,
+               jsonb_agg(COALESCE((
+                   SELECT item FROM remote CROSS JOIN LATERAL jsonb_array_elements(remote.models) item
+                   WHERE remote.local_route_digest = configuration_digest AND item->>'id' = event.probe_model_id
+               ), event.models->0) ORDER BY event.probe_model_id) AS models,
                jsonb_agg(event.content_digest ORDER BY event.probe_model_id) AS digests
         FROM verified_probes event
     ), remote_in_active_configuration AS (
@@ -289,7 +296,7 @@ $$;
 -- Профиль хранит неизменную идентичность. Его наличие не раскрывает модели
 -- из чужой организации, отключённого аккаунта или прежней версии ключа.
 -- +goose StatementBegin
-CREATE FUNCTION control_plane.selectable_runtime_profiles(tenant_id uuid)
+CREATE FUNCTION control_plane.selectable_runtime_profiles(tenant_id uuid, viewer_id uuid)
 RETURNS SETOF control_plane.runtime_profiles
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog AS $$
     WITH local_models AS MATERIALIZED (
@@ -306,6 +313,8 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog AS $$
           AND account.organization_id = tenant_id AND account.personal_owner_subject_id IS NULL
           AND account.enabled AND account.state = 'AUTHORIZED' AND account.current_credential_revision_id IS NOT NULL
           AND observed.state = 'READY'
+          AND control_plane.catalog_resource_visible(account.organization_id, viewer_id, 'provider.account.view',
+                'PROVIDER_ACCOUNT', account.id, NULL, account.created_by, '{}'::jsonb, transaction_timestamp())
     )
     SELECT profile.*
     FROM control_plane.runtime_profiles profile
@@ -317,8 +326,8 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog AS $$
     );
 $$;
 -- +goose StatementEnd
-REVOKE ALL ON FUNCTION control_plane.selectable_runtime_profiles(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION control_plane.selectable_runtime_profiles(uuid) TO control_plane_runtime;
+REVOKE ALL ON FUNCTION control_plane.selectable_runtime_profiles(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION control_plane.selectable_runtime_profiles(uuid, uuid) TO control_plane_runtime;
 
 -- +goose Down
 -- +goose StatementBegin

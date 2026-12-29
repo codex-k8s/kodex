@@ -30,6 +30,10 @@ CROSS JOIN LATERAL control_plane.provider_effective_model_catalog(
     account.current_credential_revision_id, COALESCE(definition.capabilities->>'configurationDigest', '')
 ) observed
 WHERE (@provider_definition_key = '' OR definition.stable_key = @provider_definition_key)
+  AND (@viewer_id::uuid IS NULL OR COALESCE(definition.capabilities#>>'{modelProvider,base_url}', '') NOT LIKE 'http://%'
+       OR (account.state <> 'DELETED' AND account.personal_owner_subject_id IS NULL
+           AND control_plane.catalog_resource_visible(account.organization_id, @viewer_id::uuid, 'provider.account.view',
+                  'PROVIDER_ACCOUNT', account.id, NULL, account.created_by, '{}'::jsonb, transaction_timestamp())))
   AND ((@provider_account_ref = '' AND account.personal_owner_subject_id IS NULL)
     OR account.ref = @provider_account_ref)
 ORDER BY definition.stable_key, account.ref

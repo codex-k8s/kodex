@@ -156,7 +156,7 @@ func seedLegacyTaskMessage(t *testing.T, ctx context.Context, repository *Reposi
 	if err := tx.QueryRow(ctx, queryTaskMessageLegacy, seedRef, agentRef, revoked).Scan(&id, &organizationID, &projectID, &runtimeKey, &authorID); err != nil {
 		t.Fatal("create legacy employee", err)
 	}
-	runtime, err := resolveEnabledRuntime(ctx, tx, runtimeKey)
+	runtime, err := resolveEnabledRuntime(ctx, tx, organizationID, authorID, runtimeKey)
 	if err != nil {
 		t.Fatal(err)
 	}

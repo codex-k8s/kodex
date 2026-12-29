@@ -390,7 +390,7 @@ func (repository *Repository) bootstrapOnce(ctx context.Context) (failure error)
 		agentRef, organizationID, systemRoleID, repository.defaultRuntimeProfileKey()).Scan(&agentID); err != nil {
 		return bootstrapFailure("create system assistant", err)
 	}
-	defaultRuntime, err := resolveEnabledRuntime(ctx, tx, repository.defaultRuntimeProfileKey())
+	defaultRuntime, err := resolveEnabledRuntime(ctx, tx, organizationID, systemSubjectID, repository.defaultRuntimeProfileKey())
 	if err != nil {
 		return bootstrapFailure("resolve system assistant runtime", err)
 	}

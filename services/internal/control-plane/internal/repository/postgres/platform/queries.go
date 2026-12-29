@@ -176,7 +176,7 @@ func (repository *Repository) ListRuntimes(ctx context.Context, principal value.
 	if err != nil {
 		return nil, err
 	}
-	rows, err := repository.pool.Query(ctx, queryQueriesListruntimesSelectRuntimeProfilesEnabled, pgx.StrictNamedArgs{"organization_id": current.organizationID})
+	rows, err := repository.pool.Query(ctx, queryQueriesListruntimesSelectRuntimeProfilesEnabled, pgx.StrictNamedArgs{"organization_id": current.organizationID, "actor_id": current.actorID})
 	if err != nil {
 		return nil, errs.ErrUnavailable
 	}

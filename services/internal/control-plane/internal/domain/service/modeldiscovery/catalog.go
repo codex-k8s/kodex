@@ -110,6 +110,11 @@ func SearchFiltered(query, cursor string, size int, filter querytype.ModelDiscov
 			if err != nil {
 				return entity.ModelDiscoveryPage{}, ErrCatalog
 			}
+			if runtimecontract.IsLocalModelProviderURL(definition.ModelProvider.BaseURL) {
+				observed, _ := json.Marshal(definition.Models)
+				pin := sha256.Sum256(observed)
+				digest += ":" + hex.EncodeToString(pin[:])
+			}
 			routePins = append(routePins, definition.Key+":"+digest)
 		}
 	}
@@ -145,10 +150,18 @@ func SearchFiltered(query, cursor string, size int, filter querytype.ModelDiscov
 		if definition.ModelProvider == nil {
 			continue
 		}
+		if runtimecontract.IsLocalModelProviderURL(definition.ModelProvider.BaseURL) {
+			for _, item := range definition.Models {
+				if item.ProviderDefinitionKey == definition.Key && item.Available {
+					records = append(records, customRecord(definition, item))
+				}
+			}
+			continue
+		}
 		for _, model := range definition.ModelProvider.Models {
 			found := indexedRoutes[model.ID+"\x00"+protocol(*definition.ModelProvider)+"\x00"+definition.ModelProvider.BaseURL+"\x00"+definition.ModelProvider.AdapterPackage()]
 			if !found {
-				records = append(records, entity.ModelDiscoveryRecord{ProviderID: definition.Key, ProviderName: definition.Name, ModelID: model.ID, Name: model.ID, Family: "UNKNOWN", Type: "chat", ContextTokens: 0, OutputTokens: 0, ContextKnown: false, OutputKnown: false, Tools: "UNKNOWN", Reasoning: "UNKNOWN", Cache: "UNKNOWN", CacheImplicit: "UNKNOWN", CacheExplicit: "UNKNOWN", Known: "CUSTOM", UpstreamStatus: "custom", APIs: []entity.ModelDiscoveryAPI{{Protocol: protocol(*definition.ModelProvider), BaseURL: definition.ModelProvider.BaseURL, SDK: definition.ModelProvider.AdapterPackage()}}})
+				records = append(records, customRecord(definition, entity.ModelCapability{ID: model.ID}))
 			}
 		}
 	}
@@ -183,6 +196,26 @@ func SearchFiltered(query, cursor string, size int, filter querytype.ModelDiscov
 		result.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(prefix + strconv.Itoa(offset+len(result.Items))))
 	}
 	return result, nil
+}
+
+// customRecord retains only authenticated catalog characteristics, never filling missing provider limits from runtime defaults.
+// customRecord сохраняет только характеристики из подтверждённого каталога. Лимиты исполнения не заполняют пропуски провайдера.
+func customRecord(definition entity.ProviderDefinition, model entity.ModelCapability) entity.ModelDiscoveryRecord {
+	profile := definition.ModelProvider
+	result := entity.ModelDiscoveryRecord{
+		ProviderID: definition.Key, ProviderName: definition.Name, ModelID: model.ID, Name: model.ID,
+		Family: "UNKNOWN", Type: "chat", Tools: "UNKNOWN", Reasoning: "UNKNOWN", Cache: "UNKNOWN",
+		CacheImplicit: "UNKNOWN", CacheExplicit: "UNKNOWN", Known: "CUSTOM", UpstreamStatus: "custom",
+		InputModalities: model.InputModalities, OutputModalities: model.OutputModalities,
+		APIs: []entity.ModelDiscoveryAPI{{Protocol: protocol(*profile), BaseURL: profile.BaseURL, SDK: profile.AdapterPackage()}},
+	}
+	if model.ContextWindowTokens != nil {
+		result.ContextKnown, result.ContextTokens = true, int64(*model.ContextWindowTokens)
+	}
+	if model.MaximumOutputTokens != nil {
+		result.OutputKnown, result.OutputTokens = true, int64(*model.MaximumOutputTokens)
+	}
+	return result
 }
 
 // protocol translates only the three already bundled adapter APIs, retaining the existing default chat protocol.
@@ -270,6 +303,9 @@ func annotate(record *entity.ModelDiscoveryRecord, definitions []entity.Provider
 	}
 	for _, definition := range definitions {
 		if definition.ModelProvider == nil || !matchesRoute(*record, *definition.ModelProvider, record.ModelID) {
+			continue
+		}
+		if runtimecontract.IsLocalModelProviderURL(definition.ModelProvider.BaseURL) && definition.Key != record.ProviderID {
 			continue
 		}
 		record.RouteConfigured = true
