@@ -205,3 +205,38 @@ func TestDecodeRegistrationCanonicalBoundaries(t *testing.T) {
 		t.Fatalf("oversized request crossed the boundary: %v", err)
 	}
 }
+
+// TestLocalRegistrationBindsExactPublishedRoute requires an explicit empty discovery list and a matching private pin.
+// TestLocalRegistrationBindsExactPublishedRoute требует явного пустого списка поиска и точного частного адреса.
+func TestLocalRegistrationBindsExactPublishedRoute(t *testing.T) {
+	const document = `{"schema":"kodex.model-provider-registration/v1","provider_id":"lan-http","base_url":"http://192.168.10.50:8080/v1","api":"CHAT_COMPLETIONS","route_kind":"DIRECT","probe_mode":"MAX_TOKENS","models":[]}`
+	input, err := DecodeRegistration([]byte(document))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, digest, err := input.Canonical()
+	if err != nil || string(body) != document {
+		t.Fatal("local proposal changed during canonicalization", err)
+	}
+	profile := registrationProfileFixture()
+	profile.ProviderID, profile.BaseURL, profile.ProbeMode = input.ProviderID, input.BaseURL, input.ProbeMode
+	profile.AddressCIDRs = []string{"192.168.10.50/32"}
+	profile.Models = []runtimecontract.ModelProviderModel{}
+	if got := RegistrationSHA256(profile); got != digest {
+		t.Fatal("local provider fingerprint mismatch")
+	}
+	profile.AddressCIDRs = []string{"192.168.10.51/32"}
+	if RegistrationSHA256(profile) != "" {
+		t.Fatal("mismatched LAN pin accepted")
+	}
+	for _, raw := range []string{
+		strings.Replace(document, `,"models":[]`, "", 1), strings.Replace(document, `"models":[]`, `"models":null`, 1),
+		strings.Replace(document, `"models":[]`, `"models":[],"api_key":"forbidden"`, 1),
+		strings.Replace(document, "192.168.10.50", "127.0.0.1", 1), strings.Replace(document, "192.168.10.50", "169.254.169.254", 1),
+		strings.Replace(document, "192.168.10.50", "8.8.8.8", 1), strings.Replace(document, "192.168.10.50", "kubernetes.default.svc", 1),
+	} {
+		if _, err := DecodeRegistration([]byte(raw)); err == nil {
+			t.Fatal("invalid local route accepted")
+		}
+	}
+}

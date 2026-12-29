@@ -363,6 +363,10 @@ type ProviderDefinition struct {
 // ModelCapability связывает модель и провайдера с вариантами reasoning, значениями по умолчанию,
 // допустимыми аккаунтами и признаками готовности и defaults; ёмкость аккаунта не резервирует.
 type ModelCapability struct {
+	ContextWindowTokens                               *int32   `json:"contextWindowTokens,omitempty"`
+	MaximumOutputTokens                               *int32   `json:"maximumOutputTokens,omitempty"`
+	InputModalities                                   []string `json:"inputModalities,omitempty"`
+	OutputModalities                                  []string `json:"outputModalities,omitempty"`
 	ID, ProviderDefinitionKey, DefaultReasoningEffort string
 	ReasoningEfforts                                  []string
 	EligibleProviderAccountRefs, ReadinessBlockers    []string

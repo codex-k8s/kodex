@@ -374,6 +374,7 @@ func (repository *Repository) createProviderAccount(
 	if err := tx.QueryRow(ctx, queryProviderAccountsCreate, pgx.StrictNamedArgs{
 		"account_ref": ref, "organization_id": current.organizationID, "definition_key": payload.DefinitionKey,
 		"name": payload.Name, "created_by": current.actorID, "personal": payload.Personal,
+		"local_registration": payload.ExpectedRegistrationSHA256 != "",
 	}).Scan(&created); errors.Is(err, pgx.ErrNoRows) {
 		return commandOutcome{}, errs.ErrNotFound
 	} else if err != nil {

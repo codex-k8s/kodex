@@ -437,6 +437,13 @@ func TestProviderRouteRegistrationComponent(t *testing.T) {
 		}
 	}
 	decisionVisible(false)
+	localRequest := command.Command{Kind: command.SubmitProviderRouteRegistration, Principal: reviewer(providerRouteRegistrationSubmitOperation),
+		Mutation: value.Mutation{IdempotencyKey: "local-route-submit"},
+		Payload:  command.ProviderRouteRegistrationInput{Document: []byte(`{"schema":"kodex.model-provider-registration/v1","provider_id":"lan-http","base_url":"http://192.168.10.50:8080/v1","api":"CHAT_COMPLETIONS","route_kind":"DIRECT","probe_mode":"MAX_TOKENS","models":[]}`)},
+	}
+	if _, err := service.Execute(ctx, localRequest); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("local route accepted without a grant: %v", err)
+	}
 	input.Mutation.IdempotencyKey = "route-admin-submit"
 	input.Principal = reviewer(providerRouteRegistrationSubmitOperation)
 	input.Payload = command.ProviderRouteRegistrationInput{Document: []byte(strings.ReplaceAll(document, "candidate-model-provider", "admin-proposal"))}
@@ -462,6 +469,55 @@ func TestProviderRouteRegistrationComponent(t *testing.T) {
 	}
 	binding := createRoleImageAccessBinding(t, ctx, service, read, "route-approval-binding", accounts[0].Ref, role.CurrentVersion.Ref, entity.AccessScope{Kind: "ORGANIZATION"})
 	decisionVisible(true)
+	localRequest.Principal = reviewer(providerRouteRegistrationSubmitOperation)
+	localReceipt, err := service.Execute(ctx, localRequest)
+	if err != nil || localReceipt.ProviderRouteRegistration == nil {
+		t.Fatalf("submit local request: %v", err)
+	}
+	item = *localReceipt.ProviderRouteRegistration
+	localProfile := profile
+	localProfile.ProviderID, localProfile.BaseURL, localProfile.API, localProfile.ProbeMode = "lan-http", "http://192.168.10.50:8080/v1", runtimecontract.ModelAPIChatCompletions, "MAX_TOKENS"
+	localProfile.AddressCIDRs = []string{"192.168.10.50/32"}
+	localProfile.Models = []runtimecontract.ModelProviderModel{}
+	if modelcatalog.RegistrationSHA256(localProfile) != item.RegistrationSHA256 {
+		t.Fatal("local route registration fingerprint mismatch")
+	}
+	if _, err := operator.Exec(ctx, strings.Replace(providerRouteReviewFixture, "8.8.8.8", "192.168.10.50", 1), item.Ref, planSHA, catalogSHA, clusterUID, namespaceUID, "5 minutes"); err != nil {
+		t.Fatal(err)
+	}
+	localApproval := approval
+	localApproval.Principal = reviewer(providerRouteRegistrationApproveOperation)
+	localApproval.Payload = command.ProviderRouteRegistrationInput{Ref: item.Ref, PlanSHA256: planSHA}
+	localApproval.Mutation.IdempotencyKey = "local-approval"
+	if _, err := service.Execute(ctx, localApproval); err != nil {
+		t.Fatal("approve verified local provider", err)
+	}
+	item.Version = 2
+	transition("begin", planSHA, nil, "APPLYING")
+	catalog.Providers = append(catalog.Providers, localProfile)
+	if err := repository.ConfigureModelProviderCatalog(catalog); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	localAccount := command.Command{Kind: command.CreateProviderAccount, Principal: reviewer("platform.command.provider-accounts.create"),
+		Mutation: value.Mutation{IdempotencyKey: "local-admin-account"},
+		Payload:  command.ProviderAccountInput{Name: "LAN", DefinitionKey: localProfile.DefinitionKey(), ExpectedRegistrationSHA256: item.RegistrationSHA256},
+	}
+	if _, err := service.Execute(ctx, localAccount); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("account created before verified publication: %v", err)
+	}
+	if _, err := operator.Exec(ctx, `UPDATE control_plane.provider_route_reviews SET step='VERIFYING'
+		WHERE request_id=(SELECT id FROM control_plane.model_provider_route_registrations WHERE ref=$1)`, item.Ref); err != nil {
+		t.Fatal(err)
+	}
+	localDescriptor, err := json.Marshal(localProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transition("publish", planSHA, localDescriptor, "PUBLISHED")
+	testLocalModelObservation(t, ctx, repository, service, localAccount, owner)
 	approval.Principal = reviewer(providerRouteRegistrationApproveOperation)
 	confirmed, err := service.Execute(ctx, approval)
 	if err != nil || confirmed.ProviderRouteRegistration == nil || confirmed.ProviderRouteRegistration.State != "APPROVED" {
@@ -471,6 +527,13 @@ func TestProviderRouteRegistrationComponent(t *testing.T) {
 		t.Fatal(err)
 	}
 	decisionVisible(false)
+	localRequest.Principal = reviewer(providerRouteRegistrationSubmitOperation)
+	localAccount.Principal = reviewer("platform.command.provider-accounts.create")
+	for _, input := range []command.Command{localRequest, localAccount} {
+		if _, err := service.Execute(ctx, input); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("replayed local operation %s after revocation: %v", input.Kind, err)
+		}
+	}
 	approval.Principal = reviewer(providerRouteRegistrationApproveOperation)
 	if _, err = service.Execute(ctx, approval); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("replayed decision after revocation: %v", err)

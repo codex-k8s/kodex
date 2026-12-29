@@ -286,10 +286,25 @@ func readModelCatalogTx(ctx context.Context, tx pgx.Tx, current scope, definitio
 				positions[modelKey] = position
 				result.Models = append(result.Models, entity.ModelCapability{
 					ID: record.ID, ProviderDefinitionKey: key, DefaultReasoningEffort: record.DefaultReasoningEffort, ReasoningEfforts: append([]string{}, record.ReasoningEfforts...),
+					ContextWindowTokens: record.ContextWindowTokens, MaximumOutputTokens: record.MaximumOutputTokens,
+					InputModalities: record.InputModalities, OutputModalities: record.OutputModalities,
 					IsDefault: record.IsDefault, ReasoningQualificationSHA256: record.ReasoningQualificationSHA256,
 				})
 			}
 			item := &result.Models[position]
+			// Несовпадающие сведения разных аккаунтов не выдаются за общую характеристику.
+			if !sameTokenLimit(item.ContextWindowTokens, record.ContextWindowTokens) {
+				item.ContextWindowTokens = nil
+			}
+			if !sameTokenLimit(item.MaximumOutputTokens, record.MaximumOutputTokens) {
+				item.MaximumOutputTokens = nil
+			}
+			if !slices.Equal(item.InputModalities, record.InputModalities) {
+				item.InputModalities = nil
+			}
+			if !slices.Equal(item.OutputModalities, record.OutputModalities) {
+				item.OutputModalities = nil
+			}
 			if item.DefaultReasoningEffort != record.DefaultReasoningEffort || !slices.Equal(item.ReasoningEfforts, record.ReasoningEfforts) {
 				conflicts[modelKey] = true
 			}
@@ -1216,4 +1231,10 @@ func validStableKey(value string) bool {
 		}
 	}
 	return true
+}
+
+// sameTokenLimit compares observed limits by value, preserving absence as distinct from every number.
+// sameTokenLimit сравнивает наблюдаемые лимиты по значению и отличает отсутствие данных от числа.
+func sameTokenLimit(left, right *int32) bool {
+	return left == right || left != nil && right != nil && *left == *right
 }

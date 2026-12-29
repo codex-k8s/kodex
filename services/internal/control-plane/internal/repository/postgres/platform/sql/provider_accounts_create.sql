@@ -8,4 +8,6 @@ SELECT @account_ref, @organization_id::uuid, definition.stable_key,
 FROM control_plane.provider_definitions definition
 WHERE definition.stable_key = @definition_key
   AND definition.enabled
+  AND (coalesce(definition.capabilities#>>'{modelProvider,base_url}', '') NOT LIKE 'http://%'
+       OR (@local_registration::boolean AND NOT @personal::boolean))
 RETURNING ref;

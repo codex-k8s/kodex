@@ -84,6 +84,15 @@ func TestModelCatalogObservationPreservesCapabilitiesAndRejectsUnverifiedModels(
 	if err != nil || len(result.Models) != 2 || result.Models[0].DefaultReasoningEffort != "adaptive" || !result.Models[0].IsDefault || result.Models[1].DefaultReasoningEffort != "" || result.Models[1].IsDefault {
 		t.Fatalf("capabilities lost: %+v %v", result, err)
 	}
+	described := proto.CloneOf(base)
+	window := int32(65536)
+	described.Models[0].ContextWindowTokens = &window
+	described.Models[0].InputModalities = []string{"text"}
+	catalog, err := modelCatalogObservation(task, described)
+	if err != nil || len(catalog.Models) != 2 || catalog.Models[0].ContextWindowTokens == nil || *catalog.Models[0].ContextWindowTokens != window ||
+		catalog.Models[0].MaximumOutputTokens != nil || len(catalog.Models[0].InputModalities) != 1 {
+		t.Fatal("claimed model characteristics changed", err)
+	}
 	budget := proto.Clone(base).(*controlplanev1.ObserveProviderModelCatalogResponse)
 	digest := strings.Repeat("a", 64)
 	budget.Models[1].ReasoningQualificationSha256 = digest
@@ -93,6 +102,12 @@ func TestModelCatalogObservationPreservesCapabilitiesAndRejectsUnverifiedModels(
 		t.Fatal("digest-only Messages qualification lost or presented as a selectable effort", err)
 	}
 	for name, change := range map[string]func(*controlplanev1.ObserveProviderModelCatalogResponse){
+		"invalid modality": func(r *controlplanev1.ObserveProviderModelCatalogResponse) {
+			r.Models[0].OutputModalities = []string{"arbitrary"}
+		},
+		"invalid limit": func(r *controlplanev1.ObserveProviderModelCatalogResponse) {
+			r.Models[0].ContextWindowTokens = new(int32)
+		},
 		"unknown source": func(r *controlplanev1.ObserveProviderModelCatalogResponse) { r.Source = 99 },
 		"wrong auth source": func(r *controlplanev1.ObserveProviderModelCatalogResponse) {
 			r.Source = controlplanev1.ProviderModelCatalogSource(2)

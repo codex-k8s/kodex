@@ -46,6 +46,15 @@ func (repository *Repository) authorizeCommand(ctx context.Context, tx pgx.Tx, c
 	}
 	if payload, ok := input.Payload.(command.ProviderAccountInput); ok {
 		if input.Kind == command.CreateProviderAccount {
+			if profile := repository.configuredModelProvider(payload.DefinitionKey); profile != nil && runtimecontract.IsLocalModelProviderURL(profile.BaseURL) {
+				if input.Principal.CallerWorkload != "control-api-gateway" || input.Principal.Permission != "platform.command.provider-accounts.create" ||
+					payload.Personal || current.authorityProjectID != "" || payload.ExpectedRegistrationSHA256 == "" {
+					return errs.ErrForbidden
+				}
+				if err := repository.requireRouteDecision(ctx, tx, current); err != nil {
+					return err
+				}
+			}
 			if payload.Personal {
 				if input.Principal.CallerWorkload != "control-api-gateway" || current.authorityProjectID != "" || current.role == "SYSTEM" {
 					return errs.ErrForbidden

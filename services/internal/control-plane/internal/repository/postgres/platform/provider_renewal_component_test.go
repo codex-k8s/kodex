@@ -220,7 +220,7 @@ func seedHistoricalRenewalAccount(t *testing.T, ctx context.Context, repository 
 			return err
 		}
 		_, err := tx.Exec(ctx, queryModelCatalogComplete, taskID, strings.Repeat("d", 64), "",
-			"AUTHORIZATION_REJECTED", "[]", strings.Repeat("e", 64), time.Now())
+			"AUTHORIZATION_REJECTED", "[]", strings.Repeat("e", 64), time.Now(), "")
 		return err
 	})
 	if err != nil {

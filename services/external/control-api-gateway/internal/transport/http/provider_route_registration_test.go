@@ -44,3 +44,25 @@ func TestProviderRouteRegistrationView(t *testing.T) {
 		})
 	}
 }
+
+// TestProviderRouteReviewLocalDiscovery permits an empty list only before authenticated local discovery.
+// TestProviderRouteReviewLocalDiscovery допускает пустой список до проверки локального сервера с ключом.
+func TestProviderRouteReviewLocalDiscovery(t *testing.T) {
+	input := &cp.ProviderRouteReview{Step: "VERIFIED", BaseUrl: "http://192.168.10.50:8080/v1", Protocol: "CHAT_COMPLETIONS",
+		Addresses: []string{"192.168.10.50/32"}, PlanSha256: strings.Repeat("a", 64), ExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}
+	review, ok := providerRouteReviewView(input, "SUBMITTED")
+	if !ok || review.ModelIds == nil || *review.ModelIds == nil || len(*review.ModelIds) != 0 {
+		t.Fatal("local decision lost its empty discovery list")
+	}
+	for _, base := range []string{"https://api.example.com/v1", "http://127.0.0.1:8080/v1", "http://8.8.8.8:8080/v1"} {
+		proposal := proto.CloneOf(input)
+		proposal.BaseUrl = base
+		if _, ok := providerRouteReviewView(proposal, "SUBMITTED"); ok {
+			t.Fatalf("unqualified discovery route: %s", base)
+		}
+	}
+	input.ModelIds = []string{"unverified"}
+	if _, ok := providerRouteReviewView(input, "SUBMITTED"); ok {
+		t.Fatal("unobserved model leaked into the review")
+	}
+}

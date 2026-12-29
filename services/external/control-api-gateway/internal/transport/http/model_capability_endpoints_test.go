@@ -278,3 +278,41 @@ func TestCreateProviderAccountRegistrationFingerprint(t *testing.T) {
 		})
 	}
 }
+
+// TestProviderDefinitionsLocalMetadata preserves bounded provider claims without manufacturing absent limits.
+// TestProviderDefinitionsLocalMetadata сохраняет проверенные характеристики без подстановки отсутствующих лимитов.
+func TestProviderDefinitionsLocalMetadata(t *testing.T) {
+	model := modelCapabilityFixture()
+	model.ProviderDefinitionKey = "opencode-lan"
+	window := int32(32768)
+	model.ContextWindowTokens = &window
+	model.InputModalities = []string{"image", "text"}
+	client := &catalogRPCRecorder{response: &cp.ListProviderDefinitionsResponse{
+		Definitions: []*cp.ProviderDefinition{{Key: model.ProviderDefinitionKey, Available: true, LocalHttp: true, Models: []*cp.ModelCapability{model}}},
+	}}
+	w := httptest.NewRecorder()
+	catalogTestHandler(client).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/provider-definitions", nil))
+	var page generated.ProviderDefinitionPage
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &page) != nil || len(page.Items) != 1 ||
+		page.Items[0].LocalHttp == nil || !*page.Items[0].LocalHttp || page.Items[0].Models == nil || len(*page.Items[0].Models) != 1 {
+		t.Fatalf("local metadata missing: HTTP %d", w.Code)
+	}
+	for _, source := range []string{"definitions", "capabilities"} {
+		result := (*page.Items[0].Models)[0]
+		if source == "capabilities" {
+			var ok bool
+			result, ok = modelCapabilityView(model)
+			if !ok {
+				t.Fatal("valid model rejected")
+			}
+		}
+		if result.ContextWindowTokens == nil || *result.ContextWindowTokens != window || result.MaximumOutputTokens != nil ||
+			result.InputModalities == nil || len(*result.InputModalities) != 2 {
+			t.Fatalf("model metadata changed in %s", source)
+		}
+	}
+	model.InputModalities = []string{"unsupported"}
+	if _, ok := modelCapabilityView(model); ok {
+		t.Fatal("unbounded metadata reached the response")
+	}
+}

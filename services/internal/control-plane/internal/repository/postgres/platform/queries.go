@@ -172,7 +172,16 @@ func (repository *Repository) ListCapabilities(ctx context.Context, principal va
 // проверки провайдера. Ошибки запроса/сканирования отбрасывают результат с Unavailable; конечная
 // ошибка итерации сохраняет накопленный результат и исходную ошибку.
 func (repository *Repository) ListRuntimes(ctx context.Context, principal value.Principal) ([]entity.RuntimeSelection, error) {
-	return readPlatformCatalog(ctx, repository, principal, queryQueriesListruntimesSelectRuntimeProfilesEnabled, func(row rowScanner) (entity.RuntimeSelection, error) {
+	current, err := repository.resolveScope(ctx, principal)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := repository.pool.Query(ctx, queryQueriesListruntimesSelectRuntimeProfilesEnabled, pgx.StrictNamedArgs{"organization_id": current.organizationID})
+	if err != nil {
+		return nil, errs.ErrUnavailable
+	}
+	defer rows.Close()
+	return readCatalogRows(rows, func(row rowScanner) (entity.RuntimeSelection, error) {
 		var item entity.RuntimeSelection
 		if err := row.Scan(&item.Ref, &item.Name, &item.Provider, &item.Model, &item.RuntimeRevision); err != nil {
 			return item, err

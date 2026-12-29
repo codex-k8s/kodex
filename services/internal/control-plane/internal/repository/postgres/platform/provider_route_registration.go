@@ -180,20 +180,23 @@ func (repository *Repository) authorizeProviderRouteRegistration(ctx context.Con
 	if err := repository.requireAccess(ctx, tx, current, "provider.account.manage", providerAccountCollectionTarget()); err != nil {
 		return err
 	}
-	if input.Kind == command.SubmitProviderRouteRegistration {
-		return nil
-	}
 	payload, ok := input.Payload.(command.ProviderRouteRegistrationInput)
 	if !ok {
 		return errs.ErrInvalid
 	}
-	if input.Kind == command.ApproveProviderRouteRegistration || input.Kind == command.DeclineProviderRouteRegistration {
-		allowed, err := repository.canDecideProviderRoute(ctx, tx, current)
+	if input.Kind == command.SubmitProviderRouteRegistration {
+		registration, err := modelcatalog.DecodeRegistration(payload.Document)
 		if err != nil {
-			return err
+			return errs.ErrInvalid
 		}
-		if !allowed {
-			return errs.ErrForbidden
+		if runtimecontract.IsLocalModelProviderURL(registration.BaseURL) {
+			return repository.requireRouteDecision(ctx, tx, current)
+		}
+		return nil
+	}
+	if input.Kind == command.ApproveProviderRouteRegistration || input.Kind == command.DeclineProviderRouteRegistration {
+		if err := repository.requireRouteDecision(ctx, tx, current); err != nil {
+			return err
 		}
 	}
 	_, err := lockedProviderRouteRegistrationVersion(ctx, tx, current, payload.Ref)
@@ -318,4 +321,17 @@ func scanProviderRouteRegistration(row rowScanner) (entity.ProviderRouteRegistra
 	definition := runtimecontract.ModelProviderConfiguration{ProviderID: item.ProviderID}
 	item.DefinitionKey = definition.DefinitionKey()
 	return item, err
+}
+
+// requireRouteDecision rechecks installation ownership or the explicit administrator grant before replay.
+// requireRouteDecision проверяет владельца установки или отдельное право администратора до повтора команды.
+func (repository *Repository) requireRouteDecision(ctx context.Context, tx pgx.Tx, current scope) error {
+	allowed, err := repository.canDecideProviderRoute(ctx, tx, current)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return errs.ErrForbidden
+	}
+	return nil
 }

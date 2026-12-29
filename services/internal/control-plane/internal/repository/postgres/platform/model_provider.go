@@ -171,8 +171,18 @@ func (repository *Repository) registerModelProvider(ctx context.Context, tx pgx.
 	if err != nil || recorded != selectedKey {
 		return bootstrapFailure("register model provider definition", err)
 	}
+	return registerModelProfiles(ctx, tx, config, digest, config.Models)
+}
+
+// registerModelProfiles persists immutable profiles for configured or successfully observed models.
+// Callers hold the definition lock and verify its digest in the same transaction.
+// registerModelProfiles сохраняет неизменяемые профили настроенных или подтверждённых моделей.
+// Вызывающая сторона блокирует определение и сверяет дайджест в той же транзакции.
+func registerModelProfiles(ctx context.Context, tx pgx.Tx, config runtimecontract.ModelProviderConfiguration, digest string, models []runtimecontract.ModelProviderModel) error {
+	selectedKey := config.DefinitionKey()
 	limits, _ := json.Marshal(map[string]any{"cpu": "1000m", "memory": "2Gi", "maxConcurrentTurns": 1})
-	for _, model := range config.Models {
+	for _, model := range models {
+		var recorded string
 		key := modelProviderProfileKey(config, model.ID)
 		err := tx.QueryRow(ctx, queryModelProviderRegisterProfile, pgx.StrictNamedArgs{
 			"profile_key": key, "definition_key": selectedKey, "model": model.ID,

@@ -212,8 +212,13 @@ func providerRouteReviewView(r *cp.ProviderRouteReview, state string) (*generate
 	if r.Protocol != "" {
 		review.Protocol = &r.Protocol
 	}
-	if len(r.ModelIds) > 0 {
-		review.ModelIds = &r.ModelIds
+	local := runtimecontract.IsLocalModelProviderURL(r.BaseUrl)
+	if strings.HasPrefix(r.BaseUrl, "http://") && (!local || len(r.ModelIds) != 0) {
+		return nil, false
+	}
+	if local || len(r.ModelIds) > 0 {
+		ids := append([]string{}, r.ModelIds...)
+		review.ModelIds = &ids
 	}
 	if len(r.Addresses) > 0 {
 		review.Addresses = &r.Addresses
@@ -226,7 +231,7 @@ func providerRouteReviewView(r *cp.ProviderRouteReview, state string) (*generate
 		review.ReasonCode = &reason
 	}
 	if r.Step == "VERIFIED" {
-		if state != "SUBMITTED" || !routeReviewDigest.MatchString(r.PlanSha256) || r.ExpiresAt == nil || r.ExpiresAt.CheckValid() != nil || r.BaseUrl == "" || r.Protocol == "" || len(r.Addresses) == 0 || len(r.ModelIds) == 0 {
+		if state != "SUBMITTED" || !routeReviewDigest.MatchString(r.PlanSha256) || r.ExpiresAt == nil || r.ExpiresAt.CheckValid() != nil || r.BaseUrl == "" || r.Protocol == "" || len(r.Addresses) == 0 || !local && len(r.ModelIds) == 0 {
 			return nil, false
 		}
 		expiry := r.ExpiresAt.AsTime()

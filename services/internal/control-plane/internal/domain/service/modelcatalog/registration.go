@@ -93,7 +93,7 @@ func (registration Registration) Canonical() ([]byte, string, error) {
 // validate использует правила адреса, протокола и модели установленного дескриптора. Проверку DNS,
 // TLS и фактического разрешения на установку выполняет оператор.
 func (registration Registration) validate() error {
-	if registration.Schema != registrationSchema ||
+	if registration.Schema != registrationSchema || registration.Models == nil ||
 		(registration.RouteKind == "DIRECT") != (registration.RouteVersion == nil) {
 		return ErrInvalidRegistration
 	}
@@ -118,9 +118,9 @@ func (registration Registration) validate() error {
 }
 
 // RegistrationSHA256 returns the compact browser registration fingerprint only for a valid installed
-// public route expressible by that registration. Address pins and installation metadata are
+// route expressible by that registration. Address pins and installation metadata are
 // validated independently of this fingerprint.
-// RegistrationSHA256 возвращает отпечаток компактной браузерной заявки для действующего публичного
+// RegistrationSHA256 возвращает отпечаток компактной браузерной заявки для действующего
 // маршрута, который она может описать. Адреса и метаданные установки проверяются отдельно от отпечатка.
 func RegistrationSHA256(profile runtimecontract.ModelProviderConfiguration) string {
 	if profile.Validate() != nil {
@@ -134,7 +134,7 @@ func RegistrationSHA256(profile runtimecontract.ModelProviderConfiguration) stri
 		}
 		addresses = append(addresses, prefix.Addr())
 	}
-	if mailpolicy.ValidateAddresses(addresses) != nil {
+	if !runtimecontract.IsLocalModelProviderURL(profile.BaseURL) && mailpolicy.ValidateAddresses(addresses) != nil {
 		return ""
 	}
 
