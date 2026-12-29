@@ -81,6 +81,25 @@ test("stable и RC выбирают старший допустимый тег �
   assert.throws(() => latestUpdateTag([], "latest"), /UPDATE_CHANNEL_REJECTED/);
 });
 
+test("порядок стадий не расширяет каналы стабильных версий и RC", () => {
+  const versions = ["v0.0.99", "v0.1.0-prealpha.11", "v0.1.0-beta.1", "v0.1.0-beta.10",
+    "v0.1.0-beta.9007199254740992", "v0.1.0-beta.9007199254740993", "v0.1.0-rc.1", "v0.1.0"];
+  for (const [index, name] of versions.entries()) {
+    const input = { ...fixture(undefined, { tag: name }), observedTag: name };
+    const manifest = verifyUpdateManifest(input);
+    for (const [current, previous] of versions.entries())
+      assert.equal(assessUpdate(manifest, { ...installed, tag: previous }),
+        index > current ? "SAME_SCHEMA_CANDIDATE" : "NO_NEWER_RELEASE", previous + " -> " + name);
+  }
+  for (const name of ["v0.1.0-beta.0", "v0.1.0-beta.01", "v0.1.0-beta", "v0.1.0-beta.1.1"])
+    assert.equal(assessUpdate({ ...installed, tag: name }, installed), "INSTALLED_VERSION_UNKNOWN");
+  for (const channel of ["stable", "rc"])
+    assert.equal(latestUpdateTag(versions.slice(1, 6), channel), undefined);
+  const beta = "v0.1.0-beta.1";
+  assert.equal(updateTagKind(beta), "candidate");
+  assert.deepEqual(readUpdateTagSnapshot(sourceSHA + "\trefs/tags/" + beta + "\n", "rc", beta), { tag: beta, sourceSHA });
+});
+
 test("выбор точного тега сохраняет Git ref и не меняет порядок каналов", () => {
   const name = "preview/team#12";
   const [shaA, shaB, shaC] = ["a", "b", "c"].map((digit) => digit.repeat(40));

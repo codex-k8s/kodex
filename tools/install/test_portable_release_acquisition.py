@@ -1,5 +1,7 @@
 """Получение выпуска через настоящий CLI на искусственном подписанном комплекте без сети."""
 
+from argparse import Namespace
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -22,11 +24,12 @@ TAG = 'v0.1.0-prealpha.7'
 class SignedFixture:
     """Сетевые ответы и издатель принадлежат только тесту. Команда и валидатор — из поставки."""
 
-    def __init__(self, case):
+    def __init__(self, case, tag=TAG):
+        self.tag = tag
         example = publisher.VerifiedInstalledReleaseTest()
         case.addCleanup(example.doCleanups)
         example.setUp()
-        example.signed(TAG)
+        example.signed(self.tag)
         self.example = example
         self.root = example.root
         self.output = self.root / 'destination'
@@ -35,9 +38,9 @@ class SignedFixture:
         self.assets.chmod(0o700)
         for file in self.assets.iterdir():
             file.chmod(0o600)
-        self.fields = dict(release_tag=TAG, release_output=str(self.output), release_bundle='')
+        self.fields = dict(release_tag=tag, release_output=str(self.output), release_bundle='')
         self.git = self.root / 'git'
-        self.git.write_text(f"#!/bin/sh\nprintf '%s\\trefs/tags/%s\\n' {publisher.SOURCE} {TAG}\n")
+        self.git.write_text(f"#!/bin/sh\nprintf '%s\\trefs/tags/%s\\n' {publisher.SOURCE} {tag}\n")
         self.git.chmod(0o700)
         shim = self.root / 'offline.mjs'
         shim.write_text("""
@@ -45,12 +48,12 @@ import { readFileSync } from 'node:fs';
 globalThis.fetch = async (url) => {
   const name = url.pathname.split('/').pop();
   if (url.origin !== 'https://github.com' ||
-      url.pathname !== '/codex-k8s/kodex/releases/download/v0.1.0-prealpha.7/' + name ||
+      url.pathname !== '/codex-k8s/kodex/releases/download/' + TAG + '/' + name ||
       !['release-manifest.json','release-manifest.sig','release-lock.json'].includes(name))
     throw new Error('UNEXPECTED_TEST_URL');
   return new Response(readFileSync(new URL('./assets/' + name, import.meta.url)));
 };
-""")
+""".replace("TAG", json.dumps(tag)))
         self.node = self.root / 'node'
         launch = shlex.join([shutil.which('node'), '--import', str(shim)])
         issuer = shlex.join(['--public-key', str(example.public), '--signer-sha256', example.signer])
@@ -67,7 +70,51 @@ globalThis.fetch = async (url) => {
         example.lock_path.write_text(json.dumps(dict(example.lock, schema_heads=heads)))
         example.lock_sha = wizard.checksum(example.lock_path.read_bytes())
         with patch.object(publisher, 'HEADS', heads):
-            example.signed(TAG)
+            example.signed(self.tag)
+
+
+class BetaReleaseTest(unittest.TestCase):
+    def test_publisher_requires_exact_numbered_beta_in_both_steps(self):
+        path = Path(__file__).resolve().parents[1] / 'release/publish-official-oci.py'
+        spec = importlib.util.spec_from_file_location('publish_official_oci', path)
+        publication = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(publication)
+        args = Namespace(tag='v0.1.0-beta.1', stage_sha256='1' * 64, release_id='1')
+        with patch.object(publication, 'source_revision', side_effect=RuntimeError('test stop')) as resolve:
+            with self.assertRaisesRegex(RuntimeError, 'test stop'):
+                publication.prepare(args)
+            resolve.assert_called_once_with(args.tag)
+            resolve.reset_mock()
+            with self.assertRaisesRegex(RuntimeError, 'test stop'):
+                publication.publish(args, None)
+            resolve.assert_called_once_with(args.tag, verify_signature=True)
+            resolve.reset_mock()
+            for tag in ('v0.1.0-beta.0', 'v0.1.0-beta', 'v0.1.0-beta.01', 'v0.1.0-beta.1\n',
+                        'v0.1.0-beta.1+rev', 'v0.1.0-beta.' + '1' * 64):
+                args.tag = tag
+                with self.subTest(tag=tag), self.assertRaises(publication.Rejected):
+                    publication.prepare(args)
+                with self.subTest(tag=tag), self.assertRaises(publication.Rejected):
+                    publication.publish(args, None)
+            resolve.assert_not_called()
+
+    def test_prealpha_to_beta_keeps_signed_lock_and_exact_selection(self):
+        tag = 'v0.1.0-beta.1'
+        fixture = SignedFixture(self, tag)
+        review = release.execute('release-review', fixture.fields)
+        saved = release.execute('release-save', fixture.fields, review)
+        snapshot = fixture.root / 'installation-release.json'
+        snapshot.write_text(json.dumps(dict(profile='web-only', tag='v0.1.0-prealpha.11', schemaHeads=publisher.HEADS)))
+        snapshot.chmod(0o600)
+        selection = release.prepare_selection(saved, str(snapshot))
+        self.assertEqual(selection.channel, 'rc')
+        output, digest = release.stage(selection)
+        files = release.read_assets(release.pin(str(output)), release.STAGE_LIMITS)
+        self.assertEqual(files['verified-lock.json'], review.assets['release-lock.json'])
+        self.assertEqual(wizard.checksum(files['stage-receipt.json']), digest)
+        receipt = json.loads(files['stage-receipt.json'])
+        self.assertEqual(receipt['selectedTag'], tag)
+        self.assertEqual(receipt['currentTag'], 'v0.1.0-prealpha.11')
 
 
 class SchemaGuideTest(unittest.TestCase):

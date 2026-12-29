@@ -6,7 +6,8 @@ export const updateLockLimit = 262144;
 
 export const updateRepository = "codex-k8s/kodex";
 const schemaNames = ["control-plane", "internal-rpc-authority", "email-bridge"];
-const tagPattern = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.([1-9][0-9]*))?$/u;
+const phases = ["prealpha", "beta", "rc", "stable"];
+const tagPattern = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(prealpha|beta|rc)\.([1-9][0-9]*))?$/u;
 export const updateTagLimit = 1024;
 const sha256Pattern = /^(?!0{64}$)[a-f0-9]{64}$/u;
 const sha1Pattern = /^(?!0{40}$)[a-f0-9]{40}$/u;
@@ -28,24 +29,21 @@ function releaseVersion(tag) {
   if (!isUpdateTag(tag)) return undefined;
   const match = tagPattern.exec(tag);
   if (!match) return undefined;
-  const [, major, minor, patch, candidate] = match;
-  return { numbers: [BigInt(major), BigInt(minor), BigInt(patch)], candidate: candidate ? BigInt(candidate) : undefined };
+  const [, major, minor, patch, phase = "stable", build = "0"] = match;
+  return { phase, numbers: [BigInt(major), BigInt(minor), BigInt(patch), BigInt(phases.indexOf(phase)), BigInt(build)] };
 }
 
 export function updateTagKind(tag) {
   if (!isUpdateTag(tag)) return undefined;
   const version = releaseVersion(tag);
-  return version && version.candidate === undefined ? "stable" : "candidate";
+  return version?.phase === "stable" ? "stable" : "candidate";
 }
 
 function compareVersions(left, right) {
   for (const [index, value] of left.numbers.entries()) {
     if (value !== right.numbers[index]) return value < right.numbers[index] ? -1 : 1;
   }
-  if (left.candidate === right.candidate) return 0;
-  if (left.candidate === undefined) return 1;
-  if (right.candidate === undefined) return -1;
-  return left.candidate < right.candidate ? -1 : 1;
+  return 0;
 }
 
 // Выбирает тег из полного снимка. Теги остальных схем именования игнорируются,
@@ -58,7 +56,8 @@ export function latestUpdateTag(tags, channel) {
   for (const tag of tags) {
     requireValue(typeof tag === "string" && tag.length <= 1024, "UPDATE_TAG_LIST_REJECTED");
     const version = releaseVersion(tag);
-    if (!version || (channel === "stable" && version.candidate !== undefined)) continue;
+    // Распознавание установленной версии не расширяет канал автоматического выбора.
+    if (!version || !(version.phase === "stable" || (channel === "rc" && version.phase === "rc"))) continue;
     requireValue(!seen.has(tag), "UPDATE_TAG_LIST_REPEATED");
     seen.add(tag);
     if (!latest || compareVersions(version, latest.version) > 0) latest = { tag, version };

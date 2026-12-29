@@ -19,7 +19,7 @@ LOCK = "oci-staging-lock.json"
 MAX_METADATA = 128 * 1024
 MAX_ARCHIVE = (2 << 30) - 1
 SHA256 = re.compile(r"[a-f0-9]{64}")
-TAG = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:prealpha|rc)\.[1-9][0-9]*)?")
+TAG = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:prealpha|beta|rc)\.[1-9][0-9]*)?")
 COMPONENT = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
