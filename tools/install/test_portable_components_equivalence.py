@@ -242,6 +242,9 @@ class ComponentEquivalence(NetworkTools, unittest.TestCase):
                 self.certificates()
             if key == "trust":
                 self.trust_manager(valid)
+            elif key == "secrets":
+                import test_portable_component_secrets
+                test_portable_component_secrets.verify(self, valid)
 
         self.open_tool("Установка по компонентам…", "fixture", self.config, exercise, tab="Установка")
 
