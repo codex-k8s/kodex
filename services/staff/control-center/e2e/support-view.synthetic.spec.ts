@@ -458,10 +458,17 @@ for (const completion of ["stop", "revoke"])
             await expect(another.locator(".support-banner")).toHaveCount(0);
           }
         }
-        for (const p of [page, another])
-          await expect(p.locator(".support-banner")).toContainText(
-            user.displayName,
-          );
+        // После подтверждения входа обе вкладки полностью загружают приложение.
+        // Отдельно проверяем переход владельца и появление имени в обеих вкладках.
+        await page.waitForURL("https://kodex.test/", { timeout: 10000 });
+        await Promise.all(
+          [page, another].map((tab) =>
+            expect(tab.locator(".support-banner")).toContainText(
+              user.displayName,
+              { timeout: 10000 },
+            ),
+          ),
+        );
         const path =
           "/projects/" + project.ref + "/agents/agent_fixture/workspace/inputs";
         const trail = JSON.stringify([{ path, name: "Вложения" }]);
