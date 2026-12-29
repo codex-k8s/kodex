@@ -45,14 +45,27 @@ kodex_load_env() {
 # Рабочее дерево может измениться между проверкой мастером и запуском этапа.
 # Ошибка чтения статуса Git не означает, что дерево чистое.
 kodex_workflow_revision() (
-  local root=$1 expected=$2 sha changes
+  local root=$1 expected=$2 sha changes top
+  unset -v "${!GIT_@}"
   cd -- "$root" || return 1
+  top=$(git rev-parse --show-toplevel) || return 1
+  [[ "$top" == "$(pwd -P)" ]] || return 1
+  git ls-files --error-unmatch -- install.sh >/dev/null || return 1
   sha=$(git rev-parse HEAD) || return 1
   [[ "$sha" =~ ^[a-f0-9]{40}$ && ( -z "$expected" || "$expected" == "$sha" ) ]] || return 1
   changes=$(git status --porcelain --untracked-files=no) || return 1
   [[ -z "$changes" ]] || return 1
   printf '%s' "$sha"
 )
+
+# Оба workflow отправляются с --ref main. При ошибке чтения даже полный
+# вывод gh не подтверждает, что будет запущена согласованная ревизия.
+kodex_workflow_main() {
+  local expected=$1 observed
+  observed=$(GH_HOST=github.com GH_TOKEN="$GH_TOKEN" gh api repos/codex-k8s/kodex/git/ref/heads/main \
+    --jq 'select(.ref == "refs/heads/main" and .object.type == "commit") | .object.sha' 2>/dev/null) || return 1
+  [[ "$observed" == "$expected" ]]
+}
 
 kodex_require_env() {
   local key

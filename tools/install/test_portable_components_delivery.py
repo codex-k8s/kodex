@@ -38,6 +38,7 @@ def get(key):
 
 
 def github(token):
+    assert os.environ["GH_HOST"] == "github.com"
     binary = args[0]
     if binary == "api":
         method = arg("--method") if "--method" in args else "GET"
@@ -46,6 +47,14 @@ def github(token):
         if endpoint == "user":
             send("42")
         prefix = "repos/" + PROJECT
+        if endpoint == prefix + "/git/ref/heads/main":
+            assert token == OWNER
+            assert method == "GET" and 'refs/heads/main' in arg("--jq")
+            actions = (state / "actions").read_text().splitlines()
+            if (mode == "older" or mode == "before-build" and "mounted-kodex-ci-deploy" in actions
+                    or mode == "before-render" and "build-release.yml" in actions):
+                send("c" * 40)
+            send(SHA, int(mode == "ref-error"))
         if endpoint == prefix:
             send(dict(id=7, permissions=dict(admin=True)))
         assert endpoint.startswith(prefix + "/")
@@ -290,6 +299,10 @@ def model(program):
     assert all("KODEX_" + name not in os.environ for name in private)
     assert all(OWNER not in a and ARC not in a for a in args)
     if program == "git":
+        if args == ["rev-parse", "--show-toplevel"]:
+            send(str(Path.cwd()))
+        if args == ["ls-files", "--error-unmatch", "--", "install.sh"]:
+            send("install.sh")
         if args == ["rev-parse", "HEAD"]:
             send("b" * 40 if mode == "early" or (state / "drift").exists() else SHA)
         assert args == ["status", "--porcelain", "--untracked-files=no"]
@@ -335,6 +348,10 @@ def model(program):
 
 if __name__ == "__main__":
     if Path(sys.argv[0]).name == "git" and "KODEX_INSTALL_MODE" not in os.environ:
+        if sys.argv[1:] == ["rev-parse", "--show-toplevel"]:
+            send(str(Path.cwd()))
+        if sys.argv[1:] == ["ls-files", "--error-unmatch", "--", "install.sh"]:
+            send("install.sh")
         if sys.argv[1:] == ["rev-parse", "HEAD"]:
             send(SHA)
         assert sys.argv[1:] == ["status", "--porcelain", "--untracked-files=no"]
@@ -380,7 +397,7 @@ def fixture(case):
     for command in "jq grep install sha256sum awk cat date mv rg".split():
         (case.tools / command).symlink_to(Path(shutil.which(command, path=os.defpath)).resolve())
     shutil.copy(case.yq, case.tools / "yq")
-    for name in ("bin/gh", "bin/helm", "bin/curl", "bin/sleep", "release/infra/bootstrap-registry/bootstrap.sh",
+    for name in ("bin/helm", "bin/curl", "bin/sleep", "release/infra/bootstrap-registry/bootstrap.sh",
                  "release/tools/deploy/kubernetes-api-egress.sh", "release/tools/install/verify-oidc-target.sh",
                  "release/tools/install/reconcile-pull-docker-config.sh", "release/tools/install/deploy-platform.sh",
                  "release/tools/install/reconcile-nats-runtime-users.sh",
@@ -390,6 +407,7 @@ def fixture(case):
         path.symlink_to(client)
     # Дрейф возникает внутри установщика после подтверждения в окне.
     (case.tools / "git").write_text(client.read_text())
+    (case.tools / "gh").write_text(client.read_text())
     return launcher
 
 
@@ -412,9 +430,9 @@ def verify(case, key, parts):
     state = case.root / "state"
     material = case.values["MATERIAL_DIRECTORY"]
     launcher = fixture(case)
-    cases = ["ready", "early", "status-error"]
+    cases = ["ready", "early", "status-error", "older", "ref-error"]
     if key == "platform":
-        cases += ["late", "list-denied", "lookup-denied"]
+        cases += ["late", "list-denied", "lookup-denied", "before-build", "before-render"]
     with patch.object(panel, "INSTALL", launcher), patch.object(tempfile, "tempdir", str(case.root)):
         case.fill("Файл .kodex-env (0600)", valid)
         for mode in cases:
@@ -442,8 +460,11 @@ def verify(case, key, parts):
                                       f"source_sha={SHA} build_run_id=101 render_run_id=102".encode(), direct.stdout)
                     else:
                         case.assertNotEqual(direct.returncode, 0)
-                        case.assertIn(b"runner owner gate pod" if mode.endswith("denied") else b"workflow checkout mismatch",
-                                      direct.stderr)
+                        if mode in ("older", "ref-error", "before-build", "before-render"):
+                            case.assertIn(b"GitHub main revision unavailable or changed", direct.stderr)
+                        else:
+                            case.assertIn(b"runner owner gate pod" if mode.endswith("denied") else b"workflow checkout mismatch",
+                                          direct.stderr)
                 else:
                     review = case.operation("plan")
                     case.assertIn(SHA, review)
@@ -483,8 +504,12 @@ def verify(case, key, parts):
                     else:
                         case.assertEqual(actions[-8:], ["credentials-kodex-ci", "credentials-kodex-ci-deploy",
                             "kodex-arc-build", "kodex-build", "kodex-arc-deploy", "kodex-deploy", "deny-secrets", "deny-pod"])
-                elif mode in ("early", "status-error"):
+                elif mode in ("early", "status-error", "older", "ref-error"):
                     case.assertFalse(actions)
+                elif mode == "before-build":
+                    case.assertEqual(actions[-1], "mounted-kodex-ci-deploy")
+                elif mode == "before-render":
+                    case.assertEqual(actions[-1], "build-release.yml")
                 elif mode == "late":
                     case.assertEqual(actions[-1], "oidc")
                     case.assertEqual((material / "github/workflow-sha").read_text(), SHA)

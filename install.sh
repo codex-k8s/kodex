@@ -216,10 +216,6 @@ if [[ "$check_configuration" == true ]]; then
   printf 'Kodex installation configuration checked\n'
   exit 0
 fi
-if any_component_selected arc platform; then
-  expected_workflow_sha=$(kodex_workflow_revision "$repository_root" "$expected_workflow_sha") ||
-    fail 'workflow checkout mismatch'
-fi
 if component_selected host; then
   host_operator_user=${KODEX_HOST_OPERATOR_USER:-${SUDO_USER:-}}
   [[ -n "$host_operator_user" ]] ||
@@ -228,6 +224,14 @@ if component_selected host; then
     --server-public-ip "$KODEX_SERVER_PUBLIC_IP" \
     --server-public-ipv6-address "${KODEX_SERVER_PUBLIC_IPV6_ADDRESS:-}" \
     --operator-user "$host_operator_user"
+fi
+if any_component_selected arc platform; then
+  # На чистом узле Git и gh устанавливает prepare-host.sh.
+  unset -v "${!GIT_@}"
+  expected_workflow_sha=$(kodex_workflow_revision "$repository_root" "$expected_workflow_sha") ||
+    fail 'workflow checkout mismatch'
+  GH_TOKEN=$KODEX_GITHUB_OWNER_PAT kodex_workflow_main "$expected_workflow_sha" ||
+    fail 'GitHub main revision unavailable or changed'
 fi
 
 export KUBECONFIG=$KODEX_KUBECONFIG
@@ -525,6 +529,8 @@ fi
 
 if component_selected arc; then
   kodex_workflow_revision "$repository_root" "$expected_workflow_sha" >/dev/null || fail 'workflow checkout mismatch'
+  GH_TOKEN=$KODEX_GITHUB_OWNER_PAT kodex_workflow_main "$expected_workflow_sha" ||
+    fail 'GitHub main revision unavailable or changed'
   "$repository_root/infra/arc/bootstrap.sh" --context "$KODEX_KUBE_CONTEXT" \
     --mode apply --github-pat-file "$material_directory/inputs/github-arc-token" \
     --registry-namespace kodex-infra --release-registry-host "$KODEX_REGISTRY_HOST" \

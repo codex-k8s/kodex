@@ -81,9 +81,12 @@ def host_args(values, mode):
 
 
 def revision():
-    sha = invoke(["git", "rev-parse", "HEAD"], 15).decode().strip()
+    root = wizard.ROOT.resolve()
+    wizard.require(invoke(["git", "rev-parse", "--show-toplevel"], 15, cwd=root) == os.fsencode(root) + b"\n" and
+                   invoke(["git", "ls-files", "--error-unmatch", "--", "install.sh"], 15, cwd=root) == b"install.sh\n", INVALID)
+    sha = invoke(["git", "rev-parse", "HEAD"], 15, cwd=root).decode().strip()
     wizard.require(re.fullmatch(r"[a-f0-9]{40}", sha) and
-                   not invoke(["git", "status", "--porcelain", "--untracked-files=no"], 20), INVALID)
+                   not invoke(["git", "status", "--porcelain", "--untracked-files=no"], 20, cwd=root), INVALID)
     return sha
 
 

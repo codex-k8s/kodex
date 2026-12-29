@@ -2,6 +2,7 @@
 set -euo pipefail
 umask 077
 export -n GH_TOKEN
+export GH_HOST=github.com
 unset GITHUB_TOKEN KODEX_GITHUB_OWNER_PAT KODEX_GITHUB_ARC_TOKEN
 
 fail() { printf 'GitHub Actions policy bootstrap failed: %s\n' "$*" >&2; exit 1; }

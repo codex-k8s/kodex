@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 unset GH_TOKEN GITHUB_TOKEN KODEX_GITHUB_OWNER_PAT KODEX_GITHUB_ARC_TOKEN
+unset -v "${!GIT_@}"
+export GH_HOST=github.com
 
 fail() {
   printf 'Kodex release orchestration failed: %s\n' "$*" >&2
@@ -68,6 +70,7 @@ verify_release_revision() {
     [[ "$source_sha" == "$(<"$workflow_sha_file")" ]] || fail 'workflow checkout mismatch'
 }
 GH_TOKEN=$(<"$owner_pat_file")
+kodex_workflow_main "$source_sha" || fail 'GitHub main revision unavailable or changed'
 temporary_directory=$(mktemp -d)
 trap 'rm -rf -- "$temporary_directory"' EXIT
 
@@ -84,6 +87,7 @@ printf '%s' "$owner_actor_id" >"$owner_actor_id_file"
 chmod 0600 "$owner_actor_id_file"
 for policy_mode in apply readback; do
   verify_release_revision
+  kodex_workflow_main "$source_sha" || fail 'GitHub main revision unavailable or changed'
   GH_TOKEN="$GH_TOKEN" "$repository_root/infra/github/bootstrap-actions-policy.sh" \
     --mode "$policy_mode" --workflow-sha-file "$workflow_sha_file" \
     --build-owner-actor-id-file "$owner_actor_id_file" \
@@ -94,6 +98,7 @@ authorize_runner_gate() {
   local namespace=$1 expected_job=$2 expected_workflow=$3 gate_json resource_version
   local hook_sha mounted_sha pod deadline patch current_data pods observed
   verify_release_revision
+  kodex_workflow_main "$source_sha" || fail 'GitHub main revision unavailable or changed'
   gate_json=$(kubectl --context "$context" -n "$namespace" \
     get configmap kodex-runner-owner-gate -o json)
   resource_version=$(jq -er '.metadata.resourceVersion | select(test("^[1-9][0-9]*$"))' \
@@ -182,6 +187,7 @@ find_run() {
 
 build_title="Build Kodex $source_sha"
 verify_release_revision
+kodex_workflow_main "$source_sha" || fail 'GitHub main revision unavailable or changed'
 build_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 GH_TOKEN="$GH_TOKEN" gh workflow run build-release.yml --repo "$repository" --ref main \
   -f "source_sha=$source_sha"
@@ -200,6 +206,7 @@ release_lock_sha256=$(<"$release_lock_sha_file")
 
 render_title="Render Kodex $source_sha from $build_run_id"
 verify_release_revision
+kodex_workflow_main "$source_sha" || fail 'GitHub main revision unavailable or changed'
 render_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 GH_TOKEN="$GH_TOKEN" gh workflow run deploy-production.yml --repo "$repository" --ref main \
   -f "source_sha=$source_sha" -f "build_run_id=$build_run_id" \

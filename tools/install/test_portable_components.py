@@ -1,12 +1,95 @@
 """Штатные проверки состава, синтетические эффекты и отказ до изменения узла."""
 
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 from unittest.mock import patch
 
 import portable_components as panel
 import portable_operation as common
 from test_portable_kubernetes import DesktopFixture
+
+
+class WorkflowCheckout(DesktopFixture):
+    """Реальный Git без удалённого репозитория и без пользовательских настроек."""
+
+    def setUp(self):
+        super().setUp()
+        self.checkout = self.root / "source"
+        self.checkout.mkdir()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        for name in ("bash", "git", "dirname", "stat"):
+            (self.bin / name).symlink_to(shutil.which(name, path=os.defpath))
+        env = patch.dict(os.environ, {"HOME": str(self.root), "PATH": str(self.bin), "LANG": "C"}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        self.git("init", "-q", "--separate-git-dir", str(self.root / "metadata"))
+        helper = self.checkout / "tools/install"
+        helper.mkdir(parents=True)
+        shutil.copy(panel.INSTALL, self.checkout)
+        shutil.copy(panel.INSTALL.parent / "tools/install/load-env.sh", helper)
+        (self.checkout / ".gitignore").write_text("ignored/\n")
+        self.git("add", ".")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Проверка")
+        self.sha = self.git("rev-parse", "HEAD").strip()
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.checkout, timeout=5, text=True)
+
+    def shell(self, source):
+        return subprocess.run(["bash", "-c", 'source "$1"; kodex_workflow_revision "$2" ""', "fixture",
+                               self.checkout / "tools/install/load-env.sh", source], capture_output=True,
+                              text=True, timeout=5)
+
+    def test_archive_cannot_take_parent_revision_or_redirect_checkout(self):
+        for folder in ("ignored", "untracked"):
+            source = self.checkout / folder
+            source.mkdir()
+            shutil.copy(panel.INSTALL, source)
+            self.assertEqual(self.git("-C", folder, "rev-parse", "HEAD").strip(), self.sha)
+            self.assertEqual(self.git("-C", folder, "status", "--porcelain", "--untracked-files=no"), "")
+            for overrides in ({}, dict(GIT_DIR=str(self.root / "metadata"), GIT_WORK_TREE=str(source))):
+                with patch.dict(os.environ, overrides), patch.object(panel.wizard, "ROOT", source):
+                    with self.assertRaises(panel.wizard.Rejected):
+                        panel.revision()
+                    self.assertNotEqual(self.shell(source).returncode, 0)
+        # Файл .git допустим. Навязанный извне рабочий каталог и индекс исключаются.
+        with patch.dict(os.environ, dict(GIT_DIR=str(self.root / "missing"), GIT_WORK_TREE=str(self.root),
+                                         GIT_INDEX_FILE=str(self.root / "wrong-index"))), \
+                patch.object(panel.wizard, "ROOT", self.checkout):
+            self.assertEqual(panel.revision(), self.sha)
+            self.assertEqual(self.shell(self.checkout).stdout, self.sha)
+
+    def test_all_on_bare_metal_installs_tools_before_checking_main(self):
+        # PATH содержит только локальные утилиты. Доступ к сети и кластеру не нужен.
+        (self.bin / "git").rename(self.bin / "git-ready")
+        host = self.checkout / "tools/install/prepare-host.sh"
+        host.write_text('#!/usr/bin/python3 -IS\nfrom pathlib import Path\n'
+                        'root = Path.home() / "bin"\n'
+                        'for cmd in ("git", "gh"):\n    (root/(cmd+"-ready")).rename(root/cmd)\n')
+        host.chmod(0o700)
+        gh = self.bin / "gh-ready"
+        gh.write_text('#!/bin/bash\n[[ "$1" == api && "$2" == */git/ref/heads/main ]] || exit 1\n'
+                      'printf "read" >"$HOME/ref"\nexit 1\n')
+        gh.chmod(0o700)
+        fields = ("NAMESPACE KUBECONFIG KUBE_CONTEXT SERVER_PUBLIC_IP HOST_OPERATOR_USER ACME_EMAIL INGRESS_CLASS "
+                  "CLUSTER_ISSUER OIDC_HOST CONTROL_HOST GRAFANA_HOST HEADLAMP_HOST INGRESS_NAMESPACE INGRESS_POD_NAME "
+                  "KEYCLOAK_ADMIN_USERNAME KEYCLOAK_ADMIN_INITIAL_PASSWORD OWNER_USERNAME OWNER_EMAIL OWNER_INITIAL_PASSWORD "
+                  "OIDC_CONNECT_ADDRESS OIDC_TARGET_PORT OIDC_TLS_SERVER_NAME OIDC_NAMESPACE OIDC_POD_NAME OIDC_POD_COMPONENT "
+                  "REGISTRY_HOST PROMOTED_PULL_HOST GITHUB_ARC_TOKEN GITHUB_OWNER_PAT PUBLIC_TLS_ALLOWED_IPV4_ADDRESSES "
+                  "S3_ENDPOINT S3_REGION S3_BUCKET S3_ACCESS_KEY S3_SECRET_KEY PUBLIC_IPV4_CIDR")
+        values = dict.fromkeys(fields.split(), "synthetic")
+        values.update(INSTALL_MODE="bare-metal", NAMESPACE="kodex-system")
+        env = panel.write(self.root, "configuration", "".join(f"KODEX_{k}={v}\n" for k, v in values.items()).encode())
+        result = subprocess.run([self.checkout / "install.sh", "--components", "all", "--non-interactive",
+                                 "--env-file", env], capture_output=True, timeout=8)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"GitHub main revision unavailable or changed", result.stderr)
+        self.assertEqual((self.root / "ref").read_text(), "read")
+        self.assertFalse((self.checkout / ".kodex-material").exists())
 
 
 class Components(DesktopFixture):

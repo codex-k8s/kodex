@@ -39,8 +39,17 @@ if Path(sys.argv[0]).name == "helm":
         with (base / "installs").open("a") as out:
             out.write(args[2]+"\n")
     sys.exit(0)
+if Path(sys.argv[0]).name == "gh":
+    assert args[:3] == ["api", "repos/codex-k8s/kodex/git/ref/heads/main", "--jq"]
+    assert os.environ["GH_TOKEN"] == "synthetic-private"
+    print("a" * 40)
+    sys.exit(0)
 if Path(sys.argv[0]).name == "git":
-    if args == ["rev-parse", "HEAD"]:
+    if args == ["rev-parse", "--show-toplevel"]:
+        print(os.getcwd())
+    elif args == ["ls-files", "--error-unmatch", "--", "install.sh"]:
+        print("install.sh")
+    elif args == ["rev-parse", "HEAD"]:
         print("a" * 40)
     else:
         assert args == ["status", "--porcelain", "--untracked-files=no"]
@@ -163,7 +172,7 @@ class ComponentEquivalence(NetworkTools, unittest.TestCase):
         self.tools.mkdir(mode=0o700)
         for command in ("bash", "stat", "dirname", "mktemp", "mkdir", "cp", "chmod", "rm", "python3"):
             (self.tools / command).symlink_to(shutil.which(command))
-        for command in ("kubectl", "git"):
+        for command in ("kubectl", "git", "gh"):
             binary = self.tools / command
             binary.write_text(CLIENT)
             binary.chmod(0o700)

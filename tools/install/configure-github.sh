@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 unset GH_TOKEN GITHUB_TOKEN KODEX_GITHUB_OWNER_PAT KODEX_GITHUB_ARC_TOKEN
+unset -v "${!GIT_@}"
+export GH_HOST=github.com
 
 fail() {
   printf 'Kodex GitHub configuration failed: %s\n' "$*" >&2
@@ -69,6 +71,7 @@ trap 'rm -rf -- "$temporary_directory"' EXIT
 umask 077
 
 GH_TOKEN=$(<"$owner_pat_file")
+kodex_workflow_main "$workflow_sha" || fail 'GitHub main revision unavailable or changed'
 owner_actor_id=$(GH_TOKEN="$GH_TOKEN" gh api user --jq '.id')
 [[ "$owner_actor_id" =~ ^[1-9][0-9]*$ ]] || fail 'GitHub owner actor ID is invalid'
 if [[ "$mode" == apply ]]; then
