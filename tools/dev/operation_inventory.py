@@ -345,7 +345,7 @@ PROFILES.update({
         "test_bootstrap_upgrade.py, test_bootstrap_migration_rollout.py"),
     "параметры поставки": internal("Построить и проверить параметры образов, доступа, хранения, антивируса и наблюдаемости по профилю",
         "Чтение входных файлов установки", "Подготовка итоговых ресурсов → deployment_profile.py и render-web-only.sh → профиль компонента",
-        "test_deployment_profile.py, test-install-contract"),
+        "test_deployment_profile.py, test-install-contract, test_helm_bootstrap.py"),
     "проверки установки": internal("Проверить носители и готовность компонентов на целевом кластере",
         "Чтение ресурсов цели, для пробы создание и удаление временного тома", "Проверка установки и проба тома в portable_wizard, сверка служб в deploy-platform.sh",
         "test_portable_storage_probe.py, test_assistant_readback.py"),
@@ -1988,7 +1988,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.52.7", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.52.8", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
