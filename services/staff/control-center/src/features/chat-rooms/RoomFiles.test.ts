@@ -63,22 +63,32 @@ async function gallery() {
   preview.mockResolvedValue(new Blob(["image"]));
   let state!: Gallery;
   let other!: Gallery;
-  const app = createNoopRenderer().createApp({
-    setup(_, context) {
-      const setup = (
-        RoomFiles as unknown as {
-          setup: (props: object, context: SetupContext) => Gallery;
-        }
-      ).setup;
-      state = setup(props, context);
-      other = setup({ ...props, refs: ["other"] }, context);
-      return () => null;
-    },
+  const renderer = createNoopRenderer();
+  const mount = (input: typeof props, capture: (item: Gallery) => void) => {
+    const app = renderer.createApp({
+      setup(_, context) {
+        const component = RoomFiles as unknown as {
+          setup(props: object, context: SetupContext): Gallery;
+        };
+        capture(component.setup(input, context));
+        return () => null;
+      },
+    });
+    app.provide(ssrContextKey, {});
+    app.use(createI18n({ legacy: false, locale: "ru" }));
+    app.mount({});
+    return app;
+  };
+  const firstMessage = mount(props, (item) => {
+    state = item;
   });
-  app.provide(ssrContextKey, {});
-  app.use(createI18n({ legacy: false, locale: "ru" }));
-  app.mount({});
-  unmount = () => app.unmount();
+  const secondMessage = mount({ ...props, refs: ["other"] }, (item) => {
+    other = item;
+  });
+  unmount = () => {
+    secondMessage.unmount();
+    firstMessage.unmount();
+  };
   await vi.waitFor(() => expect(state.images.value).toHaveLength(3));
   const [first, second, third] = state.images.value;
   if (!first || !second || !third) throw new Error("Missing gallery fixture");
