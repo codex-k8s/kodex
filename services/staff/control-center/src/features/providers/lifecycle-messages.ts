@@ -89,8 +89,10 @@ export const providerLifecycleMessages = {
         "Ответ не соответствует модели или протоколу. Проверьте идентификатор и формат API.",
       MODEL_PROBE_AUTHORIZATION_REJECTED:
         "Провайдер отклонил доступ. Проверьте ключ и права на модель.",
+      MODEL_PROBE_NETWORK:
+        "Сервер недоступен. Проверьте сеть и адрес провайдера.",
       MODEL_PROBE_UNAVAILABLE:
-        "Не удалось связаться с моделью. Проверьте доступность маршрута и сертификат.",
+        "Модель недоступна. Проверьте её ID и наличие на сервере.",
       VERIFICATION_SOURCE_CHANGED:
         "Учётные данные изменились после запроса проверки",
     },
@@ -194,8 +196,10 @@ export const providerLifecycleMessages = {
         "Unexpected model or response format. Check the model ID and protocol.",
       MODEL_PROBE_AUTHORIZATION_REJECTED:
         "Access denied. Check the key and model permissions.",
+      MODEL_PROBE_NETWORK:
+        "Server unreachable. Check the network and provider endpoint.",
       MODEL_PROBE_UNAVAILABLE:
-        "Model unavailable. Check the endpoint and certificate.",
+        "Model unavailable. Check its ID and availability on the server.",
       VERIFICATION_SOURCE_CHANGED:
         "Credentials changed after verification was requested",
     },

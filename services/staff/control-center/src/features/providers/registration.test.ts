@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { ProviderDefinition } from "@/shared/api/generated/openapi/types.gen";
 import {
   buildProviderRegistration,
+  localHttpRegistration,
+  localRegistrationUrl,
   decodeProviderRegistrationReference,
   providerRegistrationPublication,
   providerRegistrationReference,
@@ -70,7 +72,7 @@ describe("заявка на модельный маршрут", () => {
         api: { enum: providerRegistrationApis },
         route_kind: { enum: providerRegistrationRouteKinds },
         models: {
-          minItems: 1,
+          minItems: 0,
           maxItems: maximumRegistrationModels,
           items: {
             additionalProperties: false,
@@ -107,6 +109,19 @@ describe("заявка на модельный маршрут", () => {
         },
       },
       then: { required: ["route_version"] },
+      allOf: expect.arrayContaining([
+        expect.objectContaining({
+          if: { properties: { base_url: { pattern: "^http://" } } },
+          then: {
+            required: ["route_kind", "api"],
+            properties: {
+              route_kind: { const: "DIRECT" },
+              models: { maxItems: 0 },
+            },
+          },
+          else: { properties: { models: { minItems: 1 } } },
+        }),
+      ]) as unknown,
       $defs: {
         chat_effort: { enum: registrationEffortsForApi("CHAT_COMPLETIONS") },
         responses_effort: { enum: registrationEffortsForApi("RESPONSES") },
@@ -561,4 +576,83 @@ it("согласует поле лимита с протоколом и сохр
   expect(buildProviderRegistration(draft).registration).not.toHaveProperty(
     "probe_mode",
   );
+});
+
+describe("Локальная регистрация по HTTP", () => {
+  it.each(providerRegistrationApis)(
+    "создаёт постоянный ID без ключа и не дублирует путь для %s",
+    async (api) => {
+      const base = "http://192.168.10.50:8080/api/v1";
+      const registered = await localHttpRegistration(base, api);
+      expect(registered.provider_id).toMatch(/^local-[a-f0-9]{24}$/u);
+      expect(registered).toEqual({
+        schema: providerRegistrationSchema,
+        provider_id: registered.provider_id,
+        route_kind: "DIRECT",
+        base_url: base,
+        api,
+        ...(api === "CHAT_COMPLETIONS" ? { probe_mode: "MAX_TOKENS" } : {}),
+        models: [],
+      });
+      for (const suffix of ["/", "/models", "/models/"])
+        await expect(
+          localHttpRegistration(base + suffix, api),
+        ).resolves.toEqual(registered);
+      expect(buildProviderRegistration({ ...draft, baseUrl: base })).toEqual({
+        issue: { field: "baseUrl" },
+      });
+    },
+  );
+
+  it.each([
+    "10.2.3.4:80",
+    "172.16.0.1:1",
+    "172.31.255.254:65535",
+    "llama.office.lan:8090",
+    "llama.internal:1234",
+  ])("принимает адрес %s для последующей проверки платформой", (host) => {
+    const url = "http://" + host + "/v1";
+    expect(localRegistrationUrl(url)).toBe(url);
+  });
+
+  it.each([
+    "8.8.8.8:8080",
+    "172.32.0.1:8000",
+    "172.15.0.1:8000",
+    "100.64.1.1:8080",
+    "127.0.0.1:80",
+    "127.1:80",
+    "[::1]:8080",
+    "0x7f.0.0.1:8080",
+    "192.168.01.2:8080",
+    "192.168.1.300:8080",
+    "169.254.169.254:80",
+    "localhost:8080",
+    "metadata.google.internal:80",
+    "kubernetes.default.svc:443",
+    "web.ns.svc.cluster.local:8888",
+    "a.localhost.localdomain:80",
+    "llama:8000",
+    "10.0.0.1:0",
+    "10.0.0.1:65536",
+    "10.0.0.1",
+    "10.0.0.1:080",
+    "u@10.0.0.1:8000",
+    "10.0.0.1:8000/v1//",
+    "10.0.0.1:8000/v1?x=y",
+    "10.0.0.1:8000/v1#x",
+    "10.0.0.1:8000/../v1",
+    "10.0.0.1:8000/%2e",
+  ])("отклоняет %s", (host) => {
+    expect(localRegistrationUrl("http://" + host)).toBeUndefined();
+  });
+
+  it("не меняет схему адреса и не выбирает протокол неявно", async () => {
+    await expect(
+      localHttpRegistration("https://models.office.lan:443/v1", "MESSAGES"),
+    ).rejects.toThrow();
+    await expect(
+      localHttpRegistration("http://models.office.lan:80/v1", ""),
+    ).rejects.toThrow();
+  });
 });

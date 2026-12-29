@@ -6,6 +6,9 @@ import { isRecord } from "@/shared/lib/exact-object";
 import type { ProviderRouteRegistration } from "@/shared/api/generated/openapi/types.gen";
 import {
   decodeProviderRegistrationReference,
+  localHttpBaseUrl,
+  validLocalProviderPin,
+  providerRegistrationApis,
   providerRegistrationDefinitionKey,
 } from "./registration";
 
@@ -130,13 +133,16 @@ function decodeRouteReview(
   );
   const { baseUrl, protocol, modelIds, addresses, expiresAt, planSha256 } =
     value;
+  const local =
+    typeof baseUrl === "string" && localHttpBaseUrl(baseUrl) === baseUrl;
   if (
     !step ||
     typeof baseUrl !== "string" ||
-    !baseUrl.startsWith("https://") ||
+    (!local && !baseUrl.startsWith("https://")) ||
+    (local && !providerRegistrationApis.some((api) => api === protocol)) ||
     typeof protocol !== "string" ||
     !Array.isArray(modelIds) ||
-    !modelIds.length ||
+    (local ? modelIds.length !== 0 : !modelIds.length) ||
     !modelIds.every((id: unknown) => typeof id === "string") ||
     (value.reasonCode !== undefined && !reasonCode)
   )
@@ -160,7 +166,10 @@ function decodeRouteReview(
       addresses.length > 32 ||
       !addresses.every(
         (ip: unknown) =>
-          typeof ip === "string" && /^[a-f0-9.:]+\/(32|128)$/.test(ip),
+          typeof ip === "string" &&
+          (local
+            ? validLocalProviderPin(baseUrl, ip)
+            : /^[a-f0-9.:]+\/(32|128)$/.test(ip)),
       )
     )
       throw new Error("Invalid route verification evidence");

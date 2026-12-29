@@ -53,7 +53,11 @@ const titleId = useId();
         class="route-registrations__row"
       >
         <div>
-          <strong>{{ item.providerId }}</strong>
+          <strong>{{
+            item.review?.baseUrl?.startsWith("http://")
+              ? item.review.baseUrl
+              : item.providerId
+          }}</strong>
           <p>
             {{ $t(`providers.registration.requests.states.${item.state}`) }}
           </p>
@@ -63,7 +67,14 @@ const titleId = useId();
               !['PUBLISHED', 'DECLINED', 'CANCELLED'].includes(item.state)
             "
           >
-            {{ $t(`routeReview.steps.${item.review.step}`) }}
+            {{
+              $t(
+                item.review.step === "CHECKING" &&
+                  item.review.baseUrl?.startsWith("http://")
+                  ? "routeReview.local.checking"
+                  : `routeReview.steps.${item.review.step}`,
+              )
+            }}
           </p>
           <p v-if="item.review?.reasonCode">
             {{ $t(`routeReview.reasons.${item.review.reasonCode}`) }}
@@ -122,7 +133,10 @@ const titleId = useId();
             {{ $t("providers.registration.requests.cancel") }}
           </button>
           <button
-            v-else-if="item.state === 'PUBLISHED'"
+            v-else-if="
+              item.state === 'PUBLISHED' &&
+              (canDecide || !item.review?.baseUrl?.startsWith('http://'))
+            "
             class="button button--secondary"
             type="button"
             @click="emit('verify', item)"

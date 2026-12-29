@@ -25,6 +25,38 @@ const submitted = decodeProviderRouteRegistration({
 });
 
 describe("заявки на маршруты провайдеров", () => {
+  it("принимает пустой список моделей только для локального маршрута", () => {
+    const review = {
+      step: "VERIFIED",
+      baseUrl: "http://llama.office:8080/v1",
+      protocol: "CHAT_COMPLETIONS",
+      modelIds: [],
+      addresses: ["192.168.10.50/32"],
+      planSha256: "b".repeat(64),
+      expiresAt: "2099-01-01T00:00:00Z",
+    };
+    expect(
+      decodeProviderRouteRegistration({ ...submitted, review }).review,
+    ).toEqual(review);
+    for (const invalid of [
+      { baseUrl: "https://api.example.com/v1" },
+      { baseUrl: "http://127.0.0.1:8080/v1" },
+      { protocol: "AUTO" },
+      { modelIds: undefined },
+      { addresses: [] },
+      { addresses: ["192.168.10.50/24"] },
+      { addresses: ["203.0.113.1/32"] },
+      { baseUrl: "http://192.168.10.51:8080/v1" },
+      { modelIds: ["unexpected"] },
+    ])
+      expect(() =>
+        decodeProviderRouteRegistration({
+          ...submitted,
+          review: { ...review, ...invalid },
+        }),
+      ).toThrow();
+  });
+
   it("отклоняет чужой definition key и неизвестное состояние", () => {
     expect(() =>
       decodeProviderRouteRegistration({
