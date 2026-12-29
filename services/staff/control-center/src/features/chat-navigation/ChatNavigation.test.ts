@@ -149,7 +149,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function navigation(hidden = false) {
+async function navigation(hidden = false, initialRef = "run_example") {
   vi.useFakeTimers();
   const storage = memoryStorage();
   const owner = tabOwnerKey("org", "user");
@@ -210,7 +210,7 @@ async function navigation(hidden = false) {
       { path: "/projects/:projectRef/runs/:runRef", component: ChatNavigation },
     ],
   });
-  await router.push("/projects/one/runs/run_example?chat=1");
+  await router.push(`/projects/one/runs/${initialRef}?chat=1`);
   const pinia = createPinia();
   const platform = usePlatformStore(pinia);
   const realtime = useRealtimeStore(pinia);
@@ -228,6 +228,47 @@ async function navigation(hidden = false) {
   unmount = () => app.unmount();
   return { platform, realtime };
 }
+
+it.each([
+  "запуск",
+  "продолжение",
+  "отказ до чтения",
+  "доступная вторая страница",
+])(
+  "поиск по ссылке учитывает отказ и видимость работы — %s",
+  async (scenario) => {
+    const next = scenario === "доступная вторая страница";
+    const { platform, realtime } = await navigation(false, run.ref);
+    const requests: (string | undefined)[] = [];
+    const other = {
+      ...work,
+      rootRunRef: "run_other",
+      executionRootRefs: ["run_other"],
+    };
+    reads.listRuns.mockImplementation(
+      ({ query }: { query: { projectRef: string; pageToken?: string } }) => {
+        if (query.projectRef !== "one")
+          return apiResponse({ works: [], total: 0 });
+        requests.push(query.pageToken);
+        const first = next || scenario === "отказ до чтения" ? other : work;
+        return apiResponse(
+          query.pageToken
+            ? { works: [first === work ? other : work], total: 2 }
+            : { works: [first], nextPageToken: "page_two", total: 2 },
+        );
+      },
+    );
+    if (scenario === "отказ до чтения") platform.runReadDenials.add(run.ref);
+    realtime.platformState.state = "live";
+    await vi.advanceTimersByTimeAsync(500);
+    if (!next)
+      platform.runReadDenials.add(
+        scenario === "продолжение" ? retry.ref : run.ref,
+      );
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(requests).toEqual(next ? [undefined, "page_two"] : [undefined]);
+  },
+);
 
 it("читает дерево двух раскрытых проектов один раз после начальных снимков и обновляет его по изменениям", async () => {
   const { platform, realtime } = await navigation();

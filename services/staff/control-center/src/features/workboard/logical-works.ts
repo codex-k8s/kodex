@@ -308,6 +308,9 @@ export function useLogicalWorks(
       : items.value,
   );
   return {
+    // Скрытая работа уже найдена. Повторный поиск по курсору не даст ей новых прав.
+    hasLoadedExecution: (ref: string) =>
+      items.value.some((work) => work.executionRootRefs.includes(ref)),
     items: visible,
     total: computed(() =>
       total.value === undefined

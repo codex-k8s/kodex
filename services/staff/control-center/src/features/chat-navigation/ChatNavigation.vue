@@ -614,15 +614,21 @@ watch(
 );
 watch(
   [
-    selectedRun,
-    selectedWork,
+    () => {
+      const ref = selectedRun.value;
+      return ref &&
+        !platform.runReadDenials.has(ref) &&
+        !workCatalog.value?.hasLoadedExecution(ref)
+        ? ref
+        : undefined;
+    },
     () => workCatalog.value?.nextPageToken.value,
     () => workCatalog.value?.loading.value,
     () => workCatalog.value?.loadingMore.value,
     () => workCatalog.value?.problem.value,
   ],
-  ([ref, work, cursor, loading, more, problem]) => {
-    if (ref && !work && cursor && !loading && !more && !problem)
+  ([ref, cursor, loading, more, problem]) => {
+    if (ref && cursor && !loading && !more && !problem)
       void workCatalog.value?.loadMore();
   },
   { immediate: true },
