@@ -18,6 +18,7 @@ afterEach(() => vi.unstubAllGlobals());
 async function renderGate(
   intent?: OwnerGate["integrationIntent"],
   contextSummary = "Обычный вопрос",
+  textReview?: OwnerGate["textReview"],
 ): Promise<string> {
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
@@ -105,6 +106,7 @@ async function renderGate(
     openedAt: "2026-10-25T00:00:00Z",
     nextActions: ["RESOLVE_GATE"],
     integrationIntent: intent,
+    textReview,
   };
   const router = createRouter({
     history: createMemoryHistory(),
@@ -120,6 +122,14 @@ async function renderGate(
     setup(props: unknown, context: SetupContext) {
       const state = original.setup(props, context);
       (state.gateDialogOpen as Ref<boolean>).value = true;
+      const gate = platform.gates.gat_preview;
+      if (gate?.textReview) {
+        const markReview = state.markReview as (
+          gate: OwnerGate,
+          verified: boolean,
+        ) => void;
+        markReview(gate, true);
+      }
       return state;
     },
   };
@@ -198,6 +208,24 @@ it("обычный Gate сохраняет исходный вопрос без 
   const html = await renderGate();
   expect(html).toContain("Обычный вопрос");
   expect(html).not.toContain("decision-integration-intent");
+  expect(html).toMatch(/<textarea[^>]*maxlength="1000"/);
+});
+
+it("не ограничивает поле проверенной редакции из графа длиной в кодовых единицах UTF-16", async () => {
+  const html = await renderGate(undefined, "Согласование текста", {
+    requestTurnRef: "turn_preview",
+    sourceTurnRef: "turn_source",
+    sourceMessageRef: "message_source",
+    revision: 1,
+    firstLine: 1,
+    lastLine: 2,
+    sha256: "a".repeat(64),
+  });
+  const response = html.match(
+    /class="gate-response"[^>]*>.*?(<textarea[^>]*>)/s,
+  )?.[1];
+  expect(response).toBeDefined();
+  expect(response).not.toContain("maxlength");
 });
 
 it("предлагает раскрыть обрезанный результат также в окне решения на графе запуска", async () => {

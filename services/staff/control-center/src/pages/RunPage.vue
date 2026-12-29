@@ -161,7 +161,10 @@ import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import { hasStageResult } from "@/features/workboard/stage-result";
 import DecisionStageResult from "@/features/workboard/components/DecisionStageResult.vue";
 import ChatTextReview from "@/features/workboard/components/ChatTextReview.vue";
-import { useTextReview } from "@/features/workboard/text-review";
+import {
+  reviewCommentTooLong,
+  useTextReview,
+} from "@/features/workboard/text-review";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import {
   runtimeQueueMessage,
@@ -471,6 +474,7 @@ const integrationConsents = ref<
   Record<string, IntegrationApprovalConsentSelection>
 >({});
 const comments = ref<Record<string, string>>({});
+const reviewValidation = ref<Record<string, string>>({});
 const turnAttachmentComposer = ref<AttachmentComposerHandle>();
 const emptyTurnAttachments: AttachmentComposerState = {
   count: 0,
@@ -2669,6 +2673,29 @@ async function continueRun() {
     if (mutationCurrent(generation, anchor)) busy.value = false;
   }
 }
+function clearReviewValidation(gateRef: string) {
+  Reflect.deleteProperty(reviewValidation.value, gateRef);
+}
+function reviewValidationMessage(gateRef: string) {
+  const key = reviewValidation.value[gateRef];
+  return key ? translator.t(key) : "";
+}
+function canSubmitReview(
+  gate: OwnerGate,
+  decision: OwnerGate["allowedDecisions"][number],
+) {
+  if (supportReadOnly || supportViewRef() || platform.bootstrap?.supportViewRef)
+    return false;
+  if (!gate.textReview) return true;
+  const current = openGateList.value.find(({ ref }) => ref === gate.ref);
+  return (
+    current?.version === gate.version &&
+    current.textReview?.sha256 === gate.textReview.sha256 &&
+    current.nextActions.includes("RESOLVE_GATE") &&
+    current.allowedDecisions.includes(decision) &&
+    reviewReady(current)
+  );
+}
 async function decide(
   gate: OwnerGate,
   decision: "APPROVE" | "REJECT" | "REQUEST_CHANGES" | "CANCEL",
@@ -2676,7 +2703,7 @@ async function decide(
   if (
     busy.value ||
     !validKubernetesChildGate(gate) ||
-    !reviewReady(gate) ||
+    !canSubmitReview(gate, decision) ||
     !gate.nextActions.includes("RESOLVE_GATE") ||
     !gate.allowedDecisions.includes(decision)
   )
@@ -2706,14 +2733,36 @@ async function decide(
     decision === "APPROVE" && selectedIntegrationConsent
       ? { ...selectedIntegrationConsent }
       : undefined;
-  const comment = comments.value[gate.ref]?.trim() || undefined;
+  const draft = comments.value[gate.ref] ?? "";
+  if (gate.textReview) {
+    if (reviewCommentTooLong(draft)) {
+      reviewValidation.value[gate.ref] = "decisions.commentTooLong";
+      return;
+    }
+    if (
+      (decision === "REQUEST_CHANGES" || decision === "REJECT") &&
+      !draft.trim()
+    ) {
+      reviewValidation.value[gate.ref] =
+        decision === "REQUEST_CHANGES"
+          ? "decisions.changesRequired"
+          : "decisions.rejectionRequired";
+      return;
+    }
+    clearReviewValidation(gate.ref);
+  }
+  const comment = (gate.textReview ? draft : draft.trim()) || undefined;
   const composer = gateAttachmentComposers.get(gate.ref);
   const currentGate = { ...gate };
   busy.value = true;
   problem.value = undefined;
   try {
     const attachmentSetRef = await composer?.finalize();
-    if (!mutationCurrent(generation, scopeRef)) return;
+    if (
+      !mutationCurrent(generation, scopeRef) ||
+      !canSubmitReview(currentGate, decision)
+    )
+      return;
     await platform.decide(currentGate, {
       decision,
       comment,
@@ -2991,6 +3040,7 @@ watch(runRef, async (next, previous) => {
   turnAttachmentState.value = emptyTurnAttachments;
   gateAttachmentStates.value = {};
   comments.value = {};
+  reviewValidation.value = {};
   const generation = mutationGeneration;
   await load(next);
   if (mutationCurrent(generation, next)) openCurrentStream();
@@ -3492,9 +3542,14 @@ onBeforeUnmount(() => {
                   ><VoiceTextarea
                     v-model="comments[gate.ref]"
                     :disabled="busy"
-                    maxlength="1000"
+                    :maxlength="gate.textReview ? undefined : 1000"
+                    :aria-invalid="Boolean(reviewValidation[gate.ref])"
+                    @update:model-value="clearReviewValidation(gate.ref)"
                   />
                 </label>
+                <p v-if="reviewValidation[gate.ref]" role="alert">
+                  {{ reviewValidationMessage(gate.ref) }}
+                </p>
                 <AttachmentComposer
                   v-if="canAttachGateFiles(gate, platform.projects)"
                   :ref="

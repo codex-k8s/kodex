@@ -22,6 +22,7 @@ import type {
   WorkMessageMode,
 } from "@/shared/api/generated/openapi/types.gen";
 import { AppProblem } from "@/shared/api/problem";
+import { setSupportContext } from "@/shared/api/support-context";
 import RunPage from "./RunPage.vue";
 
 const {
@@ -89,6 +90,7 @@ vi.mock("@/features/runs/work-messages", async (importOriginal) => {
 const disposers: Array<() => void> = [];
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
+  setSupportContext("");
   vi.unstubAllGlobals();
 });
 async function page(
@@ -229,11 +231,16 @@ async function page(
     submitChat(mode?: WorkMessageMode): Promise<void>;
     addRecipient(sessionRef: string): Promise<void>;
     comments: Ref<Record<string, string>>;
+    reviewValidation: Ref<Record<string, string>>;
+    markReview(gate: OwnerGate, ready: boolean): void;
     gateAttachmentComposers: Map<
       string,
       { finalize(): Promise<string>; clear(): void }
     >;
-    decide(gate: OwnerGate, decision: "APPROVE"): Promise<void>;
+    decide(
+      gate: OwnerGate,
+      decision: "APPROVE" | "REQUEST_CHANGES" | "REJECT",
+    ): Promise<void>;
     openActivity(nodeRef?: string): void;
   }
   let state!: SetupState;
@@ -1293,6 +1300,93 @@ it("после отзыва права сбрасывает вложения и 
     expect.any(String),
   );
 });
+
+async function graphReview() {
+  const { state, platform } = await page("WAITING_HUMAN");
+  const gate = {
+    ref: "gate_text",
+    runRef: "run_one",
+    projectRef: "project_one",
+    organizationRef: "org_synthetic",
+    scopeKind: "PROJECT",
+    version: 2,
+    state: "OPEN",
+    textReview: { sha256: "a".repeat(64) },
+    nextActions: ["RESOLVE_GATE"],
+    allowedDecisions: ["APPROVE", "REQUEST_CHANGES", "REJECT"],
+  } as OwnerGate;
+  platform.gates[gate.ref] = gate;
+  state.markReview(gate, true);
+  const decide = vi.spyOn(platform, "decide").mockResolvedValue(gate);
+  return { state, platform, gate, decide };
+}
+
+it("в графе сохраняет полный комментарий из 4000 символов, включая пробелы, эмодзи и переводы строк", async () => {
+  const { state, gate, decide } = await graphReview();
+  const comment = "  " + "📝".repeat(3996) + "ж\n";
+  state.comments.value[gate.ref] = comment + "?";
+  await state.decide(gate, "REQUEST_CHANGES");
+  expect(decide).not.toHaveBeenCalled();
+  expect(state.comments.value[gate.ref]).toBe(comment + "?");
+  expect(state.reviewValidation.value[gate.ref]).toBe(
+    "decisions.commentTooLong",
+  );
+  state.comments.value[gate.ref] = comment;
+  await state.decide(gate, "REQUEST_CHANGES");
+  expect(decide).toHaveBeenCalledExactlyOnceWith(gate, {
+    decision: "REQUEST_CHANGES",
+    comment,
+  });
+  expect(state.reviewValidation.value[gate.ref]).toBeUndefined();
+  expect(state.comments.value[gate.ref]).toBeUndefined();
+});
+
+it.each(["REQUEST_CHANGES", "REJECT"] as const)(
+  "в графе отклоняет пустой комментарий к тексту для %s",
+  async (decision) => {
+    const { state, gate, decide } = await graphReview();
+    state.comments.value[gate.ref] = "   \n";
+    await state.decide(gate, decision);
+    expect(decide).not.toHaveBeenCalled();
+    expect(state.reviewValidation.value[gate.ref]).toBe(
+      decision === "REJECT"
+        ? "decisions.rejectionRequired"
+        : "decisions.changesRequired",
+    );
+  },
+);
+
+it.each([
+  "support",
+  "supportStart",
+  "supportBootstrap",
+  "rights",
+  "version",
+  "verification",
+  "closed",
+  "decision",
+] as const)(
+  "не отправляет решение из графа при смене условий %s",
+  async (change) => {
+    if (change === "support") setSupportContext("support_fixture");
+    const { state, platform, gate, decide } = await graphReview();
+    const saving = state.decide(gate, "APPROVE");
+    if (change === "supportStart") setSupportContext("support_fixture");
+    if (change === "supportBootstrap" && platform.bootstrap)
+      platform.bootstrap.supportViewRef = "support_fixture";
+    if (change === "closed")
+      platform.gates[gate.ref] = { ...gate, state: "APPROVED" };
+    if (change === "decision")
+      platform.gates[gate.ref] = { ...gate, allowedDecisions: ["REJECT"] };
+    if (change === "rights")
+      platform.gates[gate.ref] = { ...gate, nextActions: [] };
+    if (change === "version")
+      platform.gates[gate.ref] = { ...gate, version: 3 };
+    if (change === "verification") state.markReview(gate, false);
+    await saving;
+    expect(decide).not.toHaveBeenCalled();
+  },
+);
 
 it("сохраняет исходные version/comment решения при ожидании вложений", async () => {
   const { state, platform } = await page();
