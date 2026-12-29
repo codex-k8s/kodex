@@ -17,33 +17,76 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// queryVFSUploadProject resolves an active project in the caller's organization
+// and enforces the project limit when the caller's authority is scoped.
+// queryVFSUploadProject ищет активный проект в организации пользователя и учитывает
+// ограничение его полномочий конкретным проектом.
+//
 //go:embed sql/vfs_upload_project.sql
 var queryVFSUploadProject string
 
+// queryVFSUploadAgent checks a project agent's file capability and version.
+// Archived agents are visible only for removal of existing bindings.
+// queryVFSUploadAgent проверяет версию сотрудника проекта и возможность работы
+// с файлами. Архивный сотрудник доступен только для снятия привязок.
+//
 //go:embed sql/vfs_upload_agent.sql
 var queryVFSUploadAgent string
 
+// queryVFSUploadEnvironment resolves the current revision within the project's
+// environment and permits inactive environments only for removing bindings.
+// queryVFSUploadEnvironment находит текущую редакцию окружения проекта и допускает
+// неактивное окружение только для снятия привязок.
+//
 //go:embed sql/vfs_upload_environment.sql
 var queryVFSUploadEnvironment string
 
+// queryVFSBindEnvironmentFile records the actor and exact environment revision
+// for a new file binding and leaves an existing binding unchanged.
+// queryVFSBindEnvironmentFile фиксирует автора и точную редакцию окружения
+// для новой привязки файла, сохраняя существующую привязку без изменений.
+//
 //go:embed sql/vfs_bind_environment_file.sql
 var queryVFSBindEnvironmentFile string
 
+// queryVFSUnbindEnvironmentFile removes only the selected environment's knowledge
+// binding for the given file, preserving bindings to other targets.
+// queryVFSUnbindEnvironmentFile снимает привязку файла к знаниям выбранного
+// окружения и сохраняет связи с другими получателями.
+//
 //go:embed sql/vfs_unbind_environment_file.sql
 var queryVFSUnbindEnvironmentFile string
 
+// queryVFSArtifactFolder reads a knowledge file's folder path by artifact ID
+// and returns an empty path when the mapping is absent.
+// queryVFSArtifactFolder читает путь к папке файла знаний по идентификатору
+// артефакта и возвращает пустой путь при отсутствии связи.
+//
 //go:embed sql/vfs_artifact_folder.sql
 var queryVFSArtifactFolder string
 
+// queryVFSArtifactFolderCreate records the selected knowledge folder only
+// for an artifact found in the specified organization.
+// queryVFSArtifactFolderCreate сохраняет выбранную папку знаний только для
+// артефакта, найденного в заданной организации.
+//
 //go:embed sql/vfs_artifact_folder_create.sql
 var queryVFSArtifactFolderCreate string
 
+// vfsUploadScope keeps internal project and environment revision IDs and target
+// availability alongside the public upload hint for checks within the transaction.
+// vfsUploadScope хранит вместе с публичной подсказкой внутренние идентификаторы
+// проекта и редакции окружения и признак доступности для проверок в транзакции.
 type vfsUploadScope struct {
 	entity.VFSUploadTarget
 	projectID, environmentVersionID string
 	available                       bool
 }
 
+// parseVFSUploadPath recognizes project file folders and agent or environment
+// input folders. It returns empty selectors for other paths without checking access.
+// parseVFSUploadPath распознаёт папки файлов проекта и входных данных сотрудника
+// или окружения. Для других путей возвращает пустые значения. Права не проверяет.
 func parseVFSUploadPath(path string) (project, kind, target string) {
 	segments := strings.Split(path, "/")
 	if len(segments) < 4 || segments[0] != "" || segments[1] != "projects" || !validOverlayHistoryRef(segments[2]) {
@@ -70,6 +113,10 @@ func parseVFSUploadPath(path string) (project, kind, target string) {
 	}
 }
 
+// vfsFolderQueryError maps a missing folder row to NotFound and other query
+// errors to Unavailable, preserving a successful result.
+// vfsFolderQueryError возвращает NotFound при отсутствии строки папки, Unavailable
+// при иных ошибках запроса и nil при успешном чтении.
 func vfsFolderQueryError(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errs.ErrNotFound
@@ -80,8 +127,10 @@ func vfsFolderQueryError(err error) error {
 	return nil
 }
 
-// resolveVFSUploadScope derives exact project and destination from the canonical folder.
-// A folder selector never grants project or target authority.
+// resolveVFSUploadScope checks access to the project and selected destination.
+// It can lock the target for a change or resolve an inactive target for unbinding.
+// resolveVFSUploadScope проверяет доступ к проекту и выбранному получателю файла.
+// Может заблокировать запись для изменения или найти неактивную цель для снятия привязки.
 func (repository *Repository) resolveVFSUploadScope(ctx context.Context, tx pgx.Tx, current scope, path string, allowRemoval, lock bool) (vfsUploadScope, error) {
 	project, kind, ref := parseVFSUploadPath(path)
 	var target vfsUploadScope
@@ -140,7 +189,11 @@ func (repository *Repository) resolveVFSUploadScope(ctx context.Context, tx pgx.
 	return target, err
 }
 
-// GetVFSUploadTarget returns an optional hint for the current authorized path.
+// GetVFSUploadTarget checks the folder and upload permission in one snapshot.
+// Missing, inaccessible or mismatched targets yield no hint. Read failures propagate.
+// GetVFSUploadTarget проверяет папку и право загрузки в одном снимке. При отсутствии
+// цели, отказе в доступе или несовпадении проекта подсказка скрыта. Сбои чтения
+// возвращаются вызывающему коду.
 func (repository *Repository) GetVFSUploadTarget(ctx context.Context, principal value.Principal, projectRef, path string) (*entity.VFSUploadTarget, error) {
 	project, kind, _ := parseVFSUploadPath(path)
 	if kind == "" || (projectRef != "" && projectRef != project) {
@@ -169,6 +222,10 @@ func (repository *Repository) GetVFSUploadTarget(ctx context.Context, principal 
 	return &target.VFSUploadTarget, nil
 }
 
+// vfsBindingTarget verifies the project and expected version of the agent or
+// environment selected by the folder. Only removal may target an unavailable resource.
+// vfsBindingTarget сверяет проект и ожидаемую версию сотрудника или окружения,
+// выбранного по папке. Для недоступной цели допускается только снятие привязки.
 func (repository *Repository) vfsBindingTarget(ctx context.Context, tx pgx.Tx, current scope, payload command.ArtifactBindingInput, projectID string, lock bool) (vfsUploadScope, error) {
 	if payload.AgentRef != "" || payload.TargetVersion < 1 {
 		return vfsUploadScope{}, errs.ErrInvalid
@@ -189,6 +246,12 @@ func (repository *Repository) vfsBindingTarget(ctx context.Context, tx pgx.Tx, c
 	return target, nil
 }
 
+// changeVFSEnvironmentBinding updates the binding and file version in the caller's
+// transaction. It reports a conflict if no binding changed and otherwise returns
+// the updated file and the event kind for the command handler.
+// changeVFSEnvironmentBinding изменяет привязку и версию файла в транзакции
+// вызывающего кода. Если привязка не изменилась, сообщает о конфликте. При успехе
+// возвращает обновлённый файл и вид события для обработчика команды.
 func (repository *Repository) changeVFSEnvironmentBinding(ctx context.Context, tx pgx.Tx, current scope, payload command.ArtifactBindingInput, target vfsUploadScope, artifactID string) (commandOutcome, error) {
 	text := queryVFSUnbindEnvironmentFile
 	args := pgx.StrictNamedArgs{"artifact_id": artifactID, "target_ref": target.TargetRef}
@@ -214,6 +277,12 @@ func (repository *Repository) changeVFSEnvironmentBinding(ctx context.Context, t
 		resourceKind: "ARTIFACT", resourceRef: artifact.Ref, summary: "i18n:ARTIFACT_BINDING_UPDATED", platformEvent: "ARTIFACT_CHANGED"}, nil
 }
 
+// authorizeScopedArtifactUpload checks folder availability and project identity
+// for uploads with a destination path and rejects a simultaneous run reference.
+// Uploads without a path skip this additional check.
+// authorizeScopedArtifactUpload проверяет доступность выбранной папки и совпадение
+// проекта, отклоняя одновременное указание пути и запуска. Для загрузок без пути
+// эта дополнительная проверка пропускается.
 func (repository *Repository) authorizeScopedArtifactUpload(ctx context.Context, tx pgx.Tx, current scope, input platformrepo.ArtifactUpload) error {
 	if input.FolderPath == "" {
 		return nil

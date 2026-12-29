@@ -630,11 +630,15 @@ type Repository interface {
 	// организации и исполнителя до доменного использования; права строить личность из browser payload не
 	// даёт.
 	ResolvePrincipal(context.Context, value.Principal) (value.Principal, error)
-	// GetBootstrapState reads installation/onboarding and actor/role/assistant views for the resolved
-	// principal, without running bootstrap itself.
-	// GetBootstrapState читает установку, onboarding, исполнителя, роль и помощника для разрешённого
-	// principal, не выполняя bootstrap.
+	// GetBranding returns the organization's current name and logo with an edit hint
+	// derived from the member's effective permissions.
+	// GetBranding возвращает текущее название и логотип организации и сообщает,
+	// позволяют ли действующие права участника изменить оформление.
 	GetBranding(context.Context, value.Principal) (entity.Branding, error)
+	// GetBootstrapState reads installation progress, the caller's role and assistant
+	// and the available setup actions without advancing the installation.
+	// GetBootstrapState возвращает этап установки, роль и помощника пользователя
+	// и доступные действия по настройке без изменения состояния установки.
 	GetBootstrapState(context.Context, value.Principal) (BootstrapState, error)
 	// GetPlatformEventCursor returns the resolved organization reference and current platform sequence for
 	// realtime initialization, not an event publication or a tenant selector from payload.
@@ -681,6 +685,10 @@ type Repository interface {
 	// ListVFSNodes возвращает страницы и количества записей логической файловой системы под principal и
 	// фильтром без неограниченного обхода каталогов хоста.
 	ListVFSNodes(context.Context, value.Principal, query.Filter) ([]entity.VFSNode, int64, string, error)
+	// GetVFSUploadTarget returns an optional upload hint for the selected project and path.
+	// The upload must check access again before writing.
+	// GetVFSUploadTarget возвращает подсказку, если в выбранную папку проекта можно
+	// загружать файлы. Перед записью требуется повторная проверка доступа.
 	GetVFSUploadTarget(context.Context, value.Principal, string, string) (*entity.VFSUploadTarget, error)
 	// SearchVFS searches the eligible logical file projection with total/cursor metadata; matching a path
 	// does not bypass file lifecycle or content-read checks.
@@ -881,6 +889,10 @@ type Repository interface {
 	// ListProviderDefinitions возвращает страницы доступного principal каталога провайдеров и готовности,
 	// не credentials аккаунтов или результат успешной внешней проверки.
 	ListProviderDefinitions(context.Context, value.Principal, query.Filter) ([]entity.ProviderDefinition, string, error)
+	// ListProviderRouteRegistrations lists recent route requests for authorized account
+	// managers and reports separately whether the caller can decide them.
+	// ListProviderRouteRegistrations показывает недавние заявки на маршруты тем, кто
+	// управляет аккаунтами провайдеров, и отдельно сообщает о праве принимать решения.
 	ListProviderRouteRegistrations(context.Context, value.Principal) (entity.ProviderRoutePage, error)
 	// ListModelCapabilities resolves the model catalog for exact provider-definition/account selectors and
 	// filter, preserving catalog revision/digest/status rather than inventing supported models.
@@ -1008,6 +1020,10 @@ type Repository interface {
 	// ReplaceChatShare Replaces an author's audience at the expected version.
 	// ReplaceChatShare Заменяет аудиторию автора по ожидаемой версии.
 	ReplaceChatShare(context.Context, value.Principal, string, value.Mutation, string, []string) (entity.ChatShare, error)
+	// ListChatPins returns the caller's collection version and the pins still accessible
+	// to that caller in their saved order.
+	// ListChatPins возвращает версию набора закреплений пользователя и по-прежнему
+	// доступные ему записи в сохранённом порядке.
 	ListChatPins(context.Context, value.Principal) (entity.ChatPinPage, error)
 	// ReplaceChatPins stores an ordered collection at the expected version for its current subject.
 	// ReplaceChatPins сохраняет порядок закреплений при ожидаемой версии текущего субъекта.

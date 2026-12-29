@@ -19,6 +19,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// TestPresentationToolSafeResult checks that metadata receipts omit the run summary
+// and conversation title and that a zero title revision makes the result unavailable.
+// TestPresentationToolSafeResult проверяет исключение сводки запуска и заголовка беседы
+// из квитанций об изменении метаданных и отказ при нулевой редакции заголовка.
 func TestPresentationToolSafeResult(t *testing.T) {
 	run := map[string]any{"ok": true, "run_ref": "run_fixture123456", "summary": "PRIVATE_CANARY"}
 	if result := safeToolCallResult("propose_run_metadata", run, nil); result != `{"ok":true,"run_ref":"run_fixture123456"}` {

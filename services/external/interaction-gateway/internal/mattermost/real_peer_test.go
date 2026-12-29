@@ -109,6 +109,10 @@ func TestLocalMattermostPeer(t *testing.T) {
 		}
 		return "LocalQa@1" + hex.EncodeToString(randomness[:])
 	}
+	// oid decodes only the identifiers needed to set up the test team and channel.
+	// The bot response identifies its account through user_id.
+	// oid извлекает только идентификаторы для подготовки тестовой команды и канала.
+	// В ответе о создании бота его учётную запись определяет поле user_id.
 	type oid struct {
 		ID     string `json:"id"`
 		UserID string `json:"user_id"`
