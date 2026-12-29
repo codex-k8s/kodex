@@ -50,15 +50,21 @@ func (proxy *stoppedExecutorProxy) QuiesceWorkspace(ctx context.Context) error {
 // capture проверяется отдельно на настоящей native-границе, не подменяется полями Result.
 func TestCancelledTurnMissingExecutorJoinDoesNotPublishQuiescence(t *testing.T) {
 	for _, store := range []bool{true, false} {
-		t.Run(fmt.Sprint(store), func(t *testing.T) { checkCancelledWorkspaceDiagnostic(t, store) })
+		t.Run(fmt.Sprint(store), func(t *testing.T) { checkWorkspaceDiagnostic(t, store, false) })
 	}
 }
 
-// checkCancelledWorkspaceDiagnostic checks persistence precedes completion and a failed diagnostic
-// write cannot change measured failure, publish artifacts or repeat the model execution.
-// checkCancelledWorkspaceDiagnostic проверяет запись до completion и сохранение measured failure
-// без artifacts либо повтора исполнения при отказе диагностического writer.
-func checkCancelledWorkspaceDiagnostic(t *testing.T, store bool) {
+// TestSuccessfulProviderMissingExecutorJoin rejects publication even after a successful provider response.
+// TestSuccessfulProviderMissingExecutorJoin отклоняет публикацию без остановки исполнителя даже после успешного ответа модели.
+func TestSuccessfulProviderMissingExecutorJoin(t *testing.T) {
+	for _, store := range []bool{true, false} {
+		t.Run(fmt.Sprint(store), func(t *testing.T) { checkWorkspaceDiagnostic(t, store, true) })
+	}
+}
+
+// checkWorkspaceDiagnostic checks one measured callback after an executor refusal, regardless of the model outcome or diagnostic persistence.
+// checkWorkspaceDiagnostic проверяет единственный итог с измерениями после отказа исполнителя независимо от результата модели и записи диагностики.
+func checkWorkspaceDiagnostic(t *testing.T, store, succeeded bool) {
 	t.Helper()
 	termination := filepath.Join(t.TempDir(), "termination")
 	if err := os.WriteFile(termination, nil, 0600); err != nil {
@@ -78,16 +84,19 @@ func checkCancelledWorkspaceDiagnostic(t *testing.T, store bool) {
 			progress++
 		case "/v1/executions/lease_fixture/complete":
 			raw, err := os.ReadFile(termination)
-			if err != nil || diagnostics != 1 || store && !bytes.Contains(raw, []byte(`"stage":"EXECUTOR_JOIN"`)) || !store && len(raw) != 0 {
+			if err != nil || diagnostics != 1 || store && string(raw) != `{"schema":"kodex.workspace-quiescence-failure.v1","stage":"EXECUTOR_JOIN"}` || !store && len(raw) != 0 {
 				t.Error("diagnostic did not precede completion or changed on failed write")
 			}
+			if _, err := runtimecontract.DecodeWorkspaceQuiescence(raw); err == nil {
+				t.Error("failure diagnostic accepted as positive writer proof")
+			}
 			var payload runtimecontract.RunnerCompletionRequest
-			if readTestCompletion(request.Body, &payload) != nil || payload.Validate() != nil || payload.Success || payload.SafeErrorCode != "RUNTIME_UNAVAILABLE" || payload.Usage != usage || len(payload.Artifacts) != 0 {
-				t.Error("cancelled executor failure changed measured completion or published an artifact")
+			if readTestCompletion(request.Body, &payload) != nil || payload.Validate() != nil || payload.Success || payload.SafeErrorCode != "RUNTIME_UNAVAILABLE" || payload.Usage != usage || len(payload.Artifacts) != 0 || strings.Contains(payload.ResultSummary, "PRIVATE_BODY_SENTINEL") {
+				t.Error("executor failure changed measured completion or published an artifact")
 			}
 			completed++
 		default:
-			t.Error("unexpected callback during executor cancellation")
+			t.Error("unexpected callback during executor shutdown")
 		}
 		writer.WriteHeader(http.StatusNoContent)
 	}))
@@ -109,6 +118,9 @@ func checkCancelledWorkspaceDiagnostic(t *testing.T, store bool) {
 		},
 		execute: func(context.Context, model.Input, []byte, turnMCPProxy, func(runtimecontract.RuntimeActivity) error) (codex.Result, error) {
 			executions++
+			if succeeded {
+				return codex.Result{Outcome: "SUCCEEDED", FinalMessage: "PRIVATE_BODY_SENTINEL", Usage: usage}, nil
+			}
 			cancel()
 			return codex.Result{Outcome: "FAILED", FailureCode: "usage_limit_exceeded", Usage: usage}, context.Canceled
 		},
@@ -121,14 +133,18 @@ func checkCancelledWorkspaceDiagnostic(t *testing.T, store bool) {
 		},
 	}
 	if err := runTurn(ctx, input, client, nil, runtime); err != nil {
-		t.Fatal("acknowledged failure was not delivered after cancellation", err)
+		t.Fatal("acknowledged failure was not delivered after executor refusal", err)
 	}
 	requireCompletionLog(t, logs.Bytes(), false, 1)
-	first := strings.Index(logs.String(), `"provider_failure_code":"PROVIDER_RATE_LIMITED"`)
-	if first < 0 || first >= strings.Index(logs.String(), "runtime workspace shutdown unconfirmed") || !strings.Contains(logs.String(), `"failure_code":"RUNTIME_UNAVAILABLE"`) {
-		t.Fatal("workspace shutdown obscured the initial provider failure")
+	expected := `"provider_failure_code":"PROVIDER_RATE_LIMITED"`
+	if succeeded {
+		expected = `"provider_succeeded":true`
 	}
-	if strings.Contains(logs.String(), "synthetic stopped executor") || !strings.Contains(logs.String(), "runtime provider execution finished") || !strings.Contains(logs.String(), "runtime workspace shutdown unconfirmed") {
+	first := strings.Index(logs.String(), expected)
+	if first < 0 || first >= strings.Index(logs.String(), "runtime workspace shutdown unconfirmed") || !strings.Contains(logs.String(), `"failure_code":"RUNTIME_UNAVAILABLE"`) {
+		t.Fatal("workspace shutdown obscured the initial provider outcome")
+	}
+	if strings.Contains(logs.String(), "PRIVATE_BODY_SENTINEL") || strings.Contains(logs.String(), "synthetic stopped executor") || !strings.Contains(logs.String(), "runtime provider execution finished") || !strings.Contains(logs.String(), "runtime workspace shutdown unconfirmed") {
 		t.Fatal("lost causal stages or published executor text")
 	}
 	if !proxy.quiesced || !proxy.closed || progress != 1 || completed != 1 || executions != 1 || !strings.Contains(logs.String(), `"quiescence_stage":"EXECUTOR_JOIN"`) || strings.Contains(logs.String(), `"quiescence_stage":"WRITER_ACK"`) {

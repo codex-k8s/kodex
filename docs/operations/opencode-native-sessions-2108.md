@@ -4,8 +4,8 @@ title: OpenCode, текущий runbook и история квалификаци
 type: runbook
 status: approved
 owner: developer
-version: 1.4.39
-updated: 2026-12-17
+version: 1.4.40
+updated: 2026-12-29
 ---
 
 # OpenCode: нативные сессии и восстановление
@@ -1941,8 +1941,12 @@ Agent-runner сохраняет закрытую диагностику до com
 не подтвердил остановку либо публикация positive quiescence record отклонена.
 Это best-effort запись только в пустой принадлежащий kubelet `/dev/termination-log`:
 `{"schema":"kodex.workspace-quiescence-failure.v1","stage":"EXECUTOR_JOIN"}`.
-Другие допустимые этапы: `EXECUTOR_UNAVAILABLE`, `WRITER_ACK`, `PROVIDER_JOIN`,
-`RECORD_ENCODE`, `RECORD_WRITE`; неизвестная причина обозначается `UNKNOWN`.
+Кроме `EXECUTOR_JOIN` возможны `EXECUTOR_UNAVAILABLE`, `WRITER_ACK`,
+`PROVIDER_JOIN`, `RECORD_ENCODE` и `RECORD_WRITE`. При наличии подтверждённой
+причины вместо общего `PROVIDER_JOIN` записывается один из этапов
+`ARCHIVE_CAPTURE`, `ARCHIVE_RESTORE`, `PROCESS_STOP`, `PROCESS_START`,
+`HOME_PREPARE`, `BROKER_STREAM`, `BROKER_ARCHIVE`, `BROKER_TUPLE` или
+`BROKER_FRAME`. Неизвестная причина обозначается `UNKNOWN`.
 Исходная ошибка, prompt, tool output, файловый путь и credentials не копируются.
 
 Failure schema намеренно не проходит `DecodeWorkspaceQuiescence`. Непустая
@@ -1963,8 +1967,15 @@ nonregular descriptor закрыто отклоняются. Не создают
 | Retry / continuation | Только прежний owner-протокол; по failure marker продолжать нельзя. |
 | Pod loss / restart / delete | Запись best-effort; отсутствие сообщения не доказывает остановку. Старые blocked workspace не меняются. |
 
-Проверка unit использует реальный descriptor и callback sequencing: stored и
-write-denied исходы, один запуск broker, сохранённый measured failure, отсутствие
-artifacts и отклонение diagnostic schema положительным decoder. Сборка и живая
+До удаления Pod после потери журналов проверьте поле
+`status.containerStatuses[].state.terminated.message` у основного контейнера.
+Диагностика содержит только схему и этап. Пустое сообщение означает отсутствие
+свидетельства. Получать сырые журналы или повторять команду для этого не нужно.
+
+Тесты с временным файлом проверяют успешный ответ модели и отменённый ход
+при отказе исполнителя. В каждом случае проверены сохранение диагностики
+до обратного вызова и отказ записи. Наблюдается один вызов модели,
+одно завершение с прежними измерениями и без публикации результатов.
+Декодер положительного подтверждения отклоняет диагностическую запись. Сборка и живая
 доставка фиксируются отдельно. Эта доработка сохраняет причину будущего отказа,
 а не исправляет пока не установленную причину прошлой ошибки writer join.
