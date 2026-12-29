@@ -1826,7 +1826,7 @@ PAIRS = {
                     (HOSTS + "test_reset",)),
     "локальная ёмкость": (RESULT, "Лимит CPU PostgreSQL, единственный патч, потеря ответа и повторное чтение. Без дисков",
                           (HOSTS + "test_capacity", HOSTS + "test_lost_capacity")),
-    "доступ API": (RESULT, "Точные IP NetworkPolicy, пробный запуск, отмена, применение, повторная сверка и отказ. Без таймера",
+    "доступ API": (RESULT, "Точные IP NetworkPolicy, пробный запуск, отмена, применение, отказ, обрыв и продолжение с остатка в модели Kubernetes. Без живого таймера",
                    (TRUST_ACCESS + "test_api",)),
     "смена сеансов": (RESULT, "Срок действия прежних билетов WebSocket и отключение, патч и повторное чтение. Без входа",
                       (TRUST_ACCESS + "test_window", TRUST_ACCESS + "test_retire")),
@@ -1894,10 +1894,10 @@ PAIRS = {
                  (SETTINGS + "test_channel", SETTINGS + "test_reject_profile")),
     "копия базы": (RESULT, "Создание локальной копии и сверка архива, без веб-заявки и пробы из мастера",
                      (ARCHIVE + "test_backup",)),
-    "мастер": (RESULT, "Расчёт плана без kubeconfig", (DELIVERY + "test_plan_external",)),
-    "вход поставки": (RESULT, "Передача плана установки из мастера и текстового установщика",
+    "мастер": (RESULT, "План, отмена, отказ при смене кластера, проверка прав и сверка после обрыва в модели Kubernetes", (DELIVERY + "test_plan_external",)),
+    "вход поставки": (RESULT, "Передача плана из мастера и текстового установщика, совпадение квитанций после обрыва в модели Kubernetes",
                        (DELIVERY + "test_plan_external",)),
-    "применение": (RESULT, "Только plan с внешними OIDC и TLS", (DELIVERY + "test_plan_external",)),
+    "применение": (RESULT, "Реальный plan с внешними OIDC и TLS, применение и повторная сверка в модели Kubernetes", (DELIVERY + "test_plan_external",)),
     "получение выпуска": (RESULT, "Получение и повторная сверка локального подписанного комплекта",
                            (DELIVERY + "test_acquire_and_stage",)),
     "подготовка обновления": (RESULT, "Проверка квитанции подготовки и сравнение файлов версий",
@@ -1970,7 +1970,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.45.0", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.46.0", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
