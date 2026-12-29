@@ -232,18 +232,22 @@ const disposers: Array<() => void> = [];
 describe("источник сборки и программы ревизии", () => {
   it("отображает наблюдения платформы и скрывает их при смене образа", async () => {
     const inventory = verifiedInventoryFixture();
+    const [platformInfo] = inventory.platforms;
+    if (!platformInfo) throw new Error("Missing inventory platform");
     const input = process.env.KODEX_TEST_INVENTORY_PAIR;
-    if (input) inventory.platforms[0].tools = JSON.parse(input);
+    if (input)
+      platformInfo.tools = JSON.parse(input) as typeof platformInfo.tools;
     const image = artifact({ verifiedToolInventory: inventory });
     const html = await summary(image, true);
     const platform = html
       .split("<details")
-      .map((part) => part.split("</details>")[0])
-      .find((part) => part.includes(inventory.platforms[0].platformDigest));
-    expect(platform).toContain(inventory.platforms[0].manifestSha256);
+      .map((part) => part.split("</details>")[0] ?? "")
+      .find((part) => part.includes(platformInfo.platformDigest));
+    if (!platform) throw new Error("Missing inventory details");
+    expect(platform).toContain(platformInfo.manifestSha256);
     const observations = Array.from(
-      platform!.matchAll(/<li\b[^>]*>(.*?)<\/li>/gsu),
-      ([, row]) => {
+      platform.matchAll(/<li\b[^>]*>(.*?)<\/li>/gsu),
+      ([, row = ""]) => {
         const [name, sha256 = ""] = Array.from(
           row.matchAll(/<code\b[^>]*>([^<]+)<\/code>/gu),
           ([, value]) => value,
@@ -255,16 +259,15 @@ describe("источник сборки и программы ревизии", (
           : row.includes(i18n.global.t("roleImages.inventoryProbeFailed"))
             ? "PROBE_FAILED"
             : "VERIFIED";
-        const tool = inventory.platforms[0].tools.find(
-          (item) => item.name === name,
-        );
+        const tool = platformInfo.tools.find((item) => item.name === name);
+        if (!tool) throw new Error("Unexpected inventory tool");
         if (status === "VERIFIED")
-          expect(row).toContain(`${tool?.version} · ${tool?.path}`);
+          expect(row).toContain(`${tool.version} · ${tool.path}`);
         return [name, status, sha256];
       },
     );
     expect(observations).toEqual(
-      inventory.platforms[0].tools.map(({ name, status, sha256 }) => [
+      platformInfo.tools.map(({ name, status, sha256 }) => [
         name,
         status,
         sha256,
@@ -274,7 +277,7 @@ describe("источник сборки и программы ревизии", (
       { ...image, manifestDigest: "1".repeat(64) },
       true,
     );
-    expect(changed).not.toContain(inventory.platforms[0].platformDigest);
+    expect(changed).not.toContain(platformInfo.platformDigest);
     expect(changed).toContain(i18n.global.t("roleImages.inventoryUnavailable"));
     if (input) console.info("INVENTORY_PAIR " + JSON.stringify(observations));
   });
