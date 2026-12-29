@@ -27,12 +27,17 @@ if Path(sys.argv[0]).name == "helm":
     if args[0] == "pull":
         (Path(args[args.index("--destination")+1]) / "test.tgz").write_bytes(b"fixture-chart")
     else:
-        assert args[:3] == ["upgrade", "--install", "cert-manager"]
-        assert "--atomic" in args and "--wait" in args and "crds.enabled=true" in args
+        assert args[:2] == ["upgrade", "--install"] and "--wait" in args
+        if args[2] == "kodex-trust-manager":
+            assert args[4:7] == ["--namespace", "cert-manager", "--values"]
+            assert Path(args[7]).name == "trust-manager-values.yaml"
+            assert args[8:] == ["--rollback-on-failure", "--wait", "--timeout", "10m"]
+        else:
+            assert args[2] == "cert-manager" and "--atomic" in args and "crds.enabled=true" in args
         settings = {k:v for k,v in os.environ.items() if k.startswith("HELM_KUBE")}
         assert settings == {"HELM_KUBECONTEXT": "fixture"} and os.environ["KUBECONFIG"] == os.environ["KODEX_TARGET_KUBECONFIG"]
         with (base / "installs").open("a") as out:
-            out.write("cert-manager\n")
+            out.write(args[2]+"\n")
     sys.exit(0)
 if Path(sys.argv[0]).name == "git":
     if args == ["rev-parse", "HEAD"]:
@@ -50,6 +55,44 @@ if (base / "mode").exists():
     mode = (base / "mode").read_text()
     if command == ["get", "--raw=/readyz"]:
         sys.exit(0)
+    if mode.startswith("trust-"):
+        if command in (["get", "namespace", "cert-manager"],
+                        ["-n","cert-manager","wait","--for=condition=Available","deployment/cert-manager","--timeout=180s"]):
+            sys.exit(0)
+        if command[:4] == ["--request-timeout=15s", "get", "namespace", "kodex-trust"]:
+            assert command[4:] in (["--ignore-not-found", "-o", "json"], ["-o","json"])
+            print(json.dumps({"metadata":{"name":"kodex-trust","uid":"10000000-0000-4000-8000-000000000003",
+                                          "labels":{"app.kubernetes.io/part-of":"kodex"}}}))
+            sys.exit(0)
+        if command == ["get", "customresourcedefinition", "bundles.trust.cert-manager.io"]:
+            sys.exit(0)
+        name = "kodex-trust-manager"
+        labels = {"app.kubernetes.io/instance":name,"app.kubernetes.io/name":"trust-manager"}
+        selector = ",".join(k+"="+v for k,v in labels.items())
+        meta = dict(uid="10000000-0000-4000-8000-000000000004",namespace="cert-manager",name=name,generation=3,labels=labels)
+        deployment = dict(apiVersion="apps/v1",kind="Deployment",metadata=meta,spec=dict(replicas=1),
+                          status=dict(observedGeneration=3,replicas=1,readyReplicas=1,updatedReplicas=1,availableReplicas=1))
+        ns = ["-n","cert-manager"]
+        if command == ns + ["get","deployment","-l",selector,"-o","json"]:
+            print(json.dumps({"items":[deployment]}))
+            sys.exit(0)
+        if command == ns + ["rollout","status","deployment/"+name,"--timeout=180s"]:
+            sys.exit(0)
+        if command == ns + ["get","deployment",name,"-o","json"]:
+            if mode == "trust-replaced":
+                meta["uid"] = "10000000-0000-4000-8000-000000000005"
+            if mode == "trust-relabeled":
+                labels["app.kubernetes.io/instance"] = "other"
+            if mode == "trust-draining":
+                deployment["status"]["terminatingReplicas"] = 1
+            if mode == "trust-updating":
+                deployment["status"]["replicas"] = 2
+            if mode == "trust-terminating":
+                meta["deletionTimestamp"] = "2026-01-10T00:00:00Z"
+            with (base / "checks").open("a") as out:
+                out.write(mode+"\n")
+            print(json.dumps(deployment))
+            sys.exit(0)
     if command == ["create", "namespace", "cert-manager", "--dry-run=client", "-o", "yaml"]:
         print('{"kind":"Namespace","metadata":{"name":"cert-manager"}}')
         sys.exit(0)
@@ -197,8 +240,55 @@ class ComponentEquivalence(NetworkTools, unittest.TestCase):
             self.assertFalse(any("synthetic-" in p.read_text() for p in history.glob("*.json")))
             if key == "cert-manager":
                 self.certificates()
+            if key == "trust":
+                self.trust_manager(valid)
 
         self.open_tool("Установка по компонентам…", "fixture", self.config, exercise, tab="Установка")
+
+    def trust_manager(self, valid):
+        # Установщик, команды Helm и две независимые сверки готовности.
+        release = self.root / "release"
+        scripts = release / "tools/install"
+        scripts.mkdir(parents=True)
+        for name in ("target_kubectl.py", "load-env.sh", "ensure_namespace.py"):
+            shutil.copy(panel.INSTALL.parent / "tools/install" / name, scripts)
+        source = panel.INSTALL.parent / "infra/service-infrastructure"
+        infra = release / "infra/service-infrastructure"
+        infra.mkdir(parents=True)
+        for name in ("bootstrap.sh", "trust-manager-values.yaml"):
+            shutil.copy(source / name, infra)
+        lock = json.loads((source / "charts.lock.json").read_bytes())
+        lock["charts"][0]["sha256"] = hashlib.sha256(b"fixture-chart").hexdigest()
+        (infra / "charts.lock.json").write_text(json.dumps(lock))
+        installer = shutil.copy(panel.INSTALL, release)
+        for command in ("jq", "sha256sum", "find"):
+            (self.tools / command).symlink_to(shutil.which(command, path=os.defpath))
+        (self.tools / "helm").symlink_to(self.tools / "kubectl")
+        self.env.update(HELM_KUBECONTEXT="other", HELM_KUBEAPISERVER="https://other.invalid")
+        modes = ("trust-ready", "trust-replaced", "trust-terminating", "trust-updating", "trust-relabeled", "trust-draining")
+        with patch.object(panel, "INSTALL", Path(installer)):
+            for mode in modes:
+                with self.subTest(mode=mode):
+                    (self.tools / "mode").write_text(mode)
+                    folder = self.root / mode
+                    folder.mkdir(mode=0o700)
+                    self.fill("Личный каталог журнала (0700)", folder)
+                    direct = self.console("trust", valid, apply=True)
+                    self.assertIn("Компоненты", self.operation("plan"))
+                    result = self.operation("apply", "ok")
+                    if mode == "trust-ready":
+                        self.assertEqual(direct.returncode, 0, direct.stderr[-240:])
+                        self.assertIn("Установщик завершил", result)
+                        done, = folder.glob("*.done.json")
+                        self.assertEqual(json.loads(done.read_bytes())["state"], "VERIFIED")
+                    else:
+                        self.assertNotEqual(direct.returncode, 0)
+                        self.assertIn(b"trust-manager deployment is not fully ready", direct.stderr)
+                        self.assertEqual(result, portable_operation.UNKNOWN)
+                        self.assertFalse(list(folder.glob("*.done.json")))
+        self.assertFalse((self.tools / "unexpected").exists())
+        self.assertEqual((self.tools / "checks").read_text().splitlines(), [m for m in modes for _ in range(2)])
+        self.assertEqual((self.tools / "installs").read_text().splitlines(), ["kodex-trust-manager"] * (len(modes) * 2))
 
     def certificates(self):
         # Временная копия отличается только хешем локальной модели архива Helm.

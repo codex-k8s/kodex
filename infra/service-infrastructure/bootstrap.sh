@@ -85,22 +85,30 @@ require_ready_deployment_by_selector() {
   local namespace=$1
   local selector=$2
   local description=$3
-  local deployment_list deployment_name
+  local deployment_list deployment_name identity
 
   deployment_list=$(kubectl -n "$namespace" get deployment -l "$selector" -o json) ||
     fail "$description deployment query failed"
-  deployment_name=$(jq -er '
-    if (.items | length) == 1 then
-      .items[0].metadata.name
-    else
-      error("expected exactly one deployment")
-    end
-  ' <<<"$deployment_list") || fail "$description deployment is not unique"
-
+  # Пока rollout ждёт, объект с тем же именем может быть пересоздан.
+  # Сверяем привязку к выпуску и поколению из исходной выборки.
+  identity=$(jq -ce '
+    select((.items | length) == 1) | .items[0].metadata |
+    select(.deletionTimestamp == null and (.name | type == "string" and length > 0) and
+      (.uid | type == "string" and length > 0) and (.generation | type == "number" and . > 0)) |
+    {name,uid,generation}
+  ' <<<"$deployment_list") || fail "$description deployment identity is unavailable or ambiguous"
+  deployment_name=$(jq -r '.name' <<<"$identity")
   kubectl -n "$namespace" rollout status "deployment/$deployment_name" --timeout=180s >/dev/null ||
     fail "$description deployment rollout is incomplete"
-  kubectl -n "$namespace" get deployment "$deployment_name" -o json | jq -e '
+  kubectl -n "$namespace" get deployment "$deployment_name" -o json |
+    jq -e --argjson expected "$identity" --arg ns "$namespace" --arg selector "$selector" '
+    .metadata as $meta |
+    ($meta | {name,uid,generation}) == $expected and
+    $meta.namespace == $ns and $meta.deletionTimestamp == null and
+    all($selector | split(",")[] | split("="); $meta.labels[.[0]] == .[1]) and
     (.spec.replicas // 0) > 0 and
+    .status.replicas == .spec.replicas and
+    (.status.terminatingReplicas // 0) == 0 and
     .status.observedGeneration == .metadata.generation and
     (.status.updatedReplicas // 0) == .spec.replicas and
     (.status.readyReplicas // 0) == .spec.replicas and
