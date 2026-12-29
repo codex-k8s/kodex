@@ -14,7 +14,7 @@ import re
 from urllib.parse import urlsplit
 
 import yaml
-from deployment_profile import Rejected, require
+from deployment_profile import Rejected, require, safe_render_documents
 from native_integration_egress import selector_matches
 
 SCHEMA = 'kodex.ssh-identity-upload/v1'
@@ -284,7 +284,7 @@ def main():
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
     require(args.render.is_file() and not args.render.is_symlink() and args.render.stat().st_size <= 32 << 20, 'SSH_UPLOAD_RENDER_REJECTED')
-    resources = list(filter(None, yaml.safe_load_all(args.render.read_bytes())))
+    resources = list(filter(None, safe_render_documents(args.render.read_bytes())))
     if args.check:
         require(args.configuration is None and args.configuration_sha256 is None and args.source_sha is None, 'SSH_UPLOAD_CHECK_USES_RENDER')
         validate_render(resources)

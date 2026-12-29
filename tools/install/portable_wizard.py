@@ -26,7 +26,7 @@ import egress_secret_access
 import kubernetes_api_profile
 import image_policy_inputs
 import portable_storage_probe as storage_probe
-from deployment_profile import Rejected as ProfileRejected
+from deployment_profile import Rejected as ProfileRejected, safe_render_documents
 from portable_preflight import DEPENDENCY_FAILURE_HELP, PREFLIGHT_REJECTION
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -243,7 +243,7 @@ def verified_render(config):
 def render_options(config):
     raw = verified_render(config)
     try:
-        resources = [resource for resource in yaml.safe_load_all(raw) if resource is not None]
+        resources = [resource for resource in safe_render_documents(raw) if resource is not None]
         owner = clamav_profile.one(resources, 'Deployment', 'control-plane')
         annotations = owner['metadata'].get('annotations', {})
         main = next(container for container in owner['spec']['template']['spec']['containers']
@@ -688,7 +688,7 @@ def load_preflight(config, state):
 def probe_image(config, candidate):
     raw = verified_render(config)
     require(candidate["renderSHA256"] == config["render_sha256"], "PREFLIGHT_PLAN_MISMATCH")
-    images = [container["image"] for resource in yaml.safe_load_all(raw) if resource is not None and
+    images = [container["image"] for resource in safe_render_documents(raw) if resource is not None and
               resource["kind"] == "StatefulSet" and resource["metadata"].get("namespace") == "kodex-system" and
               resource["metadata"]["name"] == "kodex-postgresql"
               for container in resource["spec"]["template"]["spec"]["containers"] if container["name"] == "postgresql"]
@@ -907,7 +907,7 @@ def workload_render(stage, raw):
     if transform is None:
         return raw
     try:
-        resources = [row for row in yaml.safe_load_all(raw) if row is not None]
+        resources = [row for row in safe_render_documents(raw) if row is not None]
         require(len(resources) <= 10000, "WORKLOAD_PROFILE_REQUIRED")
         desired = transform(resources)
         require(desired != resources, "WORKLOAD_PROFILE_UNCHANGED")

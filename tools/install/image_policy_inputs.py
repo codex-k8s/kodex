@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 import yaml
-from deployment_profile import require, Rejected
+from deployment_profile import require, Rejected, safe_render_documents
 import provider_sandbox_profile as sandbox
 
 PREFIX = 'kodex-image-policy-inputs-'
@@ -102,7 +102,7 @@ def main():
     args = parser.parse_args()
     require(args.render.is_file() and not args.render.is_symlink(), 'REGULAR_RENDER_REQUIRED')
     raw = args.render.read_bytes(); require(len(raw) <= 16 << 20, 'RENDER_SIZE_REJECTED')
-    resources = list(filter(None, yaml.safe_load_all(raw))); require(len(resources) <= 10000, 'RESOURCE_COUNT_REJECTED')
+    resources = list(filter(None, safe_render_documents(raw))); require(len(resources) <= 10000, 'RESOURCE_COUNT_REJECTED')
     desired = transform(resources, args.mode)
     if args.check:
         require(resources == desired, 'IMAGE_POLICY_INPUTS_RENDER_MISMATCH')

@@ -12,7 +12,7 @@ import time
 import urllib.parse
 
 import yaml
-from deployment_profile import require, Rejected, require_web_only_target
+from deployment_profile import require, Rejected, require_web_only_target, safe_render_documents
 
 DEPLOYMENT_REVISION_ANNOTATION = 'deployment.kubernetes.io/revision'
 IMAGE_UPDATE_TARGETS = {
@@ -727,11 +727,11 @@ def main():
         raw = Path(args.render).read_bytes()
         render_digest = hashlib.sha256(raw).hexdigest()
         bootstrap_completion.verify_render_pin(completion, render_digest)
-        resources = list(filter(None, yaml.safe_load_all(raw)))
+        resources = list(filter(None, safe_render_documents(raw)))
         require_web_only_target(resources, rejection='INSTALL_TARGET_PROFILE_REJECTED')
         if args.mode == 'prepare-api-write':
             require(args.manifest and args.output, 'MANIFEST_AND_OUTPUT_REQUIRED')
-            selected = list(filter(None, yaml.safe_load_all(Path(args.manifest).read_bytes())))
+            selected = list(filter(None, safe_render_documents(Path(args.manifest).read_bytes())))
             registered = {key(r): r for r in resources}
             require(all(r == registered.get(key(r)) and r['kind'] != 'Secret' and owner(r) for r in selected), 'MANIFEST_OUTSIDE_PINNED_RENDER')
             with open(args.output, 'x', opener=lambda p, f: os.open(p, f, 0o600)) as stream:
@@ -741,7 +741,7 @@ def main():
         state.discover(resources)
         if args.mode == 'preflight-apply':
             require(args.manifest, 'MANIFEST_REQUIRED')
-            selected = list(filter(None, yaml.safe_load_all(Path(args.manifest).read_bytes())))
+            selected = list(filter(None, safe_render_documents(Path(args.manifest).read_bytes())))
             registered = {key(r): r for r in resources}
             require(all(r == registered.get(key(r)) for r in selected), 'MANIFEST_OUTSIDE_PINNED_RENDER')
             for resource in selected:state.preflight_apply(resource)
@@ -762,7 +762,7 @@ def main():
         inventory = record['resources']
         if args.mode == 'apply':
             require(args.manifest, 'MANIFEST_REQUIRED')
-            selected = list(filter(None, yaml.safe_load_all(Path(args.manifest).read_bytes())))
+            selected = list(filter(None, safe_render_documents(Path(args.manifest).read_bytes())))
             registered = {key(r): r for r in resources}
             image_scope = None
             if image_update:

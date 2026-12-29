@@ -27,6 +27,12 @@ def require(condition, code):
         raise Rejected(code)
 
 
+def safe_render_documents(source):
+    """Выбирает безопасный разбор до чтения YAML. При ошибке второй анализатор не запускается."""
+    import yaml
+    return yaml.load_all(source, Loader=getattr(yaml, 'CSafeLoader', yaml.SafeLoader))
+
+
 def require_web_only_target(resources, *, rejection='UPGRADE_TARGET_PROFILE_REJECTED'):
     """Проверяем метки профиля у объектов рендера и вложенных шаблонов."""
     key = 'kodex.dev/profile'
@@ -518,7 +524,7 @@ def main():
         if args.command == "render":
             import yaml
             require(args.input and args.output and args.public_host, "RENDER_ARGUMENTS_REQUIRED")
-            resources = list(filter(None, yaml.safe_load_all(Path(args.input).read_text())))
+            resources = list(filter(None, safe_render_documents(Path(args.input).read_text())))
             require(args.release_lock, "RELEASE_LOCK_REQUIRED")
             result = render_profile(resources, profile, args.public_host, Path(args.release_lock).read_bytes())
             Path(args.output).write_text(yaml.safe_dump_all(result, sort_keys=False))

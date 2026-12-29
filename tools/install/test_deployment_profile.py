@@ -11,7 +11,10 @@ from unittest.mock import patch
 
 import yaml
 import portable_preflight as preflight
-from deployment_profile import Rejected, transform, validate, verify_proxy_controller, verify_proxy_pods, read_render_profile, require_web_only_target, render_profile
+from deployment_profile import (
+    Rejected, transform, validate, verify_proxy_controller, verify_proxy_pods,
+    read_render_profile, require_web_only_target, render_profile, safe_render_documents,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLED = {"version": 1, "identity": {"mode": "bundled"}, "public_tls": {"mode": "managed"}}
@@ -138,7 +141,19 @@ class ProfileTest(unittest.TestCase):
             result = subprocess.run(["kubectl", "kustomize", str(ROOT / "deploy/k8s/profiles" / profile)],
                                     capture_output=True, text=True, timeout=60, check=True)
             raw = result.stdout.replace("__KODEX_PUBLIC_HOST__", "app.example.invalid")
+            cls.raw = raw
             cls.renders[profile] = list(filter(None, yaml.safe_load_all(raw)))
+
+    def test_safe_render_loader_with_and_without_libyaml(self):
+        def verify():
+            self.assertEqual(list(filter(None, safe_render_documents(self.raw.encode()))), self.renders["web-only"])
+            for invalid in ("---\nname: one\n---\ninvalid: [", "value: !!python/tuple [a, b]", "key: a\x00b"):
+                with self.assertRaises(yaml.YAMLError):
+                    list(safe_render_documents(invalid))
+        verify()
+        with patch.dict(vars(yaml)):
+            vars(yaml).pop("CSafeLoader", None)
+            verify()
 
     def test_bundled_is_unchanged_in_web_only(self):
         for resources in self.renders.values():

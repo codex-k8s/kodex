@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 
 import yaml
-from deployment_profile import Rejected, require, https_endpoint
+from deployment_profile import Rejected, require, https_endpoint, safe_render_documents
 
 SCHEMA = 'kodex-observability-qualifications/v1'
 LABEL = 'kodex.dev/observability-qualification'
@@ -196,7 +196,7 @@ def main():
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
     require(args.render.is_file() and not args.render.is_symlink() and args.render.stat().st_size <= 16 << 20, 'OBSERVABILITY_RENDER_FILE_REQUIRED')
-    resources = list(filter(None, yaml.safe_load_all(args.render.read_text())))
+    resources = list(filter(None, safe_render_documents(args.render.read_text())))
     if args.check:
         require(not args.configuration and not args.configuration_sha256, 'OBSERVABILITY_CHECK_INPUT_CONFLICT')
         check(resources)

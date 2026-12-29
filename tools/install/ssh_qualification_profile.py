@@ -10,7 +10,7 @@ import stat
 import tempfile
 
 import yaml
-from deployment_profile import Rejected, require
+from deployment_profile import Rejected, require, safe_render_documents
 from ssh_identity_profile import container, unique_object
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -109,7 +109,7 @@ def transform(resources, raw):
         result = subprocess.run(['kubectl', '--kubeconfig', '/synthetic/unused', '--context', 'synthetic-offline',
             'kustomize', str(directory)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=False)
         require(result.returncode == 0 and len(result.stdout) <= 32 << 20, 'SSH_QUALIFICATION_PATCH_REJECTED')
-    rendered = list(filter(None, yaml.safe_load_all(result.stdout)))
+    rendered = list(filter(None, safe_render_documents(result.stdout)))
     validate_render(rendered)
     return rendered
 
@@ -128,7 +128,7 @@ def main():
                 'SSH_QUALIFICATION_RENDER_REJECTED')
         raw_render = stream.read((32 << 20) + 1)
     require(len(raw_render) == original.st_size, 'SSH_QUALIFICATION_RENDER_REJECTED')
-    resources = list(filter(None, yaml.safe_load_all(raw_render)))
+    resources = list(filter(None, safe_render_documents(raw_render)))
     if args.check:
         require(args.configuration is None and args.configuration_sha256 is None, 'SSH_QUALIFICATION_CHECK_USES_RENDER')
         validate_render(resources)
