@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  version: 1.3.1
+  version: 1.4.0
   description: Самостоятельно описанный ограниченный контракт по официальной документации;
     это не полный официальный OpenAPI и не grant.
   title: Jira Server / Data Center — ограниченный REST v2
@@ -71,6 +71,33 @@ components:
     Issue:
       type: object
       properties:
+        changelog:
+          type: object
+          description: Журнал из expand=changelog для сверки при потере ответа.
+          properties:
+            histories:
+              type: array
+              items:
+                type: object
+                properties:
+                  author:
+                    $ref: '#/components/schemas/RecoveryAuthor'
+                  created: {type: string}
+                  historyMetadata:
+                    type: object
+                    nullable: true
+                    properties:
+                      type: {type: string}
+                      extraData:
+                        type: object
+                        additionalProperties: {type: string}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        field: {type: string}
+                        fieldtype: {type: string}
         id:
           type: string
           minLength: 1
@@ -105,6 +132,9 @@ components:
             description:
               type: string
               nullable: true
+            updated:
+              type: string
+              maxLength: 64
             labels:
               type: array
               items:
@@ -366,8 +396,8 @@ paths:
   /rest/api/2/mypermissions:
     get:
       operationId: jira.permissions.read
-      description: Внутренняя предпосылка personal WRITE, не capability и не отдельный
-        tool. Runtime задаёт ровно projectKey для create либо issueKey для comment/transition.
+      description: Внутренняя проверка прав. Для создания задачи передаётся только projectKey,
+        для изменения описания, комментария или перехода только issueKey.
       parameters:
       - name: projectKey
         in: query
@@ -576,7 +606,68 @@ paths:
         '504':
           description: Закрытый отказ; ошибочное тело не выдаёт полномочия и не разрешает
             повтор неизвестного write.
+  /rest/api/2/issue/{issueKey}/editmeta:
+    get:
+      operationId: jira.description-editmeta.read
+      description: Внутренняя проверка доступности описания без отдельного инструмента сотрудника.
+      parameters:
+      - {name: issueKey, in: path, required: true, schema: {type: string, pattern: '^[A-Z][A-Z0-9_]*-[0-9]+$'}}
+      responses:
+        '200':
+          description: Экран редактирования выбранной задачи.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [fields]
+                properties:
+                  fields:
+                    type: object
+                    properties:
+                      description:
+                        type: object
+                        properties:
+                          operations: {type: array, items: {type: string}}
+                          schema: {type: object, properties: {type: {type: string}, system: {type: string}}}
+                          renderer: {type: string}
+                          maxLength: {type: integer}
+        default: {description: Недоступный экран блокирует запись.}
   /rest/api/2/issue/{issueKey}:
+    put:
+      operationId: jira.issue.description.update
+      description: Полная замена единственного поля по неизменному числовому ID из квитанции. Техническая метка нужна для сверки при потере ответа.
+      parameters:
+      - {name: issueKey, in: path, required: true, schema: {type: string, pattern: '^[1-9][0-9]*$'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [fields, historyMetadata]
+              properties:
+                fields:
+                  type: object
+                  additionalProperties: false
+                  required: [description]
+                  properties:
+                    description: {type: string, minLength: 1, maxLength: 16384}
+                historyMetadata:
+                  type: object
+                  additionalProperties: false
+                  required: [type, extraData]
+                  properties:
+                    type: {type: string, enum: [kodex.jira.description.v1]}
+                    extraData:
+                      type: object
+                      additionalProperties: false
+                      required: [effectKey]
+                      properties:
+                        effectKey: {type: string, pattern: '^eff_[0-9a-f]{32}$'}
+      responses:
+        '204': {description: Изменение принято. Требуется чтение записанного значения.}
+        default: {description: Ошибка или неизвестный исход. Повтор PUT запрещён.}
     get:
       operationId: jira.issue.read
       parameters:
@@ -591,6 +682,10 @@ paths:
         required: false
         schema:
           type: string
+      - name: expand
+        in: query
+        required: false
+        schema: {type: string, enum: [changelog]}
       responses:
         '200':
           description: Ограниченный успешный ответ провайдера.
@@ -1091,6 +1186,7 @@ externalDocs:
 x-kodex-provenance:
   kind: AUTHORED_DOCUMENTED_SUBSET
   documented_version: 9.12.8
+  descriptionUpdateSource: https://docs.atlassian.com/software/jira/docs/api/REST/9.12.8/
   tested_scope: Synthetic REST v2 first vertical; не заявляется полное покрытие Server/DC.
 x-provenance:
   recoverySources:

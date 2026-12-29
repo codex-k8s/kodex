@@ -97,6 +97,8 @@ func (adapter *Adapter) recoverAtlassianServer(ctx context.Context, request Requ
 		return Result{}, err
 	}
 	switch request.Operation {
+	case integrationpackage.JiraDescriptionUpdate:
+		return adapter.recoverJiraDescription(ctx, request, capability, configuration, input, key)
 	case "jira.issue.create", "jira.issue.comment.write":
 		return adapter.recoverJiraServerEffect(ctx, request, capability, configuration, input, key)
 	case "confluence.page.create", "confluence.page.update":

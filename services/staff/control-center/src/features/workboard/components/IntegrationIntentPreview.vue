@@ -55,6 +55,11 @@ const approvalScope = computed<ApprovalScopePreview | undefined>(() => {
   return scope as ApprovalScopePreview;
 });
 const effect = computed(() => integrationEffectPreview(props.intent));
+const jiraDescription = computed(
+  () =>
+    props.intent.operation === "jira.issue.description.update" &&
+    props.intent.definitionKey === "jira-server-dc",
+);
 const approvalAvailable = computed(() =>
   canApproveIntegrationPreview(props.intent),
 );
@@ -188,10 +193,12 @@ function effectFieldLabel(key: string): string {
                 field.format &&
                 (field.format !== 'SHORT_TEXT' || field.value.length > 512)
               "
-              :is="field.value.length > 512 ? 'details' : 'div'"
+              :is="
+                field.value.length > 512 && !jiraDescription ? 'details' : 'div'
+              "
               class="decision-effect-disclosure"
             >
-              <summary v-if="field.value.length > 512">
+              <summary v-if="field.value.length > 512 && !jiraDescription">
                 {{ $t("common.details") }}
               </summary>
               <pre

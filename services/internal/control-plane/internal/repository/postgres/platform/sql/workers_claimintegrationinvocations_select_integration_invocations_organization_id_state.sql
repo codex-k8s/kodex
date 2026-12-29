@@ -256,7 +256,7 @@ WHERE i.organization_id=$1::uuid
       OR (c.definition_key='gitlab' AND i.operation=i.capability_key AND i.generation<4
         AND i.operation IN ('gitlab.issue.create','gitlab.merge_request.create'))
       OR (i.generation<4 AND i.operation=i.capability_key AND
-        ((c.definition_key='jira-server-dc' AND i.operation IN ('jira.issue.create','jira.issue.comment.write'))
+        ((c.definition_key='jira-server-dc' AND i.operation IN ('jira.issue.create','jira.issue.comment.write','jira.issue.description.update'))
          OR (c.definition_key='confluence-server-dc' AND i.operation IN ('confluence.page.create','confluence.page.update')))))
   ))) OR ($6<>'' AND i.ref=$6 AND ((NOT $8::boolean AND i.state='RUNNING') OR ($8::boolean AND i.state='READY' AND i.generation=0))))
   AND i.operation NOT IN ('mattermost.inbound','mattermost.gate_decisions','github.repository.bundle.publish')

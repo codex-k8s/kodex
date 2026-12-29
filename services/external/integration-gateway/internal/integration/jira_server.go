@@ -246,10 +246,14 @@ func (adapter *Adapter) executeJiraServer(ctx context.Context, request Request, 
 		return providerResult(request, "jira-search:"+request.EffectKey, output)
 	case "jira.issue.read":
 		var value struct {
-			IssueKey string `json:"issue_key"`
+			IssueKey  string `json:"issue_key"`
+			ForUpdate bool   `json:"for_description_update"`
 		}
 		if decodeProviderJSON(input, &value) != nil {
 			return Result{}, &SafeError{Code: "INTEGRATION_REQUEST_REJECTED"}
+		}
+		if value.ForUpdate {
+			return adapter.prepareJiraDescription(ctx, request, capability, configuration, value.IssueKey)
 		}
 		issue, err := adapter.readJiraServerIssue(ctx, request, capability, configuration, value.IssueKey)
 		if err != nil {
@@ -262,6 +266,8 @@ func (adapter *Adapter) executeJiraServer(ctx context.Context, request Request, 
 			output["description"] = strings.ReplaceAll(*issue.Fields.Description, "\r\n", "\n")
 		}
 		return providerResult(request, "jira-issue:"+issue.Key, output)
+	case integrationpackage.JiraDescriptionUpdate:
+		return adapter.updateJiraDescription(ctx, request, capability, configuration, input)
 	case "jira.issue.create":
 		return adapter.createJiraServerIssue(ctx, request, capability, configuration, input)
 	case "jira.issue.comment.list", "jira.issue.comment.read":

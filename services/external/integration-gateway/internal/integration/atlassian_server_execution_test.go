@@ -24,6 +24,10 @@ func atlassianServerInput(operation string) map[string]any {
 		return map[string]any{"summary": "Fixture", "description": "body"}
 	case "jira.issue.comment.write":
 		return map[string]any{"issue_key": "DEMO-1", "body": "Comment"}
+	case integrationpackage.JiraDescriptionUpdate:
+		digest := sha256.Sum256([]byte("body"))
+		return map[string]any{"issue_key": "DEMO-1", "issue_id": "1", "source_receipt_ref": "efr_fixture1", "updated": jiraBeforeTime,
+			"current_description": "body", "description_sha256": hex.EncodeToString(digest[:]), "description_wiki": jiraWikiFixture}
 	case "jira.issue.comment.list":
 		return map[string]any{"issue_key": "DEMO-1", "limit": 2}
 	case "jira.issue.comment.read":
@@ -67,6 +71,9 @@ func atlassianServerInvocation(t *testing.T, adapter *Adapter, key, operation st
 		t.Fatal("missing synthetic Server capability")
 	}
 	configuration := map[string]string{"base_url": "https://jira.example.invalid", "auth_scheme": "BEARER", "context_path": "/tracker", "project_key": "DEMO", "issue_type": "Task"}
+	if operation == integrationpackage.JiraDescriptionUpdate || input["for_description_update"] == true {
+		configuration["description_renderer"], configuration["description_limit"] = "WIKI", "32767"
+	}
 	if key == confluenceServerDefinition {
 		configuration = map[string]string{"base_url": "https://confluence.example.invalid", "auth_scheme": "BEARER", "context_path": "/docs", "space_key": "DEMO"}
 	}
@@ -268,6 +275,9 @@ func atlassianServerResponse(t *testing.T, invocation Request, request *http.Req
 // atlassianServerSession сохраняет синтетический маркер между записью и контрольным чтением.
 func atlassianServerSession(t *testing.T, invocation Request) func(*http.Request) *http.Response {
 	t.Helper()
+	if invocation.Operation == integrationpackage.JiraDescriptionUpdate {
+		return jiraDescriptionSession(t, invocation, "success", new(int))
+	}
 	inlineWritten := false
 	return func(r *http.Request) *http.Response {
 		response := atlassianServerResponse(t, invocation, r)

@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { i18n as applicationI18n } from "@/app/i18n";
 import type { IntegrationIntent } from "@/shared/api/generated/openapi/types.gen";
 import IntegrationIntentPreview from "./IntegrationIntentPreview.vue";
+import { canApproveIntegrationPreview } from "../integration-effect-preview";
 
 vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
 
@@ -133,6 +134,65 @@ it("truncated и отсутствующий safe preview не превращаю
   const missing = await render(value);
   expect(missing).toContain("необратимое изменение");
   expect(missing).toContain("Безопасное описание действия неполное");
+});
+
+it("Jira показывает исходное и новое описание целиком и требует подтверждённую редакцию", async () => {
+  const value = intent();
+  value.definitionKey = "jira-server-dc";
+  value.operation = value.capabilityKey = "jira.issue.description.update";
+  value.resourceScope = {
+    kind: "JIRA_PROJECT",
+    values: { project_key: "DEMO" },
+    digest: "a".repeat(64),
+  };
+  const fields = Object.entries({
+    issue_key: "DEMO-1",
+    issue_id: "123",
+    source_receipt_ref: "efr_source",
+    updated: "2026-12-29T11:00:00.000+0400",
+    description_sha256: "b".repeat(64),
+    current_description: "старый ".repeat(600) + "конец первого",
+    description_wiki:
+      "||Раздел||Ответ||\n|ссылка|[Документ|https://example.invalid]|\n* Пункт\n" +
+      "новый ".repeat(600) +
+      "конец второго",
+  }).map(([key, text]) => ({
+    key,
+    value: text,
+    type: "STRING",
+    format: ["current_description", "description_wiki"].includes(key)
+      ? "CODE"
+      : "SHORT_TEXT",
+    important: true,
+    required: true,
+    opaque: false,
+    truncated: false,
+  }));
+  value.effectPreview = {
+    risk: "WRITE",
+    approvalPolicy: "HUMAN_EACH_EFFECT",
+    contentComplete: true,
+    approvalAvailable: true,
+    fields,
+  };
+  const html = (await render(value)).replace(/<details\b[^]*?<\/details>/g, "");
+  for (const part of [
+    "DEMO-1",
+    "конец первого",
+    "конец второго",
+    "||Раздел||Ответ||",
+    "[Документ|https://example.invalid]",
+    "* Пункт",
+  ])
+    expect(html).toContain(part);
+  expect(canApproveIntegrationPreview(value)).toBe(true);
+  value.effectPreview.fields = fields.filter(
+    (field) => field.key !== "current_description",
+  );
+  expect(canApproveIntegrationPreview(value)).toBe(false);
+  value.effectPreview.fields = fields;
+  value.resourceScope.values.project_key = "OTHER";
+  expect(canApproveIntegrationPreview(value)).toBe(false);
 });
 
 it("Markdown и блок кода показывают безопасное содержание без активного HTML", async () => {

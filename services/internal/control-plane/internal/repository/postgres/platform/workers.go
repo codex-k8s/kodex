@@ -1538,6 +1538,15 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 	if (capability.Operation == repositoryBundleOperation) != bundle {
 		return nil, errs.ErrForbidden
 	}
+	if capability.Operation == integrationpackage.JiraDescriptionUpdate {
+		if definitionKey != "jira-server-dc" || approvalPolicy != "HUMAN_EACH_EFFECT" || agentID == "" {
+			return nil, errs.ErrForbidden
+		}
+		encodedInput, err = bindJiraDescription(ctx, tx, scope, runID, agentID, connectionID, definitionDigest, resourceScopeDigest, connectionSnapshot, encodedInput)
+		if err != nil {
+			return nil, err
+		}
+	}
 	canonicalInput, err := capability.ValidateInput(encodedInput)
 	if err != nil {
 		return nil, errs.ErrInvalid
