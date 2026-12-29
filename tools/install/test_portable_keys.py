@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -68,6 +69,26 @@ if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--fixture":
 
 import portable_keys as keys
 from test_portable_kubernetes import DesktopFixture
+
+
+class RotationInput(unittest.TestCase):
+    def test_invalid_identity_is_rejected_before_any_subcommand(self):
+        for mode in ("prepare-rotation", "verify-rotation"):
+            for value in ([], ["guard", "", "2"], ["guard", "secret", 2], {"guard": 1, "secret": 1, "2": 1}):
+                with self.subTest(mode=mode, value=value), patch.object(sys, "stdin", io.StringIO(json.dumps(value))), \
+                        patch.object(sys, "argv", ["recovery", mode, "--context", "fixture", "--keyring-file", "unused"]), \
+                        patch.object(keys.draft.Operator, "run", side_effect=AssertionError("unexpected command")), \
+                        self.assertRaises(keys.draft.Rejected):
+                    keys.draft.main()
+
+    def test_only_explicit_input_reaches_kubectl(self):
+        operator = keys.draft.Operator("fixture")
+        with patch.object(keys.draft.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            operator.command(["get", "namespace", keys.draft.NAMESPACE])
+            self.assertEqual(run.call_args.kwargs["input"], b"")
+            operator.command(["create", "-f", "-"], b"fixture")
+            self.assertEqual(run.call_args.kwargs["input"], b"fixture")
 
 
 class KeyActions(DesktopFixture):

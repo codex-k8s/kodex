@@ -33,7 +33,8 @@ class Operator:
             self.kube += ["--kubeconfig", kubeconfig]
 
     def run(self, argv, data=None, cwd=None):
-        result = subprocess.run(argv, input=data, capture_output=True, cwd=cwd, timeout=90)
+        # Даже обёртка kubectl не должна наследовать ввод оператора при GET.
+        result = subprocess.run(argv, input=data if data is not None else b"", capture_output=True, cwd=cwd, timeout=90)
         require(result.returncode == 0)
         return result.stdout
 
@@ -152,9 +153,8 @@ class Operator:
         self.same(snapshot)
         return raw, summary
 
-    def rotation(self, raw, summary, snapshot, *, prepare):
-        # Из оболочки поступают только идентификаторы прочитанных объектов.
-        guard_uid, uid, version = json.load(sys.stdin)
+    def rotation(self, raw, summary, snapshot, pins, *, prepare):
+        guard_uid, uid, version = pins
         require(snapshot[1] and snapshot[1]["metadata"]["uid"] == guard_uid)
         identity = uid, version
         current = self.verified_projection(snapshot, identity)
@@ -226,13 +226,21 @@ def main():
     elif args.mode == "export":
         print(operator.export(args.output_directory))
     else:
+        pins = None
+        if args.mode in ("prepare-rotation", "verify-rotation"):
+            # Привязка к прочитанным объектам обязательна до запуска Go и kubectl.
+            raw_pins = sys.stdin.read(4097)
+            require(len(raw_pins) <= 4096)
+            pins = json.loads(raw_pins)
+            require(isinstance(pins, list) and len(pins) == 3 and
+                    all(isinstance(item, str) and item.isprintable() and item.strip() == item and item for item in pins))
         raw, summary = operator.canonical(args.keyring_file)
         snapshot = operator.snapshot()
         if args.mode == "validate-restore":
             require(snapshot[2] == summary)
             operator.same(snapshot)
-        elif args.mode in ("prepare-rotation", "verify-rotation"):
-            operator.rotation(raw, summary, snapshot, prepare=args.mode == "prepare-rotation")
+        elif pins is not None:
+            operator.rotation(raw, summary, snapshot, pins, prepare=args.mode == "prepare-rotation")
         else:
             operator.backup(raw, summary, snapshot)
 
@@ -240,6 +248,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (Rejected, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+    except (Rejected, OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.SubprocessError):
         print("Secret draft recovery failed: retained state or material mismatch", file=sys.stderr)
         sys.exit(1)
