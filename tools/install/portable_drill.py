@@ -137,6 +137,23 @@ def inputs(step, fields):
     return values, documents, digests
 
 
+def reader_details(result, proof, approved):
+    """Выводит только проверенные координаты этой попытки и два штатных имени БД."""
+    resources = proof.get("resources")
+    wizard.require(proof.get("planSHA256") == approved and proof.get("state") == "JOB_CREATED_NOT_VERIFIED" and
+                   isinstance(resources, list) and len(resources) == 3 and
+                   all(isinstance(item, dict) for item in resources) and
+                   [item.get("kind") for item in resources] == ["Secret", "ConfigMap", "Job"], INVALID)
+    identity = resources[-1].get("identity")
+    job, pod = result.get("jobUID"), result.get("podUID")
+    databases = ["control_plane", "internal_rpc_authority"]
+    wizard.require(isinstance(identity, dict) and identity.get("uid") == job and job != pod and
+                   all(isinstance(uid, str) and wizard.UID.fullmatch(uid) for uid in (job, pod)) and
+                   result == dict(state="READER_AUTHENTICATION_VERIFIED", planSHA256=approved,
+                                  jobUID=job, podUID=pod, databases=databases), INVALID)
+    return f"\nUID задания · {job}\nUID Pod · {pod}\nПроверенные базы данных · " + ", ".join(databases)
+
+
 def run_step(step, folder, values, documents, kubeconfig):
     script, command = program(step)
     args = [sys.executable, "-B", wizard.ROOT / "tools/dev" / script, command]
@@ -152,11 +169,14 @@ def run_step(step, folder, values, documents, kubeconfig):
             path = Path(temp) / (name + ".json")
             wizard.write_json(path, value)
             args.extend(("--" + name, path))
-        result = json.loads(invoke(args, 960, kubeconfig=kubeconfig))
+        result = json.loads(invoke(args, 960, kubeconfig=kubeconfig), object_pairs_hook=wizard.unique_fields)
+        wizard.require(isinstance(result, dict), INVALID)
     detail = ""
     if step not in NO_OUTPUT:
         data = json.loads(wizard.read_file(output, LIMIT, private=True), object_pairs_hook=wizard.unique_fields)
         detail = f"\n{output.name}\nSHA-256 · {fingerprint(data)}"
+    if step == "reader-readback":
+        detail = reader_details(result, documents["receipt"], values["approved-plan-sha"])
     uid = result.get("uid", "")
     if re.fullmatch(UID, uid):
         detail += "\nUID · " + uid
@@ -166,8 +186,6 @@ def run_step(step, folder, values, documents, kubeconfig):
     if step == "cleanup-resource":
         wizard.require(result["state"] == "DELETE_REQUESTED_REQUIRE_ABSENCE_READBACK", INVALID)
         return Pending("Удаление запрошено. Проверьте отсутствие объекта по квитанции.")
-    if step == "reader-readback":
-        wizard.require(result["state"] == "READER_AUTHENTICATION_VERIFIED", INVALID)
     if step in ("custody-readback", "restore-inputs-readback"):
         wizard.require(result["state"] == "VERIFIED_READ_ONLY" and uid == values["expected-uid"] and
                        data["match"] is True and data["identity"]["uid"] == uid, INVALID)

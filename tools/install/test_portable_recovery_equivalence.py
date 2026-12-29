@@ -401,9 +401,15 @@ class RecoveryEquivalence(ObservationSandbox, unittest.TestCase):
         self.assertFalse(list(folder.glob("*.resolution.json")))
         self.mode("normal")
         step("readback", receipt)
-        self.assertIn("Исходная попытка подтверждена", self.operation("apply", "ok"))
+        confirmed = self.operation("apply", "ok")
+        self.assertIn("Исходная попытка подтверждена", confirmed)
         step("readback", receipt)
-        self.assertIn("Исполнитель подтвердил шаг", self.operation("apply", "ok"))
+        repeated = self.operation("apply", "ok")
+        self.assertIn("Исполнитель подтвердил шаг", repeated)
+        for report in (confirmed, repeated):
+            self.safe(report)
+            for detail in (result["jobUID"], result["podUID"], *result["databases"]):
+                self.assertIn(detail, report)
         step("apply")
         self.assertIn("подтвердил завершение", self.operation("receipt"))
         self.assertIn(sha, self.operation("review"))

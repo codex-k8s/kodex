@@ -75,8 +75,29 @@ class DrillTest(DesktopFixture):
             self.assertEqual(call.call_args.kwargs["kubeconfig"], "sealed")
             fields = dict(self.fields, step=panel.STEPS["reader-apply"])
             self.assertIn("не подтверждён", panel.execute("receipt", fields))
-        with patch.object(panel, "invoke", return_value=b'{"state":"READER_AUTHENTICATION_VERIFIED"}'):
-            self.assertIn("подтвердил", self.step("reader-readback", receipt=self.fields["plan"]))
+        job = "11111111-1111-4111-8111-111111111111"
+        pod = "22222222-2222-4222-8222-222222222222"
+        plan = self.fields["approved-plan-sha"]
+        path = self.root / "receipt.json"
+        resources = [dict(kind=kind, identity={"uid": uid}) for kind, uid in
+                     (("Secret", "33333333-3333-4333-8333-333333333333"),
+                      ("ConfigMap", "44444444-4444-4444-8444-444444444444"), ("Job", job))]
+        panel.wizard.write_json(path, dict(planSHA256=plan, state="JOB_CREATED_NOT_VERIFIED", resources=resources))
+        result = dict(state="READER_AUTHENTICATION_VERIFIED", planSHA256=plan, jobUID=job, podUID=pod,
+                      databases=["control_plane", "internal_rpc_authority"])
+        for invalid in (dict(state=result["state"]), dict(result, planSHA256="0" * 64), dict(result, jobUID=pod),
+                        dict(result, podUID=job), dict(result, podUID="private-diagnostic"),
+                        dict(result, databases=["control_plane", "private-diagnostic"]),
+                        dict(result, databases=["control_plane"]), dict(result, extra="private-diagnostic")):
+            with patch.object(panel, "invoke", return_value=json.dumps(invalid).encode()):
+                with self.assertRaises(panel.wizard.Rejected) as rejected:
+                    self.step("reader-readback", receipt=str(path))
+                self.assertNotIn("private-diagnostic", str(rejected.exception))
+                self.assertIn("не подтверждён", panel.execute("receipt", fields))
+        with patch.object(panel, "invoke", return_value=json.dumps(result).encode()):
+            report = self.step("reader-readback", receipt=str(path))
+            for item in ("подтвердил", job, pod, *result["databases"]):
+                self.assertIn(item, report)
             self.assertIn("подтвердил", panel.execute("receipt", fields))
             self.assertIn("Повторный запуск", self.step("reader-apply"))
 
