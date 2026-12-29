@@ -3,6 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";
 
 const fail = (ok, code) => { if (!ok) throw Error(code); };
@@ -16,45 +17,80 @@ export function verifyScannerControl(clean, infected) {
   return { clean: "PASS", eicar: "PASS" };
 }
 
-export function probe(context) {
+function deploymentState(get) {
+  const { metadata, spec, status } = get("deployment", "control-plane");
+  const count = spec?.replicas;
+  const rolling = spec?.strategy?.rollingUpdate;
+  fail(metadata?.uid && !metadata.deletionTimestamp && Number.isSafeInteger(metadata.generation) && metadata.generation > 0 &&
+    !spec?.paused && Number.isSafeInteger(count) && count >= 2 && count <= 16 &&
+    spec.strategy?.type === "RollingUpdate" && rolling?.maxUnavailable === 0 &&
+    Number.isSafeInteger(rolling.maxSurge) && rolling.maxSurge > 0 && status?.observedGeneration === metadata.generation &&
+    status.replicas === count && status.readyReplicas === count && status.updatedReplicas === count &&
+    status.availableReplicas === count, "ANTIVIRUS_DEPLOYMENT_NOT_READY");
+  return { uid: metadata.uid, generation: metadata.generation, count };
+}
+
+function ownedBy(row, kind, uid) {
+  return row.metadata?.ownerReferences?.some(owner => owner.controller === true && owner.kind === kind && owner.uid === uid);
+}
+
+function scannerInstance(pod, ownerUID) {
+  const status = pod.status?.containerStatuses?.find(container => container.name === "skill-scanner");
+  fail(pod.metadata?.name && pod.metadata.uid && !pod.metadata.deletionTimestamp && ownedBy(pod, "ReplicaSet", ownerUID) &&
+    pod.status?.phase === "Running" && pod.status.conditions?.some(condition => condition.type === "Ready" && condition.status === "True") &&
+    status?.ready === true && status.containerID && status.imageID && Number.isSafeInteger(status.restartCount) && status.restartCount >= 0, "ANTIVIRUS_SCANNER_NOT_READY");
+  return { name: pod.metadata.name, uid: pod.metadata.uid, containerID: status.containerID, imageID: status.imageID, restartCount: status.restartCount };
+}
+
+function scannerInstances(get, deployment) {
+  const active = get("replicasets").items.filter(row => ownedBy(row, "Deployment", deployment.uid) && row.spec?.replicas !== 0);
+  fail(active.length === 1 && active[0].spec?.replicas === deployment.count &&
+    active[0].metadata.uid && !active[0].metadata.deletionTimestamp, "ANTIVIRUS_REPLICASET_NOT_READY");
+  const ownerUID = active[0].metadata.uid;
+  const pods = get("pods").items;
+  fail(pods.length === deployment.count && new Set(pods.map(pod => pod.metadata?.uid)).size === deployment.count &&
+    new Set(pods.map(pod => pod.metadata?.name)).size === deployment.count, "ANTIVIRUS_POD_CARDINALITY_INVALID");
+  const instances = pods.map(pod => scannerInstance(pod, ownerUID)).sort((a, b) => a.name.localeCompare(b.name));
+  return { ownerUID, instances };
+}
+
+export function probe(context, run = spawnSync) {
   fail(typeof context === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(context), "EXACT_KUBERNETES_CONTEXT_REQUIRED");
-  const execute = (args, input) => spawnSync("kubectl", ["--context", context, "-n", namespace, ...args],
-    { encoding: "utf8", input, timeout: 90000, maxBuffer: 1 << 20, stdio: ["pipe", "pipe", "pipe"] });
+  const execute = (args, input, maxBuffer = 1 << 20) => run("kubectl", ["--context", context, "-n", namespace, ...args],
+    { encoding: "utf8", input, timeout: 90000, maxBuffer, stdio: ["pipe", "pipe", "pipe"] });
   const get = (kind, name) => {
     // Завершённые Pod не участвуют в проверке; фильтруем их до ограниченного чтения ответа.
-    const phase = !name && kind === "pods" ? ["--field-selector", "status.phase=Running"] : [];
-    const result = execute(["get", kind, ...(name ? [name] : ["-l", "app.kubernetes.io/name=control-plane"]), ...phase, "-o", "json"]);
+    const phase = !name && kind === "pods" ? ["--field-selector", "status.phase!=Succeeded,status.phase!=Failed"] : [];
+    const args = ["get", kind, ...(name ? [name] : ["-l", "app.kubernetes.io/name=control-plane"]), ...phase, "-o", "json"];
+    // В списке до 16 Pod с состоянием основных и вспомогательных контейнеров.
+    const result = execute(args, undefined, kind === "pods" ? 4 << 20 : 1 << 20);
     fail(result.status === 0, "ANTIVIRUS_KUBERNETES_READ_FAILED");
-    return JSON.parse(result.stdout);
+    try { return JSON.parse(result.stdout); }
+    catch { throw Error("ANTIVIRUS_KUBERNETES_RESPONSE_INVALID"); }
   };
-  const deployment = get("deployment", "control-plane");
-  fail(deployment.metadata?.uid && deployment.spec?.replicas === 2 && deployment.status?.readyReplicas === 2,
-    "ANTIVIRUS_DEPLOYMENT_NOT_READY");
-  const owners = new Set(get("replicasets").items.filter(row => row.metadata.ownerReferences?.some(owner =>
-    owner.controller === true && owner.kind === "Deployment" && owner.uid === deployment.metadata.uid)).map(row => row.metadata.uid));
-  const pods = get("pods").items.filter(row => row.metadata.ownerReferences?.some(owner => owner.controller === true && owners.has(owner.uid)) &&
-    !row.metadata.deletionTimestamp && row.status?.phase === "Running");
-  fail(pods.length === 2, "ANTIVIRUS_POD_CARDINALITY_INVALID");
+  const deployment = deploymentState(get);
+  const snapshot = scannerInstances(get, deployment);
+  const checkDeployment = () => fail(isDeepStrictEqual(deploymentState(get), deployment), "ANTIVIRUS_DEPLOYMENT_CHANGED");
   const expected = createHash("sha256").update(readFileSync(new URL("../../deploy/k8s/base/control-plane/skill-scanner/clamd.conf", import.meta.url))).digest("hex");
   const results = [];
-  for (const pod of pods) {
-    const status = pod.status.containerStatuses?.find(container => container.name === "skill-scanner");
-    fail(status?.ready && status.containerID && status.imageID, "ANTIVIRUS_SCANNER_NOT_READY");
-    const exec = (args, input) => execute(["exec", ...(input === undefined ? [] : ["-i"]), pod.metadata.name, "-c", "skill-scanner", "--", ...args], input);
+  for (const pod of snapshot.instances) {
+    checkDeployment();
+    const exec = (args, input) => execute(["exec", ...(input === undefined ? [] : ["-i"]), pod.name, "-c", "skill-scanner", "--", ...args], input);
     const hash = exec(["sha256sum", configPath]);
     fail(hash.status === 0 && hash.stdout.trim().split(/\s+/)[0] === expected, "ANTIVIRUS_CONFIGURATION_DRIFT");
     const version = exec(["clamdscan", `--config-file=${configPath}`, "--version"]);
     fail(version.status === 0 && /^ClamAV [^\r\n]{1,249}\r?\n?$/.test(version.stdout), "ANTIVIRUS_VERSION_UNAVAILABLE");
     const command = ["clamdscan", `--config-file=${configPath}`, "--stream", "--no-summary", "-"];
     const controls = verifyScannerControl(exec(command, "Harmless bounded antivirus control.\n"), exec(command, eicar));
-    const after = get("pod", pod.metadata.name);
-    const afterStatus = after.status?.containerStatuses?.find(container => container.name === "skill-scanner");
-    fail(after.metadata.uid === pod.metadata.uid && afterStatus?.ready && afterStatus.containerID === status.containerID &&
-      afterStatus.imageID === status.imageID && afterStatus.restartCount === status.restartCount, "ANTIVIRUS_INSTANCE_CHANGED");
-    results.push({ pod: pod.metadata.name, podUID: pod.metadata.uid, imageID: status.imageID,
+    const after = get("pod", pod.name);
+    fail(isDeepStrictEqual(scannerInstance(after, snapshot.ownerUID), pod), "ANTIVIRUS_INSTANCE_CHANGED");
+    results.push({ pod: pod.name, podUID: pod.uid, imageID: pod.imageID,
       engine: version.stdout.trim(), configurationSHA256: expected, ...controls });
   }
-  return { status: "PASS", scope: "live-clamd-unix-controls-only", deploymentUID: deployment.metadata.uid, results };
+  // Пока проверялись следующие реплики, могла смениться уже проверенная.
+  fail(isDeepStrictEqual(scannerInstances(get, deployment), snapshot), "ANTIVIRUS_INSTANCE_CHANGED");
+  checkDeployment();
+  return { status: "PASS", scope: "live-clamd-unix-controls-only", deploymentUID: deployment.uid, results };
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
