@@ -2858,15 +2858,25 @@ async function downloadArtifact(artifact: Artifact): Promise<void> {
     downloadBusyRef.value = "";
   }
 }
-watch(runDenied, (denied) => {
-  if (!denied || !openedStreamRef.value) return;
-  realtime.closeRun(openedStreamRef.value);
-  openedStreamRef.value = undefined;
+// Каталог может вернуть право на уже открытый запуск без смены маршрута.
+// Возобновляем подписку только после точного чтения графа и истории.
+watch([runRef, runDenied], ([ref, denied], [previousRef]) => {
+  if (ref !== previousRef) return;
+  if (denied) {
+    if (openedStreamRef.value) realtime.closeRun(openedStreamRef.value);
+    openedStreamRef.value = undefined;
+  } else if (
+    hasAuthoritativeSnapshot.value &&
+    platform.bootstrap?.organizationRef
+  ) {
+    openCurrentStream();
+  }
 });
 function openCurrentStream(): void {
   if (runDenied.value) return;
-  if (openedStreamRef.value) realtime.closeRun(openedStreamRef.value);
   const ref = run.value?.rootRunRef ?? runRef.value;
+  if (openedStreamRef.value === ref) return;
+  if (openedStreamRef.value) realtime.closeRun(openedStreamRef.value);
   realtime.openRun(ref);
   openedStreamRef.value = ref;
 }
@@ -2953,6 +2963,7 @@ watch(runRef, async (next, previous) => {
   refreshScheduler.cancel();
   if (openedStreamRef.value) realtime.closeRun(openedStreamRef.value);
   else realtime.closeRun(previous);
+  openedStreamRef.value = undefined;
   lastRefreshKey = undefined;
   activityOpen.value = false;
   activityNodeRef.value = undefined;
@@ -2964,8 +2975,9 @@ watch(runRef, async (next, previous) => {
   turnAttachmentState.value = emptyTurnAttachments;
   gateAttachmentStates.value = {};
   comments.value = {};
+  const generation = mutationGeneration;
   await load(next);
-  if (runRef.value === next) openCurrentStream();
+  if (mutationCurrent(generation, next)) openCurrentStream();
 });
 watch(
   [sessionGraph, requestedNodeRef, fullChat],
@@ -3035,8 +3047,9 @@ watch(
 
 onMounted(async () => {
   const initialRef = runRef.value;
+  const generation = mutationGeneration;
   await load(initialRef);
-  if (runRef.value === initialRef) openCurrentStream();
+  if (mutationCurrent(generation, initialRef)) openCurrentStream();
 });
 onBeforeUnmount(() => {
   cancelAttachmentCheck();

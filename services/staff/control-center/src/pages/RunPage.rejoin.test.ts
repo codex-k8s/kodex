@@ -466,6 +466,66 @@ describe("Восстановление точного Run route", () => {
     },
   );
 
+  it.each([403, 404])(
+    "после HTTP %s сверка каталога возвращает подписку на открытой странице без перехода",
+    async (status) => {
+      const { platform, state, router, path } = await mount();
+      expect(streams.openRun).toHaveBeenCalledTimes(1);
+      api.getRunGraph.mockResolvedValueOnce({
+        error: {
+          status,
+          code: status === 403 ? "FORBIDDEN" : "NOT_FOUND",
+          retryable: false,
+        },
+        response: new Response(null, { status }),
+      });
+      await platform.loadRun(runRef);
+      await nextTick();
+      expect(streams.closeRun).toHaveBeenCalledExactlyOnceWith(runRef);
+      expect(state.hasAuthoritativeSnapshot.value).toBe(false);
+      const controller = new AbortController();
+      api.getRunGraph.mockResolvedValueOnce({
+        data: workspace(2),
+        response: new Response(null, { status: 200 }),
+      });
+      platform.recheckDeniedRun(runRef, controller.signal);
+      expect(streams.openRun).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(state.graph.value?.revision).toBe(2));
+      await nextTick();
+      expect(state.run.value?.version).toBe(2);
+      expect(streams.openRun.mock.calls).toEqual([[runRef], [runRef]]);
+      expect(streams.closeRun).toHaveBeenCalledTimes(1);
+      expect(router.currentRoute.value.fullPath).toBe(path);
+    },
+  );
+
+  it("сверка каталога после ухода со страницы не возвращает её подписку", async () => {
+    const { platform, unmount } = await mount();
+    api.getRunGraph.mockResolvedValueOnce({
+      error: { status: 403, code: "FORBIDDEN", retryable: false },
+      response: new Response(null, { status: 403 }),
+    });
+    await platform.loadRun(runRef);
+    await nextTick();
+    const response = createDeferred<{
+      data: RunWorkspace;
+      response: Response;
+    }>();
+    api.getRunGraph.mockReturnValueOnce(response.promise);
+    platform.recheckDeniedRun(runRef, new AbortController().signal);
+    unmount();
+    response.resolve({
+      data: workspace(2),
+      response: new Response(null, { status: 200 }),
+    });
+    await vi.waitFor(() =>
+      expect(platform.runReadDenials.has(runRef)).toBe(false),
+    );
+    await nextTick();
+    expect(streams.openRun).toHaveBeenCalledExactlyOnceWith(runRef);
+    expect(streams.closeRun).toHaveBeenCalledExactlyOnceWith(runRef);
+  });
+
   it("при отказе дочернему запуску удаляет только его корневую историю", async () => {
     const { platform, state } = await mount();
     const rootRef = "run_other_root";
