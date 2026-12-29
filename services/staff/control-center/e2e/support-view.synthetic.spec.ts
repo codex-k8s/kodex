@@ -7,8 +7,18 @@ import {
   handleSyntheticRuntimeRequest,
   forwardSyntheticStaticRequest,
 } from "./synthetic-runtime-route";
-const user = { ref: "usr_member_test", displayName: "Пользователь проверки" };
-const actor = { ref: "usr_supervisor_test", displayName: "Оператор проверки" };
+const readers = [
+  { ref: "usr_member_test", displayName: "Пользователь проверки" },
+  { ref: "usr_second_test", displayName: "Второй участник" },
+];
+const operators = [
+  { role: "OWNER", ref: "usr_supervisor_test", displayName: "Владелец" },
+  {
+    role: "ADMINISTRATOR",
+    ref: "usr_admin_test",
+    displayName: "Администратор",
+  },
+];
 const assistant = {
   ref: "assistant_test",
   version: 1,
@@ -45,40 +55,21 @@ const overview = {
   pendingGates: [],
   recentArtifacts: [],
 };
-const members = [
-  {
-    ref: "member_test",
-    version: 1,
-    user,
-    platformRole: "MEMBER",
-    permissions: ["VIEW"],
-    active: true,
-    nextActions: [],
-  },
-];
-const subjects = [{ ...user, kind: "USER", active: true, oidcGroupRefs: [] }];
-const accessPath = "/administration/access/participants?memberRef=" + user.ref;
-const room = {
-  ref: "room_fixture",
-  title: "Беседа участника",
-  projectRef: project.ref,
-  users: [{ ref: user.ref, name: user.displayName }],
-  agents: [],
+const members = readers.map((user, index) => ({
+  ref: "member_test_" + String(index),
   version: 1,
-  canManage: true,
-};
-const original = {
-  ref: "message_old",
-  authorRef: user.ref,
-  authorName: user.displayName,
-  text: "Частная метка участника",
-  occurredAt: "2026-12-01T10:01:00Z",
-  replyRef: "",
-  fromAgent: false,
-  mentions: [],
-  artifacts: ["art_fixture"],
-  state: "SENT",
-};
+  user,
+  platformRole: "MEMBER",
+  permissions: ["VIEW"],
+  active: true,
+  nextActions: [],
+}));
+const subjects = readers.map((user) => ({
+  ...user,
+  kind: "USER",
+  active: true,
+  oidcGroupRefs: [],
+}));
 const attachment = {
   ref: "art_fixture",
   currentRevisionRef: "rev_fixture",
@@ -93,12 +84,49 @@ const attachment = {
   nextActions: ["DOWNLOAD"],
 };
 const codeState = "s".repeat(43);
-const viewId = "view_test";
-for (const completion of ["stop", "revoke"])
+// Для каждого оператора проверяем обоих участников. Второй участник
+// выбран по ссылке, хотя в списке первым идёт другой пользователь.
+const scenarios = operators.flatMap(({ role, ...actor }, i) =>
+  readers.map((user, j) => ({
+    role,
+    actor,
+    user,
+    completion: i === j ? "stop" : "revoke",
+  })),
+);
+for (const { role, actor, user, completion } of scenarios)
   test(
     "Просмотр участника в двух вкладках, " +
+      actor.displayName +
+      ", " +
+      user.displayName +
+      ", " +
       (completion === "stop" ? "выход" : "отзыв"),
     async ({ page, context }) => {
+      const viewId = "view_" + user.ref;
+      const accessPath =
+        "/administration/access/participants?memberRef=" + user.ref;
+      const room = {
+        ref: "room_fixture",
+        title: "Беседа участника",
+        projectRef: project.ref,
+        users: [{ ref: user.ref, name: user.displayName }],
+        agents: [],
+        version: 1,
+        canManage: true,
+      };
+      const original = {
+        ref: "message_old",
+        authorRef: user.ref,
+        authorName: user.displayName,
+        text: "Частная метка " + user.displayName,
+        occurredAt: "2026-12-01T10:01:00Z",
+        replyRef: "",
+        fromAgent: false,
+        mentions: [],
+        artifacts: ["art_fixture"],
+        state: "SENT",
+      };
       test.setTimeout(75_000);
       const attempts = completion === "stop" ? 2 : 1;
       let listed = true;
@@ -126,7 +154,7 @@ for (const completion of ["stop", "revoke"])
       const bootstrap = () => ({
         currentUser: subject(),
         organizationRef: "org_support_fixture",
-        platformRole: active ? "MEMBER" : "OWNER",
+        platformRole: active ? "MEMBER" : role,
         initialized: true,
         onboardingComplete: true,
         webOnlyReady: true,
