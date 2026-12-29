@@ -62,8 +62,8 @@ Ingress на фактический HTTP port hot-reload Service, сохраня
 | Anonymous API client | `/api/v1` → auth middleware → gateway |401 без HTML redirect; прикладная authority остаётся у gateway/owner |
 | Authenticated browser | Private routes и API | Обычные session/owner checks; worker не читает cached private state |
 
-`make test-web-only-release` включает stateless проверку обеих profile renders
-и source references. Для конкретного public-acme hot-reload файла:
+`make test-web-only-release` проверяет итоговые манифесты `web-only` и ссылки
+на исходные файлы. Локальную сборку с public-acme можно проверить отдельно.
 
 ```sh
 python3 scripts/tests/pwa-public-assets-test.py --render /absolute/path/render.yaml

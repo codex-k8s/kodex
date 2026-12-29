@@ -4,7 +4,7 @@ title: Безопасность распределенных сервисов и
 type: guide
 status: approved
 owner: architect
-version: 1.7.96
+version: 1.7.97
 updated: 2026-12-29
 ---
 
@@ -2990,8 +2990,8 @@ Writable spool и read-only authority/credential mounts не пересекаю�
 разрешения filesystem aliases внутри образа, включая `/var/run -> /run`.
 Операционные каталоги размещаются отдельно с прежними ограничениями объёма,
 UID и lifecycle. Ошибка создания mountpoint до entrypoint исправляется выбором
-непересекающегося пути, а не снятием read-only или запуском от root. Render
-проверяет согласованность ConfigMap и mountPath обоих профилей.
+непересекающегося пути, а не снятием read-only или запуском от root.
+В итоговых манифестах `web-only` проверяется согласованность ConfigMap и mountPath.
 
 Квота файлов рабочего дерева имеет отдельные default и абсолютный потолок.
 Отсутствие явного значения сохраняет default; увеличение владелец задаёт

@@ -4,7 +4,7 @@ title: Защищённые черновики Runtime Secret
 type: operations
 status: approved
 owner: developer
-version: 1.5.1
+version: 1.5.2
 updated: 2026-12-29
 ---
 
@@ -62,7 +62,7 @@ owner revision/impact/rebind путь. Потребители не читают 
 
 ## Развёртывание и восстановление ключей
 
-Оба профиля включают `deploy/k8s/base/runtime-secret-drafts` один раз.
+Профиль `web-only` включает `deploy/k8s/base/runtime-secret-drafts` один раз.
 Зашифрованные immutable объекты находятся в `kodex-secret-drafts`; там нет
 workload и действует deny-all NetworkPolicy. Broker получает только
 `get/create/delete` Secrets этого namespace и `get/update` одного ConfigMap

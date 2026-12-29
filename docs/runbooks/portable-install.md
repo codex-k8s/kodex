@@ -4,7 +4,7 @@ title: Опциональный профиль внешней инфрастру
 type: runbook
 status: approved
 owner: sre
-version: 1.8.23
+version: 1.8.24
 updated: 2026-12-29
 ---
 
@@ -1195,8 +1195,8 @@ SQL repair или downgrade. Это SRE readback, не полномочие со
 | rollback | Только совместимые config/image/schema | Отдельная инструкция принятого release; goose down не используется |
 
 Локальные точки входа: `make test-web-only-release`, Go tests модуля
-`libs/go/oidcverifier`, тесты gateway security/session/app. Проверяются оба профиля,
-независимые режимы, отрицательные endpoint/proxy случаи, сохранение backend TLS и
+`libs/go/oidcverifier`, тесты gateway security/session/app. Для `web-only` проверяются
+независимые режимы входа и TLS, отказы для неверных адресов и прокси, сохранение backend TLS и
 семантики browser grant. Живая приёмка отдельно включает login/roles/refresh/logout,
 API/WS/SSE/upload, обход proxy, spoofed headers и restart. Наличие ConfigMap,
 зелёных Pod либо успешного host preflight не заменяет эту приёмку.
@@ -1880,7 +1880,13 @@ operator**. Он отвечает за происхождение сохранё
 проверки. При отсутствии доказанного прежнего completion оставить continuation
 закрытым. Не генерировать success status и не восстанавливать Kubernetes Job.
 
-`bootstrap_completion.py reconcile` требует exact private inputs: прежний
+Перед обращением к кластеру `bootstrap_completion.py capture` проверяет
+профиль `web-only` в текущем снимке. В режиме `reconcile` ту же проверку
+проходит исходный снимок `--inventory-render`. При несовпадении профиля
+команда завершается без создания квитанции. Не меняйте метки в сохранённых
+снимках. Возьмите исходные файлы соответствующей установки.
+
+Для `bootstrap_completion.py reconcile` подготовьте в закрытом каталоге прежний
 `resource-inventory.json` с пятью UID/seals, соответствующий `--inventory-render`,
 `namespaces.json` из того же preimage и envelope сохранённого успешного preflight.
 Для каждого JSON требуется отдельный SHA256. У envelope проверяются

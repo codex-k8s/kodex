@@ -4,8 +4,8 @@ title: Ограниченные исходящие уведомления Telegr
 type: operations
 status: approved
 owner: developer
-version: 1.0.24
-updated: 2026-12-06
+version: 1.0.25
+updated: 2026-12-29
 ---
 
 # Уведомления проекта через Telegram
@@ -55,8 +55,8 @@ chat/type/text/topic. В channel допустим отсутствующий `fr
 диапазон1s–2m для worker/Mattermost. Telegram ограничивает каждый HTTP call
 отдельно значением `min(operationTimeout,20s)`; более ранние operation,
 capability, lease и subscription deadlines по-прежнему прекращают вызов.
-Default ConfigMap обоих web profiles и его фактические health/send paths
-проверяются вместе с границами допустимого operation budget.
+В профиле `web-only` проверяются штатный ConfigMap, пути проверки состояния
+и отправки, а также допустимые значения тайм-аута операции.
 
 Источники: #2143, #2033, #1830, `GUIDE-DOC-003`, `GUIDE-DOC-006` и явный
 выбор владельца14.11.2026. Срез обслуживает `FINISHED`, `FAILED`, `HUMAN_GATE`

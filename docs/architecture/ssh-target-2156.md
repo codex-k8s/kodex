@@ -4,8 +4,8 @@ title: Общая SSH-интеграция с broker-owned identity
 type: architecture
 status: approved
 owner: architect
-version: 1.0.42
-updated: 2026-11-21
+version: 1.0.43
+updated: 2026-12-29
 ---
 
 # Граница реализации
@@ -270,8 +270,8 @@ broker либо issuer109. Через Context7 проверена докумен
 
 # Владение private namespace при установке
 
-Оба web-профиля включают отдельный `kodex-ssh-identities` с Kodex ownership
-marker и restricted Pod Security labels. В нём нет штатных workloads и
+Профиль `web-only` включает отдельное пространство имён `kodex-ssh-identities`
+с меткой владельца Kodex и метками Pod Security уровня `restricted`. В нём нет штатных workloads и
 placeholder Secrets. Deny-all NetworkPolicy закрывает любой случайно
 созданный Pod. Единственный RoleBinding предоставляет ServiceAccount
 `secret-broker` из `kodex-system` только Secret get/create/delete; нет
@@ -289,7 +289,7 @@ Owner revoke не выдаёт автоматического разрешени
 Пока этот owner cleanup consumer не подключён, неопределённый material
 сохраняется и не объявляется отсутствующим.
 
-`make test-ssh-identity-render` проверяет итоговые оба web renders, узкие RBAC,
+`make test-ssh-identity-render` проверяет манифесты `web-only`, узкие RBAC,
 отсутствие key mounts/workloads в purpose namespace, namespace UID replacement
 и сохранение неизвестных объектов в cleanup plan. Это локальная проверка без
 Kubernetes API; включение listener/TLS runtime profile и authority109 остаются
@@ -697,8 +697,9 @@ protected clients и telemetry остаются открытыми до process 
 Canonical join budget J равен `ShutdownTimeout=20s` для всей фазы workers и
 consumers, а не для каждого последовательно. Activity cleanup получает C=15s
 при подключении purpose runner; deadline отдельного RPC ограничивается оставшимся
-C. В обоих web renders integration-gateway имеет Pod grace60s: J20 + HTTP10 +
-clients10 + telemetry10 + запас10. Общий Go component35s и остальные workloads
+C. В профиле `web-only` на завершение Pod `integration-gateway` отведено 60 с
+(J20 + HTTP10 + clients10 + telemetry10 + запас10). Общий Go component35s
+и остальные workloads
 этим изменением не затрагиваются. Эти значения не подтверждают готовность ещё не
 подключённого runner; его deadline propagation квалифицируется отдельно.
 
@@ -1025,7 +1026,7 @@ record, partial env, подмену Service/TLS/mount, другого consumer �
 NetworkPolicy, расширяющую доступ к8446. Существующий namespace
 `kodex-ssh-identities` и его UID/ownership cleanup сохраняются; профиль не
 создаёт, не читает и не удаляет identity Secrets. Публичная проверка
-`make test-ssh-identity-upload-profile` использует offline render обоих профилей,
+`make test-ssh-identity-upload-profile` локально собирает манифесты `web-only`,
 проверяет CLI digest и закрытые отказы без Kubernetes/SSH writes. Это не
 доказательство установленного endpoint, live host либо полного048/109.
 
@@ -1083,8 +1084,8 @@ broker-only strategic patch и NetworkPolicy с literal IP/port каждого t
 Deploy, preflight и readback заново проверяют exact projection тем же decoder:
 partial env/mount, изменённый digest, истёкший profile и расширенная policy дают
 закрытый отказ. `make test-ssh-operator-render` включает реальный Go decoder и
-offline render обоих environment profiles; это локальное доказательство формы,
-а не наблюдение указанных documentation-address hosts.
+локальную сборку манифестов `web-only`. Проверка подтверждает структуру
+манифестов. Доступность узлов по адресам из примера проверяется отдельно.
 Через Context7 `/websites/kubernetes_io` сверены `kubectl kustomize` и
 [strategic merge по container name](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/update-api-object-kubectl-patch/).
 Сохранение чужих полей и целых int64 дополнительно проверяется итоговым

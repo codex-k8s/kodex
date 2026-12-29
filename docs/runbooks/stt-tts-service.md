@@ -4,13 +4,13 @@ title: Диагностика stt-tts-service
 type: runbook
 status: approved
 owner: sre
-version: 1.5.0
-updated: 2026-09-05
+version: 1.5.1
+updated: 2026-12-29
 ---
 
 # Диагностика stt-tts-service
 
-STT входит в release image set и оба профиля. Применение render и live smoke
+Образ STT входит в выпуск `web-only`. Применение манифестов и проверка на стенде
 требуют отдельного owner OK. Audio, transcript, prompt, metadata, API key и
 authority proof нельзя публиковать в evidence или логах.
 
@@ -19,7 +19,7 @@ authority proof нельзя публиковать в evidence или лога�
 При `StartError` до запуска процесса сверить `STT_SPOOL_DIRECTORY` и mountPath:
 `/var/lib/kodex/stt-spool`. Writable spool не должен попадать под read-only
 `/run/kodex`, включая alias `/var/run -> /run`; не снимать read-only authority
-или non-root. Оба профиля проверяет `make test-stt-tts-service-contract`.
+или non-root. Для проверки `web-only` выполните `make test-stt-tts-service-contract`.
 
 `/healthz` подтверждает процесс; `/readyz` и `CheckReadiness` —
 локальные issuer/verifier/config/decoder/spool. Они не подтверждают provider.

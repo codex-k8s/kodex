@@ -4,7 +4,7 @@ title: Доставка Mattermost и привязка внешнего поль
 type: operational-contract
 status: approved
 owner: platform
-version: 1.4.8
+version: 1.4.9
 updated: 2026-12-29
 ---
 
@@ -296,9 +296,9 @@ private key; gateway читает только application grant; CP получ�
 public trust в optional-профиле. Issuer LOGIN, publisher Secret permissions
 и readback/restore/PostgreSQL пути материализуются установщиком.
 
-Дополнительные публичные проверки: `make test-interaction-gateway-render`
-сверяет оба профиля, socket UID/GID, write/read mounts grant, private key
-изоляцию и CP public trust; `make test-interaction-gateway-postgres` проверяет
+Команда `make test-interaction-gateway-render` сверяет в манифестах `web-only`
+UID/GID сокета, права записи и чтения grant, изоляцию закрытого ключа и
+доверие CP к открытому ключу. `make test-interaction-gateway-postgres` проверяет
 health routing, user binding/revoke, durable ACK, UNKNOWN и exact workload
 перед replay в одноразовой PostgreSQL. Общие проверки #1059 запускаются
 отдельно, потому что правильный mount сам по себе не доказывает доставку.
