@@ -28,8 +28,8 @@ STAGE_ACTION, = STAGE_ACTIONS
 STAGE_TITLE = STAGE_ACTIONS[STAGE_ACTION]
 STAGE_LIMITS = {**ASSET_LIMITS, 'verified-lock.json': ASSET_LIMITS['release-lock.json'], 'stage-receipt.json': 8192}
 HELP = {
-    'STAGE_INSTALLATION': 'Выберите защищённый снимок installation-release.json в собственной папке 0700.',
-    'STAGE_PLAN': 'Различаются схемы или профиль. Нужен отдельный план перехода. Не включайте обслуживание.',
+    'STAGE_INSTALLATION': 'Выберите защищённый снимок installation-release.json профиля web-only в собственной папке 0700.',
+    'STAGE_PLAN': 'Различаются схемы. Нужен отдельный план перехода. Не включайте обслуживание.',
     'STAGE_SELECTION': 'Выбранный выпуск не подходит. Сверьте текущее состояние и точный тег в разделе «Обновления».',
     'STAGE_WRITE': 'Запись не подтверждена. Сверьте папку подготовки и квитанцию перед повтором.',
     'RELEASE_TAG': 'Укажите точный тег из раздела «Обновления» или из публикации выпуска.',
@@ -37,7 +37,6 @@ HELP = {
     'RELEASE_SOURCE': 'Проверьте наличие трёх файлов, владельца и права 0600. Ссылки не допускаются.',
     'RELEASE_CHANGED': 'Выпуск, файлы или каталог изменились. Повторите проверку перед сохранением.',
     'RELEASE_REJECTED': 'Проверка выпуска не пройдена. Сверьте тег, источник, подпись и файл версий.',
-    'RELEASE_HISTORY_ONLY': 'Проверен прежний профиль. Можно посмотреть переход к схеме мастера. Для установки или обновления выберите выпуск web-only.',
     'RELEASE_UNAVAILABLE': 'Проверьте доступ к GitHub, наличие тега и файлов выпуска. Повторите проверку.',
     'RELEASE_TIMEOUT': 'Истекло время проверки выпуска. Каталог назначения не изменялся.',
     'RELEASE_TOOL': 'Проверьте наличие Node.js, Git и инструментов проверки в доверенной поставке.',
@@ -71,16 +70,13 @@ class Review:
     assets: dict = field(repr=False)
     saved: bool = False
 
-    @property
-    def installable(self):
-        return self.profile == 'web-only'
+    def __post_init__(self):
+        wizard.require(self.profile == 'web-only', 'RELEASE_REJECTED')
 
     @property
     def directory(self):
         if self.saved:
             return self.target.path
-        if not self.installable:
-            return None
         return self.target.path / bundle_name(self.assets)
 
     @property
@@ -270,24 +266,13 @@ def acquire(tag, source, target, saved):
             with directory_fd(work / 'source') as parent:
                 write_assets(parent, original)
         result = invoke(work, tag, source is not None)
-        if result['status'] == 'RELEASE_HISTORY_VERIFIED':
-            manifest = result['manifest']
-            wizard.require(set(result) == {'status', 'manifest'} and manifest['profile'] == 'web-with-mattermost',
-                           'RELEASE_REJECTED')
-            assets = original or {}
-            if assets:
-                wizard.require(manifest == json.loads(assets['release-manifest.json'], object_pairs_hook=wizard.unique_fields),
-                               'RELEASE_REJECTED')
-        else:
-            output = wizard.path_of(result['directory'])
-            wizard.require(result['status'] == 'RELEASE_ACQUIRED' and output.parent == work
-                           and output.name.startswith('kodex-release-'), 'RELEASE_REJECTED')
-            assets = read_assets(pin(str(output)))
-            manifest = json.loads(assets['release-manifest.json'], object_pairs_hook=wizard.unique_fields)
-            wizard.require(manifest['profile'] == 'web-only' and
-                           result == dict(manifest, status='RELEASE_ACQUIRED', directory=str(output)), 'RELEASE_REJECTED')
-        if assets:
-            wizard.require(manifest['releaseLockSHA256'] == wizard.checksum(assets['release-lock.json']), 'RELEASE_REJECTED')
+        wizard.require(result['status'] == 'RELEASE_ACQUIRED', 'RELEASE_REJECTED')
+        output = wizard.path_of(result['directory'])
+        wizard.require(output.parent == work and output.name.startswith('kodex-release-'), 'RELEASE_REJECTED')
+        assets = read_assets(pin(str(output)))
+        manifest = json.loads(assets['release-manifest.json'], object_pairs_hook=wizard.unique_fields)
+        wizard.require(result == dict(manifest, status='RELEASE_ACQUIRED', directory=str(output)), 'RELEASE_REJECTED')
+        wizard.require(manifest['releaseLockSHA256'] == wizard.checksum(assets['release-lock.json']), 'RELEASE_REJECTED')
         wizard.require(manifest['tag'] == tag, 'RELEASE_REJECTED')
         control_plane = manifest['schemaHeads']['control-plane']
         wizard.require(type(control_plane) is int and control_plane > 0, 'RELEASE_REJECTED')
@@ -302,7 +287,6 @@ def acquire(tag, source, target, saved):
 
 def publish(review):
     """Создаём только новый каталог под подтверждённым родителем. Повтор допускает лишь те же байты."""
-    wizard.require(review.installable, 'RELEASE_HISTORY_ONLY')
     target, output = review.target, review.directory
     try:
         with directory_fd(target.path) as parent:
@@ -339,7 +323,6 @@ def execute(action, fields, previous=None):
     target = pin(fields.get('release_saved' if saved else 'release_output', ''))
     source = target if saved else pin(fields['release_bundle']) if fields.get('release_bundle') else None
     if action == 'release-save':
-        wizard.require(not previous or previous.installable, 'RELEASE_HISTORY_ONLY')
         wizard.require(previous and not previous.saved and (previous.tag, previous.source, previous.target)
                        == (tag, source, target), 'RELEASE_CHANGED')
     try:
@@ -376,24 +359,30 @@ class Preparation:
                 'Кластер не изменится.')
 
 
-def prepare_selection(review, filename):
-    wizard.require(review and review.saved and review.installable, 'STAGE_SELECTION')
+def read_snapshot(filename):
+    """Проверяем профиль снимка до создания каталога или обращения к издателю."""
     try:
         path = wizard.path_of(filename)
         wizard.require(path.name == 'installation-release.json', 'STAGE_INSTALLATION')
         folder = pin(str(path.parent))
         raw = read_assets(folder, {path.name: 8192})[path.name]
-        json.loads(raw.decode('utf-8'), object_pairs_hook=wizard.unique_fields)
-        return Preparation(review, folder, raw)
+        snapshot = json.loads(raw.decode('utf-8'), object_pairs_hook=wizard.unique_fields)
+        wizard.require(isinstance(snapshot, dict) and snapshot.get('profile') == 'web-only', 'STAGE_INSTALLATION')
+        return path, folder, raw
     except (wizard.Rejected, ValueError, RecursionError):
         raise wizard.Rejected('STAGE_INSTALLATION') from None
+
+
+def prepare_selection(review, filename):
+    wizard.require(review and review.saved, 'STAGE_SELECTION')
+    _, folder, raw = read_snapshot(filename)
+    return Preparation(review, folder, raw)
 
 
 def stage(selection):
     # Передаём штатному исполнителю только проверенные байты во временной папке.
     # Каталог плановых проверок и их статус в Control Center не меняются.
     review = selection.release
-    wizard.require(review.installable, 'STAGE_SELECTION')
     target = pin(str(review.directory.parent))
 
     def unchanged():
@@ -421,7 +410,7 @@ def stage(selection):
             return run_verifier(work, ['node', str(VERIFIER), action, *common, *options])
 
         report = run('record', *local)
-        if report['status'] in {'SCHEMA_CHANGE_REQUIRES_PLAN', 'PROFILE_MISMATCH'}:
+        if report['status'] == 'SCHEMA_CHANGE_REQUIRES_PLAN':
             raise wizard.Rejected('STAGE_PLAN')
         wizard.require(report['status'] == 'SAME_SCHEMA_CANDIDATE', 'STAGE_SELECTION')
         staged = run('stage', *local, *candidate, '--output-parent', str(work))

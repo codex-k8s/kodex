@@ -158,13 +158,11 @@ try:
 except (OSError, Rejected):
     raise SystemExit('Upgrade render snapshot rejected') from None
 PY
-elif [[ "$mode" == apply ]] || ((${#completion_arguments[@]})); then
+else
   # Подготовка admission, resume и readback потребляют байты из того же снимка.
   (umask 077; cp -- "$render_file" "$temporary_directory/verified-render.yaml")
 fi
-if [[ "$mode" == apply || "$mode" == upgrade ]] || ((${#completion_arguments[@]})); then
-  render_file="$temporary_directory/verified-render.yaml"
-fi
+render_file="$temporary_directory/verified-render.yaml"
 # Prepared upgrade render не является fresh-install input: bootstrap effects не повторяются.
 if [[ "$mode" == apply ]]; then
   # У прежнего forward был отдельный профиль, но ещё не было версионного имени Job.
@@ -176,9 +174,8 @@ if [[ "$mode" == apply ]]; then
     jq -se 'length == 0' >/dev/null || fail 'prepared upgrade render requires verified completion receipt and upgrade mode'
 fi
 # Прямой вызов не проходит через portable-release.sh. Берём уже зафиксированный
-# снимок, не затрагивая исторические задания при обновлении или сверке.
-if [[ "$mode" == apply ]]; then
-  python3 -B - "$repository_root/tools/install" "$render_file" <<'PY'
+# снимок и проверяем профиль всех объектов, включая выполненные задания.
+python3 -B - "$repository_root/tools/install" "$render_file" <<'PY'
 import sys
 from pathlib import Path
 
@@ -193,7 +190,6 @@ try:
 except (OSError, Rejected, yaml.YAMLError, ValueError):
     raise SystemExit("INSTALL_TARGET_PROFILE_REJECTED") from None
 PY
-fi
 # Отдельный каталог нельзя применять поверх установленной встроенной политики без отдельного перехода.
 if [[ "$mode" != readback ]]; then
   catalog_delivery_target=$(yq -N -r '

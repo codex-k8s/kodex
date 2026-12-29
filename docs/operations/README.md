@@ -4,8 +4,8 @@ title: Эксплуатационная основа
 type: operations-index
 status: approved
 owner: sre
-version: 1.0.1
-updated: 2026-12-28
+version: 1.0.2
+updated: 2026-12-29
 ---
 
 # Эксплуатационная основа
@@ -13,7 +13,7 @@ updated: 2026-12-28
 | Код | Файл | Назначение |
 | --- | --- | --- |
 | `OPS-MC-001` | `README.md` | Индекс эксплуатационной каноники. |
-| `OPS-MC-002` | `deployment-profiles.md` | Единый профиль `web-only`, подключение Mattermost и переход с прежнего профиля. |
+| `OPS-MC-002` | `deployment-profiles.md` | Единый профиль `web-only`, обновление и подключение внешнего Mattermost. |
 | `OPS-MC-003` | `slo-capacity.md` | SLO, capacity и warm/runtime resources. |
 | `OPS-MC-004` | `observability.md` | Метрики, логи, traces и диагностика service graph. |
 | `OPS-MC-005` | `backup-restore.md` | Backup, restore и fresh-install boundaries. |

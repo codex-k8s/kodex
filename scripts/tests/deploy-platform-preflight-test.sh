@@ -448,17 +448,17 @@ export KODEX_TEST_DNS_AAAA_ADDRESSES=
 export KODEX_PUBLIC_TLS_ALLOWED_IPV4_ADDRESSES=203.0.113.10
 export KODEX_PUBLIC_TLS_ALLOWED_IPV6_ADDRESSES=
 
-# Прямой apply получает готовый файл без проверок внешней оболочки.
-for fixture in retired List JobList; do
-  : >"$kubectl_log"
-  if "$repository_root/tools/install/deploy-platform.sh" \
-    --context kodex-test --mode apply --render "$temporary_directory/$fixture.yaml" \
-    --public-tls-mode enabled >/dev/null 2>"$error_log"; then
-    fail "apply accepted a retired Job template profile: $fixture"
-  fi
-  require_rejection 'INSTALL_TARGET_PROFILE_REJECTED'
-  [[ $(<"$kubectl_log") == 'mode=unset args=config current-context ' ]] ||
-    fail "retired Job template profile reached Kubernetes: $fixture"
+# Прямой вызов получает готовый файл без проверок внешней оболочки.
+for mode in apply readback; do
+  for fixture in retired List JobList; do
+    : >"$kubectl_log"
+    if "$repository_root/tools/install/deploy-platform.sh"       --context kodex-test --mode "$mode" --render "$temporary_directory/$fixture.yaml"       --public-tls-mode enabled >/dev/null 2>"$error_log"; then
+      fail "$mode accepted a retired Job template profile: $fixture"
+    fi
+    require_rejection 'INSTALL_TARGET_PROFILE_REJECTED'
+    [[ $(<"$kubectl_log") == 'mode=unset args=config current-context ' ]] ||
+      fail "retired Job template profile reached Kubernetes: $fixture"
+  done
 done
 
 # Отказ на неверном профиле должен предшествовать всем операциям записи.

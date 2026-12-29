@@ -22,7 +22,7 @@ type SchemaHeads = Record<(typeof schemaNames)[number], number>;
 type Manifest = {
   tag: string;
   sourceSHA: string;
-  profile: "web-only" | "web-with-mattermost";
+  profile: "web-only";
   schemaHeads: SchemaHeads;
   releaseLockSHA256: string;
 };
@@ -132,7 +132,7 @@ function validManifest(value: unknown): value is Manifest {
     value.repository === "codex-k8s/kodex" &&
     isUpdateTag(value.tag) &&
     isSourceSHA(value.sourceSHA) &&
-    (value.profile === "web-only" || value.profile === "web-with-mattermost") &&
+    value.profile === "web-only" &&
     validHeads(value.schemaHeads) &&
     isSHA256(value.releaseLockSHA256)
   );

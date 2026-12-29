@@ -80,11 +80,18 @@ class CaptureReleaseInstallationTest(unittest.TestCase):
         self.assertEqual(state.schema_calls, list(HEADS) * 2)
         self.assertEqual(state.workload_calls, 2)
 
+    def test_rejects_retired_profile_even_if_all_workloads_match(self):
+        state = InstallationState()
+        state.profile = "web-with-mattermost"
+        with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_PROFILE_REJECTED$"):
+            capture(state, TARGET)
+        self.assertEqual(state.schema_calls, [])
+
     def test_mismatch_refuses_the_snapshot(self):
         for section, diagnostic in (
             ("wrong_namespace", "RELEASE_SNAPSHOT_TARGET_MISMATCH"),
             ("changed_namespace", "RELEASE_SNAPSHOT_TARGET_MISMATCH"),
-            ("changed_profile", "RELEASE_SNAPSHOT_PROFILE_MISMATCH"),
+            ("changed_profile", "RELEASE_SNAPSHOT_PROFILE_REJECTED"),
             ("zero_replicas", "RELEASE_SNAPSHOT_PROFILE_REJECTED"),
             ("changed_resource_version", "RELEASE_SNAPSHOT_CHANGED"),
             ("changed_schema", "RELEASE_SNAPSHOT_CHANGED"),

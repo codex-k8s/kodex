@@ -12,7 +12,7 @@ import time
 import urllib.parse
 
 import yaml
-from deployment_profile import require, Rejected
+from deployment_profile import require, Rejected, require_web_only_target
 
 DEPLOYMENT_REVISION_ANNOTATION = 'deployment.kubernetes.io/revision'
 IMAGE_UPDATE_TARGETS = {
@@ -728,6 +728,7 @@ def main():
         render_digest = hashlib.sha256(raw).hexdigest()
         bootstrap_completion.verify_render_pin(completion, render_digest)
         resources = list(filter(None, yaml.safe_load_all(raw)))
+        require_web_only_target(resources, rejection='INSTALL_TARGET_PROFILE_REJECTED')
         if args.mode == 'prepare-api-write':
             require(args.manifest and args.output, 'MANIFEST_AND_OUTPUT_REQUIRED')
             selected = list(filter(None, yaml.safe_load_all(Path(args.manifest).read_bytes())))

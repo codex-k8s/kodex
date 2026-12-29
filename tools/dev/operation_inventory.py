@@ -153,7 +153,7 @@ PROFILES.update({
         "organization.manage для всей организации, локальные файлы и независимо проверенный SHA коммита",
         "/administration → Обновления → Проверить файлы релиза → Сверить снимок установки → Сравнить версии без выбора канала",
         "GET /api/v1/administration → releaseUpdate и WATCH_RELEASE_UPDATE. После передачи управления и перезагрузки вкладки отчёт приходит из GET /maintenance/api/v1/administration. ReleaseUpdatePanelBundle и ReleaseUpdatePanelComparison проверяют локальные файлы",
-        "Веб. Официальный выпуск, проверка installation-release.json, версии, профиля и трёх схем без выбора канала, для stable и rc или точного тега prealpha. Сравнение образов двух подписанных выпусков. Смену доверенного издателя проводит оператор установки",
+        "Веб. Официальный выпуск, проверка installation-release.json, версии, профиля web-only и трёх схем без выбора канала, для stable и rc или точного тега prealpha. Сравнение образов двух подписанных выпусков. Смену доверенного издателя проводит оператор установки",
         "release-bundle.test.ts, e2e/release-update.synthetic.spec.ts, e2e/platform-views.synthetic.spec.ts, update-manifest.test.mjs"),
     "подпись выпуска": internal("Собрать и подписать комплект для публикации", "Издатель с ключом подписания",
         "Подготовка официального выпуска → check-update.mjs prepare", "update-manifest.test.mjs"),
@@ -167,7 +167,7 @@ PROFILES.update({
         "Оператор ОС с доверенной поставкой, доступом к GitHub и своим каталогом 0700. Доступ к кластеру не требуется",
         "Администрирование → Обновления для сравнения. Мастер → Выпуск → Проверить выпуск, Сохранить комплект, Сверить сохранённый",
         "install.sh --signed-release → check-update.mjs acquire. Мастер portable_release_acquisition.py → check-update.mjs review",
-        "Настольный. Точный тег, загрузка с GitHub или местные файлы, повторное чтение. В мастере только ключ издателя из поставки. Прежний профиль доступен для проверки истории, для новой установки принимается только web-only",
+        "Настольный. Точный тег, загрузка с GitHub или местные файлы, повторное чтение. В мастере только ключ издателя из поставки. Для установки, сверки и обновления принимается только web-only",
         "test_portable_release_acquisition.py, test_portable_desktop.py, update-release-source.test.mjs, update-manifest.test.mjs"),
     "подготовка обновления": ("Подготовить кандидата обновления и проверить квитанцию и файл фиксации версий",
         "organization.manage для всей организации. Запись на узле требует прав оператора, доверенного ключа и приватного каталога",
@@ -320,7 +320,7 @@ PROFILES.update({
     "маршруты": ("Подать, отменить, одобрить или отклонить заявку на маршрут и проследить публикацию",
         "provider.account.manage. Решение принимает владелец установки или администратор с provider.route.approve при проверке организационной области",
         "/administration/providers → Заявки", "GET и POST /api/v1/provider-route-registrations, POST /{registrationRef}/cancel, /approve, /decline. Обработчик provider_catalog_online",
-        "Веб для штатной публикации после подключения исполнителя. Аварийный сценарий выделен отдельно",
+        "Веб для штатной публикации после подключения исполнителя. Для локального HTTP нужен прямой маршрут с явным портом в доверенной частной сети. Последний участок до модели передаёт запросы и ключ без шифрования",
         "test_provider_catalog_online.py, test_provider_route_review.py"),
     "публикация маршрутов": ("Подключить, проверить и остановить обработчик публикации",
         "Оператор установки с пользовательской службой, доступом к кластеру и приватным каталогом", "Мастер → Маршруты → Включить публикацию, Проверить состояние, Остановить публикацию",
@@ -329,7 +329,7 @@ PROFILES.update({
         "Оператор с kubeconfig, подтверждённым планом и доказательствами состояния API",
         "Мастер → Маршруты → Отдельная публикация маршрута",
         "provider_catalog_rollout.py → проверка заявки, проекций и сетевых потребителей",
-        "Настольный. Выгрузка заявки и каталога, проверка TLS, план, одобрение, сверка фаз и неизвестного ответа",
+        "Настольный. Выгрузка заявки и каталога, проверка адресов и TLS для HTTPS, план, одобрение, сверка фаз и неизвестного ответа",
         "test_portable_manual_route.py, test_provider_catalog_rollout.py"),
 })
 
@@ -424,9 +424,9 @@ PROFILES.update({
         "model-provider.py и provider-bootstrap.py. Сборка вызывает render, deploy-platform.sh вызывает check-installation",
         "Настольный. До входа в веб и для восстановления. Для действующей установки штатные заявки ведёт Control Center",
         "test_portable_provider.py, test_model_provider.py, provider-bootstrap-test.py"),
-    "проверка маршрута": internal("Проверить модель, маршрут, TLS и соответствие заявки перед публикацией",
-        "Служба публикации каталога", "provider_catalog_rollout и provider_catalog_online → проверка входных данных и доказательств",
-        "test_model_provider_tls_proof.py, test_provider_catalog_rollout.py"),
+    "проверка маршрута": internal("Проверить модель, маршрут и соответствие заявки перед публикацией",
+        "Служба публикации каталога", "provider_catalog_rollout и provider_catalog_online → проверка заявки. Для HTTPS проверяются публичные адреса и TLS. Для локального HTTP по IPv4 или DNS закрепляются частные адреса RFC 1918 и порт, исключаются сети Pod, Service и адреса узлов",
+        "test_model_provider_tls_proof.py, test_provider_catalog_rollout.py, test_local_model_network.py"),
     "изоляция провайдера": ("Включить, отключить или согласовать профиль изоляции AppArmor поставщика",
         "Оператор с правами на целевые объекты, проверку БД и подтверждённым окном обслуживания",
         "Мастер → Вход и сеть → Изоляция поставщика → Подготовить план, Применить, Сверить состояние, Продолжить",
@@ -1049,7 +1049,7 @@ def registered_paths():
         "подготовка хоста": "configure-ipv6-ingress-bridge.sh configure-node-registry.sh node-registry-activation.sh prepare-host.sh",
         "поставка Actions": "release-platform.sh",
         "проба провайдера": "provider_probe_rollout.py",
-        "проверка маршрута": "model_provider_tls_proof.py provider_catalog_request.py",
+        "проверка маршрута": "model_provider_tls_proof.py provider_catalog_request.py local_model_network.py",
         "проверка обновления": (
             "bootstrap_migration_adoption.py bootstrap_migration_custody.py bootstrap_migration_rollout.py "
             "bootstrap_upgrade.py"

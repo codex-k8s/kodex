@@ -300,7 +300,7 @@ def main():
         if not review:
             for field_value in stage_results.values():
                 field_value.set("")
-        release_results["Папка комплекта"].set(str(review.directory) if review and review.directory else "")
+        release_results["Папка комплекта"].set(str(review.directory) if review else "")
         release_results["Ревизия"].set(review.revision if review else "")
         release_results["SHA-256 файла версий"].set(review.lock if review else "")
         summary.set((f"{review.tag} · {review.profile} · Control Plane {review.control_plane}\n"
@@ -816,11 +816,10 @@ def main():
         controls.append(button)
 
     def toggle():
-        available = release_review and release_review.installable
-        prepare_button.state(["disabled" if busy or not (available and release_review.saved) else "!disabled"])
+        prepare_button.state(["disabled" if busy or not (release_review and release_review.saved) else "!disabled"])
         schema_button.state(["disabled" if busy or not release_review else "!disabled"])
         for key, button in release_buttons.items():
-            disabled = busy or (key == "release-save" and (not available or release_review.saved))
+            disabled = busy or (key == "release-save" and (not release_review or release_review.saved))
             button.state(["disabled" if disabled else "!disabled"])
         for key, button in targets_buttons.items():
             disabled = busy or (key == "targets-save" and not targets_review)
@@ -917,7 +916,7 @@ def main():
         if action in releases.ACTIONS:
             fields["release_candidate"] = release_candidate
             if action == "release-save":
-                if not previous_release or previous_release.saved or not previous_release.installable:
+                if not previous_release or previous_release.saved:
                     return
                 origin = previous_release.source.path if previous_release.source else "GitHub · codex-k8s/kodex"
                 if not messagebox.askokcancel(
@@ -1163,7 +1162,6 @@ def main():
                 release_review = value if ok else None
                 show_release(release_review)
                 status.set(str(value) if not ok else (
-                    releases.HELP["RELEASE_HISTORY_ONLY"] if not value.installable else
                     "Сохранённый комплект проверен. Установка не запускалась." if value.saved else
                     "Подпись и файл версий проверены. Сверьте выпуск и папку перед сохранением."))
                 toggle()

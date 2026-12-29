@@ -176,29 +176,17 @@ class AcquisitionTest(unittest.TestCase):
         self.fixture.example.historical_profile()
         self.fixture.example.signed(TAG)
         for fields in (self.fields, self.fixture.local()):
-            history = release.execute('release-review', fields)
-            self.assertIsNone(history.directory)
-            self.assertFalse(history.installable)
-            self.assertEqual(history.lock, self.fixture.example.lock_sha)
-            self.assertIn(f"Исходная схема · {publisher.HEADS['control-plane']}", release.schema_details(history))
-            with self.assertRaisesRegex(wizard.Rejected, '^RELEASE_HISTORY_ONLY$'):
-                release.execute('release-save', fields, history)
-            with self.assertRaisesRegex(wizard.Rejected, '^RELEASE_HISTORY_ONLY$'):
-                release.publish(history)
+            with self.assertRaisesRegex(wizard.Rejected, '^RELEASE_REJECTED$'):
+                release.execute('release-review', fields)
         self.assertEqual(list(self.fixture.output.iterdir()), [])
         name = release.bundle_name(release.read_assets(release.pin(str(self.fixture.assets))))
         saved = self.fixture.output / name
         shutil.copytree(self.fixture.assets, saved)
         fields = dict(release_tag=TAG, release_saved=str(saved))
-        checked = release.execute('release-readback', fields)
-        self.assertTrue(checked.saved)
-        self.assertEqual(checked.directory, saved)
-        self.assertFalse(checked.installable)
-        with self.assertRaisesRegex(wizard.Rejected, '^STAGE_SELECTION$'):
-            release.prepare_selection(checked, '')
-        (saved / 'release-manifest.sig').write_bytes(b'invalid')
+        original = {asset.name: asset.read_bytes() for asset in saved.iterdir()}
         with self.assertRaisesRegex(wizard.Rejected, '^RELEASE_REJECTED$'):
             release.execute('release-readback', fields)
+        self.assertEqual({asset.name: asset.read_bytes() for asset in saved.iterdir()}, original)
 
     def test_exact_cli_equivalence_stable_readback_and_retry(self):
         output = self.fixture.output
@@ -440,6 +428,13 @@ class PreparationTest(unittest.TestCase):
             self.snapshot.write_bytes(selection.snapshot)
             with self.assertRaisesRegex(wizard.Rejected, reason):
                 release.stage(selection)
+        self.assertEqual(list(self.fixture.output.iterdir()), [self.review.directory])
+
+    def test_retired_snapshot_is_rejected_before_stage_confirmation(self):
+        snapshot = json.loads(self.snapshot.read_text())
+        self.snapshot.write_text(json.dumps(snapshot | {"profile": "web-with-mattermost"}))
+        with self.assertRaisesRegex(wizard.Rejected, '^STAGE_INSTALLATION$'):
+            release.prepare_selection(self.review, str(self.snapshot))
         self.assertEqual(list(self.fixture.output.iterdir()), [self.review.directory])
 
     def test_reject_replaced_source_and_unsafe_input(self):

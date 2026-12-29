@@ -92,6 +92,8 @@ def image_update(name='control-api-gateway'):
     desired = yaml.safe_load(manifest.read_text().replace('0' * 64, 'b' * 64))
     desired['metadata']['namespace'] = 'kodex-system'
     desired['metadata']['labels']['app.kubernetes.io/part-of'] = 'kodex'
+    for obj in (desired, desired['spec']['template']):
+        obj['metadata']['labels']['kodex.dev/profile'] = 'web-only'
     previous = live(desired)
     previous['metadata'].update(uid='33333333-3333-3333-3333-333333333333', generation=13,
                                 annotations={'deployment.kubernetes.io/revision': '7'})
@@ -535,10 +537,29 @@ class StateTest(unittest.TestCase):
                 with self.assertRaises(Rejected):verify_resource(desired, drift)
             self.assertNotIn('--force-conflicts', state.writes[0][0])
 
+    def test_cli_rejects_retired_render_before_discovery(self):
+        import portable_state
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'render.yaml'
+            job = resource()
+            job['metadata']['labels']['kodex.dev/profile'] = 'web-with-mattermost'
+            job['spec']['template']['metadata'] = {'labels': {'kodex.dev/profile': 'web-with-mattermost'}}
+            path.write_text(yaml.safe_dump(job))
+            with patch.object(portable_state, 'State') as state, patch.object(sys, 'argv', [
+                'portable_state.py', 'readback', '--context', 'test-context', '--render', str(path),
+            ]):
+                with self.assertRaisesRegex(SystemExit, 'INSTALL_TARGET_PROFILE_REJECTED'):
+                    portable_state.main()
+                state.assert_not_called()
+
     def test_cli_rejection_exposes_only_closed_reason_code(self):
         import portable_state
         with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary)/'render.yaml';path.write_text(yaml.safe_dump(resource()))
+            path = Path(temporary) / 'render.yaml'
+            job = resource()
+            job['metadata']['labels']['kodex.dev/profile'] = 'web-only'
+            job['spec']['template']['metadata'] = {'labels': {'kodex.dev/profile': 'web-only'}}
+            path.write_text(yaml.safe_dump(job))
             for message, expected in [('FOREIGN_RESOURCE_COLLISION', 'FOREIGN_RESOURCE_COLLISION'), ('synthetic-secret=value', 'REJECTED')]:
                 fixture = FixtureState([])
                 with patch.object(fixture, 'inventory', side_effect=Rejected(message)), patch.object(portable_state, 'State', return_value=fixture), patch.object(sys, 'argv', ['portable_state.py', 'inventory', '--context', 'test-context', '--render', str(path), '--inventory', str(Path(temporary)/'new.json')]):

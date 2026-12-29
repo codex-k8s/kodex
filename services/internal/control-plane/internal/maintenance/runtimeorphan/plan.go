@@ -221,7 +221,7 @@ func eligible(s Snapshot) bool {
 	return s.Cluster.Version == 1 && s.Cluster.UID != "" && hex64.MatchString(s.Cluster.CA) &&
 		s.System.Name == "kodex-system" && s.Runtime.Name == "kodex-runtime" &&
 		s.System.UID != "" && s.Runtime.UID != "" && s.System.UID != s.Runtime.UID &&
-		(s.System.Profile == "web-only" || s.System.Profile == "web-with-mattermost") &&
+		s.System.Profile == "web-only" &&
 		s.Runtime.Profile == s.System.Profile && !s.Secret.Created.IsZero() &&
 		s.Secret.Created.Before(s.System.Created) && !s.Secret.Created.Before(s.Runtime.Created) &&
 		s.Writer.UID != "" && s.Writer.RV != "" && s.Writer.Replicas > 0 && hex64.MatchString(s.Writer.SpecDigest)

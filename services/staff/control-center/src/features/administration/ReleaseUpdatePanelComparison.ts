@@ -70,7 +70,7 @@ function readSnapshot(bytes: ArrayBuffer): Snapshot | undefined {
       ...("tag" in value ? ["tag"] : []),
     ]) ||
     (value.tag != null && !isUpdateTag(value.tag)) ||
-    (value.profile !== "web-only" && value.profile !== "web-with-mattermost") ||
+    value.profile !== "web-only" ||
     !validHeads(value.schemaHeads)
   )
     return;
@@ -94,7 +94,6 @@ function assess(
     if (!current || !next) return "INSTALLED_VERSION_UNKNOWN";
     if (!isNewerRelease(next, current)) return "NO_NEWER_RELEASE";
   }
-  if (candidate.profile !== "web-only") return "PROFILE_MISMATCH";
   if (!matchingSchemas(snapshot.schemaHeads, candidate.schemaHeads))
     return "SCHEMA_CHANGE_REQUIRES_PLAN";
   return "SAME_SCHEMA_CANDIDATE";

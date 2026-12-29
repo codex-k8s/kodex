@@ -28,7 +28,7 @@ def require(condition, code):
 
 
 def require_web_only_target(resources, *, rejection='UPGRADE_TARGET_PROFILE_REJECTED'):
-    """Проверяем новый рендер до подстановки выполненных Job из истории."""
+    """Проверяем метки профиля у объектов рендера и вложенных шаблонов."""
     key = 'kodex.dev/profile'
 
     def mapping(parent, name):

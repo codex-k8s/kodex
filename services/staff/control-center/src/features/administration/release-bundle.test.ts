@@ -301,7 +301,7 @@ describe("проверка комплекта релиза", () => {
       } else expect(html).toContain("No comparison with a report was made.");
     }
   });
-  it("проверяет рецепт сборки и профиль с Mattermost по тем же правилам CLI", async () => {
+  it("проверяет рецепт сборки по тем же правилам CLI", async () => {
     const recipe = {
       schema: "kodex.build-recipe/v1",
       source_sha: "d".repeat(40),
@@ -313,28 +313,45 @@ describe("проверка комплекта релиза", () => {
         },
       ],
     };
-    const lock = {
-      ...imageLock(),
-      profile: "web-with-mattermost",
-      build_recipe: recipe,
-    };
-    const files = bundle(lock, (text) => text.replace(profile, lock.profile));
+    const lock = { ...imageLock(), build_recipe: recipe };
+    const files = bundle(lock);
     const cliResult = await cliVerify(files);
     expect(cliResult.status, cliResult.stderr).toBe(0);
-    expect(JSON.parse(cliResult.stdout) as unknown).toMatchObject({
-      status: "PROFILE_MISMATCH",
-    });
     expect(await verifyReleaseBundle(files, tag, source)).toMatchObject({
       ok: true,
-      manifest: { profile: lock.profile },
+      manifest: { profile },
     });
-    const invalid = bundle(
-      { ...lock, build_recipe: { ...recipe, files: [] } },
-      (text) => text.replace(profile, lock.profile),
-    );
+    const invalid = bundle({ ...lock, build_recipe: { ...recipe, files: [] } });
     expect(await verifyReleaseBundle(invalid, tag, source)).toEqual({
       ok: false,
       reason: "lock",
+    });
+  });
+  it("отклоняет снятый профиль в подписанном выпуске и установленном снимке вместе с CLI", async () => {
+    const retired = "web-with-mattermost";
+    const files = bundle({ ...imageLock(), profile: retired }, (text) =>
+      text.replace(profile, retired),
+    );
+    expect((await cliVerify(files)).stderr).toContain(
+      "UPDATE_MANIFEST_REJECTED",
+    );
+    expect(await verifyReleaseBundle(files, tag, source)).toEqual({
+      ok: false,
+      reason: "manifest",
+    });
+    const installed = JSON.stringify({
+      tag: "v1.2.2",
+      profile: retired,
+      schemaHeads: heads,
+    });
+    expect((await cliVerify(bundle(), installed)).stderr).toContain(
+      "UPDATE_INSTALLATION_PINS_REJECTED",
+    );
+    expect(
+      await checkInstallation({ ...selection, file: snapshot(installed) }),
+    ).toEqual({
+      ok: false,
+      reason: "snapshot",
     });
   });
   it("вместе с CLI отклоняет подписанную ссылку на посторонний образ", async () => {
@@ -685,7 +702,6 @@ describe("сверка со снимком установки и квитанц�
       [{ tag: "v1.2.3-rc.11111111111111111111111" }, "SAME_SCHEMA_CANDIDATE"],
       [{ tag: "v999999999999999999999999.0.0" }, "NO_NEWER_RELEASE"],
       [{ tag }, "NO_NEWER_RELEASE"],
-      [{ profile: "web-with-mattermost" }, "SAME_SCHEMA_CANDIDATE"],
       [
         { schemaHeads: { ...heads, "control-plane": 9 } },
         "SCHEMA_CHANGE_REQUIRES_PLAN",
@@ -965,7 +981,7 @@ describe("сравнение подписанных выпусков и файл
     }
   });
 
-  it("отклоняет чужую подпись, подмену предыдущего тега, коммита, lock, профиля и схем", async () => {
+  it("отклоняет чужую подпись, подмену предыдущего тега, коммита, lock и схем", async () => {
     const { input } = await previousFixture();
     const [lock, manifest] = input.files;
     if (!lock || !manifest) throw new Error("Missing test bundle");
@@ -984,10 +1000,6 @@ describe("сравнение подписанных выпусков и файл
       ],
       [{ sourceSHA: "9".repeat(40) }, "mismatch"],
       [{ lockSHA256: "8".repeat(64) }, "previousPin"],
-      [
-        { snapshot: { ...input.snapshot, profile: "web-with-mattermost" } },
-        "previousSnapshot",
-      ],
       [
         {
           snapshot: {

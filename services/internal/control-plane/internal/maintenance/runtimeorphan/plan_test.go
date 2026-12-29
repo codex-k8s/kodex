@@ -175,6 +175,12 @@ func TestReceiptMetadataDriftRemainsClosed(t *testing.T) {
 // TestNamespaceIdentityAndInstant проверяет дрейф namespace name, UID, profile и момента создания,
 // а также отклонение writer resource version до pause.
 func TestNamespaceIdentityAndInstant(t *testing.T) {
+	retired := fixture()
+	retired.s.System.Profile = "web-with-mattermost"
+	retired.s.Runtime.Profile = retired.s.System.Profile
+	if _, err := Prepare(t.Context(), retired, "source", "tree", "secret"); err == nil {
+		t.Fatal("matching retired namespace profiles accepted")
+	}
 	n := fixture().s.System
 	for name, change := range map[string]func(*Namespace){
 		"name":    func(other *Namespace) { other.Name += "-changed" },

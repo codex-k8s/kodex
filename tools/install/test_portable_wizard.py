@@ -121,7 +121,7 @@ class WizardTest(unittest.TestCase):
                     self.assertTrue(summary["storage"]["usesDefaultClass"])
         self.assertFalse((self.state / "preimage").exists())
 
-    def test_fresh_installation_rejects_retired_render_before_reading_cluster(self):
+    def test_rejects_retired_render_before_reading_cluster(self):
         # Профиль меняется при согласованном дайджесте. Любая попытка доступа
         # к кластеру фиксируется заглушкой, в том числе при прямом apply.
         resources = self.profiled_resources("bundled", "managed")
@@ -135,7 +135,7 @@ class WizardTest(unittest.TestCase):
         stub.chmod(0o700)
         raw = yaml.dump_all(resources, Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper)).encode()
         Path(self.config["render"]).write_bytes(raw)
-        for mode in ("preflight-install", "apply"):
+        for mode in ("preflight-install", "apply", "preflight", "readback"):
             with self.subTest(mode=mode):
                 result = subprocess.run([wizard.ROOT / "install.sh", "--portable-release", "--mode", mode,
                                          "--context", "fixture", "--render", self.config["render"],

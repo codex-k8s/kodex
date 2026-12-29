@@ -145,7 +145,7 @@ export function verifyUpdateManifest({ bytes, signature, publicKeyPEM, expectedK
   requireValue(exactKeys(manifest, ["schema", "repository", "tag", "sourceSHA", "profile", "schemaHeads", "releaseLockSHA256"]) &&
     manifest.schema === updateManifestSchema && manifest.repository === updateRepository &&
     isUpdateTag(manifest.tag) && validHex(manifest.sourceSHA, sha1Pattern) &&
-    ["web-only", "web-with-mattermost"].includes(manifest.profile) && validSchemaHeads(manifest.schemaHeads) &&
+    manifest.profile === "web-only" && validSchemaHeads(manifest.schemaHeads) &&
     validHex(manifest.releaseLockSHA256, sha256Pattern), "UPDATE_MANIFEST_REJECTED");
   requireValue(manifest.tag === observedTag && manifest.sourceSHA === observedSourceSHA, "UPDATE_TAG_SOURCE_MISMATCH");
   requireValue(Buffer.isBuffer(releaseLock) && releaseLock.length > 0 && releaseLock.length <= updateLockLimit &&
@@ -158,13 +158,14 @@ export function verifyUpdateManifest({ bytes, signature, publicKeyPEM, expectedK
 }
 
 export function assertUpdateInstallation(installed) {
-  requireValue(installed && ["web-only", "web-with-mattermost"].includes(installed.profile) &&
+  requireValue(installed && installed.profile === "web-only" &&
     validSchemaHeads(installed.schemaHeads), "UPDATE_INSTALLATION_PINS_REJECTED");
 }
 
 // Сравнение версий не подменяет допуск смены схемы, применение образов или readiness установки.
 export function assessUpdate(manifest, installed, { explicit = false } = {}) {
   assertUpdateInstallation(installed);
+  requireValue(manifest?.profile === "web-only", "UPDATE_MANIFEST_REJECTED");
   if (explicit) {
     if (installed.tag === manifest.tag) return "NO_NEWER_RELEASE";
   } else {
@@ -173,8 +174,6 @@ export function assessUpdate(manifest, installed, { explicit = false } = {}) {
     if (!current || !candidate) return "INSTALLED_VERSION_UNKNOWN";
     if (compareVersions(candidate, current) <= 0) return "NO_NEWER_RELEASE";
   }
-  // Прошлый профиль допустим только у проверенной установленной версии.
-  if (manifest.profile !== "web-only") return "PROFILE_MISMATCH";
   if (schemaNames.some((name) => installed.schemaHeads[name] !== manifest.schemaHeads[name])) return "SCHEMA_CHANGE_REQUIRES_PLAN";
   return "SAME_SCHEMA_CANDIDATE";
 }

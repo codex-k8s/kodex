@@ -36,6 +36,14 @@ class Discovery(DesktopFixture):
         with self.assertRaises(panel.wizard.Rejected):
             panel.check("discover", dict(self.fields, tag=""))
 
+    def test_retired_snapshot_never_creates_a_report(self):
+        snapshot = json.loads(self.snapshot.read_text())
+        self.snapshot.write_text(json.dumps(snapshot | {"profile": "web-with-mattermost"}))
+        for mode in ("status", "poll", "record"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(panel.wizard.Rejected, "^STAGE_INSTALLATION$"):
+                panel.check(mode, self.fields)
+        self.assertFalse((self.root / "desktop-release-check").exists())
+
     def test_exact_record_readback_and_reject_changed_source(self):
         self.assertIsNone(panel.check("status", self.fields).selection)
         poll = panel.check("poll", self.fields)

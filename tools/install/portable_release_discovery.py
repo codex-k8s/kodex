@@ -61,10 +61,7 @@ def check(action, fields):
         wizard.require(tag.isprintable() and not tag.startswith("-") and len(tag.encode()) <= 1024, "RELEASE_TAG")
         options += ["--tag", tag]
     if action != "discover":
-        path = wizard.path_of(fields["snapshot"])
-        wizard.require(path.name == "installation-release.json", "STAGE_INSTALLATION")
-        installed = release.pin(str(path.parent))
-        snapshot = release.read_assets(installed, {path.name: 8192})
+        path, installed, snapshot = release.read_snapshot(fields["snapshot"])
         options += ["--installed", str(path)]
     if action in ("record", "status"):
         parent = release.pin(fields["directory"])
@@ -87,7 +84,7 @@ def check(action, fields):
         if action != "discover":
             current = release.pin(str(path.parent))
             wizard.require((current.device, current.inode) == (installed.device, installed.inode) and
-                           release.read_assets(current, {path.name: 8192}) == snapshot, "RELEASE_CHANGED")
+                           release.read_assets(current, {path.name: 8192})[path.name] == snapshot, "RELEASE_CHANGED")
         return describe(report)
 
 

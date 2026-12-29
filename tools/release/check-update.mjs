@@ -128,8 +128,7 @@ function verifyRelease(values, source, files) {
   return manifest;
 }
 
-// Проверка подписи допускает исторический профиль для сверки уже
-// установленной версии. Выпуск и получение новой поставки его исключают.
+// Перед выпуском подписываем только единый профиль установки.
 function requireReleaseTarget(manifest) {
   if (manifest.profile !== "web-only") throw new Error("UPDATE_RELEASE_PROFILE_REJECTED");
 }
@@ -290,17 +289,11 @@ async function checkPublishedRelease(values, installation) {
 }
 
 // Свежая установка получает подписанные pins без вымышленного снимка прежней установки.
-async function acquireRelease(values, { review = false } = {}) {
+async function acquireRelease(values) {
   const parent = privateOutputParent(values["output-parent"]);
   const source = discover("rc", values.tag);
   const files = await readExactReleaseAssets(values, source);
   const manifest = verifyRelease(values, source, files);
-  // Для расчёта пути от старой установки достаточно проверенного манифеста.
-  // Не записываем файлы и не выдаём квитанцию получения выпуска.
-  if (review && manifest.profile === "web-with-mattermost") {
-    return { status: "RELEASE_HISTORY_VERIFIED", manifest };
-  }
-  requireReleaseTarget(manifest);
   const directory = mkdtempSync(join(parent, "kodex-release-"));
   try {
     verifyRelease(values, source, writeReleaseAssets(directory, files));
@@ -513,7 +506,7 @@ function verifyStagedRelease(values) {
 
 function main([command, ...args]) {
   if (command === "acquire" || command === "review") {
-    return acquireRelease(verificationOptions(["tag", "output-parent"], args, ["bundle"]), { review: command === "review" });
+    return acquireRelease(verificationOptions(["tag", "output-parent"], args, ["bundle"]));
   }
   if (command === "prepare") {
     return prepareRelease(options(["tag", "release-lock", "release-lock-sha256", "private-key", "signer-sha256", "output-parent"], args));

@@ -219,15 +219,13 @@ def main():
     parser.add_argument("--ingress-namespace")
     parser.add_argument("--ingress-service")
     parser.add_argument("--plan", action="store_true")
-    parser.add_argument("--fresh", action="store_true")
     args = parser.parse_args()
     try:
         raw = Path(args.render).read_bytes()
         require(len(raw) <= 32 * 1024 * 1024 and hashlib.sha256(raw).hexdigest() == args.sha256,
                 "RENDER_DIGEST_MISMATCH")
         resources = list(filter(None, yaml.safe_load_all(raw)))
-        if args.fresh:
-            require_web_only_target(resources, rejection="INSTALL_TARGET_PROFILE_REJECTED")
+        require_web_only_target(resources, rejection="INSTALL_TARGET_PROFILE_REJECTED")
         provider_sandbox_profile.validate_render(resources)
         ssh_identity_profile.validate_render(resources)
         ssh_qualification_profile.validate_render(resources)

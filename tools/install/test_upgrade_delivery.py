@@ -912,7 +912,9 @@ printf 'phase-%s\n' "$4" >>"$fixture_dir/calls"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             render = root / 'original.yaml'
-            render.write_text('approved render\n')
+            approved = yaml.safe_dump({'kind': 'ConfigMap', 'metadata': {
+                'name': 'approved', 'labels': {'kodex.dev/profile': 'web-only'}}})
+            render.write_text(approved)
             render.chmod(0o600)
             kubectl = root / 'kubectl'
             kubectl.write_text('#!/bin/sh\n[ "$*" = "config current-context" ] || exit 91\nprintf "synthetic\\n"\n')
@@ -930,20 +932,20 @@ case "$1" in
     fi ;;
   */authority_registry.py)
     [ "$2" = verify-bootstrap ] && [ "$3" = --render ] && [ "$4" != "$test_render" ] || exit 92
-    [ "$(cat "$4")" = "approved render" ] || exit 93
+    [ "$(cat "$4")" = "$test_approved" ] || exit 93
     printf '%s\n' "$4" >"$test_directory/snapshot-path"
     printf 'replaced input\n' >"$test_render"
     ;;
   */bootstrap_upgrade.py)
     [ "$2" = verify-apply ] && [ "$3" = --render ] || exit 94
     [ "$4" = "$(cat "$test_directory/snapshot-path")" ] || exit 95
-    [ "$(cat "$4")" = "approved render" ] || exit 96
+    [ "$(cat "$4")" = "$test_approved" ] || exit 96
     exit 76
     ;;
   */provider_sandbox_profile.py)
     [ "$test_mode" != upgrade ] && [ "$2" = --check ] && [ "$3" = --render ] || exit 98
     [ "$4" = "$(cat "$test_directory/snapshot-path")" ] || exit 95
-    [ "$(cat "$4")" = "approved render" ] || exit 96
+    [ "$(cat "$4")" = "$test_approved" ] || exit 96
     exit 76
     ;;
   *) exit 97 ;;
@@ -952,7 +954,7 @@ esac
             python.chmod(0o700)
             environment = {'PATH':str(root)+':'+os.environ['PATH'], 'HOME':directory, 'LANG':'C',
                            'test_python':sys.executable, 'test_render':str(render), 'test_directory':directory,
-                           'test_mode':mode}
+                           'test_mode':mode, 'test_approved':approved.strip()}
             value = subprocess.run(['bash', str(ROOT/'tools/install/deploy-platform.sh'), '--mode', mode,
                 '--context', 'synthetic', '--render', str(render), '--public-tls-mode', 'external',
                 '--bootstrap-completion-receipt', 'synthetic.json', '--bootstrap-completion-sha256', 'a'*64],

@@ -20,7 +20,7 @@ if [[ -e "$render" || -L "$render" ]]; then
   ' "$render" | jq -s -er '
     select(length == 1) | .[0].data |
     (if has("deploymentProfile") then .deploymentProfile else "web-only" end) |
-    select(. == "web-only" or . == "web-with-mattermost") | "web-only"
+    select(. == "web-only")
   ') || fail 'existing deployment profile is invalid'
   [[ -z "$requested" || "$requested" == "$stored" ]] ||
     fail 'deployment profile is invalid'

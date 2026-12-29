@@ -290,22 +290,19 @@ class DeliveryEquivalence(NetworkTools, unittest.TestCase):
         self.page("Выпуск", save)
         self.page("Выпуск", stage)
 
-        def history():
+        def retired():
             self.fill("Точный тег", signed.TAG)
             self.fill("Куда сохранить (0700)", fixture.output)
             status = self.invoke(release.ACTIONS["release-review"])
-            self.assertEqual(status, release.HELP["RELEASE_HISTORY_ONLY"])
-            self.assertEqual((display(6), display(7)), (revision, fixture.example.lock_sha))
-            for label in (release.ACTIONS["release-save"], release.STAGE_TITLE):
+            self.assertEqual(status, release.HELP["RELEASE_REJECTED"])
+            self.assertEqual((display(6), display(7)), ("", ""))
+            for label in (release.ACTIONS["release-save"], release.STAGE_TITLE, "Переход к схеме мастера"):
                 self.assertTrue(self.controls[label].instate(("disabled",)))
-            with patch("tkinter.messagebox.showinfo") as dialog:
-                self.controls["Переход к схеме мастера"].invoke()
-                self.assertIn(f"Исходная схема · {signed.publisher.HEADS['control-plane']}", dialog.call_args.kwargs["detail"])
 
         before = set(fixture.output.iterdir())
         fixture.example.historical_profile()
         fixture.example.signed(signed.TAG)
-        self.page("Выпуск", history)
+        self.page("Выпуск", retired)
         self.assertEqual(before, set(fixture.output.iterdir()))
 
     def test_target_fingerprint(self):

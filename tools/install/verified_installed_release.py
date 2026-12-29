@@ -54,10 +54,6 @@ def verify_release_images(resources, lock, *, fresh=False):
             containers = [item["image"] for item in spec["containers"] if item["name"] == name]
             require(resource["metadata"]["namespace"] == NAMESPACE and name not in observed and
                     containers == [expected[name]], "RELEASE_SNAPSHOT_CORE_IMAGE_MISMATCH")
-            profile = resource["metadata"].get("labels", {}).get("kodex.dev/profile")
-            template = resource["spec"]["template"].get("metadata", {})
-            require(profile == lock["profile"] == template.get("labels", {}).get("kodex.dev/profile"),
-                    "RELEASE_SNAPSHOT_PROFILE_MISMATCH")
             observed.add(name)
         for container in (*spec.get("containers", []), *spec.get("initContainers", [])):
             image = container["image"]
@@ -70,6 +66,8 @@ def verify_release_images(resources, lock, *, fresh=False):
             if repository.startswith(repository_prefix) or name in component_names:
                 require(image in allowed, "RELEASE_SNAPSHOT_LOCKED_IMAGE_MISMATCH")
     require(observed == set(expected), "RELEASE_SNAPSHOT_CORE_IMAGE_SET_MISMATCH")
+    require(lock.get("profile") == "web-only", "RELEASE_SNAPSHOT_PROFILE_MISMATCH")
+    require_web_only_target(resources, rejection="RELEASE_SNAPSHOT_PROFILE_MISMATCH")
 
 
 def verify_package(evidence, declaration):
@@ -124,9 +122,7 @@ def verify_acquired_render(render, receipt, *, fresh=False):
     directory = path_of(observation["directory"])
     lock_raw = read_file(directory / "release-lock.json", ASSET_LIMITS["release-lock.json"], private=True)
     lock = json.loads(lock_raw, object_pairs_hook=unique_fields)
-    if fresh:
-        # Квитанция прежнего установщика может относиться к снятому с поставки профилю.
-        require(observation.get("profile") == lock.get("profile") == "web-only", "RELEASE_SNAPSHOT_PROFILE_MISMATCH")
+    require(observation.get("profile") == lock.get("profile") == "web-only", "RELEASE_SNAPSHOT_PROFILE_MISMATCH")
     resources = list(filter(None, yaml.safe_load_all(read_file(render, 32 << 20, private=True))))
     declaration = verified_render_installation(resources)["data"]
     heads = json.loads(declaration["schema-heads.json"], object_pairs_hook=unique_fields)
@@ -135,8 +131,6 @@ def verify_acquired_render(render, receipt, *, fresh=False):
             bootstrap_completion.digest(lock_raw) and heads == observation["schemaHeads"] == lock["schema_heads"],
             "RELEASE_SNAPSHOT_PACKAGE_PINS_MISMATCH")
     verify_release_images(resources, lock, fresh=fresh)
-    if fresh:
-        require_web_only_target(resources, rejection="RELEASE_SNAPSHOT_PROFILE_MISMATCH")
 
 
 def load_verified_release(evidence_path, completion):

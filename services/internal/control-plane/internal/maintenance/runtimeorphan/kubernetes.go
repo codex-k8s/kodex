@@ -113,7 +113,7 @@ func (k *Kubernetes) Metadata(ctx context.Context, name string) (*metav1.Partial
 func namespace(m metav1.ObjectMeta, name string) (Namespace, error) {
 	p := m.Labels["kodex.dev/profile"]
 	if m.Name != name || m.UID == "" || m.CreationTimestamp.IsZero() || m.DeletionTimestamp != nil ||
-		m.Labels["app.kubernetes.io/part-of"] != "kodex" || m.Labels["kodex.dev/local-profile"] != "hot-reload" || (p != "web-only" && p != "web-with-mattermost") {
+		m.Labels["app.kubernetes.io/part-of"] != "kodex" || m.Labels["kodex.dev/local-profile"] != "hot-reload" || p != "web-only" {
 		return Namespace{}, ErrGuard
 	}
 	return Namespace{Name: name, UID: string(m.UID), Created: m.CreationTimestamp.Time, Profile: p}, nil

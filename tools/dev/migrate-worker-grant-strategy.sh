@@ -18,7 +18,7 @@ while IFS= read -r desired; do
   jq -e '.metadata.namespace == "kodex-system" and .spec.replicas == 1 and
     .spec.template.metadata.labels."kodex.dev/environment" == "staging" and
     .spec.template.metadata.labels."kodex.dev/local-profile" == "hot-reload" and
-    (.spec.template.metadata.labels."kodex.dev/profile" | . == "web-only" or . == "web-with-mattermost") and
+    .spec.template.metadata.labels."kodex.dev/profile" == "web-only" and
     .spec.strategy == {type:"Recreate"}' <<<"$desired" >/dev/null || fail 'desired strategy is invalid'
   name=$(jq -r '.metadata.name' <<<"$desired")
   kubectl -n kodex-system get deployment "$name" --ignore-not-found --request-timeout=20s -o json >"$temporary/current.json" 2>/dev/null || fail 'read failed'
@@ -30,7 +30,7 @@ while IFS= read -r desired; do
     .metadata.deletionTimestamp == null and .spec.selector == $desired.spec.selector and
     .spec.template.metadata.labels."kodex.dev/environment" == "staging" and
     .spec.template.metadata.labels."kodex.dev/local-profile" == "hot-reload" and
-    (.spec.template.metadata.labels."kodex.dev/profile" | . == "web-only" or . == "web-with-mattermost") and
+    .spec.template.metadata.labels."kodex.dev/profile" == "web-only" and
     any(.spec.template.spec.containers[]?, .spec.template.spec.initContainers[]?;
       (.name | endswith("platform-worker-grant-agent")) or
       any(((.command // []) + (.args // []))[];
