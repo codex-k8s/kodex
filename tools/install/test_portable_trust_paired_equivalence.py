@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import time
 import unittest
 from unittest.mock import patch
@@ -18,7 +19,7 @@ DOCS = BASE / "documents"
 INPUT = DOCS / "input.json"
 MARK = BASE / "last"
 FILES = tuple("fixtures/" + name + "-synthetic.mjs" for name in (
-    "paired-token-cli", "paired-token-release", "component-cohort", "telegram-introduction"))
+    "paired-token-cli", "paired-token-release", "paired-token-terminal", "paired-token-receiver", "component-cohort", "telegram-introduction"))
 
 # Запускаем штатный разбор аргументов pairedTokenReleaseCLI, передавая ему
 # вместо внешних источников те же синтетические наблюдения в обоих процессах.
@@ -70,6 +71,40 @@ if (args.length === 0) {
 NODE = ["node", "--input-type=module", "-e", ENTRY, "--"]
 
 
+# Один набор журналов, эфемерные полномочия и одинаковые наблюдения
+# для обоих обращений. Каждую команду полностью разбирает штатный CLI.
+TERMINAL = r"""
+import {createInterface} from 'node:readline';
+import {readFileSync} from 'node:fs';
+import {pairedTokenReleaseCLI} from './tools/release/paired-token-release-cli.mjs';
+import {terminalCLISetup} from './tools/release/fixtures/paired-token-terminal-synthetic.mjs';
+
+const cleanup=[];
+const s=await terminalCLISetup({after:fn=>cleanup.push(fn)});
+const ready=s.client.readIsolationPods;
+console.log(s.directory);
+try {
+    for await(const line of createInterface({input:process.stdin})) {
+        const {args,partial}=JSON.parse(line);
+        s.client.readIsolationPods=partial?()=>({apiVersion:'v1',kind:'PodList',metadata:{continue:'more'},items:[]}):ready;
+        const io={...s.io,createReadClient:(context,path)=>{
+            if(context!=='k3d-fixture'||!readFileSync(path).equals(readFileSync('/fixture/fixture')))throw Error('CONFIG');
+            return s.client;
+        }};
+        s.trace.length=0;
+        try {
+            const summary=await pairedTokenReleaseCLI(args,io);
+            console.log(JSON.stringify({summary,epoch:s.trace.at(-1)==='epoch'}));
+        } catch {
+            console.log(JSON.stringify({failed:true,read:s.trace.includes('service')}));
+        }
+    }
+} finally {
+    for(const fn of cleanup.reverse())fn();
+}
+"""
+
+
 @unittest.skipUnless(os.environ.get("DISPLAY"), "Xvfb required")
 class PairedEquivalence(DesktopPair, unittest.TestCase):
     def test_tokens(self):
@@ -81,6 +116,11 @@ class PairedEquivalence(DesktopPair, unittest.TestCase):
         pinned = Path(argv[argv.index("--kubeconfig") + 1])
         self.assertNotEqual(pinned, CONFIG)
         self.assertTrue(pinned.read_bytes() == CONFIG.read_bytes())
+        if argv[2] == panel.TERMINAL:
+            result = self.exchange(argv[2:])
+            if result.get("failed"):
+                raise ValueError("TERMINAL_BLOCKED")
+            return json.dumps(result["summary"]).encode()
         return run([*NODE, *argv[2:]], timeout=25)
 
     def click(self, action, confirm=True):
@@ -149,6 +189,68 @@ class PairedEquivalence(DesktopPair, unittest.TestCase):
                 self.assertIn(component["imageRef"].split("@sha256:")[1], message)
         original, = self.folder.glob("paired-plan-*.json")
         self.assertTrue(original.read_bytes() == (DOCS / "plan.json").read_bytes())
+
+        with subprocess.Popen(["node", "--input-type=module", "-e", TERMINAL], text=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+            self.proc = proc
+            try:
+                self.terminal(Path(proc.stdout.readline().strip()))
+                proc.stdin.close()
+                self.assertEqual(proc.wait(timeout=5), 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+    def exchange(self, argv):
+        self.proc.stdin.write(json.dumps({"args": argv, "partial": self.partial}) + "\n")
+        self.proc.stdin.flush()
+        result = json.loads(self.proc.stdout.readline())
+        self.assertTrue(result["read"] if result.get("failed") else result["epoch"])
+        self.responses.append(result)
+        return result
+
+    def terminal(self, root):
+        self.assertTrue(root.is_absolute())
+        args = [panel.TERMINAL, "--kubeconfig", str(CONFIG), "--output", str(root / "direct.json")]
+        fields = [("Описание поставки (JSON)", "input", "input.json"), ("Сохранённый план", "plan", "pair.json"),
+                  ("Журнал перехода", "effect-journal", "effects.jsonl"),
+                  ("План запуска API", "open-plan", "open-plan.json"),
+                  ("Журнал запуска API", "open-evidence", "api-open.jsonl")]
+        for label, key, name in fields:
+            self.fill(label, root / name)
+            args.extend(["--" + key, str(root / name)])
+        self.manifest = json.loads((root / "input.json").read_bytes())["manifest"]
+        original = {name: (root / name).read_bytes() for _, _, name in fields}
+        self.responses = []
+        self.partial = True
+        self.assertIn("Проверка отменена", self.click(panel.TERMINAL, False))
+        self.assertFalse(self.responses)
+        self.assertTrue(self.exchange(args)["failed"])
+        self.assertEqual(self.click(panel.TERMINAL), panel.FAILED)
+        self.assertEqual(self.responses[0], self.responses[1])
+        self.assertFalse((root / "direct.json").exists())
+        self.assertFalse(list(self.folder.glob("paired-terminal-status-*.json")))
+        self.partial = False
+        direct = self.exchange(args)["summary"]
+        message = self.click(panel.TERMINAL)
+        self.assertIn("Возврат трафика заблокирован", message)
+        report, = self.folder.glob("paired-terminal-status-*.json")
+        self.assertEqual(len(self.responses), 4)
+        self.assertEqual(direct["state"], "ISOLATED_API_READY")
+        self.assertEqual(direct["releaseReadiness"], "BLOCKED_NATIVE_RESTORE_CONSUMER_UNBOUND")
+        records = []
+        for path, summary in ((root / "direct.json", direct), (report, self.responses[-1]["summary"])):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            record = json.loads(path.read_bytes())
+            self.assertEqual(panel.fingerprint(record), summary["terminalSHA256"])
+            self.assertLess(record.pop("observedAt"), record.pop("expiresAt"))
+            records.append(record)
+        self.assertEqual(records[0], records[1])
+        for item in records[0]["components"]:
+            self.assertIn(item["uid"], message)
+            self.assertIn(item["imageRef"].split("@sha256:")[1], message)
+        for name, data in original.items():
+            self.assertTrue((root / name).read_bytes() == data, name)
 
 
 if __name__ == "__main__":
