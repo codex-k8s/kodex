@@ -256,3 +256,57 @@ it("при отзыве доступа к проекту удаляет толь
   expect(reads.getChatShare).toHaveBeenCalledTimes(4);
   expect(reads.replaceChatShare).not.toHaveBeenCalled();
 });
+
+it("при уходе со страницы закрывает обзор и при возврате запрашивает обычный список", async () => {
+  reads.listSharedChats.mockImplementation(({ query }) =>
+    apiResponse({
+      canOverview: true,
+      items: [{ sessionRef: query.overview ? "other" : "shared" }],
+    }),
+  );
+  const state = await view();
+  state.overview.value = true;
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.list.value).toEqual([{ sessionRef: "other" }]);
+  window.dispatchEvent(new Event("pagehide"));
+  expect(state.list.value).toEqual([]);
+  expect(state.canOverview.value).toBe(false);
+  expect(state.overview.value).toBe(false);
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(reads.listSharedChats).toHaveBeenCalledTimes(2);
+  window.dispatchEvent(new Event("pageshow"));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.list.value).toEqual([{ sessionRef: "shared" }]);
+  expect(reads.listSharedChats).toHaveBeenCalledTimes(3);
+});
+
+it("не возвращает сообщения по запоздалому ответу после ухода со страницы", async () => {
+  const page = () =>
+    apiResponse({
+      chat: { agent: "Сотрудник" },
+      items: [{ ref: "one", actor: "Сотрудник", fromUser: false }],
+    });
+  let finish!: () => void;
+  reads.readSharedChat
+    .mockImplementationOnce(page)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(page());
+        }),
+    )
+    .mockImplementationOnce(() =>
+      apiResponse({ chat: { agent: "" }, items: [] }),
+    );
+  const state = await view("other");
+  expect(state.messages.value).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(10001);
+  window.dispatchEvent(new Event("pagehide"));
+  finish();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.messages.value).toEqual([]);
+  window.dispatchEvent(new Event("pageshow"));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(reads.readSharedChat).toHaveBeenCalledTimes(3);
+  expect(state.messages.value).toEqual([]);
+});

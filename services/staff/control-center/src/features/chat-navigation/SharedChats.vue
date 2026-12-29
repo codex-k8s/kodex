@@ -54,6 +54,7 @@ const date = computed(
       timeStyle: "short",
     }),
 );
+let away = false;
 let controller: AbortController | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 function navigate(target?: string) {
@@ -72,7 +73,7 @@ function invalidate() {
   clear();
 }
 async function load(more = false) {
-  if (busy.value || (more && !cursor.value)) return;
+  if (away || document.hidden || busy.value || (more && !cursor.value)) return;
   clearTimeout(timer);
   const active = new AbortController();
   controller = active;
@@ -200,6 +201,7 @@ watch(
   () => {
     invalidate();
     problem.value = undefined;
+    if (away) return;
     timer = setTimeout(
       () => void load(),
       search.value && directory.value ? 250 : 0,
@@ -211,9 +213,29 @@ function refresh() {
   if (document.hidden) invalidate();
   else void load();
 }
-onMounted(() => document.addEventListener("visibilitychange", refresh));
+function leave() {
+  // При возврате из кеша страницы обзор требует нового явного включения.
+  away = true;
+  invalidate();
+  canOverview.value = false;
+  overviewRevoked.value = false;
+  overview.value = false;
+  search.value = "";
+}
+function restore() {
+  if (!away) return;
+  away = false;
+  refresh();
+}
+onMounted(() => {
+  document.addEventListener("visibilitychange", refresh);
+  window.addEventListener("pagehide", leave);
+  window.addEventListener("pageshow", restore);
+});
 onBeforeUnmount(() => {
   invalidate();
+  window.removeEventListener("pagehide", leave);
+  window.removeEventListener("pageshow", restore);
   document.removeEventListener("visibilitychange", refresh);
 });
 </script>
