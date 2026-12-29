@@ -45,9 +45,7 @@ class ReleaseEquivalence(ObservationSandbox, unittest.TestCase):
                 mounts += ["--ro-bind", shutil.which("yq"), BASE / "yq"]
             else:
                 files.append(web.IDENTITY)
-        for name in files:
-            mounts += ["--ro-bind", panel.wizard.ROOT / name, Path("/src") / name]
-        self.sandbox(__file__, case, CLIENT, mounts)
+        self.sandbox(__file__, case, CLIENT, mounts, checkout_files=files)
 
     def test_restart(self):
         self.isolated("restart")

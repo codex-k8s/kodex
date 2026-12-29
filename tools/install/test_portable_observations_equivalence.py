@@ -104,7 +104,8 @@ sys.stdout.buffer.write(payload)
 
 
 class ObservationSandbox(NetworkTools):
-    def sandbox(self, script, case, client_script, mounts=(), *, release_files=(), extra_files=(), client_lock=None, timeout=70):
+    def sandbox(self, script, case, client_script, mounts=(), *, release_files=(), extra_files=(),
+                checkout_files=(), client_lock=None, timeout=70):
         display = re.fullmatch(r":([0-9]+)(?:\.0)?", os.environ["DISPLAY"])
         self.assertIsNotNone(display, "Local Xvfb required")
         socket = "/tmp/.X11-unix/X" + display[1]
@@ -147,22 +148,24 @@ class ObservationSandbox(NetworkTools):
             client.chmod(0o700)
             # Права исходного checkout могут быть ограничены umask 077. Не меняем их
             # и не передаём внутрь его файлы напрямую при проверке доступности исходников.
-            edge = Path(private, "public-ingress")
-            edge.mkdir()
-            for filename, mode in (("edge-plan.mjs", 0o755), ("edge-model.mjs", 0o644)):
-                source = image.wizard.ROOT / "infra/public-ingress" / filename
+            readonly = []
+            for name in ("infra/public-ingress/edge-plan.mjs", "infra/public-ingress/edge-model.mjs", *checkout_files):
+                relative = Path(name)
+                self.assertFalse(relative.is_absolute() or ".." in relative.parts)
+                source = image.wizard.ROOT / relative
                 self.assertTrue(source.is_file() and source.resolve() == source)
-                shutil.copyfile(source, edge / filename)
-                (edge / filename).chmod(mode)
+                copy = Path(private, "checkout", relative)
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, copy)
+                copy.chmod(0o755 if source.stat().st_mode & 0o111 else 0o644)
+                readonly.extend(("--ro-bind", copy, Path("/src") / relative))
             args = ["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", "/usr", "/usr",
                     "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
                     "--ro-bind", "/etc/fonts", "/etc/fonts", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
                     "--tmpfs", "/home", "--ro-bind", socket, socket, "--ro-bind", os.environ["XAUTHORITY"], "/xauth",
                     "--bind", temp, BASE, "--ro-bind", config, CONFIG, "--ro-bind", shutil.which("node"), BASE / "node",
                     "--ro-bind", shutil.which("git"), BASE / "git", "--tmpfs", "/src", *mounts,
-                    "--ro-bind", edge / "edge-plan.mjs", "/src/infra/public-ingress/edge-plan.mjs",
-                    "--ro-bind", edge / "edge-model.mjs", "/src/infra/public-ingress/edge-model.mjs",
-                    "--ro-bind", snapshot, "/src/tools", "--chdir", "/src", "--clearenv",
+                    *readonly, "--ro-bind", snapshot, "/src/tools", "--chdir", "/src", "--clearenv",
                     "--setenv", "LANG", "C.UTF-8", "--setenv", "PATH", BASE, "--setenv", "HOME", "/home/s",
                     "--setenv", "KUBECONFIG", CONFIG, "--setenv", "DISPLAY", os.environ["DISPLAY"],
                     "--setenv", "XAUTHORITY", "/xauth", sys.executable, "-B", "/src/tools/install/" + Path(script).name,
