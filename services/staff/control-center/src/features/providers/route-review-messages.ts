@@ -26,6 +26,10 @@ export const routeReviewMessages = {
         "После публикации вы сможете ввести ключ. Если закрыть окно, подключение можно продолжить из списка заявок.",
       connect: "Проверить и подключить",
       models: "Модели сервера",
+      polling: "Каталог проверяется. Список обновится автоматически.",
+      stillPending:
+        "Проверка каталога продолжается. Чтобы узнать результат, повторите загрузку списка.",
+      empty: "В каталоге этого подключения нет моделей.",
       manual:
         "Если сервер не выдаёт список, введите точный ID модели для пробного запроса.",
       invalidModel: "Укажите допустимый ID модели длиной до 128 символов.",
@@ -113,6 +117,10 @@ export const routeReviewMessages = {
         "Enter your key once the route is published. If you close this dialog, resume from the requests list.",
       connect: "Check and connect",
       models: "Server models",
+      polling: "Checking the catalog. The list will update automatically.",
+      stillPending:
+        "The catalog check is still in progress. Retry loading the list to see the result.",
+      empty: "The catalog for this connection has no models.",
       manual:
         "If the server does not list models, enter the exact model ID to send a test request.",
       invalidModel: "Enter a valid model ID of up to 128 characters.",

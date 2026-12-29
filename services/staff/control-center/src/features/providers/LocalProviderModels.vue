@@ -32,23 +32,28 @@ const catalog = shallowRef<ModelCapabilityPage>();
 const loading = ref(false);
 const problem = shallowRef<AppProblem>();
 const current = ref(false);
+const retryDelays = [1000, 2000, 4000, 8000, 15000];
+const polling = ref(false);
 let request: AbortController | undefined;
 let expiry: ReturnType<typeof setTimeout> | undefined;
+let retry: ReturnType<typeof setTimeout> | undefined;
 function reset() {
   request?.abort();
   request = undefined;
   clearTimeout(expiry);
+  clearTimeout(retry);
+  polling.value = false;
   loading.value = false;
   problem.value = undefined;
   catalog.value = undefined;
   current.value = false;
 }
 
-async function load(more = false) {
+async function load(more = false, attempt = 0) {
   if (loading.value || pending.value) return;
   const previous = more ? catalog.value : undefined;
   if (more && !previous?.nextPageToken) return;
-  if (!more) reset();
+  if (!more && !attempt) reset();
   const controller = new AbortController();
   request = controller;
   loading.value = true;
@@ -72,6 +77,13 @@ async function load(more = false) {
       throw new Error("Invalid local provider catalog");
     catalog.value = { ...page, items };
     current.value = accountCatalogCurrent(page.catalogStatus);
+    // Каталог меняется независимо от версии аккаунта. Читаем первую страницу
+    // без привязки к прежнему снимку и без повторной проверки ключа.
+    const delay = retryDelays[attempt];
+    if (page.catalogStatus.state === "PENDING" && delay !== undefined) {
+      polling.value = true;
+      retry = setTimeout(() => void load(false, attempt + 1), delay);
+    } else polling.value = false;
     clearTimeout(expiry);
     if (current.value)
       expiry = setTimeout(
@@ -85,6 +97,7 @@ async function load(more = false) {
       );
   } catch (error) {
     if (controller.signal.aborted) return;
+    polling.value = false;
     catalog.value = undefined;
     problem.value = asProblem(error);
   } finally {
@@ -104,11 +117,22 @@ onScopeDispose(reset);
 <template>
   <section class="local-models">
     <strong>{{ $t("routeReview.local.models") }}</strong>
-    <p v-if="pending || loading" role="status">{{ $t("common.loading") }}</p>
+    <p v-if="pending || (loading && !polling)" role="status">
+      {{ $t("common.loading") }}
+    </p>
     <ProblemNotice v-if="problem" :problem="problem" />
     <template v-if="catalog?.catalogStatus">
+      <p v-if="catalog.catalogStatus.state === 'PENDING'" role="status">
+        {{
+          $t(
+            polling
+              ? "routeReview.local.polling"
+              : "routeReview.local.stillPending",
+          )
+        }}
+      </p>
       <p
-        v-if="
+        v-else-if="
           catalog.catalogStatus.failure &&
           catalog.catalogStatus.failure !== 'NONE'
         "
@@ -116,16 +140,14 @@ onScopeDispose(reset);
       >
         {{ $t(`routeReview.local.failure.${catalog.catalogStatus.failure}`) }}
       </p>
+      <p v-else-if="catalog.catalogStatus.state === 'FAILED'" role="alert">
+        {{ $t("providers.catalogFailed") }}
+      </p>
       <p v-else-if="!current" role="status">
-        {{
-          $t(
-            catalog.catalogStatus.state === "PENDING"
-              ? "providers.catalogPending"
-              : catalog.catalogStatus.state === "FAILED"
-                ? "providers.catalogFailed"
-                : "providers.catalogExpired",
-          )
-        }}
+        {{ $t("providers.catalogExpired") }}
+      </p>
+      <p v-else-if="!catalog.items.length" role="status">
+        {{ $t("routeReview.local.empty") }}
       </p>
       <ul v-if="current && catalog.items.length">
         <li v-for="model in catalog.items" :key="model.id">
@@ -169,7 +191,9 @@ onScopeDispose(reset);
       </button>
     </template>
     <button
-      v-if="problem || catalog?.catalogStatus?.state === 'PENDING'"
+      v-if="
+        problem || (!polling && catalog?.catalogStatus?.state === 'PENDING')
+      "
       class="button"
       type="button"
       :disabled="pending || loading"
@@ -178,7 +202,7 @@ onScopeDispose(reset);
       {{ $t("routeReview.local.reload") }}
     </button>
     <button
-      v-else-if="canRefresh"
+      v-else-if="canRefresh && !polling"
       class="button"
       type="button"
       :disabled="pending || loading"
