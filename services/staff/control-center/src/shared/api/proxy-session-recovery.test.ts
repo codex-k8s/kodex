@@ -180,6 +180,8 @@ it.each([
   "/projects/prj_fixture/runs/new?chat=1&targetType=WORKFLOW&targetRef=wfl_z",
   "/chats/kodex?conversationRef=cnv_fixture",
   "/chats/kodex?sharedChat=ses_fixture",
+  "/?chatRoom=room_a-b_1",
+  "/me/model-accounts?sharedChat=list",
   "/projects/prj_fixture?chatRoom=room_example",
   "/projects/prj_fixture/chats/assistant?conversationRef=cnv_fixture",
   "/runs/run_fixture?chat=1&sessionRef=ses_fixture",

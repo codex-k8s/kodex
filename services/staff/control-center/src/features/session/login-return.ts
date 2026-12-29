@@ -1,6 +1,7 @@
 import {
   appendChatOverlayReturn,
   appendChatReturn,
+  homeChatReturn,
 } from "@/shared/lib/chat-return";
 
 const storageKey = "kodex.session.login-return";
@@ -26,6 +27,7 @@ export function safeLoginReturnPath(value?: string): string | undefined {
   const [location = ""] = value.split("#", 1);
   const queryIndex = location.indexOf("?");
   const path = queryIndex < 0 ? location : location.slice(0, queryIndex);
+  if (path === "/") return homeChatReturn(location.slice(path.length));
   if (
     path.length > 2048 ||
     !/^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\/?$/.test(path) ||

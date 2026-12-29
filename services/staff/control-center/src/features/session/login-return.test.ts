@@ -19,6 +19,7 @@ describe("Путь после входа", () => {
   it.each([
     "/chats/kodex?chatRoom=room_a-b_1",
     "/chats/kodex?sharedChat=ses_thread",
+    "/?chatRoom=room_a-b_1",
     "/projects/prj_fixture?chatRoom=list",
     "/projects/prj_fixture/runs/run_fixture?chatRoom=room_example&chat=1",
     "/chats/kodex?sharedChat=list",

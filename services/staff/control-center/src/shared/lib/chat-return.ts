@@ -69,3 +69,11 @@ export function appendChatOverlayReturn(
   )
     result.set("sharedChat", session);
 }
+
+// На главной допустимо только состояние чата. Остальные параметры могут
+// принадлежать провайдеру входа и не должны переходить в следующий сеанс.
+export function homeChatReturn(search: string): string | undefined {
+  const result = new URLSearchParams();
+  appendChatOverlayReturn(new URLSearchParams(search), result);
+  return result.size ? "/?" + result.toString() : undefined;
+}
