@@ -152,6 +152,8 @@ class ComponentEquivalence(NetworkTools, unittest.TestCase):
     actions = panel.ACTIVE
 
     def setUp(self):
+        self.yq = shutil.which("yq")
+        self.kubectl = shutil.which("kubectl")
         previous = os.umask(0o077)
         self.addCleanup(os.umask, previous)
         temporary = tempfile.TemporaryDirectory()
@@ -242,6 +244,12 @@ class ComponentEquivalence(NetworkTools, unittest.TestCase):
                 self.certificates()
             if key == "trust":
                 self.trust_manager(valid)
+            elif key == "identity":
+                import test_portable_component_identity
+                test_portable_component_identity.verify(self, self.yq, self.kubectl)
+            elif key == "management":
+                import test_portable_component_management
+                test_portable_component_management.verify(self, self.yq)
             elif key == "secrets":
                 import test_portable_component_secrets
                 test_portable_component_secrets.verify(self, valid)
