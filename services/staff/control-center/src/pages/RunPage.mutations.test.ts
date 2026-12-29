@@ -226,6 +226,10 @@ async function page(
     >;
     command(action: "CANCEL" | "RETRY"): Promise<void>;
     actionRun: Ref<Run | undefined>;
+    chatReviewRoute: Ref<
+      | { path: string; query: { gateRef: string; projectRef: string } }
+      | undefined
+    >;
     retryAlternative: Ref<{ path: object } | undefined>;
     continueRun(): Promise<void>;
     submitChat(mode?: WorkMessageMode): Promise<void>;
@@ -1398,9 +1402,8 @@ it("после отзыва права сбрасывает вложения и 
   );
 });
 
-async function graphReview() {
-  const { state, platform } = await page("WAITING_HUMAN");
-  const gate = {
+function textReviewGate(): OwnerGate {
+  return {
     ref: "gate_text",
     runRef: "run_one",
     projectRef: "project_one",
@@ -1412,6 +1415,75 @@ async function graphReview() {
     nextActions: ["RESOLVE_GATE"],
     allowedDecisions: ["APPROVE", "REQUEST_CHANGES", "REJECT"],
   } as OwnerGate;
+}
+
+it("связывает решение с текущим запуском чата и скрывает ссылку при смене контекста", async () => {
+  const gate = {
+    ...textReviewGate(),
+    ref: "gate_current",
+    runRef: "run_current",
+  };
+  const { state, platform, router } = await page("SUCCEEDED", {
+    fullChat: true,
+    prepare(anchor) {
+      anchor.gateRefs = ["gate_text"];
+      const current: Run = {
+        ...anchor,
+        ref: gate.runRef,
+        rootRunRef: gate.runRef,
+        state: "WAITING_HUMAN",
+        gateRefs: [gate.ref],
+      };
+      readLogicalChat.mockResolvedValue({
+        work: {
+          rootRunRef: anchor.ref,
+          latestRunRef: current.ref,
+          state: current.state,
+          projectRef: current.projectRef,
+          executionRootRefs: [anchor.ref, current.ref],
+          sessions: [],
+        },
+        executions: [anchor, current].map((run) => ({
+          run,
+          graph: { runRef: run.ref, nodes: [] },
+          events: [],
+        })),
+      });
+    },
+  });
+  platform.gates.gate_text = textReviewGate();
+  await vi.waitFor(() => expect(state.actionRun.value?.ref).toBe(gate.runRef));
+  expect(state.chatReviewRoute.value).toBeUndefined();
+  platform.gates[gate.ref] = gate;
+  expect(state.chatReviewRoute.value).toEqual({
+    path: "/decisions",
+    query: { gateRef: gate.ref, projectRef: gate.projectRef },
+  });
+  for (const change of [
+    { state: "APPROVED" },
+    { nextActions: [] },
+    { allowedDecisions: [] },
+    { textReview: undefined },
+    { projectRef: "project_other" },
+    { runRef: "run_one" },
+    { organizationRef: "org_other" },
+  ] satisfies Partial<OwnerGate>[]) {
+    platform.gates[gate.ref] = { ...gate, ...change };
+    expect(state.chatReviewRoute.value).toBeUndefined();
+  }
+  platform.gates[gate.ref] = gate;
+  if (!platform.bootstrap) throw new Error("Missing test owner");
+  platform.bootstrap.supportViewRef = "support_view";
+  expect(state.chatReviewRoute.value).toBeUndefined();
+  delete platform.bootstrap.supportViewRef;
+  expect(state.chatReviewRoute.value?.query.gateRef).toBe(gate.ref);
+  await router.replace({ query: { chat: "1", sessionRef: "session_other" } });
+  expect(state.chatReviewRoute.value).toBeUndefined();
+});
+
+async function graphReview() {
+  const { state, platform } = await page("WAITING_HUMAN");
+  const gate = textReviewGate();
   platform.gates[gate.ref] = gate;
   state.markReview(gate, true);
   const decide = vi.spyOn(platform, "decide").mockResolvedValue(gate);

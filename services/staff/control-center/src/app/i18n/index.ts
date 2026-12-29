@@ -3396,6 +3396,7 @@ const ru = {
       REJECT: "Текст отклонён.",
       REQUEST_CHANGES: "Нужно доработать текст.",
     },
+    openTextReview: "Открыть текст для согласования",
     textReviewPending:
       "Запрос принят. Для внешних действий потребуется отдельное разрешение.",
     textReviewAfterReply:
@@ -9992,6 +9993,7 @@ const en = {
       REJECT: "Text rejected.",
       REQUEST_CHANGES: "The text needs changes.",
     },
+    openTextReview: "Open text for review",
     textReviewPending:
       "Request received. External actions require separate permission.",
     textReviewAfterReply:

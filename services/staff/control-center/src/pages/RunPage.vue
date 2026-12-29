@@ -2441,6 +2441,63 @@ const refreshProblem = computed(() =>
       platform.problems.artifacts)
     : undefined,
 );
+// Адрес чата может указывать на первый запуск. Ссылку даёт только открытая
+// редакция из текущего исполнения с действующим правом ответа в этой сессии.
+const chatReviewRoute = computed(() => {
+  const current = actionRun.value;
+  const owner = platform.bootstrap;
+  if (
+    !fullChat.value ||
+    supportReadOnly ||
+    supportViewRef() ||
+    owner?.supportViewRef ||
+    !owner?.organizationRef ||
+    !current?.projectRef ||
+    current.projectRef !== logicalChat.value?.work.projectRef ||
+    current.ref !== current.rootRunRef ||
+    current.target.type !== "AGENT" ||
+    current.source !== "CONTROL_CENTER" ||
+    !owner.currentUser.ref ||
+    current.initiator.ref !== owner.currentUser.ref ||
+    current.state !== "WAITING_HUMAN" ||
+    (selectedChatSessionRef.value &&
+      selectedChatSessionRef.value !== current.sessionRef) ||
+    unresolvedSession.value ||
+    targetReadProblem.value ||
+    platform.runReadDenials.has(current.ref) ||
+    platform.runProblems[current.ref] ||
+    platform.problems.gates
+  )
+    return undefined;
+  const known = platform.runs[current.ref];
+  if (
+    known &&
+    known.version >= current.version &&
+    known.state !== current.state
+  )
+    return undefined;
+  const reviews = current.gateRefs.filter((ref) => {
+    const gate = platform.gates[ref];
+    return (
+      gate?.ref === ref &&
+      gate.textReview &&
+      gate.runRef === current.ref &&
+      gate.projectRef === current.projectRef &&
+      hasValidGateScope(gate, owner.organizationRef) &&
+      gate.state === "OPEN" &&
+      gate.nextActions.includes("RESOLVE_GATE") &&
+      gate.allowedDecisions.length > 0
+    );
+  });
+  const [gateRef] = reviews;
+  if (reviews.length === 1 && gateRef) {
+    return {
+      path: "/decisions",
+      query: { gateRef, projectRef: current.projectRef },
+    };
+  }
+  return undefined;
+});
 const refreshKey = computed(() => {
   const rootRef = graph.value?.runRef ?? run.value?.rootRunRef ?? runRef.value;
   return authoritativeRunRefreshKey(run.value, platform.events[rootRef] ?? {});
@@ -3699,6 +3756,14 @@ onBeforeUnmount(() => {
             @select-session="selectActivitySession"
           >
             <template #composer>
+              <div v-if="chatReviewRoute" class="run-chat-actions">
+                <RouterLink
+                  class="button button--primary"
+                  :to="chatReviewRoute"
+                >
+                  {{ $t("runs.openTextReview") }}
+                </RouterLink>
+              </div>
               <SessionArchiveStatus
                 v-if="
                   !supportReadOnly &&
