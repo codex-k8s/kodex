@@ -728,6 +728,31 @@ it.each([true, false])(
   },
 );
 
+it.each(["RUNNING", "QUEUED"] as const)(
+  "при потере связи с исполнителем %s предлагает сверить состояние без повторного запуска",
+  async (runState) => {
+    const { state, platform } = await page(runState);
+    const run = platform.runs.run_one;
+    if (!run) throw new Error("Synthetic run is missing");
+    readChatRecipient.mockResolvedValueOnce({
+      ...run,
+      nextActions: ["OPEN"],
+      sessionReadiness: {
+        sessionRef: run.sessionRef,
+        storageState: "INITIALIZING",
+        reason: "WORKSPACE_WRITER_UNCONFIRMED",
+      },
+    });
+    state.openActivity();
+    await vi.waitFor(() =>
+      expect(state.continuationNotice.value).toEqual({
+        message: "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
+        action: "REFRESH",
+      }),
+    );
+  },
+);
+
 it.each([
   [
     "WORKSPACE_WRITER_UNCONFIRMED",

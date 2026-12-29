@@ -17,8 +17,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// TestWorkspaceWriterRecoveryComponent interrupts the first bound turn using a disposable lease clock.
-// TestWorkspaceWriterRecoveryComponent прерывает первый ход после BIND с помощью часов одноразовой аренды.
+// TestWorkspaceWriterRecoveryComponent interrupts the first bound turn by lease expiry or a controller report.
+// TestWorkspaceWriterRecoveryComponent прерывает первый ход после BIND по истечении аренды или по отчёту контроллера.
 func TestWorkspaceWriterRecoveryComponent(t *testing.T) {
 	t.Run("startup_timeout", func(t *testing.T) {
 		runWorkspaceWriterOwnerComponent(t, false, "startup-timeout")
@@ -28,6 +28,12 @@ func TestWorkspaceWriterRecoveryComponent(t *testing.T) {
 	})
 	t.Run("gate_before_checkpoint", func(t *testing.T) {
 		runWorkspaceWriterOwnerComponent(t, false, "gate-before-checkpoint")
+	})
+	t.Run("provider_before_checkpoint", func(t *testing.T) {
+		runWorkspaceWriterOwnerComponent(t, false, "provider-before-checkpoint")
+	})
+	t.Run("evicted_before_checkpoint", func(t *testing.T) {
+		runWorkspaceWriterOwnerComponent(t, false, "evicted-before-checkpoint")
 	})
 }
 
@@ -85,7 +91,7 @@ func assertWorkspaceRetryBlocked(t *testing.T, ctx context.Context, service *pla
 func testExpiredWorkspaceWriter(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, pool *pgxpool.Pool,
 	owner, worker, observer value.Principal, input command.WorkspaceObservationInput, ack runtimecontract.WorkspaceWriterAcknowledgement,
 	item map[string]any, binding *runtimecontract.WorkspaceStorageBinding, run entity.Run, execute func(command.Kind, value.Principal, string, any) command.Result,
-	waitingConnection string,
+	waitingConnection, scenario string,
 ) {
 	t.Helper()
 	expectedState := "RUNNING"
@@ -102,7 +108,17 @@ func testExpiredWorkspaceWriter(t *testing.T, ctx context.Context, repository *R
 		expectedState = "WAITING_HUMAN"
 	}
 	var expiry time.Time
-	if err := pool.QueryRow(ctx, queryAssistantCurrentConfigurationExpire, input.LeaseRef).Scan(&expiry); err != nil {
+	interrupted := scenario == "evicted-before-checkpoint" || scenario == "provider-before-checkpoint"
+	if interrupted {
+		code, summary := "RUNTIME_UNAVAILABLE", "i18n:RUNTIME_ENVIRONMENT_EVICTED"
+		if scenario == "provider-before-checkpoint" {
+			code, summary = "PROVIDER_UNAVAILABLE", "i18n:RUNTIME_PROVIDER_UNAVAILABLE"
+		}
+		execute(command.CompleteExecution, worker, scenario, command.CompleteExecutionInput{
+			LeaseRef: input.LeaseRef, Fence: input.Fence, Generation: input.Generation,
+			SafeErrorCode: code, ResultSummary: summary,
+		})
+	} else if err := pool.QueryRow(ctx, queryAssistantCurrentConfigurationExpire, input.LeaseRef).Scan(&expiry); err != nil {
 		t.Fatal("expire disposable lease", err)
 	}
 	claim := command.LeaseInput{WorkloadInstance: "workspace-owner-controller", Limit: 1}
@@ -122,6 +138,52 @@ func testExpiredWorkspaceWriter(t *testing.T, ctx context.Context, repository *R
 	if err != nil || read.State != expectedState || !hasWriterState(graph, "QUEUED") {
 		t.Fatalf("expiry lost queued turn: %s, nodes=%d, %v", read.State, len(graph.Nodes), err)
 	}
+	approve := func() {
+		if len(execute(command.ClaimExecution, worker, "before-decision", claim).RuntimeItems) != 0 {
+			t.Fatal("workspace recovery claimed a waiting execution")
+		}
+		gate, err := service.GetOwnerGate(ctx, owner, stringMap(invocation, "gateRef"))
+		if err != nil || gate.State != "OPEN" {
+			t.Fatal("workspace recovery changed a pending decision", err)
+		}
+		if _, err := service.Execute(ctx, command.Command{Kind: command.ResolveOwnerGate, Principal: owner,
+			Mutation: value.Mutation{ExpectedVersion: &gate.Version, IdempotencyKey: "workspace-approve"},
+			Payload:  command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"},
+		}); err != nil {
+			t.Fatal("decision was lost after workspace recovery", err)
+		}
+		_, _, gateway := resolveIntegrationEffectTestPrincipals(t, ctx, repository)
+		if claims, err := service.ClaimIntegrationInvocations(ctx, gateway, "workspace-gateway", 1); err != nil || len(claims) != 0 {
+			t.Fatal("missing initial checkpoint authorized a write", err)
+		}
+	}
+	if invocation != nil {
+		blocked := input
+		blocked.Phase, blocked.BlockReason = runtimecontract.WorkspaceObserveBlocked, "POD_MISSING"
+		blocked.PodUID, blocked.PVCUID = "", ""
+		for range 2 {
+			report := execute(command.ObserveWorkspace, observer, "missing-before-decision", blocked)
+			if stringMap(report.Runtime, "workspaceStorageState") != "BLOCKED" {
+				t.Fatal("missing pod prematurely released the workspace")
+			}
+		}
+		gate, err := service.GetOwnerGate(ctx, owner, stringMap(invocation, "gateRef"))
+		if err != nil || gate.State != "OPEN" {
+			t.Fatal("missing pod changed the decision", err)
+		}
+		if interrupted {
+			approve()
+			if len(execute(command.ClaimExecution, worker, "after-approval-before-join", claim).RuntimeItems) != 0 {
+				t.Fatal("approval replaced an unconfirmed writer")
+			}
+			held, err := service.GetRun(ctx, owner, run.Ref)
+			if err != nil || (held.State != "RUNNING" && held.State != "QUEUED") || held.SessionReadiness == nil ||
+				held.SessionReadiness.Reason != "WORKSPACE_WRITER_UNCONFIRMED" {
+				t.Fatalf("unconfirmed writer missing after approval: state=%s, err=%v", held.State, err)
+			}
+			expectedState = held.State
+		}
+	}
 	joined, err := runtimecontract.EncodeWorkspaceQuiescence(runtimecontract.WorkspaceQuiescence{
 		Schema: runtimecontract.WorkspaceQuiescenceSchema, Scope: ack.Scope, WorkspaceRef: ack.WorkspaceRef, Generation: ack.Generation, Writer: ack.Writer, Joined: true})
 	if err != nil {
@@ -138,24 +200,8 @@ func testExpiredWorkspaceWriter(t *testing.T, ctx context.Context, repository *R
 	execute(command.ObserveWorkspace, observer, "expired-released", released)
 	claimer := sessionArchivePrincipal(t, ctx, repository, "platform.session-archive.tasks.claim")
 	testWorkspaceCheckpointOwner(t, ctx, repository, service, pool, owner, claimer, binding, run.Ref, expectedState)
-	if invocation != nil {
-		if len(execute(command.ClaimExecution, worker, "after-release-before-decision", claim).RuntimeItems) != 0 {
-			t.Fatal("workspace release claimed a waiting execution")
-		}
-		gate, err := service.GetOwnerGate(ctx, owner, stringMap(invocation, "gateRef"))
-		if err != nil || gate.State != "OPEN" {
-			t.Fatal("workspace release changed a pending decision", err)
-		}
-		if _, err := service.Execute(ctx, command.Command{Kind: command.ResolveOwnerGate, Principal: owner,
-			Mutation: value.Mutation{ExpectedVersion: &gate.Version, IdempotencyKey: "workspace-approve"},
-			Payload:  command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"},
-		}); err != nil {
-			t.Fatal("decision was lost after workspace release", err)
-		}
-		_, _, gateway := resolveIntegrationEffectTestPrincipals(t, ctx, repository)
-		if claims, err := service.ClaimIntegrationInvocations(ctx, gateway, "workspace-gateway", 1); err != nil || len(claims) != 0 {
-			t.Fatal("missing initial checkpoint authorized a write", err)
-		}
+	if invocation != nil && !interrupted {
+		approve()
 	}
 	for _, key := range []string{"missing-checkpoint", "missing-checkpoint", "after-failure"} {
 		if len(execute(command.ClaimExecution, worker, key, claim).RuntimeItems) != 0 {

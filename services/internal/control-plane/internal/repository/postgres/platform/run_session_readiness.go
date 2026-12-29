@@ -35,12 +35,12 @@ func attachRunSessionReadiness(ctx context.Context, runner queryRunner, scope sc
 	}
 	read := &entity.RunSessionReadiness{}
 	task := &entity.RunSessionArchiveTask{}
-	var accountAvailable, earlierExecution, workspaceSnapshotFailed bool
+	var accountAvailable, earlierExecution, workspaceSnapshotFailed, blockedWriter bool
 	var nativeVersion string
 	if err := runner.QueryRow(ctx, queryRunSessionReadiness, pgx.StrictNamedArgs{
 		"organization_id": scope.organizationID, "run_ref": run.Ref, "session_ref": run.SessionRef,
 	}).Scan(&read.SessionRef, &read.StorageState, &nativeVersion, &accountAvailable, &earlierExecution, &workspaceSnapshotFailed,
-		&task.Ref, &task.Kind, &task.State, &task.Attempt, &task.MaximumAttempts, &task.SafeErrorCode); err != nil {
+		&task.Ref, &task.Kind, &task.State, &task.Attempt, &task.MaximumAttempts, &task.SafeErrorCode, &blockedWriter); err != nil {
 		return errs.ErrUnavailable
 	}
 	if read.SessionRef != run.SessionRef || len(read.SessionRef) < 8 || !validOverlayHistoryRef(read.SessionRef) || !validSessionReadinessStorage(read.StorageState) {
@@ -49,6 +49,8 @@ func attachRunSessionReadiness(ctx context.Context, runner queryRunner, scope sc
 	read.Reason = "NO_SESSION_BLOCKER"
 	if nativeVersion != "" && nativeVersion != runtimecontract.OpenCodeVersion {
 		read.Reason = "UNSUPPORTED_NATIVE_VERSION"
+	} else if blockedWriter {
+		read.Reason = "WORKSPACE_WRITER_UNCONFIRMED"
 	} else if read.StorageState != "LIVE" && read.StorageState != "UNTRACKED" {
 		read.Reason = "STORAGE_NOT_LIVE"
 	} else if workspaceSnapshotFailed {

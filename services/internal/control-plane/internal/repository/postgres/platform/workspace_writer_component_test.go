@@ -118,7 +118,7 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 	}
 	agent = *granted.Agent
 	var waitingConnection string
-	if preMain == "gate-before-checkpoint" {
+	if preMain == "gate-before-checkpoint" || preMain == "evicted-before-checkpoint" || preMain == "provider-before-checkpoint" {
 		connection := execute(command.CreateConnection, owner, "gate-connection", command.ConnectionInput{
 			DefinitionKey: "synthetic", Name: "Workspace journal", PublicConfiguration: map[string]any{"journal": "workspace"},
 		}).Connection
@@ -278,7 +278,7 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		return
 	}
 	if preMain == "expired-before-checkpoint" || waitingConnection != "" {
-		testExpiredWorkspaceWriter(t, ctx, repository, service, pool, owner, worker, observer, payload, ack, item, binding, *run, execute, waitingConnection)
+		testExpiredWorkspaceWriter(t, ctx, repository, service, pool, owner, worker, observer, payload, ack, item, binding, *run, execute, waitingConnection, preMain)
 		return
 	}
 	if preMain != "" && preMain != "snapshot-exhausted" {

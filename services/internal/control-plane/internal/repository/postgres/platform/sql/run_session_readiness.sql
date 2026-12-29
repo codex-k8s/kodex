@@ -24,7 +24,20 @@ SELECT session.ref, COALESCE(storage.state, 'UNTRACKED'), COALESCE(storage.nativ
        ),
        control_plane.session_workspace_snapshot_failed(session.organization_id, session.project_id, session.id),
        COALESCE(task.ref, ''), COALESCE(task.kind, ''), COALESCE(task.state, ''),
-       COALESCE(task.attempt, 0), COALESCE(task.maximum_attempts, 0), COALESCE(task.safe_error_code, '')
+       COALESCE(task.attempt, 0), COALESCE(task.maximum_attempts, 0), COALESCE(task.safe_error_code, ''),
+       run.state IN ('RUNNING','QUEUED') AND EXISTS (
+           SELECT 1
+           FROM control_plane.session_workspace_storage workspace
+           JOIN control_plane.runtime_leases writer ON writer.id = workspace.writer_lease_id
+             AND writer.organization_id = workspace.organization_id AND writer.run_id = run.id
+           JOIN control_plane.run_nodes pending ON pending.id = writer.node_id
+             AND pending.organization_id = run.organization_id AND pending.run_id = run.id
+             AND pending.agent_id = workspace.agent_id AND pending.type = 'AGENT_EXECUTION'
+             AND pending.state = 'QUEUED'
+           WHERE workspace.organization_id = run.organization_id AND workspace.session_id = session.id
+             AND workspace.project_id = run.project_id AND workspace.state = 'BLOCKED'
+             AND NOT workspace.writer_released
+       )
 FROM control_plane.runs run
 JOIN control_plane.sessions session ON session.id = run.session_id AND session.organization_id = run.organization_id
 LEFT JOIN control_plane.session_storage storage ON storage.session_id = session.id AND storage.organization_id = run.organization_id

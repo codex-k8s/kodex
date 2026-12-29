@@ -1408,7 +1408,11 @@ const continuationNotice = computed<
   )
     return {
       message: "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
-      action: "START_NEW",
+      action:
+        activityTarget.value.state === "RUNNING" ||
+        activityTarget.value.state === "QUEUED"
+          ? "REFRESH"
+          : "START_NEW",
     };
   if (workspaceSendBlocked.value)
     return { message: workspaceSnapshotMessage, action: "START_NEW" };
