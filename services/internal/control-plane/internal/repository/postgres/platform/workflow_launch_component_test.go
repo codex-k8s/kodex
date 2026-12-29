@@ -1446,8 +1446,9 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 				if state, _, _, _, leases, turns := proof(grandchild.Ref); state != "CANCELLED" || leases != 0 || turns != 0 {
 					t.Fatal("parent cancellation left nested required root")
 				}
-				cancelled := read(parent.Ref)
-				retried := execute(command.RetryRun, owner, scenario+"-retry", command.RunCommandInput{RunRef: parent.Ref}, &cancelled.Version).Run
+				// Reject both commands until the cancelled writer returns its checkpoint.
+				// До получения снимка от отменённого исполнителя запрещены и повтор, и новый ход.
+				assertWorkspaceRetryBlocked(t, ctx, service, owner, *parent, "WORKSPACE_WRITER_UNCONFIRMED")
 				parked := execute(command.ClaimExecution, worker, scenario+"-retry-before-stop-proof", command.LeaseInput{WorkloadInstance: "workflow-launch-fixture", Limit: 1}, nil)
 				if len(parked.RuntimeItems) != 0 {
 					t.Fatal("retry replaced the original native writer before its stop proof")
@@ -1456,6 +1457,8 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 				if stopped.Run == nil || stopped.Run.State != "CANCELLED" || stopped.Runtime["nativeCheckpointRecorded"] != true {
 					t.Fatal("stop proof did not settle the original native writer")
 				}
+				cancelled := read(parent.Ref)
+				retried := execute(command.RetryRun, owner, scenario+"-retry", command.RunCommandInput{RunRef: parent.Ref}, &cancelled.Version).Run
 				retryChild := launch(scenario+"-retry-launch", claim(scenario+"-retry-claim", retried.Ref)).Run
 				if retryChild.Ref == child.Run.Ref || retried.Ref == parent.Ref {
 					t.Fatal("retry reused old required origin")
