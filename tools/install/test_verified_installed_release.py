@@ -132,7 +132,7 @@ class VerifiedInstalledReleaseTest(unittest.TestCase):
         source.touch(mode=0o600)
         profile = dict(schema="kodex.update-source/v1", repository=repository, channel="rc",
                        publicKey=str(self.public), signerSHA256=self.signer, nodePull=REGISTRY["node_pull"],
-                       repositoryPrefix=REGISTRY["repository_prefix"])
+                       sourceRegistry=REGISTRY["push"], repositoryPrefix=REGISTRY["repository_prefix"])
         source.write_text(json.dumps(profile))
         evidence = json.loads(self.evidence.read_bytes())
         del evidence["publicKey"], evidence["signerSHA256"]

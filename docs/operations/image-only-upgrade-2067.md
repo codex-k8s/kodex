@@ -4,7 +4,7 @@ title: Обновление immutable images без повторного bootstr
 type: runbook
 status: approved
 owner: developer
-version: 1.14.1
+version: 1.14.2
 updated: 2026-12-29
 ---
 
@@ -266,6 +266,9 @@ Node.js, доверенная поставка и доступ к публичн
 Имя репозитория GitHub указывайте в нижнем регистре. Для файла токена
 нужны те же права `0600` и владелец, что у профиля. Профиль, ключ и
 файл токена нельзя брать из каталога скачанного комплекта.
+Если материализатор загружает образы по другому адресу, чем узлы,
+укажите `sourceRegistry` из `registry.push` отдельно от `nodePull`.
+По умолчанию обе точки доступа должны совпадать с `nodePull`.
 
 ```json
 {
@@ -274,6 +277,7 @@ Node.js, доверенная поставка и доступ к публичн
   "channel": "rc",
   "publicKey": "/opt/kodex/trust/issuer.pem",
   "signerSHA256": "<отпечаток из 64 шестнадцатеричных цифр>",
+  "sourceRegistry": "push.example.invalid",
   "nodePull": "registry.example.invalid",
   "repositoryPrefix": "kodex",
   "gitTokenFile": "/opt/kodex/trust/github-read"

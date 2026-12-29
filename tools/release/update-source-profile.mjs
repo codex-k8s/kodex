@@ -4,6 +4,7 @@ import { dirname, isAbsolute, sep } from "node:path";
 import { latestUpdateTag, updateRepository } from "./update-manifest.mjs";
 
 const rejected = "UPDATE_SOURCE_PROFILE_REJECTED";
+const registryHost = /^(?:[a-z0-9][a-z0-9-]*\.)+[a-z0-9][a-z0-9-]*(?::443)?$/u;
 
 export function checkedRepository(value) {
   if (typeof value !== "string" || !/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/[a-z0-9][a-z0-9._-]{0,99}$/u.test(value) ||
@@ -29,6 +30,7 @@ export function readSourceProfile(values, readFile) {
   const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const data = JSON.parse(text);
   const fields = ["schema", "repository", "channel", "publicKey", "signerSHA256", "nodePull", "repositoryPrefix"];
+  if (data?.sourceRegistry !== undefined) fields.push("sourceRegistry");
   if (data?.gitTokenFile !== undefined) fields.push("gitTokenFile");
   const compact = text.replace(/"(?:[^"\\]|\\.)*"|[ \t\r\n]+/gu, (part) => part.startsWith('"') ? part : "");
   if (compact !== JSON.stringify(data) || data?.schema !== "kodex.update-source/v1" ||
@@ -37,7 +39,7 @@ export function readSourceProfile(values, readFile) {
       (values.channel !== undefined && values.channel !== data.channel) ||
       (values.tag !== undefined && data.channel === "stable" && latestUpdateTag([values.tag], "stable") !== values.tag) ||
       !exactPath(data.publicKey) || (data.gitTokenFile !== undefined && !isAbsolute(data.gitTokenFile)) ||
-      !/^(?:[a-z0-9][a-z0-9-]*\.)+[a-z0-9][a-z0-9-]*(?::443)?$/u.test(data.nodePull) ||
+      !registryHost.test(data.nodePull) || !registryHost.test(data.sourceRegistry ?? data.nodePull) ||
       !/^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*$/u.test(data.repositoryPrefix))
     throw new Error(rejected);
   const sources = [values.bundle, values.directory, values.manifest && dirname(values.manifest)];
@@ -73,7 +75,8 @@ export function assertSourceRegistry(profile, lock) {
   if (!profile) return;
   const { nodePull, repositoryPrefix } = profile;
   const base = nodePull + "/" + repositoryPrefix + "/";
-  if (lock.registry?.node_pull !== nodePull || lock.registry?.repository_prefix !== repositoryPrefix ||
+  if (lock.registry?.push !== (profile.sourceRegistry ?? nodePull) ||
+      lock.registry?.node_pull !== nodePull || lock.registry?.repository_prefix !== repositoryPrefix ||
       !lock.external_images?.every((image) => image.pull_ref === base + image.component + "@" + image.digest))
     throw new Error("UPDATE_SOURCE_REGISTRY_REJECTED");
 }

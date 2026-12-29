@@ -649,7 +649,7 @@ test("приватный форк проходит чтение, подгото�
   const config = {
     schema: "kodex.update-source/v1", repository, channel: "rc",
     publicKey: put("reader.pem", input.publicKeyPEM), signerSHA256: input.expectedKeySHA256,
-    nodePull: "registry.example.invalid", repositoryPrefix: "kodex",
+    sourceRegistry: "push.example.invalid", nodePull: "registry.example.invalid", repositoryPrefix: "kodex",
     gitTokenFile: put("read-only", "fixture-read"),
   };
   const configure = (changes = {}) => put("source.json", JSON.stringify({ ...config, ...changes }));
@@ -724,6 +724,11 @@ test("приватный форк проходит чтение, подгото�
   assert.deepEqual(readFileSync(verify["output-lock"]), input.releaseLock);
   verify["output-lock"] = join(directory, "rejected.json");
   assert.equal(run("stage", stage, { FIXTURE_MOVED: "yes" }).stderr.trim(), "UPDATE_TAG_CHANGED");
+  for (const sourceRegistry of [undefined, "another.example.invalid"]) {
+    configure({ sourceRegistry });
+    assert.equal(run("acquire", acquire).stderr.trim(), "UPDATE_SOURCE_REGISTRY_REJECTED");
+    assert.equal(run("verify-stage", verify).stderr.trim(), "UPDATE_SOURCE_REGISTRY_REJECTED");
+  }
   configure({ nodePull: "another.example.invalid" });
   assert.equal(success(run("status", scheduled)).status, "CONFIGURATION_CHANGED");
   assert.equal(run("stage", stage).status, 1);
