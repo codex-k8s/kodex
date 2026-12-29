@@ -11,13 +11,16 @@ import (
 // localCatalogEntry projects only bounded provider claims. Pricing, descriptions and endpoint links are ignored.
 // localCatalogEntry выбирает только ограниченные сведения. Цены, описания и ссылки на адреса пропускаются.
 type localCatalogEntry struct {
-	ID           string   `json:"id"`
-	Context      *int32   `json:"context_window_tokens"`
-	Length       *int32   `json:"context_length"`
-	Output       *int32   `json:"maximum_output_tokens"`
-	Completion   *int32   `json:"max_output_tokens"`
-	Inputs       []string `json:"input_modalities"`
-	Outputs      []string `json:"output_modalities"`
+	ID         string   `json:"id"`
+	Context    *int32   `json:"context_window_tokens"`
+	Length     *int32   `json:"context_length"`
+	Output     *int32   `json:"maximum_output_tokens"`
+	Completion *int32   `json:"max_output_tokens"`
+	Inputs     []string `json:"input_modalities"`
+	Outputs    []string `json:"output_modalities"`
+	Meta       struct {
+		Context *int32 `json:"n_ctx"`
+	} `json:"meta"`
 	Architecture struct {
 		Inputs  []string `json:"input_modalities"`
 		Outputs []string `json:"output_modalities"`
@@ -56,12 +59,31 @@ func chatEntries(items []localServerEntry) []localCatalogEntry {
 	return entries
 }
 
+// matchingCatalogMirror accepts llama-server's parallel model list only when it describes the same IDs.
+// matchingCatalogMirror принимает второй список llama-server только при совпадении идентификаторов.
+func matchingCatalogMirror(data []localCatalogEntry, raw json.RawMessage) bool {
+	var mirror []struct {
+		Name  string `json:"name"`
+		Model string `json:"model"`
+		Type  string `json:"type"`
+	}
+	if len(data) > maximumCatalogModels || json.Unmarshal(raw, &mirror) != nil || len(data) != len(mirror) {
+		return false
+	}
+	for i, entry := range mirror {
+		if entry.Type != "model" || entry.Model != data[i].ID || entry.Name != data[i].ID {
+			return false
+		}
+	}
+	return true
+}
+
 // localCatalogModels reads one complete /models response without following any next link or exporting free text.
 // localCatalogModels читает один полный ответ /models без перехода по ссылкам и передачи произвольного текста.
 func localCatalogModels(body, key []byte) ([]CatalogModel, bool) {
 	var listing struct {
 		Data    []localCatalogEntry `json:"data"`
-		Models  []localServerEntry  `json:"models"`
+		Models  json.RawMessage     `json:"models"`
 		HasMore bool                `json:"has_more"`
 		Next    string              `json:"next"`
 		Cursor  string              `json:"next_cursor"`
@@ -72,11 +94,14 @@ func localCatalogModels(body, key []byte) ([]CatalogModel, bool) {
 	if len(key) == 0 || bytes.Contains(body, key) || json.Unmarshal(body, &listing) != nil || listing.HasMore || listing.Next != "" || listing.Cursor != "" || listing.Links.Next != "" {
 		return nil, false
 	}
-	if listing.Models != nil {
-		if listing.Data != nil || len(listing.Models) > maximumCatalogModels {
+	if listing.Data == nil {
+		var native []localServerEntry
+		if json.Unmarshal(listing.Models, &native) != nil || len(native) > maximumCatalogModels {
 			return nil, false
 		}
-		listing.Data = chatEntries(listing.Models)
+		listing.Data = chatEntries(native)
+	} else if listing.Models != nil && !matchingCatalogMirror(listing.Data, listing.Models) {
+		return nil, false
 	}
 	if len(listing.Data) == 0 || len(listing.Data) > maximumCatalogModels {
 		return nil, false
@@ -91,6 +116,9 @@ func localCatalogModels(body, key []byte) ([]CatalogModel, bool) {
 		}
 		if entry.Context == nil {
 			entry.Context = entry.Top.Context
+		}
+		if entry.Context == nil {
+			entry.Context = entry.Meta.Context
 		}
 		if entry.Output == nil {
 			entry.Output = entry.Completion

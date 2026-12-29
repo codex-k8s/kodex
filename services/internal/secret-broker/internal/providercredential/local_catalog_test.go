@@ -96,3 +96,32 @@ func TestLocalNativeModelList(t *testing.T) {
 		}
 	}
 }
+
+// TestLlamaDualCatalog checks both projections of one llama-server response and the live slot size.
+// TestLlamaDualCatalog проверяет две проекции одного ответа llama-server и рабочий размер контекста.
+func TestLlamaDualCatalog(t *testing.T) {
+	key := []byte("fixture-secret")
+	const body = `{
+	  "models":[{"name":"office","model":"office","type":"model","capabilities":["completion","multimodal"]}],
+	  "object":"list",
+	  "data":[{"id":"office","object":"model","owned_by":"llamacpp","meta":{"n_ctx":8192,"n_ctx_train":131072},
+		"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}}]
+	}`
+	models, ok := localCatalogModels([]byte(body), key)
+	if !ok || len(models) != 1 || models[0].ID != "office" || models[0].ContextWindowTokens == nil ||
+		*models[0].ContextWindowTokens != 8192 || models[0].MaximumOutputTokens != nil ||
+		!slices.Equal(models[0].InputModalities, []string{"text", "image"}) {
+		t.Fatal("expected a single model with the configured slot size")
+	}
+	for _, changed := range []string{
+		strings.Replace(body, `"model":"office"`, `"model":"other"`, 1),
+		strings.Replace(body, `"name":"office"`, `"name":"other"`, 1),
+		strings.Replace(body, `"type":"model"`, `"type":"llm"`, 1),
+		strings.Replace(body, `"models":[`, `"models":[{},`, 1),
+		strings.Replace(body, `"n_ctx":8192`, `"n_ctx":-1`, 1),
+	} {
+		if _, ok := localCatalogModels([]byte(changed), key); ok {
+			t.Fatal("accepted inconsistent projections or invalid context")
+		}
+	}
+}
