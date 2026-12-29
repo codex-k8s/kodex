@@ -4,8 +4,8 @@ title: Аудит и приёмка сессий, моделей, уведомл
 type: acceptance
 status: approved
 owner: qa
-version: 0.1.5
-updated: 2026-12-29
+version: 0.1.6
+updated: 2026-12-30
 ---
 
 # Аудит перед разработкой
@@ -480,3 +480,122 @@ KODEX_TEST_POSTGRES_STORAGE=ram KODEX_CONTROL_PLANE_TEST_GO_PARALLELISM=1 ./scri
 настоящей ноде и платные API. В runner пропущены две проверки с отдельным
 контейнером и тяжёлая проверка публикации средствами ядра. Сведения выше
 о прошлых версиях и неудачном продолжении после отмены остаются в силе.
+
+## Отдельная проверка #2149 и #2352 от 30.12.2026
+
+Ревизия `22fe3f54ca6a144abc653ced8a46ce6bd8a04c1a`. Проверки выполнялись на Linux/amd64 с Go 1.26.12.
+Для них использовались временные файлы, отдельные процессы и синтетические
+данные. Состояние рабочей установки не менялось. С `-race` прошли восемь
+целевых тестов runner, одиннадцать тестов контроллера и пять проверок
+`runtimecontract`. Для изменённых пакетов Go прошёл `go vet -race`.
+Особенности отдельной проверки PostgreSQL указаны ниже.
+
+### #2149. Отказ после завершения модели
+
+[Тест runner](../../services/jobs/agent-runner/internal/app/workspace_cancel_completion_test.go)
+выполняет `runTurn` в отдельном процессе. Вход модели и отказ исполнителя
+синтетические. Обратный вызов принимает локальный тестовый сервер с TLS.
+Прикладной процесс заканчивает работу до удаления файла stderr.
+
+| Проверка | Итог |
+| --- | --- |
+| Модель завершилась успешно, исполнитель не подтвердил остановку | PASS. Один вызов модели и один итоговый запрос. Ещё до него в файле записаны только схема `kodex.workspace-quiescence-failure.v1` и этап `EXECUTOR_JOIN`. В итоговом запросе передан `RUNTIME_UNAVAILABLE`. |
+| Удаление журнала | PASS. После выхода дочернего процесса родитель подтвердил наличие сообщения об отказе в stderr, удалил журнал и проверил его отсутствие. По файлу завершения он прочитал точный этап. Декодер положительного свидетельства отклонил запись. |
+| Отдельный контейнер с UID 10001 | PASS. Использован штатный путь `/dev/termination-log` с отдельным файлом, который подставляет тест. Контейнер работал с выключенной внешней сетью, файловой системой только для чтения и без дополнительных полномочий. После удаления контейнера на хосте проверены те же два поля. |
+| Отказ записи и защита прежнего результата | PASS. [Проверки файла](../../services/jobs/agent-runner/internal/app/workspace_quiescence_diagnostic_test.go) охватывают все шесть этапов из задачи, неизвестное значение, непустой файл с положительной записью, ссылки и неподходящие дескрипторы. Отказ записи не меняет исходный сбой и не повторяет ход. |
+| Удержание рабочей папки | PASS. [Контроллер](../../services/internal/runtime-controller/internal/workload/workspace_pod_test.go) отвергает ту же диагностику даже при коде завершения 0 и подтверждённой остановке остальных контейнеров. Защита Pod от удаления остаётся. Отдельная положительная запись принимается. Клиент Kubernetes тестовый. |
+
+Порядок воспроизведения для одноразового контейнера с локально доступным
+образом и Docker через локальный сокет. Временный каталог закрыт для других
+пользователей. Отдельные точки монтирования одного файла позволяют тесту
+проверить его происхождение до записи.
+
+```bash
+(
+set -euo pipefail
+export GOWORK=off GOMAXPROCS=2
+d=$(mktemp -d /tmp/kodex-join.XXXXXXXX)
+trap 'rm -f -- "$d/runner.test" "$d/termination"; rmdir "$d"' EXIT
+go -C services/jobs/agent-runner test -race -p 1 -c -o "$d/runner.test" ./internal/app
+image=python@sha256:516b51cb9db2ef061e465c803e50f64361b82cefd91e525b889b967b83e83527
+chmod 0555 "$d/runner.test"
+install -m 0666 /dev/null "$d/termination"
+docker run --rm --pull=never --network none --log-driver none --read-only \
+  --user 10001:10001 --security-opt no-new-privileges --cap-drop ALL \
+  --cpus=1 --memory=512m --pids-limit=64 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
+  --mount "type=bind,src=$d/runner.test,dst=/runner.test,readonly" \
+  --mount "type=bind,src=$d/termination,dst=/dev/termination-log" \
+  --mount "type=bind,src=$d/termination,dst=/synthetic-termination,readonly" \
+  -e KODEX_TEST_WORKSPACE_DIAGNOSTIC=container -e GOMAXPROCS=1 \
+  --entrypoint /runner.test "$image" \
+  -test.timeout=30s -test.run='^TestWorkspaceFailureAfterLogRemoval$' -test.v
+test "$(cat "$d/termination")" = '{"schema":"kodex.workspace-quiescence-failure.v1","stage":"EXECUTOR_JOIN"}'
+)
+```
+
+[Диагностика](../operations/opencode-native-sessions-2108.md)
+сохраняет этап отказа. Она не исправляет причину, не подтверждает остановку
+всех процессов записи и не открывает ранее заблокированную сессию.
+**NOT RUN** — выпуск неизменяемого образа runner, проверка установленной
+версии и чтение сообщения kubelet после ротации журналов на ноде.
+
+### #2352. Длительная загрузка в пустой кэш
+
+[Отдельный сценарий](../../scripts/tests/runtime-image-cold-2352.py) работает
+от обычного пользователя. Реестр Distribution 3.1.2 и containerd 2.4.2
+запускаются во временном каталоге с собственными хранилищем и сокетом.
+Временный TLS-сертификат проверяется на обоих соединениях. Прокси на
+loopback задерживает передачу остатка слоя на 59 секунд. Так можно повторить
+задержку из задачи независимо от скорости сети.
+
+| Проверка | Итог |
+| --- | --- |
+| Чтение из реестра | PASS. Перед загрузкой хранилище containerd пустое. `ctr content fetch` по точному дайджесту занял 59 226 мс. Прочитанные обратно манифест, конфигурация и слой совпали побайтно. Дайджест манифеста `sha256:8aa2ba70bc052dfece47393b17d125018420e5120fc586e23717f7bc1d1b3c63`. |
+| Передача результата контроллеру | PASS. [Тест контроллера](../../services/internal/runtime-controller/internal/workload/runtime_image_preparation_test.go) воспроизвёл измеренную длительность и дайджест с виртуальными часами и тестовым клиентом Kubernetes. На 31-й секунде старый порог не прервал подготовку. Новый экземпляр контроллера принял тот же Pod и свежую квитанцию. Квитанция, истёкшая во время чтения ноды, была отклонена. |
+| Отказы подготовки | PASS. В отдельной серии тестов контроллера проверены неверный образ, недоступность реестра, исчерпание срока, несоответствие ноды и неполное подтверждение. До допуска проверены отсутствие проекции данных доступа и ограничение команды подготовительного Pod. |
+| Статус очереди и полномочия | PASS. В PostgreSQL до готовности не выдавалась аренда выполнения. Смена ноды сохранила общий срок, гонку за продолжение выиграл один контроллер, итогом передачи стала одна попытка. Поздняя квитанция не возобновила отменённую работу. Исчерпание попыток не продублировало доставку сообщения. Истёкшая аренда до выдачи данных доступа была заменена с новым поколением. |
+
+В отдельном временном PostgreSQL прошли [две проверки подготовки](../../services/internal/control-plane/internal/repository/postgres/platform/runtime_image_preparation_component_test.go)
+и [проверка допуска записи](../../services/internal/control-plane/internal/repository/postgres/platform/runtime_writer_admission_component_test.go)
+за 22,772 с. В начале прогона HEAD был `22fe3f54c`. В пакете `platform`
+одновременно менялись запросы интеграций и тесты рабочей папки. Этот
+прогон не подтверждает чистую итоговую ревизию всей ветки.
+
+Для повтора нужны Python 3, OpenSSL, статический BusyBox в `/usr/bin/busybox`,
+containerd и ctr версии 2.4.2. Бинарный файл реестра можно взять из локального
+образа Distribution. Ниже Docker только создаёт остановленный контейнер для
+копирования файла. Новые сети и загрузка образов не требуются.
+
+```bash
+(
+set -euo pipefail
+d=$(mktemp -d /tmp/kodex-registry.XXXXXXXX)
+image=registry@sha256:ddf754342cfc8acc51a56d5d0ab6af06826461864460636d8bd5c546dab2a7b8
+id=$(docker create --pull=never --network none --read-only --cap-drop ALL \
+  --user 65534:65534 --entrypoint /bin/registry "$image" --version)
+trap 'docker rm -v "$id" >/dev/null; rm -f -- "$d/registry"; rmdir "$d"' EXIT
+docker cp "$id:/bin/registry" "$d/registry"
+python3 scripts/tests/runtime-image-cold-2352.py "$d/registry"
+)
+```
+
+Дополнительные прогоны для обоих сценариев выполняются из корня репозитория.
+
+```bash
+export GOWORK=off GOMAXPROCS=2
+go -C services/jobs/agent-runner test -race -p 1 -count=1 \
+  -run 'WorkspaceFailure|MissingExecutorJoin|WorkspacePublicationRequiresAcknowledgedExecutor' ./internal/app
+go -C libs/go/runtimecontract test -race -p 1 -count=1 -run 'TestWorkspace(Quiescence|Observation)|ImagePreparation' .
+go -C services/internal/runtime-controller test -race -p 1 -count=1 \
+  -run 'WorkspaceQuiescenceRequiresClosedRoleAndSidecars|RuntimeImagePreparation|ImagePreparationPolling|ResourceQueueObservation|PreparedWorkspace' ./internal/workload ./internal/app
+KODEX_TEST_POSTGRES_STORAGE=ram KODEX_TEST_POSTGRES_NETWORK=host \
+  KODEX_CONTROL_PLANE_TEST_GO_PARALLELISM=1 ./scripts/tests/control-plane-postgres-test.sh \
+  '^Test(RuntimeImagePreparationWorkMessage|RuntimeImagePreparation|RuntimePreparedWriterAdmission)Component$'
+```
+
+**NOT RUN** — [полный сценарий на холодной ноде](../operations/runtime-image-preparation-2352.md#ручная-проверка).
+В реестре использован тестовый образ с BusyBox. В этом опыте нет допуска
+пользовательского RoleImage, распаковки образа kubelet, запуска сотрудника
+с единственным итогом и отмены на фактической ноде. Восстановление после
+смены контроллера и ноды проверено на уровне компонентов. Прохождение всего
+пути в установленном Control Center предстоит проверить отдельно.
