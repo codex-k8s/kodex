@@ -143,9 +143,11 @@ def schema_details(review):
             elif source < upgrade.CHAT_ROOM_OUTPUTS_SCHEMA:
                 lines.append('Комплект добавляет выдачу результатов в общих беседах.')
             lines.append('Выпуск prealpha.11 добавляет локальные модели по HTTP.')
-        if upgrade.CHAT_TEXT_REVIEW_SCHEMA in steps:
+        if source < upgrade.JIRA_DESCRIPTION_SCHEMA <= upgrade.CURRENT_IMAGE_SCHEMA:
+            lines.append('Поддерживается согласование изменений описания задачи Jira.')
+        if source < upgrade.CHAT_TEXT_REVIEW_SCHEMA <= upgrade.CURRENT_IMAGE_SCHEMA:
             lines.append('Согласование текста сохраняет точную редакцию сообщения чата.')
-        if upgrade.GATE_PAUSE_SCHEMA in steps or source < upgrade.GATE_PAUSE_SCHEMA < upgrade.CURRENT_IMAGE_SCHEMA:
+        if source < upgrade.GATE_PAUSE_SCHEMA <= upgrade.CURRENT_IMAGE_SCHEMA:
             lines.append('Во время ожидания решения человека приостанавливается отсчёт времени выполнения процесса.')
         lines.append('На каждый шаг нужны подписанный комплект, совместимые образы и квитанция.')
         if len(steps) > 1:
