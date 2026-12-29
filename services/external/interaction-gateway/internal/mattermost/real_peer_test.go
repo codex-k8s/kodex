@@ -27,6 +27,7 @@ import (
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/credentialfs"
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
+	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/usertext"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -35,6 +36,14 @@ import (
 // TestLocalMattermostPeer проверяет TLS, чтение реальных доставок и раздельные подписки
 // на сообщения и решения у одноразового сервера с тестовым допуском владельца.
 func TestLocalMattermostPeer(t *testing.T) {
+	RunLocalMattermostPeer(t, nil)
+}
+
+// RunLocalMattermostPeer creates an ephemeral channel and exercises either the adapter scenarios
+// or a stored delivery. The optional callback sees only the adapter and public correlations.
+// RunLocalMattermostPeer создаёт одноразовый канал для проверки адаптера или сохранённого
+// задания. Обработчик получает только адаптер и координаты без содержимого реквизитов.
+func RunLocalMattermostPeer(t *testing.T, queue func(*Adapter, map[string]string)) {
 	t.Setenv("SSL_CERT_FILE", "/fixture/server.crt")
 	const hostname = "mattermost.fixture.test"
 	const base = "https://" + hostname + ":8443"
@@ -212,6 +221,35 @@ func TestLocalMattermostPeer(t *testing.T) {
 		})
 	}
 	credential := &cp.IntegrationCredentialRevision{Ref: "credential-fixture", Revision: 1, SecretRef: credentialSecretPrefix + "peer-token", SecretUid: "00000000-0000-4000-8000-000000000001", SecretResourceVersion: "1", ContentSha256: hex.EncodeToString(tokenDigest[:])}
+	if queue != nil {
+		adapter.text, err = usertext.New()
+		if err != nil {
+			t.Fatal("load message catalogs")
+		}
+		adapter.timeout = 4 * time.Second
+		var root oid
+		call("POST", "/posts", map[string]string{"channel_id": channel.ID, "message": "Prepare report"}, adminToken, 201, &root)
+		loseCreatedResponse.Store(true)
+		queue(adapter, map[string]string{"team": team.ID, "channel": channel.ID, "root": root.ID, "author": digest(admin.ID), "credential": credential.ContentSha256})
+		var thread struct {
+			Posts map[string]peerPost `json:"posts"`
+		}
+		call("GET", "/posts/"+root.ID+"/thread", nil, access.Token, http.StatusOK, &thread)
+		if loseCreatedResponse.Load() || providerWrites.Load() != 1 || tls13Writes.Load() != 1 || len(thread.Posts) != 2 {
+			t.Fatal("expected one persisted TLS acknowledgement after HTTP 201 loss")
+		}
+		if thread.Posts[root.ID].User != admin.ID || thread.Posts[root.ID].Channel != channel.ID {
+			t.Fatal("original task missing from thread")
+		}
+		for id, post := range thread.Posts {
+			if id != root.ID && (id == "" || post.ID != id || post.User != bot.UserID || post.Channel != channel.ID || post.Root != root.ID ||
+				post.Message != adapter.text.Localize("en", "MATTERMOST_RUN_ACCEPTED", nil) && post.Message != adapter.text.Localize("ru", "MATTERMOST_RUN_ACCEPTED", nil)) {
+				t.Fatal("persisted acknowledgement differs from the accepted task")
+			}
+		}
+		t.Log("One inherited acknowledgement persisted in its original thread after lost HTTP 201 and replay")
+		return
+	}
 	for _, audience := range []string{"project", "direct"} {
 		t.Run(audience, func(t *testing.T) {
 			claim := systemDeliveryFixture(t, adapter)

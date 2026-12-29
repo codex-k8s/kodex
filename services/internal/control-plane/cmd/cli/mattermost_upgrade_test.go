@@ -62,6 +62,18 @@ func TestMattermostAbsentUpgrade(t *testing.T) {
 // остановки на промежуточной версии схемы, после продолжения и после повтора обновления.
 func checkMattermostUpgrade(t *testing.T, connected bool) {
 	t.Helper()
+	ctx, observer := prepareMattermostUpgrade(t, connected, nil)
+	if connected {
+		checkMattermostLifecycle(t, ctx, observer)
+	}
+}
+
+// prepareMattermostUpgrade reuses one migration and rollback sequence for both synthetic and
+// real channel coordinates. No credential bytes are passed into PostgreSQL.
+// prepareMattermostUpgrade применяет одну проверку миграции и отката к синтетическим и настоящим
+// координатам канала. Содержимое реквизитов в PostgreSQL не передаётся.
+func prepareMattermostUpgrade(t *testing.T, connected bool, peer []byte) (context.Context, *pgx.Conn) {
+	t.Helper()
 	ctx, db, observer := newWorkflowUpgradeDatabase(t)
 	if err := goose.UpToContext(ctx, db, "migrations", 20261224000200); err != nil {
 		t.Fatal("prepare previous schema", err)
@@ -69,6 +81,11 @@ func checkMattermostUpgrade(t *testing.T, connected bool) {
 	want := 0
 	if connected {
 		want = 1
+		if peer != nil {
+			if _, err := observer.Exec(ctx, `SELECT set_config('fixture.mattermost', $1, false)`, string(peer)); err != nil {
+				t.Fatal("set anonymous peer coordinates")
+			}
+		}
 		if _, err := observer.Exec(ctx, mattermostUpgradeSeed); err != nil {
 			t.Fatal("populate synthetic integration state", err)
 		}
@@ -115,9 +132,7 @@ func checkMattermostUpgrade(t *testing.T, connected bool) {
 		}
 	}
 
-	if connected {
-		checkMattermostLifecycle(t, ctx, observer)
-	}
+	return ctx, observer
 }
 
 // mattermostUpgradeLifecycle reads the actual connection, grants, queue and immutable history after each command.
@@ -132,24 +147,7 @@ var mattermostUpgradeLifecycle string
 // Успех проверки имитируется на границе шлюза. Внешние запросы и секреты не требуются.
 func checkMattermostLifecycle(t *testing.T, ctx context.Context, observer *pgx.Conn) {
 	t.Helper()
-	config, err := pgxpool.ParseConfig(observer.Config().ConnString())
-	if err != nil {
-		t.Fatal("parse disposable runtime configuration")
-	}
-	config.ConnConfig.User = "control_plane_runtime_g1"
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		t.Fatal("open disposable runtime pool")
-	}
-	defer pool.Close()
-	repository, err := platformpostgres.New(pool, "synthetic", "synthetic", objectstoragetest.New())
-	if err != nil {
-		t.Fatal("open runtime repository", err)
-	}
-	service, err := platformservice.New(repository)
-	if err != nil {
-		t.Fatal("create domain service", err)
-	}
+	service := mattermostRuntimeService(t, ctx, observer)
 	principal := func(ref, caller, permission string) value.Principal {
 		t.Helper()
 		p := value.Principal{CallerWorkload: caller, Permission: permission, CredentialRevision: 1, CorrelationRef: "mm-upgrade-switch"}
@@ -312,4 +310,29 @@ func checkMattermostLifecycle(t *testing.T, ctx context.Context, observer *pgx.C
 		t.Fatalf("unexpected deliveries after reactivation: %d, %v", len(claims), err)
 	}
 	check("CONNECTED", true, 12, 1, "CANCELLED")
+}
+
+// mattermostRuntimeService uses the disposable database runtime role after schema verification.
+// mattermostRuntimeService открывает одноразовую базу от рабочей роли после проверки схемы.
+func mattermostRuntimeService(t *testing.T, ctx context.Context, observer *pgx.Conn) *platformservice.Service {
+	t.Helper()
+	config, err := pgxpool.ParseConfig(observer.Config().ConnString())
+	if err != nil {
+		t.Fatal("parse disposable runtime configuration")
+	}
+	config.ConnConfig.User = "control_plane_runtime_g1"
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal("open disposable runtime pool")
+	}
+	t.Cleanup(pool.Close)
+	repository, err := platformpostgres.New(pool, "synthetic", "synthetic", objectstoragetest.New())
+	if err != nil {
+		t.Fatal("open runtime repository", err)
+	}
+	service, err := platformservice.New(repository)
+	if err != nil {
+		t.Fatal("create domain service", err)
+	}
+	return service
 }

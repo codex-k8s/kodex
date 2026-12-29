@@ -9,7 +9,15 @@ DECLARE
     manager_version uuid := gen_random_uuid();
     -- Канонический дайджест поставленного пакета 2.2.1 до обновления.
     package_hash constant text := '2dd2c73df95ff1446ca2a50d485b2971986f2ada89ae5c38d6b118c23d9d3d2a';
-    channel_scope constant text := '{"base_url":"https://mattermost.example.test","channel_name":"test-channel","team_name":"test-team"}';
+    -- Профиль с реальным сервером подставляет только координаты одноразовой ветки
+    -- и дайджест проекции. Данные попадают в старую схему до проверки миграций.
+    peer constant jsonb := current_setting('fixture.mattermost', true)::jsonb;
+    team_ref constant text := COALESCE(peer->>'team','team');
+    channel_ref constant text := COALESCE(peer->>'channel','channel');
+    root_ref constant text := COALESCE(peer->>'root','root');
+    user_hash constant text := COALESCE(peer->>'author',repeat('d',64));
+    channel_scope constant text := CASE WHEN peer IS NULL THEN '{"base_url":"https://mattermost.example.test","channel_name":"test-channel","team_name":"test-team"}'
+        ELSE '{"base_url":"https://mattermost.fixture.test","channel_name":"notification-fixture","team_name":"delivery-fixture"}' END;
     scope_hash constant text := encode(sha256(convert_to(channel_scope,'UTF8')),'hex');
     connection uuid := gen_random_uuid();
     credential uuid := gen_random_uuid();
@@ -90,7 +98,8 @@ BEGIN
         (id, ref, organization_id, connection_id, revision, secret_ref, secret_uid, secret_resource_version,
          content_sha256, created_by)
     VALUES (credential, 'cred_mm_migration', tenant, connection, 3,
-            'kodex-system/kodex-integration-credentials#fixture', gen_random_uuid(), '109', repeat('c',64), actor);
+            'kodex-system/kodex-integration-credentials#' || CASE WHEN peer IS NULL THEN 'fixture' ELSE 'peer-token' END,
+            gen_random_uuid(), '109', COALESCE(peer->>'credential',repeat('c',64)), actor);
     UPDATE control_plane.integration_connections SET credential_revision_id=credential WHERE id=connection;
     INSERT INTO control_plane.integration_grants
         (id, ref, organization_id, connection_id, capability_key, target_kind, target_ref,
@@ -100,7 +109,7 @@ BEGIN
     INSERT INTO control_plane.interaction_identities
         (id, ref, organization_id, connection_id, connection_version, external_team_ref, external_channel_ref,
          external_user_digest, subject_id, created_by)
-    VALUES (binding, 'bind_mm_migration', tenant, connection, 7, 'team', 'channel', repeat('d',64), actor, actor);
+    VALUES (binding, 'bind_mm_migration', tenant, connection, 7, team_ref, channel_ref, user_hash, actor, actor);
     INSERT INTO control_plane.integration_grants
         (id, ref, organization_id, connection_id, capability_key, target_kind, target_ref,
          created_by, resource_kind, resource_scope, resource_scope_digest, definition_version, definition_digest, approval_policy, risk)
@@ -131,9 +140,9 @@ BEGIN
         (ref, organization_id, connection_id, grant_id, external_event_digest, external_user_digest,
          outcome, project_id, root_run_id, identity_id, subject_id, external_team_ref, external_channel_ref, external_root_post_ref)
     VALUES ('receipt_mm_migration', tenant, connection, permission,
-            encode(sha256(convert_to('conn_mm_migration','UTF8') || decode('00','hex') || convert_to('event-original','UTF8')),'hex'),
-            repeat('d',64),
-            'RUN_STARTED', project, task, binding, actor, 'team', 'channel', 'root');
+            encode(sha256(convert_to('conn_mm_migration','UTF8') || decode('00','hex') || convert_to(COALESCE(peer->>'root','event-original'),'UTF8')),'hex'),
+            user_hash,
+            'RUN_STARTED', project, task, binding, actor, team_ref, channel_ref, root_ref);
     INSERT INTO control_plane.interaction_deliveries
         (ref, organization_id, project_id, connection_id, grant_id, root_run_id, capability_key, message_key,
          template_data, state, acceptance_receipt_id, external_team_ref, external_channel_ref, target_root_post_ref)
