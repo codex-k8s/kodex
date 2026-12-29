@@ -556,6 +556,7 @@ watch(
   { flush: "sync" },
 );
 const exactChatRecipient = ref<Run>();
+const recipientAtRead = ref<Run>();
 const {
   snapshot: logicalChat,
   problem: logicalChatProblem,
@@ -733,11 +734,29 @@ const unresolvedSession = computed(() =>
 const activityTarget = computed(() => {
   const expected = targetedChatSession.value;
   const recipient = exactChatRecipient.value;
-  return expected &&
-    recipient?.ref === expected.runRef &&
-    recipient.sessionRef === expected.sessionRef
-    ? recipient
-    : undefined;
+  if (
+    !expected ||
+    recipient?.ref !== expected.runRef ||
+    recipient.sessionRef !== expected.sessionRef
+  )
+    return undefined;
+  // Готовность хранилища может измениться без новой версии запуска.
+  // Учитываем отказ, пришедший после начала чтения. Права и действия
+  // по-прежнему берём только из адресного ответа для выбранной сессии.
+  const current = platform.runs[recipient.ref];
+  if (
+    current &&
+    (current !== recipientAtRead.value ||
+      current.version > recipient.version) &&
+    current.version >= recipient.version &&
+    current.ref === recipient.ref &&
+    current.projectRef === recipient.projectRef &&
+    current.rootRunRef === recipient.rootRunRef &&
+    current.sessionRef === recipient.sessionRef &&
+    runSessionStorageBlocker(current, platform.bootstrap?.organizationRef)
+  )
+    return { ...recipient, sessionReadiness: current.sessionReadiness };
+  return recipient;
 });
 const chatHeader = computed(() =>
   fullChat.value && logicalChat.value && !unresolvedGraphTarget.value
@@ -1327,6 +1346,7 @@ const canStopDelivery = computed(() =>
 const canDeliverWorkMessage = computed(
   () =>
     !workspaceSendBlocked.value &&
+    !sessionStorageBlocker.value &&
     !deliveryAccessRevoked.value &&
     (canDeliverWithoutTerminalPreflight.value ||
       Boolean(
@@ -2240,6 +2260,7 @@ watch(
 const targetReadProblem = ref<AppProblem>();
 watch([targetedChatScope, recipientRetry], async ([scope], _, onCleanup) => {
   exactChatRecipient.value = undefined;
+  recipientAtRead.value = undefined;
   targetReadProblem.value = undefined;
   targetReadLoading.value = false;
   const snapshot = logicalChat.value;
@@ -2251,6 +2272,7 @@ watch([targetedChatScope, recipientRetry], async ([scope], _, onCleanup) => {
   const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
   targetReadLoading.value = true;
   try {
+    recipientAtRead.value = platform.runs[target.runRef];
     const details = await readChatRecipient(
       snapshot,
       target.sessionRef,

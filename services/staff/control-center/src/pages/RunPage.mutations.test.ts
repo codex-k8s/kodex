@@ -1204,6 +1204,103 @@ it("при отзыве каналов во время подготовки вл
   );
 });
 
+it.each([
+  ["ERROR", false],
+  ["PURGED", false],
+  ["ERROR", true],
+  ["PURGED", true],
+  ["WORKSPACE_SNAPSHOT_FAILED", true],
+] as const)(
+  "блокирует продолжение при %s без потери черновика, отказ во время загрузки: %s",
+  async (reason, late) => {
+    const { state, platform, send } = await page();
+    state.openActivity();
+    await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+    const run = platform.runs.run_one;
+    if (!run?.sessionRef) throw new Error("Missing session fixture");
+    const sessionRef = run.sessionRef;
+    const block = () => {
+      platform.runs.run_one = {
+        ...run,
+        sessionReadiness: {
+          sessionRef,
+          storageState:
+            reason === "WORKSPACE_SNAPSHOT_FAILED" ? "LIVE" : reason,
+          reason:
+            reason === "WORKSPACE_SNAPSHOT_FAILED"
+              ? reason
+              : "STORAGE_NOT_LIVE",
+        },
+      };
+    };
+    const clear = vi.fn();
+    const prepared = createDeferred<string>();
+    const finalize = vi.fn(() => prepared.promise);
+    state.turnAttachmentComposer.value = { finalize, clear };
+    state.turn.value = "Сохранённый ввод";
+    if (!late) block();
+    const pending = state.continueRun();
+    if (late) block();
+    prepared.resolve("attachments_one");
+    await pending;
+    expect(finalize).toHaveBeenCalledTimes(late ? 1 : 0);
+    expect(send).not.toHaveBeenCalled();
+    expect(clear).not.toHaveBeenCalled();
+    expect(state.turn.value).toBe("Сохранённый ввод");
+    expect(state.busy.value).toBe(false);
+  },
+);
+
+it("сохраняет ввод до повторной проверки хранилища и не отправляет его автоматически", async () => {
+  const { state, platform, send } = await page();
+  state.openActivity();
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+  const run = platform.runs.run_one;
+  if (!run?.sessionRef) throw new Error("Missing session fixture");
+  state.turn.value = "Отправлю после восстановления";
+  platform.runs.run_one = {
+    ...run,
+    sessionReadiness: {
+      sessionRef: run.sessionRef,
+      storageState: "ERROR",
+      reason: "STORAGE_NOT_LIVE",
+    },
+  };
+  expect(state.continuationNotice.value?.message).toBe(
+    "common.sessionStorageUnavailable",
+  );
+  await state.continueRun();
+  await state.refreshContinuationTarget();
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+  expect(send).not.toHaveBeenCalled();
+  expect(state.turn.value).toBe("Отправлю после восстановления");
+  await state.continueRun();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it.each(["sessionRef", "rootRunRef", "projectRef", "version"] as const)(
+  "игнорирует ошибку хранилища для чужого или старого запуска (%s)",
+  async (field) => {
+    const { state, platform, send } = await page();
+    state.openActivity();
+    await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+    const run = platform.runs.run_one;
+    if (!run?.sessionRef) throw new Error("Missing session fixture");
+    platform.runs.run_one = {
+      ...run,
+      [field]: field === "version" ? 0 : "other_scope",
+      sessionReadiness: {
+        sessionRef: field === "sessionRef" ? "other_scope" : run.sessionRef,
+        storageState: "ERROR",
+        reason: "STORAGE_NOT_LIVE",
+      },
+    };
+    state.turn.value = "Исходная сессия";
+    await state.continueRun();
+    expect(send).toHaveBeenCalledTimes(1);
+  },
+);
+
 it("при отзыве ADD_TURN во время подготовки вложений оставляет черновик", async () => {
   const { state, send, platform } = await page();
   state.openActivity();

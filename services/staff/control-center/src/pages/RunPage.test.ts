@@ -1,7 +1,6 @@
 import { problemMessages } from "@/app/i18n/problem-messages";
 import { createPinia } from "pinia";
 import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
 import { createSSRApp } from "vue";
 import { createI18n } from "vue-i18n";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -490,79 +489,18 @@ describe("RunPage runtime presentation", () => {
     );
   });
 
-  it.each(["ERROR", "PURGED", "late ERROR", "late workspace failure"] as const)(
-    "не продолжает сессию при %s и сохраняет ввод после async подготовки",
-    async (state) => {
-      const source = readFileSync(
-        new URL("./RunPage.vue", import.meta.url),
-        "utf8",
-      );
-      const body = source.slice(
-        source.indexOf("async function continueRun()"),
-        source.indexOf("async function decide("),
-      );
-      const late = state === "late ERROR" || state === "late workspace failure";
-      const sessionStorageBlocker = { value: late ? undefined : state };
-      const workspaceFailures = { value: new Set<string>() };
-      const turn = { value: "Сохранённый ввод" };
-      const busy = { value: false };
-      const continueSession = vi.fn();
-      const finalize = vi.fn(() => {
-        if (state === "late workspace failure") {
-          workspaceFailures.value.add("ses_fixture");
-        } else {
-          sessionStorageBlocker.value = "ERROR";
-        }
-        return Promise.resolve("attach_fixture");
-      });
-      const clear = vi.fn();
-      const activityTarget = {
-        value: {
-          ref: "run_fixture",
-          sessionRef: "ses_fixture",
-          projectRef: "prj_fixture",
-          nextActions: ["ADD_TURN"],
-        },
-      };
-      const context = {
-        activityTarget,
-        runRef: { value: "run_fixture" },
-        canContinueDirectly: { value: !sessionStorageBlocker.value },
-        runSessionStorageBlocker: () => sessionStorageBlocker.value,
-        workspaceSendBlocked: { value: false },
-        workspaceRecipientKey: { value: "fixture-recipient" },
-        workspaceFailures,
-        recordWorkspaceConflict: vi.fn(),
-        turn,
-        busy,
-        turnAttachmentState: { value: { ready: true } },
-        mutationGeneration: 1,
-        continuationGeneration: 1,
-        routeProjectRef: { value: "prj_fixture" },
-        turnAttachmentComposer: { value: { finalize, clear } },
-        canAttachToTurn: { value: true },
-        turnAttachmentScopeKey: { value: "fixture-scope" },
-        continuationNotificationSelection: { value: undefined },
-        selectedNode: { value: undefined },
-        problem: { value: undefined },
-        mutationCurrent: () => true,
-        platform: { continueSession },
-        asProblem,
-      };
-      await runInNewContext(`${body}; continueRun()`, context);
-      expect(continueSession).not.toHaveBeenCalled();
-      expect(clear).not.toHaveBeenCalled();
-      expect(turn.value).toBe("Сохранённый ввод");
-      expect(busy.value).toBe(false);
-      expect(finalize).toHaveBeenCalledTimes(late ? 1 : 0);
-      expect(source).toMatch(
-        /runSessionStorageBlocker\(\s*activityTarget.value,\s*platform.bootstrap\?\.organizationRef/,
-      );
-      expect(source).toMatch(
-        /!canContinueDirectly\s*\|\|\s*!turnAttachmentState.ready/,
-      );
-    },
-  );
+  it("блокирует отправку до готовности вложений и проверяет хранилище сессии", () => {
+    const source = readFileSync(
+      new URL("./RunPage.vue", import.meta.url),
+      "utf8",
+    );
+    expect(source).toMatch(
+      /runSessionStorageBlocker\(\s*activityTarget.value,\s*platform.bootstrap\?\.organizationRef/,
+    );
+    expect(source).toMatch(
+      /!canContinueDirectly\s*\|\|\s*!turnAttachmentState.ready/,
+    );
+  });
   it("разделяет lifecycle и outcome и не показывает сырые runtime данные", async () => {
     const pinia = createPinia();
     const router = createRouter({
