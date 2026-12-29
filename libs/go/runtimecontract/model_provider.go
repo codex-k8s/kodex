@@ -104,15 +104,15 @@ func DecodeModelProviderConfiguration(raw []byte) (ModelProviderConfiguration, e
 	return config, nil
 }
 
-// Validate enforces the pinned engine, exact HTTPS authority, host-address pins and bounded aliases.
+// Validate enforces the pinned engine, exact provider authority, host-address pins and bounded aliases.
 // It performs no DNS lookup and accepts no wildcard destination, secret or caller-selected header.
-// Validate проверяет закреплённый engine, exact HTTPS authority, адресные pins и bounded aliases.
+// Validate проверяет закреплённый engine, exact provider authority, адресные pins и bounded aliases.
 // DNS lookup не выполняется; wildcard destination, secret и заголовки вызывающего не принимаются.
 func (config ModelProviderConfiguration) Validate() error {
 	if config.Schema != ModelProviderConfigurationSchema || config.ManagedBy != "git" ||
 		len(config.SourceRevision) != 40 || !lowerHex(config.SourceRevision) ||
 		config.Engine != "opencode" || config.EngineVersion != OpenCodeVersion || config.ToolMode != "managed_mcp" ||
-		!ValidOperatorAddressPins(config.AddressCIDRs) {
+		!validProviderPins(config.BaseURL, config.AddressCIDRs) {
 		return ErrModelProviderConfiguration
 	}
 	return config.validateDefinition()
@@ -125,6 +125,9 @@ func (config ModelProviderConfiguration) Validate() error {
 // адресов, проверки TLS и публикации каталога оператором. Установленный дескриптор проходит Validate,
 // а разрешение на установку проверяется отдельно.
 func (config ModelProviderConfiguration) ValidateRegistrationFields() error {
+	if IsLocalModelProviderURL(config.BaseURL) {
+		return config.validateDefinition()
+	}
 	if config.API == "" || config.RouteKind == "" || !strings.HasPrefix(config.BaseURL, "https://") ||
 		(config.RouteKind == "DIRECT" && config.RouteVersion != "") {
 		return ErrModelProviderConfiguration
@@ -140,7 +143,9 @@ func (config ModelProviderConfiguration) ValidateRegistrationFields() error {
 func (config ModelProviderConfiguration) validateDefinition() error {
 	if !config.validProbeMode() || !validModelProviderAPI(config.API) || !validModelRouteKind(config.RouteKind, config.RouteVersion) ||
 		!ValidDNSLabel(config.ProviderID) || len(config.ProviderID) > 63 ||
-		len(config.Models) < 1 || len(config.Models) > 128 {
+		len(config.Models) > 128 || config.Models == nil ||
+		(IsLocalModelProviderURL(config.BaseURL) && (config.API == "" || config.RouteKind != "DIRECT" || len(config.Models) != 0)) ||
+		(!IsLocalModelProviderURL(config.BaseURL) && len(config.Models) == 0) {
 		return ErrModelProviderConfiguration
 	}
 	if _, err := modelProviderEndpoint(config.BaseURL); err != nil {
@@ -184,13 +189,18 @@ func (config ModelProviderConfiguration) Digest() (string, error) {
 	return hex.EncodeToString(digest[:]), nil
 }
 
-// Model returns only an exactly configured alias; it does not infer limits or select a fallback.
-// Model возвращает только exact configured alias, не выводит пределы и не выбирает fallback.
+// Model resolves a fixed alias or conservative execution limits for a locally discovered ID.
+// The control plane independently authorizes the ID against an account observation.
+// Model возвращает настроенную модель или консервативные лимиты локальной модели.
+// Право на выбранный ID отдельно проверяет Control Plane по наблюдению аккаунта.
 func (config ModelProviderConfiguration) Model(id string) (ModelProviderModel, bool) {
 	for _, model := range config.Models {
 		if model.ID == id {
 			return model, true
 		}
+	}
+	if len(config.Models) == 0 && config.Models != nil && IsLocalModelProviderURL(config.BaseURL) && ValidModelProviderModelID(id) {
+		return ModelProviderModel{ID: id, ContextWindowTokens: 8192, MaximumOutputTokens: 1024}, true
 	}
 	return ModelProviderModel{}, false
 }
@@ -222,9 +232,9 @@ func (input RunnerInput) validateModelProvider() error {
 }
 
 // AllowsRequest matches only the configured Chat Completions and model-list HTTP tuples.
-// Callers separately enforce HTTPS/443, exact address pins and provider-access authority.
+// Callers separately enforce transport, port, exact address pins and provider-access authority.
 // AllowsRequest сопоставляет только configured HTTP tuples Chat Completions и model list.
-// Вызывающий отдельно проверяет HTTPS/443, exact address pins и provider-access authority.
+// Вызывающий отдельно проверяет transport, port, exact address pins и provider-access authority.
 func (config ModelProviderConfiguration) AllowsRequest(host, path, method string) bool {
 	if config.Validate() != nil {
 		return false
@@ -251,7 +261,7 @@ func (config ModelProviderConfiguration) Route() (ModelProviderRoute, error) {
 // Validate checks route metadata; a valid route alone is not evidence of a verified proxy grant.
 // Validate проверяет route metadata; корректный route сам по себе не доказывает verified proxy grant.
 func (route ModelProviderRoute) Validate() error {
-	if !validModelProviderAPI(route.API) || !sha256Pattern.MatchString(route.ConfigurationSHA256) || !ValidOperatorAddressPins(route.AddressCIDRs) {
+	if !validModelProviderAPI(route.API) || !sha256Pattern.MatchString(route.ConfigurationSHA256) || !validProviderPins(route.BaseURL, route.AddressCIDRs) {
 		return ErrModelProviderConfiguration
 	}
 	_, err := modelProviderEndpoint(route.BaseURL)
@@ -294,9 +304,12 @@ func (route ModelProviderRoute) AllowsAddress(address netip.Addr) bool {
 	return false
 }
 
-// modelProviderEndpoint accepts one canonical HTTPS DNS base URL without credential or route aliases.
-// modelProviderEndpoint принимает canonical HTTPS DNS base URL без credentials и route aliases.
+// modelProviderEndpoint accepts a validated provider base URL without credential or route aliases.
+// modelProviderEndpoint принимает проверенный базовый адрес провайдера без credentials и route aliases.
 func modelProviderEndpoint(value string) (*url.URL, error) {
+	if IsLocalModelProviderURL(value) {
+		return url.Parse(value)
+	}
 	endpoint, err := url.Parse(value)
 	if err != nil || len(value) > 512 || endpoint.Scheme != "https" || endpoint.User != nil ||
 		endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" || endpoint.RawFragment != "" ||
