@@ -260,6 +260,7 @@ function ensureProjectWorks(projectRef: string): void {
       () => 20,
       undefined,
       platform.runReadDenials,
+      platform.recheckDeniedRun,
     );
     watch(
       () =>

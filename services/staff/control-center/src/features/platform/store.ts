@@ -1026,6 +1026,13 @@ export const usePlatformStore = defineStore("platform", () => {
     return { ...workspace, history, organizationRef };
   }
 
+  // Возврат строки в список ещё не подтверждает доступ к самому запуску.
+  // Не отменяем точное чтение, уже начатое страницей или другим каталогом.
+  function recheckDeniedRun(ref: string, signal: AbortSignal): void {
+    if (!signal.aborted && runReadDenials.has(ref) && !runLoading[ref])
+      void loadRun(ref, signal);
+  }
+
   async function loadRun(ref: string, signal?: AbortSignal): Promise<void> {
     const ownerSignal = ownerRequestSignal();
     const readSignal = signal
@@ -3830,6 +3837,7 @@ export const usePlatformStore = defineStore("platform", () => {
     runLoading,
     runProblems,
     runReadDenials,
+    recheckDeniedRun,
     projectList,
     projectTrashList,
     runList,

@@ -81,12 +81,21 @@ function invalidLogicalWorkPage(): AppProblem {
   });
 }
 
+function workRunRefs(work: LogicalWork): string[] {
+  return [
+    work.rootRunRef,
+    ...work.executionRootRefs,
+    ...work.sessions.map((session) => session.runRef),
+  ];
+}
+
 export function useLogicalWorks(
   owner: () => string,
   scope: () => LogicalWorkScope,
   pageSize: () => number,
   read = loadLogicalWorkPage,
   denied?: ReadonlySet<string>,
+  recheck?: (ref: string, signal: AbortSignal) => void,
 ) {
   const items = shallowRef<LogicalWork[]>([]);
   const total = ref<number>();
@@ -125,7 +134,11 @@ export function useLogicalWorks(
     invalidate();
   }
 
-  async function load(more: boolean, keepWindow = false): Promise<void> {
+  async function load(
+    more: boolean,
+    keepWindow = false,
+    explicit = false,
+  ): Promise<void> {
     const requestOwner = owner();
     if (
       !requestOwner ||
@@ -143,6 +156,14 @@ export function useLogicalWorks(
     currentRequest?.abort();
     const request = new AbortController();
     currentRequest = request;
+    // Только список, запрошенный после отказа, может стать поводом для
+    // сверки. Фоновые обновления одной и той же строки её не повторяют.
+    const candidates = new Set(denied);
+    if (candidates.size && !explicit) {
+      for (const work of items.value) {
+        for (const ref of workRunRefs(work)) candidates.delete(ref);
+      }
+    }
     const selection = scope();
     const token = more ? nextPageToken.value : undefined;
     const selectionKey = JSON.stringify(selection);
@@ -226,6 +247,14 @@ export function useLogicalWorks(
       cursorPageSize = cursor ? size : undefined;
       nextPageToken.value = cursor;
       ready.value = true;
+      if (candidates.size && recheck) {
+        for (const work of merged) {
+          for (const ref of workRunRefs(work)) {
+            if (candidates.delete(ref) && denied?.has(ref))
+              recheck(ref, request.signal);
+          }
+        }
+      }
     } catch (error) {
       if (!active()) return;
       const issue = asProblem(error);
@@ -300,10 +329,7 @@ export function useLogicalWorks(
   const visible = computed(() =>
     denied?.size
       ? items.value.filter(
-          (work) =>
-            !denied.has(work.rootRunRef) &&
-            !work.executionRootRefs.some((ref) => denied.has(ref)) &&
-            !work.sessions.some((session) => denied.has(session.runRef)),
+          (work) => !workRunRefs(work).some((ref) => denied.has(ref)),
         )
       : items.value,
   );
@@ -322,7 +348,7 @@ export function useLogicalWorks(
     loadingMore,
     problem,
     ready,
-    reload: () => load(false, true),
+    reload: () => load(false, true, true),
     loadMore: () => load(true),
     invalidate,
   };
