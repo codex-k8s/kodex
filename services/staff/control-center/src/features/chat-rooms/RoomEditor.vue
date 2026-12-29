@@ -85,7 +85,13 @@ async function readDirectory(background = false) {
     const [availableProjects, page, available] = await Promise.all([
       !props.room && !props.projectRef ? roomOptions("", [], signal) : [],
       value ? roomDirectory(value, signal) : undefined,
-      value ? roomOptions(value, selected.value, signal) : [],
+      value
+        ? roomOptions(
+            value,
+            props.room?.agents.map((agent) => agent.ref) ?? [],
+            signal,
+          )
+        : [],
     ]);
     signal.throwIfAborted();
     projects.value = availableProjects;

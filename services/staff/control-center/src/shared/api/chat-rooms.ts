@@ -16,7 +16,7 @@ import {
 import { requestSignal } from "@/shared/api/client";
 import { mutateWithRetry } from "@/shared/api/mutation";
 import { versionedMutationHeaders } from "@/shared/api/versioned-mutation-headers";
-import { unwrap } from "@/shared/api/problem";
+import { AppProblem, unwrap } from "@/shared/api/problem";
 
 export async function roomDirectory(
   projectRef: string | undefined,
@@ -72,8 +72,7 @@ export async function roomOptions(
         ...data.items.filter(
           (a) =>
             !a.system &&
-            a.state !== "ARCHIVED" &&
-            (a.enabled || selected.includes(a.ref)),
+            ((a.enabled && a.state === "READY") || selected.includes(a.ref)),
         ),
       );
       token = data.nextPageToken;
@@ -132,15 +131,26 @@ export function sendRoomMessage(
   roomRef: string,
   attempt: RoomAttempt,
   signal: AbortSignal,
+  canSend: () => boolean,
 ) {
   return mutateWithRetry(
-    (headers) =>
-      sendChatRoomMessage({
+    (headers) => {
+      // Между попытками могло завершиться перечитывание состава или прав.
+      // Не заменяем команду и не выдаём локальную остановку за ответ сервера.
+      if (signal.aborted || !canSend())
+        throw new AppProblem({
+          status: 0,
+          code: "CHAT_ROOM_SEND_INTERRUPTED",
+          kind: "unknown",
+          retryable: false,
+        });
+      return sendChatRoomMessage({
         path: { roomRef },
         body: attempt.payload,
         headers: versionedMutationHeaders(headers),
         signal: requestSignal(signal),
-      }),
+      });
+    },
     attempt.version,
     attempt.key,
   );

@@ -30,6 +30,9 @@ const ru = {
   imageLimit: "В одном сообщении можно отправить до 10 изображений.",
   sending: "Отправка…",
   mention: "Упомянуть ИИ-сотрудника",
+  cannotLaunch: "Сейчас этому сотруднику нельзя поручить задачу.",
+  blockedTargets:
+    "Не все сотрудники могут получить поручение. Уберите недоступные упоминания или отмените ответ.",
   noTask: "Сообщение участникам без запуска ИИ",
   task: "Поручение получат",
   needsText: "Напишите задание для ИИ-сотрудника.",
@@ -73,6 +76,9 @@ const en: typeof ru = {
   imageLimit: "You can send up to 10 images per message.",
   sending: "Sending…",
   mention: "Mention an AI employee",
+  cannotLaunch: "You can’t assign a task to this employee right now.",
+  blockedTargets:
+    "Some employees can’t receive tasks. Remove unavailable mentions or cancel the reply.",
   noTask: "Send to participants without starting AI",
   task: "Assign to",
   needsText: "Enter the task for the AI employee.",

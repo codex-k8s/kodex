@@ -11,13 +11,14 @@ import { createAttachmentSetDraftStore } from "@/shared/api/attachment-set-store
 import { uploadCleanAttachmentArtifact } from "@/shared/api/attachment-sets";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
-import { acceptsImages, lookup, recipients } from "./model";
+import { acceptsImages, canLaunch, lookup, recipients } from "./model";
 import { useRoomLabels } from "@/shared/ui/chat-room-labels";
 
 const props = defineProps<{
   room: ChatRoom;
   reply?: ChatRoomMessage;
   replyRef: string;
+  suspended?: boolean;
 }>();
 const emit = defineEmits<{
   sent: [];
@@ -59,11 +60,35 @@ const targets = computed(() => recipients(mentions.value, props.reply));
 const stale = computed(() =>
   targets.value.some((id) => !lookup(props.room.agents, id)),
 );
+const rejectedMention = ref(false);
+const blocked = computed(() =>
+  targets.value.some((id) => !canLaunch(props.room, id)),
+);
+const addressed = computed(
+  () =>
+    !props.suspended &&
+    !missingReply.value &&
+    !stale.value &&
+    !blocked.value &&
+    !rejectedMention.value,
+);
+const audience = computed(() => {
+  const text = labels.value;
+  if (rejectedMention.value) return text.cannotLaunch;
+  if (stale.value) return text.stale;
+  if (blocked.value) return text.blockedTargets;
+  if (!targets.value.length) return text.noTask;
+  if (!body.value.trim()) return text.needsText;
+  return (
+    text.task +
+    " · " +
+    targets.value.map((id) => lookup(props.room.agents, id)).join(", ")
+  );
+});
 const valid = computed(
   () =>
     !busy.value &&
-    !missingReply.value &&
-    !stale.value &&
+    addressed.value &&
     (!!body.value.trim() || (!targets.value.length && files.value.length > 0)),
 );
 let pending: RoomAttempt | undefined;
@@ -77,6 +102,7 @@ watch(
   () => {
     pending = undefined;
     problem.value = undefined;
+    rejectedMention.value = false;
   },
   { deep: true, flush: "sync" },
 );
@@ -91,6 +117,11 @@ onBeforeUnmount(() => {
   draft.reset();
 });
 function mention(ref: string) {
+  if (busy.value || props.suspended) return;
+  if (!canLaunch(props.room, ref)) {
+    rejectedMention.value = true;
+    return;
+  }
   if (search.value !== undefined)
     body.value = body.value.slice(0, body.value.lastIndexOf("@"));
   mentions.value = [...new Set([...mentions.value, ref])];
@@ -143,6 +174,8 @@ async function submit() {
     if (!pending) {
       const attachmentSetRef = await prepare();
       life.signal.throwIfAborted();
+      // Во время загрузки вложений адресат мог потерять доступ к запуску.
+      if (!addressed.value) return;
       pending = {
         key: idempotencyKey(),
         version,
@@ -156,7 +189,12 @@ async function submit() {
     }
     // Для повтора с неизвестным результатом сохраняем исходные вложения,
     // версию и ключ. Периодическое чтение не должно создавать новую команду.
-    await sendRoomMessage(props.room.ref, pending, life.signal);
+    await sendRoomMessage(
+      props.room.ref,
+      pending,
+      life.signal,
+      () => addressed.value,
+    );
     if (life.signal.aborted) return;
     pending = undefined;
     problem.value = undefined;
@@ -209,7 +247,9 @@ async function submit() {
         :disabled="busy"
         @click="mentions = mentions.filter((id) => id !== ref)"
       >
-        @{{ lookup(room.agents, ref) ?? labels.unknown }} <X :size="14" />
+        @{{ lookup(room.agents, ref) ?? labels.unknown }}
+        <span v-if="!canLaunch(room, ref)">{{ labels.cannotLaunch }}</span>
+        <X :size="14" />
       </button>
       <button
         v-for="(row, i) in files"
@@ -237,10 +277,13 @@ async function submit() {
         :key="agent.ref"
         type="button"
         class="button button--small"
-        :disabled="busy"
+        :disabled="busy || !canLaunch(room, agent.ref)"
         @click="mention(agent.ref)"
       >
         @{{ agent.name }}
+        <span v-if="!canLaunch(room, agent.ref)">{{
+          labels.cannotLaunch
+        }}</span>
       </button>
       <span v-if="!available.length" class="muted">{{
         labels.emptyAgents
@@ -288,19 +331,7 @@ async function submit() {
       >
         <AtSign :size="16" />
       </button>
-      <p role="status" class="muted audience">
-        {{
-          stale
-            ? labels.stale
-            : targets.length
-              ? body.trim()
-                ? labels.task +
-                  " · " +
-                  targets.map((id) => lookup(room.agents, id)).join(", ")
-                : labels.needsText
-              : labels.noTask
-        }}
-      </p>
+      <p role="status" class="muted audience">{{ audience }}</p>
       <button class="button button--primary" :disabled="!valid" type="submit">
         <Send :size="15" />{{
           busy ? labels.sending : problem ? labels.retry : labels.send

@@ -29,7 +29,7 @@ import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import RoomComposer from "./RoomComposer.vue";
 import RoomEditor from "./RoomEditor.vue";
 import RoomFiles from "./RoomFiles.vue";
-import { createRoomGallery, lookup, readWindow } from "./model";
+import { canLaunch, createRoomGallery, lookup, readWindow } from "./model";
 import { useRoomLabels } from "@/shared/ui/chat-room-labels";
 
 const gallery = createRoomGallery();
@@ -243,12 +243,32 @@ function saved(updated: ChatRoom) {
     void load();
   }
 }
+function replyDisabled(message: ChatRoomMessage) {
+  return (
+    writing.value ||
+    suspended.value ||
+    !room.value ||
+    (message.fromAgent &&
+      (!message.authorRef ||
+        !message.text.trim() ||
+        !canLaunch(room.value, message.authorRef)))
+  );
+}
+function respond(message: ChatRoomMessage) {
+  if (!replyDisabled(message)) reply.value = message.ref;
+}
 function sent() {
   reply.value = "";
   void load(false, true);
 }
 function deniedRead() {
   clear();
+  void load();
+}
+function deniedSend() {
+  // Отказ мог относиться только к поручению или вложению. Сама беседа
+  // становится доступна лишь после нового чтения с текущими правами.
+  suspendThread();
   void load();
 }
 function visibility() {
@@ -262,7 +282,11 @@ function visibility() {
   }
   // Выбор файлов на телефоне может временно скрыть документ. Сохраняем
   // незавершённый ввод, но до проверки доступа не показываем историю.
+  suspendThread();
+}
+function suspendThread() {
   suspended.value = true;
+  jumping.value = "";
   controller?.abort();
   clearTimeout(timer);
   busy.value = false;
@@ -372,7 +396,7 @@ onBeforeUnmount(() => {
         />
       </section>
       <section v-else-if="room" v-show="!suspended" class="thread">
-        <div class="roster">
+        <div v-if="!suspended" class="roster">
           <details>
             <summary>
               {{ labels.people }} · {{ room.users.length }} &nbsp;
@@ -480,6 +504,7 @@ onBeforeUnmount(() => {
             <RoomFiles
               v-if="!issue && message.artifacts.length"
               :refs="message.artifacts"
+              :revisions="message.artifactRevisionRefs"
               :gallery="gallery"
               @layout="scrollState.adjust"
               :project-ref="room.projectRef"
@@ -488,26 +513,28 @@ onBeforeUnmount(() => {
               v-if="!supportReadOnly"
               class="respond"
               type="button"
-              :disabled="
-                writing ||
-                (message.fromAgent &&
-                  (!message.authorRef || !message.text.trim()))
-              "
-              @click="reply = message.ref"
+              :disabled="replyDisabled(message)"
+              @click="respond(message)"
             >
               <Reply :size="14" />{{ labels.reply }}
+              <span
+                v-if="message.fromAgent && !canLaunch(room, message.authorRef)"
+              >
+                · {{ labels.cannotLaunch }}
+              </span>
             </button>
           </article>
         </div>
         <RoomComposer
           v-if="!supportReadOnly"
           :room="room"
-          :reply="byRef.get(reply)"
+          :suspended="suspended"
+          :reply="suspended ? undefined : byRef.get(reply)"
           :reply-ref="reply"
           @sent="sent"
           @cancel-reply="reply = ''"
           @busy="writing = $event"
-          @denied="deniedRead"
+          @denied="deniedSend"
           @refresh="load()"
         />
       </section>

@@ -1,7 +1,17 @@
 import type {
+  ChatRoom,
   ChatRoomMessage,
   ChatRoomMember,
 } from "@/shared/api/generated/openapi/types.gen";
+
+// До совместного обновления сервера и PWA отсутствие поля сохраняет прежний
+// выбор адресатов. Полученный пустой список не разрешает ни одного запуска.
+export function canLaunch(room: ChatRoom, ref: string) {
+  const allowed = room.launchableAgentRefs;
+  return (
+    allowed === undefined || (Array.isArray(allowed) && allowed.includes(ref))
+  );
+}
 
 export function recipients(
   mentions: string[],
