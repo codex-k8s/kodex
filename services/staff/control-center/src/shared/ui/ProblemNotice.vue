@@ -10,6 +10,7 @@ import IntegrationCredentialPreflightNotice from "./IntegrationCredentialPreflig
 const props = defineProps<{
   problem?: AppProblem;
   fallbackKey?: string;
+  messageScope?: string;
   compact?: boolean;
   onRetry?: () => void;
 }>();
@@ -45,6 +46,7 @@ const message = computed(() => {
         : props.problem?.kind === "unavailable" && props.problem.status >= 500
           ? "errors.UNAVAILABLE"
           : "errors.default"),
+    props.messageScope,
   );
 });
 </script>

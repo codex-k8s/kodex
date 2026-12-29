@@ -46,6 +46,42 @@ function renderNotice(vnode: VNode): Promise<string> {
 
 describe("ProblemNotice", () => {
   it.each([
+    [
+      "ru",
+      "Проверьте доступность сотрудника и учётной записи модели",
+      "актуальное решение",
+    ],
+    ["en", "Check the employee and model account", "Current decision"],
+  ] as const)(
+    "уточняет конфликт для запуска без обещания показать решение в %s",
+    async (locale, help, incorrect) => {
+      const previous = i18n.global.locale.value;
+      i18n.global.locale.value = locale;
+      try {
+        const problem = new AppProblem({
+          status: 412,
+          code: "VERSION_OR_STATE_CONFLICT",
+          kind: "conflict",
+          retryable: true,
+          title: "INTERNAL_TITLE",
+        });
+        const notice = (messageScope?: string) =>
+          renderToString(
+            createSSRApp({
+              render: () => h(ProblemNotice, { problem, messageScope }),
+            }).use(i18n),
+          );
+        const html = await notice("runs.launchErrors");
+        expect(html).toContain(help);
+        expect(html).not.toContain(incorrect);
+        expect(await notice()).not.toContain(help);
+      } finally {
+        i18n.global.locale.value = previous;
+      }
+    },
+  );
+
+  it.each([
     ["ru", "Шаблон содержит ошибки"],
     ["en", "The template contains errors"],
   ] as const)(

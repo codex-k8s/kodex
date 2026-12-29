@@ -1356,7 +1356,7 @@ const ru = {
       "Войдите повторно через SSO и затем повторите действие.",
     forbiddenText:
       "У вашей роли нет разрешения на это действие в выбранном проекте.",
-    conflict: "Состояние уже изменилось. Показано актуальное решение.",
+    conflict: "Действие недоступно в текущем состоянии",
     resourceInUse: "Объект используется",
     unavailable: "Функция временно недоступна",
     available: "Доступно",
@@ -3295,6 +3295,10 @@ const ru = {
     controlCenterOnly: "Только Control Center",
     optionalChannelsHint:
       "Внешний канал не требуется; его уведомления настраиваются как необязательная интеграция.",
+    launchErrors: {
+      VERSION_OR_STATE_CONFLICT:
+        "Проверьте доступность сотрудника и учётной записи модели. Если запускаете процесс, проверьте его опубликованную версию. Обновите страницу перед повторной попыткой.",
+    },
     launchSummary: "Что будет запущено",
     queued: "Задача поставлена в очередь",
     graph: "Граф выполнения",
@@ -7944,7 +7948,7 @@ const en = {
       "Sign in again through SSO, then retry the action.",
     forbiddenText:
       "Your role does not allow this action in the selected project.",
-    conflict: "State has already changed. Current decision is shown.",
+    conflict: "Action unavailable in the current state",
     resourceInUse: "Resource in use",
     unavailable: "Temporarily unavailable",
     available: "Available",
@@ -9887,6 +9891,10 @@ const en = {
     controlCenterOnly: "Control Center only",
     optionalChannelsHint:
       "No external channel is required; channel notifications are configured as an optional integration.",
+    launchErrors: {
+      VERSION_OR_STATE_CONFLICT:
+        "Check the employee and model account are available. For a workflow, check the published version. Refresh the page before trying again.",
+    },
     launchSummary: "What will be launched",
     queued: "Task queued",
     graph: "Execution graph",
