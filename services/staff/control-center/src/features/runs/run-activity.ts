@@ -49,6 +49,12 @@ export interface RunActivityItem {
   execution?: RunEvent["execution"];
   phase?: NonNullable<RunEvent["message"]>["phase"];
   messageOrigin?: NonNullable<RunEvent["message"]>["source"]["origin"];
+  textReview?: {
+    pair: string;
+    decision: "APPROVE" | "REJECT" | "REQUEST_CHANGES";
+    receipt: boolean;
+    comment?: string;
+  };
   revision?: number;
   historical: boolean;
   eventType?: RunEvent["type"];
@@ -589,6 +595,55 @@ function transcriptToolCall(
   };
 }
 
+// Для возврата решения в чат сервис создаёт отдельный пользовательский ход.
+// Обычный текст, даже дословно повторяющий служебное сообщение, не доказывает эту связь.
+function textReviewPresentation(
+  event: RunEvent,
+): RunActivityItem["textReview"] {
+  const { gate, execution, node, message } = event;
+  const decision = gate?.decision;
+  if (
+    !gate?.ref ||
+    event.gateRef !== gate.ref ||
+    gate.runRef !== event.runRef ||
+    event.run.ref !== event.runRef ||
+    !Number.isSafeInteger(gate.version) ||
+    gate.version < 1 ||
+    !(
+      (decision === "APPROVE" && gate.state === "APPROVED") ||
+      (decision === "REJECT" && gate.state === "REJECTED") ||
+      (decision === "REQUEST_CHANGES" && gate.state === "CHANGES_REQUESTED")
+    )
+  )
+    return;
+  const pair = JSON.stringify([event.runRef, gate.ref, gate.version, decision]);
+  if (
+    event.type === "OWNER_GATE_RESOLVED" &&
+    event.messageKind === "OWNER_GATE" &&
+    !message
+  )
+    return { pair, decision, receipt: true };
+  if (
+    event.type !== "TURN_QUEUED" ||
+    !gate.textReview ||
+    event.actor?.kind !== "USER" ||
+    event.messageKind !== "USER_MESSAGE" ||
+    message?.phase !== "USER" ||
+    message.source.origin !== "ORDINARY" ||
+    !executionKey(execution) ||
+    !execution ||
+    execution.runRef !== event.runRef ||
+    node?.type !== "AGENT_EXECUTION" ||
+    node.ref !== event.nodeRef ||
+    node.ref !== execution.nodeRef ||
+    node.runRef !== execution.runRef ||
+    node.turnRef !== execution.turnRef ||
+    message.ref !== execution.turnRef
+  )
+    return;
+  return { pair, decision, receipt: false, comment: gate.decisionComment };
+}
+
 export function buildRunTranscriptItems(
   events: readonly RunEvent[],
   context: ActivityContext = {},
@@ -771,6 +826,8 @@ export function buildRunTranscriptItems(
       execution: scope ? event.execution : undefined,
       phase: callback ? undefined : message?.phase,
       messageOrigin: message?.source.origin,
+      textReview:
+        !event.message || message ? textReviewPresentation(event) : undefined,
       revision,
       historical: !scope,
       eventType: event.type,
@@ -1776,6 +1833,17 @@ function runInputFiles(run: Run): RunActivityItem["inputFiles"] {
     purpose: inputPurposes[run.target.type],
     sessionRef: run.sessionRef,
   };
+}
+
+// Перед первыми событиями чата ещё нет сообщения. В принятом пользовательском задании
+// слова вроде CURRENT_FINAL являются частью текста. Служебным сводкам оставляем фильтр.
+export function chatInputSummary(
+  run: Run,
+  serviceSummary: (text?: string) => string | undefined,
+): string | undefined {
+  return run.source === "CONTROL_CENTER" && run.ref === run.rootRunRef
+    ? run.inputSummary
+    : serviceSummary(run.inputSummary);
 }
 
 export function buildRunActivityItems(

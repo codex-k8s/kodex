@@ -119,6 +119,7 @@ import { chatAgentAvatarLookup, resourceIconPath } from "@/shared/lib/avatar";
 import { runListSummary } from "@/shared/ui/run-summary";
 import { idempotencyKey } from "@/shared/api/mutation";
 import {
+  chatInputSummary,
   decodeRunChatReadingPosition,
   missingReadingRoot,
   isImageFailureCode,
@@ -590,7 +591,7 @@ const relatedExecutions = computed(
       nodes: execution.graph.nodes,
       events: presentEvents([...execution.events]),
       initiatorSummary: execution.run.inputAttachmentSetRef
-        ? safeRuntimeText(execution.run.inputSummary)
+        ? chatInputSummary(execution.run, safeRuntimeText)
         : undefined,
     })) ?? [],
 );
@@ -3682,7 +3683,10 @@ onBeforeUnmount(() => {
             :initiator-summary="
               mainChatExecution && mainChatExecution.run.ref !== run.rootRunRef
                 ? mainChatExecution.initiatorSummary
-                : safeRuntimeText((mainChatExecution?.run ?? run).inputSummary)
+                : chatInputSummary(
+                    mainChatExecution?.run ?? run,
+                    safeRuntimeText,
+                  )
             "
             :selection="selectedChatSessionRef"
             :hide-history="

@@ -14,6 +14,7 @@ import { presentRuntimeText } from "@/features/runs/runtime-text";
 import { serverTokenTranslations } from "@/shared/ui/server-message-catalog";
 import {
   buildRunActivityItems,
+  chatInputSummary,
   ordinaryChatItem,
   type PresentedRunEvent,
 } from "@/features/runs/run-activity";
@@ -414,6 +415,147 @@ describe("RunActivityDrawer", () => {
       text: "Сверь три документа",
     },
   };
+  it.each(["ru", "en"] as const)(
+    "отличает решение по тексту от обычной реплики и объединяет квитанцию в чате %s",
+    async (locale) => {
+      const gate: NonNullable<PresentedRunEvent["gate"]> = {
+        ref: "gat_123456789",
+        version: 2,
+        scopeKind: "PROJECT",
+        organizationRef: "org_example",
+        projectRef: run.projectRef,
+        runRef: run.ref,
+        nodeRef: "nod_approval",
+        title: "Согласование текста",
+        contextSummary: "Проверка",
+        consequencesSummary: "Действие",
+        requestedBy: run.initiator,
+        state: "APPROVED",
+        decision: "APPROVE",
+        allowedDecisions: [],
+        decisionConsequences: [],
+        nextActions: [],
+        openedAt: event.occurredAt,
+        decisionComment: "Сохранить код СИРЕНЬ-47.",
+        textReview: {
+          requestTurnRef: "trn_request",
+          sourceTurnRef: "trn_request",
+          sourceMessageRef: "msg_12345678",
+          revision: 1,
+          firstLine: 1,
+          lastLine: 1,
+          sha256: "a".repeat(64),
+        },
+      };
+      const service =
+        "Решение по тексту gat_123456789: APPROVE. Ответ msg_12345678, редакция 1.";
+      const resumed: PresentedRunEvent = {
+        ...request,
+        type: "TURN_QUEUED",
+        sequence: 18,
+        gate,
+        gateRef: gate.ref,
+        node: pinnedNode,
+        summary: "i18n:CHAT_TEXT_REVIEW_RESUMED",
+        message: { ...required(request.message), text: service },
+      };
+      const receipt: PresentedRunEvent = {
+        ...event,
+        type: "OWNER_GATE_RESOLVED",
+        sequence: 17,
+        gate,
+        gateRef: gate.ref,
+        messageKind: "OWNER_GATE",
+        message: undefined,
+        summary: "Служебная квитанция",
+        displaySummary: "Служебная квитанция",
+      };
+      async function chat(
+        events: PresentedRunEvent[],
+        inputSummary = run.inputSummary,
+      ) {
+        const app = createSSRApp({
+          render: () =>
+            h(RunActivityDrawer, {
+              open: true,
+              run: { ...run, inputSummary },
+              initiatorSummary: chatInputSummary(
+                { ...run, inputSummary },
+                (text) => presentRuntimeText(text, (s) => s),
+              ),
+              events,
+              nodes: [root, pinnedNode],
+              artifacts: [],
+            }),
+        });
+        return renderToString(app.use(i18n));
+      }
+      const previous = i18n.global.locale.value;
+      i18n.global.locale.value = locale;
+      try {
+        const answer = locale === "ru" ? "Текст согласован" : "Text approved";
+        const html = await chat([receipt, resumed]);
+        expect(html).toContain(answer);
+        expect(html).toContain("Сохранить код СИРЕНЬ-47.");
+        expect(html).not.toMatch(
+          /APPROVE|gat_123456789|msg_12345678|Служебная квитанция/,
+        );
+        expect(await chat([receipt])).toContain("Служебная квитанция");
+        for (const [decision, state, label] of [
+          [
+            "REJECT",
+            "REJECTED",
+            locale === "ru" ? "Текст отклонён" : "Text rejected",
+          ],
+          [
+            "REQUEST_CHANGES",
+            "CHANGES_REQUESTED",
+            locale === "ru"
+              ? "Нужно доработать текст"
+              : "The text needs changes",
+          ],
+        ] as const) {
+          const response = await chat([
+            { ...resumed, gate: { ...gate, decision, state } },
+          ]);
+          expect(response).toContain(label);
+          expect(response).not.toContain(answer);
+        }
+        for (const other of [
+          { ...resumed, gate: undefined },
+          { ...resumed, gateRef: "gat_foreign" },
+          {
+            ...resumed,
+            message: { ...required(resumed.message), ref: "trn_foreign" },
+          },
+          { ...resumed, type: "TURN_STARTED" as const },
+        ]) {
+          const normal = await chat([other]);
+          expect(normal).toContain("APPROVE");
+          expect(normal).not.toMatch(/gat_123456789|msg_12345678/);
+          expect(normal).not.toContain(answer);
+        }
+        const user =
+          "Один раз вызови request_text_review с purpose «Согласовать срок поставки» и source CURRENT_FINAL, затем закончи ход.";
+        for (const events of [
+          [],
+          [
+            {
+              ...request,
+              message: { ...required(request.message), text: user },
+            },
+          ],
+        ]) {
+          const original = await chat(events, user);
+          expect(original).toContain("CURRENT_FINAL");
+          expect(original).toContain("request_text_review");
+        }
+      } finally {
+        i18n.global.locale.value = previous;
+      }
+    },
+  );
+
   const attached: Run = { ...run, inputAttachmentSetRef: "aset_files" };
   it.each(["DELEGATION_CREATED", "TURN_QUEUED"] as const)(
     "оставляет входную таблицу на обращении, если пришло дочернее задание %s",

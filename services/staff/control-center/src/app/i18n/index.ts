@@ -3386,7 +3386,18 @@ const ru = {
       CODEX_IMAGE_GENERATION: "Создание изображения",
       CODEX_SLEEP: "Ожидание",
     },
+    textReviewDecision: {
+      APPROVE:
+        "Текст согласован. Для внешних действий нужно отдельное разрешение.",
+      REJECT: "Текст отклонён.",
+      REQUEST_CHANGES: "Нужно доработать текст.",
+    },
+    textReviewPending:
+      "Запрос принят. Для внешних действий потребуется отдельное разрешение.",
+    textReviewAfterReply:
+      "После завершения ответа текст поступит на согласование.",
     managedToolNames: {
+      request_text_review: "Запрос согласования текста",
       get_configuration_catalog: "Каталог настроек",
       read_task_session: "Чтение истории сессии",
       get_workflow_catalog: "Каталог процессов",
@@ -9967,7 +9978,17 @@ const en = {
       CODEX_IMAGE_GENERATION: "Generate image",
       CODEX_SLEEP: "Waiting",
     },
+    textReviewDecision: {
+      APPROVE: "Text approved. External actions require separate permission.",
+      REJECT: "Text rejected.",
+      REQUEST_CHANGES: "The text needs changes.",
+    },
+    textReviewPending:
+      "Request received. External actions require separate permission.",
+    textReviewAfterReply:
+      "The text will be sent for review when the reply is complete.",
     managedToolNames: {
+      request_text_review: "Text review request",
       get_configuration_catalog: "Configuration catalog",
       read_task_session: "Session history",
       get_workflow_catalog: "Workflow catalog",

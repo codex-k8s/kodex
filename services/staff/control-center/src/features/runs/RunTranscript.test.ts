@@ -75,6 +75,42 @@ function title(html: string): string {
   );
 }
 
+it("показывает запрос согласования текста без преждевременного решения", async () => {
+  for (const locale of ["ru", "en"] as const) {
+    const html = await render(
+      "request_text_review",
+      {
+        purpose: "Согласовать срок",
+        source: "CURRENT_FINAL",
+        userActivity: { response: "PENDING_FINAL" },
+      },
+      locale,
+      "PENDING_FINAL",
+    );
+    expect(title(html)).toContain(
+      locale === "ru" ? "Запрос согласования текста" : "Text review request",
+    );
+    expect(html).toContain(
+      locale === "ru"
+        ? "После завершения ответа"
+        : "when the reply is complete",
+    );
+    expect(html).toContain(
+      locale === "ru" ? "отдельное разрешение" : "separate permission",
+    );
+    expect(html).not.toContain("PENDING_FINAL");
+    expect(html.replace(/<details\b[^]*?<\/details>/g, "")).not.toContain(
+      "request_text_review",
+    );
+  }
+  expect(
+    await render("request_text_review", {}, "ru", "PENDING_FINAL", "FAILED"),
+  ).not.toContain("Запрос принят");
+  expect(await render("other_tool", {}, "ru", "PENDING_FINAL")).not.toContain(
+    "Запрос принят",
+  );
+});
+
 it("считает все вызовы и ошибки группы при подгрузке её внутренней истории", async () => {
   const items = Array.from(
     { length: 80 },

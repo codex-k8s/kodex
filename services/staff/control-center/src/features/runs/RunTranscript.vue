@@ -177,6 +177,12 @@ function previewChange(id: string, open: boolean) {
 }
 const modelFailures = computed(() => failedTurnRequests(props.items));
 const displayItems = computed(() => {
+  // Оставляем самостоятельную квитанцию при частичной загрузке или фильтре другого сеанса.
+  const reviewTurns = new Set(
+    props.items.flatMap(({ textReview }) =>
+      textReview && !textReview.receipt ? [textReview.pair] : [],
+    ),
+  );
   const visible = presentRunTranscriptItems(
     props.items.filter(
       (item) => !item.modelMeasurement && !item.modelRequestStatus,
@@ -188,6 +194,7 @@ const displayItems = computed(() => {
       !props.conversation ||
       props.debug ||
       ((ordinaryChatItem(item) || item.working) &&
+        !(item.textReview?.receipt && reviewTurns.has(item.textReview.pair)) &&
         (!props.workflow || !workflowResultReceipt(item)) &&
         !isServiceArtifact(item, props.artifactProjectRef)),
   );
@@ -280,7 +287,17 @@ const displayItems = computed(() => {
           folder,
           requestFailures,
           toolResult,
-          summary: key ? t(key) : item.summary,
+          summary:
+            item.textReview && !item.textReview.receipt
+              ? [
+                  t(`runs.textReviewDecision.${item.textReview.decision}`),
+                  item.textReview.comment,
+                ]
+                  .filter(Boolean)
+                  .join("\n\n")
+              : key
+                ? t(key)
+                : item.summary,
           completedServiceHistory,
           compactIntegrationSuccess: false,
         };
@@ -486,6 +503,7 @@ const managedTools = new Set([
   "read_public_web",
   "get_configuration_catalog",
   "read_task_session",
+  "request_text_review",
   "get_workflow_catalog",
   "propose_configuration_plan",
   "get_integration_catalog",
@@ -557,9 +575,19 @@ function nativeParameterValue(key: string, value: unknown): unknown {
     ? t(`runs.nativeShellValues.${value}`)
     : value;
 }
+// Квитанция подтверждает выбор текста. Само решение появится только после завершения хода.
+function pendingTextReview(tool: NonNullable<RunActivityItem["toolCall"]>) {
+  return (
+    tool.tool === "request_text_review" &&
+    tool.state === "SUCCEEDED" &&
+    tool.safeResult === "PENDING_FINAL"
+  );
+}
+
 function nativeResultLabel(
   toolCall: NonNullable<RunActivityItem["toolCall"]>,
 ): string | undefined {
+  if (pendingTextReview(toolCall)) return t("runs.textReviewPending");
   if (!nativeTools.has(toolCall.tool)) return undefined;
   if (completedWebTool(toolCall)) return t("runs.nativeToolResults.COMPLETED");
   if (toolCall.safeResult === "COMPLETED" && toolCall.state === "SUCCEEDED")
@@ -734,6 +762,7 @@ function toolPreview(
   toolCall: NonNullable<RunActivityItem["toolCall"]>,
   working: boolean,
 ): string | undefined {
+  if (pendingTextReview(toolCall)) return t("runs.textReviewAfterReply");
   if (
     nativeTools.has(toolCall.tool) &&
     ((toolCall.state === "SUCCEEDED" && toolCall.safeResult === "COMPLETED") ||
@@ -1527,7 +1556,10 @@ function time(value: string): string {
                             />
                           </details>
                           <ToolActivityText
-                            v-else-if="item.toolResult?.details?.output"
+                            v-else-if="
+                              item.toolResult?.details?.output &&
+                              !pendingTextReview(item.toolCall)
+                            "
                             :value="item.toolResult.details.output"
                           />
                           <small v-if="item.toolResult?.details?.size">{{
