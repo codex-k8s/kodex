@@ -3,8 +3,9 @@ package providercredential
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"strings"
+
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 )
 
 // localCatalogEntry projects only bounded provider claims. Pricing, descriptions and endpoint links are ignored.
@@ -27,11 +28,40 @@ type localCatalogEntry struct {
 	} `json:"top_provider"`
 }
 
+// localServerEntry captures only advertised chat capabilities from a native /api/v1/models list.
+// localServerEntry читает только заявленные возможности чатовых моделей из родного списка /api/v1/models.
+type localServerEntry struct {
+	Type         string `json:"type"`
+	Key          string `json:"key"`
+	Context      *int32 `json:"max_context_length"`
+	Capabilities struct {
+		Vision *bool `json:"vision"`
+	} `json:"capabilities"`
+}
+
+// chatEntries omits embedding and decision models and does not infer a live instance or output token limit.
+// chatEntries пропускает модели векторов и решений. Активный экземпляр и предел ответа из списка не выводятся.
+func chatEntries(items []localServerEntry) []localCatalogEntry {
+	var entries []localCatalogEntry
+	for _, item := range items {
+		if item.Type != "llm" {
+			continue
+		}
+		entry := localCatalogEntry{ID: item.Key, Context: item.Context}
+		if vision := item.Capabilities.Vision; vision != nil && *vision {
+			entry.Inputs = []string{"image"}
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
 // localCatalogModels reads one complete /models response without following any next link or exporting free text.
 // localCatalogModels читает один полный ответ /models без перехода по ссылкам и передачи произвольного текста.
 func localCatalogModels(body, key []byte) ([]CatalogModel, bool) {
 	var listing struct {
 		Data    []localCatalogEntry `json:"data"`
+		Models  []localServerEntry  `json:"models"`
 		HasMore bool                `json:"has_more"`
 		Next    string              `json:"next"`
 		Cursor  string              `json:"next_cursor"`
@@ -39,7 +69,16 @@ func localCatalogModels(body, key []byte) ([]CatalogModel, bool) {
 			Next string `json:"next"`
 		} `json:"links"`
 	}
-	if len(key) == 0 || bytes.Contains(body, key) || json.Unmarshal(body, &listing) != nil || listing.HasMore || listing.Next != "" || listing.Cursor != "" || listing.Links.Next != "" || len(listing.Data) == 0 || len(listing.Data) > maximumCatalogModels {
+	if len(key) == 0 || bytes.Contains(body, key) || json.Unmarshal(body, &listing) != nil || listing.HasMore || listing.Next != "" || listing.Cursor != "" || listing.Links.Next != "" {
+		return nil, false
+	}
+	if listing.Models != nil {
+		if listing.Data != nil || len(listing.Models) > maximumCatalogModels {
+			return nil, false
+		}
+		listing.Data = chatEntries(listing.Models)
+	}
+	if len(listing.Data) == 0 || len(listing.Data) > maximumCatalogModels {
 		return nil, false
 	}
 	models := make([]CatalogModel, 0, len(listing.Data))

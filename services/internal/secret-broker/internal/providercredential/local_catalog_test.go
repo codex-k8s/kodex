@@ -68,3 +68,31 @@ func TestLocalGatewayModelDiscovery(t *testing.T) {
 		t.Fatal("manual probe and listing used different routes")
 	}
 }
+
+// TestLocalNativeModelList checks the native list shape separately from the OpenAI transport.
+// TestLocalNativeModelList проверяет родную форму выдачи отдельно от формата OpenAI.
+func TestLocalNativeModelList(t *testing.T) {
+	key := []byte("fixture-secret")
+	models, ok := localCatalogModels([]byte(`{"models":[
+        {"type":"embedding","key":"vector"},
+        {"type":"llm","key":"local/vision","max_context_length":32768,"capabilities":{"vision":true},
+         "loaded_instances":[{"id":"instance-1","config":{"context_length":4096}}]},
+        {"type":"llm","key":"local/plain"},
+        {"type":"decision","key":"router"}
+    ]}`), key)
+	if !ok || len(models) != 2 || models[0].ID != "local/vision" || models[0].ContextWindowTokens == nil ||
+		*models[0].ContextWindowTokens != 32768 || !slices.Equal(models[0].InputModalities, []string{"image"}) ||
+		models[0].MaximumOutputTokens != nil || models[1].ContextWindowTokens != nil || len(models[1].InputModalities) != 0 {
+		t.Fatal("native model metadata changed")
+	}
+	for _, body := range []string{
+		`{"data":[{"id":"a"}],"models":[{"type":"llm","key":"b"}]}`,
+		`{"models":[{"type":"llm","key":"fixture\u002dsecret"}]}`,
+		`{"models":[{"type":"llm","key":"a","max_context_length":-1}]}`,
+		`{"models":[{"type":"embedding","key":"vector"}]}`,
+	} {
+		if _, ok := localCatalogModels([]byte(body), key); ok {
+			t.Fatal("ambiguous or invalid model list was accepted")
+		}
+	}
+}
