@@ -10,6 +10,7 @@ import { createI18n } from "vue-i18n";
 import { createDeferred } from "@/test-utils/create-deferred";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 import RoomFiles from "./RoomFiles.vue";
+import { createRoomGallery } from "./model";
 
 const preview = vi.hoisted(() => vi.fn<() => Promise<Blob>>());
 vi.mock("@/shared/api/artifact-preview", () => ({
@@ -42,7 +43,9 @@ afterEach(() => {
 });
 
 async function gallery() {
+  const shared = createRoomGallery();
   const props = reactive({
+    gallery: shared,
     refs: ["one", "two", "three"],
     projectRef: "project",
   });
@@ -58,13 +61,16 @@ async function gallery() {
   });
   preview.mockResolvedValue(new Blob(["image"]));
   let state!: Gallery;
+  let other!: Gallery;
   const app = createNoopRenderer().createApp({
     setup(_, context) {
-      state = (
+      const setup = (
         RoomFiles as unknown as {
-          setup(props: object, context: SetupContext): Gallery;
+          setup: (props: object, context: SetupContext) => Gallery;
         }
-      ).setup(props, context);
+      ).setup;
+      state = setup(props, context);
+      other = setup({ ...props, refs: ["other"] }, context);
       return () => null;
     },
   });
@@ -79,7 +85,7 @@ async function gallery() {
   const pending = createDeferred<Blob>();
   preview.mockReturnValueOnce(pending.promise);
   const delayed = state.openImage(second);
-  return { state, props, second, third, pending, delayed, revoke };
+  return { state, other, props, second, third, pending, delayed, revoke };
 }
 
 it.each([401, 403, 404])(
@@ -130,4 +136,28 @@ it("после смены выбора не принимает временну�
   expect(state.current.value).toBe(third);
   expect(second.preview).toBe(old);
   expect(revoke).not.toHaveBeenCalledWith(old);
+});
+
+it("поздняя проверка из предыдущего сообщения не открывает второе окно", async () => {
+  const { state, other, pending, delayed } = await gallery();
+  const next = other.images.value[0];
+  if (!next) throw new Error("Missing other image");
+  await other.openImage(next);
+  pending.resolve(new Blob(["previous"]));
+  await delayed;
+  expect(other.current.value).toBe(next);
+  expect(state.current.value).toBeUndefined();
+});
+
+it("очистка старого сообщения не сбрасывает выбор нового", async () => {
+  const { state, other, props, pending, delayed } = await gallery();
+  const next = other.images.value[0];
+  if (!next) throw new Error("Missing other image");
+  await other.openImage(next);
+  props.refs = [];
+  await nextTick();
+  pending.reject({ status: 403, code: "DENIED" });
+  await delayed;
+  expect(state.current.value).toBeUndefined();
+  expect(other.current.value).toBe(next);
 });

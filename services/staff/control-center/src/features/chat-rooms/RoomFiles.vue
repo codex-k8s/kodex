@@ -12,8 +12,13 @@ import { readArtifactPreview } from "@/shared/api/artifact-preview";
 import { downloadBlob } from "@/shared/ui/download-blob";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import { useRoomLabels } from "@/shared/ui/chat-room-labels";
+import type { createRoomGallery } from "./model";
 
-const props = defineProps<{ refs: string[]; projectRef: string }>();
+const props = defineProps<{
+  refs: string[];
+  projectRef: string;
+  gallery: ReturnType<typeof createRoomGallery>;
+}>();
 const labels = useRoomLabels();
 const emit = defineEmits<{ layout: [] }>();
 // При переходе от одной миниатюры к сетке браузер может ограничить
@@ -30,6 +35,7 @@ const current = computed(() => images.value[position.value]);
 let signal: AbortSignal;
 let selection = 0;
 function close() {
+  props.gallery.release(close);
   selection++;
   active.value = "";
 }
@@ -108,6 +114,7 @@ async function openImage(item: Item) {
   const preview = item.preview;
   if (!file || !preview) return;
   const owner = signal;
+  props.gallery.select(close);
   const attempt = ++selection;
   try {
     const image = await readArtifactPreview(file, owner);

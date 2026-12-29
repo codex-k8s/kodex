@@ -29,9 +29,10 @@ import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import RoomComposer from "./RoomComposer.vue";
 import RoomEditor from "./RoomEditor.vue";
 import RoomFiles from "./RoomFiles.vue";
-import { lookup, readWindow } from "./model";
+import { createRoomGallery, lookup, readWindow } from "./model";
 import { useRoomLabels } from "@/shared/ui/chat-room-labels";
 
+const gallery = createRoomGallery();
 const supportReadOnly = Boolean(supportViewRef());
 const props = defineProps<{
   target: string;
@@ -479,6 +480,7 @@ onBeforeUnmount(() => {
             <RoomFiles
               v-if="!issue && message.artifacts.length"
               :refs="message.artifacts"
+              :gallery="gallery"
               @layout="scrollState.adjust"
               :project-ref="room.projectRef"
             />
