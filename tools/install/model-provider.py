@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import ipaddress
+import local_model_network as lan
 import json
 import os
 from pathlib import Path
@@ -188,6 +189,8 @@ def validate_public_registration_route(payload, provider_id):
 
 def provider_hostname(base_url):
     """Проверяет каноническое имя и путь до разрешения адресов и проверки каталога."""
+    if base_url.startswith("http://"):
+        return lan.local_host(base_url)
     endpoint = urlsplit(base_url)
     if (endpoint.scheme != 'https' or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment
             or endpoint.port not in (None, 443) or endpoint.netloc not in (endpoint.hostname, endpoint.hostname + ':443')
@@ -209,13 +212,16 @@ def provider_hostname(base_url):
 def validate_provider(value):
     if len(json.dumps(value, separators=(',', ':'), ensure_ascii=False).encode()) > 32768:
         raise ValueError()
-    provider_hostname(value['base_url'])
+    host = provider_hostname(value['base_url'])
+    local = value['base_url'].startswith('http://')
     pins = value['address_cidrs']
     if len(set(pins)) != len(pins):
         raise ValueError()
     for pin in pins:
         network = ipaddress.ip_network(pin, strict=True)
         address = network.network_address
+        if local and (not lan.private(address) or (not host.strip('.0123456789') and host != str(address))):
+            raise ValueError()
         if (str(network) != pin or network.prefixlen != network.max_prefixlen or address.is_loopback or address.is_link_local
                 or address.is_multicast or address.is_unspecified or getattr(address, 'ipv4_mapped', None)):
             raise ValueError()

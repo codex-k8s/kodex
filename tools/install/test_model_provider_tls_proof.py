@@ -71,6 +71,32 @@ class ModelProviderTLSProofTests(unittest.TestCase):
     def automatic(self):
         return proof.create_proof(self.state, SOURCE, REQUEST, self.registration, None, self.output)
 
+    def test_http_private_proof_is_not_a_certificate(self):
+        self.document.update(base_url='http://192.168.10.50:8080/api/v1', models=[], route_kind='DIRECT')
+        self.document.pop('route_version')
+        self.write_registration()
+        self.state.call = lambda args: (b'10.43.0.0/16' if 'servicecidrs' in args[1] else
+                                        b'10.42.0.0/24' if 'podCIDRs' in args[-1] else b'192.168.10.49')
+        self.assertEqual(self.automatic()['state'], 'LOCAL_PINS_VERIFIED')
+        data = proof.rollout.exact_json(self.output.read_bytes())
+        self.assertEqual(data['verifiedPins'], [{'cidr': '192.168.10.50/32'}])
+        args = (self.output, CLUSTER, SOURCE, data['catalogSha256'], data['registrationSha256'])
+        with self.assertRaises(Rejected):
+            proof.rollout.operator_proof(*args)
+        self.assertEqual(proof.rollout.operator_proof(*args, local=True)[0], ['192.168.10.50/32'])
+        self.socket.assert_not_called()
+        self.lookup.assert_not_called()
+
+    def test_http_special_or_mixed_address_is_never_probed(self):
+        for host in ('8.8.8.8', '127.0.0.1', '169.254.169.254', 'kubernetes.default.svc',
+                     'metadata.google.internal', 'localhost', '192.168.10.50:80@foo.local'):
+            with self.subTest(host=host), self.assertRaises(Rejected):
+                proof.resolve_registration_pins('http://' + host + ':8080/v1')
+        with patch.object(proof, 'resolve_exact', return_value=set(map(ipaddress.ip_address,
+                         ('8.8.8.8', '192.168.10.50')))), self.assertRaises(Rejected):
+            proof.resolve_registration_pins('http://llama.office.internal:8080/v1')
+        self.socket.assert_not_called()
+
     def test_dns_full_set_and_image_registration(self):
         self.document['models'][0]['image_input'] = True
         self.write_registration()

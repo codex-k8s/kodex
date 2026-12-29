@@ -131,7 +131,8 @@ def prepare(state, source, directory, binding, item):
         plan = rollout.load_plan(output, sha, state)
         require(plan['postgres'] == binding and plan['reviewAttemptSha256'] == attempt, 'PROVIDER_REVIEW_DATABASE_DRIFT')
         pins, proof_sha = rollout.operator_proof(proof, rollout.target(state), source,
-                                                plan['priorCatalog']['sha256'], item['registrationSha256'])
+                                                plan['priorCatalog']['sha256'], item['registrationSha256'],
+                                                local=rollout.exact_json(request.read_bytes())['base_url'].startswith('http://'))
         require(proof_sha == plan['operatorTLSProofSha256'], 'PROVIDER_REVIEW_PROOF_DRIFT')
         saved = directory / (sha + '.json')
         raw = rollout.compact(plan)

@@ -31,6 +31,7 @@ COMPONENTS = ('egress-gateway', 'secret-broker', 'control-plane')
 PLAN_SCHEMA = 'kodex.model-provider-publication-plan/v1'
 RECEIPT_SCHEMA = 'kodex.model-provider-publication/v1'
 PROOF_SCHEMA = 'kodex.model-provider-tls-proof/v1'
+LOCAL_PROOF_SCHEMA = 'kodex.local-model-pins/v1'
 SHA = re.compile(r'[a-f0-9]{64}')
 SOURCE = re.compile(r'[a-f0-9]{40}')
 REGISTRATION_FIELDS = ('schema', 'provider_id', 'base_url', 'api', 'route_kind', 'route_version', 'probe_mode', 'models')
@@ -266,17 +267,18 @@ def validate_append(before, after, request_sha, desired_source):
     return desired[-1], False
 
 
-def operator_proof(path, binding, source, prior_sha, request_sha):
+def operator_proof(path, binding, source, prior_sha, request_sha, *, local=False):
     """Связывает операторское подтверждение проверки TLS с желаемой заявкой и установкой."""
     raw = bootstrap_completion.private_bytes(path, 16384)
     proof = exact_json(raw)
     pins = proof.get('verifiedPins', [])
     require(set(proof) == {'schema', 'sourceSha', 'catalogSha256', 'registrationSha256', 'verifiedPins', *binding} and
-            proof['schema'] == PROOF_SCHEMA and proof['sourceSha'] == source and
+            proof['schema'] == (LOCAL_PROOF_SCHEMA if local else PROOF_SCHEMA) and proof['sourceSha'] == source and
             proof['catalogSha256'] == prior_sha and proof['registrationSha256'] == request_sha and
             all(proof[field] == value for field, value in binding.items()) and isinstance(pins, list) and 1 <= len(pins) <= 32 and
-            all(set(pin) == {'cidr', 'peerCertificateSha256'} and isinstance(pin['cidr'], str) and
-                isinstance(pin['peerCertificateSha256'], str) and SHA.fullmatch(pin['peerCertificateSha256'])
+            all(isinstance(pin.get('cidr'), str) and
+                (set(pin) == {'cidr'} if local else set(pin) == {'cidr', 'peerCertificateSha256'} and
+                 isinstance(pin['peerCertificateSha256'], str) and SHA.fullmatch(pin['peerCertificateSha256']))
                 for pin in pins) and len({pin['cidr'] for pin in pins}) == len(pins), 'PROVIDER_PUBLICATION_TLS_PROOF_INVALID')
     return [pin['cidr'] for pin in pins], digest(raw)
 
@@ -351,7 +353,8 @@ def create_plan(state, source, registration_path, tls_proof, output, request_ref
     stored, _ = read_request(state, postgres, request_ref)
     require(stored['state'] == 'SUBMITTED' and stored['registrationSha256'] == request_sha == digest(request),
             'PROVIDER_PUBLICATION_REQUEST_DRIFT')
-    pins, tls_proof_sha = operator_proof(tls_proof, binding, source, prior_sha, request_sha)
+    pins, tls_proof_sha = operator_proof(tls_proof, binding, source, prior_sha, request_sha,
+                                            local=value['base_url'].startswith('http://'))
     with tempfile.TemporaryDirectory() as work:
         path = Path(work)
         (path / 'request.json').write_bytes(request)

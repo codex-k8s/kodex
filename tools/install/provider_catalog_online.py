@@ -1,6 +1,7 @@
 """Последовательная публикация одобренных добавлений к действующему каталогу без остановки сервисов."""
 
 import json
+import local_model_network as lan
 import os
 import subprocess
 
@@ -118,6 +119,8 @@ def verify_network(plan):
     pins = provider['address_cidrs']
     endpoint = provider['base_url']
     require(tls.resolve_registration_pins(endpoint) == pins, 'PROVIDER_DNS_CHANGED')
+    if endpoint.startswith('http://'):
+        return
     context = tls.tls_context()
     deadline = time.monotonic() + tls.TLS_TOTAL_TIMEOUT_SECONDS
     for pin in pins:
@@ -162,6 +165,9 @@ def begin(state, plan, sha, request, expired):
                 require_rolling(deployment)
             try:
                 verify_network(plan)
+                provider = route(plan)
+                if provider['base_url'].startswith('http://'):
+                    lan.check_cluster(state, provider['address_cidrs'])
             except Rejected as exc:
                 if review.failure(exc) not in ('TARGET_CHANGED', 'DNS_FAILED', 'ADDRESS_DENIED', 'TLS_FAILED'):
                     raise
@@ -265,6 +271,11 @@ def update(state, plan, sha, path, request, fence):
     require(recovering or request['state'] == 'APPLYING', 'PROVIDER_PUBLICATION_REQUEST_NOT_APPLYING')
     log, receipt = observe_publication(state, plan, sha, path, request)
     observed = log['observed']
+    provider = route(plan)
+    if provider['base_url'].startswith('http://'):
+        verify_network(plan)
+        require(rollout.request_for_plan(state, plan, sha) == request, 'PROVIDER_PUBLICATION_PREIMAGE_DRIFT')
+        lan.ensure_policy(state, provider, rollout.NAMESPACE, fence)
     if observed and receipt['state'] == 'AWAITING_READBACK':
         # Первая смена проекции тоже требует подтверждения, даже когда раньше сверили только сам каталог.
         waiting = log['intent']['step'] if log['intent'] else observed[-1]
