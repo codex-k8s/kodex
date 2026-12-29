@@ -133,7 +133,7 @@ if (!canRead.value) {
 }
 const readOwner = () => (canRead.value ? owner() : "");
 const {
-  page,
+  page: savedPins,
   loading: pinsLoading,
   saving,
   problem: pinsProblem,
@@ -142,6 +142,17 @@ const {
   reorder,
   reload: reloadPins,
 } = useChatPins(readOwner);
+// Скрываем недоступный запуск и его закреплённые сессии без записи в настройки.
+const page = computed(() => {
+  const saved = savedPins.value;
+  if (!saved || !platform.runReadDenials.size) return saved;
+  return {
+    ...saved,
+    items: saved.items.filter(
+      (pin) => !platform.runReadDenials.has(pin.workRef ?? pin.ref),
+    ),
+  };
+});
 const pinned = computed(
   () => new Set<string>(page.value?.items.map(pinKey) ?? []),
 );
@@ -247,6 +258,8 @@ function ensureProjectWorks(projectRef: string): void {
       owner,
       () => ({ projectRef }),
       () => 20,
+      undefined,
+      platform.runReadDenials,
     );
     watch(
       () =>

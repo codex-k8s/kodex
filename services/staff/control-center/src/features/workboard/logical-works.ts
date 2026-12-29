@@ -1,4 +1,4 @@
-import { onScopeDispose, ref, shallowRef, watch } from "vue";
+import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { listRuns } from "@/shared/api/generated/openapi/sdk.gen";
 import type { LogicalWork } from "@/shared/api/generated/openapi/types.gen";
 import { requestSignal } from "@/shared/api/client";
@@ -86,6 +86,7 @@ export function useLogicalWorks(
   scope: () => LogicalWorkScope,
   pageSize: () => number,
   read = loadLogicalWorkPage,
+  denied?: ReadonlySet<string>,
 ) {
   const items = shallowRef<LogicalWork[]>([]);
   const total = ref<number>();
@@ -294,9 +295,25 @@ export function useLogicalWorks(
     currentRequest?.abort();
     clearTimeout(refreshTimer);
   });
+  // Отказ точного чтения перекрывает уже выданную страницу. Размер исходной
+  // страницы и курсор сохраняются, чтобы фильтрация не ломала пагинацию.
+  const visible = computed(() =>
+    denied?.size
+      ? items.value.filter(
+          (work) =>
+            !denied.has(work.rootRunRef) &&
+            !work.executionRootRefs.some((ref) => denied.has(ref)) &&
+            !work.sessions.some((session) => denied.has(session.runRef)),
+        )
+      : items.value,
+  );
   return {
-    items,
-    total,
+    items: visible,
+    total: computed(() =>
+      total.value === undefined
+        ? undefined
+        : total.value - (items.value.length - visible.value.length),
+    ),
     nextPageToken,
     loading,
     loadingMore,

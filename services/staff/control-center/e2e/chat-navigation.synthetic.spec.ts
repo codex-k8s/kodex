@@ -3392,3 +3392,126 @@ test("решения о доставке подтверждаются разде
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
+
+for (const { status, code, reason, error } of [
+  {
+    status: 403,
+    code: "FORBIDDEN",
+    reason: "доступ к проекту закрыт",
+    error: "У вас нет полномочий для этого действия.",
+  },
+  {
+    status: 404,
+    code: "NOT_FOUND",
+    reason: "запуск удалён",
+    error: "Объект не найден или больше недоступен.",
+  },
+]) {
+  test(`Переход из ответа по ссылке после изменения доступа — ${reason}`, async ({
+    page,
+    context,
+  }) => {
+    const { unexpected, launches, continuedTurns, sentMessages } =
+      await installChatNavigationFixture(context, "CONTINUATION");
+    const source = { ...alpha.run, state: "SUCCEEDED" } satisfies Run;
+    const target = {
+      ...beta.run,
+      state: "SUCCEEDED",
+      title: beta.run.title.trim(),
+    } satisfies Run;
+    const targetPath = `/projects/${beta.project.ref}/runs/${target.ref}?chat=1`;
+    const address = "https://kodex.test" + targetPath;
+    const label =
+      status === 403 ? "Открыть исходный запуск" : "Исходный расчёт";
+    const original = "Согласовано девяносто семь палет";
+    const message =
+      status === 403 ? `Расчёт: ${address}.` : `[Исходный расчёт](${address}).`;
+    // Строка каталога приходит и после отзыва, но не подтверждает доступ к запуску.
+    let denied = false;
+    let release!: () => void;
+    const response = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let checked = false;
+    for (const [run, text] of [
+      [source, message],
+      [target, original],
+    ] as const) {
+      const node = activityNode(run, "Аналитик");
+      const graph: RunGraph = {
+        runRef: run.ref,
+        revision: 1,
+        sequence: 1,
+        nodes: [node],
+        edges: [],
+      };
+      const root = `/api/v1/runs/${run.ref}`;
+      const reads = new Map<string, unknown>([
+        [root, run],
+        [root + "/graph", { run, graph }],
+        [
+          root + "/events",
+          { complete: true, items: [activityEvent(run, node, text)] },
+        ],
+        [root + "/messages", { items: [] }],
+      ]);
+      await page.route(
+        (url) => reads.has(url.pathname),
+        async (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
+          const key = new URL(route.request().url()).pathname;
+          if (denied && run === target) {
+            if (key === root + "/graph") {
+              checked = true;
+              await response;
+            }
+            return route.fulfill({
+              status,
+              json: { code, status, retryable: false },
+            });
+          }
+          return route.fulfill({ json: reads.get(key) });
+        },
+      );
+    }
+    await page.goto(`/projects/${alpha.project.ref}/runs/${source.ref}?chat=1`);
+    const link = page.getByRole("link", { name: label, exact: true });
+    await expect(link).toHaveAttribute("href", targetPath);
+    await link.press("Enter");
+    await expect(page).toHaveURL(targetPath);
+    expect(unexpected).toEqual([]);
+    await expect(page.getByText(original, { exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(link).toBeVisible();
+    denied = true;
+    const files = page.getByRole("button", { name: "Файлы чата" });
+    const main = page.getByRole("main");
+    try {
+      await link.press("Enter");
+      await expect(page).toHaveURL(targetPath);
+      await expect.poll(() => checked).toBe(true);
+      await expect(main).toBeVisible();
+      await expect(main).not.toContainText(target.title);
+      await expect(files).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(
+      page.getByRole("alert").filter({ hasText: error }),
+    ).toBeVisible();
+    await expect(main).not.toContainText(original);
+    await expect(
+      page
+        .getByRole("navigation", { name: "Чаты" })
+        .getByRole("link", { name: /Работа Бета/ }),
+    ).toHaveCount(0);
+    await expect(main).not.toContainText(target.title);
+    await expect(files).toHaveCount(0);
+    expect([
+      ...unexpected,
+      ...launches,
+      ...continuedTurns,
+      ...sentMessages,
+    ]).toEqual([]);
+  });
+}

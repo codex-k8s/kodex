@@ -366,6 +366,9 @@ export const usePlatformStore = defineStore("platform", () => {
   const generation = new Map<QueryKey, number>();
   const runLoading = reactive<Record<string, boolean>>({});
   const runProblems = reactive<Partial<Record<string, AppProblem>>>({});
+  // Отказ действует до успешного чтения графа и истории по точному адресу.
+  // Поздний каталог, сбой сети или снимок другой подписки его не отменяют.
+  const runReadDenials = reactive(new Set<string>());
   const runReadGeneration = new Map<string, number>();
   const runTranscriptGeneration = new Map<string, number>();
   const runTranscriptProblems = reactive<Record<string, AppProblem>>({});
@@ -456,6 +459,10 @@ export const usePlatformStore = defineStore("platform", () => {
     }
   }
 
+  function runNotDenied(run: Run): boolean {
+    return !runReadDenials.has(run.ref) && !runReadDenials.has(run.rootRunRef);
+  }
+
   function reconcileRuns(values: Run[]): void {
     for (const value of values)
       assertRunOwner(value, bootstrap.value?.organizationRef);
@@ -464,6 +471,7 @@ export const usePlatformStore = defineStore("platform", () => {
     // realtime могут держать более старый или не попавший в первые строки Run.
     // Коллекцией RunsPage владеет отдельное хранилище с курсорами.
     for (const value of values) {
+      if (!runNotDenied(value)) continue;
       const current = runs[value.ref];
       if (current && current.version <= value.version)
         mergeProjection(current, { ...value, queueReason: value.queueReason });
@@ -570,8 +578,9 @@ export const usePlatformStore = defineStore("platform", () => {
           assertRunOwner(run, bootstrap.value?.organizationRef);
         for (const gate of value.pendingGates)
           assertGateScope(gate, bootstrap.value?.organizationRef);
-        setSnapshotValue(overview, value);
-        upsert(runs, value.activeRuns);
+        const activeRuns = value.activeRuns.filter(runNotDenied);
+        setSnapshotValue(overview, { ...value, activeRuns });
+        upsert(runs, activeRuns);
         upsert(gates, value.pendingGates);
         // У просмотра нет подписки, которая могла бы убрать файл из общего
         // кэша. Обе сводки читают один и тот же снимок недавних файлов.
@@ -1027,7 +1036,7 @@ export const usePlatformStore = defineStore("platform", () => {
     const active = () =>
       !readSignal.aborted && runReadGeneration.get(ref) === current;
     runLoading[ref] = true;
-    Reflect.deleteProperty(runProblems, ref);
+    if (!runReadDenials.has(ref)) Reflect.deleteProperty(runProblems, ref);
     try {
       const { history, ...workspace } = await readRunWorkspace(
         ref,
@@ -1043,8 +1052,23 @@ export const usePlatformStore = defineStore("platform", () => {
       const bucket = events[workspace.graph.runRef] ?? {};
       for (const event of history) bucket[event.sequence] = event;
       events[workspace.graph.runRef] = bucket;
+      Reflect.deleteProperty(runProblems, ref);
+      runReadDenials.delete(ref);
     } catch (error) {
-      if (active()) runProblems[ref] = asProblem(error);
+      if (!active()) return;
+      const failure = asProblem(error);
+      runProblems[ref] = failure;
+      if (failure.status === 403 || failure.status === 404) {
+        runReadDenials.add(ref);
+        // Даже при переходе по ссылке на дочерний запуск граф и события
+        // хранятся по корню. Удаляем только известную ветку исполнения.
+        const root = runs[ref]?.rootRunRef ?? ref;
+        clearRunReadinessSnapshot(root);
+        Reflect.deleteProperty(events, root);
+        if (overview.value)
+          overview.value.activeRuns =
+            overview.value.activeRuns.filter(runNotDenied);
+      }
     } finally {
       if (!ownerSignal.aborted && runReadGeneration.get(ref) === current)
         runLoading[ref] = false;
@@ -2707,6 +2731,7 @@ export const usePlatformStore = defineStore("platform", () => {
     const mergedGraph = mergeRunGraph(graphs[graph.runRef], graph);
     assertOwnerRequest(ownerSignal);
     for (const run of checked) {
+      if (!runNotDenied(run)) continue;
       runReadGeneration.set(run.ref, (runReadGeneration.get(run.ref) ?? 0) + 1);
       runLoading[run.ref] = false;
       runs[run.ref] = run;
@@ -2823,8 +2848,9 @@ export const usePlatformStore = defineStore("platform", () => {
     for (const gate of (value as Overview).pendingGates)
       assertGateScope(gate, bootstrap.value?.organizationRef);
     const incoming = value as Overview;
-    setSnapshotValue(overview, incoming);
-    upsert(runs, incoming.activeRuns);
+    const activeRuns = incoming.activeRuns.filter(runNotDenied);
+    setSnapshotValue(overview, { ...incoming, activeRuns });
+    upsert(runs, activeRuns);
     upsert(gates, incoming.pendingGates);
     upsert(artifacts, incoming.recentArtifacts);
     pendingGateCount.value = incoming.pendingGateCount;
@@ -3648,6 +3674,7 @@ export const usePlatformStore = defineStore("platform", () => {
     platformReloadScope = undefined;
     generation.clear();
     artifactDenials.clear();
+    runReadDenials.clear();
     runReadGeneration.clear();
     runTranscriptGeneration.clear();
     runSnapshotRefs.clear();
@@ -3802,6 +3829,7 @@ export const usePlatformStore = defineStore("platform", () => {
     problems,
     runLoading,
     runProblems,
+    runReadDenials,
     projectList,
     projectTrashList,
     runList,

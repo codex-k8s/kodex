@@ -207,18 +207,26 @@ const routeProjectRef = computed(() =>
 // Сохраняем разметку открытого чата только на время повторного чтения. Этот
 // снимок не подтверждает доступ и не участвует в проверке готовности маршрута.
 const rejoiningChat = shallowRef<Run>();
-const run = computed(() => platform.runs[runRef.value] ?? rejoiningChat.value);
+// После отказа точного чтения поздний снимок общего каталога не должен
+// возвращать заголовок, действия и историю закрытого запуска.
+const runDenied = computed(() => platform.runReadDenials.has(runRef.value));
+const catalogRun = computed(
+  () => platform.runs[runRef.value] ?? rejoiningChat.value,
+);
+const graph = computed(() => {
+  if (runDenied.value) return undefined;
+  return (
+    platform.graphs[catalogRun.value?.rootRunRef ?? runRef.value] ??
+    platform.graphs[runRef.value]
+  );
+});
+const run = computed(() => (graph.value ? catalogRun.value : undefined));
 const runDisplayTitle = computed(() => {
   const current = run.value;
   if (!current) return translator.t("runs.title");
   const key = runDefaultTaskTitleKey(current);
   return key ? translator.t(key) : current.title;
 });
-const graph = computed(
-  () =>
-    platform.graphs[run.value?.rootRunRef ?? runRef.value] ??
-    platform.graphs[runRef.value],
-);
 const streamState = computed(
   () => realtime.state[graph.value?.runRef ?? runRef.value],
 );
@@ -2850,7 +2858,13 @@ async function downloadArtifact(artifact: Artifact): Promise<void> {
     downloadBusyRef.value = "";
   }
 }
+watch(runDenied, (denied) => {
+  if (!denied || !openedStreamRef.value) return;
+  realtime.closeRun(openedStreamRef.value);
+  openedStreamRef.value = undefined;
+});
 function openCurrentStream(): void {
+  if (runDenied.value) return;
   if (openedStreamRef.value) realtime.closeRun(openedStreamRef.value);
   const ref = run.value?.rootRunRef ?? runRef.value;
   realtime.openRun(ref);
@@ -2898,14 +2912,7 @@ watch(
     const ownerScope = ownerRequestSignal();
     void load(ref).then(() => {
       if (ownerScope.aborted || !mutationCurrent(generation, ref)) return;
-      if (retryingRef && openedStreamRef.value === retryingRef) {
-        const status = platform.runProblems[ref]?.status;
-        if (status === 403 || status === 404) {
-          realtime.closeRun(retryingRef);
-          openedStreamRef.value = undefined;
-        }
-        return;
-      }
+      if (retryingRef && openedStreamRef.value === retryingRef) return;
       if (hasAuthoritativeSnapshot.value) openCurrentStream();
     });
   },

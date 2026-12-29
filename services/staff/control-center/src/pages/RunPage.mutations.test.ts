@@ -118,6 +118,7 @@ async function page(
     projectRef: "project_one",
     sessionRef: "session_one",
     version: 1,
+    artifactRefs: [],
     target: {
       type: "AGENT",
       ref: "agent_one",
@@ -137,6 +138,14 @@ async function page(
     nextActions: ["OPEN", "LAUNCH"],
   } as (typeof platform.agents)[string];
   platform.runs[run.ref] = run;
+  // Для действий нужен снимок точного маршрута, одной строки каталога недостаточно.
+  platform.graphs[run.ref] = {
+    runRef: run.ref,
+    revision: 1,
+    sequence: 0,
+    nodes: [],
+    edges: [],
+  };
   readLogicalChat.mockReset().mockResolvedValue({
     work: {
       rootRunRef: run.ref,
@@ -260,7 +269,9 @@ it.each([true, false])(
             executionRootRefs: [run.ref],
             sessions: [],
           },
-          executions: [{ run, graph: { nodes: [] }, events: [] }],
+          executions: [
+            { run, graph: { runRef: run.ref, nodes: [] }, events: [] },
+          ],
         });
       },
     });

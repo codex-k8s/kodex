@@ -405,6 +405,13 @@ describe("RunPage runtime presentation", () => {
       const pinia = createPinia();
       const platform = usePlatformStore(pinia);
       platform.runs[value.ref] = candidate;
+      platform.graphs[value.ref] = {
+        runRef: value.ref,
+        revision: candidate.graphRevision,
+        sequence: candidate.lastEventSequence,
+        nodes: [],
+        edges: [],
+      };
       const router = createRouter({
         history: createMemoryHistory(),
         routes: [{ path: "/runs/:runRef", component: RunPage }],

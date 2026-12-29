@@ -423,6 +423,92 @@ describe("Восстановление точного Run route", () => {
   });
 
   it.each([403, 404])(
+    "после HTTP %s прежний граф и поздняя строка каталога не открывают запуск",
+    async (status) => {
+      const { platform, state } = await mount();
+      api.getRunGraph.mockResolvedValueOnce({
+        error: {
+          status,
+          code: status === 403 ? "FORBIDDEN" : "NOT_FOUND",
+          retryable: false,
+        },
+        response: new Response(null, { status }),
+      });
+      await platform.loadRun(runRef);
+      await nextTick();
+      expect(state.fatalLoadProblem.value?.status).toBe(status);
+      expect(state.graph.value).toBeUndefined();
+      expect(state.run.value).toBeUndefined();
+      expect(streams.closeRun).toHaveBeenCalledWith(runRef);
+      api.listRuns.mockResolvedValueOnce({
+        data: { items: [workspace().run], total: 1 },
+        response: new Response(null, { status: 200 }),
+      });
+      await platform.loadRuns(projectRef);
+      expect(platform.problems.runs).toBeUndefined();
+      expect(platform.runs[runRef]).toBeUndefined();
+      // Запоздалое обновление другой подписки также не подтверждает маршрут.
+      platform.runs[runRef] = workspace().run;
+      platform.applyRunSnapshot(workspace().graph);
+      expect(state.run.value).toBeUndefined();
+      api.getRunGraph.mockResolvedValueOnce({
+        error: { status: 503, code: "UNAVAILABLE", retryable: true },
+        response: new Response(null, { status: 503 }),
+      });
+      await platform.loadRun(runRef);
+      expect(state.fatalLoadProblem.value?.status).toBe(503);
+      expect(state.run.value).toBeUndefined();
+      const reload = platform.loadRun(runRef);
+      expect(state.run.value).toBeUndefined();
+      await reload;
+      expect(state.hasAuthoritativeSnapshot.value).toBe(true);
+      expect(state.run.value?.ref).toBe(runRef);
+    },
+  );
+
+  it("при отказе дочернему запуску удаляет только его корневую историю", async () => {
+    const { platform, state } = await mount();
+    const rootRef = "run_other_root";
+    const childRef = "run_other_child";
+    platform.runs[rootRef] = {
+      ...workspace().run,
+      ref: rootRef,
+      rootRunRef: rootRef,
+    };
+    platform.runs[childRef] = {
+      ...workspace().run,
+      ref: childRef,
+      rootRunRef: rootRef,
+    };
+    platform.graphs[rootRef] = { ...workspace().graph, runRef: rootRef };
+    platform.events[rootRef] = {};
+    api.getRunGraph.mockResolvedValueOnce({
+      error: { status: 404, code: "NOT_FOUND", retryable: false },
+      response: new Response(null, { status: 404 }),
+    });
+    await platform.loadRun(childRef);
+    expect(platform.events[rootRef]).toBeUndefined();
+    expect(platform.graphs[rootRef]).toBeUndefined();
+    expect(platform.runs[childRef]).toBeUndefined();
+    expect(platform.events[runRef]).toBeDefined();
+    expect(state.hasAuthoritativeSnapshot.value).toBe(true);
+    expect(state.run.value?.ref).toBe(runRef);
+  });
+
+  it("ошибка 503 оставляет действующий снимок и подписку", async () => {
+    const { platform, state } = await mount();
+    api.getRunGraph.mockResolvedValueOnce({
+      error: { status: 503, code: "UNAVAILABLE", retryable: true },
+      response: new Response(null, { status: 503 }),
+    });
+    await platform.loadRun(runRef);
+    expect(platform.runProblems[runRef]?.status).toBe(503);
+    expect(state.hasAuthoritativeSnapshot.value).toBe(true);
+    expect(state.run.value?.ref).toBe(runRef);
+    expect(streams.closeRun).not.toHaveBeenCalled();
+  });
+
+  it.each([403, 404])(
     "закрывает подписку после подтверждённого HTTP %s",
     async (status) => {
       const { platform, state } = await mount();
