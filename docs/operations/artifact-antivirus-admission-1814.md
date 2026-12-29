@@ -4,7 +4,7 @@ title: Серверный антивирусный допуск точных б�
 type: operation-plan
 status: approved
 owner: manager
-version: 1.2.0
+version: 1.2.1
 updated: 2026-12-29
 ---
 
@@ -125,6 +125,30 @@ AV не доказывает отсутствие prompt injection. Семант
 При подмене между проверками операция не подтверждается.
 Семантика полей приведена в [описании Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
 и [справочнике API](https://kubernetes.io/docs/reference/kubernetes-api/apps/deployment-v1/).
+
+### Сбой при замене сканера
+
+Для изолированной проверки понадобятся Docker, Node.js и локальный образ
+K3s с поддержкой запуска на loopback. Проверена версия v1.35.5-k3s1.
+Тест принимает только полный идентификатор уже загруженного образа.
+
+```bash
+export KODEX_SCANNER_TEST_IMAGE="$(docker image inspect rancher/k3s:v1.35.5-k3s1 --format '{{.Id}}')"
+make test-scanner-rollout-api
+```
+
+[Тест](../../scripts/tests/scanner-rollout-api-test.mjs) использует отдельный
+контейнер без доступа к сети хоста и без его kubeconfig. Работают API,
+контроллеры Deployment и ReplicaSet. Вместо kubelet тест выставляет
+[условия готовности](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)
+через [подресурс status](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_patch/).
+За время обновления отдельный клиент записывает счётчик, сверяет каждое чтение
+и число доступных реплик. После создания ConfigMap и обновления Deployment теряется
+ответ на каждую запись. Тест удаляет одну из новых реплик до готовности и проверяет, что
+сохранились три прежние. Успех требует восстановления до трёх новых готовых
+реплик, отказа при несовпадении UID и ровно одной записи каждого вида для
+плана. Бюджет проверки 270 секунд. Трафик пользователей и фактическую проверку
+файлов в clamd нужно проверять отдельно.
 
 ## Проверка исходников и исправления
 

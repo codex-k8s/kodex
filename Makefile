@@ -371,6 +371,10 @@ test-platform-worker-grant-workloads-contract:
 test-local-material-contract-revision:
 	@./scripts/tests/local-material-contract-revision-test.sh
 
+.PHONY: test-scanner-rollout-api
+test-scanner-rollout-api:
+	@timeout --kill-after=25s 270s node scripts/tests/scanner-rollout-api-test.mjs
+
 .PHONY: test-secret-draft-key-recovery-api
 test-secret-draft-key-recovery-api:
 	@timeout 360s python3 -B scripts/tests/secret-draft-key-recovery-api-test.py
