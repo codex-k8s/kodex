@@ -28,8 +28,12 @@ class Continuation(NetworkTools, unittest.TestCase):
         self.completed = False
         self.executed = []
         self.reads = []
-        self.enterContext(patch.object(wizard, "sealed_connection", side_effect=lambda config: nullcontext(
-            (config, {"resolvedKubeconfigSHA256": fixtures.TARGET["resolvedKubeconfigSHA256"]}))))
+
+        def connection(config, *, static):
+            self.assertTrue(static)
+            return nullcontext((config, {"resolvedKubeconfigSHA256": fixtures.TARGET["resolvedKubeconfigSHA256"]}))
+
+        self.enterContext(patch.object(wizard, "sealed_connection", side_effect=connection))
         self.enterContext(patch.object(subprocess, "Popen", side_effect=self.native))
 
     def native(self, args, *, stdout, **options):

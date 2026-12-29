@@ -48,7 +48,12 @@ PORTABLE_FIELDS = {"schema", "identity", "tls", "render_sha256", "source_sha", "
 RENDER_SIZE_LIMIT = 32 * 1024 * 1024
 KUBECONFIG_SIZE_LIMIT = 4 * 1024 * 1024
 OIDC_CA_SIZE_LIMIT = 1024 * 1024
+STATIC_KUBECONFIG_REQUIRED = "STATIC_KUBECONFIG_REQUIRED"
 CONNECTION_FILE_HELP = {
+    STATIC_KUBECONFIG_REQUIRED: (
+        "Для установки выберите kubeconfig со встроенным токеном или клиентским сертификатом и ключом. "
+        "Внешние обработчики входа, файлы токенов, подмена пользователя и прокси в kubeconfig не поддерживаются."
+    ),
     "KUBECONFIG_FILE_UNAVAILABLE": "Укажите читаемый kubeconfig текущего пользователя с правами 0600.",
     "OIDC_CA_FILE_UNAVAILABLE": "Укажите читаемый PEM-файл с CA внешнего OIDC.",
 }
@@ -344,7 +349,8 @@ def installation_command(config, mode, state, *, target, completion=None, worklo
 
 def invoke_installer(config, mode, state, *, target, completion=None, workload=None, queue=None):
     cmd = installation_command(config, mode, state, target=target, completion=completion, workload=workload, queue=queue)
-    variables = os.environ | {environment: config.get(name, "") for name, (_, environment) in TLS_IPS.items()}
+    variables = connection_environment(config["kubeconfig"] if mode != "plan" else None)
+    variables.update({environment: config.get(name, "") for name, (_, environment) in TLS_IPS.items()})
     with tempfile.NamedTemporaryFile(prefix=mode + "-", suffix=".log", dir=state, delete=False) as log:
         print(f"{mode} → {log.name}", file=sys.stderr, flush=True)
         # Дочерняя установка удерживает блокировку каталога, даже если мастер был прерван.
@@ -407,7 +413,7 @@ def invoke_installer(config, mode, state, *, target, completion=None, workload=N
 def installer(config, mode, state, *, target=None, completion=None, workload=None, queue=None):
     if mode == "plan":
         return invoke_installer(config, mode, state, target=target)
-    with sealed_connection(config) as (pinned, fingerprints):
+    with sealed_connection(config, static=True) as (pinned, fingerprints):
         require(all(target[name] == value for name, value in fingerprints.items()), "CONNECTION_MATERIAL_CHANGED")
         options = {"workload": workload} if workload is not None else {}
         if queue is not None:
@@ -420,7 +426,8 @@ def kubectl_bytes(config, *args):
     if "context" in config:
         command.extend(("--context", config["context"]))
     command.extend(("--request-timeout=12s", *args))
-    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=16, check=False)
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=16, check=False,
+                            env=connection_environment(config["kubeconfig"]))
     require(result.returncode == 0, "KUBECONFIG_VIEW_FAILED" if args[0] == "config" else "KUBERNETES_READ_FAILED")
     return result.stdout
 
@@ -464,7 +471,7 @@ def connection_environment(kubeconfig=None, connection_binding=None):
 
 
 @contextmanager
-def sealed_connection(config):
+def sealed_connection(config, *, static=False):
     kube_digest = checksum(input_bytes(config, "kubeconfig", KUBECONFIG_SIZE_LIMIT, private=True))
     # kubectl переносит referenced CA/client TLS в приватный снимок. Его stdout не попадает в журнал.
     flattened = kubectl_bytes(config, "config", "view", "--minify", "--flatten", "--raw", "-o", "json")
@@ -487,6 +494,11 @@ def sealed_connection(config):
         kube.touch(mode=0o600)
         kube.write_bytes(flattened)
         pinned = config | {"kubeconfig": str(kube)}
+        if static:
+            try:
+                require_static_connection(pinned)
+            except Rejected as error:
+                raise Rejected(STATIC_KUBECONFIG_REQUIRED) from error
         if ca is not None:
             ca_file = folder / "oidc-ca.pem"
             ca_file.touch(mode=0o600)
@@ -507,7 +519,7 @@ def namespace_uid(config, name):
 
 
 def target_state(config):
-    with sealed_connection(config) as (pinned, fingerprints):
+    with sealed_connection(config, static=True) as (pinned, fingerprints):
         cluster = namespace_uid(pinned, "kube-system")
         namespace = namespace_uid(pinned, "kodex-system")
         existing = namespace is not None and any(
@@ -563,7 +575,7 @@ def restore_profile(profile, target, state):
 @contextmanager
 def storage_connection(config, target):
     """Сверяет отпечатки перед сетью и UID кластера до чтения классов или узлов."""
-    with sealed_connection(config) as (pinned, fingerprints):
+    with sealed_connection(config, static=True) as (pinned, fingerprints):
         require(all(target[key] == value for key, value in fingerprints.items()),
                 "CONNECTION_MATERIAL_CHANGED")
         require(namespace_uid(pinned, "kube-system") == target["clusterUID"],
@@ -687,13 +699,13 @@ def probe_storage(config, state, selected=None):
     receipt = load_preflight(config, state)
     journal = state / storage_probe.ACTIVE
     recovering = journal.exists() or journal.is_symlink()
-    with sealed_connection(config) as (pinned, fingerprints):
+    with sealed_connection(config, static=True) as (pinned, fingerprints):
         require(all(receipt["target"][key] == value for key, value in fingerprints.items()),
                 "STORAGE_PROBE_TARGET_CHANGED")
         cluster_uid = namespace_uid(pinned, "kube-system")
         require(cluster_uid == receipt["target"]["clusterUID"], "STORAGE_PROBE_TARGET_CHANGED")
         connection = fingerprints | {"clusterUID": cluster_uid}
-        kube = storage_probe.Kubernetes(pinned)
+        kube = storage_probe.Kubernetes(pinned, environment=connection_environment(pinned["kubeconfig"]))
         if recovering:
             data = read_json(journal)
             require(data["connection"] == connection and (selected is None or selected == data["storageClass"]),

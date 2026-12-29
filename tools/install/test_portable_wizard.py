@@ -4,6 +4,7 @@ from contextlib import nullcontext, redirect_stderr, redirect_stdout
 import copy
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -50,7 +51,7 @@ class WizardTest(unittest.TestCase):
         wizard.write_json(path, {
             "apiVersion": "v1", "kind": "Config", "current-context": current,
             "clusters": [{"name": "synthetic", "cluster": {"server": "https://127.0.0.1:9"}}],
-            "users": [{"name": "synthetic", "user": {}}],
+            "users": [{"name": "synthetic", "user": {"token": "synthetic"}}],
             "contexts": [{"name": name, "context": {"cluster": "synthetic", "user": "synthetic"}} for name in names],
         })
 
@@ -445,6 +446,66 @@ class WizardTest(unittest.TestCase):
             for resource in resources:
                 with self.subTest(claim=claim, kind=resource["kind"]):
                     self.assertEqual(summarize_resources([resource])["storage"], expected)
+
+    def test_installation_rejects_external_auth_before_cluster_read_or_installer(self):
+        path = Path(self.config["kubeconfig"])
+        self.stage_contexts(path, "fixture", "fixture")
+        view = wizard.read_json(path)
+        key = "STATIC_KUBECONFIG_REQUIRED"
+        self.assertIn("встроенным токеном", wizard.failure_help(key))
+        self.saved_preflight()
+        cases = [
+            ("user", "exec", {"apiVersion": "client.authentication.k8s.io/v1", "command": "external",
+                              "interactiveMode": "Never"}),
+            ("user", "tokenFile", str(self.state / "unused")),
+            ("user", "auth-provider", {"name": "external"}),
+            ("user", "as", "other"),
+            ("cluster", "proxy-url", "https://proxy.invalid"),
+        ]
+        for section, field, value in cases:
+            modified = copy.deepcopy(view)
+            modified[section+"s"][0][section][field] = value
+            wizard.write_json(path, modified, replace=True)
+            with self.subTest(field=field), patch.object(wizard, "kubectl") as read, \
+                 patch.object(wizard, "invoke_installer") as install:
+                for call, args in (
+                    (wizard.target_state, (self.config,)),
+                    (wizard.check_storage, (self.config, STORAGE | {"usesDefaultClass": True}, TARGET)),
+                    (wizard.check_node_storage, (self.config, TARGET)),
+                    (wizard.probe_storage, (self.config, self.state)),
+                ):
+                    with self.assertRaisesRegex(wizard.Rejected, key):
+                        call(*args)
+                with self.assertRaisesRegex(wizard.Rejected, key):
+                    wizard.installer(self.config, "apply", self.state, target=TARGET)
+                read.assert_not_called()
+                install.assert_not_called()
+
+    def test_static_installation_uses_minimal_environment_including_storage_probe(self):
+        path = Path(self.config["kubeconfig"])
+        self.stage_contexts(path, "fixture", "fixture")
+        source = wizard.read_json(path)
+        source["users"][0]["user"] = {"client-certificate-data": "Y2VydA==", "client-key-data": "a2V5"}
+        wizard.write_json(path, source, replace=True)
+        with patch.dict(os.environ, KUBERC="/unused", KUBECTL_KUBERC="true", KUBECONFIG="/other",
+                        HTTPS_PROXY="https://unused.invalid", KUBERNETES_MASTER="https://unused.invalid"):
+            with patch.object(wizard, "namespace_uid", side_effect=[CLUSTER, None]):
+                self.assertEqual(wizard.target_state(self.config)["clusterUID"], CLUSTER)
+            with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=b"")) as run:
+                wizard.kubectl_bytes(self.config, "config", "view")
+                probe = wizard.storage_probe.Kubernetes(self.config, environment=wizard.connection_environment(str(path)))
+                probe.get("Pod", "fixture")
+                self.assertEqual(run.call_count, 2)
+            with patch.object(subprocess, "Popen") as start, redirect_stderr(io.StringIO()):
+                start.return_value.__enter__.return_value.wait.return_value = 0
+                wizard.invoke_installer(self.config, "readback", self.state, target=TARGET)
+                start.assert_called_once()
+            for invocation in [*run.call_args_list, start.call_args]:
+                env = invocation.kwargs["env"]
+                self.assertEqual(env["KUBERC"], "off")
+                self.assertEqual(env["KUBECTL_KUBERC"], "false")
+                self.assertEqual(env["KUBECONFIG"], str(path))
+                self.assertFalse({"HTTPS_PROXY", "KUBERNETES_MASTER"} & env.keys())
 
     def test_storage_classes_follow_only_verified_snapshot_after_source_change(self):
         path = Path(self.config["kubeconfig"])
@@ -980,8 +1041,10 @@ class WizardTest(unittest.TestCase):
             self.assertNotIn(marker, terminal.getvalue())
 
     def test_live_invocation_uses_private_snapshots_and_rejects_credential_drift(self):
-        resolved = {"current-context": "fixture", "contexts": [{"name": "fixture"}],
-                    "clusters": [{"cluster": {"server": "https://cluster.example.invalid"}}]}
+        resolved = {"current-context": "fixture",
+                    "contexts": [{"name": "fixture", "context": {"cluster": "fixture", "user": "fixture"}}],
+                    "clusters": [{"name": "fixture", "cluster": {"server": "https://cluster.example.invalid"}}],
+                    "users": [{"name": "fixture", "user": {"token": "synthetic"}}]}
         raw = json.dumps(resolved).encode()
         kubeconfig = Path(self.config["kubeconfig"])
         kubeconfig.touch(mode=0o600)
