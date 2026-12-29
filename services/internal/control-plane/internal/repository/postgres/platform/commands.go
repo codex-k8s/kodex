@@ -2538,10 +2538,10 @@ func (repository *Repository) emitIntegrationActionEvent(ctx context.Context, tx
 	return repository.emitRunEventWithBinding(ctx, tx, scope, projectID, rootRunID, invocationRef, "TURN_PROGRESS", nodeRef, "", "", "", nil, nil, integrationActionOutcomeMessage(state), "RUNNING", "RUNNING", invocationRef)
 }
 
-// validIntegrationActionBinding checks TURN_PROGRESS, bounded inv_ reference grammar and one of
-// three closed terminal integration outcome summaries without resolving the invocation itself.
-// validIntegrationActionBinding проверяет TURN_PROGRESS, ограниченную inv_ reference grammar и
-// одну из трёх закрытых terminal integration outcome summaries без разрешения самого invocation.
+// validIntegrationActionBinding checks TURN_PROGRESS, the inv_ reference and a closed set of
+// outcome and admission summaries. It never grants access to the invocation.
+// validIntegrationActionBinding проверяет TURN_PROGRESS, ссылку inv_ и закрытый набор кодов
+// исхода и допуска. Сама проверка не даёт прав на вызов.
 func validIntegrationActionBinding(eventType, summary, ref string) bool {
 	if eventType != "TURN_PROGRESS" || len(ref) < 8 || len(ref) > 96 || !strings.HasPrefix(ref, "inv_") {
 		return false
@@ -2551,7 +2551,8 @@ func validIntegrationActionBinding(eventType, summary, ref string) bool {
 			return false
 		}
 	}
-	return summary == "i18n:INTEGRATION_ACTION_SUCCEEDED" || summary == "i18n:INTEGRATION_ACTION_FAILED" || summary == "i18n:INTEGRATION_ACTION_OUTCOME_UNKNOWN" || summary == sshComposeAdmissionBlockSummary
+	return summary == "i18n:INTEGRATION_ACTION_SUCCEEDED" || summary == "i18n:INTEGRATION_ACTION_FAILED" ||
+		summary == "i18n:INTEGRATION_ACTION_OUTCOME_UNKNOWN" || summary == sshComposeAdmissionBlockSummary || summary == "i18n:"+integrationNotStarted
 }
 
 // emitRunEventWithBinding validates explicit integration binding, closes terminal tool activity
@@ -3342,7 +3343,8 @@ func (repository *Repository) changeRun(ctx context.Context, tx pgx.Tx, scope sc
 // принадлежат транзакции caller.
 func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope scope, input command.Command) (commandOutcome, error) {
 	payload, ok := input.Payload.(command.GateResolutionInput)
-	if !ok || payload.GateRef == "" || input.Mutation.ExpectedVersion == nil {
+	if !ok || payload.GateRef == "" || input.Mutation.ExpectedVersion == nil ||
+		!utf8.ValidString(payload.Comment) || utf8.RuneCountInString(payload.Comment) > 4000 || strings.ContainsRune(payload.Comment, 0) {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	stateMap := map[string]string{"APPROVE": "APPROVED", "REJECT": "REJECTED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "CANCEL": "CANCELLED"}
@@ -3358,12 +3360,13 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 	}
 	var gateID, nodeID, rootRunID, projectID, projectRef, gateNodeRef string
 	var predecessorNodeID, predecessorNodeRef, predecessorRunID, sessionID, integrationInvocationID, integrationApprovalPolicy string
+	var reviewJSON []byte
 	var version int64
 	var allowed []string
 	err := tx.QueryRow(ctx, queryCommandsResolvegateSelectOwnerGatesOrganizationIdRefState, scope.organizationID, payload.GateRef).Scan(
 		&gateID, &nodeID, &rootRunID, &projectID, &projectRef, &version, &allowed, &gateNodeRef,
 		&predecessorNodeID, &predecessorNodeRef, &predecessorRunID, &sessionID,
-		&integrationInvocationID, &integrationApprovalPolicy,
+		&integrationInvocationID, &integrationApprovalPolicy, &reviewJSON,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return commandOutcome{}, errs.ErrAlreadyResolved
@@ -3424,7 +3427,11 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 			return commandOutcome{}, errs.ErrConflict
 		}
 	}
-	if _, err := tx.Exec(ctx, queryCommandsResolvegateUpdateOwnerGatesStateDecisionDecisionComment, gateID, nextState, payload.Decision, truncate(payload.Comment, 2000), scope.actorID); err != nil {
+	decisionComment := truncate(payload.Comment, 2000)
+	if reviewJSON != nil {
+		decisionComment = payload.Comment
+	}
+	if _, err := tx.Exec(ctx, queryCommandsResolvegateUpdateOwnerGatesStateDecisionDecisionComment, gateID, nextState, payload.Decision, decisionComment, scope.actorID); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
 	if integrationInvocationID != "" && (payload.Decision == "REJECT" || payload.Decision == "CANCEL") {
@@ -3451,7 +3458,7 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 	runState := "RUNNING"
 	if payload.Decision == "REJECT" {
 		nodeState = "FAILED"
-		if integrationInvocationID == "" {
+		if integrationInvocationID == "" && reviewJSON == nil {
 			runState = "FAILED"
 		}
 	} else if payload.Decision == "CANCEL" {
@@ -3519,10 +3526,17 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 			legacyRootClosed = true
 		}
 	}
-	if payload.Decision == "REQUEST_CHANGES" && legacyRework == nil {
-		comment := strings.TrimSpace(payload.Comment)
-		if comment == "" {
+	if payload.Decision == "REQUEST_CHANGES" && legacyRework == nil || reviewJSON != nil {
+		comment := decisionComment
+		if strings.TrimSpace(comment) == "" && payload.Decision == "REQUEST_CHANGES" {
 			return commandOutcome{}, errs.ErrInvalid
+		}
+		if reviewJSON != nil {
+			review, err := decodeChatTextReview(reviewJSON)
+			if err != nil {
+				return commandOutcome{}, err
+			}
+			comment = chatTextReviewFeedback(payload.GateRef, payload.Decision, review, comment)
 		}
 		turnRef, err := newRef("trn")
 		if err != nil {
@@ -3530,7 +3544,7 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 		}
 		var turnID string
 		if err := tx.QueryRow(ctx, queryCommandsResolvegateInsertChangeRequestTurn, turnRef, scope.organizationID,
-			sessionID, predecessorRunID, scope.actorRef, truncate(comment, 2000)).Scan(&turnID); err != nil {
+			sessionID, predecessorRunID, scope.actorRef, comment).Scan(&turnID); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}
 		if err := repository.attachSetToTurn(ctx, tx, scope, projectID, attachmentSet, turnID, "SESSION_TURN"); err != nil {
@@ -3605,7 +3619,11 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 	if err != nil {
 		return commandOutcome{}, err
 	}
-	if payload.Decision == "REQUEST_CHANGES" {
+	if reviewJSON != nil {
+		if _, err := repository.emitRunEvent(ctx, tx, scope, projectID, rootRunID, predecessorNodeRef, "TURN_QUEUED", predecessorNodeRef, "", payload.GateRef, "", "i18n:CHAT_TEXT_REVIEW_RESUMED", "RUNNING", "QUEUED"); err != nil {
+			return commandOutcome{}, err
+		}
+	} else if payload.Decision == "REQUEST_CHANGES" {
 		if _, err := repository.emitRunEvent(ctx, tx, scope, projectID, rootRunID, predecessorNodeRef, "NODE_STATE_CHANGED", predecessorNodeRef, "", "", "", "i18n:OWNER_CHANGES_QUEUED", "RUNNING", "QUEUED"); err != nil {
 			return commandOutcome{}, err
 		}

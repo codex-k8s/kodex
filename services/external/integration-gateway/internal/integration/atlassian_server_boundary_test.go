@@ -93,10 +93,11 @@ func TestAtlassianServerWritesPreserveUnknown(t *testing.T) {
 					adapter := testAdapter(t)
 					credential := testCredential(t, adapter, "synthetic-server-token")
 					request := atlassianServerInvocation(t, adapter, key, capability.Key, atlassianServerInput(capability.Key), credential)
+					session := atlassianServerSession(t, request)
 					mutations := 0
 					adapter.providerHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 						if r.Method == http.MethodGet {
-							return atlassianServerResponse(t, request, r), nil
+							return session(r), nil
 						}
 						mutations++
 						if failure == "transport" {

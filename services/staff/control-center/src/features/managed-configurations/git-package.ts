@@ -1,3 +1,4 @@
+import { catalogPath, validCatalogEntries } from "./integration-catalog";
 import type {
   ManagedConfiguration,
   ManagedConfigurationGitSource,
@@ -102,6 +103,20 @@ export function previewPackagePin(
     source.refName !== preview.commitSha ||
     !/^[a-f0-9]{40}$/.test(preview.commitSha) ||
     !/^mcswork_[A-Za-z0-9_-]+$/.test(preview.ref)
+  )
+    return;
+  if (source.path === catalogPath) return;
+  if (
+    source.catalog &&
+    (!validCatalogEntries(source.catalog.entries) ||
+      source.catalog.commitSha !== source.refName ||
+      !source.catalog.entries.some(
+        (entry) =>
+          entry.path === source.path &&
+          entry.key === preview.packageKey &&
+          entry.version === preview.packageVersion &&
+          entry.sha256 === preview.rawContentSha256,
+      ))
   )
     return;
   const pin = packagePin(

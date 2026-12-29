@@ -48,6 +48,7 @@ func (server *Server) ConfigureRoleImageGitSource(ctx context.Context, r *cp.Con
 func (server *Server) ConfigureIntegrationDefinitionGitSource(ctx context.Context, r *cp.ConfigureIntegrationDefinitionGitSourceRequest) (*cp.ConfigureIntegrationDefinitionGitSourceResponse, error) {
 	input := sourceInput(r.GetConfigurationRef(), r.GetSource())
 	input.PreviewOnly = r.GetPreviewOnly()
+	input.CatalogRef = r.GetCatalogRef()
 	result, err := server.sourceMutation(ctx, cp.PlatformCommandService_ConfigureIntegrationDefinitionGitSource_FullMethodName, command.ConfigureIntegrationDefinitionGitSource, r.GetMutation(), input)
 	return &cp.ConfigureIntegrationDefinitionGitSourceResponse{Configuration: result}, err
 }
@@ -95,6 +96,12 @@ func castConfigurationSource(s *entity.ManagedConfigurationGitSource) *cp.Manage
 		result.SyncedAt = timestamp(*s.SyncedAt)
 	}
 	result.PreviewConfigurationVersion = s.PreviewConfigurationVersion
+	if catalog := s.Catalog; catalog != nil {
+		result.Catalog = &cp.IntegrationGitCatalog{Ref: catalog.Ref, CommitSha: catalog.CommitSHA, RawContentSha256: catalog.RawContentSHA256}
+		for _, entry := range catalog.Entries {
+			result.Catalog.Entries = append(result.Catalog.Entries, &cp.IntegrationGitCatalogEntry{Key: entry.Key, Version: entry.Version, Path: entry.Path, Sha256: entry.SHA256})
+		}
+	}
 	if preview := s.Preview; preview != nil {
 		result.Preview = &cp.IntegrationGitSourcePreview{
 			Ref: preview.Ref, CommitSha: preview.CommitSHA, RawContentSha256: preview.RawContentSHA256,

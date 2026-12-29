@@ -97,6 +97,7 @@ export async function fetchAccessSubjects(options: {
   kind?: AccessSubjectKind;
   pageToken?: string;
   pageSize?: number;
+  signal?: AbortSignal;
 }): Promise<AccessSubjectPage> {
   return (
     await unwrap(
@@ -107,7 +108,7 @@ export async function fetchAccessSubjects(options: {
           ...(options.pageToken ? { pageToken: options.pageToken } : {}),
           pageSize: options.pageSize ?? 20,
         },
-        signal: requestSignal(),
+        signal: requestSignal(options.signal),
       }),
     )
   ).data;
@@ -244,6 +245,20 @@ export async function fetchIntegrationConnections(): Promise<
     .data.items;
 }
 
+export async function fetchPlatformMembershipPage(
+  pageToken?: string,
+  signal?: AbortSignal,
+) {
+  return (
+    await unwrap(
+      listPlatformMemberships({
+        query: { pageSize: 100, ...(pageToken ? { pageToken } : {}) },
+        signal: requestSignal(signal),
+      }),
+    )
+  ).data;
+}
+
 export async function fetchPlatformMemberships(): Promise<{
   items: Membership[];
   nextActions: NextAction[];
@@ -253,14 +268,7 @@ export async function fetchPlatformMemberships(): Promise<{
   const seenPageTokens = new Set<string>();
   let pageToken: string | undefined;
   do {
-    const page = (
-      await unwrap(
-        listPlatformMemberships({
-          query: { pageSize: 100, ...(pageToken ? { pageToken } : {}) },
-          signal: requestSignal(),
-        }),
-      )
-    ).data;
+    const page = await fetchPlatformMembershipPage(pageToken);
     items.push(...page.items);
     if (!seenPageTokens.size) nextActions = page.nextActions;
     pageToken = page.nextPageToken;

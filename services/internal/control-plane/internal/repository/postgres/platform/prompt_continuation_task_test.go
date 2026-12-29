@@ -253,3 +253,65 @@ func TestContinuationCustomTaskTemplateIsNotTruncated(t *testing.T) {
 		t.Fatal("owner template bypassed bound or full task/context changed")
 	}
 }
+
+// TestResumedGateNoticeLimit prevents a large owner comment from disappearing while the
+// unchanged task reaches the model. The entire claim must fail before appending the notice.
+// TestResumedGateNoticeLimit исключает передачу исходной задачи при потере большого
+// комментария владельца. Отказ происходит до добавления уведомления исполнителю.
+func TestResumedGateNoticeLimit(t *testing.T) {
+	prompt := workflowPromptFixture()
+	prompt.TargetKind, prompt.TargetRef = "AGENT", "agt_current"
+	prompt.RunRef, prompt.SessionRef = "run_current", "ses_current"
+	prompt.Variables["node.ref"], prompt.Variables["turn.ref"] = "nod_current", "trn_current"
+	prompt.Variables["task"] = "Resume with the exact outcome."
+	previous, _ := json.Marshal(map[string]any{"promptSnapshot": prompt, "capabilities": []string{"platform.run.delegate"}})
+	bindWorkingContext(&prompt, runtimecontract.DefaultRuntimeEnvironmentPolicy(), "", "", 0, 64<<20)
+	current := map[string]any{"promptSnapshot": prompt, "task": prompt.Variables["task"], "runtimeRevisionRef": "rrev_current", "runRef": prompt.RunRef,
+		"nodeRef": "nod_current", "sessionRef": prompt.SessionRef, "turnRef": "trn_current", "attempt": int32(1), "agentRef": "agt_current",
+		"promptServiceTemplateRevision": promptservice.ServiceTemplateRevision, "capabilities": []string{"platform.run.delegate"}}
+	var outcomes []resumedGateOutcome
+	for _, suffix := range []string{"a", "b", "c", "d", "e"} {
+		outcomes = append(outcomes, resumedGateOutcome{Schema: "kodex.integration-outcome.v1", Operation: "synthetic.journal.write",
+			integrationContinuationSnapshot: integrationContinuationSnapshot{InvocationRef: "inv_fixture" + suffix, State: "FAILED", SafeErrorCode: "INTEGRATION_REQUEST_REJECTED",
+				OwnerDecision: integrationContinuationDecision{GateRef: "gat_fixture" + suffix, GateVersion: 2, Decision: "APPROVE", Comment: strings.Repeat("🧪", 4000)}}})
+	}
+	var repository Repository
+	notice, err := repository.prepareRuntimeContinuationNotice(t.Context(), continuationTransitionTx{previous: previous}, scope{}, current, prompt, outcomes...)
+	if notice != nil || runtimeEligibilityReason(err) != runtimeReasonContinuationNoticeBytes || current["sessionContext"] != nil {
+		t.Fatal("oversized feedback was dropped, truncated or accepted", err)
+	}
+}
+
+// TestResumedGateNoticeSchedule preserves the receipt and schedule metadata without
+// replaying the scheduled task text or rewriting the persisted automation fields.
+// TestResumedGateNoticeSchedule сохраняет квитанцию и метаданные расписания
+// без повтора задания и изменения сохранённых полей автоматизации.
+func TestResumedGateNoticeSchedule(t *testing.T) {
+	prompt := workflowPromptFixture()
+	prompt.TargetKind, prompt.TargetRef = promptservice.TargetAgent, "agt_current"
+	prompt.RunRef, prompt.SessionRef = "run_current", "ses_current"
+	prompt.Variables["node.ref"], prompt.Variables["turn.ref"] = "nod_current", "trn_current"
+	task := "SCHEDULED_TASK_ONCE"
+	prompt.Variables["task"], prompt.Variables["automation.task"], prompt.Variables["automation.ref"] = task, task, "sch_fixture"
+	automation := map[string]any{"text": task, "scheduleRef": "sch_fixture", "name": "WEEKLY_TRACE"}
+	prompt.StructuredVariables["input"].(map[string]any)["values"].(map[string]any)["automation"] = automation
+	previous, _ := json.Marshal(map[string]any{"promptSnapshot": prompt, "capabilities": []string{"platform.run.delegate"}})
+	bindWorkingContext(&prompt, runtimecontract.DefaultRuntimeEnvironmentPolicy(), "", "", 0, 64<<20)
+	current := map[string]any{"promptSnapshot": prompt, "task": task, "runtimeRevisionRef": "rrev_current", "runRef": prompt.RunRef, "nodeRef": "nod_current", "sessionRef": prompt.SessionRef, "turnRef": "trn_current", "attempt": int32(1), "agentRef": "agt_current",
+		"promptServiceTemplateRevision": promptservice.ServiceTemplateRevision, "capabilities": []string{"platform.run.delegate"}}
+	outcome := resumedGateOutcome{Schema: "kodex.integration-outcome.v1", Operation: "synthetic.journal.write",
+		integrationContinuationSnapshot: integrationContinuationSnapshot{InvocationRef: "inv_fixture", State: "SUCCEEDED", ReceiptRef: "receipt_scheduled",
+			OwnerDecision: integrationContinuationDecision{GateRef: "gat_fixture", GateVersion: 2, Decision: "APPROVE"}}}
+	var repository Repository
+	notice, err := repository.prepareRuntimeContinuationNotice(t.Context(), continuationTransitionTx{previous: previous}, scope{}, current, prompt, outcome)
+	if err != nil || notice == nil {
+		t.Fatalf("scheduled continuation was not prepared: %v", err)
+	}
+	body := notice.Materialization.Prompt
+	if strings.Count(body, "receipt_scheduled") != 1 || !strings.Contains(body, "WEEKLY_TRACE") || !strings.Contains(body, "preserved") {
+		t.Fatal("scheduled input lost the integration receipt or its original data")
+	}
+	if strings.Contains(body, task) || automation["text"] != task || current["task"] != task {
+		t.Fatal("scheduled task was repeated or changed")
+	}
+}

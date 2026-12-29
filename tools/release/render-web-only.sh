@@ -594,6 +594,12 @@ if jq -e 'has("build_recipe")' "$lock_file" >/dev/null; then
   recipe_args+=(--dockerfile-sha256 "$(jq -er '.build_recipe.files[0].sha256' "$lock_file")")
 fi
 runner_source=$(python3 -B "$script_directory/role-base-source.py" "${recipe_args[@]}")
+# Точная пара из проверенного lock сохраняется и при установке из архива без Git.
+# Снимок исходника для просмотра не выдаёт разрешений на сборку.
+if [[ "$registry_push/$repository_prefix/$agent_runner_component@$agent_runner_digest" == "$agent_runner_ref" &&
+      "$agent_runner_ref" == "ghcr.io/codex-k8s/kodex/agent-runner@$agent_runner_digest" ]]; then
+  runner_source=$(jq -ce --arg pin "$agent_runner_ref" '. + {publicBaseImage:$pin}' <<<"$runner_source")
+fi
 role_environment_catalog=$(jq -cn \
   --argjson runner_source "$runner_source" \
   --arg source_revision "$source_sha" \

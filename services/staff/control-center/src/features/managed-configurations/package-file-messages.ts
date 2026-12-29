@@ -1,5 +1,21 @@
 export const packageFileMessages = {
   ru: {
+    indexHelp:
+      "Для просмотра каталога введите полный коммит и SHA-256 файла kodex-catalog.v1.json из доверенного источника. Перед открытием пакета мастер проверит его ключ, версию и SHA-256.",
+    indexDigest: "SHA-256 файла каталога",
+    verifyIndex: "Проверить каталог",
+    entry: "Пакет и версия",
+    catalog: "Каталог из Git",
+    historicalCatalog: "Каталог на момент публикации",
+    historicalHint:
+      "Этот снимок доступен только для чтения. Чтобы установить другую версию, заново проверьте источник в отдельной конфигурации.",
+    catalogReady: "Каталог проверен. Выберите пакет.",
+    catalogHelp:
+      "Укажите общее подключение, репозиторий и полный SHA коммита с файлом kodex-catalog.v1.json в корне. Настройка прав и публикация выполняются отдельно.",
+    refreshCatalog: "Обновить каталог",
+    cached:
+      "Сохранённый каталог доступен для чтения. Перед выбором пакета повторите проверку источника.",
+    previewEntry: "Проверить выбранный пакет",
     choose: "Выбрать package.json",
     restricted:
       "Подключение не видит репозиторий? Создайте отдельное определение из ZIP коммита без синхронизации.",
@@ -31,6 +47,22 @@ export const packageFileMessages = {
       "Пакет добавлен в редактор. Сохраните черновик, затем проверьте и опубликуйте его.",
   },
   en: {
+    indexHelp:
+      "Enter the full commit and the SHA-256 of kodex-catalog.v1.json from a trusted source. The wizard checks the package key, version and SHA-256 before opening it.",
+    indexDigest: "Catalog file SHA-256",
+    verifyIndex: "Verify catalog",
+    entry: "Package and version",
+    catalog: "Git catalog",
+    historicalCatalog: "Catalog at publication",
+    historicalHint:
+      "This snapshot is read-only. To install another version, verify the source again in a separate configuration.",
+    catalogReady: "Catalog verified. Choose a package.",
+    catalogHelp:
+      "Choose a shared connection and enter a repository and full commit SHA with kodex-catalog.v1.json at its root. Publishing and granting access are separate steps.",
+    refreshCatalog: "Refresh catalog",
+    cached:
+      "Showing the last verified catalog. Check the source again before selecting a package.",
+    previewEntry: "Review selected package",
     choose: "Choose package.json",
     restricted:
       "Cannot access the repository? Create a separate definition from a commit ZIP without sync.",

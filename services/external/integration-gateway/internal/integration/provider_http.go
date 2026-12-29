@@ -87,6 +87,12 @@ func (adapter *Adapter) callProviderResponse(ctx context.Context, call providerC
 		return nil, &SafeError{Code: providerConfigurationInvalidCode}
 	}
 	responseLimit := maximumResponseBytes
+	// Only the typed Jira source may contain 32 KiB of text escaped as six-byte JSON sequences.
+	// Только типизированное чтение исходника Jira допускает 32 КиБ текста с шестибайтным экранированием JSON.
+	if call.Method == http.MethodGet && call.Capability.OpenAPI == nil && call.Query.Get("fields") == jiraDescriptionFields &&
+		(call.Capability.Operation == "jira.issue.read" || call.Capability.Operation == integrationpackage.JiraDescriptionUpdate) {
+		responseLimit = 256 << 10
+	}
 	if call.responseBodyLimit != 0 {
 		if call.Method != http.MethodGet || call.Capability.Risk != "READ" || call.Capability.OpenAPI != nil ||
 			call.responseBodyLimit < maximumResponseBytes || call.responseBodyLimit > maximumTypedListWireBytes {
@@ -134,7 +140,11 @@ func (adapter *Adapter) callProviderResponse(ctx context.Context, call providerC
 			return nil, &SafeError{Code: providerRequestRejectedCode}
 		}
 	} else if call.Body != nil {
-		body, err = json.Marshal(call.Body)
+		if call.Method == http.MethodPut && call.Capability.OpenAPI == nil && call.Capability.Operation == integrationpackage.JiraDescriptionUpdate {
+			body, err = jiraDescriptionJSON(call.Body)
+		} else {
+			body, err = json.Marshal(call.Body)
+		}
 		if err != nil || len(body) > maximumResponseBytes {
 			return nil, &SafeError{Code: providerRequestRejectedCode}
 		}

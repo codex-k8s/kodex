@@ -224,6 +224,12 @@ RUNTIME_INTERRUPTED:
   other: Execution was interrupted. Check the results of prior actions before continuing.
 RUNTIME_UNAVAILABLE:
   other: The agent runtime is temporarily unavailable
+RUNTIME_WORKLOAD_EXITED:
+  other: The worker exited with an error. Check which actions have already completed before retrying.
+RUNTIME_ENVIRONMENT_EVICTED:
+  other: The execution environment was evicted. Check the cause before retrying.
+RUNTIME_MEMORY_EXHAUSTED:
+  other: The executor ran out of memory. Check the environment memory limit and the node's available memory before retrying.
 RUNTIME_LIMIT_EXCEEDED:
   other: The agent exceeded an execution limit
 OWNER_GATE_EXPIRED:
@@ -306,6 +312,20 @@ RUN_COORDINATION_ROLE:
   other: Coordination
 RUN_CANCELLED_BY_OWNER:
   other: Run cancelled by owner
+CAPABILITY_GATE_REQUEST_NAME:
+  other: "Chat text review"
+CAPABILITY_GATE_REQUEST_DESCRIPTION:
+  other: "Lets the employee submit a reply or selected lines to the chat author for a human decision."
+CHAT_TEXT_REVIEW_TITLE:
+  other: "Text review"
+CHAT_TEXT_REVIEW_SCOPE:
+  other: "The decision covers only the text shown. The employee will continue this chat after your decision. External changes require separate permission."
+CHAT_TEXT_REVIEW_UNAVAILABLE:
+  other: "The revision could not be verified. Check permissions and the selected response range."
+CHAT_TEXT_REVIEW_RESUMED:
+  other: "Decision recorded. The employee will continue in this chat."
+CHAT_TEXT_REVIEW_LINES:
+  other: "Lines"
 OWNER_GATE_REVIEW_TITLE:
   other: Review the result
 OWNER_GATE_REVIEW_PROMPT:
@@ -608,6 +628,8 @@ INTEGRATION_ACTION_SUCCEEDED:
   other: Integration action succeeded
 INTEGRATION_ACTION_FAILED:
   other: Integration action was rejected or failed
+INTEGRATION_NOT_STARTED:
+  other: The approved action did not start. Check permissions and the task status.
 INTEGRATION_ADMISSION_BLOCKED:
   other: "Invocation admission is blocked: current authority or pinned dependencies are unavailable"
 INTEGRATION_ACTION_OUTCOME_UNKNOWN:

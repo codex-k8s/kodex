@@ -26,7 +26,7 @@ var queryIntegrationJiraHistoricalFixture string
 // TestIntegrationJiraHistoricalAdmissionComponent сверяет native SQL и Go admission старых/новых
 // exact pins. Старые grants доступны без новых inputs; подменённый digest отклоняется. Live вызовов нет.
 func TestIntegrationJiraHistoricalAdmissionComponent(t *testing.T) {
-	for _, version := range []string{"1.0.0", "1.1.0", "substituted"} {
+	for _, version := range []string{"1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "substituted"} {
 		t.Run(version, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -55,6 +55,21 @@ func TestIntegrationJiraHistoricalAdmissionComponent(t *testing.T) {
 			if version == "1.0.0" {
 				digest = "838878a5a984dafaa8d1c46563e3e660fc3b074515e25376e53ae0cae204fec8"
 			}
+			if version == "1.1.0" {
+				digest = "fc35495f83ec21d3698c1e7cfa37eec1075ad35dd30b9dd7f9f680acf989cb31"
+			}
+			if version == "1.2.0" {
+				digest = "6b9ae7ef7c96c6a80187a84d52239673c3818e490db89f72dca75e38efdfbd8f"
+			}
+			if version == "1.3.0" {
+				digest = "f7eff903843813f470b9ef0707a3ccaee293cf739f02902db9f357b57df36705"
+			}
+			if version == "1.4.0" {
+				digest = "0cfaf76c8d2372a3e95af9e0f7b6882fd1004751a96a9ebb337272b6c2403dbd"
+			}
+			if version == "1.5.0" {
+				digest = "2b48f960b320eee843bdb28d4f2bd851b842fc3627219c5a3583edea147d0ced"
+			}
 			if version == "substituted" {
 				selected = "1.0.0"
 			}
@@ -74,7 +89,7 @@ func TestIntegrationJiraHistoricalAdmissionComponent(t *testing.T) {
 				t.Fatal("historical admission diverged", err, candidates.Total)
 			}
 			for _, item := range candidates.Items {
-				if !item.Grantable || item.Pins.DefinitionDigest != digest {
+				if !item.Grantable || item.Pins.DefinitionDigest != digest || item.Capability.Key == integrationpackage.JiraDescriptionUpdate {
 					t.Fatal("historical candidate lost exact authority")
 				}
 			}

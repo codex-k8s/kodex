@@ -124,8 +124,8 @@ class UpgradeState(MaterializerState):
 
 class UpgradeTests(unittest.TestCase):
     def test_retained_materializer_is_not_replaced_and_only_the_selected_recipe_can_rejoin(self):
-        old, target, inputs, receipt, previous = self.prepared(upgrade.CHAT_SHARING_IMAGE_SCHEMA,
-                                                               upgrade.CURRENT_IMAGE_SCHEMA)
+        old, target, inputs, receipt, previous = self.prepared(
+            upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA, upgrade.JIRA_DESCRIPTION_SCHEMA)
         state = UpgradeState(target, previous)
         original = copy.deepcopy(state.current)
         composite = self.capture(state, target, old, receipt, inputs)

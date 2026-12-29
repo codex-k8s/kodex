@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"time"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
@@ -43,14 +44,17 @@ func (repository *Repository) GetRuntimeRevisionPublicPair(ctx context.Context, 
 	if err := requireRunDiagnostics(ctx, tx, scope); err != nil {
 		return empty, nil, err
 	}
+	var deadline time.Time
 	authorize := func(ref string) error {
 		target, err := repository.resolveAccessTarget(ctx, tx, scope.organizationID, entity.AccessScope{ResourceKind: "RUN", ResourceRef: ref})
 		if err != nil || scope.authorityProjectID != "" && scope.authorityProjectID != target.projectID {
 			return errs.ErrNotFound
 		}
-		if err := repository.requireAccess(ctx, tx, scope, "run.view", target); err != nil {
-			return errs.ErrNotFound
+		until, err := repository.requireAccessUntil(ctx, tx, scope, "run.view", target)
+		if err != nil {
+			return concealAccessDenial(err, errs.ErrNotFound)
 		}
+		deadline = earlierAccessDeadline(deadline, until)
 		return nil
 	}
 	if err := authorize(runRef); err != nil {
@@ -63,6 +67,7 @@ func (repository *Repository) GetRuntimeRevisionPublicPair(ctx context.Context, 
 	items := make([]entity.RuntimeRevisionPublicProjection, 0, 2)
 	for rows.Next() {
 		var item entity.RuntimeRevisionPublicProjection
+		var selection entity.RuntimeModelSelection
 		err = rows.Scan(&item.Identity.Ref, &item.Identity.Version, &item.Identity.RunRef, &item.Identity.SessionRef,
 			&item.Identity.TurnRef, &item.Identity.Attempt, &item.Identity.RevisionDigest, &item.Identity.CreatedAt,
 			&item.Provider.Ref, &item.Model.Ref, &item.RuntimeProfile.Ref, &item.RuntimeProfile.Revision,
@@ -71,10 +76,15 @@ func (repository *Repository) GetRuntimeRevisionPublicPair(ctx context.Context, 
 			&item.ConfigOverlay.Ref, &item.ConfigOverlay.Version, &item.ConfigOverlay.Digest,
 			&item.Environment.Ref, &item.Environment.Version, &item.Environment.Digest,
 			&item.EnvironmentBinding.Ref, &item.EnvironmentBinding.Version, &item.EnvironmentBinding.Digest,
-			&item.Instruction.Ref, &item.Instruction.Digest, &item.IntegrationGrants.Digest, &item.Image.Digest)
+			&item.Instruction.Ref, &item.Instruction.Digest, &item.IntegrationGrants.Digest, &item.Image.Digest,
+			&selection.AccountRef, &selection.ProviderDefinitionKey, &selection.Reason)
 		if err != nil {
 			rows.Close()
 			return empty, nil, errs.ErrUnavailable
+		}
+		if selection.Reason != "" {
+			selection.Model = item.Model.Ref
+			item.Identity.Selection = &selection
 		}
 		items = append(items, item)
 	}
@@ -92,8 +102,45 @@ func (repository *Repository) GetRuntimeRevisionPublicPair(ctx context.Context, 
 		}
 		previous = &items[1]
 	}
+	for index := range items {
+		selection := items[index].Identity.Selection
+		if selection == nil {
+			continue
+		}
+		until, err := repository.authorizeModelSelection(ctx, tx, scope, principal.CallerWorkload, *selection)
+		if errors.Is(err, errs.ErrNotFound) {
+			items[index].Identity.Selection = nil
+			continue
+		}
+		if err != nil {
+			return empty, nil, err
+		}
+		deadline = earlierAccessDeadline(deadline, until)
+	}
 	if tx.Commit(ctx) != nil {
 		return empty, nil, errs.ErrUnavailable
 	}
+	if accessDeadlineExpired(deadline) {
+		return empty, nil, errs.ErrNotFound
+	}
 	return items[0], previous, nil
+}
+
+// authorizeModelSelection uses the current account owner or exact shared-account read grant.
+// A missing or hidden account never grants the right to see its historical route.
+// authorizeModelSelection проверяет владельца личной записи либо актуальное право чтения общей.
+// Отсутствующая или скрытая запись не даёт права просмотра её исторического маршрута.
+func (repository *Repository) authorizeModelSelection(ctx context.Context, tx pgx.Tx, current scope, workload string, selection entity.RuntimeModelSelection) (time.Time, error) {
+	personal, err := personalModelAccount(ctx, tx, current, selection.AccountRef)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if personal != (selection.Reason == "PERSONAL") || personal && workload != "control-api-gateway" {
+		return time.Time{}, errs.ErrNotFound
+	}
+	if personal {
+		return time.Time{}, nil
+	}
+	target := entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "PROVIDER_ACCOUNT", ResourceRef: selection.AccountRef}
+	return repository.requireAccessUntil(ctx, tx, current, "provider.account.view", target)
 }

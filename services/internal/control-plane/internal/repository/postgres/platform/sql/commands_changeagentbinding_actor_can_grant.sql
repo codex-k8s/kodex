@@ -13,6 +13,7 @@ SELECT @actor_platform_role IN ('OWNER', 'ADMINISTRATOR')
               WHEN 'platform.run.launch' THEN 'LAUNCH_RUNS'
               WHEN 'platform.run.delegate' THEN 'MANAGE_AGENTS'
               WHEN 'platform.gate.resolve' THEN 'RESOLVE_GATES'
+              WHEN 'platform.gate.request' THEN 'MANAGE_AGENTS'
               WHEN 'platform.artifact.manage' THEN 'MANAGE_ARTIFACTS'
               WHEN 'platform.schedule.manage' THEN 'MANAGE_SCHEDULES'
               WHEN 'platform.integration.grant' THEN 'MANAGE_INTEGRATIONS'

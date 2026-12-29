@@ -52,7 +52,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false \
     -ldflags="-s -w" \
     -o /out/registry-pull-authorizer ./cmd/registry-pull-authorizer
 
-FROM moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be AS runtime
+FROM moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585 AS runtime
 USER 0:0
 RUN mkdir -p /var/run/kodex/work \
     && chown 1000:1000 /var/run/kodex/work \

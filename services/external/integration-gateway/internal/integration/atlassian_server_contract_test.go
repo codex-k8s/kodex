@@ -48,7 +48,7 @@ func TestAtlassianProviderContractsMatchDefinitions(t *testing.T) {
 			definition := serverDefinitionFixture(t, key)
 			internalPrerequisites := 0
 			if key == jiraServerDefinition {
-				internalPrerequisites = 2
+				internalPrerequisites = 3
 			}
 			if key == confluenceServerDefinition {
 				internalPrerequisites = 2
@@ -69,6 +69,12 @@ func TestAtlassianProviderContractsMatchDefinitions(t *testing.T) {
 				t.Fatal("provider/package operation coverage differs")
 			}
 			for _, operation := range inspection.Operations {
+				if key == jiraServerDefinition && operation.ID == "jira.description-editmeta.read" && operation.Method == "GET" && operation.Path == "/rest/api/2/issue/{issueKey}/editmeta" {
+					if _, exposed := definition.Capability(operation.ID); exposed {
+						t.Fatal("description edit metadata became a user tool")
+					}
+					continue
+				}
 				if key == confluenceServerDefinition && (operation.ID == "confluence.inline-reply.write.native" || operation.ID == "confluence.inline-reply.parent.read.native") {
 					if _, exposed := definition.Capability(operation.ID); exposed {
 						t.Fatal("native reply prerequisite became a user tool")

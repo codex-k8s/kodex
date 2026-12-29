@@ -640,8 +640,8 @@ onMounted(() => {
           !platformMembershipPage,
         )
       "
-      :platform-memberships-partial="
-        Boolean(platformMembershipPage?.nextPageToken)
+      :platform-membership-next-page-token="
+        platformMembershipPage?.nextPageToken
       "
       :project-memberships-unavailable="
         Boolean(

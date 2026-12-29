@@ -106,8 +106,11 @@ func projectIntegrationGitSourcePreview(preview integrationGitSourcePreview, def
 // storeIntegrationGitSourcePreview нормализует точно закреплённый файл и сохраняет только допустимого кандидата.
 // Существующее завершение работы записывает квитанцию и состояние источника в той же транзакции.
 func (repository *Repository) storeIntegrationGitSourcePreview(ctx context.Context, tx pgx.Tx, actor scope, source configurationSource, row sourceWorkRow, input platformrepo.ConfigurationSourceCompletion) (string, string, error) {
+	if source.Path == integrationpackage.CatalogPath {
+		return storeIntegrationGitCatalog(ctx, tx, actor, source, row, input)
+	}
 	definition, canonical, err := integrationpackage.NormalizeManagedRevision(input.Content, integrationpackage.OriginGit, repository.integrationDefinitions)
-	if err != nil {
+	if err != nil || !matchesCatalogManifest(row.work, definition, input.ContentSHA256) {
 		return entity.ConfigurationSourceBlocked, entity.ConfigurationSourceContent, nil
 	}
 	digest := sha256.Sum256(canonical)
@@ -126,8 +129,8 @@ func (repository *Repository) storeIntegrationGitSourcePreview(ctx context.Conte
 
 // discardIntegrationGitSourcePreview removes the current generation's staged bytes inside its owner transaction.
 // discardIntegrationGitSourcePreview удаляет байты текущего поколения в транзакции владельца источника.
-func discardIntegrationGitSourcePreview(ctx context.Context, tx pgx.Tx, current scope, source configurationSource) error {
-	if _, err := tx.Exec(ctx, queryIntegrationGitSourcePreviewDiscard, current.organizationID, source.id, source.Generation); err != nil {
+func discardIntegrationGitSourcePreview(ctx context.Context, tx pgx.Tx, current scope, source configurationSource, keepCatalog bool) error {
+	if _, err := tx.Exec(ctx, queryIntegrationGitSourcePreviewDiscard, current.organizationID, source.id, source.Generation, keepCatalog); err != nil {
 		return errs.ErrUnavailable
 	}
 	return nil
@@ -143,7 +146,7 @@ func (repository *Repository) detachIntegrationGitSourcePreview(ctx context.Cont
 	if _, err := tx.Exec(ctx, queryConfigurationSourceCancelWork, set.id); err != nil {
 		return entity.ManagedConfigurationGitSource{}, errs.ErrUnavailable
 	}
-	if err := discardIntegrationGitSourcePreview(ctx, tx, current, source); err != nil {
+	if err := discardIntegrationGitSourcePreview(ctx, tx, current, source, false); err != nil {
 		return entity.ManagedConfigurationGitSource{}, err
 	}
 	tag, err := tx.Exec(ctx, queryIntegrationGitSourcePreviewDetach, current.organizationID, source.id, source.Generation)
@@ -177,7 +180,7 @@ func (repository *Repository) applyIntegrationGitSourcePreview(ctx context.Conte
 	if err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
-	if set.ManagedBy != "UI" || source.State != entity.ConfigurationSourcePreviewReady ||
+	if source.Path == integrationpackage.CatalogPath || set.ManagedBy != "UI" || source.State != entity.ConfigurationSourcePreviewReady ||
 		source.PreviewConfigurationVersion != set.Version {
 		return commandOutcome{}, errs.ErrConflict
 	}
@@ -197,7 +200,7 @@ func (repository *Repository) applyIntegrationGitSourcePreview(ctx context.Conte
 	}
 	definition, canonical, err := integrationpackage.NormalizeManagedRevision([]byte(preview.raw), integrationpackage.OriginGit, repository.integrationDefinitions)
 	digest := sha256.Sum256(canonical)
-	if err != nil || hex.EncodeToString(digest[:]) != preview.canonicalDigest ||
+	if err != nil || !matchesCatalogManifest(work.work, definition, preview.rawDigest) || hex.EncodeToString(digest[:]) != preview.canonicalDigest ||
 		jsonValueDigest(projectIntegrationGitSourcePreview(preview, definition)) != jsonValueDigest(preview.projection) {
 		return commandOutcome{}, errs.ErrConflict
 	}
@@ -244,7 +247,7 @@ func (repository *Repository) publishIntegrationGitSourcePreview(ctx context.Con
 	if err != nil || tag.RowsAffected() != 1 {
 		return commandOutcome{}, errs.ErrConflict
 	}
-	if err := discardIntegrationGitSourcePreview(ctx, tx, current, source); err != nil {
+	if err := discardIntegrationGitSourcePreview(ctx, tx, current, source, true); err != nil {
 		return commandOutcome{}, err
 	}
 	source, err = readConfigurationSource(ctx, tx, current.organizationID, set.Ref)

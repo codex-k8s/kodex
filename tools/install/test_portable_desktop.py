@@ -499,7 +499,10 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
 
             self.assertIn("readonly", stage.state())
             stage.set(desktop.RESUME_STAGES["workloads-api"])
-            with patch.object(desktop, "execute", side_effect=[reviewed, checked, "RESUMED_AND_READ_BACK"]) as execute:
+            confirmed = dict(status="RESUMED_AND_READ_BACK", receipt=wizard.READBACK_FILENAME, imageCount=9,
+                             schemaHeads={"control-plane": 5}, sourceSHA=proof["sourceSHA"],
+                             renderSHA256=proof["renderSHA256"], releaseLockSHA256="d"*64)
+            with patch.object(desktop, "execute", side_effect=[reviewed, checked, confirmed]) as execute:
                 click(choose)
                 self.assertIn("disabled", resume.state())
                 click(check)
@@ -512,6 +515,11 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
                         self.assertIn(text, confirm.call_args.args[1])
                     click(resume)
                 self.assertEqual(execute.call_args.args[2], checked)
+                self.assertTrue(execute.call_args.kwargs["include_result"])
+                labels = "\n".join(item.cget("text") for item in children(root) if isinstance(item, ttk.Label))
+                for text in (proof["renderSHA256"], confirmed["releaseLockSHA256"], "control-plane=5", wizard.READBACK_FILENAME):
+                    self.assertIn(text, labels)
+                self.assertNotIn(proof["previousSHA256"], labels)
                 self.assertIn("disabled", resume.state())
                 stage.set(desktop.RESUME_STAGES["workloads"])
                 self.assertIn("disabled", check.state())
@@ -561,9 +569,9 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
             with patch.object(messagebox, "showinfo") as popup:
                 click(steps)
                 message = popup.call_args.kwargs["detail"]
-                self.assertIn("Число промежуточных выпусков — 14", popup.call_args.args[1])
+                self.assertIn("Число промежуточных выпусков — 15", popup.call_args.args[1])
                 self.assertIn("Не включайте обслуживание", popup.call_args.args[1])
-                for text in ("20261214000100", "20261229000100", "Переходов по каталогу · 15",
+                for text in ("20261214000100", "20261230000400", "Переходов по каталогу · 16",
                              "125 → 127", "127 → 128", "128 → 129", "129 → 130", "Пробное восстановление"):
                     self.assertIn(text, message)
             for row in (5, 6, 7):

@@ -581,20 +581,26 @@ func (repository *Repository) resolvePlatformMembershipReadScope(ctx context.Con
 }
 
 // ListPlatformMemberships restricts the platform membership page to owner/admin, preserving
-// distinct subject/binding active flags and deriving edit/revoke hints. It returns an empty
-// continuation token even when the SQL page limit truncates rows; scan/iteration failures discard
-// results.
-// ListPlatformMemberships ограничивает страницу участников платформы owner/admin, сохраняет разные
-// признаки активности субъекта и membership, вычисляет edit/revoke. Возвращает пустой токен
-// продолжения даже при обрезке SQL лимитом; ошибки сканирования/итерации отбрасывают результат.
+// distinct subject/binding active flags and deriving edit/revoke hints. A lookahead row
+// controls whether the last visible membership becomes a cursor for this user and organization.
+// ListPlatformMemberships выдаёт страницу членств владельцу или администратору, различая
+// активность субъекта и членства и вычисляя доступные действия. При наличии следующей строки
+// курсор привязан к последнему видимому членству, текущему пользователю и организации.
 func (repository *Repository) ListPlatformMemberships(ctx context.Context, principal value.Principal, filter query.Filter) ([]entity.Membership, string, error) {
 	scope, err := repository.resolvePlatformMembershipReadScope(ctx, principal)
 	if err != nil {
 		return nil, "", err
 	}
+	const catalog = "PLATFORM_MEMBERSHIP"
+	cursor, err := decodeCatalogCursor(scope, catalog, filter)
+	if err != nil {
+		return nil, "", err
+	}
+	limit := boundedPage(filter.Page)
 	rows, err := repository.pool.Query(ctx, queryPlatformMembershipList, pgx.StrictNamedArgs{
 		"organization_id": scope.organizationID,
-		"page_size":       boundedPage(filter.Page),
+		"cursor":          cursor,
+		"page_size":       limit + 1,
 	})
 	if err != nil {
 		return nil, "", errs.ErrUnavailable
@@ -615,6 +621,9 @@ func (repository *Repository) ListPlatformMemberships(ctx context.Context, princ
 	}
 	if err := rows.Err(); err != nil {
 		return nil, "", errs.ErrUnavailable
+	}
+	if len(result) > int(limit) {
+		return result[:limit], encodeCatalogCursor(scope, catalog, filter, result[limit-1].Ref), nil
 	}
 	return result, "", nil
 }

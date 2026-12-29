@@ -558,6 +558,11 @@ func (capability Capability) InputSchema() ([]byte, error) {
 	properties := make(map[string]any, len(capability.InputFields))
 	required := make([]string, 0, len(capability.InputFields))
 	for _, field := range capability.InputFields {
+		// The owner supplies the remaining fields from the authenticated read receipt.
+		// Остальные поля владелец данных подставляет из проверенной квитанции чтения.
+		if capability.Operation == JiraDescriptionUpdate && field.Key != "issue_key" && field.Key != "source_receipt_ref" && field.Key != "description_wiki" {
+			continue
+		}
 		property := map[string]any{}
 		switch field.Type {
 		case "STRING":

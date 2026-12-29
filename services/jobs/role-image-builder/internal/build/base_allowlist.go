@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract/roleimagebuild"
 )
 
 // maximumRoleEnvironmentCatalogBytes bounds catalog bytes read before JSON decoding to one MiB.
@@ -24,9 +26,9 @@ type roleEnvironmentCatalog struct {
 }
 
 // roleEnvironmentRecord accepts catalog presentation and setup fields while exposing exact base reference/digest pairs.
-// Availability and recommendation flags are parsed but are not used to filter the base allowlist.
+// Only the public origin requires an available standard environment with an exact platform.
 // roleEnvironmentRecord принимает поля представления и настройки каталога и задаёт точные пары ссылки и дайджеста базы.
-// Флаги доступности и рекомендации разбираются, но не фильтруют список разрешённых баз.
+// Только публичный источник требует доступного стандартного окружения с точной платформой.
 type roleEnvironmentRecord struct {
 	Key                       string   `json:"key"`
 	NameMessageKey            string   `json:"nameMessageKey"`
@@ -38,17 +40,20 @@ type roleEnvironmentRecord struct {
 	CustomInstallationAllowed bool     `json:"customInstallationAllowed"`
 	BaseImageReference        string   `json:"baseImageReference"`
 	BaseImageDigest           string   `json:"baseImageDigest"`
+	// PublicBaseImage binds the optional official origin to one local mirror entry.
+	// PublicBaseImage привязывает необязательный официальный источник к одной записи зеркала.
+	PublicBaseImage string `json:"publicBaseImage,omitempty"`
 	// BaseDockerfile is display-only, like the package metadata. No file content authorizes a base.
 	// BaseDockerfile служит только для просмотра, как и сведения о пакетах. Содержимое не разрешает базу.
-	BaseDockerfile json.RawMessage   `json:"baseDockerfile,omitempty"`
-	Platforms      []json.RawMessage `json:"platforms"`
-	Packages       []json.RawMessage `json:"packages"`
-	Tools          []json.RawMessage `json:"tools"`
+	BaseDockerfile json.RawMessage                              `json:"baseDockerfile,omitempty"`
+	Platforms      []struct{ OS, Architecture, Variant string } `json:"platforms"`
+	Packages       []json.RawMessage                            `json:"packages"`
+	Tools          []json.RawMessage                            `json:"tools"`
 }
 
-// baseAllowlist indexes exact repository@digest pairs loaded from the local role-environment catalog.
-// baseAllowlist индексирует точные пары repository@digest из локального каталога ролевых окружений.
-type baseAllowlist map[string]struct{}
+// baseAllowlist maps exact mirror pins to an optional public origin from the local catalog.
+// baseAllowlist связывает точные пары зеркала с необязательным публичным источником из каталога.
+type baseAllowlist map[string]string
 
 // loadBaseAllowlist reads a bounded catalog from a clean absolute path and rejects unknown fields or trailing JSON.
 // Version 1 and 1..100 nonduplicate, syntactically valid base tuples are required; no remote lookup is performed.
@@ -88,7 +93,12 @@ func loadBaseAllowlist(path string) (baseAllowlist, error) {
 		if _, exists := result[key]; exists {
 			return nil, errors.New("role environment base image is duplicated")
 		}
-		result[key] = struct{}{}
+		if environment.PublicBaseImage != "" && (environment.Key != "standard" || !environment.Available ||
+			environment.PublicBaseImage != roleimagebuild.PublicRunnerPin(key) || len(environment.Platforms) != 1 ||
+			environment.Platforms[0].OS != "linux" || environment.Platforms[0].Architecture != "amd64" || environment.Platforms[0].Variant != "") {
+			return nil, errors.New("role environment public runner pin is invalid")
+		}
+		result[key] = environment.PublicBaseImage
 	}
 	return result, nil
 }

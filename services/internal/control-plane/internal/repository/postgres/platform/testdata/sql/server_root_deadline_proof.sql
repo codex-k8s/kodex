@@ -1,6 +1,10 @@
 -- name: server_root_deadline_proof :one
 SELECT jsonb_build_object(
  'rootState',root.state,'rootCode',root.safe_error_code,'rootVersion',root.version,
+ 'withinBudget',control_plane.runtime_execution_before_deadline(root.organization_id,root.id),
+ 'futurePauseMicros',(extract(epoch FROM control_plane.workflow_gate_pause(
+    root.organization_id,root.id,root.id,root.execution_started_at,
+    root.execution_started_at+interval '4 days'))*1000000)::bigint,
  'startedAt',root.execution_started_at,'deadlineAt',root.execution_deadline_at,
  'rootProcessState',(SELECT state FROM control_plane.run_nodes WHERE organization_id=root.organization_id AND run_id=root.id AND type='ROOT_PROCESS' AND parent_node_id IS NULL),
  'rootAgentNodes',(SELECT count(*) FROM control_plane.run_nodes WHERE organization_id=root.organization_id AND run_id=root.id AND type='AGENT_EXECUTION'),

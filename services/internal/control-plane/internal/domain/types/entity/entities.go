@@ -1068,6 +1068,7 @@ type RunGraph struct {
 // решениями и последствиями, происхождением вложений и необязательным намерением интеграции. Поля
 // State и Decision сами не являются серверным подтверждением.
 type OwnerGate struct {
+	TextReview      *ChatTextReview `json:",omitempty"`
 	KubernetesChild *KubernetesOwnerGateChild
 
 	// ResolutionKind separates supersession from an owner cancellation or expiry.

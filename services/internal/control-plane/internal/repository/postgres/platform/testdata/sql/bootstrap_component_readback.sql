@@ -11,7 +11,7 @@ SELECT
     (SELECT count(*) FROM control_plane.assistant_runtime
         WHERE stable_key = 'system-assistant' AND runtime_state = 'STARTING'
           AND system_session_ref <> '') AS assistant_runtime_count,
-    (SELECT count(*) FROM control_plane.platform_capabilities) AS capability_count,
+    ARRAY(SELECT stable_key FROM control_plane.platform_capabilities ORDER BY stable_key COLLATE "C") AS capability_keys,
     (SELECT count(*) FROM control_plane.integration_definitions
         WHERE optional AND enabled) AS integration_definition_count,
     (SELECT count(*) FROM control_plane.provider_definitions

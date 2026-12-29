@@ -1542,6 +1542,20 @@ message OwnerGate {
   WorkflowReworkPreview rework_plan = 27;
   // Необязательное безопасное описание одного immutable Kubernetes child, не execution credit.
   KubernetesOwnerGateChild kubernetes_child = 28;
+  // Полный Markdown возвращается только адресным чтением разрешённого чата.
+  ChatTextReview text_review = 29;
+}
+
+// Сохранённая редакция ответа. Номера строк с единицы, обе границы включены.
+message ChatTextReview {
+  string request_turn_ref = 1;
+  string source_turn_ref = 2;
+  string source_message_ref = 3;
+  int64 revision = 4;
+  int32 first_line = 5;
+  int32 last_line = 6;
+  string sha256 = 7;
+  string markdown = 8;
 }
 
 // Описывает точный child существующего HumanGate без material, actor selectors и lease secrets.
@@ -4244,6 +4258,8 @@ message PublicRuntimeRevisionIdentity {
   int32 attempt = 6;
   string revision_digest = 7;
   google.protobuf.Timestamp created_at = 8;
+  // Возвращается только при доступе к выбранному аккаунту.
+  RuntimeModelSelection selection = 9;
 }
 
 enum RuntimeRevisionDiffComponent {
@@ -5662,6 +5678,8 @@ enum IntegrationCredentialResourcePermissionProfile {
   INTEGRATION_CREDENTIAL_RESOURCE_PERMISSION_PROFILE_SSH_SCOPED_RESOURCE_V1 = 22;
   // Создание страницы или комментария ограничено заданным пространством и проверяет родительскую страницу.
   INTEGRATION_CREDENTIAL_RESOURCE_PERMISSION_PROFILE_CONFLUENCE_SERVER_CONTENT_CREATE_V1 = 23;
+  // Точечное EDIT_ISSUES и изменяемое описание. Проверка не разрешает редактирование других полей.
+  INTEGRATION_CREDENTIAL_RESOURCE_PERMISSION_PROFILE_JIRA_SERVER_DESCRIPTION_WRITE_V1 = 24;
 }
 message IntegrationInvocationClaim {
   string invocation_ref = 1;
@@ -9803,6 +9821,7 @@ message ManagedConfigurationGitSource {
   ManagedConfigurationSourceFailure failure_code = 14;
   int64 preview_configuration_version = 15;
   IntegrationGitSourcePreview preview = 16;
+  IntegrationGitCatalog catalog = 17;
 }
 
 message IntegrationGitSourcePreview {
@@ -9846,6 +9865,7 @@ message ConfigureIntegrationDefinitionGitSourceRequest {
   string configuration_ref = 2;
   ManagedConfigurationGitSourceInput source = 3;
   bool preview_only = 4;
+  string catalog_ref = 5;
 }
 message ApplyIntegrationDefinitionGitSourcePreviewRequest {
   MutationContext mutation = 1;
@@ -11603,4 +11623,38 @@ message ModelRequestStatus {
   string outcome = 2;
   string failure = 3;
   optional bool started = 4;
+}
+
+// Причина выбора в момент создания сессии, без текущего состояния ключа.
+enum RuntimeModelSelectionReason {
+  RUNTIME_MODEL_SELECTION_REASON_UNSPECIFIED = 0;
+  RUNTIME_MODEL_SELECTION_REASON_PRIMARY = 1;
+  RUNTIME_MODEL_SELECTION_REASON_PRIMARY_UNAVAILABLE = 2;
+  RUNTIME_MODEL_SELECTION_REASON_PERSONAL = 3;
+  RUNTIME_MODEL_SELECTION_REASON_LEAST_USED = 4;
+  RUNTIME_MODEL_SELECTION_REASON_WEIGHTED = 5;
+}
+
+// Диагностика конкретной ревизии без реквизитов и содержимого запросов.
+message RuntimeModelSelection {
+  string account_ref = 1;
+  string provider_definition_key = 2;
+  string model = 3;
+  RuntimeModelSelectionReason reason = 4;
+}
+
+// Проверенный индекс из того же подключения и репозитория без реквизитов и содержимого пакетов.
+message IntegrationGitCatalog {
+  string ref = 1;
+  string commit_sha = 2;
+  string raw_content_sha256 = 3;
+  repeated IntegrationGitCatalogEntry entries = 4;
+}
+
+// Поля издателя проверяются при чтении манифеста по точному коммиту.
+message IntegrationGitCatalogEntry {
+  string key = 1;
+  string version = 2;
+  string path = 3;
+  string sha256 = 4;
 }

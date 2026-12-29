@@ -43,6 +43,38 @@ func TestSupportViewsComponent(t *testing.T) {
 	alice, aliceRef, membership := member("alice", "MEMBER")
 	bob, bobRef, _ := member("bob", "MEMBER")
 	admin, adminRef, _ := member("admin", "ADMINISTRATOR")
+	t.Run("participant pages", func(t *testing.T) {
+		all, next, err := service.ListPlatformMemberships(ctx, owner, query.Filter{Page: query.Page{Size: 100}})
+		if err != nil || len(all) < 3 || next != "" {
+			t.Fatalf("unexpected participant list: count=%d, err=%v", len(all), err)
+		}
+		var firstCursor string
+		for _, reader := range []value.Principal{owner, admin} {
+			filter := query.Filter{Page: query.Page{Size: 1}}
+			for index, expected := range all {
+				items, cursor, err := service.ListPlatformMemberships(ctx, reader, filter)
+				if err != nil || len(items) != 1 || items[0].Ref != expected.Ref || items[0].User.Ref != expected.User.Ref ||
+					(cursor != "") != (index+1 < len(all)) {
+					t.Fatalf("participant page %d: count=%d more=%t err=%v", index, len(items), cursor != "", err)
+				}
+				if firstCursor == "" {
+					firstCursor = cursor
+				}
+				filter.Page.Token = cursor
+			}
+		}
+		filter := query.Filter{Page: query.Page{Size: 1, Token: "membership_missing"}}
+		if _, _, err := service.ListPlatformMemberships(ctx, owner, filter); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("unexpected result for invalid participant cursor: %v", err)
+		}
+		filter.Page.Token = firstCursor
+		if _, _, err := service.ListPlatformMemberships(ctx, admin, filter); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("different account reused participant cursor: %v", err)
+		}
+		if _, _, err := service.ListPlatformMemberships(ctx, alice, filter); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("ordinary member read the next participant page: %v", err)
+		}
+	})
 	for _, p := range []*value.Principal{&alice, &admin, &owner} {
 		p.CredentialSessionDigest = value.SessionDigest("session-" + p.ActorID)
 		p.CredentialAuthenticatedAt = time.Now()

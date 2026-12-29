@@ -118,6 +118,12 @@ var terminalGateDeadlineSnapshot string
 //go:embed testdata/sql/terminal_gate_deadline_events.sql
 var terminalGateDeadlineEvents string
 
+// queryWorkflowPauseStart verifies the projected clock against the stored physical start.
+// queryWorkflowPauseStart проверяет расчётные часы относительно сохранённого начала работы.
+//
+//go:embed testdata/sql/workflow_pause_start.sql
+var queryWorkflowPauseStart string
+
 // TestWorkflowLaunchComponent checks required and nested workflow launch provenance, dependency
 // frontiers, immutable input, deadlines, callback continuation and terminal authority closure in
 // isolated PostgreSQL.
@@ -220,7 +226,16 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 		if deadline != nil {
 			for _, clock := range deadline.Clocks {
 				if previous, found := observedClocks[clock.RunRef]; found && previous != clock {
-					t.Fatal("continuation, nested delegation or reclaim reset a durable clock")
+					// Для закрытых согласований сдвиг обеих границ строго равен паузе.
+					var shifted time.Time
+					if err := pool.QueryRow(ctx, queryWorkflowPauseStart, clock.RunRef).Scan(&shifted); err != nil ||
+						!clock.StartedAt.Equal(shifted) || !clock.StartedAt.After(previous.StartedAt) {
+						t.Fatal("continuation, nested delegation or reclaim reset a durable clock")
+					}
+					previous.StartedAt, previous.DeadlineAt = clock.StartedAt, clock.DeadlineAt
+					if previous != clock {
+						t.Fatal("resumed workflow changed the original clock identity or budget")
+					}
 				}
 				observedClocks[clock.RunRef] = clock
 			}
@@ -791,6 +806,18 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 		wf := execute(command.CreateWorkflow, owner, "terminal-gate-create", command.WorkflowInput{ProjectRef: project.Ref, Name: short.Name, CoordinatorAgentRef: coordinator.Ref, Draft: &short}, nil).Workflow
 		wf = execute(command.ValidateWorkflow, owner, "terminal-gate-validate", command.WorkflowInput{Ref: wf.Ref}, &wf.Version).Workflow
 		wf = execute(command.PublishWorkflow, owner, "terminal-gate-publish", command.WorkflowInput{Ref: wf.Ref}, &wf.Version).Workflow
+		// Время ожидания не расходует бюджет шага. Для регрессии атомарного
+		// закрытия даём отдельному параллельному исполнителю исчерпать свой срок.
+		sibling := short.Steps[0]
+		sibling.Key, sibling.HumanGateAfter, sibling.GateDecisions, sibling.TimeoutSeconds = "early", false, nil, 3
+		sibling.Parallel, sibling.ParallelGroup = true, 1
+		gatedStep := short.Steps[0]
+		ttl := int32(5)
+		gatedStep.Position, gatedStep.Parallel, gatedStep.ParallelGroup, gatedStep.ApprovalTimeoutSeconds = 2, true, 1, &ttl
+		short.Name, short.Concurrency, short.Steps = "Parallel terminal gate", 2, []entity.WorkflowStep{sibling, gatedStep}
+		parallel := execute(command.CreateWorkflow, owner, "terminal-parallel-create", command.WorkflowInput{ProjectRef: project.Ref, Name: short.Name, CoordinatorAgentRef: coordinator.Ref, Draft: &short}, nil).Workflow
+		parallel = execute(command.ValidateWorkflow, owner, "terminal-parallel-validate", command.WorkflowInput{Ref: parallel.Ref}, &parallel.Version).Workflow
+		parallel = execute(command.PublishWorkflow, owner, "terminal-parallel-publish", command.WorkflowInput{Ref: parallel.Ref}, &parallel.Version).Workflow
 		other := execute(command.CreateProject, owner, "terminal-gate-other-project", command.ProjectInput{Name: "Foreign terminal gates", Language: "en"}, nil).Project
 		otherID := gateTestProjectID(t, ctx, r, owner, other.Ref)
 		snapshot := func(ref string) string {
@@ -818,8 +845,18 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 		}
 		for _, mode := range []string{"active-expiry", "poll-expiry", "approved-terminal", "approved-active-root", "concurrent-expiry"} {
 			t.Run(mode, func(t *testing.T) {
-				root := execute(command.LaunchRun, owner, "terminal-gate-"+mode+"-root", command.LaunchRunInput{ProjectRef: project.Ref, Target: entity.RunTarget{Type: "WORKFLOW", Ref: wf.Ref}, Task: "Terminal gate has no retry effect"}, nil).Run
+				approved := strings.HasPrefix(mode, "approved-")
+				workflowRef := wf.Ref
+				if !approved {
+					workflowRef = parallel.Ref
+				}
+				root := execute(command.LaunchRun, owner, "terminal-gate-"+mode+"-root", command.LaunchRunInput{ProjectRef: project.Ref, Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflowRef}, Task: "Terminal gate has no retry effect"}, nil).Run
 				origin := claim("terminal-gate-"+mode+"-origin", root.Ref)
+				expiringNode := ""
+				if !approved {
+					active := execute(command.DelegateExecution, worker, "terminal-gate-"+mode+"-early", command.DelegateInput{LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"), TargetAgentRef: specialist.Ref, WorkflowStepKey: "early", Task: "Start parallel execution"}, nil).Run
+					expiringNode = stringMap(claim("terminal-gate-"+mode+"-early-stage", active.Ref), "nodeRef")
+				}
 				child := execute(command.DelegateExecution, worker, "terminal-gate-"+mode+"-child", command.DelegateInput{LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"), TargetAgentRef: specialist.Ref, WorkflowStepKey: "step", Task: "Bounded gated stage"}, nil).Run
 				stage := claim("terminal-gate-"+mode+"-stage", child.Ref)
 				deadline, err := runtimecontract.DecodeRuntimeExecutionDeadline(stage["executionDeadline"])
@@ -856,7 +893,6 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 				if snapshot(root.Ref) != before {
 					t.Fatal("negative open-gate admission changed owner state")
 				}
-				approved := strings.HasPrefix(mode, "approved-")
 				if approved {
 					result, e := resolve(owner, gate, mode+"-approve", "APPROVE", gate.Version)
 					if e != nil || result.Gate == nil || result.Gate.State != "APPROVED" {
@@ -904,7 +940,7 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 						runs[node.RunRef] = true
 						if contains([]string{"PLANNED", "QUEUED", "RUNNING", "WAITING"}, node.State) {
 							state := "CANCELLED"
-							if node.Type == "ROOT_PROCESS" {
+							if node.Type == "ROOT_PROCESS" || node.Ref == expiringNode {
 								state = "FAILED"
 							}
 							expected = append(expected, strings.Join([]string{"NODE_STATE_CHANGED", node.Ref, node.Ref, "", "FAILED", state, runtimeTimeoutSummary}, "|"))
@@ -1114,10 +1150,20 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 			}
 			time.Sleep(time.Until(stepClock.DeadlineAt) + 100*time.Millisecond)
 			if gatedStep {
-				_, err = service.Execute(ctx, command.Command{Kind: command.ResolveOwnerGate, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "step-clock-" + name + "-late-approve", ExpectedVersion: &gate.Version}, Payload: command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE", Comment: "Late approval must not resume"}})
-				if !errors.Is(err, errs.ErrForbidden) {
-					t.Fatalf("expired gate approved: %v", err)
+				_, err = service.Execute(ctx, command.Command{Kind: command.ResolveOwnerGate, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "step-clock-" + name + "-late-approve", ExpectedVersion: &gate.Version}, Payload: command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE", Comment: "Resume after human review"}})
+				if err != nil {
+					t.Fatalf("human wait exhausted execution time: %v", err)
 				}
+				latest, e := service.GetOwnerGate(ctx, owner, gate.Ref)
+				if e != nil || latest.State != "APPROVED" {
+					t.Fatal("late decision was not preserved")
+				}
+				callback := claim("step-clock-resumed-callback", root.Ref)
+				complete("step-clock-resumed-complete", callback, true)
+				if read(root.Ref).State != "SUCCEEDED" {
+					t.Fatal("approved step did not complete after its original deadline")
+				}
+				continue
 			} else {
 				items := execute(command.ClaimExecution, worker, "step-clock-waiting-poll", command.LeaseInput{WorkloadInstance: "workflow-launch-fixture", Limit: 1}, nil).RuntimeItems
 				if len(items) != 0 {
@@ -1127,12 +1173,6 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 			current := read(root.Ref)
 			if current.State != "FAILED" || current.SafeErrorCode != "RUNTIME_TIMEOUT" {
 				t.Fatal("step expiry did not terminalize complete owner graph")
-			}
-			if gatedStep {
-				latest, e := service.GetOwnerGate(ctx, owner, gate.Ref)
-				if e != nil || latest.State != "CANCELLED" {
-					t.Fatal("timeout left owner gate open")
-				}
 			}
 		}
 	})
@@ -1406,8 +1446,9 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 				if state, _, _, _, leases, turns := proof(grandchild.Ref); state != "CANCELLED" || leases != 0 || turns != 0 {
 					t.Fatal("parent cancellation left nested required root")
 				}
-				cancelled := read(parent.Ref)
-				retried := execute(command.RetryRun, owner, scenario+"-retry", command.RunCommandInput{RunRef: parent.Ref}, &cancelled.Version).Run
+				// Reject both commands until the cancelled writer returns its checkpoint.
+				// До получения снимка от отменённого исполнителя запрещены и повтор, и новый ход.
+				assertWorkspaceRetryBlocked(t, ctx, service, owner, *parent, "WORKSPACE_WRITER_UNCONFIRMED")
 				parked := execute(command.ClaimExecution, worker, scenario+"-retry-before-stop-proof", command.LeaseInput{WorkloadInstance: "workflow-launch-fixture", Limit: 1}, nil)
 				if len(parked.RuntimeItems) != 0 {
 					t.Fatal("retry replaced the original native writer before its stop proof")
@@ -1416,6 +1457,8 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 				if stopped.Run == nil || stopped.Run.State != "CANCELLED" || stopped.Runtime["nativeCheckpointRecorded"] != true {
 					t.Fatal("stop proof did not settle the original native writer")
 				}
+				cancelled := read(parent.Ref)
+				retried := execute(command.RetryRun, owner, scenario+"-retry", command.RunCommandInput{RunRef: parent.Ref}, &cancelled.Version).Run
 				retryChild := launch(scenario+"-retry-launch", claim(scenario+"-retry-claim", retried.Ref)).Run
 				if retryChild.Ref == child.Run.Ref || retried.Ref == parent.Ref {
 					t.Fatal("retry reused old required origin")

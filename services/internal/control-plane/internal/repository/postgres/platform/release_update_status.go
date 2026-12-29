@@ -33,17 +33,21 @@ const (
 	releaseProjectionTimeFormat = "2006-01-02T15:04:05.000Z"
 )
 
-// releaseProjectionVersionPattern describes the ordered base version shared by stable and RC tags.
-// releaseProjectionVersionPattern задаёт упорядочиваемую базовую версию для стабильных тегов и RC.
+// releaseProjectionVersionPattern describes the ordered base version shared by all numbered releases.
+// releaseProjectionVersionPattern задаёт упорядочиваемую базовую версию для всех нумерованных выпусков.
 const releaseProjectionVersionPattern = `v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)`
 
 // stableReleaseProjectionTag identifies the only tag form shown as a stable release.
 // stableReleaseProjectionTag определяет единственный формат тега стабильного релиза.
 var stableReleaseProjectionTag = regexp.MustCompile("^" + releaseProjectionVersionPattern + "$")
 
-// orderedReleaseProjectionTag restricts automatic comparison to stable and numbered release candidates.
-// orderedReleaseProjectionTag ограничивает автоматическое сравнение стабильными тегами и нумерованными RC.
-var orderedReleaseProjectionTag = regexp.MustCompile("^" + releaseProjectionVersionPattern + `(-rc\.[1-9][0-9]*)?$`)
+// automaticReleaseProjectionTag restricts automatic selection to stable and numbered release candidates.
+// automaticReleaseProjectionTag ограничивает автоматический выбор стабильными тегами и нумерованными RC.
+var automaticReleaseProjectionTag = regexp.MustCompile("^" + releaseProjectionVersionPattern + `(-rc\.[1-9][0-9]*)?$`)
+
+// orderedReleaseProjectionTag also recognizes installed previews without enabling automatic selection.
+// orderedReleaseProjectionTag учитывает установленные предварительные версии без включения их в автоматический выбор.
+var orderedReleaseProjectionTag = regexp.MustCompile("^" + releaseProjectionVersionPattern + `(-(prealpha|beta|rc)\.[1-9][0-9]*)?$`)
 
 // validReleaseProjectionTag accepts a bounded exact Git tag name, including hierarchical tags.
 // validReleaseProjectionTag принимает ограниченное по длине точное имя Git-тега, включая составные имена.
@@ -196,7 +200,7 @@ func validReleaseProjection(report releaseProjection) bool {
 		if report.SelectedTag != "" && report.CandidateTag != report.SelectedTag {
 			return false
 		}
-		if report.SelectedTag == "" && !orderedReleaseProjectionTag.MatchString(report.CandidateTag) {
+		if report.SelectedTag == "" && !automaticReleaseProjectionTag.MatchString(report.CandidateTag) {
 			return false
 		}
 	}

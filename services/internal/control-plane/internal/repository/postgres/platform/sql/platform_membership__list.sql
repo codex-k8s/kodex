@@ -14,5 +14,14 @@ JOIN control_plane.subjects subject
 WHERE membership.organization_id = @organization_id::uuid
   AND membership.project_id IS NULL
   AND subject.issuer = 'verified-oidc-subject'
+  AND (@cursor = '' OR (subject.display_name, subject.ref) > (
+    SELECT anchor.display_name, anchor.ref
+    FROM control_plane.memberships previous
+    JOIN control_plane.subjects anchor
+      ON anchor.id = previous.subject_id AND anchor.organization_id = previous.organization_id
+    WHERE previous.organization_id = @organization_id::uuid
+      AND previous.project_id IS NULL AND previous.ref = @cursor
+      AND anchor.issuer = 'verified-oidc-subject'
+  ))
 ORDER BY subject.display_name, subject.ref
 LIMIT @page_size;

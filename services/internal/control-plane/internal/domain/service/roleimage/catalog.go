@@ -56,6 +56,9 @@ type Environment struct {
 	Input                                                             entity.RoleImageRecipeInput
 	DockerfileTemplate                                                string
 	BaseDockerfile                                                    *BaseDockerfile
+	// PublicBaseImage pins the public origin when a release supplies a matching standard runner.
+	// PublicBaseImage закрепляет публичный источник стандартного runner из соответствующего выпуска.
+	PublicBaseImage string
 }
 
 // Catalog keeps validated environments in deterministic key order and an exact-key index,
@@ -83,6 +86,15 @@ func NewCatalog(environments []Environment) (*Catalog, error) {
 		current := cloneEnvironment(ordered[index])
 		current.Input.EnvironmentKey = current.Key
 		current.DockerfileTemplate = dockerfileTemplate(current.Input)
+		if current.PublicBaseImage != "" {
+			pin := current.Input.BaseImageReference + "@" + current.Input.BaseImageDigest
+			if current.Key != "standard" || !current.Available || current.BaseDockerfile != nil && current.BaseDockerfile.Target != "default-runtime" ||
+				roleimagebuild.PublicRunnerPin(pin) != current.PublicBaseImage ||
+				len(current.Input.Platforms) != 1 || current.Input.Platforms[0] != (entity.RoleImagePlatform{OS: "linux", Architecture: "amd64"}) {
+				return nil, errors.New("role environment public runner pin is invalid")
+			}
+			current.DockerfileTemplate = "FROM " + current.PublicBaseImage + "\n"
+		}
 		current.Input.Dockerfile = current.DockerfileTemplate
 		if !current.BaseDockerfile.matches(current) || !validCatalogKey(current.Key) || !validMessageKey(current.NameMessageKey) ||
 			!validMessageKey(current.DescriptionMessageKey) || !validOptionalMessageKey(current.UnavailableMessageKey) ||
@@ -175,7 +187,7 @@ func (catalog *Catalog) Resolve(selection entity.RoleEnvironmentSelection) (enti
 	if !ok || !current.Available || !uniqueCatalogKeys(selection.PackageKeys) || !uniqueCatalogKeys(selection.ToolKeys) ||
 		!utf8.ValidString(selection.InstallationBlock) || len(selection.InstallationBlock) > 64<<10 ||
 		strings.ContainsRune(selection.InstallationBlock, 0) || selection.InstallationBlock != "" && !current.CustomInstallationAllowed ||
-		validateDockerfile(dockerfile, current.Input.BaseImageReference, current.Input.BaseImageDigest) != nil {
+		validateDockerfile(dockerfile, current.Input.BaseImageReference, current.Input.BaseImageDigest, current.PublicBaseImage) != nil {
 		return entity.RoleImageRecipeInput{}, errs.ErrInvalid
 	}
 	resolved := cloneRecipeInput(current.Input)

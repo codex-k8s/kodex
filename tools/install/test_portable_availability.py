@@ -77,6 +77,44 @@ class AvailabilityTest(unittest.TestCase):
     def apply(self):
         monitor.apply(self, self.plan, self.directory, self.review)
 
+    def test_observed_generation_waits_for_available_replicas_without_retrying_patch(self):
+        def read(*_):
+            result = deepcopy(self.live)
+            if self.writes and not pause.called:
+                result['status']['availableReplicas'] = 1
+            return result
+
+        with patch.object(monitor.time, 'sleep') as pause, patch.object(monitor.rollout, 'read', read):
+            self.apply()
+        pause.assert_called_once_with(1)
+        self.assertEqual(self.writes, 1)
+        self.assertEqual(wizard.read_json(next(self.directory.glob('*.json')))['observed'], [monitor.COMPONENTS[0]])
+
+    def test_loss_of_ready_pod_or_replacement_stops_immediately(self):
+        def read(*_):
+            result = deepcopy(self.live)
+            if self.writes:
+                result['status']['readyReplicas'] = 2
+            return result
+
+        with patch.object(monitor.time, 'sleep') as pause, patch.object(monitor.rollout, 'read', read):
+            with self.assertRaisesRegex(wizard.Rejected, 'NOT_READY'):
+                self.apply()
+        pause.assert_not_called()
+        self.assertEqual(self.writes, 1)
+        self.assertEqual(wizard.read_json(next(self.directory.glob('*.json')))['observed'], [])
+
+    def test_partial_plan_checks_identity_and_all_generations(self):
+        plan = deepcopy(self.plan)
+        first = plan['services'][0]
+        second = first | dict(name='second', uid='other')
+        plan['services'].append(second)
+        current = plan | dict(services=[first | dict(original=first['expected'], generation=13), second])
+        self.assertTrue(monitor.matches_intermediate(plan, current, {'second'}))
+        self.assertFalse(monitor.matches_intermediate(plan, current | dict(installation='changed'), {'second'}))
+        self.assertFalse(monitor.matches_intermediate(plan, current | dict(services=[
+            current['services'][0], second | dict(generation=14)]), {'second'}))
+
     def test_loss_observed_exactly_once(self):
         self.apply()
         self.assertEqual(self.writes, 1)

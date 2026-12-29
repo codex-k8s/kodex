@@ -127,19 +127,31 @@ func TestWorkflowServerGateIsolationComponent(t *testing.T) {
 	runWorkflowEffectRejoinScenario(t, "parallel-open-gates")
 }
 
-// TestWorkflowProviderInterruptionComponent stops the model before and after the
-// decision and counts leases and receipts at the synthetic integration boundary.
-// TestWorkflowProviderInterruptionComponent останавливает модель до и после
-// решения и проверяет выдачу аренд и квитанций на границе тестовой интеграции.
+// TestWorkflowProviderInterruptionComponent checks both approval policies across
+// model interruption before and after the decision, including leases and receipts.
+// TestWorkflowProviderInterruptionComponent проверяет обе политики согласования
+// при остановке модели до и после решения, включая выдачу аренд и квитанций.
 func TestWorkflowProviderInterruptionComponent(t *testing.T) {
-	for _, mode := range []string{"provider-before", "provider-after", "provider-rejected", "provider-revoked"} {
+	for _, mode := range []string{"journal-update", "journal-undeclared", "journal-revoked"} {
 		t.Run(mode, func(t *testing.T) { runWorkflowEffectRejoinScenario(t, mode) })
 	}
+	for _, prefix := range []string{"", "scoped-"} {
+		for _, mode := range []string{"pod-before", "pod-after", "provider-before", "provider-after", "provider-rejected", "provider-revoked", "provider-invalid", "provider-ready-timeout", "provider-running-timeout"} {
+			t.Run(prefix+mode, func(t *testing.T) { runWorkflowEffectRejoinScenario(t, prefix+mode) })
+		}
+	}
+}
+
+// gateInterruptionFixture models the exact controller and runner error pairs with a settled native checkpoint.
+// gateInterruptionFixture передаёт точные пары ошибок контроллера и исполнителя с сохранённым снимком сессии.
+func gateInterruptionFixture(origin map[string]any, summary string) command.CompleteExecutionInput {
+	return command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(origin), LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"), Usage: turnUsageFixture(), SafeErrorCode: "RUNTIME_UNAVAILABLE", ResultSummary: summary}
 }
 
 // runWorkflowEffectRejoinScenario creates one isolated native graph; revocation is an owner command, never fixture SQL.
 // runWorkflowEffectRejoinScenario создаёт isolated native graph; revoke выполняется owner command, а не fixture SQL.
 func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
+	mode, scoped := strings.CutPrefix(mode, "scoped-")
 	revoke, bundle := mode == "current-grant-revoked", mode == "bundle-new-source-refs" || mode == "parallel-open-gates"
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
 	defer cancel()
@@ -157,6 +169,10 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 	writer := createLifecycleAgent(t, ctx, service, owner, project.Ref, "effect-writer", "Автор PR")
 	f.managerRef, f.agents["a"] = manager.Ref, writer.Ref
 	writer = *f.execute(command.ChangeAgentCapability, "effect-artifact", &writer.Version, command.AgentBindingInput{AgentRef: writer.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true}).Agent
+	if strings.HasPrefix(mode, "journal-") {
+		runWorkflowJournalUpdate(f, mode)
+		return
+	}
 	var independent entity.Agent
 	if mode == "parallel-open-gates" {
 		independent = createLifecycleAgent(t, ctx, service, owner, project.Ref, "effect-independent", "Независимый исполнитель")
@@ -175,8 +191,16 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 	if bundle {
 		capabilities = append(capabilities, repositoryBundleOperation)
 	}
+	policy := "HUMAN_EACH_EFFECT"
+	if scoped {
+		policy = "HUMAN_SCOPED"
+	}
 	for _, capability := range capabilities {
-		connection = *f.execute(command.ChangeIntegrationGrant, "effect-grant-"+capability, &connection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, AgentRef: writer.Ref, CapabilityKey: capability, ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: true}).Connection
+		grant := command.IntegrationGrantInput{ConnectionRef: connection.Ref, AgentRef: writer.Ref, CapabilityKey: capability, ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: true}
+		if scoped && capability == "github.pull_request.create" {
+			grant.ApprovalPolicy, grant.ApprovalScopePaths = policy, []string{"/head", "/base"}
+		}
+		connection = *f.execute(command.ChangeIntegrationGrant, "effect-grant-"+capability, &connection.Version, grant).Connection
 	}
 	var bundleSources []entity.Artifact
 	var bundleArchive, bundleManifest []byte
@@ -198,6 +222,13 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 		}
 	}
 	draft := entity.WorkflowVersion{ExecutionMode: "SERVER_DAG_V1", Name: "Receipt recovery", Purpose: "Сохранить эффект при исправлении обязательного файла.", CoordinatorAgentRef: manager.Ref, Concurrency: 2, TimeoutSeconds: 240, ResultSchema: map[string]any{}, Steps: []entity.WorkflowStep{{Key: "a", Position: 1, Name: "PR", AgentRef: writer.Ref, Instructions: "Создать PR и обязательный report.md; повторно не писать Git при восстановлении.", TimeoutSeconds: 120, RequiredCapabilityKeys: []string{runtimecontract.ArtifactCapability, "github.pull_request.create", "github.issue.comment.create"}, ResultRequirements: []entity.WorkflowResultRequirement{{Key: "pr", Kind: "PULL_REQUEST", Repository: "fixture/repository"}, {Key: "report", Kind: "ARTIFACT", FileName: "report.md", MediaType: "text/markdown"}}}}}
+	if mode == "pod-after" {
+		draft.TimeoutSeconds, draft.Steps[0].TimeoutSeconds = 12, 12
+	}
+	waitForStep := mode == "provider-ready-timeout" || mode == "provider-running-timeout"
+	if waitForStep {
+		draft.Steps[0].TimeoutSeconds = 6
+	}
 	if bundle {
 		draft.Steps[0].RequiredCapabilityKeys = append(draft.Steps[0].RequiredCapabilityKeys, repositoryBundleOperation)
 	}
@@ -314,9 +345,13 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 	}
 	assertOwnerGateApprovalConsequence(t, gate, false, true)
 	stopModel := func() {
+		code, summary := "PROVIDER_UNAVAILABLE", "i18n:RUNTIME_PROVIDER_UNAVAILABLE"
+		if mode == "provider-invalid" {
+			code, summary = "PROVIDER_TOOL_INVALID", "Invalid synthetic tool response"
+		}
 		f.execute(command.CompleteExecution, "effect-interrupt-provider", nil, command.CompleteExecutionInput{
 			LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"),
-			SafeErrorCode: "PROVIDER_UNAVAILABLE", ResultSummary: "i18n:RUNTIME_PROVIDER_UNAVAILABLE",
+			SafeErrorCode: code, ResultSummary: summary,
 		})
 	}
 	revokeGrant := func() {
@@ -324,9 +359,41 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 		if err != nil {
 			t.Fatal("read fresh owner grant version")
 		}
-		f.execute(command.ChangeIntegrationGrant, "effect-revoke", &connection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, AgentRef: writer.Ref, CapabilityKey: "github.pull_request.create", ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: false})
+		f.execute(command.ChangeIntegrationGrant, "effect-revoke", &connection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, AgentRef: writer.Ref, CapabilityKey: "github.pull_request.create", ApprovalPolicy: policy, Enabled: false})
 	}
 	interrupted := strings.HasPrefix(mode, "provider-")
+	podStopped := strings.HasPrefix(mode, "pod-")
+	stopPod := func() {
+		completion := gateInterruptionFixture(origin, "i18n:RUNTIME_ENVIRONMENT_EVICTED")
+		if mode == "pod-after" {
+			completion.SafeErrorCode, completion.ResultSummary = "RUNTIME_TIMEOUT", runtimeTimeoutSummary
+		}
+		for range 2 {
+			f.execute(command.CompleteExecution, "effect-interrupt-physical", nil, completion)
+		}
+		p := readWorkflowGateExecutionProof(t, f, origin)
+		if p.lease != "EXPIRED" || p.node != "QUEUED" || p.receipts != 0 || p.models != 0 || len(f.claims("effect-still-pending")) != 0 {
+			t.Fatal("physical interruption lost the original execution or issued a fresh lease")
+		}
+	}
+	if mode == "pod-before" {
+		stopPod()
+	}
+	if mode == "pod-after" {
+		// Истёк срок, выданный контроллеру. У сервера ещё есть время после вычета паузы.
+		clock, err := runtimecontract.DecodeRuntimeExecutionDeadline(origin["executionDeadline"])
+		if err != nil || clock == nil || len(clock.Clocks) != 2 || !clock.EffectiveDeadlineAt.After(time.Now()) {
+			t.Fatal("expected live root and step clocks at gate creation", err)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("fixture expired before the physical deadline")
+		case <-time.After(time.Until(clock.EffectiveDeadlineAt) + 100*time.Millisecond):
+		}
+		if claims := f.claims("effect-after-physical-deadline"); len(claims) != 0 {
+			t.Fatal("physical deadline issued a model while waiting for the decision")
+		}
+	}
 	if interrupted && mode != "provider-after" {
 		stopModel()
 	}
@@ -342,12 +409,93 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 	if mode == "provider-after" {
 		stopModel()
 	}
+	if mode == "pod-after" {
+		stopPod()
+	}
 	gateway := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "integration-gateway", Operation: "platform.runtime.integrations.claim"}, "integration-gateway")
+	if waitForStep {
+		before := readWorkflowGateExecutionProof(t, f, origin)
+		if before.root != "RUNNING" || before.physical != "FAILED" || before.node != "FAILED" || before.ownOpen != 0 || before.receipts != 0 {
+			t.Fatalf("unexpected state before step deadline: %s %s %s", before.root, before.physical, before.node)
+		}
+		initial, err := service.GetIntegrationInvocation(ctx, worker, stringMap(invocation, "invocationRef"))
+		if err != nil || stringMap(initial, "state") != "READY" || stringMap(initial, "effectReceiptRef") != "" {
+			t.Fatal("expected an approved write without an external lease or a receipt")
+		}
+		wantState, wantCode := "CANCELLED", "RUNTIME_TIMEOUT"
+		if mode == "provider-running-timeout" {
+			issued, err := service.ClaimIntegrationInvocations(ctx, gateway, "effect-once", 1)
+			if err != nil || len(issued) != 1 || stringMap(issued[0], "invocationRef") != stringMap(invocation, "invocationRef") {
+				t.Fatal("expected one approved external lease before the deadline")
+			}
+			wantState, wantCode = "UNKNOWN_OUTCOME", "INTEGRATION_OUTCOME_UNKNOWN"
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("fixture expired before the step deadline")
+		case <-time.After(time.Duration(draft.Steps[0].TimeoutSeconds)*time.Second + 100*time.Millisecond):
+		}
+		_, lease, _ := workflowJournalFixture(t, ctx, pool, stringMap(origin, "nodeRef"), stringMap(origin, "leaseRef"))
+		var source claimableExecution
+		var at time.Time
+		err = pool.QueryRow(ctx, queryOwnerGateEarlierExecution, pgx.StrictNamedArgs{
+			"organization_id": current.organizationID, "root_run_id": lease["rootRunID"], "expires_at": time.Now(),
+		}).Scan(&source.nodeID, &source.nodeRef, &source.runID, &source.runRef, &source.rootRunID, &source.projectID, &source.projectRef, &at)
+		if err != nil || source.nodeRef != stringMap(origin, "nodeRef") || source.runRef != stringMap(origin, "runRef") || at.After(time.Now()) {
+			t.Fatal("gate expiry missed the earlier deadline of the stopped writer")
+		}
+		for _, key := range []string{"effect-deadline", "effect-deadline-again"} {
+			if claims := f.claims(key); len(claims) != 0 {
+				t.Fatal("expired step issued a model lease")
+			}
+			if work, err := service.ClaimIntegrationInvocations(ctx, gateway, key, 1); err != nil || len(work) != 0 {
+				t.Fatal("expired step issued an external lease")
+			}
+			after := readWorkflowGateExecutionProof(t, f, origin)
+			stored, err := service.GetIntegrationInvocation(ctx, worker, stringMap(invocation, "invocationRef"))
+			if err != nil || after.root != "FAILED" || after.models != 0 || after.receipts != 0 || stringMap(stored, "state") != wantState || stringMap(stored, "safeErrorCode") != wantCode {
+				t.Fatalf("step deadline left root=%s effect=%s code=%s receipts=%d", after.root, stringMap(stored, "state"), stringMap(stored, "safeErrorCode"), after.receipts)
+			}
+			closed, err := service.GetRun(ctx, owner, run.Ref)
+			if err != nil || closed.SafeErrorCode != "RUNTIME_TIMEOUT" {
+				t.Fatal("missing terminal workflow timeout")
+			}
+			decision, err := service.GetOwnerGate(ctx, owner, gate.Ref)
+			if err != nil || decision.State != "APPROVED" {
+				t.Fatal("step deadline rewrote the human decision")
+			}
+		}
+		return
+	}
 	work, err := service.ClaimIntegrationInvocations(ctx, gateway, "effect-gateway", 1)
-	if mode == "provider-rejected" || mode == "provider-revoked" {
+	if mode == "provider-rejected" || mode == "provider-revoked" || mode == "provider-invalid" {
 		p := readWorkflowGateExecutionProof(t, f, origin)
 		if err != nil || len(work) != 0 || p.receipts != 0 {
 			t.Fatal("unapproved or revoked effect issued work or a receipt")
+		}
+		if mode != "provider-rejected" {
+			wantCode, wantNotice := "INTEGRATION_NOT_STARTED", "i18n:INTEGRATION_NOT_STARTED"
+			if scoped && mode == "provider-revoked" {
+				wantCode, wantNotice = "INTEGRATION_APPROVAL_REVOKED", "i18n:INTEGRATION_ACTION_FAILED"
+			}
+			state, err := service.GetIntegrationInvocation(ctx, worker, stringMap(invocation, "invocationRef"))
+			if err != nil || stringMap(state, "state") != "FAILED" || stringMap(state, "safeErrorCode") != wantCode || stringMap(state, "effectReceiptRef") != "" {
+				t.Fatal("approved but inadmissible effect was not closed without a receipt", err)
+			}
+			if again, err := service.ClaimIntegrationInvocations(ctx, gateway, "effect-retry-denied", 1); err != nil || len(again) != 0 {
+				t.Fatal("unstarted terminal effect issued work", err)
+			}
+			var generation, events int64
+			if err := pool.QueryRow(ctx, `SELECT i.generation, count(e.id)
+FROM control_plane.integration_invocations i
+JOIN control_plane.run_events e ON e.organization_id=i.organization_id AND e.safe_delta->>'IntegrationInvocationRef'=i.ref
+WHERE i.ref=$1 AND e.type='TURN_PROGRESS' AND e.safe_summary=$2
+GROUP BY i.id`, stringMap(invocation, "invocationRef"), wantNotice).Scan(&generation, &events); err != nil || generation != 0 || events != 1 {
+				t.Fatal("expected one notice and no external lease for the unstarted write", err)
+			}
+			if next := f.claims("effect-denied-manager"); len(next) != 1 || stringMap(next[0], "agentRef") != manager.Ref {
+				t.Fatal("denied write did not release the recovery manager")
+			}
 		}
 		return
 	}
@@ -373,13 +521,27 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 		}
 	}
 	declaration := `{"schema":"kodex.workflow-result.v1","results":[{"key":"pr","receiptRef":"` + receipt + `"},{"key":"report","source":{"kind":"CURRENT_COMPLETION"}}]}`
-	if mode == "same-node-new-generation" {
-		f.stopExpiredWorkflowWriters("effect-expired-writer", origin)
+	if mode == "same-node-new-generation" || podStopped {
+		if !podStopped {
+			f.stopExpiredWorkflowWriters("effect-expired-writer", origin)
+		}
 		fresh := f.claims("effect-expired-claim")
 		if len(fresh) != 1 || stringMap(fresh[0], "nodeRef") != stringMap(origin, "nodeRef") || stringMap(fresh[0], "runRef") != stringMap(origin, "runRef") || stringMap(fresh[0], "runtimeRevisionRef") == stringMap(origin, "runtimeRevisionRef") || stringMap(fresh[0], "leaseRef") == stringMap(origin, "leaseRef") || runtimeRevisionMapInt64(fresh[0], "generation") <= runtimeRevisionMapInt64(origin, "generation") {
 			t.Fatal("canonical expiry did not reclaim the same node with a fresh immutable execution")
 		}
 		retry := fresh[0]
+		if podStopped {
+			assertResumedIntegrationFeedback(t, origin, retry, integrationContinuationSnapshot{
+				InvocationRef: stringMap(invocation, "invocationRef"), State: "SUCCEEDED", ReceiptRef: receipt,
+				OwnerDecision: integrationContinuationDecision{GateRef: gate.Ref, GateVersion: gate.Version + 1, Decision: "APPROVE"},
+			})
+		}
+		if mode == "pod-after" {
+			clock, err := runtimecontract.DecodeRuntimeExecutionDeadline(retry["executionDeadline"])
+			if err != nil || clock == nil || len(clock.Clocks) != 2 || !clock.EffectiveDeadlineAt.After(time.Now()) {
+				t.Fatal("resumed workflow lost its remaining budget", err)
+			}
+		}
 		before := readProof()
 		rejoined, err := resolve(retry, "effect-generation-rejoin", "github.pull_request.create", input)
 		if err != nil || stringMap(rejoined, "receiptRef") != receipt || stringMap(rejoined, "invocationRef") != stringMap(invocation, "invocationRef") {
@@ -553,4 +715,129 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 	if _, err := resolve(retry, "effect-terminal-call", "github.pull_request.create", input); err == nil {
 		t.Fatal("terminal root admitted receipt rejoin")
 	}
+}
+
+// runWorkflowJournalUpdate exercises one published journal slot through the actual owner ledger.
+// Only provider completion is simulated. The same agent grant cannot authorize an undeclared step.
+// runWorkflowJournalUpdate проверяет опубликованную запись журнала через реальный учёт сервиса.
+// Имитируется ответ провайдера. Разрешение сотрудника не заменяет назначение действия на этапе.
+func runWorkflowJournalUpdate(f *workflowRecoveryRegression, mode string) {
+	t, ctx := f.t, f.ctx
+	t.Helper()
+	const write = "synthetic.journal.write"
+	connection := f.execute(command.CreateConnection, "journal-connection", nil, command.ConnectionInput{
+		DefinitionKey: "synthetic", Name: "Workflow journal", PublicConfiguration: map[string]any{"journal": "workflow"},
+	}).Connection
+	var version int64
+	if err := f.pool.QueryRow(ctx, bootstrapComponentConnectIntegrationQuery, connection.Ref).Scan(&version); err != nil {
+		t.Fatal("connect workflow journal", err)
+	}
+	f.execute(command.ChangeIntegrationGrant, "journal-grant", &version, command.IntegrationGrantInput{
+		ConnectionRef: connection.Ref, AgentRef: f.agents["a"], CapabilityKey: write, ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: true,
+	})
+	step := entity.WorkflowStep{Key: "a", Position: 1, Name: "Журнал", AgentRef: f.agents["a"], Instructions: "Обновить журнал и сохранить report.md.", TimeoutSeconds: 120,
+		RequiredCapabilityKeys: []string{runtimecontract.ArtifactCapability},
+		ResultRequirements:     []entity.WorkflowResultRequirement{{Key: "report", Kind: "ARTIFACT", FileName: "report.md", MediaType: "text/markdown"}},
+	}
+	if mode != "journal-undeclared" {
+		step.RequiredCapabilityKeys = append(step.RequiredCapabilityKeys, write)
+	}
+	draft := entity.WorkflowVersion{ExecutionMode: "SERVER_DAG_V1", Name: "Workflow journal", Purpose: "Проверить обновление журнала.", CoordinatorAgentRef: f.managerRef,
+		Concurrency: 1, TimeoutSeconds: 240, ResultSchema: map[string]any{}, Steps: []entity.WorkflowStep{step}}
+	workflow := f.execute(command.CreateWorkflow, "journal-create", nil, command.WorkflowInput{ProjectRef: f.projectRef, Name: draft.Name, Purpose: draft.Purpose, CoordinatorAgentRef: f.managerRef, Draft: &draft}).Workflow
+	workflow = f.execute(command.ValidateWorkflow, "journal-validate", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref}).Workflow
+	workflow = f.execute(command.PublishWorkflow, "journal-publish", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref}).Workflow
+	f.runRef = f.execute(command.LaunchRun, "journal-launch", nil, command.LaunchRunInput{ProjectRef: f.projectRef, Task: "Обновить журнал ровно один раз.", Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}}).Run.Ref
+	items := f.claims("journal-origin")
+	if len(items) != 1 || stringMap(items[0], "agentRef") != f.agents["a"] {
+		t.Fatal("published journal step was not dispatched")
+	}
+	origin := items[0]
+	current, _, _ := workflowJournalFixture(t, ctx, f.pool, stringMap(origin, "nodeRef"), stringMap(origin, "leaseRef"))
+	assertLedger := func(expected [6]int64) {
+		t.Helper()
+		var proof [6]int64
+		if err := f.pool.QueryRow(ctx, queryWorkflowEffectProof, pgx.StrictNamedArgs{"run_ref": f.runRef, "organization_id": current.organizationID}).Scan(&proof[0], &proof[1], &proof[2], &proof[3], &proof[4], &proof[5]); err != nil || proof != expected {
+			t.Fatalf("unexpected journal effect counts: got=%v want=%v err=%v", proof, expected, err)
+		}
+	}
+	resolve := func(item map[string]any, key, body string) (map[string]any, error) {
+		return f.service.ResolveIntegrationInvocation(ctx, f.worker, map[string]string{
+			"run_ref": stringMap(item, "runRef"), "node_ref": stringMap(item, "nodeRef"), "connection_ref": connection.Ref, "capability_key": write, "idempotency_key": key,
+		}, map[string]any{"action": "UPDATE", "expected_sequence": 1, "value": body})
+	}
+	if mode == "journal-revoked" {
+		currentConnection, err := f.service.GetIntegrationConnection(ctx, f.owner, connection.Ref)
+		if err != nil {
+			t.Fatal("read current workflow journal grant", err)
+		}
+		f.execute(command.ChangeIntegrationGrant, "journal-revoke", &currentConnection.Version, command.IntegrationGrantInput{
+			ConnectionRef: connection.Ref, AgentRef: f.agents["a"], CapabilityKey: write, ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: false,
+		})
+	}
+	invocation, err := resolve(origin, "journal-update", "updated")
+	if mode != "journal-update" {
+		if !errors.Is(err, errs.ErrForbidden) {
+			t.Fatal("unauthorized journal update was not denied", completionOutcomeClass(err))
+		}
+		assertLedger([6]int64{})
+		return
+	}
+	if err != nil || stringMap(invocation, "state") != "WAITING_APPROVAL" {
+		t.Fatal("open an exact journal intent on the published step", completionOutcomeClass(err))
+	}
+	assertLedger([6]int64{1, 0, 1, 0, 1, 1})
+	gate, err := f.service.GetOwnerGate(ctx, f.owner, stringMap(invocation, "gateRef"))
+	if err != nil || gate.State != "OPEN" {
+		t.Fatal("read journal gate", err)
+	}
+	gateway := resolvedTestPrincipal(t, ctx, f.repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "integration-gateway", Operation: "platform.runtime.integrations.claim"}, "integration-gateway")
+	f.execute(command.CompleteExecution, "journal-evicted", nil, gateInterruptionFixture(origin, "i18n:RUNTIME_ENVIRONMENT_EVICTED"))
+	if work, err := f.service.ClaimIntegrationInvocations(ctx, gateway, "journal-before", 1); err != nil || len(work) != 0 || len(f.claims("journal-waiting")) != 0 {
+		t.Fatal("journal action or model ran before approval", err)
+	}
+	f.execute(command.ResolveOwnerGate, "journal-decision", &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"})
+	claims, err := f.service.ClaimIntegrationInvocations(ctx, gateway, "journal-gateway", 1)
+	ref := stringMap(invocation, "invocationRef")
+	if err != nil || len(claims) != 1 || stringMap(claims[0], "invocationRef") != ref || runtimeRevisionMapInt64(claims[0], "generation") != 1 {
+		t.Fatal("approved journal update did not receive exactly one claim", err)
+	}
+	work := claims[0]
+	summary := string(asJSON(map[string]any{"journal": "workflow", "effect_key": stringMap(work, "effectKey"), "sequence": 2, "value": "updated", "count": 1}))
+	_, err = f.service.Execute(ctx, command.Command{Kind: command.CompleteIntegrationInvocation, Principal: gateway, Mutation: value.Mutation{IdempotencyKey: "journal-effect-complete"}, Payload: command.IntegrationInvocationInput{
+		InvocationRef: ref, LeaseRef: stringMap(work, "leaseRef"), Fence: stringMap(work, "fence"), Generation: runtimeRevisionMapInt64(work, "generation"), Success: true,
+		ResultSummary: summary, EffectKey: stringMap(work, "effectKey"), InputDigest: stringMap(work, "inputDigest"), ProviderEffectRef: "synthetic-journal:workflow", ResponseDigest: workflowResultSHA([]byte(summary)),
+	}})
+	if err != nil {
+		t.Fatal("commit journal receipt", err)
+	}
+	state, err := f.service.GetIntegrationInvocation(ctx, f.worker, ref)
+	receipt := stringMap(state, "effectReceiptRef")
+	if err != nil || receipt == "" || stringMap(state, "state") != "SUCCEEDED" {
+		t.Fatal("confirmed journal receipt missing", err)
+	}
+	next := f.claims("journal-resume")
+	if len(next) != 1 || stringMap(next[0], "nodeRef") != stringMap(origin, "nodeRef") || runtimeRevisionMapInt64(next[0], "generation") <= runtimeRevisionMapInt64(origin, "generation") {
+		t.Fatal("journal execution did not resume on the same step")
+	}
+	assertResumedIntegrationFeedback(t, origin, next[0], integrationContinuationSnapshot{
+		InvocationRef: ref, ReceiptRef: receipt, State: "SUCCEEDED", OwnerDecision: integrationContinuationDecision{GateRef: gate.Ref, GateVersion: gate.Version + 1, Decision: "APPROVE"},
+	})
+	if _, err := resolve(next[0], "journal-changed", "changed"); !errors.Is(err, errs.ErrConflict) {
+		t.Fatal("changed input reused journal approval", err)
+	}
+	for _, key := range []string{"journal-rejoin", "journal-rejoin-again"} {
+		rejoined, err := resolve(next[0], key, "updated")
+		if err != nil || stringMap(rejoined, "invocationRef") != ref || stringMap(rejoined, "receiptRef") != receipt || rejoined["workflowRejoined"] != true {
+			t.Fatal("resumed journal did not reuse the original receipt", err)
+		}
+	}
+	if more, err := f.service.ClaimIntegrationInvocations(ctx, gateway, "journal-after", 1); err != nil || len(more) != 0 {
+		t.Fatal("journal replay requested another external write", err)
+	}
+	f.complete("journal-done", next[0], "report.md", true)
+	if f.read().state != "SUCCEEDED" {
+		t.Fatal("journal workflow did not complete")
+	}
+	assertLedger([6]int64{1, 1, 1, 1, 1, 0})
 }

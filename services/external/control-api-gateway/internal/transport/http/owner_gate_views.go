@@ -23,7 +23,7 @@ func writeOwnerGatePage(w http.ResponseWriter, response *cp.ListOwnerGatesRespon
 	}
 	seen := map[string]bool{}
 	for _, gate := range response.Gates {
-		if gate == nil || !opaqueHTTPReference.MatchString(gate.Ref) || !opaqueHTTPReference.MatchString(gate.OrganizationRef) ||
+		if gate == nil || gate.GetTextReview().GetMarkdown() != "" || !opaqueHTTPReference.MatchString(gate.Ref) || !opaqueHTTPReference.MatchString(gate.OrganizationRef) ||
 			gate.ScopeKind != cp.RuntimeResourceScopeKind_RUNTIME_RESOURCE_SCOPE_KIND_ORGANIZATION && gate.ScopeKind != cp.RuntimeResourceScopeKind_RUNTIME_RESOURCE_SCOPE_KIND_PROJECT ||
 			gate.ScopeKind == cp.RuntimeResourceScopeKind_RUNTIME_RESOURCE_SCOPE_KIND_PROJECT && !opaqueHTTPReference.MatchString(gate.ProjectRef) ||
 			gate.ScopeKind == cp.RuntimeResourceScopeKind_RUNTIME_RESOURCE_SCOPE_KIND_ORGANIZATION && gate.ProjectRef != "" ||

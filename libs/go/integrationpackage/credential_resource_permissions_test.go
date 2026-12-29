@@ -31,6 +31,8 @@ func TestCredentialResourcePermissionProfile(t *testing.T) {
 					want = CredentialResourcePermissionJiraIssueCreateV1
 				case "jira.issue.comment.write":
 					want = CredentialResourcePermissionJiraCommentWriteV1
+				case JiraDescriptionUpdate:
+					want = CredentialResourcePermissionJiraDescriptionV1
 				case "jira.issue.transition.apply":
 					want = CredentialResourcePermissionJiraTransitionApplyV1
 				}

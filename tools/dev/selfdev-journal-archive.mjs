@@ -17,6 +17,18 @@ export const PART_LIMIT = 256 * 1024;
 export const ACTIVE_LIMIT = 128 * 1024;
 export const ROLLING_MANIFEST = `${ARCHIVE}/checkpoints-manifest.json`;
 const ROLLING_LIMIT = 256;
+// Срез #2111 — самостоятельный архивный источник. Его нельзя считать допустимым
+// активным журналом или выдать за обычный снимок перед переносом checkpoint.
+export const RECOVERY = Object.freeze({
+  revision: '8bf89ff6e082f94279cc54fffc04d4418a3e8e3d',
+  file: '8bf89ff6-part-001.txt',
+  gitBlob: '947a9b4199fd3312b00e499225b38a0685613b12',
+  sha256: 'a1085769c62bd8179f742b44fa8f1f800c981d6b11834cd8d997a5bc287b6beb',
+  size: 239207,
+  historyStart: 318195,
+  historyEnd: 335797,
+  manifestSha256: 'd2ddb800e9e243fa3fce7e3c008b80b3ce4a6b53caa2103fd6c1521d8e6f589b',
+});
 export const ACTIVE_DELIMITER = '\n## Текущие checkpoint\n\nОснастка проверяет сохранность текста, а не выполнение QA или выдачу полномочий.\nСмена checkbox требует внешних доказательств; PASS verifier не является approval.\nДатированная запись не переопределяет правила или закреплённые runtime inputs.\nБез предыдущего snapshot проверяются baseline и формат хвоста; доказательство\nappend-only относительно прежнего Git blob: `--verify --previous-revision <40hex SHA>`.\n\n<!-- OPS-DOC-SELFDEV-001:CURRENT-CHECKPOINTS:v1 -->\n';
 export const EXTRACTS = [
   { key: 'dag', first: 1199, last: 1210, date: '08.10.2026 11:30 UTC', scope: 'Матрица DAG; exact39-stage относится к прежней публикации, не к текущему порядку review.' },
@@ -245,6 +257,23 @@ export function verifyActive(active, baselineBytes, root = ROOT, previousActive)
     if (!sections[1].startsWith(previousTail)) throw new Error('CHECKPOINT_HISTORY_REWRITTEN');
   }
 }
+function verifyRecoverySource(bytes) {
+  if (bytes.length > PART_LIMIT || bytes.length !== RECOVERY.size || sha256(bytes) !== RECOVERY.sha256 || blobSha(bytes) !== RECOVERY.gitBlob) throw new Error('RECOVERY_SOURCE_IDENTITY_MISMATCH');
+}
+function verifyPrevious(active, baseline, root) {
+  if (active.length > ACTIVE_LIMIT) verifyRecoverySource(active);
+  else verifyActive(active, baseline, root);
+}
+function verifyRecovery(manifest, history, read) {
+  if (JSON.stringify(manifest.recovery) !== JSON.stringify(RECOVERY)) throw new Error('RECOVERY_PIN_INVALID');
+  // Первые шесть переносов должны воспроизводить точный manifest до восстановления.
+  const previous = { format: 'selfdev-checkpoints-v1', baselineSha256: manifest.baselineSha256, parts: manifest.parts.slice(0, 6) };
+  if (sha256(Buffer.from(JSON.stringify(previous, null, 2) + '\n')) !== RECOVERY.manifestSha256) throw new Error('RECOVERY_MANIFEST_MISMATCH');
+  const snapshot = read(`${ARCHIVE}/${RECOVERY.file}`);
+  verifyRecoverySource(snapshot);
+  const tail = Buffer.from(snapshot.toString('utf8').split(ACTIVE_DELIMITER)[1]);
+  if (!tail.equals(history.subarray(RECOVERY.historyStart, RECOVERY.historyEnd))) throw new Error('CHECKPOINT_HISTORY_REWRITTEN');
+}
 // Отдельная цепочка checkpoint не меняет исходные пять частей и их manifest.
 export function readRolling(root, baseline, active, read = relative => readRegular(root, relative), present = fs.existsSync(path.join(root, ROLLING_MANIFEST))) {
   const tail = Buffer.from(active.toString('utf8').split(ACTIVE_DELIMITER)[1]);
@@ -252,7 +281,9 @@ export function readRolling(root, baseline, active, read = relative => readRegul
   const raw = read(ROLLING_MANIFEST);
   if (raw.length > 1024 * 1024) throw new Error('ROLLING_MANIFEST_SIZE_INVALID');
   const manifest = JSON.parse(raw);
-  if (manifest.format !== 'selfdev-checkpoints-v1' || manifest.baselineSha256 !== sha256(baseline) || !Array.isArray(manifest.parts) || !manifest.parts.length || manifest.parts.length > ROLLING_LIMIT || !raw.equals(Buffer.from(JSON.stringify(manifest, null, 2) + '\n')) || Object.keys(manifest).sort().join(',') !== 'baselineSha256,format,parts') throw new Error('ROLLING_MANIFEST_INVALID');
+  const recovered = manifest.format === 'selfdev-checkpoints-v2';
+  const keys = recovered ? 'baselineSha256,format,parts,recovery' : 'baselineSha256,format,parts';
+  if ((!recovered && manifest.format !== 'selfdev-checkpoints-v1') || manifest.baselineSha256 !== sha256(baseline) || !Array.isArray(manifest.parts) || !manifest.parts.length || manifest.parts.length > ROLLING_LIMIT || !raw.equals(Buffer.from(JSON.stringify(manifest, null, 2) + '\n')) || Object.keys(manifest).sort().join(',') !== keys) throw new Error('ROLLING_MANIFEST_INVALID');
   const files = [path.basename(ROLLING_MANIFEST)], chunks = [];
   let offset = 0;
   for (const [index, part] of manifest.parts.entries()) {
@@ -277,7 +308,11 @@ export function readRolling(root, baseline, active, read = relative => readRegul
     if (!previousTail.equals(history.subarray(pin.historyStart, pin.historyEnd))) throw new Error('CHECKPOINT_HISTORY_REWRITTEN');
     files.push(pin.file);
   }
-  return { parts: manifest.parts, files: [...new Set(files)], history, archived };
+  if (recovered) {
+    verifyRecovery(manifest, history, read);
+    files.push(RECOVERY.file);
+  }
+  return { parts: manifest.parts, files: [...new Set(files)], history, archived, recovered };
 }
 export function verifyArtifacts(root = ROOT, previousActive, previousArchived = Buffer.alloc(0)) {
   const manifest = JSON.parse(readRegular(root, `${ARCHIVE}/manifest.json`));
@@ -300,7 +335,8 @@ export function verifyArtifacts(root = ROOT, previousActive, previousArchived = 
   const inventory = [...names, ...rolling.files].sort();
   if (JSON.stringify(fs.readdirSync(path.join(root, ARCHIVE)).sort()) !== JSON.stringify(inventory)) throw new Error('ARCHIVE_INVENTORY_INVALID');
   if (previousActive !== undefined) {
-    verifyActive(previousActive, expected.get(JOURNAL), root);
+    verifyPrevious(previousActive, expected.get(JOURNAL), root);
+    if (previousActive.length > ACTIVE_LIMIT && (!rolling.recovered || previousArchived.length !== RECOVERY.historyStart)) throw new Error('RECOVERY_PREFIX_MISSING');
     const previousTail = Buffer.from(previousActive.toString('utf8').split(ACTIVE_DELIMITER)[1]);
     const prefix = Buffer.concat([previousArchived, previousTail]);
     if (!rolling.history.subarray(0, prefix.length).equals(prefix)) throw new Error('CHECKPOINT_HISTORY_REWRITTEN');
@@ -332,7 +368,8 @@ export function buildRollingArtifacts(root, previousActive, revision, previousAr
   const file = `checkpoints-${String(rolling.parts.length + 1).padStart(3, '0')}.txt`;
   const sourceFile = `checkpoint-source-${blobSha(active)}.txt`;
   const part = { file, bytes: [rolling.archived.length, rolling.archived.length + bytes.length], size: bytes.length, sha256: sha256(bytes), source: { revision, file: sourceFile, gitBlob: blobSha(active), sha256: sha256(active), size: active.length, historyStart: rolling.archived.length, historyEnd: rolling.history.length } };
-  const manifest = { format: 'selfdev-checkpoints-v1', baselineSha256: sha256(baseline), parts: [...rolling.parts, part] };
+  const manifest = { format: rolling.recovered ? 'selfdev-checkpoints-v2' : 'selfdev-checkpoints-v1', baselineSha256: sha256(baseline), parts: [...rolling.parts, part] };
+  if (rolling.recovered) manifest.recovery = RECOVERY;
   const files = new Map([[JOURNAL, nextActive], [`${ARCHIVE}/${file}`, bytes], [`${ARCHIVE}/${sourceFile}`, active], [ROLLING_MANIFEST, Buffer.from(JSON.stringify(manifest, null, 2) + '\n')]]);
   return files;
 }
@@ -343,15 +380,17 @@ export function verifySourceGitPins(parts, resolveBlob) {
   }
 }
 function verifyCurrentGitPins(root) {
-  if (!fs.existsSync(path.join(root, ROLLING_MANIFEST))) return;
   const manifest = JSON.parse(readRegular(root, ROLLING_MANIFEST));
-  verifySourceGitPins(manifest.parts, revision => execFileSync('git', ['rev-parse', `${revision}:${JOURNAL}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
+  if (manifest.format !== 'selfdev-checkpoints-v2') throw new Error('RECOVERY_PREFIX_MISSING');
+  const sources = [...manifest.parts, { source: RECOVERY }, { source: { revision: SOURCE_COMMIT, gitBlob: SOURCE_BLOB } }];
+  verifySourceGitPins(sources, revision => execFileSync('git', ['rev-parse', `${revision}:${JOURNAL}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
 }
 function previousSnapshot(root, revision) {
   const read = relative => execFileSync('git', ['show', `${revision}:${relative}`], { cwd: root, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
   const active = read(JOURNAL);
   const baseline = buildArtifacts(Buffer.concat(JSON.parse(read(`${ARCHIVE}/manifest.json`)).parts.map(p => read(`${ARCHIVE}/${p.file}`)))).get(JOURNAL);
-  verifyActive(active, baseline, root);
+  verifyPrevious(active, baseline, root);
+  if (active.length > ACTIVE_LIMIT && sha256(read(ROLLING_MANIFEST)) !== RECOVERY.manifestSha256) throw new Error('RECOVERY_MANIFEST_MISMATCH');
   const present = execFileSync('git', ['ls-tree', '--name-only', revision, '--', ROLLING_MANIFEST], { cwd: root, encoding: 'utf8' }).trim() === ROLLING_MANIFEST;
   return { active, archived: readRolling(root, baseline, active, read, present).archived };
 }

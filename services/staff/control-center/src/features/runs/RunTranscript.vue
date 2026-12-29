@@ -27,6 +27,7 @@ import {
   configurationCatalogKinds,
 } from "./configuration-catalog-activity";
 import { isServiceArtifact } from "./run-artifacts";
+import { groupFailureCascades } from "./run-failure-cascade";
 
 import {
   ArrowDown,
@@ -177,6 +178,12 @@ function previewChange(id: string, open: boolean) {
 }
 const modelFailures = computed(() => failedTurnRequests(props.items));
 const displayItems = computed(() => {
+  // Оставляем самостоятельную квитанцию при частичной загрузке или фильтре другого сеанса.
+  const reviewTurns = new Set(
+    props.items.flatMap(({ textReview }) =>
+      textReview && !textReview.receipt ? [textReview.pair] : [],
+    ),
+  );
   const visible = presentRunTranscriptItems(
     props.items.filter(
       (item) => !item.modelMeasurement && !item.modelRequestStatus,
@@ -188,6 +195,7 @@ const displayItems = computed(() => {
       !props.conversation ||
       props.debug ||
       ((ordinaryChatItem(item) || item.working) &&
+        !(item.textReview?.receipt && reviewTurns.has(item.textReview.pair)) &&
         (!props.workflow || !workflowResultReceipt(item)) &&
         !isServiceArtifact(item, props.artifactProjectRef)),
   );
@@ -237,7 +245,8 @@ const displayItems = computed(() => {
             activity,
             fileRead,
             catalog,
-            metadata,
+            metadata:
+              !props.debug && item.integrationOutcome ? undefined : metadata,
             response:
               fileRead || catalog || metadata || web || activity
                 ? undefined
@@ -280,7 +289,17 @@ const displayItems = computed(() => {
           folder,
           requestFailures,
           toolResult,
-          summary: key ? t(key) : item.summary,
+          summary:
+            item.textReview && !item.textReview.receipt
+              ? [
+                  t(`runs.textReviewDecision.${item.textReview.decision}`),
+                  item.textReview.comment,
+                ]
+                  .filter(Boolean)
+                  .join("\n\n")
+              : key
+                ? t(key)
+                : item.summary,
           completedServiceHistory,
           compactIntegrationSuccess: false,
         };
@@ -378,13 +397,14 @@ function visibleState(state: string | undefined, working: boolean): boolean {
       )),
   );
 }
-function toolState(tool: NonNullable<RunActivityItem["toolCall"]>): string {
-  return integrationToolPresentationState(tool) ?? tool.state;
+function toolState(item: RunActivityItem): string {
+  if (!props.debug && item.integrationOutcome) return item.integrationOutcome;
+  const tool = item.toolCall;
+  return tool ? (integrationToolPresentationState(tool) ?? tool.state) : "";
 }
-function missingToolResult(
-  tool: NonNullable<RunActivityItem["toolCall"]>,
-): string {
-  const state = toolState(tool);
+function missingToolResult(item: RunActivityItem): string {
+  const state = toolState(item);
+  if (!props.debug && item.integrationOutcome) return t(`states.${state}`);
   if (state === "WAITING_HUMAN" || state === "NEEDS_ATTENTION")
     return t(`states.${state}`);
   return t(
@@ -444,7 +464,7 @@ function groupToolState(items: readonly PresentedTranscriptItem[]): string {
     return state;
   if (state === "WAITING_HUMAN" || state === "NEEDS_ATTENTION") return state;
   if (props.closedExecutionKeys.includes(key) || first?.historical) return "";
-  const last = items.at(-1)?.toolCall;
+  const last = items.at(-1);
   const waiting = last && toolState(last);
   if (waiting === "NEEDS_ATTENTION" || waiting === "WAITING_HUMAN")
     return waiting;
@@ -486,6 +506,7 @@ const managedTools = new Set([
   "read_public_web",
   "get_configuration_catalog",
   "read_task_session",
+  "request_text_review",
   "get_workflow_catalog",
   "propose_configuration_plan",
   "get_integration_catalog",
@@ -557,9 +578,19 @@ function nativeParameterValue(key: string, value: unknown): unknown {
     ? t(`runs.nativeShellValues.${value}`)
     : value;
 }
+// Квитанция подтверждает выбор текста. Само решение появится только после завершения хода.
+function pendingTextReview(tool: NonNullable<RunActivityItem["toolCall"]>) {
+  return (
+    tool.tool === "request_text_review" &&
+    tool.state === "SUCCEEDED" &&
+    tool.safeResult === "PENDING_FINAL"
+  );
+}
+
 function nativeResultLabel(
   toolCall: NonNullable<RunActivityItem["toolCall"]>,
 ): string | undefined {
+  if (pendingTextReview(toolCall)) return t("runs.textReviewPending");
   if (!nativeTools.has(toolCall.tool)) return undefined;
   if (completedWebTool(toolCall)) return t("runs.nativeToolResults.COMPLETED");
   if (toolCall.safeResult === "COMPLETED" && toolCall.state === "SUCCEEDED")
@@ -734,6 +765,7 @@ function toolPreview(
   toolCall: NonNullable<RunActivityItem["toolCall"]>,
   working: boolean,
 ): string | undefined {
+  if (pendingTextReview(toolCall)) return t("runs.textReviewAfterReply");
   if (
     nativeTools.has(toolCall.tool) &&
     ((toolCall.state === "SUCCEEDED" && toolCall.safeResult === "COMPLETED") ||
@@ -859,7 +891,7 @@ const sections = computed(() =>
       items: (typeof displayItems.value)[number][];
       tools: boolean;
     }[] = [];
-    const entries = props.chronological
+    const ordered = props.chronological
       ? [...displayItems.value].sort(
           (left, right) =>
             Date.parse(left.occurredAt) - Date.parse(right.occurredAt) ||
@@ -867,6 +899,10 @@ const sections = computed(() =>
             left.id.localeCompare(right.id),
         )
       : displayItems.value.filter((entry) => entry.historical === historical);
+    const entries =
+      props.conversation && !props.debug
+        ? groupFailureCascades(ordered)
+        : ordered;
     for (const item of entries) {
       const last = groups.at(-1);
       if (
@@ -1338,10 +1374,9 @@ function time(value: string): string {
                       />
                       <StatusBadge
                         v-if="
-                          item.toolCall &&
-                          visibleState(toolState(item.toolCall), false)
+                          item.toolCall && visibleState(toolState(item), false)
                         "
-                        :state="toolState(item.toolCall)"
+                        :state="toolState(item)"
                         :tone="
                           completedWebTool(item.toolCall)
                             ? 'neutral'
@@ -1527,7 +1562,10 @@ function time(value: string): string {
                             />
                           </details>
                           <ToolActivityText
-                            v-else-if="item.toolResult?.details?.output"
+                            v-else-if="
+                              item.toolResult?.details?.output &&
+                              !pendingTextReview(item.toolCall)
+                            "
                             :value="item.toolResult.details.output"
                           />
                           <small v-if="item.toolResult?.details?.size">{{
@@ -1560,7 +1598,7 @@ function time(value: string): string {
                                 !item.toolResult.details?.output
                               "
                             >
-                              {{ missingToolResult(item.toolCall) }}
+                              {{ missingToolResult(item) }}
                             </p>
                           </template>
                           <p v-else-if="item.toolResult?.web?.output">
@@ -1673,7 +1711,7 @@ function time(value: string): string {
                               !item.toolResult?.details?.output
                             "
                           >
-                            {{ missingToolResult(item.toolCall) }}
+                            {{ missingToolResult(item) }}
                           </p>
                           <small v-if="item.toolResult?.details?.masked">{{
                             $t("runs.toolValueMasked")
@@ -1968,6 +2006,27 @@ function time(value: string): string {
                       :content="item.summary ?? ''"
                       class="run-activity-item__message"
                     />
+                    <details
+                      v-if="item.affectedNodes"
+                      class="run-transcript__failure-nodes"
+                    >
+                      <summary>
+                        {{
+                          $t("runs.affectedNodes", {
+                            count: item.affectedNodes.length,
+                          })
+                        }}
+                      </summary>
+                      <ol>
+                        <li v-for="node in item.affectedNodes" :key="node.ref">
+                          {{
+                            node.displayName ||
+                            $t(`runs.nodeTypes.${node.type}`)
+                          }}
+                          <StatusBadge :state="node.state" />
+                        </li>
+                      </ol>
+                    </details>
                     <div
                       v-if="item.requestFailures?.length"
                       class="model-request-failure"
@@ -2485,15 +2544,20 @@ small {
   cursor: pointer;
   line-height: 32px;
 }
-.run-transcript__service-history {
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 0.75rem;
+.run-transcript__failure-nodes {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
 }
+.run-transcript__failure-nodes ol,
 .run-transcript__service-history ol {
   display: grid;
   gap: 4px;
   padding-left: 18px;
+}
+.run-transcript__service-history {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.75rem;
 }
 .run-transcript__tool-group {
   box-sizing: border-box;

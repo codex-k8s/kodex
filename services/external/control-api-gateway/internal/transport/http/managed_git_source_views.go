@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
 )
 
@@ -51,15 +52,50 @@ func managedGitSourceView(configuration *cp.ManagedConfigurationSet) (*generated
 	if previewOnly {
 		result.PreviewConfigurationVersion = &value.PreviewConfigurationVersion
 	}
+	if index := value.GetCatalog(); index != nil {
+		if detached || configuration.Kind != cp.ManagedConfigurationKind_MANAGED_CONFIGURATION_KIND_INTEGRATION_DEFINITION {
+			return nil, errManagedConfigurationShape
+		}
+		catalog, err := integrationGitCatalogView(index)
+		if err != nil {
+			return nil, err
+		}
+		if !previewOnly {
+			if configuration.CurrentRevision == nil || configuration.CurrentRevision.Ref != value.AcceptedRevisionRef ||
+				catalog.CommitSha != value.AcceptedCommitSha || catalog.CommitSha != value.RefName {
+				return nil, errManagedConfigurationShape
+			}
+			matched := false
+			for _, entry := range catalog.Entries {
+				if entry.Path == value.Path && entry.Sha256 == value.AcceptedContentSha256 {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return nil, errManagedConfigurationShape
+			}
+		}
+		result.Catalog = catalog
+	}
 	if value.State == cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_PREVIEW_READY {
 		if !previewOnly {
 			return nil, errManagedConfigurationShape
 		}
-		preview, err := integrationGitSourcePreviewView(value)
-		if err != nil {
-			return nil, err
+		if value.Path == integrationpackage.CatalogPath {
+			if result.Catalog == nil || result.Catalog.CommitSha != value.RefName || value.Preview != nil {
+				return nil, errManagedConfigurationShape
+			}
+		} else {
+			preview, err := integrationGitSourcePreviewView(value)
+			if err != nil {
+				return nil, err
+			}
+			if result.Catalog != nil && !catalogMatchesPreview(result.Catalog, preview, value.Path) {
+				return nil, errManagedConfigurationShape
+			}
+			result.Preview = preview
 		}
-		result.Preview = preview
 	} else if value.GetPreview() != nil {
 		return nil, errManagedConfigurationShape
 	}
@@ -138,4 +174,36 @@ func integrationGitSourcePreviewView(source *cp.ManagedConfigurationGitSource) (
 		})
 	}
 	return result, nil
+}
+
+// integrationGitCatalogView projects only complete, bounded entries from a verified Git snapshot.
+// integrationGitCatalogView проецирует только полные ограниченные записи из проверенного снимка Git.
+func integrationGitCatalogView(source *cp.IntegrationGitCatalog) (*generated.IntegrationGitCatalog, error) {
+	if !opaqueHTTPReference.MatchString(source.Ref) || !strings.HasPrefix(source.Ref, "mcswork_") || !validIntegrationGitCommit(source.CommitSha) || !validManagedDigest(source.RawContentSha256) || len(source.Entries) > 32 {
+		return nil, errManagedConfigurationShape
+	}
+	result := &generated.IntegrationGitCatalog{Ref: source.Ref, CommitSha: source.CommitSha, RawContentSha256: source.RawContentSha256}
+	entries := make([]integrationpackage.CatalogEntry, 0, len(source.Entries))
+	for _, entry := range source.Entries {
+		if entry == nil {
+			return nil, errManagedConfigurationShape
+		}
+		entries = append(entries, integrationpackage.CatalogEntry{Key: entry.Key, Version: entry.Version, Path: entry.Path, SHA256: entry.Sha256})
+		result.Entries = append(result.Entries, generated.IntegrationGitCatalogEntry{Key: entry.Key, Version: entry.Version, Path: entry.Path, Sha256: entry.Sha256})
+	}
+	if !integrationpackage.ValidCatalogEntries(entries) {
+		return nil, errManagedConfigurationShape
+	}
+	return result, nil
+}
+
+// catalogMatchesPreview excludes a reviewed manifest from another path, version or commit.
+// catalogMatchesPreview исключает просмотренный манифест другого пути, версии или коммита.
+func catalogMatchesPreview(catalog *generated.IntegrationGitCatalog, preview *generated.IntegrationGitSourcePreview, path string) bool {
+	for _, entry := range catalog.Entries {
+		if entry.Path == path {
+			return catalog.CommitSha == preview.CommitSha && entry.Key == preview.PackageKey && entry.Version == preview.PackageVersion && entry.Sha256 == preview.RawContentSha256
+		}
+	}
+	return false
 }

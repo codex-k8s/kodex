@@ -17,6 +17,45 @@ JOIN control_plane.runs root ON root.id=r.root_run_id
 JOIN control_plane.subjects initiator ON initiator.id=root.initiated_by
 LEFT JOIN control_plane.integration_credential_revisions cr ON cr.id=c.credential_revision_id AND c.credential_policy='PROJECT_SHARED'
 LEFT JOIN control_plane.integration_approval_scopes approval ON approval.id=i.approval_scope_id
+-- После завершения хода порядок завершения и решения влияет на состояние корня,
+-- но не отменяет проверку полномочий, редакции и намерения перед внешней записью.
+CROSS JOIN LATERAL (
+  SELECT
+    n.state='SUCCEEDED' AND (root.state='WAITING_HUMAN' OR (
+      root.state='RUNNING' AND n.finished_at IS NOT NULL AND EXISTS (
+        -- Отрицательное решение другого Gate уже поставило continuation в очередь.
+        -- Только exact native continuation без writer допускает завершение одобренного effect.
+        SELECT 1 FROM control_plane.run_edges continuation
+        JOIN control_plane.run_nodes queued ON queued.id=continuation.target_node_id
+          AND queued.organization_id=i.organization_id AND queued.root_run_id=root.id
+          AND queued.run_id=r.id AND queued.parent_node_id=n.id AND queued.agent_id=n.agent_id
+          AND queued.type='AGENT_EXECUTION' AND queued.state='QUEUED' AND queued.attempt=n.attempt+1
+        JOIN control_plane.session_turns turn ON turn.id=queued.turn_id
+          AND turn.session_id=r.session_id AND turn.run_id=r.id AND turn.state='QUEUED'
+        JOIN control_plane.session_storage storage ON storage.session_id=r.session_id
+          AND storage.organization_id=i.organization_id AND storage.state='LIVE'
+          AND storage.native_checkpoint IS NOT NULL AND storage.native_writer_lease_ref IS NULL
+        WHERE continuation.organization_id=i.organization_id AND continuation.root_run_id=root.id
+          AND continuation.source_node_id=n.id AND continuation.type='CONTINUES'
+      )
+    )) AND EXISTS (
+      SELECT 1 FROM control_plane.owner_gates approved_gate
+      WHERE approved_gate.integration_invocation_id=i.id
+        AND approved_gate.organization_id=i.organization_id
+        AND approved_gate.root_run_id=r.root_run_id
+        AND approved_gate.project_id IS NOT DISTINCT FROM r.project_id
+        AND approved_gate.state='APPROVED'
+    ) AS awaiting_result,
+    r.project_id IS NOT NULL AND i.risk<>'READ'
+      AND NOT ($5::boolean OR $7::boolean OR $9::boolean) AND c.definition_key<>'email'
+      AND i.approval_policy IN ('HUMAN_EACH_EFFECT','HUMAN_SCOPED')
+      AND ((r.id=root.id AND root.target_type='AGENT' AND root.workflow_version_id IS NULL)
+        OR (root.target_type='WORKFLOW' AND EXISTS (
+          SELECT 1 FROM control_plane.workflow_versions version
+          WHERE version.id=root.workflow_version_id AND version.organization_id=i.organization_id
+            AND version.spec->>'ExecutionMode'='SERVER_DAG_V1'
+        ))) AS ordinary_write
+) resumed
 WHERE i.organization_id=$1::uuid
   AND (c.definition_key='ssh-compose')=$5::boolean
   AND (c.definition_key='kubernetes-managed')=$7::boolean
@@ -31,6 +70,32 @@ WHERE i.organization_id=$1::uuid
   AND (r.project_id IS NOT NULL OR control_plane.owned_organization_assistant_run(r.organization_id,r.root_run_id))
   AND root.state IN ('RUNNING','WAITING_HUMAN')
   AND control_plane.runtime_execution_before_deadline(i.organization_id,i.run_id)
+  -- Согласие может прийти до завершения исходного хода. Для первой выдачи
+  -- такой записи проверяем права запуска так же, как после остановки.
+  -- Повторное чтение выданной аренды и сверка неизвестного исхода независимы.
+  AND (n.state<>'RUNNING' OR NOT resumed.ordinary_write OR i.state<>'READY' OR i.generation<>0
+    OR r.target_type<>'AGENT' OR (r.id=root.id AND r.source<>'CONTROL_CENTER')
+    OR (i.approval_policy='HUMAN_SCOPED' AND NOT EXISTS (
+      SELECT 1 FROM control_plane.owner_gates gate
+      WHERE gate.integration_invocation_id=i.id AND gate.organization_id=i.organization_id
+        AND gate.root_run_id=root.id AND gate.project_id=r.project_id
+        AND gate.scope_kind='PROJECT' AND gate.state='APPROVED' AND gate.decision='APPROVE'
+    )) OR EXISTS (
+      SELECT 1 FROM control_plane.catalog_access_targets executor
+      WHERE executor.organization_id=i.organization_id AND executor.kind='AGENT'
+        AND executor.id=n.agent_id AND executor.project_id=r.project_id
+        AND initiator.active AND initiator.organization_id=i.organization_id
+        AND control_plane.catalog_resource_visible(i.organization_id,initiator.id,'agent.launch','AGENT',executor.id,
+          executor.project_id,executor.owner_id,executor.related_ids,statement_timestamp(),false)
+        AND (r.id=root.id OR EXISTS (
+          SELECT 1 FROM control_plane.workflow_versions version
+          JOIN control_plane.catalog_access_targets target ON target.organization_id=i.organization_id
+            AND target.kind='WORKFLOW' AND target.id=version.workflow_id AND target.project_id=root.project_id
+          WHERE version.id=root.workflow_version_id AND version.id=r.workflow_version_id AND version.organization_id=i.organization_id
+            AND control_plane.catalog_resource_visible(i.organization_id,initiator.id,'workflow.launch','WORKFLOW',target.id,
+              target.project_id,target.owner_id,target.related_ids,statement_timestamp(),false)
+        ))
+    ))
   AND (n.state='RUNNING' OR (
     -- Уже выданный Kubernetes claim может ждать exact child Gate после завершения исходного хода.
     -- Это допускает owner read/renew, но не выдачу нового claim или обход проверки Gate перед Begin.
@@ -46,9 +111,15 @@ WHERE i.organization_id=$1::uuid
         AND pending_gate.state='OPEN')
   ) OR (n.state='SUCCEEDED' AND control_plane.workflow_evidence_execution_assigned(i.organization_id,n.id,i.id)) OR (
     -- После остановки OpenCode одобренное действие нужно завершить до выдачи новой
-    -- аренды модели. Допуск привязан к checkpoint исходной истёкшей аренды.
+    -- аренды модели. Допуск привязан к сохранённому состоянию исходного хода.
     ((NOT ($5::boolean OR $7::boolean OR $9::boolean)
-      AND ((n.state='QUEUED' AND r.state='RUNNING' AND n.finished_at IS NULL)
+      AND ((n.state='QUEUED' AND n.finished_at IS NULL
+          AND (r.state='RUNNING' OR (r.id=root.id AND r.state='WAITING_HUMAN')))
+        OR (n.state='SUCCEEDED' AND (r.state='SUCCEEDED' OR r.id=root.id) AND n.finished_at IS NOT NULL
+          AND ((resumed.ordinary_write AND resumed.awaiting_result)
+            OR (root.state='RUNNING' AND NOT EXISTS (SELECT 1 FROM control_plane.run_edges continuation
+            WHERE continuation.organization_id=i.organization_id AND continuation.root_run_id=root.id
+              AND continuation.source_node_id=n.id AND continuation.type='CONTINUES'))))
         OR (n.state='FAILED' AND r.state='FAILED' AND n.finished_at IS NOT NULL
           AND n.safe_error_code='PROVIDER_UNAVAILABLE' AND r.safe_error_code=n.safe_error_code)))
     OR (
@@ -65,11 +136,20 @@ WHERE i.organization_id=$1::uuid
         WHERE continuation.organization_id=i.organization_id AND continuation.root_run_id=root.id
           AND continuation.source_node_id=n.id AND continuation.type='CONTINUES')
     ))
-    AND i.risk<>'READ' AND i.approval_policy='HUMAN_EACH_EFFECT'
+    AND i.risk<>'READ' AND (i.approval_policy='HUMAN_EACH_EFFECT'
+      OR (i.approval_policy='HUMAN_SCOPED' AND (r.id=root.id OR resumed.ordinary_write)))
+    AND (i.state<>'READY' OR i.generation=0)
     AND n.type='AGENT_EXECUTION' AND n.materialization_state='MATERIALIZED'
-    AND n.run_id=r.id AND n.root_run_id=root.id AND r.id<>root.id
+    AND n.run_id=r.id AND n.root_run_id=root.id
     AND n.organization_id=i.organization_id AND r.organization_id=i.organization_id AND root.organization_id=i.organization_id
-    AND r.project_id=root.project_id AND r.target_type='AGENT' AND root.target_type='WORKFLOW'
+    AND r.project_id=root.project_id AND r.target_type='AGENT'
+    AND ((r.id<>root.id AND root.target_type='WORKFLOW') OR
+      (n.state IN ('QUEUED','SUCCEEDED') AND r.id=root.id AND root.target_type='AGENT' AND root.workflow_version_id IS NULL))
+    AND initiator.active AND initiator.organization_id=i.organization_id
+    AND c.organization_id=i.organization_id AND c.lifecycle_state='ACTIVE'
+    AND g.organization_id=i.organization_id AND g.connection_id=c.id AND g.risk=i.risk
+    AND g.target_kind='AGENT' AND g.target_ref=r.target_ref
+    AND NOT EXISTS (SELECT 1 FROM control_plane.runtime_leases active WHERE active.node_id=n.id AND active.state='CLAIMED')
     AND EXISTS (
       SELECT 1 FROM control_plane.owner_gates gate
       JOIN control_plane.run_nodes decision ON decision.id=gate.node_id AND decision.type='HUMAN_GATE'
@@ -79,14 +159,16 @@ WHERE i.organization_id=$1::uuid
         AND wait.organization_id=i.organization_id AND wait.root_run_id=root.id AND wait.type='WAITING_FOR'
       WHERE gate.integration_invocation_id=i.id AND gate.organization_id=i.organization_id
         AND gate.root_run_id=root.id AND gate.project_id=r.project_id
-        AND gate.scope_kind='PROJECT' AND gate.state='APPROVED'
+        AND gate.scope_kind='PROJECT' AND gate.state='APPROVED' AND gate.decision='APPROVE'
     )
-    AND ((n.state='QUEUED' AND EXISTS (
-      SELECT 1 FROM control_plane.workflow_versions version
-      JOIN control_plane.workflows workflow ON workflow.id=version.workflow_id
-        AND workflow.organization_id=i.organization_id AND workflow.project_id=r.project_id
-        AND workflow.ref=root.target_ref
-      JOIN control_plane.session_turns turn ON turn.id=n.turn_id AND turn.state='RUNNING' AND turn.completed_at IS NULL
+    AND (((n.state='QUEUED' OR (r.id=root.id AND n.state='SUCCEEDED')) AND EXISTS (
+      SELECT 1 FROM control_plane.agents agent
+      JOIN control_plane.projects project ON project.id=agent.project_id AND project.organization_id=agent.organization_id AND project.lifecycle='ACTIVE'
+      JOIN control_plane.catalog_access_targets executor ON executor.organization_id=agent.organization_id
+        AND executor.kind='AGENT' AND executor.project_id=agent.project_id AND executor.id=agent.id
+      JOIN control_plane.session_turns turn ON turn.id=n.turn_id
+        AND ((n.state='QUEUED' AND turn.state='RUNNING' AND turn.completed_at IS NULL)
+          OR (n.state='SUCCEEDED' AND turn.state='COMPLETED' AND turn.completed_at IS NOT NULL))
         AND turn.organization_id=i.organization_id AND turn.session_id=r.session_id AND turn.run_id=r.id
       JOIN control_plane.session_storage storage ON storage.session_id=turn.session_id
         AND storage.organization_id=i.organization_id AND storage.project_id=r.project_id
@@ -97,22 +179,32 @@ WHERE i.organization_id=$1::uuid
         AND revision.node_id=n.id AND revision.run_id=r.id AND revision.root_run_id=root.id
         AND revision.agent_id=n.agent_id AND revision.session_id=r.session_id AND revision.turn_id=turn.id
         AND revision.attempt=n.attempt AND revision.safe_snapshot->>'runtimeProvider'='opencode'
-      JOIN control_plane.runtime_leases expired ON expired.runtime_revision_id=revision.id
-        AND expired.organization_id=i.organization_id AND expired.run_id=r.id AND expired.node_id=n.id
-        AND expired.generation=revision.generation AND expired.input_digest=revision.input_digest
-        AND expired.state='EXPIRED' AND expired.expires_at<=clock_timestamp()
-      WHERE version.organization_id=i.organization_id AND version.id=root.workflow_version_id
-        AND version.id=r.workflow_version_id AND version.spec->>'ExecutionMode'='SERVER_DAG_V1'
+      JOIN control_plane.runtime_leases lease ON lease.runtime_revision_id=revision.id
+        AND lease.organization_id=i.organization_id AND lease.run_id=r.id AND lease.node_id=n.id
+        AND lease.generation=revision.generation AND lease.input_digest=revision.input_digest
+        AND ((n.state='QUEUED' AND lease.state='EXPIRED' AND lease.expires_at<=clock_timestamp())
+          OR (n.state='SUCCEEDED' AND lease.state='COMPLETED'))
+      WHERE agent.id=n.agent_id AND agent.organization_id=i.organization_id AND agent.project_id=r.project_id
+        AND agent.enabled AND agent.state='READY' AND agent.ref=r.target_ref
+        AND control_plane.catalog_resource_visible(i.organization_id,initiator.id,'agent.launch','AGENT',executor.id,
+          executor.project_id,executor.owner_id,executor.related_ids,statement_timestamp(),false)
+        AND (r.id=root.id OR EXISTS (
+          SELECT 1 FROM control_plane.workflow_versions version
+          JOIN control_plane.workflows workflow ON workflow.id=version.workflow_id
+            AND workflow.organization_id=i.organization_id AND workflow.project_id=r.project_id AND workflow.ref=root.target_ref
+          JOIN control_plane.catalog_access_targets target ON target.organization_id=i.organization_id AND target.kind='WORKFLOW' AND target.id=workflow.id
+          WHERE version.organization_id=i.organization_id AND version.id=root.workflow_version_id
+            AND version.id=r.workflow_version_id AND version.spec->>'ExecutionMode'='SERVER_DAG_V1'
+            AND control_plane.catalog_resource_visible(i.organization_id,initiator.id,'workflow.launch','WORKFLOW',target.id,
+              target.project_id,target.owner_id,target.related_ids,statement_timestamp(),false)
+        ))
         AND revision.generation=(SELECT max(latest.generation) FROM control_plane.runtime_revisions latest
           WHERE latest.node_id=n.id AND latest.organization_id=i.organization_id)
     ))
-    -- При остановке провайдера и штатном завершении хода SSH действие принадлежит
+    -- При остановке провайдера и штатном завершении хода действие принадлежит
     -- завершённой попытке. Сверяем её намерение, версию и аренду.
     -- Обычная проверка работника ниже продолжает действовать и при сверке.
-    OR (n.state IN ('FAILED','SUCCEEDED') AND initiator.active AND initiator.organization_id=i.organization_id
-      AND c.organization_id=i.organization_id AND c.lifecycle_state='ACTIVE'
-      AND g.organization_id=i.organization_id AND g.connection_id=c.id AND g.risk=i.risk
-      AND NOT EXISTS (SELECT 1 FROM control_plane.runtime_leases active WHERE active.node_id=n.id AND active.state='CLAIMED')
+    OR (n.state IN ('FAILED','SUCCEEDED')
       AND EXISTS (
         SELECT 1 FROM control_plane.workflow_versions version
         JOIN control_plane.workflows workflow ON workflow.id=version.workflow_id
@@ -146,11 +238,10 @@ WHERE i.organization_id=$1::uuid
           AND intent.value->>'scopeDigest'=i.resource_scope_digest
           AND n.workflow_captured_artifacts->>'runtimeRevisionId'=revision.id::text
           AND n.workflow_captured_artifacts->>'leaseId'=lease.id::text
-          AND (n.state='FAILED' OR (
+          AND (NOT $5::boolean OR (
             i.ssh_compose_snapshot->>'originRuntimeRevisionId'=revision.id::text
             AND i.ssh_compose_snapshot->>'originLeaseId'=lease.id::text
             AND i.ssh_compose_snapshot->>'originGeneration'=revision.generation::text
-            AND g.target_kind='AGENT' AND g.target_ref=agent.ref
           ))
           AND NOT EXISTS (SELECT 1 FROM control_plane.runtime_revisions later WHERE later.node_id=n.id AND later.generation>revision.generation)
           AND intent.value->>'schema'='kodex.workflow-effect-intent.v1'
@@ -164,31 +255,8 @@ WHERE i.organization_id=$1::uuid
           AND intent.value->>'originBusinessAttempt'=n.workflow_business_attempt::text
       )))
   ) OR (
-    n.state='SUCCEEDED' AND (root.state='WAITING_HUMAN' OR (
-      root.state='RUNNING' AND n.finished_at IS NOT NULL AND EXISTS (
-        -- Отрицательное решение другого Gate уже поставило continuation в очередь.
-        -- Только exact native continuation без writer допускает завершение одобренного effect.
-        SELECT 1 FROM control_plane.run_edges continuation
-        JOIN control_plane.run_nodes queued ON queued.id=continuation.target_node_id
-          AND queued.organization_id=i.organization_id AND queued.root_run_id=root.id
-          AND queued.run_id=r.id AND queued.parent_node_id=n.id AND queued.agent_id=n.agent_id
-          AND queued.type='AGENT_EXECUTION' AND queued.state='QUEUED' AND queued.attempt=n.attempt+1
-        JOIN control_plane.session_turns turn ON turn.id=queued.turn_id
-          AND turn.session_id=r.session_id AND turn.run_id=r.id AND turn.state='QUEUED'
-        JOIN control_plane.session_storage storage ON storage.session_id=r.session_id
-          AND storage.organization_id=i.organization_id AND storage.state='LIVE'
-          AND storage.native_checkpoint IS NOT NULL AND storage.native_writer_lease_ref IS NULL
-        WHERE continuation.organization_id=i.organization_id AND continuation.root_run_id=root.id
-          AND continuation.source_node_id=n.id AND continuation.type='CONTINUES'
-      )
-    )) AND EXISTS (
-      SELECT 1 FROM control_plane.owner_gates approved_gate
-      WHERE approved_gate.integration_invocation_id=i.id
-        AND approved_gate.organization_id=i.organization_id
-        AND approved_gate.root_run_id=r.root_run_id
-        AND approved_gate.project_id IS NOT DISTINCT FROM r.project_id
-        AND approved_gate.state='APPROVED'
-    )
+    -- Прочие адаптеры и прежние процессы сохраняют собственный протокол выдачи.
+    resumed.awaiting_result AND NOT resumed.ordinary_write
   ) OR (
     n.state='SUCCEEDED' AND n.finished_at IS NOT NULL AND n.owner_rework_gate_id IS NOT NULL
     AND i.risk='READ' AND i.approval_policy='NONE' AND NOT i.mailbox_gate_required
@@ -231,7 +299,7 @@ WHERE i.organization_id=$1::uuid
       OR (c.definition_key='gitlab' AND i.operation=i.capability_key AND i.generation<4
         AND i.operation IN ('gitlab.issue.create','gitlab.merge_request.create'))
       OR (i.generation<4 AND i.operation=i.capability_key AND
-        ((c.definition_key='jira-server-dc' AND i.operation IN ('jira.issue.create','jira.issue.comment.write'))
+        ((c.definition_key='jira-server-dc' AND i.operation IN ('jira.issue.create','jira.issue.comment.write','jira.issue.description.update'))
          OR (c.definition_key='confluence-server-dc' AND i.operation IN ('confluence.page.create','confluence.page.update')))))
   ))) OR ($6<>'' AND i.ref=$6 AND ((NOT $8::boolean AND i.state='RUNNING') OR ($8::boolean AND i.state='READY' AND i.generation=0))))
   AND i.operation NOT IN ('mattermost.inbound','mattermost.gate_decisions','github.repository.bundle.publish')
@@ -269,6 +337,8 @@ WHERE i.organization_id=$1::uuid
     WHERE revision.node_id=n.id AND revision.organization_id=i.organization_id
       AND revision.generation=(SELECT max(latest.generation) FROM control_plane.runtime_revisions latest WHERE latest.node_id=n.id)
       AND binding->>'ref'=g.ref AND binding->>'capabilityKey'=g.capability_key
+      AND ((n.state<>'QUEUED' AND (n.state<>'SUCCEEDED' OR r.id<>root.id)) OR (binding->>'connectionRef'=c.ref AND binding->>'connectionVersion'=c.version::text
+        AND binding->>'operation'=i.operation AND binding->>'definitionDigest'=i.definition_digest))
 	  AND binding->>'grantVersion'=g.version::text
       AND binding->>'approvalPolicy'=g.approval_policy
   )

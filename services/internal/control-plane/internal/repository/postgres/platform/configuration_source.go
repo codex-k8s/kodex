@@ -113,7 +113,17 @@ func hydrateConfigurationSource(ctx context.Context, querier connectionQuerier, 
 	if err != nil {
 		return errs.ErrUnavailable
 	}
-	if source.State == entity.ConfigurationSourcePreviewReady {
+	if source.PreviewConfigurationVersion > 0 {
+		source.Catalog, err = readIntegrationGitCatalog(ctx, querier, organizationID, source)
+		if err != nil {
+			return errs.ErrUnavailable
+		}
+	}
+	if source.State == entity.ConfigurationSourcePreviewReady && source.Path == integrationpackage.CatalogPath {
+		if source.Catalog == nil || source.Catalog.CommitSHA != source.RefName {
+			return errs.ErrUnavailable
+		}
+	} else if source.State == entity.ConfigurationSourcePreviewReady {
 		preview, err := readIntegrationGitSourcePreview(ctx, querier, organizationID, source)
 		if err != nil {
 			return errs.ErrUnavailable
@@ -320,6 +330,10 @@ func (repository *Repository) changeConfigurationSource(ctx context.Context, tx 
 		return commandOutcome{}, errs.ErrVersionMismatch
 	}
 	payload := input.Payload.(command.ManagedConfigurationGitSourceInput)
+	index := set.Kind == "INTEGRATION_DEFINITION" && payload.Path == integrationpackage.CatalogPath
+	if (index || payload.CatalogRef != "") && (!payload.PreviewOnly || payload.ContentFormat != "JSON" || index && payload.CatalogRef != "") {
+		return commandOutcome{}, errs.ErrInvalid
+	}
 	previewVersion := int64(0)
 	if payload.PreviewOnly {
 		if input.Kind != command.ConfigureIntegrationDefinitionGitSource || len(payload.RefName) != 40 || !validSourceCommit(payload.RefName) {
@@ -358,13 +372,27 @@ func (repository *Repository) changeConfigurationSource(ctx context.Context, tx 
 		return commandOutcome{}, err
 	}
 	if configure {
+		sameRepository := readErr == nil && source.ConnectionRef == payload.ConnectionRef && source.RepositoryRef == payload.RepositoryRef && source.ProviderKey == work.DefinitionKey
+		if payload.CatalogRef != "" {
+			if !sameRepository || source.State != entity.ConfigurationSourcePreviewReady || source.PreviewConfigurationVersion != *input.Mutation.ExpectedVersion {
+				return commandOutcome{}, errs.ErrConflict
+			}
+			catalog, err := readIntegrationGitCatalog(ctx, tx, current.organizationID, source)
+			if err != nil {
+				return commandOutcome{}, err
+			}
+			work.CatalogEntry = selectedCatalogEntry(catalog, payload.CatalogRef, payload.RefName, payload.Path)
+			if work.CatalogEntry == nil {
+				return commandOutcome{}, errs.ErrConflict
+			}
+		}
 		if !payload.PreviewOnly {
 			if _, err := tx.Exec(ctx, queryConfigurationSourceRetireDraft, set.id); err != nil {
 				return commandOutcome{}, errs.ErrUnavailable
 			}
 		}
-		if source.PreviewConfigurationVersion > 0 {
-			if err := discardIntegrationGitSourcePreview(ctx, tx, current, source); err != nil {
+		if readErr == nil && set.Kind == "INTEGRATION_DEFINITION" {
+			if err := discardIntegrationGitSourcePreview(ctx, tx, current, source, sameRepository && (index || payload.CatalogRef != "")); err != nil {
 				return commandOutcome{}, err
 			}
 		}

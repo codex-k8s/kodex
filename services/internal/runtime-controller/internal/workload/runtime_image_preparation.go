@@ -388,7 +388,11 @@ func (manager *Manager) VerifyRuntimeImagePreparationHandoff(
 	if err != nil || node == nil || string(node.UID) != receipt.NodeUID {
 		return errors.New("runtime image preparation node changed")
 	}
-	if _, ok := manager.observeRuntimeImagePreparation(work, requiredNode, pod, node, now, runtimeImagePreparationFinishedEvidenceAge); !ok {
+	// Kubernetes reads can consume the remaining receipt lifetime. Check both clocks at the last observation.
+	// Чтение Kubernetes может занять остаток срока квитанции. Сверяем оба срока при последнем наблюдении.
+	verified := time.Now()
+	if _, ok := manager.observeRuntimeImagePreparation(work, requiredNode, pod, node, verified, runtimeImagePreparationFinishedEvidenceAge); !ok ||
+		ctx.Err() != nil || verified.Before(now) || verified.Sub(time.Unix(receipt.ObservedAtUnix, 0)) > runtimecontract.RuntimeImagePreparationMaximumAge {
 		return errors.New("runtime image preparation proof changed")
 	}
 	return nil

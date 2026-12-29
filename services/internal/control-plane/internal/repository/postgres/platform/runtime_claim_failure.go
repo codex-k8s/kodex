@@ -153,10 +153,12 @@ const runtimeCheckpointMissing = "RUNTIME_CHECKPOINT_MISSING"
 // runtimeLeaseExpiredSummary задаёт ключ сводки аудита устойчивого истечения аренды захвата, включая циклы без нового кандидата.
 const runtimeLeaseExpiredSummary = "i18n:RUNTIME_LEASE_EXPIRED"
 
-// expireRuntimeClaimLeases expires overdue organization leases and requeues only nodes whose run and root remain active, then audits each returned transition in the caller transaction. Its changed flag reports persisted expiry even when no fresh claim is made; it does not commit itself.
-// expireRuntimeClaimLeases завершает просроченные аренды организации и возвращает в очередь лишь узлы активных запуска и корня, затем пишет аудит каждого перехода в транзакции вызывающего. Changed сообщает об устойчивом истечении даже без нового захвата; метод сам не делает commit.
-func (repository *Repository) expireRuntimeClaimLeases(ctx context.Context, tx pgx.Tx, current scope, input command.Command) (bool, error) {
-	rows, err := tx.Query(ctx, queryRuntimeClaimexecutionExpireStaleLeases, current.organizationID)
+// expireRuntimeClaimLeases audits overdue leases during polling or ends only the fenced writer of a verified gate interruption.
+// The latter must requeue its exact node or the enclosing transaction rolls back.
+// expireRuntimeClaimLeases при опросе учитывает просроченные аренды, при прерывании согласования завершает только проверенную аренду исполнителя.
+// Во втором случае транзакция должна вернуть в очередь именно его узел, иначе она откатывается.
+func (repository *Repository) expireRuntimeClaimLeases(ctx context.Context, tx pgx.Tx, current scope, input command.Command, interrupted string) (bool, error) {
+	rows, err := tx.Query(ctx, queryRuntimeClaimexecutionExpireStaleLeases, current.organizationID, interrupted)
 	if err != nil {
 		return false, errs.ErrUnavailable
 	}

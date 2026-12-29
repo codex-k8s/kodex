@@ -430,6 +430,16 @@ const ru = {
   },
   runtimeDiff: {
     title: "Изменения ревизии выполнения",
+    selection: {
+      title: "Маршрут модели",
+      account: "Учётная запись",
+      PRIMARY: "Выбрана основная учётная запись.",
+      PRIMARY_UNAVAILABLE:
+        "При создании сессии основной маршрут был недоступен. Выбран резервный.",
+      PERSONAL: "Используется личная учётная запись инициатора.",
+      LEAST_USED: "Выбрана наименее загруженная учётная запись.",
+      WEIGHTED: "Учтены нагрузка и вес учётной записи.",
+    },
     help: "Сравнение уже материализованной ревизии с предыдущей ревизией этой сессии.",
     previous: "Предыдущая ревизия",
     current: "Текущая ревизия",
@@ -1346,7 +1356,7 @@ const ru = {
       "Войдите повторно через SSO и затем повторите действие.",
     forbiddenText:
       "У вашей роли нет разрешения на это действие в выбранном проекте.",
-    conflict: "Состояние уже изменилось. Показано актуальное решение.",
+    conflict: "Действие недоступно в текущем состоянии",
     resourceInUse: "Объект используется",
     unavailable: "Функция временно недоступна",
     available: "Доступно",
@@ -2800,6 +2810,16 @@ const ru = {
     buildBaseHelp:
       "Выбор закреплённого базового образа и шаблона Dockerfile. Рабочее окружение сотрудника настраивается отдельно.",
     chooseBuildBase: "Выберите базу сборки",
+    usePortableReference: "Подставить переносимую ссылку",
+    portableReferenceHelp:
+      "Дайджест совпадает с базой из каталога. Для сохранения подставьте переносимую ссылку в FROM. Сборщик возьмёт образ из зеркала этой установки.",
+    portableReferenceManual:
+      "В первой строке FROM дайджест совпадает с базой из каталога. Проверьте все стадии и укажите переносимую ссылку из шаблона вручную.",
+    portableReferenceConfirm:
+      "Заменить {previous} на {next} в строках FROM черновика? Дайджест образа и остальные команды сохранятся.",
+    updateDockerfilePins: "Обновить ссылки FROM",
+    updateDockerfilePinsConfirm:
+      "Заменить {previous} на {next} во всех стадиях? Остальные команды сохранятся. Проверьте изменения перед новой сборкой.",
     applyDockerfileTemplate: "Подставить шаблон Dockerfile",
     applyDockerfileTemplateConfirm:
       "Заменить текущий исходный текст шаблоном выбранной базы?",
@@ -3002,7 +3022,7 @@ const ru = {
     expectedResult: "Ожидаемый результат",
     approvalTimeout: "Срок согласования, секунд",
     approvalTimeoutHelp:
-      "Пустое поле — без отдельного срока. После истечения процесс завершится ошибкой; общий срок процесса действует независимо.",
+      "Ожидание решения не расходует время процесса и этого этапа. Оставьте поле пустым, чтобы ждать без ограничения. Если заданный срок согласования истечёт, процесс завершится с ошибкой.",
     gateDecisions: "Допустимые решения человека",
     chooseGateDecision:
       "Выберите хотя бы одно решение или отключите согласование.",
@@ -3282,6 +3302,10 @@ const ru = {
     controlCenterOnly: "Только Control Center",
     optionalChannelsHint:
       "Внешний канал не требуется; его уведомления настраиваются как необязательная интеграция.",
+    launchErrors: {
+      VERSION_OR_STATE_CONFLICT:
+        "Проверьте доступность сотрудника и учётной записи модели. Если запускаете процесс, проверьте его опубликованную версию. Обновите страницу перед повторной попыткой.",
+    },
     launchSummary: "Что будет запущено",
     queued: "Задача поставлена в очередь",
     graph: "Граф выполнения",
@@ -3373,7 +3397,19 @@ const ru = {
       CODEX_IMAGE_GENERATION: "Создание изображения",
       CODEX_SLEEP: "Ожидание",
     },
+    textReviewDecision: {
+      APPROVE:
+        "Текст согласован. Для внешних действий нужно отдельное разрешение.",
+      REJECT: "Текст отклонён.",
+      REQUEST_CHANGES: "Нужно доработать текст.",
+    },
+    openTextReview: "Открыть текст для согласования",
+    textReviewPending:
+      "Запрос принят. Для внешних действий потребуется отдельное разрешение.",
+    textReviewAfterReply:
+      "После завершения ответа текст поступит на согласование.",
     managedToolNames: {
+      request_text_review: "Запрос согласования текста",
       get_configuration_catalog: "Каталог настроек",
       read_task_session: "Чтение истории сессии",
       get_workflow_catalog: "Каталог процессов",
@@ -3456,6 +3492,10 @@ const ru = {
     transferDraft: "Перенести текст черновика",
     draftWarning:
       "В новый чат можно перенести только текст. История и файлы останутся здесь. Если в новом чате уже есть черновик, текст добавится к нему.",
+    waitingWriter:
+      "Ждём подтверждения остановки записи в рабочую папку. Не отправляйте задание повторно. Проверьте уже выполненные действия.",
+    cancelWaitingWriter:
+      "Чтобы прекратить ожидание, нажмите «Отменить запуск» в заголовке. Остановится весь запуск. Уже выполненные действия сохранятся.",
     closedWriter:
       "В этом чате больше нельзя отправлять сообщения. Не удалось подтвердить остановку записи в рабочую папку. История сохранена.",
     unsentDraft: "Черновик не отправлен.",
@@ -3474,6 +3514,7 @@ const ru = {
       confirming: "срок истёк, ждём подтверждения",
     },
     serviceProgress: "Этапы выполнения: {count}",
+    affectedNodes: "Затронутые узлы ({count})",
     transcriptTurn: "Ход {turn} · попытка {attempt}",
     messagePhases: {
       USER: "Задание",
@@ -4349,6 +4390,7 @@ const ru = {
       "Перечислите проверяемые изменения, необходимые для повторного решения",
     rejectPlaceholder: "Укажите причину, которая будет записана в аудит",
     changesRequired: "Опишите необходимые изменения.",
+    commentTooLong: "Сократите комментарий до 4000 символов.",
     rejectionRequired: "Укажите причину отклонения.",
     attachmentsPending:
       "Дождитесь загрузки вложений или исправьте ошибку файла.",
@@ -6989,6 +7031,16 @@ const en = {
   },
   runtimeDiff: {
     title: "Runtime revision changes",
+    selection: {
+      title: "Model route",
+      account: "Account",
+      PRIMARY: "The primary account was selected.",
+      PRIMARY_UNAVAILABLE:
+        "The primary route was unavailable when the session started. The backup was selected.",
+      PERSONAL: "The session uses the initiator’s personal account.",
+      LEAST_USED: "The least used account was selected.",
+      WEIGHTED: "Account usage and weight determined the selection.",
+    },
     help: "Compare the materialized revision with its predecessor in the same session.",
     previous: "Previous revision",
     current: "Current revision",
@@ -7905,7 +7957,7 @@ const en = {
       "Sign in again through SSO, then retry the action.",
     forbiddenText:
       "Your role does not allow this action in the selected project.",
-    conflict: "State has already changed. Current decision is shown.",
+    conflict: "Action unavailable in the current state",
     resourceInUse: "Resource in use",
     unavailable: "Temporarily unavailable",
     available: "Available",
@@ -7954,6 +8006,16 @@ const en = {
     buildBaseHelp:
       "Selects the pinned base image and Dockerfile template. Each employee's environment is configured separately.",
     chooseBuildBase: "Choose a build base",
+    usePortableReference: "Use portable reference",
+    portableReferenceHelp:
+      "The digest matches the catalog base. Use the portable FROM reference to save this recipe. The builder will fetch the image from this installation’s mirror.",
+    portableReferenceManual:
+      "The first FROM digest matches the catalog base. Check all stages and enter the portable reference from the template manually.",
+    portableReferenceConfirm:
+      "Replace {previous} with {next} in the draft’s FROM lines? The image digest and other instructions will stay the same.",
+    updateDockerfilePins: "Update FROM references",
+    updateDockerfilePinsConfirm:
+      "Replace {previous} with {next} in all stages? The other instructions will be preserved. Review the changes before rebuilding.",
     applyDockerfileTemplate: "Use Dockerfile template",
     applyDockerfileTemplateConfirm:
       "Replace the current source with the template for the selected base?",
@@ -9556,7 +9618,7 @@ const en = {
     expectedResult: "Expected result",
     approvalTimeout: "Approval waiting time, seconds",
     approvalTimeoutHelp:
-      "Leave empty for no separate limit. Expiry fails the process; its execution deadline still applies independently.",
+      "Waiting for approval pauses the workflow and current step timers. Leave this field blank to wait indefinitely. If the approval deadline expires, the workflow fails.",
     gateDecisions: "Allowed human decisions",
     chooseGateDecision:
       "Select at least one decision or turn off human review.",
@@ -9845,6 +9907,10 @@ const en = {
     controlCenterOnly: "Control Center only",
     optionalChannelsHint:
       "No external channel is required; channel notifications are configured as an optional integration.",
+    launchErrors: {
+      VERSION_OR_STATE_CONFLICT:
+        "Check the employee and model account are available. For a workflow, check the published version. Refresh the page before trying again.",
+    },
     launchSummary: "What will be launched",
     queued: "Task queued",
     graph: "Execution graph",
@@ -9936,7 +10002,18 @@ const en = {
       CODEX_IMAGE_GENERATION: "Generate image",
       CODEX_SLEEP: "Waiting",
     },
+    textReviewDecision: {
+      APPROVE: "Text approved. External actions require separate permission.",
+      REJECT: "Text rejected.",
+      REQUEST_CHANGES: "The text needs changes.",
+    },
+    openTextReview: "Open text for review",
+    textReviewPending:
+      "Request received. External actions require separate permission.",
+    textReviewAfterReply:
+      "The text will be sent for review when the reply is complete.",
     managedToolNames: {
+      request_text_review: "Text review request",
       get_configuration_catalog: "Configuration catalog",
       read_task_session: "Session history",
       get_workflow_catalog: "Workflow catalog",
@@ -10019,6 +10096,10 @@ const en = {
     transferDraft: "Transfer draft text",
     draftWarning:
       "Only text can be moved. History and attachments stay here. Text will be appended to any existing draft in the new chat.",
+    waitingWriter:
+      "Waiting for confirmation that the workspace writer has stopped. Check the actions already taken before sending any new task.",
+    cancelWaitingWriter:
+      "To stop waiting, use Cancel run in the header. This stops the entire run. Actions already taken will remain in effect.",
     closedWriter:
       "You can no longer send messages in this chat. Workspace shutdown could not be confirmed. Your history is saved.",
     unsentDraft: "Draft not sent.",
@@ -10037,6 +10118,7 @@ const en = {
       confirming: "deadline reached, awaiting confirmation",
     },
     serviceProgress: "Execution steps: {count}",
+    affectedNodes: "Affected nodes ({count})",
     transcriptTurn: "Turn {turn} · attempt {attempt}",
     messagePhases: { USER: "Task", COMMENTARY: "Progress", FINAL: "Answer" },
     runtimeProgress: {
@@ -10903,6 +10985,7 @@ const en = {
       "List verifiable changes required before another decision",
     rejectPlaceholder: "Enter the reason to record in the audit trail",
     changesRequired: "Describe the required changes.",
+    commentTooLong: "Shorten the comment to 4000 characters.",
     rejectionRequired: "Enter a reason for rejection.",
     attachmentsPending:
       "Wait for attachments to upload or resolve the file error.",

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   computed,
+  inject,
   onBeforeUnmount,
   onMounted,
   ref,
@@ -11,6 +12,11 @@ import {
 
 import { createSearchScheduler } from "@/features/access/search-scheduler";
 import { useAccessCursorList } from "@/features/access/use-access-cursor-list";
+import {
+  fetchAccessSubjects,
+  fetchPlatformMembershipPage,
+} from "@/features/access/api";
+import { useParticipantLookup } from "@/features/access/use-participant-lookup";
 
 import {
   membershipForSubject,
@@ -27,6 +33,7 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import type { AppProblem } from "@/shared/api/problem";
 import AsyncState from "@/shared/ui/AsyncState.vue";
+import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import SupportAction from "./SupportAction.vue";
 import ParticipantOrganization from "./ParticipantOrganization.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
@@ -44,7 +51,7 @@ const props = defineProps<{
   initialQuery?: string;
   selectedSubjectRef?: string;
   platformMembershipsUnavailable?: boolean;
-  platformMembershipsPartial?: boolean;
+  platformMembershipNextPageToken?: string;
   projectMembershipsUnavailable?: boolean;
   loading?: boolean;
   problem?: AppProblem;
@@ -65,6 +72,59 @@ const emit = defineEmits<{
 }>();
 const query = ref(props.initialQuery ?? "");
 const selectedRef = ref(props.selectedSubjectRef ?? "");
+const linkedRef = ref(props.selectedSubjectRef);
+watch(
+  () => props.selectedSubjectRef,
+  (current) => {
+    linkedRef.value = current;
+  },
+);
+function selectParticipant(subjectRef: string) {
+  // Поздний ответ по ссылке не должен заменять явный выбор человека.
+  if (subjectRef !== linkedRef.value) linkedRef.value = undefined;
+  selectedRef.value = subjectRef;
+}
+const canStart = inject("kodex-support-allowed", ref(false));
+const supportAvailable = computed(
+  () =>
+    canStart.value &&
+    !props.projectRef &&
+    !props.problem &&
+    !props.platformMembershipsUnavailable,
+);
+const platformMembershipsPartial = computed(
+  () => !!props.platformMembershipNextPageToken,
+);
+// После повторного входа в ссылке есть только идентификатор. Не подменяем
+// выбранного участника первой строкой или одноимённым пользователем.
+const {
+  found: linkedSubject,
+  loading: readingSubject,
+  problem: subjectProblem,
+  retry: retrySubject,
+} = useParticipantLookup<AccessSubject>(
+  () => {
+    const ref = linkedRef.value;
+    const cursor = props.nextPageToken;
+    if (
+      supportAvailable.value &&
+      !props.loading &&
+      !query.value.trim() &&
+      ref &&
+      cursor &&
+      !props.subjects.some((subject) => subject.ref === ref)
+    )
+      return { ref, cursor };
+  },
+  (pageToken, signal) =>
+    fetchAccessSubjects({ pageToken, pageSize: 100, signal }),
+  (subject) => (subject.kind === "USER" ? subject.ref : undefined),
+);
+const visibleSubjects = computed(() =>
+  linkedSubject.value
+    ? [linkedSubject.value, ...props.subjects]
+    : props.subjects,
+);
 const searchId = useId();
 const listRoot = ref<HTMLElement>();
 const sentinel = ref<HTMLElement>();
@@ -72,7 +132,7 @@ const pageSize = useAccessCursorList({
   listRoot,
   sentinel,
   itemSelector: ".access-table__row",
-  itemCount: () => props.subjects.length,
+  itemCount: () => visibleSubjects.value.length,
   estimatedItemHeight: 88,
   cursor: () => props.nextPageToken,
   enabled: () =>
@@ -169,7 +229,7 @@ function permissionCount(subject: AccessSubject): number {
 }
 
 const selectedSubject = computed(() =>
-  props.subjects.find((subject) => subject.ref === selectedRef.value),
+  visibleSubjects.value.find((subject) => subject.ref === selectedRef.value),
 );
 const selectedMembership = computed(() =>
   selectedSubject.value ? projectMembership(selectedSubject.value) : undefined,
@@ -179,6 +239,60 @@ const selectedPlatformMembership = computed(() =>
     ? membershipForSubject(selectedSubject.value, props.platformMemberships)
     : undefined,
 );
+const {
+  found: linkedMembership,
+  loading: readingMembership,
+  problem: membershipProblem,
+  retry: retryMembership,
+} = useParticipantLookup<Membership>(
+  () => {
+    const subject = selectedSubject.value;
+    const cursor = props.platformMembershipNextPageToken;
+    if (
+      supportAvailable.value &&
+      subject?.active &&
+      subject.kind === "USER" &&
+      !selectedPlatformMembership.value &&
+      cursor
+    )
+      return { ref: subject.ref, cursor };
+  },
+  fetchPlatformMembershipPage,
+  (membership) => (!membership.projectRef ? membership.user.ref : undefined),
+);
+// Дочитанная карточка нужна для просмотра. Редактирование и отзыв по-прежнему
+// зависят от действий, полученных в основном списке членств.
+const supportMembership = computed(
+  () =>
+    selectedPlatformMembership.value ??
+    (linkedMembership.value?.user.ref === selectedSubject.value?.ref
+      ? linkedMembership.value
+      : undefined),
+);
+const canViewSelected = computed(() => {
+  const subject = selectedSubject.value;
+  const membership = supportMembership.value;
+  return (
+    supportAvailable.value &&
+    !props.bindingsUnavailable &&
+    subject?.active &&
+    subject.kind === "USER" &&
+    membership?.active &&
+    membership.user.ref === subject.ref &&
+    !membership.projectRef &&
+    ["MEMBER", "OPERATOR", "AUDITOR"].includes(membership.platformRole) &&
+    !organizationRoles(subject).some((binding) =>
+      binding.roleVersion.permissionKeys.some((key) =>
+        [
+          "support.view",
+          "chat.overview",
+          "access.manage",
+          "organization.manage",
+        ].includes(key),
+      ),
+    )
+  );
+});
 const selectedBindings = computed(() =>
   selectedSubject.value
     ? subjectBindings(selectedSubject.value, props.bindings, now.value)
@@ -207,9 +321,13 @@ function bindingPresentationKey(binding: AccessBinding): string {
 }
 
 watch(
-  [() => props.subjects, () => props.selectedSubjectRef],
+  [visibleSubjects, linkedRef, canStart, query],
   ([subjects, preferred]) => {
-    if (preferred && subjects.some((subject) => subject.ref === preferred)) {
+    if (
+      preferred &&
+      (subjects.some((subject) => subject.ref === preferred) ||
+        (canStart.value && !props.projectRef && !query.value.trim()))
+    ) {
       selectedRef.value = preferred;
     } else if (!subjects.some((subject) => subject.ref === selectedRef.value)) {
       selectedRef.value =
@@ -253,14 +371,16 @@ onBeforeUnmount(() => searchScheduler.cancel());
         />
       </label>
       <span class="participants-count">{{
-        $t("access.participants.loadedCount", { count: subjects.length })
+        $t("access.participants.loadedCount", { count: visibleSubjects.length })
       }}</span>
     </header>
 
     <AsyncState
       :loading="loading"
       :problem="problem"
-      :empty="subjects.length === 0"
+      :empty="
+        visibleSubjects.length === 0 && !readingSubject && !subjectProblem
+      "
       :empty-title="
         $t(
           query
@@ -293,7 +413,7 @@ onBeforeUnmount(() => searchScheduler.cancel());
             <span class="sr-only">{{ $t("common.actions") }}</span>
           </div>
           <article
-            v-for="subject in subjects"
+            v-for="subject in visibleSubjects"
             :key="subject.ref"
             class="access-table__row"
             :class="{
@@ -302,9 +422,9 @@ onBeforeUnmount(() => searchScheduler.cancel());
             role="row"
             :aria-selected="subject.ref === selectedRef"
             tabindex="0"
-            @click="selectedRef = subject.ref"
-            @keydown.enter="selectedRef = subject.ref"
-            @keydown.space.prevent="selectedRef = subject.ref"
+            @click="selectParticipant(subject.ref)"
+            @keydown.enter="selectParticipant(subject.ref)"
+            @keydown.space.prevent="selectParticipant(subject.ref)"
           >
             <div>
               <strong>{{ subject.displayName }}</strong>
@@ -387,7 +507,15 @@ onBeforeUnmount(() => searchScheduler.cancel());
           class="participant-detail"
           :aria-label="$t('access.participants.selectedSubject')"
         >
-          <template v-if="selectedSubject">
+          <ProblemNotice
+            v-if="!selectedSubject && subjectProblem"
+            :problem="subjectProblem"
+            @retry="retrySubject"
+          />
+          <p v-else-if="!selectedSubject && readingSubject" role="status">
+            {{ $t("common.loading") }}
+          </p>
+          <template v-else-if="selectedSubject">
             <header class="participant-detail__header">
               <div>
                 <h3>{{ selectedSubject.displayName }}</h3>
@@ -415,11 +543,10 @@ onBeforeUnmount(() => searchScheduler.cancel());
                   <dd>
                     <ParticipantOrganization
                       :subject="selectedSubject"
-                      :membership="selectedPlatformMembership"
+                      :membership="supportMembership"
                       :memberships-unavailable="
                         platformMembershipsUnavailable ||
-                        (platformMembershipsPartial &&
-                          !selectedPlatformMembership)
+                        (platformMembershipsPartial && !supportMembership)
                       "
                       :assignments="organizationRoles(selectedSubject)"
                       :assignments-incomplete="
@@ -494,26 +621,16 @@ onBeforeUnmount(() => searchScheduler.cancel());
               </p>
             </div>
             <footer class="participant-detail__actions">
+              <ProblemNotice
+                v-if="membershipProblem"
+                :problem="membershipProblem"
+                @retry="retryMembership"
+              />
+              <p v-if="readingMembership" role="status">
+                {{ $t("common.loading") }}
+              </p>
               <SupportAction
-                v-if="
-                  !projectRef &&
-                  selectedSubject.active &&
-                  selectedSubject.kind === 'USER' &&
-                  selectedPlatformMembership?.active &&
-                  !['OWNER', 'ADMINISTRATOR'].includes(
-                    selectedPlatformMembership.platformRole,
-                  ) &&
-                  !organizationRoles(selectedSubject).some((binding) =>
-                    binding.roleVersion.permissionKeys.some((key) =>
-                      [
-                        'support.view',
-                        'chat.overview',
-                        'access.manage',
-                        'organization.manage',
-                      ].includes(key),
-                    ),
-                  )
-                "
+                v-if="canViewSelected"
                 :key="selectedSubject.ref"
                 :subject="selectedSubject"
               />

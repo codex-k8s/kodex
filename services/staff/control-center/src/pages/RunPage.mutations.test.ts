@@ -22,6 +22,7 @@ import type {
   WorkMessageMode,
 } from "@/shared/api/generated/openapi/types.gen";
 import { AppProblem } from "@/shared/api/problem";
+import { setSupportContext } from "@/shared/api/support-context";
 import RunPage from "./RunPage.vue";
 
 const {
@@ -89,6 +90,7 @@ vi.mock("@/features/runs/work-messages", async (importOriginal) => {
 const disposers: Array<() => void> = [];
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
+  setSupportContext("");
   vi.unstubAllGlobals();
 });
 async function page(
@@ -212,6 +214,8 @@ async function page(
     canDeliverWorkMessage: Ref<boolean>;
     broadcastSessionLimitExceeded: Ref<boolean>;
     addressedRecipients: Ref<LogicalWorkSession[]>;
+    blockedReason: Ref<string | undefined>;
+    draftDestination: Ref<string>;
     continuationNotice: Ref<{ message: string; action: string } | undefined>;
     startAgain: Ref<{ path: object; label: string } | undefined>;
     staleEnvironmentLink: Ref<object | undefined>;
@@ -222,16 +226,25 @@ async function page(
     >;
     command(action: "CANCEL" | "RETRY"): Promise<void>;
     actionRun: Ref<Run | undefined>;
+    chatReviewRoute: Ref<
+      | { path: string; query: { gateRef: string; projectRef: string } }
+      | undefined
+    >;
     retryAlternative: Ref<{ path: object } | undefined>;
     continueRun(): Promise<void>;
     submitChat(mode?: WorkMessageMode): Promise<void>;
     addRecipient(sessionRef: string): Promise<void>;
     comments: Ref<Record<string, string>>;
+    reviewValidation: Ref<Record<string, string>>;
+    markReview(gate: OwnerGate, ready: boolean): void;
     gateAttachmentComposers: Map<
       string,
       { finalize(): Promise<string>; clear(): void }
     >;
-    decide(gate: OwnerGate, decision: "APPROVE"): Promise<void>;
+    decide(
+      gate: OwnerGate,
+      decision: "APPROVE" | "REQUEST_CHANGES" | "REJECT",
+    ): Promise<void>;
     openActivity(nodeRef?: string): void;
   }
   let state!: SetupState;
@@ -728,6 +741,42 @@ it.each([true, false])(
   },
 );
 
+it.each(["RUNNING", "QUEUED", "WAITING_HUMAN", "CANCELLING"] as const)(
+  "при потере связи с исполнителем %s предлагает сверить состояние без повторного запуска",
+  async (runState) => {
+    const canCancel = runState === "QUEUED";
+    const { state, platform } = await page(runState, {
+      prepare(current) {
+        current.nextActions = canCancel ? ["OPEN", "CANCEL"] : ["OPEN"];
+      },
+    });
+    const run = platform.runs.run_one;
+    if (!run) throw new Error("Synthetic run is missing");
+    readChatRecipient.mockResolvedValueOnce({
+      ...run,
+      nextActions: run.nextActions,
+      sessionReadiness: {
+        sessionRef: run.sessionRef,
+        storageState: "INITIALIZING",
+        reason: "WORKSPACE_WRITER_UNCONFIRMED",
+      },
+    });
+    state.openActivity();
+    await vi.waitFor(() =>
+      expect(state.continuationNotice.value).toEqual({
+        message: "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
+        action: "REFRESH",
+      }),
+    );
+    expect(state.draftDestination.value).toBe("");
+    expect(state.blockedReason.value).toBe(
+      canCancel
+        ? "runs.waitingWriter runs.cancelWaitingWriter"
+        : "runs.waitingWriter",
+    );
+  },
+);
+
 it.each([
   [
     "WORKSPACE_WRITER_UNCONFIRMED",
@@ -772,6 +821,8 @@ it.each([
     await vi.waitFor(() =>
       expect(state.continuationNotice.value).toEqual({ message, action }),
     );
+    if (reason === "WORKSPACE_WRITER_UNCONFIRMED")
+      expect(state.blockedReason.value).toBe("runs.closedWriter");
     if (message === "runs.chatNoContinuation")
       expect(state.historyOnly.value).toBe(true);
     if (action === "START_NEW") {
@@ -1157,6 +1208,103 @@ it("при отзыве каналов во время подготовки вл
   );
 });
 
+it.each([
+  ["ERROR", false],
+  ["PURGED", false],
+  ["ERROR", true],
+  ["PURGED", true],
+  ["WORKSPACE_SNAPSHOT_FAILED", true],
+] as const)(
+  "блокирует продолжение при %s без потери черновика, отказ во время загрузки: %s",
+  async (reason, late) => {
+    const { state, platform, send } = await page();
+    state.openActivity();
+    await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+    const run = platform.runs.run_one;
+    if (!run?.sessionRef) throw new Error("Missing session fixture");
+    const sessionRef = run.sessionRef;
+    const block = () => {
+      platform.runs.run_one = {
+        ...run,
+        sessionReadiness: {
+          sessionRef,
+          storageState:
+            reason === "WORKSPACE_SNAPSHOT_FAILED" ? "LIVE" : reason,
+          reason:
+            reason === "WORKSPACE_SNAPSHOT_FAILED"
+              ? reason
+              : "STORAGE_NOT_LIVE",
+        },
+      };
+    };
+    const clear = vi.fn();
+    const prepared = createDeferred<string>();
+    const finalize = vi.fn(() => prepared.promise);
+    state.turnAttachmentComposer.value = { finalize, clear };
+    state.turn.value = "Сохранённый ввод";
+    if (!late) block();
+    const pending = state.continueRun();
+    if (late) block();
+    prepared.resolve("attachments_one");
+    await pending;
+    expect(finalize).toHaveBeenCalledTimes(late ? 1 : 0);
+    expect(send).not.toHaveBeenCalled();
+    expect(clear).not.toHaveBeenCalled();
+    expect(state.turn.value).toBe("Сохранённый ввод");
+    expect(state.busy.value).toBe(false);
+  },
+);
+
+it("сохраняет ввод до повторной проверки хранилища и не отправляет его автоматически", async () => {
+  const { state, platform, send } = await page();
+  state.openActivity();
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+  const run = platform.runs.run_one;
+  if (!run?.sessionRef) throw new Error("Missing session fixture");
+  state.turn.value = "Отправлю после восстановления";
+  platform.runs.run_one = {
+    ...run,
+    sessionReadiness: {
+      sessionRef: run.sessionRef,
+      storageState: "ERROR",
+      reason: "STORAGE_NOT_LIVE",
+    },
+  };
+  expect(state.continuationNotice.value?.message).toBe(
+    "common.sessionStorageUnavailable",
+  );
+  await state.continueRun();
+  await state.refreshContinuationTarget();
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+  expect(send).not.toHaveBeenCalled();
+  expect(state.turn.value).toBe("Отправлю после восстановления");
+  await state.continueRun();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it.each(["sessionRef", "rootRunRef", "projectRef", "version"] as const)(
+  "игнорирует ошибку хранилища для чужого или старого запуска (%s)",
+  async (field) => {
+    const { state, platform, send } = await page();
+    state.openActivity();
+    await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+    const run = platform.runs.run_one;
+    if (!run?.sessionRef) throw new Error("Missing session fixture");
+    platform.runs.run_one = {
+      ...run,
+      [field]: field === "version" ? 0 : "other_scope",
+      sessionReadiness: {
+        sessionRef: field === "sessionRef" ? "other_scope" : run.sessionRef,
+        storageState: "ERROR",
+        reason: "STORAGE_NOT_LIVE",
+      },
+    };
+    state.turn.value = "Исходная сессия";
+    await state.continueRun();
+    expect(send).toHaveBeenCalledTimes(1);
+  },
+);
+
 it("при отзыве ADD_TURN во время подготовки вложений оставляет черновик", async () => {
   const { state, send, platform } = await page();
   state.openActivity();
@@ -1253,6 +1401,161 @@ it("после отзыва права сбрасывает вложения и 
     expect.any(String),
   );
 });
+
+function textReviewGate(): OwnerGate {
+  return {
+    ref: "gate_text",
+    runRef: "run_one",
+    projectRef: "project_one",
+    organizationRef: "org_synthetic",
+    scopeKind: "PROJECT",
+    version: 2,
+    state: "OPEN",
+    textReview: { sha256: "a".repeat(64) },
+    nextActions: ["RESOLVE_GATE"],
+    allowedDecisions: ["APPROVE", "REQUEST_CHANGES", "REJECT"],
+  } as OwnerGate;
+}
+
+it("связывает решение с текущим запуском чата и скрывает ссылку при смене контекста", async () => {
+  const gate = {
+    ...textReviewGate(),
+    ref: "gate_current",
+    runRef: "run_current",
+  };
+  const { state, platform, router } = await page("SUCCEEDED", {
+    fullChat: true,
+    prepare(anchor) {
+      anchor.gateRefs = ["gate_text"];
+      const current: Run = {
+        ...anchor,
+        ref: gate.runRef,
+        rootRunRef: gate.runRef,
+        state: "WAITING_HUMAN",
+        gateRefs: [gate.ref],
+      };
+      readLogicalChat.mockResolvedValue({
+        work: {
+          rootRunRef: anchor.ref,
+          latestRunRef: current.ref,
+          state: current.state,
+          projectRef: current.projectRef,
+          executionRootRefs: [anchor.ref, current.ref],
+          sessions: [],
+        },
+        executions: [anchor, current].map((run) => ({
+          run,
+          graph: { runRef: run.ref, nodes: [] },
+          events: [],
+        })),
+      });
+    },
+  });
+  platform.gates.gate_text = textReviewGate();
+  await vi.waitFor(() => expect(state.actionRun.value?.ref).toBe(gate.runRef));
+  expect(state.chatReviewRoute.value).toBeUndefined();
+  platform.gates[gate.ref] = gate;
+  expect(state.chatReviewRoute.value).toEqual({
+    path: "/decisions",
+    query: { gateRef: gate.ref, projectRef: gate.projectRef },
+  });
+  for (const change of [
+    { state: "APPROVED" },
+    { nextActions: [] },
+    { allowedDecisions: [] },
+    { textReview: undefined },
+    { projectRef: "project_other" },
+    { runRef: "run_one" },
+    { organizationRef: "org_other" },
+  ] satisfies Partial<OwnerGate>[]) {
+    platform.gates[gate.ref] = { ...gate, ...change };
+    expect(state.chatReviewRoute.value).toBeUndefined();
+  }
+  platform.gates[gate.ref] = gate;
+  if (!platform.bootstrap) throw new Error("Missing test owner");
+  platform.bootstrap.supportViewRef = "support_view";
+  expect(state.chatReviewRoute.value).toBeUndefined();
+  delete platform.bootstrap.supportViewRef;
+  expect(state.chatReviewRoute.value?.query.gateRef).toBe(gate.ref);
+  await router.replace({ query: { chat: "1", sessionRef: "session_other" } });
+  expect(state.chatReviewRoute.value).toBeUndefined();
+});
+
+async function graphReview() {
+  const { state, platform } = await page("WAITING_HUMAN");
+  const gate = textReviewGate();
+  platform.gates[gate.ref] = gate;
+  state.markReview(gate, true);
+  const decide = vi.spyOn(platform, "decide").mockResolvedValue(gate);
+  return { state, platform, gate, decide };
+}
+
+it("в графе сохраняет полный комментарий из 4000 символов, включая пробелы, эмодзи и переводы строк", async () => {
+  const { state, gate, decide } = await graphReview();
+  const comment = "  " + "📝".repeat(3996) + "ж\n";
+  state.comments.value[gate.ref] = comment + "?";
+  await state.decide(gate, "REQUEST_CHANGES");
+  expect(decide).not.toHaveBeenCalled();
+  expect(state.comments.value[gate.ref]).toBe(comment + "?");
+  expect(state.reviewValidation.value[gate.ref]).toBe(
+    "decisions.commentTooLong",
+  );
+  state.comments.value[gate.ref] = comment;
+  await state.decide(gate, "REQUEST_CHANGES");
+  expect(decide).toHaveBeenCalledExactlyOnceWith(gate, {
+    decision: "REQUEST_CHANGES",
+    comment,
+  });
+  expect(state.reviewValidation.value[gate.ref]).toBeUndefined();
+  expect(state.comments.value[gate.ref]).toBeUndefined();
+});
+
+it.each(["REQUEST_CHANGES", "REJECT"] as const)(
+  "в графе отклоняет пустой комментарий к тексту для %s",
+  async (decision) => {
+    const { state, gate, decide } = await graphReview();
+    state.comments.value[gate.ref] = "   \n";
+    await state.decide(gate, decision);
+    expect(decide).not.toHaveBeenCalled();
+    expect(state.reviewValidation.value[gate.ref]).toBe(
+      decision === "REJECT"
+        ? "decisions.rejectionRequired"
+        : "decisions.changesRequired",
+    );
+  },
+);
+
+it.each([
+  "support",
+  "supportStart",
+  "supportBootstrap",
+  "rights",
+  "version",
+  "verification",
+  "closed",
+  "decision",
+] as const)(
+  "не отправляет решение из графа при смене условий %s",
+  async (change) => {
+    if (change === "support") setSupportContext("support_fixture");
+    const { state, platform, gate, decide } = await graphReview();
+    const saving = state.decide(gate, "APPROVE");
+    if (change === "supportStart") setSupportContext("support_fixture");
+    if (change === "supportBootstrap" && platform.bootstrap)
+      platform.bootstrap.supportViewRef = "support_fixture";
+    if (change === "closed")
+      platform.gates[gate.ref] = { ...gate, state: "APPROVED" };
+    if (change === "decision")
+      platform.gates[gate.ref] = { ...gate, allowedDecisions: ["REJECT"] };
+    if (change === "rights")
+      platform.gates[gate.ref] = { ...gate, nextActions: [] };
+    if (change === "version")
+      platform.gates[gate.ref] = { ...gate, version: 3 };
+    if (change === "verification") state.markReview(gate, false);
+    await saving;
+    expect(decide).not.toHaveBeenCalled();
+  },
+);
 
 it("сохраняет исходные version/comment решения при ожидании вложений", async () => {
   const { state, platform } = await page();

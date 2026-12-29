@@ -47,20 +47,23 @@ type roleEnvironmentContextDocument struct {
 // pinned base, platforms, packages и tools; builder и toolchain pins поступают из конфигурации
 // сервера.
 type roleEnvironmentDocument struct {
-	Key                       string                            `json:"key"`
-	NameMessageKey            string                            `json:"nameMessageKey"`
-	DescriptionMessageKey     string                            `json:"descriptionMessageKey"`
-	UnavailableMessageKey     string                            `json:"unavailableMessageKey"`
-	SoftwareMessageKeys       []string                          `json:"softwareMessageKeys"`
-	Recommended               bool                              `json:"recommended"`
-	Available                 bool                              `json:"available"`
-	CustomInstallationAllowed bool                              `json:"customInstallationAllowed"`
-	BaseImageReference        string                            `json:"baseImageReference"`
-	BaseImageDigest           string                            `json:"baseImageDigest"`
-	BaseDockerfile            *roleimageservice.BaseDockerfile  `json:"baseDockerfile,omitempty"`
-	Platforms                 []roleEnvironmentPlatformDocument `json:"platforms"`
-	Packages                  []roleEnvironmentPackageDocument  `json:"packages"`
-	Tools                     []roleEnvironmentToolDocument     `json:"tools"`
+	Key                       string   `json:"key"`
+	NameMessageKey            string   `json:"nameMessageKey"`
+	DescriptionMessageKey     string   `json:"descriptionMessageKey"`
+	UnavailableMessageKey     string   `json:"unavailableMessageKey"`
+	SoftwareMessageKeys       []string `json:"softwareMessageKeys"`
+	Recommended               bool     `json:"recommended"`
+	Available                 bool     `json:"available"`
+	CustomInstallationAllowed bool     `json:"customInstallationAllowed"`
+	BaseImageReference        string   `json:"baseImageReference"`
+	BaseImageDigest           string   `json:"baseImageDigest"`
+	// PublicBaseImage is optional and must match the runtime policy's mirror and digest.
+	// PublicBaseImage необязателен и должен соответствовать зеркалу и дайджесту политики runtime.
+	PublicBaseImage string                            `json:"publicBaseImage,omitempty"`
+	BaseDockerfile  *roleimageservice.BaseDockerfile  `json:"baseDockerfile,omitempty"`
+	Platforms       []roleEnvironmentPlatformDocument `json:"platforms"`
+	Packages        []roleEnvironmentPackageDocument  `json:"packages"`
+	Tools           []roleEnvironmentToolDocument     `json:"tools"`
 }
 
 // roleEnvironmentPlatformDocument captures explicit OS, architecture and optional variant for
@@ -116,7 +119,8 @@ func loadRoleEnvironmentCatalog(config Config) (*roleimageservice.Catalog, error
 	}
 	environments := make([]roleimageservice.Environment, 0, len(document.Environments))
 	for _, current := range document.Environments {
-		if current.BaseDockerfile != nil && current.BaseImageDigest != config.TrustedRoleBaseDigest {
+		if (current.BaseDockerfile != nil || current.PublicBaseImage != "") && current.BaseImageDigest != config.TrustedRoleBaseDigest ||
+			current.PublicBaseImage != "" && current.BaseImageReference != config.TrustedRoleBaseRepository {
 			return nil, errors.New("role environment Dockerfile digest does not match trusted base")
 		}
 		input := entity.RoleImageRecipeInput{
@@ -161,6 +165,7 @@ func loadRoleEnvironmentCatalog(config Config) (*roleimageservice.Catalog, error
 			CustomInstallationAllowed: current.CustomInstallationAllowed,
 			Input:                     input,
 			BaseDockerfile:            current.BaseDockerfile,
+			PublicBaseImage:           current.PublicBaseImage,
 		})
 	}
 	return roleimageservice.NewCatalog(environments)

@@ -6,9 +6,18 @@ import { describe, expect, it, vi } from "vitest";
 
 import { i18n } from "@/app/i18n";
 import RunTranscript from "@/features/runs/RunTranscript.vue";
-import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  Artifact,
+  RunEvent,
+  RunNode,
+} from "@/shared/api/generated/openapi/types.gen";
+import {
+  runActivityFixture,
+  runActivityNodeFixture,
+} from "@/test-utils/run-activity-fixture";
 import { chatAgentAvatarLookup } from "@/shared/lib/avatar";
 import {
+  buildRunTranscriptItems,
   executionKey,
   type RunActivityItem,
 } from "@/features/runs/run-activity";
@@ -74,6 +83,42 @@ function title(html: string): string {
     )?.[1] ?? ""
   );
 }
+
+it("показывает запрос согласования текста без преждевременного решения", async () => {
+  for (const locale of ["ru", "en"] as const) {
+    const html = await render(
+      "request_text_review",
+      {
+        purpose: "Согласовать срок",
+        source: "CURRENT_FINAL",
+        userActivity: { response: "PENDING_FINAL" },
+      },
+      locale,
+      "PENDING_FINAL",
+    );
+    expect(title(html)).toContain(
+      locale === "ru" ? "Запрос согласования текста" : "Text review request",
+    );
+    expect(html).toContain(
+      locale === "ru"
+        ? "После завершения ответа"
+        : "when the reply is complete",
+    );
+    expect(html).toContain(
+      locale === "ru" ? "отдельное разрешение" : "separate permission",
+    );
+    expect(html).not.toContain("PENDING_FINAL");
+    expect(html.replace(/<details\b[^]*?<\/details>/g, "")).not.toContain(
+      "request_text_review",
+    );
+  }
+  expect(
+    await render("request_text_review", {}, "ru", "PENDING_FINAL", "FAILED"),
+  ).not.toContain("Запрос принят");
+  expect(await render("other_tool", {}, "ru", "PENDING_FINAL")).not.toContain(
+    "Запрос принят",
+  );
+});
 
 it("считает все вызовы и ошибки группы при подгрузке её внутренней истории", async () => {
   const items = Array.from(
@@ -2021,6 +2066,258 @@ describe("RunTranscript: компактная работа", () => {
     turnNumber: 1,
     attempt: 1,
   };
+  const timeout = "Истекло время выполнения запуска";
+  function timeoutEvents(): RunEvent[] {
+    const finishedAt = "2026-12-29T19:28:37.334291Z";
+    const run = {
+      ...runActivityFixture({
+        activitySummary: timeout,
+        lastEventSequence: 18,
+      }),
+      version: 4,
+      state: "FAILED" as const,
+      safeErrorCode: "RUNTIME_TIMEOUT",
+      finishedAt,
+    };
+    const nodes = [
+      ["AGENT_EXECUTION", "Подготовить черновик", "FAILED"],
+      ["ROOT_PROCESS", "Учебный процесс", "FAILED"],
+      ["AGENT_EXECUTION", "Выдать отчёт", "CANCELLED"],
+    ] as const;
+    return [14, 15, 16, 17, 18].map((sequence, index) => {
+      const step = nodes[index];
+      const node: RunNode | undefined = step && {
+        ...runActivityNodeFixture(index === 0 ? "run_child" : run.ref),
+        ref: "nod_" + String(sequence),
+        type: step[0],
+        displayName: step[1],
+        state: step[2],
+        safeErrorCode: run.safeErrorCode,
+        finishedAt,
+      };
+      return {
+        ref: "evt_" + String(sequence),
+        runRef: run.ref,
+        sequence,
+        graphRevision: sequence + 3,
+        run: {
+          ...run,
+          graphRevision: sequence + 3,
+          lastEventSequence: sequence,
+        },
+        summary: timeout,
+        messageKind: "STATE",
+        runState: "FAILED",
+        type: node ? "NODE_STATE_CHANGED" : "RUN_STATE_CHANGED",
+        nodeRef: node?.ref,
+        nodeState: node?.state,
+        node,
+        execution:
+          node?.state === "FAILED"
+            ? { ...execution, nodeRef: node.ref, runRef: node.runRef }
+            : undefined,
+        occurredAt: new Date(
+          Date.parse(finishedAt) + 100 * index,
+        ).toISOString(),
+      };
+    });
+  }
+  async function renderChat(
+    events: RunEvent[],
+    debug = false,
+    workflow = true,
+  ) {
+    const items = buildRunTranscriptItems(events, { platform: "Kodex" });
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/", component: { render: () => null } }],
+    });
+    await router.push("/");
+    return renderToString(
+      createSSRApp({
+        render: () =>
+          h(RunTranscript, {
+            items,
+            conversation: true,
+            workflow,
+            chronological: true,
+            debug,
+          }),
+      })
+        .use(router)
+        .use(i18n),
+    );
+  }
+  it("после решения показывает результат точного вызова и сохраняет исходное ожидание в отладке", async () => {
+    const invocationRef = "inv_fixture123";
+    const call: RunEvent = {
+      ref: "evt_tool_pending",
+      type: "TOOL_CALL_RECORDED",
+      messageKind: "TOOL_CALL",
+      runRef: execution.runRef,
+      nodeRef: execution.nodeRef,
+      execution,
+      run: {
+        ...runActivityFixture({ activitySummary: "", lastEventSequence: 23 }),
+        ref: execution.runRef,
+      },
+      summary: "",
+      sequence: 20,
+      graphRevision: 7,
+      occurredAt: "2026-12-29T15:00:00Z",
+      toolCall: {
+        ref: "tcl_fixture123",
+        tool: "invoke_integration",
+        state: "SUCCEEDED",
+        revision: 2,
+        durationMs: 20,
+        safeParameters: {},
+        safeResult: JSON.stringify({
+          version: 1,
+          invocationRef,
+          state: "WAITING_APPROVAL",
+          inputSHA256: "a".repeat(64),
+        }),
+      },
+    };
+    const outcome: RunEvent = {
+      ...call,
+      ref: "evt_outcome",
+      sequence: 23,
+      graphRevision: 10,
+      occurredAt: "2026-12-30T15:00:00Z",
+      type: "TURN_PROGRESS",
+      messageKind: "INTERMEDIATE_MESSAGE",
+      toolCall: undefined,
+      summary: "i18n:INTEGRATION_ACTION_SUCCEEDED",
+      integrationInvocationRef: invocationRef,
+    };
+    const initial = JSON.stringify(call);
+    const waiting = i18n.global.t("states.WAITING_HUMAN");
+    expect(await renderChat([call], false, false)).toContain(waiting);
+    for (const [summary, state] of [
+      [outcome.summary, "SUCCEEDED"],
+      ["i18n:INTEGRATION_ACTION_FAILED", "FAILED"],
+      ["i18n:INTEGRATION_NOT_STARTED", "FAILED"],
+      ["i18n:INTEGRATION_ACTION_OUTCOME_UNKNOWN", "NEEDS_ATTENTION"],
+    ] as const) {
+      const html = await renderChat(
+        [{ ...outcome, summary }, call],
+        false,
+        false,
+      );
+      expect(html).not.toContain(waiting);
+      expect(html).not.toContain("WAITING_APPROVAL");
+      expect(html).toContain(i18n.global.t(`states.${state}`));
+    }
+    const debug = await renderChat([call, outcome], true, false);
+    expect(debug).toContain(waiting);
+    expect(
+      buildRunTranscriptItems([call, outcome])[0]?.toolCall?.safeResult,
+    ).toBe(call.toolCall?.safeResult);
+    const uncertain = {
+      ...outcome,
+      ref: "evt_unknown",
+      sequence: 22,
+      summary: "i18n:INTEGRATION_ACTION_OUTCOME_UNKNOWN",
+    };
+    expect(
+      await renderChat([call, uncertain, outcome], false, false),
+    ).toContain(i18n.global.t("states.SUCCEEDED"));
+    expect(
+      await renderChat(
+        [
+          call,
+          { ...uncertain, summary: "i18n:INTEGRATION_ACTION_FAILED" },
+          outcome,
+        ],
+        false,
+        false,
+      ),
+    ).toContain(waiting);
+    expect(JSON.stringify(call)).toBe(initial);
+    for (const mismatch of [
+      { integrationInvocationRef: "inv_other123" },
+      { integrationInvocationRef: undefined },
+      { sequence: 19 },
+      { execution: { ...execution, attempt: 2 } },
+      { execution: { ...execution, turnRef: "trn_other" } },
+      { runRef: "run_other" },
+      { nodeRef: "nod_other" },
+      { summary: "Сообщение пользователя" },
+      { progress: "Дополнительная запись" },
+    ]) {
+      expect(
+        await renderChat([call, { ...outcome, ...mismatch }], false, false),
+      ).toContain(waiting);
+    }
+  });
+  it("оставляет одну причину тайм-аута и раскрывает статусы трёх узлов, включая отменённый без исполнителя", async () => {
+    const events = timeoutEvents();
+    const html = await renderChat(events);
+    expect(html.split(timeout).length - 1).toBe(1);
+    const details = html.match(
+      /<details class="run-transcript__failure-nodes"[^>]*>([\s\S]*?)<\/details>/u,
+    )?.[1];
+    expect(details).toContain("Затронутые узлы (3)");
+    expect(details).toMatch(/Подготовить черновик.*Ошибка/u);
+    expect(details).toMatch(/Учебный процесс.*Ошибка/u);
+    expect(details).toMatch(/Выдать отчёт.*Отменён/u);
+    const debug = await renderChat(events, true);
+    expect(debug).not.toContain("run-transcript__failure-nodes");
+    expect(debug.match(/class="run-activity-item__content"/gu)).toHaveLength(5);
+  });
+  it("не объединяет разные причины, редакции, независимые отказы или разрыв истории", async () => {
+    const events = timeoutEvents();
+    const [, root, dependent] = events;
+    if (!root?.node || !dependent?.node) throw new Error("Missing test nodes");
+    for (const change of [
+      { summary: "Иная причина" },
+      { runRef: "run_other", run: { ...root.run, ref: "run_other" } },
+      { run: { ...root.run, version: 5 } },
+      {
+        run: {
+          ...root.run,
+          finishedAt: "2026-12-29T19:28:37.334292Z",
+        },
+      },
+      {
+        run: {
+          ...root.run,
+          safeErrorCode: "PROVIDER_UNAVAILABLE",
+        },
+      },
+      {
+        node: {
+          ...root.node,
+          safeErrorCode: "PROVIDER_UNAVAILABLE",
+        },
+      },
+      { messageKind: "FINAL_MESSAGE" },
+      { progress: "Отдельное пояснение" },
+      { sequence: 34 },
+      { graphRevision: 34 },
+    ] satisfies Partial<RunEvent>[]) {
+      const html = await renderChat(
+        events.map((event) =>
+          event === root ? { ...event, ...change } : event,
+        ),
+      );
+      expect(html).not.toContain("run-transcript__failure-nodes");
+      expect(html.match(/class="run-activity-item__content"/gu)).toHaveLength(
+        5,
+      );
+    }
+    const secondFailure: RunEvent = {
+      ...dependent,
+      nodeState: "FAILED",
+      node: { ...dependent.node, state: "FAILED" },
+    };
+    const html = await renderChat(
+      events.map((event) => (event === dependent ? secondFailure : event)),
+    );
+    expect(html.split(timeout).length - 1).toBe(5);
+  });
   function progress(
     id: string,
     changes: Partial<RunActivityItem> = {},
@@ -2228,6 +2525,7 @@ describe("RunTranscript: компактная работа", () => {
       { summary: "i18n:INTEGRATION_ACTION_FAILED" },
       { summary: "i18n:INTEGRATION_ACTION_OUTCOME_UNKNOWN" },
       { summary: "i18n:INTEGRATION_ADMISSION_BLOCKED" },
+      { summary: "i18n:INTEGRATION_NOT_STARTED" },
       { summary: "Действие интеграции выполнено успешно. Важный результат" },
       { state: "FAILED" as const },
       { state: "CANCELLED" as const },

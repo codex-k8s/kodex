@@ -38,8 +38,13 @@ func castPublicRuntimeRevisionIdentity(item *entity.PublicRuntimeRevisionIdentit
 	if item == nil {
 		return nil
 	}
-	return &controlplanev1.PublicRuntimeRevisionIdentity{Ref: item.Ref, Version: item.Version, RunRef: item.RunRef, SessionRef: item.SessionRef,
+	result := &controlplanev1.PublicRuntimeRevisionIdentity{Ref: item.Ref, Version: item.Version, RunRef: item.RunRef, SessionRef: item.SessionRef,
 		TurnRef: item.TurnRef, Attempt: item.Attempt, RevisionDigest: item.RevisionDigest, CreatedAt: timestamp(item.CreatedAt)}
+	if selection := item.Selection; selection != nil {
+		result.Selection = &controlplanev1.RuntimeModelSelection{AccountRef: selection.AccountRef, ProviderDefinitionKey: selection.ProviderDefinitionKey, Model: selection.Model,
+			Reason: controlplanev1.RuntimeModelSelectionReason(controlplanev1.RuntimeModelSelectionReason_value["RUNTIME_MODEL_SELECTION_REASON_"+selection.Reason])}
+	}
+	return result
 }
 
 // castRuntimeRevisionDiffValue preserves an absent comparison value and otherwise copies its

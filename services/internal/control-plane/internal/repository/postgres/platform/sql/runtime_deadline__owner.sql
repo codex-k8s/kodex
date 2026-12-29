@@ -1,4 +1,5 @@
 -- name: runtime_deadline__owner :one
+WITH instant AS MATERIALIZED (SELECT clock_timestamp() AS checked_at)
 SELECT node.id::text,node.ref,run.id::text,run.ref,run.root_run_id::text,
        COALESCE(run.project_id::text,''),COALESCE(project.ref,'')
 FROM control_plane.runs run
@@ -15,5 +16,12 @@ JOIN LATERAL (SELECT id,ref FROM control_plane.run_nodes
       AND (type<>'ROOT_PROCESS' OR (parent_node_id IS NULL AND materialization_state='MATERIALIZED'))
     ORDER BY created_at,id LIMIT 1) node ON true
 LEFT JOIN control_plane.projects project ON project.id=run.project_id AND project.organization_id=run.organization_id
+CROSS JOIN instant
+CROSS JOIN LATERAL (
+    SELECT control_plane.workflow_gate_pause(run.organization_id,run.root_run_id,run.id,
+        run.execution_started_at,instant.checked_at) AS paused
+    OFFSET 0
+) duration
 WHERE run.organization_id=@organization_id::uuid AND run.ref=@run_ref
-  AND run.execution_deadline_at<=clock_timestamp() AND root.state IN ('QUEUED','RUNNING','WAITING_HUMAN','CANCELLING');
+  AND run.execution_deadline_at<=instant.checked_at
+  AND run.execution_deadline_at+duration.paused<=instant.checked_at AND root.state IN ('QUEUED','RUNNING','WAITING_HUMAN','CANCELLING');

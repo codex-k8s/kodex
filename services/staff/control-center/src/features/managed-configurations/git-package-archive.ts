@@ -1,3 +1,4 @@
+import { catalogPath, readCatalog } from "./integration-catalog";
 import { inflateSync } from "fflate";
 import { maxPackageBytes, previewPackageFile } from "./package-file";
 
@@ -11,6 +12,12 @@ const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 export interface GitPackageArchive {
   commit: string;
   paths: string[];
+  catalog?: string;
+  readIndex(
+    path: string,
+    commit: string,
+    digest: string,
+  ): ReturnType<typeof readCatalog>;
   preview(
     path: string,
     commit: string,
@@ -131,9 +138,29 @@ export async function openGitPackageArchive(
     cursor = nameEnd + u16(cursor + 30) + u16(cursor + 32);
   }
   requireArchive(cursor === end && entries.size > 0);
+  const indexes = [...entries.keys()].filter(
+    (name) =>
+      name === catalogPath ||
+      (name.endsWith("/" + catalogPath) && name.split("/").length === 2),
+  );
+  const catalog = indexes.length === 1 ? indexes[0] : undefined;
   return {
     commit,
     paths: [...entries.keys()],
+    catalog,
+    async readIndex(path, expectedCommit, digest) {
+      const read = entries.get(path);
+      requireArchive(
+        !!read &&
+          catalog === path &&
+          commit === expectedCommit &&
+          /^[a-f0-9]{64}$/.test(digest),
+      );
+      const prefix = path.slice(0, -catalogPath.length);
+      const index = await readCatalog(read(), digest);
+      requireArchive(index.every((entry) => entries.has(prefix + entry.path)));
+      return index.map((entry) => ({ ...entry, path: prefix + entry.path }));
+    },
     async preview(path, expectedCommit, digest) {
       const read = entries.get(path);
       requireArchive(

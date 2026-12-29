@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 
 import yaml
-from deployment_profile import Rejected, require
+from deployment_profile import Rejected, require, safe_render_documents
 
 SCHEMA = 'egress-native-integration/v1'
 LABEL = 'kodex.dev/native-integration-egress'
@@ -262,7 +262,7 @@ def main():
     args = parser.parse_args()
     try:
         require(args.render.is_file() and not args.render.is_symlink() and args.render.stat().st_size <= 16 << 20, 'BOUNDED_NATIVE_RENDER_REQUIRED')
-        resources = list(filter(None, yaml.safe_load_all(args.render.read_bytes())))
+        resources = list(filter(None, safe_render_documents(args.render.read_bytes())))
         if args.check:
             require(args.configuration is None and args.configuration_sha256 is None, 'NATIVE_CHECK_USES_RENDERED_AUTHORITY')
             check(resources)

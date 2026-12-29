@@ -314,6 +314,11 @@ func TestWorkspaceQuiescenceRequiresClosedRoleAndSidecars(t *testing.T) {
 			ended := candidate.Status.ContainerStatuses[0].State.Terminated
 			ended.Reason, ended.ExitCode, ended.Message = "Error", 137, ""
 		},
+		"executor diagnostic after acknowledged callback and exit zero": func(candidate *corev1.Pod) {
+			ended := candidate.Status.ContainerStatuses[0].State.Terminated
+			ended.Reason, ended.ExitCode = "Completed", 0
+			ended.Message = `{"schema":"kodex.workspace-quiescence-failure.v1","stage":"EXECUTOR_JOIN"}`
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			candidate := pod.DeepCopy()

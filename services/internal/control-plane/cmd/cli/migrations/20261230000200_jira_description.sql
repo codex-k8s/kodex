@@ -1,0 +1,66 @@
+-- +goose Up
+SET ROLE control_plane_owner;
+SET LOCAL lock_timeout='8s';
+SET LOCAL statement_timeout='45s';
+
+-- Сохраняем существующие профили и добавляем только проверку изменения описания.
+-- +goose StatementBegin
+DO $jira$
+DECLARE
+  guard text;
+  previous text;
+  profile constant text := 'integration_personal_invocati_resource_permission_profile_check';
+  denied constant text := $d$'jira.issue.create','jira.issue.comment.write','jira.issue.transition.apply',$d$;
+  allowed constant text := $a$OR (NEW.resource_permission_profile='JIRA_SERVER_COMMENT_WRITE_V1' AND invocation.capability_key='jira.issue.comment.write')$a$;
+  history constant text := $pins$
+ WHEN (p_key,p_current_version,p_current_digest)=('jira-server-dc','1.6.0','3a2170a84a6e07d39758597d4ae599759e62640cb933253b0f20ee769c7911c0')
+  AND (p_version,p_digest) IN (('1.0.0','838878a5a984dafaa8d1c46563e3e660fc3b074515e25376e53ae0cae204fec8'),
+     ('1.1.0','fc35495f83ec21d3698c1e7cfa37eec1075ad35dd30b9dd7f9f680acf989cb31'))
+ THEN $caps$[{"allowedApprovalPolicies":["NONE"],"approvalPolicy":"NONE","key":"jira.identity.read","name":"Проверить текущую учётную запись","operation":"jira.identity.read","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["NONE"],"approvalPolicy":"NONE","key":"jira.project.read","name":"Прочитать проект Jira","operation":"jira.project.read","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["NONE"],"approvalPolicy":"NONE","key":"jira.issue.search","name":"Найти задачи","operation":"jira.issue.search","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["NONE"],"approvalPolicy":"NONE","key":"jira.issue.read","name":"Прочитать задачу","operation":"jira.issue.read","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["HUMAN_EACH_EFFECT"],"approvalPolicy":"HUMAN_EACH_EFFECT","key":"jira.issue.create","name":"Создать задачу","operation":"jira.issue.create","resourceKind":"JIRA_PROJECT","risk":"WRITE"},{"allowedApprovalPolicies":["HUMAN_EACH_EFFECT"],"approvalPolicy":"HUMAN_EACH_EFFECT","key":"jira.issue.comment.write","name":"Добавить комментарий","operation":"jira.issue.comment.write","resourceKind":"JIRA_PROJECT","risk":"WRITE"},{"allowedApprovalPolicies":["NONE"],"approvalPolicy":"NONE","key":"jira.issue.transition.list","name":"Получить доступные переходы issue","operation":"jira.issue.transition.list","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["HUMAN_EACH_EFFECT"],"approvalPolicy":"HUMAN_EACH_EFFECT","key":"jira.issue.transition.apply","name":"Выполнить переход issue","operation":"jira.issue.transition.apply","resourceKind":"JIRA_PROJECT","risk":"WRITE"}]$caps$::jsonb
+ WHEN (p_key,p_current_version,p_current_digest)=('jira-server-dc','1.6.0','3a2170a84a6e07d39758597d4ae599759e62640cb933253b0f20ee769c7911c0')
+  AND (p_version,p_digest) IN (('1.2.0','6b9ae7ef7c96c6a80187a84d52239673c3818e490db89f72dca75e38efdfbd8f'),
+     ('1.3.0','f7eff903843813f470b9ef0707a3ccaee293cf739f02902db9f357b57df36705'))
+ THEN $caps$[{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"NONE","approvalScope":{"name":"Область подключения","requiredInputPaths":[],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.identity.read","name":"Проверить текущую учётную запись","operation":"jira.identity.read","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"NONE","approvalScope":{"name":"Область подключения","requiredInputPaths":[],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.project.read","name":"Прочитать проект Jira","operation":"jira.project.read","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"NONE","approvalScope":{"name":"Область подключения","requiredInputPaths":[],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.issue.search","name":"Найти задачи","operation":"jira.issue.search","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"NONE","approvalScope":{"name":"Задача","requiredInputPaths":["/issue_key"],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.issue.read","name":"Прочитать задачу","operation":"jira.issue.read","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"HUMAN_EACH_EFFECT","approvalScope":{"name":"Область подключения","requiredInputPaths":[],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.issue.create","name":"Создать задачу","operation":"jira.issue.create","resourceKind":"JIRA_PROJECT","risk":"WRITE"},{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"HUMAN_EACH_EFFECT","approvalScope":{"name":"Задача","requiredInputPaths":["/issue_key"],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.issue.comment.write","name":"Добавить комментарий","operation":"jira.issue.comment.write","resourceKind":"JIRA_PROJECT","risk":"WRITE"},{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"NONE","approvalScope":{"name":"Задача","requiredInputPaths":["/issue_key"],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.issue.transition.list","name":"Получить доступные переходы issue","operation":"jira.issue.transition.list","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"HUMAN_EACH_EFFECT","approvalScope":{"name":"Задача","requiredInputPaths":["/issue_key","/transition_id"],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.issue.transition.apply","name":"Выполнить переход issue","operation":"jira.issue.transition.apply","resourceKind":"JIRA_PROJECT","risk":"WRITE"}]$caps$::jsonb
+ WHEN (p_key,p_current_version,p_current_digest)=('jira-server-dc','1.6.0','3a2170a84a6e07d39758597d4ae599759e62640cb933253b0f20ee769c7911c0')
+  AND (p_version,p_digest) IN (('1.4.0','0cfaf76c8d2372a3e95af9e0f7b6882fd1004751a96a9ebb337272b6c2403dbd'),
+     ('1.5.0','2b48f960b320eee843bdb28d4f2bd851b842fc3627219c5a3583edea147d0ced'))
+ THEN $caps$[{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"NONE","approvalScope":{"name":"Область подключения","requiredInputPaths":[],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.identity.read","name":"Проверить текущую учётную запись","operation":"jira.identity.read","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"NONE","approvalScope":{"name":"Область подключения","requiredInputPaths":[],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.project.read","name":"Прочитать проект Jira","operation":"jira.project.read","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"NONE","approvalScope":{"name":"Область подключения","requiredInputPaths":[],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.issue.search","name":"Найти задачи","operation":"jira.issue.search","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"NONE","approvalScope":{"name":"Задача","requiredInputPaths":["/issue_key"],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.issue.read","name":"Прочитать задачу","operation":"jira.issue.read","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"HUMAN_EACH_EFFECT","approvalScope":{"name":"Область подключения","requiredInputPaths":[],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.issue.create","name":"Создать задачу","operation":"jira.issue.create","resourceKind":"JIRA_PROJECT","risk":"WRITE"},{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"HUMAN_EACH_EFFECT","approvalScope":{"name":"Задача","requiredInputPaths":["/issue_key"],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.issue.comment.write","name":"Добавить комментарий","operation":"jira.issue.comment.write","resourceKind":"JIRA_PROJECT","risk":"WRITE"},{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"NONE","approvalScope":{"name":"Задача","requiredInputPaths":["/issue_key"],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.issue.comment.list","name":"Найти комментарии к задаче","operation":"jira.issue.comment.list","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"NONE","approvalScope":{"name":"Комментарий к задаче","requiredInputPaths":["/issue_key","/comment_id"],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.issue.comment.read","name":"Прочитать комментарий к задаче","operation":"jira.issue.comment.read","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"NONE","approvalScope":{"name":"Задача","requiredInputPaths":["/issue_key"],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.issue.transition.list","name":"Получить доступные переходы issue","operation":"jira.issue.transition.list","resourceKind":"JIRA_PROJECT","risk":"READ"},{"allowedApprovalPolicies":["NONE","HUMAN_EACH_EFFECT","HUMAN_SCOPED"],"approvalPolicy":"HUMAN_EACH_EFFECT","approvalScope":{"name":"Задача","requiredInputPaths":["/issue_key","/transition_id"],"limits":{"durationSeconds":604800,"maxEffects":10000},"allowedLifetimes":["ROOT_RUN","INITIATOR_RESOURCE"]},"key":"jira.issue.transition.apply","name":"Выполнить переход issue","operation":"jira.issue.transition.apply","resourceKind":"JIRA_PROJECT","risk":"WRITE"}]$caps$::jsonb
+$pins$;
+BEGIN
+  SELECT pg_get_expr(conbin,conrelid) INTO STRICT previous FROM pg_constraint
+   WHERE conrelid='control_plane.integration_personal_invocation_credentials'::regclass
+     AND conname=profile AND contype='c' AND convalidated;
+  IF position('JIRA_SERVER_COMMENT_WRITE_V1' in previous)=0 OR position('JIRA_SERVER_DESCRIPTION_WRITE_V1' in previous)>0 THEN
+    RAISE EXCEPTION 'Jira permission profile predecessor changed';
+  END IF;
+  EXECUTE format('ALTER TABLE control_plane.integration_personal_invocation_credentials DROP CONSTRAINT %I,
+    ADD CONSTRAINT %I CHECK ((%s) OR resource_permission_profile=%L)',profile,profile,previous,'JIRA_SERVER_DESCRIPTION_WRITE_V1');
+
+  SELECT pg_get_functiondef('control_plane.guard_personal_invocation_credential()'::regprocedure) INTO STRICT guard;
+  IF (length(guard)-length(replace(guard,denied,'')))/length(denied)<>1
+     OR (length(guard)-length(replace(guard,allowed,'')))/length(allowed)<>1 THEN
+    RAISE EXCEPTION 'Jira personal credential guard predecessor changed';
+  END IF;
+  guard := replace(guard,denied,denied || $d$'jira.issue.description.update',$d$);
+  EXECUTE replace(guard,allowed,allowed || $a$
+                OR (NEW.resource_permission_profile='JIRA_SERVER_DESCRIPTION_WRITE_V1'
+                    AND invocation.capability_key='jira.issue.description.update'
+                    AND invocation.approval_policy='HUMAN_EACH_EFFECT'
+                    AND invocation.resource_scope->>'project_key'<>''
+                    AND COALESCE(invocation.resource_scope->>'scope_kind','PROJECT')='PROJECT')$a$);
+
+  -- Один набор точных проекций для выдачи прав и исполнения прежних подключений.
+  SELECT pg_get_functiondef('control_plane.integration_policy_legacy_capabilities(text,text,text,text,text)'::regprocedure) INTO STRICT guard;
+  IF (length(guard)-length(replace(guard,'SELECT CASE','')))/length('SELECT CASE')<>1 THEN
+    RAISE EXCEPTION 'Jira historical policy predecessor changed';
+  END IF;
+  EXECUTE replace(guard,'SELECT CASE','SELECT CASE'||history);
+END
+$jira$;
+-- +goose StatementEnd
+RESET ROLE;
+
+-- +goose Down
+-- +goose StatementBegin
+DO $$ BEGIN RAISE EXCEPTION 'Jira description migration is forward-only'; END $$;
+-- +goose StatementEnd

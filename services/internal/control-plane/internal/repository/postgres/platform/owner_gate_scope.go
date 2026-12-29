@@ -24,34 +24,39 @@ var queryOwnerGateScope string
 // projectOwnerGateScope resolves stored owner scope and rejects conflicting existing gate
 // scope/organization/project as NotFound. Actor-scoped organization reads require a transaction
 // and organization role-image access before filling scope fields; event projection does not invent
-// actor authority. Query failures are Unavailable.
+// actor authority. The result separately reports current visibility of the original text. Query failures are Unavailable.
 // projectOwnerGateScope разрешает stored owner scope и отклоняет противоречащие прежние gate
 // scope/organization/project как NotFound. Actor-scoped organization reads требуют транзакцию и
 // organization role-image access до заполнения scope fields; event projection не создаёт actor
-// authority. Query failures дают Unavailable.
-func (repository *Repository) projectOwnerGateScope(ctx context.Context, runner queryRunner, current scope, gate *entity.OwnerGate, actorScoped bool) error {
+// authority. Результат отдельно отражает видимость исходного текста. Ошибки запроса дают Unavailable.
+func (repository *Repository) projectOwnerGateScope(ctx context.Context, runner queryRunner, current scope, gate *entity.OwnerGate, actorScoped bool) (bool, error) {
 	var scopeKind, organizationRef, projectRef string
-	err := runner.QueryRow(ctx, queryOwnerGateScope, current.organizationID, gate.Ref).Scan(&scopeKind, &organizationRef, &projectRef)
+	var actorID any
+	if actorScoped && current.actorID != "" {
+		actorID = current.actorID
+	}
+	var sourceVisible bool
+	err := runner.QueryRow(ctx, queryOwnerGateScope, current.organizationID, gate.Ref, actorID).Scan(&scopeKind, &organizationRef, &projectRef, &sourceVisible)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return errs.ErrNotFound
+		return false, errs.ErrNotFound
 	}
 	if err != nil {
-		return errs.ErrUnavailable
+		return false, errs.ErrUnavailable
 	}
 	if gate.ScopeKind != "" && gate.ScopeKind != scopeKind || gate.OrganizationRef != "" && gate.OrganizationRef != organizationRef || gate.ProjectRef != projectRef {
-		return errs.ErrNotFound
+		return false, errs.ErrNotFound
 	}
 	if actorScoped && scopeKind == "ORGANIZATION" {
 		tx, ok := runner.(pgx.Tx)
 		if !ok {
-			return errs.ErrUnavailable
+			return false, errs.ErrUnavailable
 		}
 		if err := repository.requireOrganizationRoleImageAccess(ctx, tx, current); err != nil {
-			return err
+			return false, err
 		}
 	}
 	gate.ScopeKind, gate.OrganizationRef = scopeKind, organizationRef
-	return nil
+	return sourceVisible, nil
 }
 
 // authorizeOwnerGateCommand requires typed nonempty gate identity, resolves owner
@@ -69,12 +74,16 @@ func (repository *Repository) authorizeOwnerGateCommand(ctx context.Context, tx 
 		return errs.ErrInvalid
 	}
 	var scopeKind, organizationRef, projectRef string
-	err := tx.QueryRow(ctx, queryOwnerGateScope, current.organizationID, payload.GateRef).Scan(&scopeKind, &organizationRef, &projectRef)
+	var sourceVisible bool
+	err := tx.QueryRow(ctx, queryOwnerGateScope, current.organizationID, payload.GateRef, current.actorID).Scan(&scopeKind, &organizationRef, &projectRef, &sourceVisible)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errs.ErrNotFound
 	}
 	if err != nil {
 		return errs.ErrUnavailable
+	}
+	if !sourceVisible {
+		return errs.ErrNotFound
 	}
 	if scopeKind == "ORGANIZATION" {
 		if err := repository.requireOrganizationRoleImageAccess(ctx, tx, current); err != nil {

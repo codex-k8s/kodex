@@ -53,7 +53,7 @@ def prepare(fields):
     settings = profile.parse_profile(fields['profile'].encode())
     raw = wizard.read_file(wizard.path_of(fields['input']), LIMIT)
     lock = wizard.read_file(wizard.path_of(fields['release']), 4 * 1024 * 1024)
-    resources = [item for item in yaml.safe_load_all(raw) if item is not None]
+    resources = [item for item in profile.safe_render_documents(raw) if item is not None]
     wizard.require(bool(resources), 'EMPTY_SOURCE')
     transformed = profile.render_profile(resources, settings, fields['host'], lock)
     rendered = yaml.safe_dump_all(transformed, sort_keys=False).encode()
@@ -64,7 +64,6 @@ def prepare(fields):
 
 def save(fields, review, directory):
     """Пересчитывает показанные изменения и создаёт только новый личный каталог."""
-    import yaml
     parent = wizard.path_of(directory)
     wizard.private_directory(parent)
     current, settings, rendered = prepare(fields)
@@ -80,7 +79,7 @@ def save(fields, review, directory):
     wizard.sync_directory(parent)
     saved = wizard.read_file(path, LIMIT, private=True)
     wizard.require(wizard.checksum(saved) == current.digest and
-                   profile.read_render_profile(list(yaml.safe_load_all(saved))) == settings ==
+                   profile.read_render_profile(list(profile.safe_render_documents(saved))) == settings ==
                    profile.parse_profile(wizard.read_file(folder / 'profile.json', 32768, private=True)), 'READBACK')
     return folder.name
 

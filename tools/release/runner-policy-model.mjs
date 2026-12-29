@@ -196,6 +196,8 @@ export function preparePolicy(policy, parameters, catalog, runnerDigest, authori
       "RUNNER_BASE_SOURCE_MISMATCH");
     bases[0].baseDockerfile = baseDockerfile;
   } else if (runnerChange) delete bases[0].baseDockerfile;
+  // Локальная пересборка не подтверждает публикацию нового дайджеста в GHCR.
+  if (runnerChange) delete bases[0].publicBaseImage;
   bases[0].baseImageDigest = runnerDigest;
   const catalogData = runnerDigest === policy.data.trustedRoleBaseDigest ? {...catalog.data} : { "catalog.json": `${JSON.stringify(nextCatalog, null, 2)}\n` };
   const catalogName = runnerDigest === policy.data.trustedRoleBaseDigest ? catalog.metadata.name : `kodex-role-environments-${fingerprint(catalogData).slice(0, 32)}`;

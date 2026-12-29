@@ -60,6 +60,7 @@ type ManagedConfigurationGitSourceInput struct {
 	ConfigurationRef, ConnectionRef, RepositoryRef, RefName, Path, ContentFormat string
 	ExpectedConnectionVersion                                                    int64
 	PreviewOnly                                                                  bool   `json:",omitempty"`
+	CatalogRef                                                                   string `json:",omitempty"`
 	PreviewRef                                                                   string `json:",omitempty"`
 }
 

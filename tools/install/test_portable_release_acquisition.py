@@ -1,5 +1,7 @@
 """Получение выпуска через настоящий CLI на искусственном подписанном комплекте без сети."""
 
+from argparse import Namespace
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -12,7 +14,10 @@ import unittest
 from unittest.mock import patch
 
 import portable_release_acquisition as release
+import portable_release_discovery as discovery
+import portable_upgrade_delivery as delivery
 import portable_wizard as wizard
+import test_bootstrap_upgrade as bootstrap
 import test_verified_installed_release as publisher
 
 
@@ -22,11 +27,11 @@ TAG = 'v0.1.0-prealpha.7'
 class SignedFixture:
     """Сетевые ответы и издатель принадлежат только тесту. Команда и валидатор — из поставки."""
 
-    def __init__(self, case):
+    def __init__(self, case, tag=TAG):
         example = publisher.VerifiedInstalledReleaseTest()
         case.addCleanup(example.doCleanups)
         example.setUp()
-        example.signed(TAG)
+        example.signed(tag)
         self.example = example
         self.root = example.root
         self.output = self.root / 'destination'
@@ -35,9 +40,19 @@ class SignedFixture:
         self.assets.chmod(0o700)
         for file in self.assets.iterdir():
             file.chmod(0o600)
-        self.fields = dict(release_tag=TAG, release_output=str(self.output), release_bundle='')
+        self.serve(tag, publisher.SOURCE)
+        self.node = self.root / 'node'
+        launch = shlex.join([shutil.which('node'), '--import', str(self.root / 'offline.mjs')])
+        issuer = shlex.join(['--public-key', str(example.public), '--signer-sha256', example.signer])
+        self.node.write_text(f'#!/bin/sh\nexec {launch} "$@" {issuer}\n')
+        self.node.chmod(0o700)
+        case.enterContext(patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH']))
+
+    def serve(self, tag, revision):
+        self.tag = tag
+        self.fields = dict(release_tag=tag, release_output=str(self.output), release_bundle='')
         self.git = self.root / 'git'
-        self.git.write_text(f"#!/bin/sh\nprintf '%s\\trefs/tags/%s\\n' {publisher.SOURCE} {TAG}\n")
+        self.git.write_text(f"#!/bin/sh\nprintf '%s\\trefs/tags/%s\\n' {revision} {tag}\n")
         self.git.chmod(0o700)
         shim = self.root / 'offline.mjs'
         shim.write_text("""
@@ -45,29 +60,138 @@ import { readFileSync } from 'node:fs';
 globalThis.fetch = async (url) => {
   const name = url.pathname.split('/').pop();
   if (url.origin !== 'https://github.com' ||
-      url.pathname !== '/codex-k8s/kodex/releases/download/v0.1.0-prealpha.7/' + name ||
+      url.pathname !== '/codex-k8s/kodex/releases/download/' + TAG + '/' + name ||
       !['release-manifest.json','release-manifest.sig','release-lock.json'].includes(name))
     throw new Error('UNEXPECTED_TEST_URL');
   return new Response(readFileSync(new URL('./assets/' + name, import.meta.url)));
 };
-""")
-        self.node = self.root / 'node'
-        launch = shlex.join([shutil.which('node'), '--import', str(shim)])
-        issuer = shlex.join(['--public-key', str(example.public), '--signer-sha256', example.signer])
-        self.node.write_text(f'#!/bin/sh\nexec {launch} "$@" {issuer}\n')
-        self.node.chmod(0o700)
-        case.enterContext(patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH']))
+""".replace("TAG", json.dumps(tag)))
 
     def local(self):
         return dict(self.fields, release_bundle=str(self.assets))
 
-    def sign_schema(self, control_plane):
+    def sign_schema(self, control_plane, *, tag=None, revision=publisher.SOURCE):
+        if tag:
+            self.serve(tag, revision)
         example = self.example
         heads = publisher.HEADS | {'control-plane': control_plane}
-        example.lock_path.write_text(json.dumps(dict(example.lock, schema_heads=heads)))
+        example.lock_path.write_text(json.dumps(dict(example.lock, schema_heads=heads, source_sha=revision)))
         example.lock_sha = wizard.checksum(example.lock_path.read_bytes())
-        with patch.object(publisher, 'HEADS', heads):
-            example.signed(TAG)
+        with patch.object(publisher, 'HEADS', heads), patch.object(publisher, 'SOURCE', revision):
+            example.signed(self.tag)
+
+
+class BetaReleaseTest(unittest.TestCase):
+    def test_publisher_requires_exact_numbered_beta_in_both_steps(self):
+        path = Path(__file__).resolve().parents[1] / 'release/publish-official-oci.py'
+        spec = importlib.util.spec_from_file_location('publish_official_oci', path)
+        publication = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(publication)
+        args = Namespace(tag='v0.1.0-beta.1', stage_sha256='1' * 64, release_id='1')
+        with patch.object(publication, 'source_revision', side_effect=RuntimeError('test stop')) as resolve:
+            with self.assertRaisesRegex(RuntimeError, 'test stop'):
+                publication.prepare(args)
+            resolve.assert_called_once_with(args.tag)
+            resolve.reset_mock()
+            with self.assertRaisesRegex(RuntimeError, 'test stop'):
+                publication.publish(args, None)
+            resolve.assert_called_once_with(args.tag, verify_signature=True)
+            resolve.reset_mock()
+            for tag in ('v0.1.0-beta.0', 'v0.1.0-beta', 'v0.1.0-beta.01', 'v0.1.0-beta.1\n',
+                        'v0.1.0-beta.1+rev', 'v0.1.0-beta.' + '1' * 64):
+                args.tag = tag
+                with self.subTest(tag=tag), self.assertRaises(publication.Rejected):
+                    publication.prepare(args)
+                with self.subTest(tag=tag), self.assertRaises(publication.Rejected):
+                    publication.publish(args, None)
+            resolve.assert_not_called()
+
+    def test_same_schema_prealpha_to_beta_keeps_signed_lock_and_exact_selection(self):
+        tag = 'v0.1.0-beta.1'
+        fixture = SignedFixture(self, tag)
+        review = release.execute('release-review', fixture.fields)
+        saved = release.execute('release-save', fixture.fields, review)
+        snapshot = fixture.root / 'installation-release.json'
+        snapshot.write_text(json.dumps(dict(profile='web-only', tag='v0.1.0-prealpha.11', schemaHeads=publisher.HEADS)))
+        snapshot.chmod(0o600)
+        selection = release.prepare_selection(saved, str(snapshot))
+        self.assertEqual(selection.channel, 'rc')
+        output, digest = release.stage(selection)
+        files = release.read_assets(release.pin(str(output)), release.STAGE_LIMITS)
+        self.assertEqual(files['verified-lock.json'], review.assets['release-lock.json'])
+        self.assertEqual(wizard.checksum(files['stage-receipt.json']), digest)
+        receipt = json.loads(files['stage-receipt.json'])
+        self.assertEqual(receipt['selectedTag'], tag)
+        self.assertEqual(receipt['currentTag'], 'v0.1.0-prealpha.11')
+
+    def test_prealpha_11_to_beta_1_requires_signed_forward_upgrade(self):
+        # Оба комплекта подписаны одним тестовым издателем. Снимок воспроизводит
+        # подтверждённую исходную версию, а не схему выбранного обновления.
+        fixture = SignedFixture(self, 'v0.1.0-prealpha.11')
+        fixture.sign_schema(20261229000100)
+        previous = release.execute('release-review', fixture.local())
+        before = json.loads(previous.assets['release-lock.json'])['schema_heads']
+        snapshot = fixture.root / 'installation-release.json'
+        snapshot.write_text(json.dumps(dict(profile=previous.profile, tag=previous.tag, schemaHeads=before)))
+        snapshot.chmod(0o600)
+        fixture.sign_schema(20261230000400, tag='v0.1.0-beta.1', revision='b' * 40)
+        review = release.execute('release-review', fixture.fields)
+        target = release.execute('release-save', fixture.fields, review)
+        after = json.loads(target.assets['release-lock.json'])['schema_heads']
+        self.assertEqual(after, before | {'control-plane': 20261230000400})
+        self.assertEqual(release.schema_steps(previous.control_plane), (target.control_plane,))
+
+        selection = release.prepare_selection(target, str(snapshot))
+        self.assertEqual(selection.channel, 'rc')
+        with patch.object(discovery, 'describe', wraps=discovery.describe) as describe:
+            result = discovery.check('poll', dict(channel=selection.channel, tag=target.tag, snapshot=str(snapshot)))
+        self.assertEqual(describe.call_args.args[0]['status'], 'SCHEMA_CHANGE_REQUIRES_PLAN')
+        self.assertIsNone(result.selection)
+        self.assertIn(discovery.MESSAGES['SCHEMA_CHANGE_REQUIRES_PLAN'], result.summary)
+        with self.assertRaisesRegex(wizard.Rejected, '^STAGE_PLAN$'):
+            release.stage(selection)
+        self.assertEqual(list(fixture.output.iterdir()), [target.directory])
+        self.assertEqual(release.read_assets(target.target), target.assets)
+        self.assertEqual(snapshot.read_bytes(), selection.snapshot)
+
+        # «Собрать манифест обновления» сохраняет прежние задания bootstrap.
+        # Единственное новое задание применяет пять миграций в порядке их версий.
+        upgrade = release.upgrade
+        old, new, *_ = bootstrap.fixture(previous.control_plane, target.control_plane)
+        fields = dict(step=delivery.STEPS['prepare'], schema='С резервированием', directory=str(fixture.root))
+        for key, resources, signed, heads in (('previous', old, previous, before), ('target', new, target, after)):
+            data = upgrade.installation(resources)
+            self.assertEqual(data['source.sha'], signed.revision)
+            data.update({'schema-heads.json': json.dumps(heads), 'release-lock.sha256': signed.lock})
+            path = fixture.root / (key + '.yaml')
+            upgrade.write_new(path, upgrade.render_bytes(resources))
+            fields[key] = str(path)
+        plan = delivery.execute('review', fields)
+        self.assertIn('20261229000100 → 20261230000400', plan.details)
+        delivery.execute('apply', fields, plan)
+        output, = fixture.root.glob('upgrade-*.yaml')
+        self.assertIn(wizard.checksum(output.read_bytes()), delivery.execute('receipt', fields))
+        prepared = upgrade.decode_render(output.read_bytes())
+        profile, _ = upgrade.render_profile(prepared)
+        self.assertEqual(profile['schema'], upgrade.SCHEMA)
+        self.assertEqual((profile['from_schema_heads'], profile['to_schema_heads']), (before, after))
+        jobs = upgrade.completion.desired_jobs(prepared)
+        self.assertEqual(jobs[upgrade.MIGRATION]['spec']['backoffLimit'], 0)
+        self.assertEqual(jobs[upgrade.MIGRATION]['spec']['template'],
+                         upgrade.completion.desired_jobs(new)[upgrade.MIGRATION]['spec']['template'])
+        prior_jobs = upgrade.completion.desired_jobs(old)
+        for name in upgrade.PRESERVED:
+            self.assertEqual(jobs[name], prior_jobs[name])
+        steps = [(version, name) for version, name, _ in release.rehearsal.MIGRATIONS
+                 if previous.control_plane < version <= target.control_plane]
+        self.assertEqual(steps, [(20261229000200, 'wait_for_human'), (20261230000100, 'chat_text_review'),
+                                 (20261230000200, 'jira_description'), (20261230000300, 'continuation_revision'),
+                                 (20261230000400, 'workflow_journal_effect')])
+        for version, _ in steps:
+            with self.subTest(version=version), patch.dict(upgrade.EXACT_CATALOG_PROOFS):
+                del upgrade.EXACT_CATALOG_PROOFS[version]
+                with self.assertRaisesRegex(upgrade.Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
+                    delivery.execute('review', fields)
 
 
 class SchemaGuideTest(unittest.TestCase):
@@ -76,7 +200,7 @@ class SchemaGuideTest(unittest.TestCase):
         expected = (
             20261217000100, 20261217000300, 20261217000400, 20261218000100,
             20261218000200, 20261222000100, 20261222000200, 20261222000300,
-            20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100, 20261224000200, 20261229000100,
+            20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100, 20261224000200, 20261229000100, 20261230000400,
         )
         self.assertEqual(release.schema_steps(source), expected)
         upgrade = release.upgrade
@@ -102,10 +226,12 @@ class SchemaGuideTest(unittest.TestCase):
             (20261214000100, 'Прямой переход запрещён'),
             (20261223000100, 'Прямой переход запрещён'),
             (20261224000100, 'Прямой переход запрещён'),
-            (20261224000200, 'одного шага'),
+            (20261224000200, 'Прямой переход запрещён'),
             (20261228000300, 'Прямой переход запрещён'),
-            (20261228000400, 'одного шага'),
-            (20261229000100, 'совпадает'),
+            (20261228000400, 'Прямой переход запрещён'),
+            (20261229000100, 'одного шага'),
+            (20261230000300, 'одного шага'),
+            (20261230000400, 'совпадает'),
             (20261217000200, 'путь к схеме мастера не найден'),
             (release.upgrade.CURRENT_IMAGE_SCHEMA + 1, 'Не выполняйте откат'),
         ):
@@ -122,20 +248,27 @@ class SchemaGuideTest(unittest.TestCase):
                 if source == 20261223000100:
                     self.assertIn('20261224000100 → 20261224000200', details)
                     self.assertIn('129 → 130', details)
-                    self.assertEqual(release.schema_steps(source), (20261224000200, 20261229000100))
+                    self.assertEqual(release.schema_steps(source), (20261224000200, 20261229000100, 20261230000400))
                 if source == 20261224000200:
                     self.assertIn('130 → 131', details)
                     self.assertIn('выдача результатов', details)
-                    self.assertEqual(release.schema_steps(source), (20261229000100,))
+                    self.assertEqual(release.schema_steps(source), (20261229000100, 20261230000400))
                 if source == 20261228000300:
                     self.assertNotIn('130 → 131', details)
                     self.assertIn('выдачу результатов', details)
-                    self.assertEqual(release.schema_steps(source), (20261228000400, 20261229000100))
+                    self.assertEqual(release.schema_steps(source), (20261228000400, 20261229000100, 20261230000400))
+                self.assertEqual('в тестовом журнале' in details, bool(release.schema_steps(source)))
+                if source == 20261230000300:
+                    self.assertNotIn('история продолжения', details)
+                    self.assertEqual(release.schema_steps(source), (20261230000400,))
+                if source == 20261229000100:
+                    self.assertIn('ожидания решения человека', details)
+                    self.assertEqual(release.schema_steps(source), (20261230000400,))
                 if source == 20261228000400:
                     self.assertIn('локальные модели по HTTP', details)
-                    self.assertEqual(release.schema_steps(source), (20261229000100,))
+                    self.assertEqual(release.schema_steps(source), (20261229000100, 20261230000400))
                 self.assertIn('Установка и политика RPC не проверялись', details)
-                self.assertEqual('Наличие комплектов не проверялось' in details, source in (20261214000100, 20261223000100, 20261224000100, 20261228000300))
+                self.assertEqual('Наличие комплектов не проверялось' in details, source in (20261214000100, 20261223000100, 20261224000100, 20261224000200, 20261228000300, 20261228000400))
                 self.assertEqual('Если действует политика RPC 125' in details, source == 20261214000100)
                 self.assertEqual('Пробное восстановление' in details, source not in release.rehearsal.RESTORED)
                 self.assertEqual(list(fixture.output.iterdir()), [])

@@ -461,6 +461,7 @@ func (adapter *Adapter) Execute(ctx context.Context, request Request) (Result, e
 	defer cancel()
 	request.permissionEffect = nil
 	if request.PersonalCredentialAdmission && request.ResourcePermissionProfile != "" || capability.ResourceScope.Kind == "GITLAB_SCOPE" || capability.ResourceScope.Kind == "GITHUB_SCOPE" || definition.Spec.Adapter == "SENTRY" || definition.Spec.Adapter == "OBSERVABILITY" ||
+		request.Operation == integrationpackage.JiraDescriptionUpdate ||
 		definition.Metadata.Key == confluenceServerDefinition && (request.Operation == "confluence.page.comment.create" || request.Operation == confluenceInlineCreate) {
 		request.permissionEffect = &permissionEffectObservation{}
 	}
@@ -505,7 +506,7 @@ func (adapter *Adapter) Recover(ctx context.Context, request Request) (Result, e
 	if err != nil {
 		return Result{}, err
 	}
-	if (definition.Metadata.Key == jiraServerDefinition && (request.Operation == "jira.issue.create" || request.Operation == "jira.issue.comment.write")) ||
+	if (definition.Metadata.Key == jiraServerDefinition && (request.Operation == "jira.issue.create" || request.Operation == "jira.issue.comment.write" || request.Operation == integrationpackage.JiraDescriptionUpdate)) ||
 		(definition.Metadata.Key == confluenceServerDefinition && (request.Operation == "confluence.page.create" || request.Operation == "confluence.page.update")) {
 		ctx, cancel := context.WithTimeout(ctx, time.Duration(capability.Execution.TimeoutSeconds)*time.Second)
 		defer cancel()
@@ -559,6 +560,13 @@ func validateExecutionResult(capability integrationpackage.Capability, request R
 		return Result{}, err
 	}
 	canonicalOutput, err := capability.ValidateOutput([]byte(result.Summary))
+	if err == nil && len(canonicalOutput) > maximumResponseBytes && request.DefinitionKey == jiraServerDefinition &&
+		capability.Operation == "jira.issue.read" && request.Input["for_description_update"] == true {
+		var source map[string]string
+		if err = json.Unmarshal(canonicalOutput, &source); err == nil {
+			canonicalOutput, err = jiraDescriptionJSON(source)
+		}
+	}
 	if err != nil {
 		if capability.Risk != "READ" {
 			return Result{}, &UnknownOutcomeError{stage: "response_validation"}

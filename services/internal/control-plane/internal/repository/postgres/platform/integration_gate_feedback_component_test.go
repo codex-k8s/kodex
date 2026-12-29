@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -103,14 +104,52 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 	}
 	execute(t, command.ChangeIntegrationGrant, owner, "grant", &currentConnection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, CapabilityKey: "github.pull_request.review.create", AgentRef: agent.Ref, Enabled: true, ApprovalPolicy: "HUMAN_EACH_EFFECT"})
 	previousInvocation := ""
-	for _, decision := range []string{"APPROVE", "APPROVE_FAILED", "REJECT", "CANCEL", "CANCEL_WITH_PENDING_WRITE", "CANCEL_WITH_UNKNOWN_WRITE", "EMPTY_REJECT", "TERMINAL", "APPROVE_LONG_INLINE", "APPROVE_LARGE", "APPROVE_EARLY_ALIAS", "APPROVE_NEW_INTENT", "APPROVE_UNKNOWN_ALIAS", "EXPIRED_ALIAS"} {
+	for _, decision := range []string{"NO_GATE", "APPROVE_EVICTED", "APPROVE_EVICTED_CONTINUATION", "APPROVE_EVICTED_CONTINUATION_FAILED", "APPROVE_LOST_WRITER", "APPROVE_THEN_LOST_WRITER", "APPROVE_LOST_WRITER_LIVE", "APPROVE_THEN_TIMEOUT", "APPROVE_THEN_EXITED", "APPROVE_INTERRUPTED", "APPROVE_LATE_CHECKPOINT", "APPROVE", "APPROVE_STOPPED", "APPROVE_THEN_STOPPED", "APPROVE_THEN_COMPLETE", "APPROVE_FAILED", "REJECT", "CANCEL", "CANCEL_WITH_PENDING_WRITE", "CANCEL_WITH_UNKNOWN_WRITE", "EMPTY_REJECT", "TERMINAL", "APPROVE_LONG_INLINE", "APPROVE_LARGE", "APPROVE_EARLY_ALIAS", "APPROVE_NEW_INTENT", "APPROVE_UNKNOWN_ALIAS", "EXPIRED_ALIAS", "APPROVE_REVOKED", "APPROVE_REVOKED_STOPPED", "APPROVE_REVOKED_EARLY"} {
 		t.Run(decision, func(t *testing.T) {
-			run := execute(t, command.LaunchRun, owner, decision+"-run", nil, command.LaunchRunInput{ProjectRef: project.Ref, Title: "Feedback effect", Task: "Preserve canonical input", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
-			claimed := execute(t, command.ClaimExecution, worker, decision+"-origin", nil, command.LeaseInput{WorkloadInstance: "feedback-runtime", Limit: 1}).RuntimeItems
+			actor := owner
+			var launch *entity.AccessBinding
+			if strings.HasPrefix(decision, "APPROVE_REVOKED") {
+				var subject string
+				access := entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref}
+				actor, subject = previewAuthorityActor(t, ctx, r, service, owner, "feedback-author-"+decision, []string{"project.view", "agent.view", "run.view", "gate.resolve"}, access)
+				launch = previewAuthorityGrant(t, ctx, service, owner, "feedback-launch-"+decision, subject, []string{"agent.launch"}, access)
+				previewAuthorityGrant(t, ctx, service, owner, "feedback-integration-"+decision, subject, []string{"integration.view", "integration.manage"}, entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "INTEGRATION", ResourceRef: connection.Ref})
+			}
+			run := execute(t, command.LaunchRun, actor, decision+"-run", nil, command.LaunchRunInput{ProjectRef: project.Ref, Title: "Feedback effect", Task: "Preserve canonical input", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
+			claim := func(key string) []map[string]any {
+				t.Helper()
+				return execute(t, command.ClaimExecution, worker, decision+key, nil, command.LeaseInput{WorkloadInstance: "feedback-runtime", Limit: 1}).RuntimeItems
+			}
+			lostWriter := strings.Contains(decision, "LOST_WRITER")
+			if strings.HasPrefix(decision, "APPROVE_EVICTED_CONTINUATION") || decision == "APPROVE_LOST_WRITER_LIVE" {
+				first := claimComponentExecution(t, ctx, service, worker, run.Ref, decision+"-first")
+				completeClaimedExecution(t, ctx, service, worker, first, decision+"-first", false)
+				run = execute(t, command.AddSessionTurn, actor, decision+"-second", nil, command.SessionTurnInput{
+					SessionRef: run.SessionRef, RunRef: run.Ref, Task: "Write once after approval.",
+				}).Run
+				if !lostWriter {
+					claim = preparedGateContinuation(t, ctx, r, service, worker, run, stringMap(first, "runtimeRevisionRef"))
+				}
+			}
+			claimed := claim("-origin")
 			if len(claimed) != 1 {
 				t.Fatal("origin was not claimed")
 			}
 			origin := claimed[0]
+			if lostWriter {
+				current, err := service.GetRun(ctx, owner, run.Ref)
+				if err != nil || current.SessionReadiness == nil || current.SessionReadiness.Reason == "WORKSPACE_WRITER_UNCONFIRMED" || origin["workspaceStorage"] != nil {
+					t.Fatal("expected a live writer without managed workspace", err)
+				}
+			}
+			if decision == "NO_GATE" {
+				completion := gateInterruptionFixture(origin, "i18n:RUNTIME_ENVIRONMENT_EVICTED")
+				result := execute(t, command.CompleteExecution, worker, decision+"-evicted", nil, completion)
+				if result.Run == nil || result.Run.State != "FAILED" || result.Run.SafeErrorCode != completion.SafeErrorCode {
+					t.Fatal("eviction without an outstanding approval requeued a turn")
+				}
+				return
+			}
 			request := map[string]string{"run_ref": run.Ref, "node_ref": stringMap(origin, "nodeRef"), "connection_ref": connection.Ref, "capability_key": "github.pull_request.review.create", "idempotency_key": "feedback-effect-" + decision}
 			bounded := map[string]any{"pull_request_number": 1, "sha": strings.Repeat("a", 40), "body": "Fixture review", "event": "COMMENT"}
 			invocation, err := service.ResolveIntegrationInvocation(ctx, worker, request, bounded)
@@ -198,11 +237,58 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 			completeOrigin := func() {
 				execute(t, command.CompleteExecution, worker, decision+"-complete-origin", nil, command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(origin), LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"), Success: true, ResultSummary: "Waiting for owner", Usage: turnUsageFixture()})
 			}
-			early := decision == "APPROVE_EARLY_ALIAS" || decision == "APPROVE_NEW_INTENT" || decision == "APPROVE_UNKNOWN_ALIAS"
-			if !early {
+			early := decision == "APPROVE_REVOKED_EARLY" || decision == "APPROVE_EARLY_ALIAS" || decision == "APPROVE_NEW_INTENT" || decision == "APPROVE_UNKNOWN_ALIAS"
+			interruption := map[string]string{
+				"APPROVE_EVICTED_CONTINUATION":        "i18n:RUNTIME_ENVIRONMENT_EVICTED",
+				"APPROVE_EVICTED_CONTINUATION_FAILED": "i18n:RUNTIME_ENVIRONMENT_EVICTED",
+				"APPROVE_EVICTED":                     "i18n:RUNTIME_ENVIRONMENT_EVICTED", "APPROVE_THEN_TIMEOUT": runtimeTimeoutSummary,
+				"APPROVE_THEN_EXITED": "i18n:RUNTIME_WORKLOAD_EXITED", "APPROVE_INTERRUPTED": runtimeInterruptedSummary,
+				"APPROVE_LATE_CHECKPOINT": "i18n:RUNTIME_PROVIDER_UNAVAILABLE",
+			}[decision]
+			if lostWriter {
+				interruption = "i18n:RUNTIME_ENVIRONMENT_EVICTED"
+			}
+			stopped := decision == "APPROVE_STOPPED" || decision == "APPROVE_REVOKED_STOPPED" || decision == "APPROVE_THEN_STOPPED" || interruption != ""
+			stopRuntime := func() {
+				f := &workflowRecoveryRegression{t: t, ctx: ctx, pool: pool, repository: r, service: service, owner: owner, worker: worker, runRef: run.Ref}
+				if interruption != "" {
+					completion := gateInterruptionFixture(origin, interruption)
+					if lostWriter {
+						completion.NativeSession = nil
+					}
+					if decision == "APPROVE_LATE_CHECKPOINT" {
+						completion.NativeSession, completion.SafeErrorCode = nil, "PROVIDER_UNAVAILABLE"
+					}
+					for range 2 {
+						result := execute(t, command.CompleteExecution, worker, decision+"-interruption", nil, completion)
+						if result.Run == nil || result.Run.SafeErrorCode != "" || result.Run.State == "FAILED" {
+							t.Fatal("physical interruption closed the active session")
+						}
+					}
+					if decision == "APPROVE_LATE_CHECKPOINT" {
+						pending, err := service.GetOwnerGate(ctx, actor, stringMap(invocation, "gateRef"))
+						if err != nil || pending.State != "OPEN" || len(f.claims("feedback-no-checkpoint")) != 0 {
+							t.Fatal("missing initial checkpoint dropped the approval or issued another writer", err)
+						}
+						completion.NativeSession = nativeCheckpointForClaimFixture(origin)
+						late := execute(t, command.CompleteExecution, worker, decision+"-late-checkpoint", nil, completion)
+						if late.Runtime["nativeCheckpointRecorded"] != true {
+							t.Fatal("late checkpoint was not saved while waiting")
+						}
+					}
+				} else {
+					f.stopExpiredWorkflowWriters("feedback-stopped-"+decision, origin)
+				}
+				if claims := f.claims("feedback-wait-decision-" + decision); len(claims) != 0 {
+					t.Fatal("stopped session resumed before the approved action settled")
+				}
+			}
+			if stopped && !strings.HasPrefix(decision, "APPROVE_THEN_") {
+				stopRuntime()
+			} else if !early && !stopped && decision != "APPROVE_THEN_COMPLETE" {
 				completeOrigin()
 			}
-			gate, err := service.GetOwnerGate(ctx, owner, stringMap(invocation, "gateRef"))
+			gate, err := service.GetOwnerGate(ctx, actor, stringMap(invocation, "gateRef"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -276,14 +362,95 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				}
 				return
 			}
-			if err := mutate(owner, "feedback-stale-"+decision, gate.Version+1); !errors.Is(err, errs.ErrVersionMismatch) {
+			if err := mutate(actor, "feedback-stale-"+decision, gate.Version+1); !errors.Is(err, errs.ErrVersionMismatch) {
 				t.Fatalf("stale decision accepted: %v", err)
 			}
-			resolved := execute(t, command.ResolveOwnerGate, owner, decision+"-resolve", &gate.Version, payload)
+			resolved := execute(t, command.ResolveOwnerGate, actor, decision+"-resolve", &gate.Version, payload)
 			if resolved.Gate.DecisionComment != comment || resolved.Gate.Version != gate.Version+1 {
 				t.Fatal("owner gate lost exact decision")
 			}
-			execute(t, command.ResolveOwnerGate, owner, decision+"-resolve", &gate.Version, payload)
+			execute(t, command.ResolveOwnerGate, actor, decision+"-resolve", &gate.Version, payload)
+			if launch != nil {
+				execute(t, command.RevokeAccessBinding, owner, decision+"-revoke-launch", &launch.Version, command.AccessBindingInput{BindingRef: launch.Ref})
+				for range 2 {
+					if work, err := service.ClaimIntegrationInvocations(ctx, gateway, "feedback-revoked", 1); err != nil || len(work) != 0 {
+						t.Fatalf("revoked agent launch admitted %d leases: %v", len(work), err)
+					}
+				}
+				state, err := service.GetIntegrationInvocation(ctx, worker, stringMap(invocation, "invocationRef"))
+				if err != nil || stringMap(state, "state") != "FAILED" || stringMap(state, "safeErrorCode") != integrationNotStarted || stringMap(state, "effectReceiptRef") != "" {
+					t.Fatal("revocation left an approved action unsettled", err)
+				}
+				wantState := "FAILED"
+				if early {
+					// The still running turn can report the refusal without a new launch.
+					// Текущий ход сообщает об отказе без выдачи новой аренды модели.
+					completeOrigin()
+					wantState = "SUCCEEDED"
+				}
+				models := execute(t, command.ClaimExecution, worker, decision+"-resume", nil, command.LeaseInput{WorkloadInstance: "feedback-runtime", Limit: 1}).RuntimeItems
+				current, err := service.GetRun(ctx, actor, run.Ref)
+				if err != nil || len(models) != 0 || current.State != wantState {
+					t.Fatalf("revoked run did not close: models=%d state=%s error=%v", len(models), current.State, err)
+				}
+				return
+			}
+			if stopped && strings.HasPrefix(decision, "APPROVE_THEN_") {
+				stopRuntime()
+			} else if decision == "APPROVE_THEN_COMPLETE" {
+				completeOrigin()
+			}
+			if lostWriter {
+				ref := stringMap(invocation, "invocationRef")
+				for range 2 {
+					if work, err := service.ClaimIntegrationInvocations(ctx, gateway, "feedback-stale-writer", 1); err != nil || len(work) != 0 {
+						t.Fatal("unconfirmed writer authorized an effect", err)
+					}
+				}
+				pending, err := service.GetIntegrationInvocation(ctx, worker, ref)
+				if err != nil || stringMap(pending, "state") != "READY" || stringMap(pending, "effectReceiptRef") != "" {
+					t.Fatal("lost writer manufactured an integration result", err)
+				}
+				held, err := service.GetRun(ctx, actor, run.Ref)
+				if err != nil || held.State != "RUNNING" || !slices.Contains(held.NextActions, "CANCEL") || held.SessionReadiness == nil {
+					t.Fatal("interrupted run cannot be cancelled", err)
+				}
+				if held.SessionReadiness.Reason != "WORKSPACE_WRITER_UNCONFIRMED" {
+					t.Errorf("missing writer reason after approval: %s", held.SessionReadiness.Reason)
+				}
+				for range 2 {
+					execute(t, command.CancelRun, actor, decision+"-cancel", &held.Version, command.RunCommandInput{RunRef: run.Ref})
+					assertIntegrationCancelGraph(t, ctx, pool, ref, run.Ref, "CANCELLED")
+				}
+				assertWorkspaceRetryBlocked(t, ctx, service, actor, *run, "WORKSPACE_WRITER_UNCONFIRMED")
+				// Only the original writer can return its checkpoint after cancellation.
+				// Releasing custody must never restore the cancelled write.
+				// Даже после отмены только исходный исполнитель может вернуть историю.
+				// Снимок снимает блокировку, но не восстанавливает отменённую запись.
+				late := gateInterruptionFixture(origin, interruption)
+				wrong := late
+				wrong.Generation++
+				if _, err := service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker,
+					Mutation: value.Mutation{IdempotencyKey: decision + "-wrong-generation"}, Payload: wrong}); !errors.Is(err, errs.ErrForbidden) {
+					t.Fatal("foreign generation settled an expired writer", err)
+				}
+				for range 2 {
+					saved := execute(t, command.CompleteExecution, worker, decision+"-late-checkpoint", nil, late)
+					if saved.Runtime["nativeCheckpointRecorded"] != true {
+						t.Fatal("late checkpoint missing after cancel")
+					}
+				}
+				closed, err := service.GetRun(ctx, actor, run.Ref)
+				if err != nil || closed.State != "CANCELLED" || closed.SessionReadiness == nil ||
+					closed.SessionReadiness.Reason != "NO_SESSION_BLOCKER" || !slices.Contains(closed.NextActions, "RETRY") {
+					t.Fatal("writer custody not cleared after exact late checkpoint", err)
+				}
+				assertIntegrationCancelGraph(t, ctx, pool, ref, run.Ref, "CANCELLED")
+				if work, err := service.ClaimIntegrationInvocations(ctx, gateway, "feedback-cancelled", 1); err != nil || len(work) != 0 {
+					t.Fatal("late checkpoint restored an external action", err)
+				}
+				return
+			}
 			if strings.HasPrefix(decision, "CANCEL_WITH_") {
 				secondGate, err := service.GetOwnerGate(ctx, owner, stringMap(pendingWrite, "gateRef"))
 				if err != nil {
@@ -363,11 +530,11 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				if decision == "APPROVE_UNKNOWN_ALIAS" {
 					completion.UnknownOutcome = true
 					completion.SafeErrorCode = "INTEGRATION_OUTCOME_UNKNOWN"
-				} else if decision != "APPROVE_FAILED" {
+				} else if decision != "APPROVE_FAILED" && decision != "APPROVE_EVICTED_CONTINUATION_FAILED" {
 					summary := `{"fixture":"exact provider result, not owner instructions"}`
-					if decision == "APPROVE_LONG_INLINE" || decision == "APPROVE_LARGE" {
+					if decision == "APPROVE_LONG_INLINE" || decision == "APPROVE_LARGE" || decision == "APPROVE_EVICTED" {
 						repeat := 700
-						if decision == "APPROVE_LARGE" {
+						if decision != "APPROVE_LONG_INLINE" {
 							repeat = 5000
 						}
 						summary = string(asJSON(map[string]any{"body": strings.Repeat("Synthetic ", repeat) + "🧪 конец", "object_id": "fixture-tail-after-4000", "version": 2}))
@@ -384,6 +551,37 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				}
 				execute(t, command.CompleteIntegrationInvocation, gateway, decision+"-effect", nil, completion)
 				execute(t, command.CompleteIntegrationInvocation, gateway, decision+"-effect", nil, completion)
+				if stopped {
+					if extra, err := service.ClaimIntegrationInvocations(ctx, gateway, "feedback-stopped-check", 1); err != nil || len(extra) != 0 {
+						t.Fatal("stopped session received a second external lease", err)
+					}
+					resumed := claim("-resume")
+					if len(resumed) != 1 || stringMap(resumed[0], "nodeRef") != stringMap(origin, "nodeRef") || runtimeRevisionMapInt64(resumed[0], "generation") <= runtimeRevisionMapInt64(origin, "generation") {
+						t.Fatal("stopped ordinary session did not resume at a fresh generation")
+					}
+					expected := integrationContinuationSnapshot{
+						InvocationRef: stringMap(invocation, "invocationRef"), State: "FAILED", SafeErrorCode: completion.SafeErrorCode,
+						OwnerDecision: integrationContinuationDecision{GateRef: gate.Ref, GateVersion: resolved.Gate.Version, Decision: actualDecision, Comment: comment},
+					}
+					if completion.Success {
+						stored, err := service.GetIntegrationInvocation(ctx, worker, expected.InvocationRef)
+						if err != nil || stringMap(stored, "effectReceiptRef") == "" {
+							t.Fatal("terminal success lost the original receipt", err)
+						}
+						expected.State, expected.ReceiptRef = "SUCCEEDED", stringMap(stored, "effectReceiptRef")
+					}
+					assertResumedIntegrationFeedback(t, origin, resumed[0], expected)
+					origin = resumed[0]
+					completeOrigin()
+					if extra, err := service.ClaimIntegrationInvocations(ctx, gateway, "feedback-after-resume", 1); err != nil || len(extra) != 0 {
+						t.Fatal("resumed session received a second external lease", err)
+					}
+					current, err := service.GetRun(ctx, owner, run.Ref)
+					if err != nil || current.State != "SUCCEEDED" {
+						t.Fatal("resumed session did not finish its original run", err)
+					}
+					return
+				}
 			} else {
 				work, err := service.ClaimIntegrationInvocations(ctx, gateway, "feedback-gateway", 1)
 				if err != nil || len(work) != 0 {
@@ -536,5 +734,54 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				previousInvocation = snapshot.InvocationRef
 			}
 		})
+	}
+}
+
+// integrationGateFeedbackNoticesQuery checks the full admitted revision chain of a single
+// continuation attempt, including the message actually delivered to each revision.
+// integrationGateFeedbackNoticesQuery проверяет цепочку допущенных ревизий одной попытки
+// продолжения, включая фактическое сообщение для каждой ревизии.
+//
+//go:embed testdata/sql/integration_gate_feedback_notices.sql
+var integrationGateFeedbackNoticesQuery string
+
+// preparedGateContinuation admits both generations of the second turn through the broker.
+// The interrupted writer must leave its notice intact, and each admission replay must be idempotent.
+// preparedGateContinuation допускает оба поколения второго хода через брокера.
+// Уведомление прерванного исполнителя сохраняется, а повтор допуска остаётся идемпотентным.
+func preparedGateContinuation(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service,
+	worker value.Principal, run *entity.Run, previous string,
+) func(string) []map[string]any {
+	t.Helper()
+	const instance = "feedback-runtime"
+	trusted, broker, handoff := preparedWriterHandoff(t, ctx, repository, service, worker, instance, run.Ref, run.SessionRef)
+	var first string
+	return func(key string) []map[string]any {
+		t.Helper()
+		index := 1
+		if key == "-resume" {
+			index = 2
+		}
+		item := handoff(index)
+		input := preparedWriterProjectionInput(item, instance)
+		if item["nativeSession"] == nil || stringMap(item, "continuationNoticeDigest") == "" {
+			t.Fatal("second turn did not retain the native checkpoint and continuation notice")
+		}
+		projection, err := trusted.ResolveRuntimeCredentialProjection(ctx, broker, input)
+		if err != nil || projection.ProviderCredential.AccountRef == "" {
+			t.Fatalf("credential admission for continuation generation %d: %v", index, err)
+		}
+		replay, err := trusted.ResolveRuntimeCredentialProjection(ctx, broker, input)
+		if err != nil || !sameProviderBinding(replay.ProviderCredential, projection.ProviderCredential) {
+			t.Fatal("credential admission replay changed the provider binding", err)
+		}
+		if index == 1 {
+			first = input.RuntimeRevisionRef
+		}
+		var valid bool
+		if err := repository.pool.QueryRow(ctx, integrationGateFeedbackNoticesQuery, previous, first, input.RuntimeRevisionRef, index).Scan(&valid); err != nil || !valid {
+			t.Fatalf("unexpected continuation notice chain after admission %d: %v", index, err)
+		}
+		return []map[string]any{item}
 	}
 }

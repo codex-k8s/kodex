@@ -835,6 +835,14 @@ func castGate(value entity.OwnerGate) *controlplanev1.OwnerGate {
 		gate.DecidedBy = &controlplanev1.UserSummary{DisplayName: value.ResolvedByName}
 	}
 	gate.KubernetesChild = child
+	if review := value.TextReview; review != nil {
+		if child != nil || value.IntegrationIntent != nil || value.ReworkPlan != nil || value.ScopeKind != "PROJECT" {
+			return nil
+		}
+		gate.TextReview = &controlplanev1.ChatTextReview{RequestTurnRef: review.RequestTurnRef, SourceTurnRef: review.SourceTurnRef,
+			SourceMessageRef: review.SourceMessageRef, Revision: review.Revision, FirstLine: review.FirstLine, LastLine: review.LastLine,
+			Sha256: review.SHA256, Markdown: review.Markdown}
+	}
 	gate.SourceAttachmentSetRef = value.SourceAttachmentSetRef
 	gate.ScopeKind = runtimeSecretScopeKind(value.ScopeKind)
 	gate.OrganizationRef = value.OrganizationRef

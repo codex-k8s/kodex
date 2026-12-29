@@ -7,7 +7,11 @@ import type {
   RoleImageBuild,
   RoleImageRecipeRevision,
 } from "@/shared/api/generated/openapi/types.gen";
-import { revisionSource, sourceEnvironment } from "./source-layers";
+import {
+  revisionSource,
+  sourceEnvironment,
+  reviewDockerfileBase,
+} from "./source-layers";
 import RoleImageSourceLayers from "./RoleImageSourceLayers.vue";
 
 vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
@@ -181,5 +185,76 @@ describe("Исходники образа", () => {
     ]) {
       expect(revisionSource(revision, candidates)).toBeUndefined();
     }
+  });
+});
+
+describe("Обновление базы многостадийного рецепта", () => {
+  const next = "ghcr.io/codex-k8s/kodex/agent-runner@" + digest;
+  const template = "FROM " + next + "\n";
+  it.each(["mirror.invalid:5000", "ghcr.io/codex-k8s"])(
+    "меняет только прямые ссылки из %s",
+    (host) => {
+      const previous = host + "/kodex/agent-runner@sha256:" + "b".repeat(64);
+      const recipe = (base: string) =>
+        [
+          "# " + previous,
+          "FROM " + base + " AS build",
+          "RUN echo " + previous,
+          "FROM Build",
+          "from  " + base + " as final",
+          "",
+        ].join("\n");
+      const result = reviewDockerfileBase(recipe(previous), template);
+      expect(result).toEqual({
+        changed: true,
+        update: { previous, next, source: recipe(next) },
+      });
+      expect(reviewDockerfileBase(recipe(next), template)).toEqual({
+        changed: false,
+      });
+    },
+  );
+  it("отличает переносимую ссылку от изменения дайджеста и не разрешает иной реестр", () => {
+    const mirror = "mirror.invalid:5000/kodex/agent-runner@" + digest;
+    const source = (image: string) =>
+      `FROM ${image} AS build\nRUN echo ${mirror}\nFROM build\nFROM ${image}\n`;
+    expect(reviewDockerfileBase(source(mirror), template)).toEqual({
+      changed: true,
+      portable: true,
+      update: { previous: mirror, next, source: source(next) },
+    });
+    expect(reviewDockerfileBase(source(mirror), "FROM " + mirror)).toEqual({
+      changed: false,
+    });
+    expect(
+      reviewDockerfileBase(source("other.invalid/image@" + digest), template),
+    ).toEqual({ changed: true });
+    expect(
+      reviewDockerfileBase(source(mirror) + "FROM unknown:latest\n", template),
+    ).toEqual({ changed: true });
+    expect(
+      reviewDockerfileBase(source(mirror) + "RUN <<END\ntrue\nEND\n", template),
+    ).toEqual({ changed: true, portable: true });
+  });
+  it("обнаруживает чужую промежуточную стадию и сохраняет без правки текст скрипта", () => {
+    expect(
+      reviewDockerfileBase(
+        template + "FROM unknown:latest\n" + template,
+        template,
+      ),
+    ).toEqual({ changed: true });
+    expect(
+      reviewDockerfileBase(
+        template + "RUN <<END\nFROM unknown:latest\nEND\n",
+        template,
+      ),
+    ).toEqual({ changed: false });
+    expect(
+      reviewDockerfileBase(
+        template.replace(digest, "sha256:" + "b".repeat(64)) +
+          "RUN <<END\ntrue\nEND\n",
+        template,
+      ),
+    ).toEqual({ changed: true });
   });
 });

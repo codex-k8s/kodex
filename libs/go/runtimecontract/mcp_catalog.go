@@ -64,6 +64,9 @@ func RuntimeMCPToolNames(input RunnerInput) []string {
 		return nil
 	}
 	result := []string{"propose_run_metadata"}
+	if RuntimeTextReviewAvailable(input) {
+		result = append(result, TextReviewTool)
+	}
 	if RuntimeWorkspaceToolsAvailable(input) {
 		result = append(result, WorkspacePolicyTool)
 	}

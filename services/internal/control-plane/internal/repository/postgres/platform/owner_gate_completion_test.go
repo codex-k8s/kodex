@@ -54,7 +54,7 @@ func (reader *gateCompletionReader) QueryRow(_ context.Context, query string, ar
 		case query == queryOwnerGateScope:
 			*dest[0].(*string), *dest[1].(*string), *dest[2].(*string) = "PROJECT", "org_fixture", "prj_fixture"
 		case query == queryOwnerGateIntent:
-			if len(dest) != 22 {
+			if len(dest) != 24 {
 				reader.t.Fatal("existing intent projection shape changed")
 			}
 			for _, value := range dest {

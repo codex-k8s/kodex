@@ -542,7 +542,7 @@ class ImageUpgradeTests(unittest.TestCase):
     def test_room_bundle_matches_all_independent_catalog_measurements(self):
         directory = Path(__file__).resolve().parents[2] / 'services/internal/control-plane/internal/repository/postgres/platform/testdata'
         previous = None
-        for name in ('chat_shares', 'chat_overview', 'private_files', 'chat_rooms', 'support_views', 'chat_room_outputs', 'local_model_providers'):
+        for name in ('chat_shares', 'chat_overview', 'private_files', 'chat_rooms', 'support_views', 'chat_room_outputs', 'local_model_providers', 'workflow_gate_pause', 'chat_text_review', 'jira_description', 'continuation_revision', 'workflow_journal_effect'):
             with self.subTest(name=name):
                 measured = json.loads((directory / f'{name}_catalog.json').read_bytes())
                 version = measured['version']
@@ -552,11 +552,20 @@ class ImageUpgradeTests(unittest.TestCase):
                 if previous:
                     self.assertEqual(upgrade.EXACT_CATALOG_FORWARD[version], (previous,))
                 previous = version
-        self.assertEqual(upgrade.combined_predecessor(previous), upgrade.CHAT_SHARING_IMAGE_SCHEMA)
+        self.assertEqual(upgrade.combined_predecessor(upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA), upgrade.CHAT_SHARING_IMAGE_SCHEMA)
         self.assertEqual(previous, upgrade.CURRENT_IMAGE_SCHEMA)
 
     def test_each_schema_requires_its_proved_predecessor(self):
         for target, predecessor, skipped in (
+            (upgrade.WORKFLOW_JOURNAL_EFFECT_SCHEMA, upgrade.CONTINUATION_REVISION_SCHEMA, upgrade.JIRA_DESCRIPTION_SCHEMA),
+            (upgrade.WORKFLOW_JOURNAL_EFFECT_SCHEMA, upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA, upgrade.CHAT_ROOM_OUTPUTS_SCHEMA),
+            (upgrade.CONTINUATION_REVISION_SCHEMA, upgrade.JIRA_DESCRIPTION_SCHEMA, upgrade.CHAT_ROOM_OUTPUTS_SCHEMA),
+            (upgrade.CONTINUATION_REVISION_SCHEMA, upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA, upgrade.CHAT_ROOM_OUTPUTS_SCHEMA),
+            (upgrade.JIRA_DESCRIPTION_SCHEMA, upgrade.CHAT_TEXT_REVIEW_SCHEMA, upgrade.CHAT_ROOM_OUTPUTS_SCHEMA),
+            (upgrade.JIRA_DESCRIPTION_SCHEMA, upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA, upgrade.CHAT_ROOM_OUTPUTS_SCHEMA),
+            (upgrade.CHAT_TEXT_REVIEW_SCHEMA, upgrade.GATE_PAUSE_SCHEMA, upgrade.CHAT_ROOM_OUTPUTS_SCHEMA),
+            (upgrade.CHAT_TEXT_REVIEW_SCHEMA, upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA, upgrade.CHAT_ROOM_OUTPUTS_SCHEMA),
+            (upgrade.GATE_PAUSE_SCHEMA, upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA, upgrade.CHAT_ROOM_OUTPUTS_SCHEMA),
             (upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA, upgrade.CHAT_ROOM_OUTPUTS_SCHEMA, upgrade.SUPPORT_VIEWS_SCHEMA),
             (upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA, upgrade.CHAT_SHARING_IMAGE_SCHEMA, upgrade.PROBE_IMAGE_SCHEMA),
             (upgrade.CHAT_ROOM_OUTPUTS_SCHEMA, upgrade.SUPPORT_VIEWS_SCHEMA, upgrade.CHAT_ROOMS_SCHEMA),

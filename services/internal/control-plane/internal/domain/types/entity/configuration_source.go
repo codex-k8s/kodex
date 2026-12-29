@@ -1,6 +1,9 @@
 package entity
 
-import "time"
+import (
+	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
+	"time"
+)
 
 const (
 	// ConfigurationSourceQueued marks Git-source synchronization waiting for an owner-issued work claim.
@@ -84,7 +87,15 @@ type ManagedConfigurationGitSource struct {
 	Version, Generation                                           int64
 	SyncedAt                                                      *time.Time
 	PreviewConfigurationVersion                                   int64                        `json:",omitempty"`
+	Catalog                                                       *IntegrationGitCatalog       `json:",omitempty"`
 	Preview                                                       *IntegrationGitSourcePreview `json:",omitempty"`
+}
+
+// IntegrationGitCatalog exposes index provenance and file pins without credentials or manifest bytes.
+// IntegrationGitCatalog передаёт происхождение индекса и привязки файлов без реквизитов и байтов манифеста.
+type IntegrationGitCatalog struct {
+	Ref, CommitSHA, RawContentSHA256 string
+	Entries                          []integrationpackage.CatalogEntry
 }
 
 // IntegrationGitSourcePreview exposes verified provenance and declared access without carrying the manifest or credential values.
@@ -131,5 +142,6 @@ type ManagedConfigurationSourceWork struct {
 	PublicConfiguration                                            map[string]any
 	CredentialRevision                                             IntegrationCredentialRevision
 	DefinitionPackage                                              []byte
-	PreviewOnly                                                    bool `json:",omitempty"`
+	CatalogEntry                                                   *integrationpackage.CatalogEntry `json:",omitempty"`
+	PreviewOnly                                                    bool                             `json:",omitempty"`
 }

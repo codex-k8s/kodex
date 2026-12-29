@@ -18,7 +18,7 @@ import ssh_qualification_profile
 import image_policy_inputs
 from deployment_profile import (
     Rejected, require, https_endpoint, read_render_profile, require_web_only_target,
-    verify_proxy_controller, verify_proxy_pods,
+    verify_proxy_controller, verify_proxy_pods, safe_render_documents,
 )
 
 
@@ -224,7 +224,7 @@ def main():
         raw = Path(args.render).read_bytes()
         require(len(raw) <= 32 * 1024 * 1024 and hashlib.sha256(raw).hexdigest() == args.sha256,
                 "RENDER_DIGEST_MISMATCH")
-        resources = list(filter(None, yaml.safe_load_all(raw)))
+        resources = list(filter(None, safe_render_documents(raw)))
         require_web_only_target(resources, rejection="INSTALL_TARGET_PROFILE_REJECTED")
         provider_sandbox_profile.validate_render(resources)
         ssh_identity_profile.validate_render(resources)

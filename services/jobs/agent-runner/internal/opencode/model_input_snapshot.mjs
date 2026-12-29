@@ -6,16 +6,29 @@ const maximumNodes = 100_000;
 const maximumCaptureBytes = 2 * 1024 * 1024;
 const chunkBytes = 32 * 1024;
 const sensitiveName = /^(?:authorization|proxyauthorization|cookie|setcookie|apikey|xapikey|token|bottoken|accesstoken|refreshtoken|sessiontoken|idtoken|password|passwd|secret|clientsecret|privatekey|credentials?|signature|kodexdiagnosticsecret)$/;
-const sensitivePart = /\b(?:(?:authorization|proxy[_ -]?authorization|api[_ -]?key|(?:access|refresh|bot|session|id)[_ -]?token|password|passwd|credentials?|client[_ -]?secret|secret|kodex[_ -]?diagnostic[_ -]?secret)\s*[:=]\s*)(?:(?:Bearer|Basic)\s+)?(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s,;\]}]+)|\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+\/=:-]+|\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{12,})\b|-----BEGIN [^-]+PRIVATE KEY-----[\s\S]*?-----END [^-]+PRIVATE KEY-----/giu;
-const quotedValue = /(["'])([a-z0-9._ -]{1,60})\1(\s*:\s*)("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*')/giu;
+const sensitivePart = /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+\/=:-]+|\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{12,})\b/giu;
+const privateKeyBlock = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/giu;
+// Параметры ссылок обрабатываются отдельно, чтобы сохранить соседние открытые поля.
+const credentialName = /(?:[a-z][a-z0-9_]{0,62}_)?(?:authorization|proxy[ ._-]?authorization|cookie|set[ ._-]?cookie|(?:x[ ._-]?)?api[ ._-]?key|(?:(?:access|refresh|bot|session|id)[ ._-]?)?token|password|passwd|(?:client[ ._-]?)?secret|secret[ ._-]?access[ ._-]?key|private[ ._-]?key|credentials?|signature|kodex[ ._-]?diagnostic[ ._-]?secret)/.source;
+const credentialField = new RegExp("^" + credentialName + "$", "iu");
+// Незакрытая кавычка означает обрыв ответа. Скрываем весь остаток поля, включая последний обратный слеш.
+const quotedCredential = /(?:"(?:[^"\\]|\\[\s\S])*(?:"|\\?$)|'(?:[^'\\]|\\[\s\S])*(?:'|\\?$))/.source;
+const secretAssignment = new RegExp(/(^|[^?&\w])/.source + credentialName +
+  /\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?/.source + "(?:" + quotedCredential + "|(?:\\[REDACTED\\]|[^\\s,;}\\]]+))", "giu");
+const quotedValue = new RegExp("([\"']" + credentialName + "[\"']\\s*:\\s*)" + quotedCredential, "giu");
 const inlineData = /\bdata:([^;,\s]+)(?:;[^,\s]+)?,[^\s"'<>]+/giu;
-const cookieLine = /\b(?:cookie|set[-_ ]cookie)\s*:\s*[^\r\n]+/giu;
+const cookieLine = new RegExp(/\b(?:cookie|set[-_ ]cookie)\s*:[ \t]*/.source +
+  "(?:" + quotedCredential + ")?[^\\r\\n]*", "giu");
 const jwt = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/gu;
 const binaryFields = new Set(["data", "b64_json", "file_data", "base64", "bytes_base64"]);
-const signedQuery = /([?&][^\s&=#]*(?:signature|credential|token|api[_-]?key|password|secret)[^\s&=#]*=)[^\s&#"'<>]+/giu;
+const signedQuery = /([?&][^\s&=#]*(?:signature|credential|token|private[._-]?key|api[._-]?key|passw(?:or)?d|secret|authorization|cookie)[^\s&=#]*=)[^\s&#"'<>]+/giu;
 
 function normalizedName(name) {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function isSensitiveName(name) {
+  return sensitiveName.test(normalizedName(name)) || credentialField.test(name);
 }
 
 function digest(value) {
@@ -27,7 +40,7 @@ function digest(value) {
 export function sanitizeModelInput(body, headers, knownValues = []) {
   const protectedValues = new Set(knownValues.filter(value => typeof value === "string" && value.length >= 8));
   for (const [name, value] of new Headers(headers)) {
-    if (!sensitiveName.test(normalizedName(name))) continue;
+    if (!isSensitiveName(name)) continue;
     if (value.length >= 8) protectedValues.add(value);
     for (const part of value.split(/[\s;=,]+/)) {
       if (part.length >= 8 && part.toLowerCase() !== "authorization") protectedValues.add(part);
@@ -38,16 +51,16 @@ export function sanitizeModelInput(body, headers, knownValues = []) {
   const cleanText = value => {
     let clean = value;
     for (const secret of secrets) clean = clean.replaceAll(secret, redacted);
-    return clean.replace(quotedValue, (matched, quote, field, separator, literal) =>
-      sensitiveName.test(normalizedName(field)) ? `${quote}${field}${quote}${separator}${literal[0]}${redacted}${literal[0]}` : matched)
-      .replace(sensitivePart, redacted).replace(cookieLine, redacted).replace(jwt, redacted)
+    return clean.replace(privateKeyBlock, redacted).replace(quotedValue, '$1"[REDACTED]"')
+      .replace(cookieLine, redacted).replace(secretAssignment, `$1${redacted}`)
+      .replace(sensitivePart, redacted).replace(jwt, redacted)
       .replace(signedQuery, `$1${redacted}`)
       .replace(inlineData, (data) => `[INLINE_DATA ${Buffer.byteLength(data)} bytes sha256:${digest(data)}]`);
   };
 
   const visit = (value, depth, name) => {
     if (++nodes > maximumNodes || depth > maximumDepth) throw new RangeError("model input structure limit");
-    if (sensitiveName.test(normalizedName(name))) return redacted;
+    if (isSensitiveName(name)) return redacted;
     if (typeof value === "string") {
       const binary = /^data:([^;,]+)(?:;[^,]+)?,/i.exec(value);
       if (binary) {

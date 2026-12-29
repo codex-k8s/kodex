@@ -383,3 +383,77 @@ func TestIntegrationGitPreviewRoutes(t *testing.T) {
 		t.Fatalf("foreign published revision accepted: %d", recorder.Code)
 	}
 }
+
+// TestIntegrationGitCatalog validates the index-only response, cache visibility on source failure,
+// scoped selection request and the digest join with the reviewed manifest.
+// TestIntegrationGitCatalog проверяет ответ с индексом без манифеста, сохранённый снимок при сбое,
+// команду выбора из конкретного каталога и сверку дайджеста просмотренного манифеста.
+func TestIntegrationGitCatalog(t *testing.T) {
+	configuration := gitSourceFixture(cp.ManagedConfigurationKind_MANAGED_CONFIGURATION_KIND_INTEGRATION_DEFINITION)
+	configuration.ManagedBy = cp.ManagedConfigurationOwner_MANAGED_CONFIGURATION_OWNER_UI
+	configuration.Source = "control-center"
+	source := configuration.GitSource
+	source.RefName = strings.Repeat("a", 40)
+	source.Path = "kodex-catalog.v1.json"
+	source.PreviewConfigurationVersion = configuration.Version
+	source.State = cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_PREVIEW_READY
+	item := &cp.IntegrationGitCatalogEntry{Key: "synthetic", Version: "1.0.0", Path: "integration.json", Sha256: strings.Repeat("b", 64)}
+	source.Catalog = &cp.IntegrationGitCatalog{Ref: "mcswork_index", CommitSha: source.RefName, RawContentSha256: strings.Repeat("c", 64), Entries: []*cp.IntegrationGitCatalogEntry{item}}
+	result, err := managedGitSourceView(configuration)
+	if err != nil || result.Catalog == nil || result.Preview != nil || len(result.Catalog.Entries) != 1 || result.Catalog.Entries[0].Version != item.Version {
+		t.Fatalf("catalog response: %v", err)
+	}
+	source.Catalog.Entries = append(source.Catalog.Entries, item)
+	if _, err := managedGitSourceView(configuration); err == nil {
+		t.Fatal("duplicate catalog entry accepted")
+	}
+	source.Catalog.Entries = source.Catalog.Entries[:1]
+	source.RefName = strings.Repeat("d", 40)
+	if _, err := managedGitSourceView(configuration); err == nil {
+		t.Fatal("stale catalog treated as ready")
+	}
+	source.State = cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_SYNC_BLOCKED
+	source.FailureCode = cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_CREDENTIAL_REJECTED
+	if result, err := managedGitSourceView(configuration); err != nil || result.Catalog == nil || result.Catalog.CommitSha != source.Catalog.CommitSha {
+		t.Fatalf("missing retained snapshot: %v", err)
+	}
+	source.RefName = source.Catalog.CommitSha
+	source.State = cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_QUEUED
+	source.FailureCode = 0
+	source.Path = item.Path
+	body := strings.NewReplacer("refs/heads/main", source.RefName, "kodex/source.yaml", item.Path, "YAML", "JSON").Replace(gitSourceBody)
+	body = strings.TrimSuffix(body, "}") + `,"previewOnly":true,"catalogRef":"mcswork_index"}`
+	client := &catalogRPCRecorder{response: &cp.ConfigureIntegrationDefinitionGitSourceResponse{Configuration: configuration}}
+	recorder := httptest.NewRecorder()
+	gitSourceHandler(client).ServeHTTP(recorder, managedTestRequest("POST", "/api/v1/integration-definition-configurations/mcfg_fixture01/git-source", body))
+	if recorder.Code != http.StatusOK || client.request.(*cp.ConfigureIntegrationDefinitionGitSourceRequest).GetCatalogRef() != source.Catalog.Ref {
+		t.Fatalf("lost catalog selection: %d", recorder.Code)
+	}
+	source.State = cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_PREVIEW_READY
+	source.Preview = &cp.IntegrationGitSourcePreview{Ref: "mcswork_file", CommitSha: source.RefName, RawContentSha256: item.Sha256, CanonicalContentSha256: strings.Repeat("e", 64), PackageKey: item.Key, PackageVersion: item.Version}
+	if _, err := managedGitSourceView(configuration); err != nil {
+		t.Fatalf("valid candidate rejected: %v", err)
+	}
+	source.Preview.RawContentSha256 = source.Preview.CanonicalContentSha256
+	if _, err := managedGitSourceView(configuration); err == nil {
+		t.Fatal("foreign content admitted")
+	}
+	configuration.ManagedBy = cp.ManagedConfigurationOwner_MANAGED_CONFIGURATION_OWNER_GIT
+	configuration.Source, configuration.SourceRevision = source.Ref, source.RefName
+	source.PreviewConfigurationVersion, source.Preview = 0, nil
+	source.State = cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_SYNC_BLOCKED
+	source.FailureCode = cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_CREDENTIAL_REJECTED
+	source.AcceptedRevisionRef, source.SyncedAt = configuration.CurrentRevision.Ref, configuration.UpdatedAt
+	source.AcceptedCommitSha, source.AcceptedContentSha256 = source.RefName, item.Sha256
+	if result, err := managedGitSourceView(configuration); err != nil || result.Catalog == nil || result.Preview != nil {
+		t.Fatalf("historical index lost after publication: %v", err)
+	}
+	for _, field := range []*string{&source.Path, &source.AcceptedContentSha256, &source.AcceptedRevisionRef, &source.Catalog.CommitSha} {
+		original := *field
+		*field = strings.Repeat("f", len(original))
+		if _, err := managedGitSourceView(configuration); err == nil {
+			t.Fatal("historical index accepted outside its original file")
+		}
+		*field = original
+	}
+}

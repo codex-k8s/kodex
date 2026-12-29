@@ -224,6 +224,12 @@ RUNTIME_INTERRUPTED:
   other: Исполнение прервано. Перед продолжением проверьте результаты уже выполненных действий.
 RUNTIME_UNAVAILABLE:
   other: Среда выполнения агента временно недоступна
+RUNTIME_WORKLOAD_EXITED:
+  other: Исполнитель завершил работу с ошибкой. Перед повтором проверьте, какие действия уже выполнены.
+RUNTIME_ENVIRONMENT_EVICTED:
+  other: Окружение исполнения выселено. Причину следует проверить перед повторным запуском.
+RUNTIME_MEMORY_EXHAUSTED:
+  other: Исполнителю не хватило памяти. Проверьте лимит памяти окружения и свободную память узла перед повторным запуском.
 RUNTIME_LIMIT_EXCEEDED:
   other: Агент превысил ограничение выполнения
 OWNER_GATE_EXPIRED:
@@ -306,6 +312,20 @@ RUN_COORDINATION_ROLE:
   other: Координация
 RUN_CANCELLED_BY_OWNER:
   other: Запуск отменён владельцем
+CAPABILITY_GATE_REQUEST_NAME:
+  other: "Согласование текста в чате"
+CAPABILITY_GATE_REQUEST_DESCRIPTION:
+  other: "Позволяет сотруднику отправить ответ или выбранные строки на решение автору чата. Решение принимает человек."
+CHAT_TEXT_REVIEW_TITLE:
+  other: "Согласование текста"
+CHAT_TEXT_REVIEW_SCOPE:
+  other: "Решение касается только показанного текста. После решения сотрудник продолжит этот чат. Для записи во внешнюю систему нужно отдельное разрешение."
+CHAT_TEXT_REVIEW_UNAVAILABLE:
+  other: "Не удалось подтвердить редакцию. Проверьте права и границы выбранного ответа."
+CHAT_TEXT_REVIEW_RESUMED:
+  other: "Решение по тексту принято. Сотрудник продолжит работу в чате."
+CHAT_TEXT_REVIEW_LINES:
+  other: "Строки"
 OWNER_GATE_REVIEW_TITLE:
   other: Проверить результат
 OWNER_GATE_REVIEW_PROMPT:
@@ -608,6 +628,8 @@ INTEGRATION_ACTION_SUCCEEDED:
   other: Действие интеграции выполнено успешно
 INTEGRATION_ACTION_FAILED:
   other: Действие интеграции отклонено или завершилось ошибкой
+INTEGRATION_NOT_STARTED:
+  other: Согласованное действие не началось. Проверьте права и статус поручения.
 INTEGRATION_ADMISSION_BLOCKED:
   other: "Допуск вызова заблокирован: текущие полномочия или закреплённые зависимости недоступны"
 INTEGRATION_ACTION_OUTCOME_UNKNOWN:

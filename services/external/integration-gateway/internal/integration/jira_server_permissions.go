@@ -16,12 +16,21 @@ import (
 // в точном project/issue context. Фиксированный Server endpoint не принимает Cloud selectors либо
 // caller-provided имена прав. Unknown/denied metadata закрывают запись без глобального proof.
 func (adapter *Adapter) requireJiraServerWritePermission(ctx context.Context, request Request, capability integrationpackage.Capability, configuration map[string]string, issueKey string) error {
-	if !request.PersonalCredentialAdmission {
+	description := request.Operation == integrationpackage.JiraDescriptionUpdate || request.Operation == "jira.issue.read"
+	if !description && !request.PersonalCredentialAdmission {
 		return nil
 	}
 	permission := ""
 	query := url.Values{}
-	switch request.ResourcePermissionProfile {
+	profile := request.ResourcePermissionProfile
+	if description {
+		if request.PersonalCredentialAdmission && (request.Operation == integrationpackage.JiraDescriptionUpdate && profile != integrationpackage.CredentialResourcePermissionJiraDescriptionV1 ||
+			request.Operation == "jira.issue.read" && profile != integrationpackage.CredentialResourcePermissionJiraObjectReadV1) {
+			return &SafeError{Code: "INTEGRATION_REQUEST_REJECTED"}
+		}
+		profile = integrationpackage.CredentialResourcePermissionJiraDescriptionV1
+	}
+	switch profile {
 	case integrationpackage.CredentialResourcePermissionJiraIssueCreateV1:
 		if issueKey != "" {
 			return &SafeError{Code: "INTEGRATION_REQUEST_REJECTED"}
@@ -29,6 +38,8 @@ func (adapter *Adapter) requireJiraServerWritePermission(ctx context.Context, re
 		permission, query["projectKey"] = "CREATE_ISSUES", []string{configuration["project_key"]}
 	case integrationpackage.CredentialResourcePermissionJiraCommentWriteV1:
 		permission = "ADD_COMMENTS"
+	case integrationpackage.CredentialResourcePermissionJiraDescriptionV1:
+		permission = "EDIT_ISSUES"
 	case integrationpackage.CredentialResourcePermissionJiraTransitionApplyV1:
 		permission = "TRANSITION_ISSUES"
 	default:

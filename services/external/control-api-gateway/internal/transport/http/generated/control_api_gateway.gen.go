@@ -10630,6 +10630,33 @@ func (e RuntimeKubernetesAccessProfileNamespace) Valid() bool {
 	}
 }
 
+// Defines values for RuntimeModelSelectionReason.
+const (
+	RuntimeModelSelectionReasonLEASTUSED          RuntimeModelSelectionReason = "LEAST_USED"
+	RuntimeModelSelectionReasonPERSONAL           RuntimeModelSelectionReason = "PERSONAL"
+	RuntimeModelSelectionReasonPRIMARY            RuntimeModelSelectionReason = "PRIMARY"
+	RuntimeModelSelectionReasonPRIMARYUNAVAILABLE RuntimeModelSelectionReason = "PRIMARY_UNAVAILABLE"
+	RuntimeModelSelectionReasonWEIGHTED           RuntimeModelSelectionReason = "WEIGHTED"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeModelSelectionReason enum.
+func (e RuntimeModelSelectionReason) Valid() bool {
+	switch e {
+	case RuntimeModelSelectionReasonLEASTUSED:
+		return true
+	case RuntimeModelSelectionReasonPERSONAL:
+		return true
+	case RuntimeModelSelectionReasonPRIMARY:
+		return true
+	case RuntimeModelSelectionReasonPRIMARYUNAVAILABLE:
+		return true
+	case RuntimeModelSelectionReasonWEIGHTED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuntimeNetworkDestination.
 const (
 	DNS             RuntimeNetworkDestination = "DNS"
@@ -14976,16 +15003,16 @@ func (e ListVFSNodesParamsLifecycleState) Valid() bool {
 
 // Defines values for SearchVFSParamsLifecycleState.
 const (
-	ACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
-	DELETED SearchVFSParamsLifecycleState = "DELETED"
+	SearchVFSParamsLifecycleStateACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
+	SearchVFSParamsLifecycleStateDELETED SearchVFSParamsLifecycleState = "DELETED"
 )
 
 // Valid indicates whether the value is a known member of the SearchVFSParamsLifecycleState enum.
 func (e SearchVFSParamsLifecycleState) Valid() bool {
 	switch e {
-	case ACTIVE:
+	case SearchVFSParamsLifecycleStateACTIVE:
 		return true
-	case DELETED:
+	case SearchVFSParamsLifecycleStateDELETED:
 		return true
 	default:
 		return false
@@ -16020,6 +16047,18 @@ type ChatShareInput struct {
 
 // ChatShareInputAudience defines model for ChatShareInput.Audience.
 type ChatShareInputAudience string
+
+// ChatTextReview Дословная редакция ответа сотрудника. Номера строк начинаются с единицы, обе границы включены. Только адресное чтение возвращает Markdown.
+type ChatTextReview struct {
+	FirstLine        int       `json:"firstLine"`
+	LastLine         int       `json:"lastLine"`
+	Markdown         *string   `json:"markdown,omitempty"`
+	RequestTurnRef   OpaqueRef `json:"requestTurnRef"`
+	Revision         int64     `json:"revision"`
+	Sha256           string    `json:"sha256"`
+	SourceMessageRef OpaqueRef `json:"sourceMessageRef"`
+	SourceTurnRef    OpaqueRef `json:"sourceTurnRef"`
+}
 
 // ConfigOverlayDiagnostic defines model for ConfigOverlayDiagnostic.
 type ConfigOverlayDiagnostic struct {
@@ -17327,6 +17366,8 @@ type IntegrationDefinitionConfigurationCopyInput struct {
 
 // IntegrationDefinitionGitSourceInput defines model for IntegrationDefinitionGitSourceInput.
 type IntegrationDefinitionGitSourceInput struct {
+	// CatalogRef Проверенный снимок индекса для выбора пакета по точному пути, только при previewOnly.
+	CatalogRef                *OpaqueRef                                       `json:"catalogRef,omitempty"`
 	ConnectionRef             OpaqueRef                                        `json:"connectionRef"`
 	ContentFormat             IntegrationDefinitionGitSourceInputContentFormat `json:"contentFormat"`
 	ExpectedConnectionVersion int64                                            `json:"expectedConnectionVersion"`
@@ -17359,6 +17400,22 @@ type IntegrationFieldDisplay struct {
 	Label        *string            `json:"label,omitempty"`
 	OptionLabels *map[string]string `json:"optionLabels,omitempty"`
 	Placeholder  *string            `json:"placeholder,omitempty"`
+}
+
+// IntegrationGitCatalog defines model for IntegrationGitCatalog.
+type IntegrationGitCatalog struct {
+	CommitSha        string                       `json:"commitSha"`
+	Entries          []IntegrationGitCatalogEntry `json:"entries"`
+	RawContentSha256 string                       `json:"rawContentSha256"`
+	Ref              OpaqueRef                    `json:"ref"`
+}
+
+// IntegrationGitCatalogEntry defines model for IntegrationGitCatalogEntry.
+type IntegrationGitCatalogEntry struct {
+	Key     string `json:"key"`
+	Path    string `json:"path"`
+	Sha256  string `json:"sha256"`
+	Version string `json:"version"`
 }
 
 // IntegrationGitSourcePreview defines model for IntegrationGitSourcePreview.
@@ -18419,7 +18476,7 @@ type ManagedConfiguration struct {
 	CopyProvenance  *ManagedConfigurationCopyProvenance `json:"copyProvenance,omitempty"`
 	CurrentRevision *ManagedConfigurationRevision       `json:"currentRevision,omitempty"`
 
-	// GitSource Безопасная owner-проекция без credential, SourceWork, package и lease. READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin. SYNC_BLOCKED сохраняет прошлую опубликованную ревизию. PREVIEW_READY показывает проверенный план с привязкой к версии конфигурации UI. failureCode присутствует только в SYNC_BLOCKED.
+	// GitSource Безопасная owner-проекция без credential, SourceWork, package и lease. READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin. SYNC_BLOCKED сохраняет прошлую опубликованную ревизию. PREVIEW_READY показывает проверенный индекс либо план с привязкой к версии конфигурации UI. Последний успешный индекс доступен для чтения при сбое обновления. failureCode присутствует только в SYNC_BLOCKED.
 	GitSource   *ManagedConfigurationGitSource    `json:"gitSource,omitempty"`
 	Kind        ManagedConfigurationKind          `json:"kind"`
 	ManagedBy   ManagedConfigurationManagedBy     `json:"managedBy"`
@@ -18539,11 +18596,12 @@ type ManagedConfigurationDraftSaveInput struct {
 // ManagedConfigurationDraftSaveInputContentFormat OPENAPI_IMPORT разрешён только для IntegrationDefinition и нормализуется в JSON.
 type ManagedConfigurationDraftSaveInputContentFormat string
 
-// ManagedConfigurationGitSource Безопасная owner-проекция без credential, SourceWork, package и lease. READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin. SYNC_BLOCKED сохраняет прошлую опубликованную ревизию. PREVIEW_READY показывает проверенный план с привязкой к версии конфигурации UI. failureCode присутствует только в SYNC_BLOCKED.
+// ManagedConfigurationGitSource Безопасная owner-проекция без credential, SourceWork, package и lease. READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin. SYNC_BLOCKED сохраняет прошлую опубликованную ревизию. PREVIEW_READY показывает проверенный индекс либо план с привязкой к версии конфигурации UI. Последний успешный индекс доступен для чтения при сбое обновления. failureCode присутствует только в SYNC_BLOCKED.
 type ManagedConfigurationGitSource struct {
 	AcceptedCommitSha           *string                                   `json:"acceptedCommitSha,omitempty"`
 	AcceptedContentSha256       *string                                   `json:"acceptedContentSha256,omitempty"`
 	AcceptedRevisionRef         *OpaqueRef                                `json:"acceptedRevisionRef,omitempty"`
+	Catalog                     *IntegrationGitCatalog                    `json:"catalog,omitempty"`
 	ConnectionRef               OpaqueRef                                 `json:"connectionRef"`
 	FailureCode                 *ManagedConfigurationGitSourceFailureCode `json:"failureCode,omitempty"`
 	Generation                  int64                                     `json:"generation"`
@@ -18647,7 +18705,7 @@ type ManagedConfigurationSummary struct {
 		State    ManagedConfigurationSummaryCurrentRevisionState `json:"state"`
 	} `json:"currentRevision,omitempty"`
 
-	// GitSource Безопасная owner-проекция без credential, SourceWork, package и lease. READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin. SYNC_BLOCKED сохраняет прошлую опубликованную ревизию. PREVIEW_READY показывает проверенный план с привязкой к версии конфигурации UI. failureCode присутствует только в SYNC_BLOCKED.
+	// GitSource Безопасная owner-проекция без credential, SourceWork, package и lease. READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin. SYNC_BLOCKED сохраняет прошлую опубликованную ревизию. PREVIEW_READY показывает проверенный индекс либо план с привязкой к версии конфигурации UI. Последний успешный индекс доступен для чтения при сбое обновления. failureCode присутствует только в SYNC_BLOCKED.
 	GitSource   *ManagedConfigurationGitSource           `json:"gitSource,omitempty"`
 	Kind        ManagedConfigurationSummaryKind          `json:"kind"`
 	ManagedBy   ManagedConfigurationSummaryManagedBy     `json:"managedBy"`
@@ -19264,8 +19322,11 @@ type OwnerGate struct {
 	ScopeKind                  OwnerGateScopeKind        `json:"scopeKind"`
 	SourceAttachmentSetRef     *OpaqueRef                `json:"sourceAttachmentSetRef,omitempty"`
 	State                      OwnerGateState            `json:"state"`
-	Title                      string                    `json:"title"`
-	Version                    int64                     `json:"version"`
+
+	// TextReview Дословная редакция ответа сотрудника. Номера строк начинаются с единицы, обе границы включены. Только адресное чтение возвращает Markdown.
+	TextReview *ChatTextReview `json:"textReview,omitempty"`
+	Title      string          `json:"title"`
+	Version    int64           `json:"version"`
 }
 
 // OwnerGateAllowedDecisions defines model for OwnerGate.AllowedDecisions.
@@ -20410,14 +20471,17 @@ type ProviderUsageState string
 
 // PublicRuntimeRevisionIdentity defines model for PublicRuntimeRevisionIdentity.
 type PublicRuntimeRevisionIdentity struct {
-	Attempt        int        `json:"attempt"`
-	CreatedAt      Timestamp  `json:"createdAt"`
-	Ref            OpaqueRef  `json:"ref"`
-	RevisionDigest string     `json:"revisionDigest"`
-	RunRef         OpaqueRef  `json:"runRef"`
-	SessionRef     OpaqueRef  `json:"sessionRef"`
-	TurnRef        *OpaqueRef `json:"turnRef,omitempty"`
-	Version        int64      `json:"version"`
+	Attempt        int       `json:"attempt"`
+	CreatedAt      Timestamp `json:"createdAt"`
+	Ref            OpaqueRef `json:"ref"`
+	RevisionDigest string    `json:"revisionDigest"`
+	RunRef         OpaqueRef `json:"runRef"`
+
+	// Selection Выбор модели при создании сессии. Доступен только при праве чтения соответствующего аккаунта.
+	Selection  *RuntimeModelSelection `json:"selection,omitempty"`
+	SessionRef OpaqueRef              `json:"sessionRef"`
+	TurnRef    *OpaqueRef             `json:"turnRef,omitempty"`
+	Version    int64                  `json:"version"`
 }
 
 // ReleaseUpdateStatus defines model for ReleaseUpdateStatus.
@@ -21668,6 +21732,17 @@ type RuntimeKubernetesAccessProfile struct {
 
 // RuntimeKubernetesAccessProfileNamespace defines model for RuntimeKubernetesAccessProfile.Namespace.
 type RuntimeKubernetesAccessProfileNamespace string
+
+// RuntimeModelSelection Выбор модели при создании сессии. Доступен только при праве чтения соответствующего аккаунта.
+type RuntimeModelSelection struct {
+	AccountRef            string                      `json:"accountRef"`
+	Model                 string                      `json:"model"`
+	ProviderDefinitionKey string                      `json:"providerDefinitionKey"`
+	Reason                RuntimeModelSelectionReason `json:"reason"`
+}
+
+// RuntimeModelSelectionReason defines model for RuntimeModelSelection.Reason.
+type RuntimeModelSelectionReason string
 
 // RuntimeNetworkDestination defines model for RuntimeNetworkDestination.
 type RuntimeNetworkDestination string

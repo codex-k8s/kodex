@@ -68,6 +68,12 @@ func TestPolicySuccessorsPreserveHistoricalAuthority(t *testing.T) {
 					}
 					continue
 				}
+				if key == "jira-server-dc" && cap.Key == JiraDescriptionUpdate {
+					if exists || cap.ApprovalScope != nil || len(cap.AllowedApprovalPolicies) != 1 || !cap.AllowsApprovalPolicy("HUMAN_EACH_EFFECT") {
+						t.Fatal("description edit inherited or broadened approval")
+					}
+					continue
+				}
 				if cap.ApprovalScope == nil {
 					t.Fatal("per-tool approval identity missing", cap.Key)
 				}

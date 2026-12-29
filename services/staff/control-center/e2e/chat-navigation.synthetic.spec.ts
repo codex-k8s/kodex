@@ -1522,6 +1522,97 @@ test("две вкладки сохраняют проекты и деревья 
   expect(exceptions).toEqual([]);
 });
 
+for (const state of ["ACTIVE", "DISABLED", "EXPANDED"] as const) {
+  test(`поздний ответ помощника не сдвигает нажатую ссылку сотрудника, ${state}`, async ({
+    context,
+    page,
+  }) => {
+    const { unexpected, launches } = await installChatNavigationFixture(
+      context,
+      "ACTIVITY",
+    );
+    const projectPath = `/projects/${alpha.project.ref}`;
+    let delayProfile = state !== "EXPANDED";
+    let release!: () => void;
+    const response = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(`**/api/v1${projectPath}/assistant`, async (route) => {
+      if (!delayProfile) return route.fallback();
+      await response;
+      if (state !== "DISABLED") return route.fallback();
+      await route.fulfill({
+        json: {
+          ref: `profile_${alpha.project.ref}`,
+          projectRef: alpha.project.ref,
+          agentRef: `agent_${alpha.project.ref}`,
+          name: `Помощник ${alpha.project.name}`,
+          state,
+          version: 1,
+          createdAt: alpha.project.updatedAt,
+          updatedAt: alpha.project.updatedAt,
+        },
+      });
+    });
+    try {
+      await page.goto(`${projectPath}/runs`);
+      const sidebar = page.locator("#primary-navigation");
+      await sidebar.getByRole("button", { name: "Чаты", exact: true }).click();
+      const chat = sidebar.getByRole("navigation", { name: "Чаты" });
+      const dialogFilter = chat.getByRole("combobox", {
+        name: "Состояние диалогов",
+        exact: true,
+      });
+      if (state === "EXPANDED") {
+        await chat
+          .getByRole("button", { name: "Раскрыть: Помощник Альфа" })
+          .click();
+        await expect(dialogFilter).toBeVisible();
+        delayProfile = true;
+        await page.reload();
+      }
+      const target = chat.getByRole("link", {
+        name: coordinator.name,
+        exact: true,
+      });
+      const assistant = chat.getByRole("link", {
+        name: `Помощник ${alpha.project.name}`,
+        exact: true,
+      });
+      await expect(
+        chat.getByRole("button", {
+          name: `Раскрыть: ${coordinator.name}`,
+          exact: true,
+        }),
+      ).toBeVisible();
+      const pending = chat.locator(
+        ".chat-project-section .chat-nav-row[role=status]",
+      );
+      await expect(pending).toBeVisible();
+      await expect(assistant).toHaveCount(0);
+      await target.hover();
+      const before = await target.boundingBox();
+      // Профиль приходит между нажатием и отпусканием в тех же координатах.
+      await page.mouse.down();
+      release();
+      await expect(pending).toBeHidden();
+      const after = await target.boundingBox();
+      await page.mouse.up();
+      expect(after?.y).toBe(before?.y);
+      await expect(page).toHaveURL(
+        `${projectPath}/runs/new?chat=1&targetType=AGENT&targetRef=${coordinator.ref}`,
+      );
+      await expect(pending).toHaveCount(0);
+      if (state !== "DISABLED") await expect(assistant).toBeVisible();
+      if (state === "EXPANDED") await expect(dialogFilter).toBeVisible();
+      expect(launches).toHaveLength(0);
+      expect(unexpected).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+}
+
 test("выбор сотрудника и процесса разделяет личные чаты и сессии процесса и открывает черновик", async ({
   context,
   page,

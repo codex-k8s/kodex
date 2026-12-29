@@ -2,7 +2,7 @@
 import { onBeforeUnmount, ref, useId, useTemplateRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ReleaseUpdateStatus } from "@/shared/api/generated/openapi/types.gen";
-import { releaseVersion } from "@/shared/lib/release-update-tag";
+import { automaticReleaseVersion } from "@/shared/lib/release-update-tag";
 import ReleaseUpdatePanelHandoff from "./ReleaseUpdatePanelHandoff.vue";
 import ReleaseUpdatePanelComparisonResult from "./ReleaseUpdatePanelComparisonResult.vue";
 import {
@@ -160,9 +160,14 @@ async function inspect() {
           t("administration.releaseUpdate.installation.offlineHint")
         }}</small>
         <template v-else>
-          <small v-if="!report && !releaseVersion(bundle.manifest.tag)">{{
-            t("administration.releaseUpdate.installation.manualTagHint")
-          }}</small>
+          <small
+            v-if="
+              !report && !automaticReleaseVersion(bundle.manifest.tag, 'rc')
+            "
+            >{{
+              t("administration.releaseUpdate.installation.manualTagHint")
+            }}</small
+          >
           <label
             >{{ t("administration.releaseUpdate.installation.channel") }}
             <select v-model="channel" :disabled="busy || !!report">

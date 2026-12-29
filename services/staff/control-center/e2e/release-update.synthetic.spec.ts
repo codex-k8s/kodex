@@ -270,7 +270,9 @@ test("подпись проверяется локально, отчёт и пр
   await tags.setInputFiles({
     name: "tags.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(["v2.0.0-rc.2", tag, "v2.0.0-rc.10"])),
+    buffer: Buffer.from(
+      JSON.stringify(["v2.0.0-rc.2", tag, "v2.0.0-rc.10", "v3.0.0-beta.1"]),
+    ),
   });
   const useTag = panel.getByRole("button", { name: "Подставить тег" });
   await expect(useTag).toContainText(tag);
@@ -499,7 +501,7 @@ test("ручной выбор скрыт при обрыве связи, воз�
   const selected = panel.getByLabel("Три файла релиза");
   const snapshot = panel.locator(".installation-check");
   const snapshotFile = snapshot.getByLabel("Снимок установки", { exact: true });
-  await manual.fill("prealpha.7");
+  await manual.fill("v0.1.0-beta.1");
   await source.fill(sourceSHA);
   await selected.setInputFiles(files);
   await snapshot.locator("summary").click();
@@ -524,7 +526,7 @@ test("ручной выбор скрыт при обрыве связи, воз�
   );
   async function retained() {
     await expect(manual).toBeVisible();
-    await expect(manual).toHaveValue("prealpha.7");
+    await expect(manual).toHaveValue("v0.1.0-beta.1");
     await expect(source).toHaveValue(sourceSHA);
     await expect(selected).toHaveValue(/release-manifest\.json$/u);
     await expect(snapshotFile).toHaveValue(/installation-release\.json$/u);

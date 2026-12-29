@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	port "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	serviceplatform "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
@@ -42,6 +43,8 @@ func testIntegrationGitSourcePreview(t *testing.T, ctx context.Context, reposito
 			ExpectedConnectionVersion: connection.Version, RepositoryRef: "example/configuration", RefName: commit,
 			Path: "integration.json", ContentFormat: "JSON", PreviewOnly: true},
 	}
+	catalogEntry := integrationpackage.CatalogEntry{Key: "synthetic", Version: repository.integrationDefinitions["synthetic"].Metadata.Version, Path: "integration.json", SHA256: hex.EncodeToString(rawDigest[:])}
+	prepare.Payload = testCatalogSelection(t, ctx, service, owner, worker, prepare.Payload.(command.ManagedConfigurationGitSourceInput), &version, catalogEntry, raw)
 	prepared, err := service.Execute(ctx, prepare)
 	if err != nil || prepared.ManagedConfiguration == nil || prepared.ManagedConfiguration.ManagedBy != "UI" ||
 		prepared.ManagedConfiguration.GitSource.State != entity.ConfigurationSourceQueued ||
@@ -69,6 +72,18 @@ func testIntegrationGitSourcePreview(t *testing.T, ctx context.Context, reposito
 		revisions[0].Ref != draftRef || revisions[0].State != "DRAFT" || observed.GitSource == nil || observed.GitSource.Preview == nil {
 		t.Fatalf("read candidate while preserving history and draft: %v", err)
 	}
+	if observed.GitSource.Catalog == nil || observed.GitSource.Catalog.Ref != prepare.Payload.(command.ManagedConfigurationGitSourceInput).CatalogRef {
+		t.Fatal("catalog not retained while reviewing package")
+	}
+	catalogRef := observed.GitSource.Catalog.Ref
+	reader, _ := previewAuthorityActor(t, ctx, repository, service, owner, "index-reader", []string{"organization.view"}, entity.AccessScope{Kind: "ORGANIZATION"})
+	assertHidden := func() {
+		visible, _, _, _, err := service.ListManagedConfigurationHistory(ctx, reader, configurationRef, query.Page{Size: 20})
+		if err != nil || visible.Ref != configurationRef || visible.GitSource != nil {
+			t.Fatalf("configuration reader received private source details: %v", err)
+		}
+	}
+	assertHidden()
 	preview := observed.GitSource.Preview
 	if preview.Ref != work[0].Lease.WorkRef || preview.CommitSHA != commit || preview.RawContentSHA256 != completion.ContentSHA256 ||
 		preview.CanonicalContentSHA256 == "" || preview.PackageKey != "synthetic" || len(preview.Operations) == 0 {
@@ -102,11 +117,13 @@ func testIntegrationGitSourcePreview(t *testing.T, ctx context.Context, reposito
 	}
 	observed, revisions, _, _, err = service.ListManagedConfigurationHistory(ctx, owner, configurationRef, query.Page{Size: 20})
 	if err != nil || len(revisions) != 2 || observed.CurrentRevision == nil || observed.CurrentRevision.Ref != published.ManagedRevision.Ref ||
-		observed.GitSource.Preview != nil || observed.GitSource.PreviewConfigurationVersion != 0 {
+		observed.GitSource.Preview != nil || observed.GitSource.Catalog == nil || observed.GitSource.Catalog.Ref != catalogRef || observed.GitSource.PreviewConfigurationVersion != 0 {
 		t.Fatalf("published history and consumed preview: %v", err)
 	}
+	assertHidden()
 
 	verifyPublishedGitConsumer(t, ctx, repository, service, owner, published)
+	testPublishedCatalogOffline(t, ctx, repository, service, owner, worker, prepare, catalogRef, published.ManagedRevision.Ref)
 
 	draft, err = service.Execute(ctx, command.Command{Kind: command.CreateIntegrationDefinition, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "git-preview-archive-draft"},
@@ -151,6 +168,47 @@ func testIntegrationGitSourcePreview(t *testing.T, ctx context.Context, reposito
 	}
 
 	testIntegrationGitPreviewConnectionRevocation(t, ctx, service, owner, worker, connection, completion)
+}
+
+// testPublishedCatalogOffline keeps the index readable across a failed refresh, forbids its reuse as a preview and checks physical deletion at detach.
+// testPublishedCatalogOffline проверяет чтение индекса при сбое обновления, запрет установки из истории и удаление индекса при отвязке.
+func testPublishedCatalogOffline(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner, worker value.Principal, prepare command.Command, catalogRef, revisionRef string) {
+	t.Helper()
+	ref := prepare.Payload.(command.ManagedConfigurationGitSourceInput).ConfigurationRef
+	set, _, _, _, err := service.ListManagedConfigurationHistory(ctx, owner, ref, query.Page{Size: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Execute(ctx, command.Command{Kind: command.RefreshIntegrationDefinitionGitSource, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "refresh-index-offline", ExpectedVersion: &set.Version}, Payload: command.ManagedConfigurationGitSourceInput{ConfigurationRef: ref}}); err != nil {
+		t.Fatal(err)
+	}
+	worker.Permission = "platform.configuration-sources.work.claim"
+	work, err := service.ClaimConfigurationSourceWork(ctx, worker, "git-offline", 1)
+	if err != nil || len(work) != 1 || work[0].ConfigurationRef != ref || work[0].PreviewOnly {
+		t.Fatalf("claim refresh after publication: %v", err)
+	}
+	worker.Permission = "platform.configuration-sources.work.fail"
+	if _, err := service.FailConfigurationSourceWork(ctx, worker, work[0].Lease, entity.ConfigurationSourceAccess); err != nil {
+		t.Fatal(err)
+	}
+	set, _, _, _, err = service.ListManagedConfigurationHistory(ctx, owner, ref, query.Page{Size: 20})
+	if err != nil || set.CurrentRevision == nil || set.CurrentRevision.Ref != revisionRef || set.GitSource == nil || set.GitSource.State != entity.ConfigurationSourceBlocked ||
+		set.GitSource.Catalog == nil || set.GitSource.Catalog.Ref != catalogRef || set.GitSource.Preview != nil {
+		t.Fatalf("lost offline catalog or published revision: %v", err)
+	}
+	prepare.Mutation = value.Mutation{IdempotencyKey: "reject-offline-catalog", ExpectedVersion: &set.Version}
+	if _, err := service.Execute(ctx, prepare); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("reused historical index: %v", err)
+	}
+	if _, err := service.Execute(ctx, command.Command{Kind: command.DetachGitManagedConfiguration, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "detach-offline-catalog", ExpectedVersion: &set.Version}, Payload: command.ManagedConfigurationInput{ConfigurationRef: ref}}); err != nil {
+		t.Fatal(err)
+	}
+	var exists bool
+	if err := repository.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM control_plane.integration_git_source_previews WHERE work_ref=$1)`, catalogRef).Scan(&exists); err != nil || exists {
+		t.Fatalf("detached source retained catalog: %v", err)
+	}
 }
 
 // testIntegrationGitPreviewConnectionRevocation disables the originally pinned connection after reviewing
@@ -247,4 +305,85 @@ func verifyPublishedGitConsumer(t *testing.T, ctx context.Context, repository *R
 		Mutation: value.Mutation{IdempotencyKey: "git-reviewed-retest", ExpectedVersion: &disabled.Connection.Version}, Payload: command.ConnectionInput{Ref: ref}}); !errors.Is(err, errs.ErrConflict) {
 		t.Fatalf("disabled Git consumer must reject new jobs: %v", err)
 	}
+}
+
+// testCatalogSelection exercises index-only work, denial of publication, cached readback after
+// losing access and manifest digest rejection before the ordinary preview and publication flow.
+// testCatalogSelection проверяет отдельную работу индекса, отказ публикации, чтение после
+// потери доступа и отбраковку подменённого файла до штатного просмотра и публикации.
+func testCatalogSelection(t *testing.T, ctx context.Context, service *serviceplatform.Service, owner, worker value.Principal, input command.ManagedConfigurationGitSourceInput, version *int64, entry integrationpackage.CatalogEntry, manifest []byte) command.ManagedConfigurationGitSourceInput {
+	t.Helper()
+	request := func(key string, payload command.ManagedConfigurationGitSourceInput, content []byte) entity.ManagedConfigurationGitSource {
+		t.Helper()
+		prepared, err := service.Execute(ctx, command.Command{Kind: command.ConfigureIntegrationDefinitionGitSource, Principal: owner,
+			Mutation: value.Mutation{IdempotencyKey: "catalog-" + key, ExpectedVersion: version}, Payload: payload})
+		if err != nil || prepared.ManagedConfiguration == nil {
+			t.Fatalf("prepare %s: %v", key, err)
+		}
+		*version = prepared.ManagedConfiguration.Version
+		worker.Permission = "platform.configuration-sources.work.claim"
+		work, err := service.ClaimConfigurationSourceWork(ctx, worker, "catalog-preview", 1)
+		if err != nil || len(work) != 1 || work[0].ConfigurationRef != input.ConfigurationRef || work[0].Path != payload.Path {
+			t.Fatalf("claim %s: %v", key, err)
+		}
+		if content == nil {
+			worker.Permission = "platform.configuration-sources.work.fail"
+			_, err = service.FailConfigurationSourceWork(ctx, worker, work[0].Lease, entity.ConfigurationSourceAccess)
+		} else {
+			digest := sha256.Sum256(content)
+			worker.Permission = "platform.configuration-sources.work.complete"
+			_, err = service.CompleteConfigurationSourceWork(ctx, worker, port.ConfigurationSourceCompletion{
+				Lease: work[0].Lease, CommitSHA: payload.RefName, Content: content, ContentSHA256: hex.EncodeToString(digest[:]), Ancestry: "INITIAL",
+			})
+		}
+		if err != nil {
+			t.Fatalf("finish %s: %v", key, err)
+		}
+		read, revisions, _, _, err := service.ListManagedConfigurationHistory(ctx, owner, input.ConfigurationRef, query.Page{Size: 20})
+		if err != nil || read.GitSource == nil || read.GitSource.Catalog == nil || read.CurrentRevision != nil || len(revisions) != 1 || read.ManagedBy != "UI" {
+			t.Fatalf("read catalog %s: %v", key, err)
+		}
+		return *read.GitSource
+	}
+	index := input
+	index.Path = integrationpackage.CatalogPath
+	raw := asJSON(map[string]any{"schema": integrationpackage.CatalogSchema, "entries": []integrationpackage.CatalogEntry{entry}})
+	first := request("first", index, raw)
+	if first.State != entity.ConfigurationSourcePreviewReady || first.Preview != nil || len(first.Catalog.Entries) != 1 || first.Catalog.Entries[0] != entry {
+		t.Fatal("index changed or became executable")
+	}
+	if _, err := service.Execute(ctx, command.Command{Kind: command.ApplyIntegrationDefinitionGitSourcePreview, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "catalog-reject-apply", ExpectedVersion: version},
+		Payload:  command.ManagedConfigurationGitSourceInput{ConfigurationRef: input.ConfigurationRef, PreviewRef: first.Catalog.Ref}}); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("index publication: %v", err)
+	}
+	failed := request("denied", index, nil)
+	if failed.State != entity.ConfigurationSourceBlocked || failed.Catalog.Ref != first.Catalog.Ref || failed.Preview != nil {
+		t.Fatal("failed refresh replaced index")
+	}
+	direct := input
+	direct.Path = "standalone.json"
+	changed, err := service.Execute(ctx, command.Command{Kind: command.ConfigureIntegrationDefinitionGitSource, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "replace-catalog-source", ExpectedVersion: version}, Payload: direct})
+	if err != nil || changed.ManagedConfiguration == nil {
+		t.Fatalf("switch to a direct file: %v", err)
+	}
+	*version = changed.ManagedConfiguration.Version
+	replaced, _, _, _, err := service.ListManagedConfigurationHistory(ctx, owner, input.ConfigurationRef, query.Page{Size: 20})
+	if err != nil || replaced.GitSource == nil || replaced.GitSource.Path != direct.Path || replaced.GitSource.Catalog != nil {
+		t.Fatalf("previous index visible after switching sources: %v", err)
+	}
+	fresh := request("refresh", index, raw)
+	input.CatalogRef = first.Catalog.Ref
+	if _, err := service.Execute(ctx, command.Command{Kind: command.ConfigureIntegrationDefinitionGitSource, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "catalog-stale", ExpectedVersion: version}, Payload: input}); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("stale index: %v", err)
+	}
+	input.CatalogRef = fresh.Catalog.Ref
+	invalid := request("substitution", input, append([]byte(" "), manifest...))
+	if invalid.State != entity.ConfigurationSourceBlocked || invalid.Preview != nil || invalid.FailureCode != entity.ConfigurationSourceContent {
+		t.Fatal("substituted package became selectable")
+	}
+	input.CatalogRef = request("again", index, raw).Catalog.Ref
+	return input
 }

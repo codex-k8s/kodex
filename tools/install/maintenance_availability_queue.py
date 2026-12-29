@@ -141,11 +141,7 @@ def process(state, connection, folder, run, item):
                     # должны соответствовать исходному снимку вплоть до новой записи.
                     current = readiness.snapshot(state, connection)
                     remaining = set(pending[item['verified']:])
-                    expected = plan | {'services': [
-                        s | {'expected': s['original'], 'after': s['before']} if s['name'] in remaining else s
-                        for s in plan['services']
-                    ]}
-                    wizard.require(readiness.verified(expected, current), INVALID)
+                    wizard.require(readiness.matches_intermediate(plan, current, remaining), INVALID)
                 transition(run, item, 'APPLYING', checked=observed, checking=not observed)
 
             readiness.apply(state, plan, folder, review, progress=progress)

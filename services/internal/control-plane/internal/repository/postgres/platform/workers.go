@@ -1538,6 +1538,15 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 	if (capability.Operation == repositoryBundleOperation) != bundle {
 		return nil, errs.ErrForbidden
 	}
+	if capability.Operation == integrationpackage.JiraDescriptionUpdate {
+		if definitionKey != "jira-server-dc" || approvalPolicy != "HUMAN_EACH_EFFECT" || agentID == "" {
+			return nil, errs.ErrForbidden
+		}
+		encodedInput, err = bindJiraDescription(ctx, tx, scope, runID, agentID, connectionID, definitionDigest, resourceScopeDigest, connectionSnapshot, encodedInput)
+		if err != nil {
+			return nil, err
+		}
+	}
 	canonicalInput, err := capability.ValidateInput(encodedInput)
 	if err != nil {
 		return nil, errs.ErrInvalid
@@ -1545,7 +1554,9 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 	if definition.ValidateInvocationApprovalPolicy(capability, approvalPolicy, canonicalInput) != nil {
 		return nil, errs.ErrForbidden
 	}
-	if len(encodedInput) > 64<<10 && (definitionKey != "github" || capability.Operation != "github.repository.content.update") && definitionKey != integrationpackage.KubernetesDefinitionKey {
+	// The two bounded Jira strings may expand sixfold during canonical JSON escaping.
+	// Две ограниченные строки Jira при экранировании в каноническом JSON могут вырасти в шесть раз.
+	if len(encodedInput) > 64<<10 && capability.Operation != integrationpackage.JiraDescriptionUpdate && (definitionKey != "github" || capability.Operation != "github.repository.content.update") && definitionKey != integrationpackage.KubernetesDefinitionKey {
 		return nil, errs.ErrInvalid
 	}
 	var resourceScope map[string]string
@@ -1970,6 +1981,11 @@ func (repository *Repository) claimOrdinaryIntegrationInvocationsTx(ctx context.
 		result = append(result, claim)
 		if len(result) >= int(limit) {
 			break
+		}
+	}
+	if !sshLane && len(result) < int(limit) {
+		if err := repository.settleStoppedInvocationsTx(ctx, tx, scope, principal.CallerWorkload, route); err != nil {
+			return nil, err
 		}
 	}
 	return result, nil

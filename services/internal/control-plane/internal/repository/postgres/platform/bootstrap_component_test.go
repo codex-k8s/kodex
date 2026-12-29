@@ -8136,13 +8136,13 @@ func resolvedTestPrincipal(t *testing.T, ctx context.Context, repository *Reposi
 // assertBootstrapReadback reads the shared bootstrap aggregate and requires the initial fixture
 // cardinalities: one organization, pending owner contract, ready system assistant, published core
 // prompt, starting runtime, provider definition/account/first credential revision and completed
-// installation, plus nine capabilities and the exact current closed shipped catalog size of enabled optional integration definitions. Query
+// installation, plus all ten expected capability keys and the exact current closed shipped catalog size of enabled optional integration definitions. Query
 // errors or any count mismatch fail the test. Database READY/STARTING rows do not prove a running
 // assistant or external provider readiness.
 // assertBootstrapReadback читает общий bootstrap aggregate и требует начальные cardinalities
 // оснастки: по одной organization, pending owner contract, ready system assistant, published core
 // prompt, starting runtime, provider definition/account/first credential revision и completed
-// installation, плюс девять capabilities и точный текущий размер закрытого shipped каталога включённых optional integration definitions.
+// installation, плюс все десять ожидаемых ключей возможностей и точный текущий размер закрытого shipped каталога включённых optional integration definitions.
 // Ошибка запроса или несовпадение любого счётчика завершает тест. Строки READY/STARTING в БД не
 // доказывают работу ассистента или готовность внешнего provider.
 func assertBootstrapReadback(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
@@ -8152,23 +8152,29 @@ func assertBootstrapReadback(t *testing.T, ctx context.Context, pool *pgxpool.Po
 		t.Fatal("load exact shipped bootstrap catalog", err)
 	}
 	var organizationCount, ownerContractCount, systemAssistantCount, corePromptCount int
-	var assistantRuntimeCount, capabilityCount, integrationDefinitionCount int
+	var assistantRuntimeCount, integrationDefinitionCount int
+	var capabilityKeys []string
+	expectedKeys := []string{
+		"platform.agent.manage", "platform.artifact.manage", "platform.gate.request", "platform.gate.resolve",
+		"platform.integration.grant", "platform.project.manage", "platform.run.delegate", "platform.run.launch",
+		"platform.schedule.manage", "platform.stt.use",
+	}
 	var providerDefinitionCount, providerAccountCount, providerCredentialRevisionCount, completedBootstrapCount int
 	if err := pool.QueryRow(ctx, bootstrapComponentReadbackQuery).Scan(
 		&organizationCount, &ownerContractCount, &systemAssistantCount, &corePromptCount,
-		&assistantRuntimeCount, &capabilityCount, &integrationDefinitionCount,
+		&assistantRuntimeCount, &capabilityKeys, &integrationDefinitionCount,
 		&providerDefinitionCount, &providerAccountCount, &providerCredentialRevisionCount,
 		&completedBootstrapCount,
 	); err != nil {
 		t.Fatalf("read bootstrap state: %v", err)
 	}
 	if organizationCount != 1 || ownerContractCount != 1 || systemAssistantCount != 1 ||
-		corePromptCount != 1 || assistantRuntimeCount != 1 || capabilityCount != 9 ||
+		corePromptCount != 1 || assistantRuntimeCount != 1 || !reflect.DeepEqual(capabilityKeys, expectedKeys) ||
 		integrationDefinitionCount != len(shipped) || providerDefinitionCount != 1 || providerAccountCount != 1 ||
 		providerCredentialRevisionCount != 1 || completedBootstrapCount != 1 {
-		t.Fatalf("unexpected bootstrap state: organization=%d owner_contract=%d assistant=%d core_prompt=%d runtime=%d capabilities=%d integrations=%d provider_definitions=%d provider_accounts=%d provider_credentials=%d completed=%d",
+		t.Fatalf("unexpected bootstrap state: organization=%d owner_contract=%d assistant=%d core_prompt=%d runtime=%d capabilities=%v integrations=%d provider_definitions=%d provider_accounts=%d provider_credentials=%d completed=%d",
 			organizationCount, ownerContractCount, systemAssistantCount, corePromptCount,
-			assistantRuntimeCount, capabilityCount, integrationDefinitionCount, providerDefinitionCount,
+			assistantRuntimeCount, capabilityKeys, integrationDefinitionCount, providerDefinitionCount,
 			providerAccountCount, providerCredentialRevisionCount, completedBootstrapCount)
 	}
 }

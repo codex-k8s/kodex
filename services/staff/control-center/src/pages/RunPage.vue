@@ -62,7 +62,10 @@ import {
   openAssistantWorkspace,
   requestAssistantRunDebug,
 } from "@/features/assistant/events";
-import { runDefaultTaskTitleKey } from "@/features/workboard/model";
+import {
+  isTerminalRun,
+  runDefaultTaskTitleKey,
+} from "@/features/workboard/model";
 import {
   canAttachGateFiles,
   hasValidGateScope,
@@ -116,6 +119,7 @@ import { chatAgentAvatarLookup, resourceIconPath } from "@/shared/lib/avatar";
 import { runListSummary } from "@/shared/ui/run-summary";
 import { idempotencyKey } from "@/shared/api/mutation";
 import {
+  chatInputSummary,
   decodeRunChatReadingPosition,
   missingReadingRoot,
   isImageFailureCode,
@@ -157,6 +161,11 @@ import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import { hasStageResult } from "@/features/workboard/stage-result";
 import DecisionStageResult from "@/features/workboard/components/DecisionStageResult.vue";
+import ChatTextReview from "@/features/workboard/components/ChatTextReview.vue";
+import {
+  reviewCommentTooLong,
+  useTextReview,
+} from "@/features/workboard/text-review";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import {
   runtimeQueueMessage,
@@ -165,6 +174,7 @@ import {
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 const observedView = supportViewRef();
 const supportReadOnly = Boolean(observedView);
+const { reviewReady, markReview } = useTextReview();
 const verifiedBundleManifests = ref<Record<string, number>>({});
 function requiresBundleManifest(gate: OwnerGate): boolean {
   return (
@@ -465,6 +475,7 @@ const integrationConsents = ref<
   Record<string, IntegrationApprovalConsentSelection>
 >({});
 const comments = ref<Record<string, string>>({});
+const reviewValidation = ref<Record<string, string>>({});
 const turnAttachmentComposer = ref<AttachmentComposerHandle>();
 const emptyTurnAttachments: AttachmentComposerState = {
   count: 0,
@@ -546,6 +557,7 @@ watch(
   { flush: "sync" },
 );
 const exactChatRecipient = ref<Run>();
+const recipientAtRead = ref<Run>();
 const {
   snapshot: logicalChat,
   problem: logicalChatProblem,
@@ -579,7 +591,7 @@ const relatedExecutions = computed(
       nodes: execution.graph.nodes,
       events: presentEvents([...execution.events]),
       initiatorSummary: execution.run.inputAttachmentSetRef
-        ? safeRuntimeText(execution.run.inputSummary)
+        ? chatInputSummary(execution.run, safeRuntimeText)
         : undefined,
     })) ?? [],
 );
@@ -723,11 +735,29 @@ const unresolvedSession = computed(() =>
 const activityTarget = computed(() => {
   const expected = targetedChatSession.value;
   const recipient = exactChatRecipient.value;
-  return expected &&
-    recipient?.ref === expected.runRef &&
-    recipient.sessionRef === expected.sessionRef
-    ? recipient
-    : undefined;
+  if (
+    !expected ||
+    recipient?.ref !== expected.runRef ||
+    recipient.sessionRef !== expected.sessionRef
+  )
+    return undefined;
+  // Готовность хранилища может измениться без новой версии запуска.
+  // Учитываем отказ, пришедший после начала чтения. Права и действия
+  // по-прежнему берём только из адресного ответа для выбранной сессии.
+  const current = platform.runs[recipient.ref];
+  if (
+    current &&
+    (current !== recipientAtRead.value ||
+      current.version > recipient.version) &&
+    current.version >= recipient.version &&
+    current.ref === recipient.ref &&
+    current.projectRef === recipient.projectRef &&
+    current.rootRunRef === recipient.rootRunRef &&
+    current.sessionRef === recipient.sessionRef &&
+    runSessionStorageBlocker(current, platform.bootstrap?.organizationRef)
+  )
+    return { ...recipient, sessionReadiness: current.sessionReadiness };
+  return recipient;
 });
 const chatHeader = computed(() =>
   fullChat.value && logicalChat.value && !unresolvedGraphTarget.value
@@ -1317,6 +1347,7 @@ const canStopDelivery = computed(() =>
 const canDeliverWorkMessage = computed(
   () =>
     !workspaceSendBlocked.value &&
+    !sessionStorageBlocker.value &&
     !deliveryAccessRevoked.value &&
     (canDeliverWithoutTerminalPreflight.value ||
       Boolean(
@@ -1405,7 +1436,7 @@ const continuationNotice = computed<
   )
     return {
       message: "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
-      action: "START_NEW",
+      action: isTerminalRun(activityTarget.value) ? "START_NEW" : "REFRESH",
     };
   if (workspaceSendBlocked.value)
     return { message: workspaceSnapshotMessage, action: "START_NEW" };
@@ -1821,22 +1852,31 @@ const writerBlocked = computed(
     continuationNotice.value?.message ===
     "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
 );
-const blockedReason = computed(() =>
-  writerBlocked.value
-    ? [
-        translator.t("runs.closedWriter"),
-        turn.value.trim() ? translator.t("runs.unsentDraft") : "",
-      ]
-        .join(" ")
-        .trim()
-    : undefined,
-);
+const blockedReason = computed(() => {
+  if (!writerBlocked.value) return undefined;
+  const closed = continuationNotice.value?.action === "START_NEW";
+  const current = actionRun.value;
+  const canCancel =
+    !closed &&
+    !supportReadOnly &&
+    current?.ref === activityTarget.value?.ref &&
+    current?.sessionRef === activityTarget.value?.sessionRef &&
+    current?.nextActions.includes("CANCEL");
+  return [
+    translator.t(closed ? "runs.closedWriter" : "runs.waitingWriter"),
+    canCancel ? translator.t("runs.cancelWaitingWriter") : "",
+    turn.value.trim() ? translator.t("runs.unsentDraft") : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+});
 const draftDialog = ref(false);
 const copyResult = ref("");
 const draftDestination = computed(() => {
   const target = activityTarget.value;
   if (
     !writerBlocked.value ||
+    continuationNotice.value?.action !== "START_NEW" ||
     !target?.projectRef ||
     target.target.type !== "AGENT" ||
     !startAgain.value ||
@@ -2221,6 +2261,7 @@ watch(
 const targetReadProblem = ref<AppProblem>();
 watch([targetedChatScope, recipientRetry], async ([scope], _, onCleanup) => {
   exactChatRecipient.value = undefined;
+  recipientAtRead.value = undefined;
   targetReadProblem.value = undefined;
   targetReadLoading.value = false;
   const snapshot = logicalChat.value;
@@ -2232,6 +2273,7 @@ watch([targetedChatScope, recipientRetry], async ([scope], _, onCleanup) => {
   const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
   targetReadLoading.value = true;
   try {
+    recipientAtRead.value = platform.runs[target.runRef];
     const details = await readChatRecipient(
       snapshot,
       target.sessionRef,
@@ -2399,6 +2441,63 @@ const refreshProblem = computed(() =>
       platform.problems.artifacts)
     : undefined,
 );
+// Адрес чата может указывать на первый запуск. Ссылку даёт только открытая
+// редакция из текущего исполнения с действующим правом ответа в этой сессии.
+const chatReviewRoute = computed(() => {
+  const current = actionRun.value;
+  const owner = platform.bootstrap;
+  if (
+    !fullChat.value ||
+    supportReadOnly ||
+    supportViewRef() ||
+    owner?.supportViewRef ||
+    !owner?.organizationRef ||
+    !current?.projectRef ||
+    current.projectRef !== logicalChat.value?.work.projectRef ||
+    current.ref !== current.rootRunRef ||
+    current.target.type !== "AGENT" ||
+    current.source !== "CONTROL_CENTER" ||
+    !owner.currentUser.ref ||
+    current.initiator.ref !== owner.currentUser.ref ||
+    current.state !== "WAITING_HUMAN" ||
+    (selectedChatSessionRef.value &&
+      selectedChatSessionRef.value !== current.sessionRef) ||
+    unresolvedSession.value ||
+    targetReadProblem.value ||
+    platform.runReadDenials.has(current.ref) ||
+    platform.runProblems[current.ref] ||
+    platform.problems.gates
+  )
+    return undefined;
+  const known = platform.runs[current.ref];
+  if (
+    known &&
+    known.version >= current.version &&
+    known.state !== current.state
+  )
+    return undefined;
+  const reviews = current.gateRefs.filter((ref) => {
+    const gate = platform.gates[ref];
+    return (
+      gate?.ref === ref &&
+      gate.textReview &&
+      gate.runRef === current.ref &&
+      gate.projectRef === current.projectRef &&
+      hasValidGateScope(gate, owner.organizationRef) &&
+      gate.state === "OPEN" &&
+      gate.nextActions.includes("RESOLVE_GATE") &&
+      gate.allowedDecisions.length > 0
+    );
+  });
+  const [gateRef] = reviews;
+  if (reviews.length === 1 && gateRef) {
+    return {
+      path: "/decisions",
+      query: { gateRef, projectRef: current.projectRef },
+    };
+  }
+  return undefined;
+});
 const refreshKey = computed(() => {
   const rootRef = graph.value?.runRef ?? run.value?.rootRunRef ?? runRef.value;
   return authoritativeRunRefreshKey(run.value, platform.events[rootRef] ?? {});
@@ -2654,6 +2753,29 @@ async function continueRun() {
     if (mutationCurrent(generation, anchor)) busy.value = false;
   }
 }
+function clearReviewValidation(gateRef: string) {
+  Reflect.deleteProperty(reviewValidation.value, gateRef);
+}
+function reviewValidationMessage(gateRef: string) {
+  const key = reviewValidation.value[gateRef];
+  return key ? translator.t(key) : "";
+}
+function canSubmitReview(
+  gate: OwnerGate,
+  decision: OwnerGate["allowedDecisions"][number],
+) {
+  if (supportReadOnly || supportViewRef() || platform.bootstrap?.supportViewRef)
+    return false;
+  if (!gate.textReview) return true;
+  const current = openGateList.value.find(({ ref }) => ref === gate.ref);
+  return (
+    current?.version === gate.version &&
+    current.textReview?.sha256 === gate.textReview.sha256 &&
+    current.nextActions.includes("RESOLVE_GATE") &&
+    current.allowedDecisions.includes(decision) &&
+    reviewReady(current)
+  );
+}
 async function decide(
   gate: OwnerGate,
   decision: "APPROVE" | "REJECT" | "REQUEST_CHANGES" | "CANCEL",
@@ -2661,6 +2783,7 @@ async function decide(
   if (
     busy.value ||
     !validKubernetesChildGate(gate) ||
+    !canSubmitReview(gate, decision) ||
     !gate.nextActions.includes("RESOLVE_GATE") ||
     !gate.allowedDecisions.includes(decision)
   )
@@ -2690,14 +2813,36 @@ async function decide(
     decision === "APPROVE" && selectedIntegrationConsent
       ? { ...selectedIntegrationConsent }
       : undefined;
-  const comment = comments.value[gate.ref]?.trim() || undefined;
+  const draft = comments.value[gate.ref] ?? "";
+  if (gate.textReview) {
+    if (reviewCommentTooLong(draft)) {
+      reviewValidation.value[gate.ref] = "decisions.commentTooLong";
+      return;
+    }
+    if (
+      (decision === "REQUEST_CHANGES" || decision === "REJECT") &&
+      !draft.trim()
+    ) {
+      reviewValidation.value[gate.ref] =
+        decision === "REQUEST_CHANGES"
+          ? "decisions.changesRequired"
+          : "decisions.rejectionRequired";
+      return;
+    }
+    clearReviewValidation(gate.ref);
+  }
+  const comment = (gate.textReview ? draft : draft.trim()) || undefined;
   const composer = gateAttachmentComposers.get(gate.ref);
   const currentGate = { ...gate };
   busy.value = true;
   problem.value = undefined;
   try {
     const attachmentSetRef = await composer?.finalize();
-    if (!mutationCurrent(generation, scopeRef)) return;
+    if (
+      !mutationCurrent(generation, scopeRef) ||
+      !canSubmitReview(currentGate, decision)
+    )
+      return;
     await platform.decide(currentGate, {
       decision,
       comment,
@@ -2975,6 +3120,7 @@ watch(runRef, async (next, previous) => {
   turnAttachmentState.value = emptyTurnAttachments;
   gateAttachmentStates.value = {};
   comments.value = {};
+  reviewValidation.value = {};
   const generation = mutationGeneration;
   await load(next);
   if (mutationCurrent(generation, next)) openCurrentStream();
@@ -3421,6 +3567,14 @@ onBeforeUnmount(() => {
                 <p v-if="gate.integrationIntent">
                   {{ gateDisplayQuestion(gate) }}
                 </p>
+                <ChatTextReview
+                  v-else-if="gate.textReview"
+                  :key="
+                    [gate.ref, gate.version, gate.textReview.sha256].join(':')
+                  "
+                  :gate="gate"
+                  @verified="markReview(gate, $event)"
+                />
                 <DecisionStageResult
                   v-else-if="hasStageResult(gate)"
                   :key="[gate.ref, gate.version].join(':')"
@@ -3457,7 +3611,9 @@ onBeforeUnmount(() => {
               />
               <div
                 v-if="
-                  !supportReadOnly && gate.nextActions.includes('RESOLVE_GATE')
+                  !supportReadOnly &&
+                  reviewReady(gate) &&
+                  gate.nextActions.includes('RESOLVE_GATE')
                 "
                 class="gate-response"
               >
@@ -3466,9 +3622,14 @@ onBeforeUnmount(() => {
                   ><VoiceTextarea
                     v-model="comments[gate.ref]"
                     :disabled="busy"
-                    maxlength="1000"
+                    :maxlength="gate.textReview ? undefined : 1000"
+                    :aria-invalid="Boolean(reviewValidation[gate.ref])"
+                    @update:model-value="clearReviewValidation(gate.ref)"
                   />
                 </label>
+                <p v-if="reviewValidation[gate.ref]" role="alert">
+                  {{ reviewValidationMessage(gate.ref) }}
+                </p>
                 <AttachmentComposer
                   v-if="canAttachGateFiles(gate, platform.projects)"
                   :ref="
@@ -3579,7 +3740,10 @@ onBeforeUnmount(() => {
             :initiator-summary="
               mainChatExecution && mainChatExecution.run.ref !== run.rootRunRef
                 ? mainChatExecution.initiatorSummary
-                : safeRuntimeText((mainChatExecution?.run ?? run).inputSummary)
+                : chatInputSummary(
+                    mainChatExecution?.run ?? run,
+                    safeRuntimeText,
+                  )
             "
             :selection="selectedChatSessionRef"
             :hide-history="
@@ -3592,6 +3756,14 @@ onBeforeUnmount(() => {
             @select-session="selectActivitySession"
           >
             <template #composer>
+              <div v-if="chatReviewRoute" class="run-chat-actions">
+                <RouterLink
+                  class="button button--primary"
+                  :to="chatReviewRoute"
+                >
+                  {{ $t("runs.openTextReview") }}
+                </RouterLink>
+              </div>
               <SessionArchiveStatus
                 v-if="
                   !supportReadOnly &&

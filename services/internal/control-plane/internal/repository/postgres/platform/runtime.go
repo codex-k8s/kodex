@@ -290,6 +290,11 @@ func (repository *Repository) recordRunToolCall(ctx context.Context, tx pgx.Tx, 
 			return commandOutcome{}, errs.ErrConflict
 		}
 	}
+	if payload.Tool == runtimecontract.TextReviewTool {
+		if err := validateTextReviewCall(ctx, tx, scope, lease, payload, previous); err != nil {
+			return commandOutcome{}, err
+		}
+	}
 	if payload.Tool == "get_workflow_catalog" {
 		if err := checkCatalogAttempt(ctx, tx, scope, lease, &payload, previous); err != nil {
 			return commandOutcome{}, err
@@ -421,6 +426,7 @@ func toolCapabilityMatches(tool, capability string, integration, configurationAs
 		return capability == ""
 	}
 	expected := map[string]string{
+		runtimecontract.TextReviewTool:      runtimecontract.TextReviewCapability,
 		runtimecontract.WorkspacePolicyTool: runtimecontract.ArtifactCapability,
 		"get_configuration_catalog":         "platform.configuration.read",
 		"get_integration_catalog":           "platform.integration.catalog",
@@ -537,7 +543,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 	if err != nil {
 		return commandOutcome{}, err
 	}
-	expired, err := repository.expireRuntimeClaimLeases(ctx, tx, scope, input)
+	expired, err := repository.expireRuntimeClaimLeases(ctx, tx, scope, input, "")
 	if err != nil {
 		return commandOutcome{}, err
 	}
@@ -745,6 +751,21 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			}
 			if !originAllowed {
 				return commandOutcome{}, errs.ErrForbidden
+			}
+			// A continuation or a replacement lease in a direct chat requires current launch authority.
+			// A denied claim closes the graph through the existing eligibility failure path.
+			// Продолжение личного чата и повторная выдача аренды требуют действующего права запуска.
+			// Отказ завершает граф через штатную обработку утраты доступа.
+			if candidate.runID == candidate.rootRunID && candidate.projectID != "" && candidate.source == "CONTROL_CENTER" &&
+				candidate.workflowRef == "" && candidate.stableKey == "" && (candidate.turnNumber > 1 || candidate.generation > 1) {
+				initiator := scope
+				initiator.actorRef = candidate.initiatorRef
+				if err := repository.requireAccess(ctx, tx, initiator, "agent.launch", entity.AccessScope{
+					Kind: "RESOURCE_INSTANCE", ResourceKind: "AGENT", ResourceRef: candidate.agentRef, ProjectRef: candidate.projectRef,
+				}); err != nil {
+					eligibilityStage = "continuation"
+					return commandOutcome{}, runtimeEligibilityDiagnostic(runtimeReasonSessionResume, err)
+				}
 			}
 			if err := repository.validateRequiredWorkflowAuthorities(ctx, tx, scope, candidate.rootRunID); err != nil {
 				return commandOutcome{}, err
@@ -1269,11 +1290,18 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			if err != nil {
 				return commandOutcome{}, runtimeEligibilityDiagnostic(runtimeReasonSessionResume, err)
 			}
+			outcomes, err := resumedGateOutcomes(ctx, tx, scope, candidate)
+			if err != nil {
+				return commandOutcome{}, runtimeEligibilityDiagnostic(runtimeReasonContinuationTaskProjection, err)
+			}
 			var continuationNotice *preparedContinuationNotice
-			if candidate.turnNumber > 1 {
-				continuationNotice, err = repository.prepareRuntimeContinuationNotice(ctx, tx, scope, snapshot, promptSnapshot)
+			if candidate.turnNumber > 1 || len(outcomes) > 0 {
+				continuationNotice, err = repository.prepareRuntimeContinuationNotice(ctx, tx, scope, snapshot, promptSnapshot, outcomes...)
 				if err != nil {
 					return commandOutcome{}, fmt.Errorf("prepare continuation notice: %w", err)
+				}
+				if continuationNotice == nil && len(outcomes) > 0 {
+					return commandOutcome{}, runtimeEligibilityDiagnostic(runtimeReasonContinuationPreviousRead, errs.ErrConflict)
 				}
 			}
 			eligibilityStage = "file_catalog"
@@ -2225,6 +2253,12 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 	if rootAlreadyTerminal {
 		return commandOutcome{}, errs.ErrConflict
 	}
+	if interruptedGateCompletion(payload, stringMap(lease, "runID") == lockedRootID) {
+		outcome, handled, err := repository.pauseInterruptedGate(ctx, tx, scope, input, lease, payload, lockedRootState)
+		if err != nil || handled {
+			return outcome, err
+		}
+	}
 	if payload.Success && payload.NativeSession == nil {
 		if err := requireNativeCompletion(ctx, tx, scope, lease, payload.LeaseRef); err != nil {
 			return commandOutcome{}, err
@@ -2266,10 +2300,24 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 			payload.ResultSummary = "i18n:" + payload.PublicationRefusal
 		}
 	}
+	var textReview *entity.ChatTextReview
+	var reviewPurpose string
+	if payload.Success && stringMap(lease, "runID") == lockedRootID && stringMap(lease, "projectID") != "" {
+		textReview, reviewPurpose, err = captureChatTextReview(ctx, tx, scope, lease, payload.ResultSummary)
+		if err != nil {
+			if !errors.Is(err, errs.ErrInvalid) && !errors.Is(err, errs.ErrForbidden) {
+				return commandOutcome{}, err
+			}
+			payload.Success = false
+			payload.SafeErrorCode = runtimeInputInvalidCode
+			payload.ResultSummary = "i18n:CHAT_TEXT_REVIEW_UNAVAILABLE"
+			payload.Artifacts = nil
+		}
+	}
 	nodeState, runState, turnState := "SUCCEEDED", "RUNNING", "COMPLETED"
 	if !payload.Success {
 		nodeState, runState, turnState = "FAILED", "FAILED", "FAILED"
-		if payload.SafeErrorCode == "RUNTIME_UNAVAILABLE" && payload.ResultSummary == "i18n:RUNTIME_INTERRUPTED" &&
+		if payload.SafeErrorCode == "RUNTIME_UNAVAILABLE" && payload.ResultSummary == runtimeInterruptedSummary &&
 			stringMap(lease, "runID") == lockedRootID && payload.PublicationRefusal == "" {
 			stopped, stopErr := tx.Exec(ctx, queryRuntimeConfirmedStop, pgx.StrictNamedArgs{
 				"organization_id": scope.organizationID, "root_run_id": lockedRootID,
@@ -2473,7 +2521,7 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 			return commandOutcome{}, err
 		}
 	}
-	if payload.Success && humanGateAfter && !rootAlreadyTerminal {
+	if payload.Success && (humanGateAfter || textReview != nil) && !rootAlreadyTerminal {
 		gateNodeRef, _ := newRef("nod")
 		var gateNodeID string
 		if err := tx.QueryRow(ctx, queryRuntimeCompleteexecutionInsertRunNodesRefRootRunIdParentNodeId, gateNodeRef, scope.organizationID, lease["rootRunID"], lease["runID"], lease["nodeID"]).Scan(&gateNodeID); err != nil {
@@ -2485,7 +2533,12 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 		}
 		gateRef, _ := newRef("gat")
 		var gateID string
-		if err := tx.QueryRow(ctx, queryRuntimeCompleteexecutionInsertOwnerGatesRefProjectIdNodeId, pgx.StrictNamedArgs{
+		if textReview != nil {
+			if err := tx.QueryRow(ctx, queryTextReviewOpen, pgx.StrictNamedArgs{"gate_ref": gateRef, "organization_id": scope.organizationID,
+				"project_id": lease["projectID"], "root_run_id": lease["rootRunID"], "node_id": gateNodeID, "purpose": reviewPurpose, "review": asJSON(textReview)}).Scan(&gateID); err != nil {
+				return commandOutcome{}, serializableTransactionError(err, errs.ErrUnavailable)
+			}
+		} else if err := tx.QueryRow(ctx, queryRuntimeCompleteexecutionInsertOwnerGatesRefProjectIdNodeId, pgx.StrictNamedArgs{
 			"gate_ref":                 gateRef,
 			"organization_id":          scope.organizationID,
 			"project_id":               lease["projectID"],
@@ -2497,8 +2550,10 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 		}).Scan(&gateID); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}
-		if err := repository.enqueueGateInteractionDeliveries(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), gateID); err != nil {
-			return commandOutcome{}, err
+		if textReview == nil {
+			if err := repository.enqueueGateInteractionDeliveries(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), gateID); err != nil {
+				return commandOutcome{}, err
+			}
 		}
 		if _, err := tx.Exec(ctx, queryRuntimeCompleteexecutionUpdateRunsStateVersionUpdatedAt, lease["rootRunID"]); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable

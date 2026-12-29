@@ -186,8 +186,17 @@ export function integrationEffectPreview(
     ? observedSSHAddress(fields)
     : undefined;
   if (nativeSSHIntent(intent) && !sshTarget) approvable = false;
+  const jiraTarget = jiraDescriptionTarget(intent, fields);
   const targetLabel =
-    repositoryName ?? sshTarget ?? integrationTargetLabel(intent, fields);
+    repositoryName ??
+    sshTarget ??
+    jiraTarget ??
+    integrationTargetLabel(intent, fields);
+  if (
+    intent?.operation === "jira.issue.description.update" &&
+    (!complete || !jiraTarget)
+  )
+    approvable = false;
   const issue = fields.find(
     (field) =>
       field.key === "issue_number" && !field.hidden && !field.truncated,
@@ -233,6 +242,50 @@ export function integrationEffectPreview(
     commentIssue,
     technical,
   };
+}
+
+function jiraDescriptionTarget(
+  intent: IntegrationIntent | undefined,
+  fields: IntegrationEffectField[],
+): string | undefined {
+  if (
+    intent?.operation !== "jira.issue.description.update" ||
+    intent.capabilityKey !== intent.operation ||
+    intent.definitionKey !== "jira-server-dc" ||
+    intent.resourceScope.kind !== "JIRA_PROJECT" ||
+    intent.effectPreview.approvalPolicy !== "HUMAN_EACH_EFFECT" ||
+    intent.effectPreview.risk !== "WRITE" ||
+    fields.length !== 7
+  )
+    return;
+  const value = (key: string, format: "SHORT_TEXT" | "CODE" = "SHORT_TEXT") => {
+    const field = fields.find(
+      (field) =>
+        field.key === key &&
+        field.important &&
+        !field.hidden &&
+        !field.truncated &&
+        field.format === format,
+    );
+    return typeof field?.value === "string" ? field.value : undefined;
+  };
+  const issue = value("issue_key");
+  const before = value("current_description", "CODE");
+  const proposed = value("description_wiki", "CODE");
+  if (
+    !issue ||
+    !/^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/.test(issue) ||
+    issue.split("-")[0] !== intent.resourceScope.values.project_key ||
+    before === undefined ||
+    !proposed?.trim() ||
+    proposed === before ||
+    !value("updated") ||
+    !value("source_receipt_ref") ||
+    !/^[0-9a-f]{64}$/.test(value("description_sha256") ?? "") ||
+    !/^[1-9][0-9]*$/.test(value("issue_id") ?? "")
+  )
+    return;
+  return issue;
 }
 
 function nativeSSHIntent(intent: IntegrationIntent | undefined): boolean {
@@ -313,6 +366,7 @@ export function canApproveIntegrationPreview(
   if (!intent) return true;
   const preview = integrationEffectPreview(intent);
   if (
+    intent.operation === "jira.issue.description.update" ||
     nativeSSHIntent(intent) ||
     typeof intent.effectPreview.approvalAvailable === "boolean"
   )

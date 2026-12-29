@@ -181,3 +181,28 @@ func TestRuntimeRevisionDiffOwnerErrors(t *testing.T) {
 		}
 	}
 }
+
+// TestRuntimeModelSelection accepts a complete fallback and rejects partial or unknown values.
+// TestRuntimeModelSelection принимает полный резервный маршрут и отклоняет неполные либо неизвестные значения.
+func TestRuntimeModelSelection(t *testing.T) {
+	response := runtimeDiffFixture()
+	selection := &cp.RuntimeModelSelection{AccountRef: "pacc_fixture01", ProviderDefinitionKey: "opencode-local", Model: "gpt-6-astra", Reason: cp.RuntimeModelSelectionReason_RUNTIME_MODEL_SELECTION_REASON_PRIMARY_UNAVAILABLE}
+	response.Current.Selection = selection
+	view, ok := runtimeRevisionDiffView(response, response.Current.RunRef, "")
+	if !ok || view.Current.Selection == nil || view.Current.Selection.Reason != "PRIMARY_UNAVAILABLE" || view.Current.Selection.AccountRef != selection.AccountRef ||
+		view.Current.Selection.Model != selection.Model || view.Current.Selection.ProviderDefinitionKey != selection.ProviderDefinitionKey {
+		t.Fatal("fallback identity missing")
+	}
+	for _, invalidate := range []func(*cp.RuntimeModelSelection){
+		func(value *cp.RuntimeModelSelection) { value.Reason = 99 },
+		func(value *cp.RuntimeModelSelection) { value.AccountRef = "pcred_fixture01" },
+		func(value *cp.RuntimeModelSelection) { value.ProviderDefinitionKey = "http://example.invalid" },
+		func(value *cp.RuntimeModelSelection) { value.Model = "" },
+	} {
+		response.Current.Selection = proto.Clone(selection).(*cp.RuntimeModelSelection)
+		invalidate(response.Current.Selection)
+		if _, ok := runtimeRevisionDiffView(response, response.Current.RunRef, ""); ok {
+			t.Fatal("invalid provider history accepted")
+		}
+	}
+}

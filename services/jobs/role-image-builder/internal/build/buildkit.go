@@ -224,7 +224,15 @@ func (executor *Executor) Prepare(
 	beforeContextValidation func(string) error,
 ) (*Prepared, string, error) {
 	reason := ""
-	source, sourceErr := roleimagebuild.ParseSource(input.GetDockerfile(), input.GetBaseImageReference()+"@"+input.GetBaseImageDigest())
+	pin := input.GetBaseImageReference() + "@" + input.GetBaseImageDigest()
+	public := ""
+	platforms := input.GetPlatforms()
+	if input.GetBaseImageReference() == executor.config.TrustedRoleBaseRepository &&
+		input.GetBaseImageDigest() == executor.config.TrustedRoleBaseDigest && len(platforms) == 1 &&
+		platforms[0].GetOs() == "linux" && platforms[0].GetArchitecture() == "amd64" && platforms[0].GetVariant() == "" {
+		public = executor.allowedBases[pin]
+	}
+	source, sourceErr := roleimagebuild.ParseCatalogSource(input.GetDockerfile(), pin, public)
 	switch {
 	case !validBuildOwner(input):
 		reason = inputReasonOwnerScope

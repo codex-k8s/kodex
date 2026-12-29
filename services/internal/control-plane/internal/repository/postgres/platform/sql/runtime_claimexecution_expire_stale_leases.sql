@@ -1,8 +1,9 @@
 -- name: runtime_claimexecution_expire_stale_leases :many
 WITH expired AS (
     UPDATE control_plane.runtime_leases
-    SET state='EXPIRED',updated_at=clock_timestamp()
-    WHERE organization_id=$1::uuid AND state='CLAIMED' AND expires_at<=clock_timestamp()
+    SET state='EXPIRED',updated_at=clock_timestamp(),expires_at=least(expires_at,clock_timestamp())
+    WHERE organization_id=$1::uuid AND state='CLAIMED'
+      AND (($2::text='' AND expires_at<=clock_timestamp()) OR ref=NULLIF($2::text,''))
     RETURNING node_id,run_id,ref
 ), server_nodes AS MATERIALIZED (
     SELECT n.id,n.run_id,root.id AS root_id
@@ -31,6 +32,17 @@ WITH expired AS (
         AND ((physical.state IN ('QUEUED','RUNNING') AND root.state IN ('QUEUED','RUNNING') AND NOT EXISTS (
                 SELECT 1 FROM control_plane.workflow_versions server_version
                 WHERE server_version.id=root.workflow_version_id AND server_version.spec->>'ExecutionMode'='SERVER_DAG_V1'))
+            -- В одиночной сессии root и physical совпадают. Сохраняем очередь до
+            -- решения, не возвращая модель и не снимая блокировку предыдущего writer.
+            OR (physical.id=root.id AND root.state='WAITING_HUMAN' AND root.target_type='AGENT'
+                AND root.workflow_version_id IS NULL AND root.organization_id=$1::uuid
+                AND n.organization_id=root.organization_id AND n.root_run_id=root.id AND e.run_id=root.id
+                AND n.type='AGENT_EXECUTION' AND n.state='RUNNING' AND n.finished_at IS NULL
+                AND EXISTS (SELECT 1 FROM control_plane.owner_gates gate
+                    JOIN control_plane.integration_invocations invocation ON invocation.id=gate.integration_invocation_id
+                        AND invocation.organization_id=root.organization_id AND invocation.node_id=n.id AND invocation.run_id=root.id
+                    WHERE gate.organization_id=root.organization_id AND gate.root_run_id=root.id
+                        AND gate.state='OPEN' AND invocation.state='WAITING_APPROVAL'))
             OR (physical.state IN ('QUEUED','RUNNING','WAITING_HUMAN') AND EXISTS (SELECT 1 FROM server_nodes assigned WHERE assigned.id=n.id))
             OR control_plane.legacy_rework_execution_assigned(n.organization_id,n.id))
     RETURNING n.id,n.run_id
@@ -48,4 +60,5 @@ WITH expired AS (
 )
 SELECT expired.ref,COALESCE(run.project_id::text,''),run.ref
 FROM expired JOIN control_plane.runs run ON run.id=expired.run_id
+WHERE $2::text='' OR EXISTS (SELECT 1 FROM requeued WHERE requeued.id=expired.node_id AND requeued.run_id=expired.run_id)
 ORDER BY expired.ref;

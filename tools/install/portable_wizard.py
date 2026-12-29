@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 import fcntl
 import hashlib
 import ipaddress
@@ -25,12 +26,13 @@ import egress_secret_access
 import kubernetes_api_profile
 import image_policy_inputs
 import portable_storage_probe as storage_probe
-from deployment_profile import Rejected as ProfileRejected
+from deployment_profile import Rejected as ProfileRejected, safe_render_documents
 from portable_preflight import DEPENDENCY_FAILURE_HELP, PREFLIGHT_REJECTION
 
 ROOT = Path(__file__).resolve().parents[2]
 FORMAT = "kodex.portable-wizard/v1"
 PREFLIGHT_FORMAT = "kodex.portable-wizard-preflight/v1"
+READBACK_FILENAME = "verified-installation.json"
 PORTABLE_FORMAT = "kodex.portable-install-profile/v1"
 RESUME_READY = "PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED"
 INITIAL_RESUME_READY = "INITIAL_AUTHORITY_RESUME_PREFLIGHT_PASSED"
@@ -241,7 +243,7 @@ def verified_render(config):
 def render_options(config):
     raw = verified_render(config)
     try:
-        resources = [resource for resource in yaml.safe_load_all(raw) if resource is not None]
+        resources = [resource for resource in safe_render_documents(raw) if resource is not None]
         owner = clamav_profile.one(resources, 'Deployment', 'control-plane')
         annotations = owner['metadata'].get('annotations', {})
         main = next(container for container in owner['spec']['template']['spec']['containers']
@@ -686,7 +688,7 @@ def load_preflight(config, state):
 def probe_image(config, candidate):
     raw = verified_render(config)
     require(candidate["renderSHA256"] == config["render_sha256"], "PREFLIGHT_PLAN_MISMATCH")
-    images = [container["image"] for resource in yaml.safe_load_all(raw) if resource is not None and
+    images = [container["image"] for resource in safe_render_documents(raw) if resource is not None and
               resource["kind"] == "StatefulSet" and resource["metadata"].get("namespace") == "kodex-system" and
               resource["metadata"]["name"] == "kodex-postgresql"
               for container in resource["spec"]["template"]["spec"]["containers"] if container["name"] == "postgresql"]
@@ -783,6 +785,19 @@ def workload_started(state):
     return attempt.exists() or attempt.is_symlink()
 
 
+def confirmed_result(state, candidate, target, status):
+    """Фиксирует только проверенные поля после штатной сверки. Команды не читают сводку как допуск."""
+    result = {key: candidate[key] for key in ("sourceSHA", "schemaHeads", "renderSHA256", "releaseLockSHA256")}
+    result.update(status=status, imageCount=len(candidate["images"]))
+    receipt = result | {"schema": "kodex.portable-wizard-readback/v1", "clusterUID": target["clusterUID"],
+                        "verifiedAt": datetime.now(timezone.utc).isoformat(), "images": candidate["images"]}
+    try:
+        write_json(state / READBACK_FILENAME, receipt, replace=True)
+    except (OSError, Rejected):
+        raise Rejected("READBACK_SUMMARY_WRITE_FAILED") from None
+    return result | {"receipt": READBACK_FILENAME}
+
+
 def reconcile(config, state):
     if workload_started(state):
         return check_installed(config, state)
@@ -807,8 +822,7 @@ def reconcile(config, state):
         archived = Path(tempfile.mkdtemp(prefix="pre-apply-", dir=state))
         preimage.rename(archived / "preimage")
     installer(config, "apply", state, target=target)
-    return {"status": "APPLIED_AND_READ_BACK", "sourceSHA": candidate["sourceSHA"],
-            "schemaHeads": candidate["schemaHeads"]}
+    return confirmed_result(state, candidate, target, "APPLIED_AND_READ_BACK")
 
 
 def check_installed(config, state):
@@ -823,7 +837,7 @@ def check_installed(config, state):
                 "READBACK_TARGET_MISMATCH")
     require(target["namespaceUID"] is not None, "READBACK_NAMESPACE_MISSING")
     installer(config, "readback", state, target=target)
-    return {"status": "READ_BACK", "sourceSHA": candidate["sourceSHA"], "schemaHeads": candidate["schemaHeads"]}
+    return confirmed_result(state, candidate, target, "READ_BACK")
 
 
 def initial_completion(config, state):
@@ -874,7 +888,7 @@ def resume_installation(config, state, *, check_only=False, initial=False):
         if str(error) != "READBACK_FAILED":
             raise
     else:
-        return result | {"status": "READ_BACK"}
+        return confirmed_result(state, candidate, options["target"], "READ_BACK")
     storage = check_storage(config, candidate["storage"], options["target"])
     verify_storage_receipt(preflight_receipt["preflight"], storage)
     mode = "initial-resume" if initial else "resume"
@@ -884,7 +898,7 @@ def resume_installation(config, state, *, check_only=False, initial=False):
     attempt = Path(tempfile.mkdtemp(prefix="resume-", dir=state))
     installer(config, mode, attempt, **options)
     # Штатный resume включает конечный readback с теми же render и completion pins.
-    return result | {"status": "RESUMED_AND_READ_BACK", "attempt": attempt.name}
+    return confirmed_result(state, candidate, options["target"], "RESUMED_AND_READ_BACK") | {"attempt": attempt.name}
 
 
 def workload_render(stage, raw):
@@ -893,7 +907,7 @@ def workload_render(stage, raw):
     if transform is None:
         return raw
     try:
-        resources = [row for row in yaml.safe_load_all(raw) if row is not None]
+        resources = [row for row in safe_render_documents(raw) if row is not None]
         require(len(resources) <= 10000, "WORKLOAD_PROFILE_REQUIRED")
         desired = transform(resources)
         require(desired != resources, "WORKLOAD_PROFILE_UNCHANGED")
@@ -954,7 +968,7 @@ def resume_workloads(config, state, stage=None, *, approval=None, profile=None):
                 check_storage(selected, current["storage"], target)
         elif desired != raw:
             require(plan(selected, state) == candidate | {"renderSHA256": pins["renderSHA256"]}, "RESUME_PLAN_MISMATCH")
-        result = {"sourceSHA": candidate["sourceSHA"], "schemaHeads": candidate["schemaHeads"]}
+        selected_plan = current if profile else candidate | {"renderSHA256": pins["renderSHA256"]}
         # Успешная установка не подлежит первичному ремонту. После записи намерения
         # сверяем строго выбранный результат, даже если исходный план был другим.
         for check in ([config, selected] if not started and desired != raw else [selected]):
@@ -964,7 +978,9 @@ def resume_workloads(config, state, stage=None, *, approval=None, profile=None):
                 if str(error) != "READBACK_FAILED":
                     raise
             else:
-                return result | {"status": "ORIGINAL_READ_BACK" if check is config else "READ_BACK"}
+                if check is config:
+                    return confirmed_result(state, candidate, target, "ORIGINAL_READ_BACK")
+                return confirmed_result(state, selected_plan, target, "READ_BACK")
         require(not started, "WORKLOAD_OUTCOME_UNKNOWN")
         storage = check_storage(config, candidate["storage"], target)
         verify_storage_receipt(receipt["preflight"], storage)
@@ -986,7 +1002,7 @@ def resume_workloads(config, state, stage=None, *, approval=None, profile=None):
         write_json(attempt / "intent.json", pins | {"inventorySHA256": review["inventorySHA256"]})
         installer(selected, "workload-resume", attempt,
                   workload=replace(source, inventory_sha256=review["inventorySHA256"]), **options)
-        return result | {"status": "RESUMED_AND_READ_BACK", "attempt": attempt.name}
+        return confirmed_result(state, selected_plan, target, "RESUMED_AND_READ_BACK") | {"attempt": attempt.name}
 
 
 def ask(label):
@@ -1266,6 +1282,8 @@ def run(args, state):
         if verified:
             print(f"\n{verified}\n  Ревизия {result['sourceSHA']}")
             print("  Миграции " + ", ".join(f"{name}={version}" for name, version in sorted(result["schemaHeads"].items())))
+            print(f"  Подтверждено образов — {result['imageCount']}. Сводка — {state / READBACK_FILENAME}")
+            print(f"  SHA-256 ведомости поставки — {result['releaseLockSHA256']}")
         return result
     require(config is not None, "CONFIGURATION_REQUIRED")
     config = render_options(config)
@@ -1283,6 +1301,8 @@ def run(args, state):
 
 
 def failure_help(code):
+    if code == "READBACK_SUMMARY_WRITE_FAILED":
+        return "Не удалось записать сводку. Проверьте права на рабочий каталог и повторите только сверку состояния."
     if code == "WORK_DIRECTORY_IN_USE":
         return ("В этом рабочем каталоге уже выполняется операция. "
                 "Дождитесь её завершения и сверьте результат перед повтором.")

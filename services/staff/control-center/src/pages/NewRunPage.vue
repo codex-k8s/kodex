@@ -1565,6 +1565,7 @@ watch(
             />
             <ProblemNotice
               v-else-if="problem && !problem.integrationCredentialIssues.length"
+              message-scope="runs.launchErrors"
               :problem="problem"
               compact
             />

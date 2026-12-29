@@ -49,6 +49,33 @@ func TestReleaseUpdateProjection(t *testing.T) {
 	}
 }
 
+// TestPreviewReleaseUpdateProjection keeps preview installations comparable but requires exact preview selection.
+// TestPreviewReleaseUpdateProjection разрешает сравнение установленных предварительных версий и требует точного выбора таких выпусков.
+func TestPreviewReleaseUpdateProjection(t *testing.T) {
+	for _, tag := range []string{"v0.1.0-prealpha.11", "v0.1.0-beta.1"} {
+		report := releaseProjection{Status: "SAME_SCHEMA_CANDIDATE", Channel: "rc", CurrentTag: tag, CandidateTag: "v0.1.0-rc.1"}
+		if !validReleaseProjection(report) {
+			t.Fatal("ordered installed version rejected")
+		}
+		report.Status = "INSTALLED_VERSION_UNKNOWN"
+		if validReleaseProjection(report) {
+			t.Fatal("ordered installed version treated as unknown")
+		}
+		report.Status, report.CurrentTag, report.CandidateTag = "SAME_SCHEMA_CANDIDATE", "v0.0.9", tag
+		if validReleaseProjection(report) {
+			t.Fatal("automatic preview accepted")
+		}
+		report.SelectedTag = tag
+		if !validReleaseProjection(report) {
+			t.Fatal("explicit preview rejected")
+		}
+		report.Channel = "stable"
+		if validReleaseProjection(report) {
+			t.Fatal("preview accepted in stable channel")
+		}
+	}
+}
+
 // TestExplicitReleaseUpdateProjection confirms manual selection works without an ordered installed version.
 // TestExplicitReleaseUpdateProjection проверяет ручной выбор при отсутствии упорядочиваемой установленной версии.
 func TestExplicitReleaseUpdateProjection(t *testing.T) {

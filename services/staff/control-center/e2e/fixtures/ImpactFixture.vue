@@ -90,6 +90,10 @@ function saveRefs(draftRef: string, planRef?: string): void {
       configuration-ref="configuration"
     />
     <ConfigurationEditor
+      v-else-if="kind === 'integration-create'"
+      kind="INTEGRATION_DEFINITION"
+    />
+    <ConfigurationEditor
       v-else-if="kind === 'integration-git'"
       kind="INTEGRATION_DEFINITION"
       configuration-ref="configuration"

@@ -100,7 +100,7 @@ func TestRunSessionReadinessProjectionClosed(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			fixture := &sessionReadinessFixture{values: []any{"ses_fixture01", c.state, c.version, c.account, c.earlier, c.snapshotFailed, "sat_fixture01", "SNAPSHOT", "DEAD_LETTER", int32(5), int32(5), "private sentinel password=secret"}}
+			fixture := &sessionReadinessFixture{values: []any{"ses_fixture01", c.state, c.version, c.account, c.earlier, c.snapshotFailed, "sat_fixture01", "SNAPSHOT", "DEAD_LETTER", int32(5), int32(5), "private sentinel password=secret", false}}
 			run := entity.Run{Ref: "run_fixture01", SessionRef: "ses_fixture01"}
 			if err := attachRunSessionReadiness(t.Context(), fixture, scope{organizationID: "organization-fixture"}, &run); err != nil {
 				t.Fatal(err)
@@ -135,7 +135,7 @@ func TestRunSessionReadinessUnknownFailsClosed(t *testing.T) {
 		func(f *sessionReadinessFixture) { f.values[10] = int32(6) },
 		func(f *sessionReadinessFixture) { f.failure = errors.New("private database sentinel") },
 	} {
-		fixture := &sessionReadinessFixture{values: []any{"ses_fixture01", "LIVE", runtimecontract.OpenCodeVersion, true, false, false, "sat_fixture01", "SNAPSHOT", "READY", int32(0), int32(5), ""}}
+		fixture := &sessionReadinessFixture{values: []any{"ses_fixture01", "LIVE", runtimecontract.OpenCodeVersion, true, false, false, "sat_fixture01", "SNAPSHOT", "READY", int32(0), int32(5), "", false}}
 		mutate(fixture)
 		run := entity.Run{Ref: "run_fixture01", SessionRef: "ses_fixture01"}
 		err := attachRunSessionReadiness(t.Context(), fixture, scope{organizationID: "organization-fixture"}, &run)

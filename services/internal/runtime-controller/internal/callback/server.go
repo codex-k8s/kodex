@@ -19,6 +19,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -787,6 +788,9 @@ func emptyMCPParams(raw json.RawMessage) bool {
 // вызову по-прежнему нужна owner-side authorization.
 func tools(input runtimecontract.RunnerInput) []map[string]any {
 	result := []map[string]any{runMetadataTool()}
+	if runtimecontract.RuntimeTextReviewAvailable(input) {
+		result = append(result, textReviewTool())
+	}
 	if runtimecontract.RuntimeWorkspaceToolsAvailable(input) {
 		result = append(result, workspacePolicyTool())
 	}
@@ -988,6 +992,8 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 		return
 	}
 	switch params.Name {
+	case runtimecontract.TextReviewTool:
+		result = map[string]any{"status": "PENDING_FINAL", "guidance": "Finish this turn. A decision will open on successful completion for the selected answer only. Do not execute a write."}
 	case runtimecontract.WorkspacePolicyTool:
 		result, err = workspacePolicy(input, params.Arguments)
 	case runtimecontract.PublicWebReadTool:
@@ -2469,6 +2475,9 @@ func safeToolCallParameters(input runtimecontract.RunnerInput, tool string, argu
 		return map[string]any{"purpose": purpose}, "", input.FileCatalog.Ref, true
 	}
 	switch tool {
+	case runtimecontract.TextReviewTool:
+		_, valid := runtimecontract.ParseTextReviewSelection(arguments)
+		return maps.Clone(arguments), runtimecontract.TextReviewCapability, "", valid && runtimecontract.RuntimeTextReviewAvailable(input)
 	case runtimecontract.WorkspacePolicyTool:
 		return map[string]any{}, runtimecontract.ArtifactCapability, "", len(arguments) == 0 && runtimecontract.RuntimeWorkspaceToolsAvailable(input)
 	case runtimecontract.PublicWebReadTool:
@@ -2726,6 +2735,8 @@ func safeToolCallResult(tool string, result any, toolErr error) string {
 	// Эти callbacks возвращают лишь owner-issued refs и revision. В журнал
 	// не попадают входной заголовок, activity summary и прочие поля ответа.
 	switch tool {
+	case runtimecontract.TextReviewTool:
+		return "PENDING_FINAL"
 	case "propose_run_metadata":
 		ref, _ := values["run_ref"].(string)
 		if values["ok"] != true || !strings.HasPrefix(ref, "run_") || !validAssistantResourceRef(ref) {

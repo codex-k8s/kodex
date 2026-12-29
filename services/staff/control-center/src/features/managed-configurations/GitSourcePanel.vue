@@ -12,6 +12,7 @@ import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import GitSourcePreview from "./GitSourcePreview.vue";
 import { gitSourceRestriction, gitSourceScope } from "./git-source-scope";
+import { catalogPath, validCatalogEntries } from "./integration-catalog";
 import { previewPackagePin } from "./git-package";
 import type { AsyncEntityOption } from "@/shared/ui/async-entity-picker";
 import {
@@ -74,6 +75,49 @@ function selectPackage(packagePath: string): void {
   format.value = "JSON";
   refName.value = "";
 }
+const catalog = computed(() => source.value?.catalog);
+const historicalCatalog = computed(() => {
+  const git = source.value;
+  const index = git?.catalog;
+  if (
+    !index ||
+    props.configuration.managedBy !== "GIT" ||
+    props.configuration.kind !== "INTEGRATION_DEFINITION" ||
+    props.configuration.archived ||
+    git.state === "DETACHED" ||
+    git.previewConfigurationVersion ||
+    index.commitSha !== git.acceptedCommitSha ||
+    index.commitSha !== git.refName ||
+    !validCatalogEntries(index.entries) ||
+    !index.entries.some(
+      (entry) =>
+        entry.path === git.path && entry.sha256 === git.acceptedContentSha256,
+    )
+  )
+    return;
+  return index;
+});
+const catalogSelection = ref("");
+const catalogEntry = computed(() =>
+  catalog.value?.entries.find((entry) => entry.path === catalogSelection.value),
+);
+watch(
+  () => catalog.value?.ref,
+  () => {
+    catalogSelection.value = "";
+  },
+  { flush: "sync" },
+);
+const catalogCurrent = computed(
+  () =>
+    !!catalog.value &&
+    usesPreview.value &&
+    !props.configuration.archived &&
+    source.value?.state === "PREVIEW_READY" &&
+    source.value.previewConfigurationVersion === props.configuration.version &&
+    source.value.refName === catalog.value.commitSha &&
+    validCatalogEntries(catalog.value.entries),
+);
 const connection = ref<IntegrationConnection>();
 const readingConnection = ref(false);
 const providerLabel = computed(() => {
@@ -113,6 +157,21 @@ const usesPreview = computed(
 );
 const previewCommitValid = computed(
   () => !usesPreview.value || /^[a-f0-9]{40}$/.test(refName.value.trim()),
+);
+function showCatalog(): void {
+  if (!usesPreview.value || locked.value || props.disabled) return;
+  presetPath.value = undefined;
+  repository.value = source.value?.repositoryRef ?? repository.value;
+  refName.value = source.value?.refName ?? "";
+  path.value = catalogPath;
+  format.value = "JSON";
+  selected.value = connection.value
+    ? connectionOption(connection.value)
+    : undefined;
+  open.value = true;
+}
+const indexMode = computed(
+  () => usesPreview.value && path.value === catalogPath,
 );
 const configureLabel = computed(() =>
   t(usesPreview.value ? "gitSource.preparePreview" : "gitSource.configure"),
@@ -216,9 +275,10 @@ async function connections(
   };
 }
 async function run(
-  action: "configure" | "refresh" | "apply" | "retry",
+  action: "configure" | "refresh" | "apply" | "retry" | "package",
 ): Promise<void> {
   if (working.value || awaitingRead.value || props.disabled) return;
+  if (action === "package" && !catalogCurrent.value) return;
   working.value = true;
   problem.value = undefined;
   try {
@@ -226,6 +286,50 @@ async function run(
     if (!attempt) {
       if (action === "apply") {
         attempt = prepareGitSourceApply(props.configuration);
+      } else if (action === "package") {
+        const selectedSource = source.value;
+        const entry = catalogEntry.value;
+        const index = catalog.value;
+        const version = props.configuration.version;
+        if (!catalogCurrent.value || !selectedSource || !index || !entry)
+          return;
+        // Во время запроса могут смениться права, снимок или выбранная версия.
+        const selectionChanged = () =>
+          props.disabled ||
+          !catalogCurrent.value ||
+          source.value !== selectedSource ||
+          catalog.value !== index ||
+          catalogEntry.value !== entry ||
+          props.configuration.version !== version;
+        const current = await gitSourceConnection(
+          selectedSource.connectionRef,
+          controller.signal,
+        );
+        if (controller.signal.aborted || selectionChanged()) return;
+        if (
+          current.ref !== selectedSource.connectionRef ||
+          current.definitionKey !== selectedSource.providerKey ||
+          current.credentialPolicy === "INITIATOR_REQUIRED" ||
+          current.state !== "CONNECTED" ||
+          !current.credentialsConfigured ||
+          gitSourceRestriction(
+            gitSourceScope(current),
+            selectedSource.repositoryRef,
+          )
+        ) {
+          emit("changed");
+          return;
+        }
+        attempt = prepareGitSource(props.configuration, {
+          connectionRef: current.ref,
+          expectedConnectionVersion: current.version,
+          repositoryRef: selectedSource.repositoryRef,
+          refName: index.commitSha,
+          path: entry.path,
+          contentFormat: "JSON",
+          previewOnly: true,
+          catalogRef: index.ref,
+        });
       } else if (action === "configure") {
         if (!selected.value || selectionIssue.value) return;
         const connection = await gitSourceConnection(
@@ -290,7 +394,11 @@ async function run(
     <dl v-if="source">
       <dt>{{ t("gitSource.state") }}</dt>
       <dd v-if="source.previewConfigurationVersion" role="status">
-        {{ t(`gitSource.previewState.${source.state}`) }}
+        {{
+          source.path === catalogPath && source.state === "PREVIEW_READY"
+            ? t("packageFile.catalogReady")
+            : t(`gitSource.previewState.${source.state}`)
+        }}
       </dd>
       <dd v-else>{{ source.state }}</dd>
       <dt>{{ t("gitSource.connection") }}</dt>
@@ -345,6 +453,59 @@ async function run(
         </dd></template
       >
     </dl>
+    <details v-if="historicalCatalog" class="git-source-panel__history">
+      <summary>{{ t("packageFile.historicalCatalog") }}</summary>
+      <p>{{ t("packageFile.historicalHint") }}</p>
+      <code dir="ltr">{{ historicalCatalog.commitSha }}</code>
+      <p>{{ t("packageFile.indexDigest") }}</p>
+      <code dir="ltr">{{ historicalCatalog.rawContentSha256 }}</code>
+      <ul>
+        <li v-for="item in historicalCatalog.entries" :key="item.path">
+          <strong>{{ item.key }} · {{ item.version }}</strong>
+          <div dir="ltr">{{ item.path }}</div>
+          <code dir="ltr">SHA-256 {{ item.sha256 }}</code>
+        </li>
+      </ul>
+    </details>
+    <fieldset v-if="usesPreview && catalog" class="git-source-panel__catalog">
+      <legend>{{ t("packageFile.catalog") }}</legend>
+      <code dir="ltr">{{ catalog.commitSha }}</code>
+      <small>{{ t("packageFile.indexDigest") }}</small>
+      <code dir="ltr">{{ catalog.rawContentSha256 }}</code>
+      <p v-if="!catalogCurrent" role="status">{{ t("packageFile.cached") }}</p>
+      <label
+        >{{ t("packageFile.entry") }}
+        <select v-model="catalogSelection" :disabled="locked || disabled">
+          <option value="" disabled>{{ t("packageFile.selectPath") }}</option>
+          <option
+            v-for="item in catalog.entries"
+            :key="item.path"
+            :value="item.path"
+          >
+            {{ item.key }} · {{ item.version }} · {{ item.path }}
+          </option>
+        </select></label
+      >
+      <code v-if="catalogEntry" dir="ltr"
+        >SHA-256 {{ catalogEntry.sha256 }}</code
+      >
+      <button
+        type="button"
+        class="button"
+        @click="run('package')"
+        :disabled="
+          disabled ||
+          locked ||
+          !catalogCurrent ||
+          !catalogEntry ||
+          !connection ||
+          !connection.credentialsConfigured ||
+          connection.state !== 'CONNECTED'
+        "
+      >
+        {{ t("packageFile.previewEntry") }}
+      </button>
+    </fieldset>
     <GitSourcePreview
       v-if="source?.preview"
       :key="source.preview.ref"
@@ -381,6 +542,17 @@ async function run(
           {{ configureLabel }}
         </button>
         <button
+          v-if="usesPreview"
+          type="button"
+          class="button"
+          :disabled="locked || disabled"
+          @click="showCatalog"
+        >
+          {{
+            t(catalog ? "packageFile.refreshCatalog" : "packageFile.catalog")
+          }}
+        </button>
+        <button
           v-if="configuration.managedBy === 'GIT'"
           class="button"
           :disabled="locked || disabled"
@@ -390,7 +562,12 @@ async function run(
         </button>
       </template>
       <button
-        v-if="!usesPreview || pending || awaitingRead"
+        v-if="
+          !usesPreview ||
+          pending ||
+          awaitingRead ||
+          source?.previewConfigurationVersion
+        "
         class="button"
         :disabled="working || disabled"
         @click="emit('changed')"
@@ -400,14 +577,20 @@ async function run(
     </div>
     <ModalDialog
       v-if="open"
-      :title="configureLabel"
+      :title="indexMode ? t('packageFile.catalog') : configureLabel"
       :busy="working"
       @close="closeDialog"
     >
       <form class="git-source-panel__form" @submit.prevent="run('configure')">
         <p>
           {{
-            t(usesPreview ? "gitSource.prepareHelp" : "gitSource.transition")
+            t(
+              indexMode
+                ? "packageFile.catalogHelp"
+                : usesPreview
+                  ? "gitSource.prepareHelp"
+                  : "gitSource.transition",
+            )
           }}
         </p>
         <ProblemNotice v-if="problem" :problem="problem" />
@@ -496,7 +679,7 @@ async function run(
             v-model="format"
             :id="`${fieldPrefix}-format`"
             :name="`${fieldPrefix}-format`"
-            :disabled="locked"
+            :disabled="locked || indexMode"
           >
             <option>JSON</option>
             <option>YAML</option>
@@ -513,7 +696,7 @@ async function run(
             !!selectionIssue
           "
         >
-          {{ configureLabel }}
+          {{ indexMode ? t("packageFile.verifyIndex") : configureLabel }}
         </button>
       </form>
     </ModalDialog>
@@ -528,6 +711,26 @@ async function run(
   gap: 10px 16px;
   min-width: 0;
   padding-block: 8px;
+}
+.git-source-panel__catalog {
+  display: grid;
+  min-width: 0;
+  grid-column: 1/-1;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.git-source-panel__catalog select {
+  max-width: 100%;
+}
+.git-source-panel__history {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.git-source-panel__history summary {
+  cursor: pointer;
+}
+.git-source-panel__history li + li {
+  margin-top: 0.75rem;
 }
 .git-source-panel h3 {
   margin: 0;

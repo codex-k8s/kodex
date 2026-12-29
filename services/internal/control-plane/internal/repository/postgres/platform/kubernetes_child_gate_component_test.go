@@ -50,7 +50,9 @@ func TestKubernetesChildGateOwnerComponent(t *testing.T) {
 	execute(command.AddMembership, fixture.transport, "viewer-project", nil, command.MembershipInput{ProjectRef: project.Ref, UserRef: viewerRef, Permissions: []string{"VIEW"}, Active: true})
 	restore := limitKubernetesInitiatorToExecutionPermissions(t, ctx, fixture, service, connection.Ref)
 	defer restore()
-	run := execute(command.LaunchRun, fixture.transport, "launch", nil, command.LaunchRunInput{ProjectRef: project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, Task: "Apply a selected reviewed change"}).Run
+	// Simulate the trusted post-ingress launch by a mapped user in a shared channel. Personal control-center chats exclude the independent approver.
+	// Имитируем штатный запуск от сопоставленного пользователя общего канала после проверки входящего сообщения. Личные чаты скрыты от отдельного согласующего.
+	run := execute(command.LaunchRun, fixture.transport, "launch", nil, command.LaunchRunInput{ProjectRef: project.Ref, Source: "MATTERMOST", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, Task: "Apply a selected reviewed change"}).Run
 	worker := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.claim"}, "runtime-controller")
 	runtime := execute(command.ClaimExecution, worker, "runtime", nil, command.LeaseInput{WorkloadInstance: "kube-child-runtime", Limit: 1}).RuntimeItems
 	if len(runtime) != 1 || stringMap(runtime[0], "runRef") != run.Ref {

@@ -103,11 +103,15 @@ func (server *Server) ConfigureIntegrationDefinitionGitSource(w http.ResponseWri
 		return
 	}
 	previewOnly := body.PreviewOnly != nil && *body.PreviewOnly
-	if previewOnly && !validIntegrationGitCommit(input.RefName) {
+	catalogRef := ""
+	if body.CatalogRef != nil {
+		catalogRef = *body.CatalogRef
+	}
+	if previewOnly && !validIntegrationGitCommit(input.RefName) || body.CatalogRef != nil && (!previewOnly || input.ContentFormat != "JSON" || !opaqueHTTPReference.MatchString(catalogRef) || !strings.HasPrefix(catalogRef, "mcswork_")) {
 		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
 		return
 	}
-	result, err := server.control.Command.ConfigureIntegrationDefinitionGitSource(r.Context(), &cp.ConfigureIntegrationDefinitionGitSourceRequest{Mutation: mutation, ConfigurationRef: ref, Source: input, PreviewOnly: previewOnly})
+	result, err := server.control.Command.ConfigureIntegrationDefinitionGitSource(r.Context(), &cp.ConfigureIntegrationDefinitionGitSourceRequest{Mutation: mutation, ConfigurationRef: ref, Source: input, PreviewOnly: previewOnly, CatalogRef: catalogRef})
 	if err != nil {
 		writeRPCProblem(w, err)
 		return

@@ -25,6 +25,7 @@ func TestNativeV2CapturesActualModelRequest(t *testing.T) {
 	defer cancel()
 	const publicMarker = "model-visible-control-marker"
 	const secretMarker = "synthetic-diagnostic-marker"
+	fields := []string{"KODEX_DIAGNOSTIC_SECRET", "token", "private_key", "signature", "X_API_KEY"}
 	requests := make(chan []byte, 8)
 	snapshots := make(chan runtimecontract.ModelInputChunk, 8)
 	measurements := make(chan runtimecontract.ModelMeasurement, 8)
@@ -65,7 +66,10 @@ func TestNativeV2CapturesActualModelRequest(t *testing.T) {
 	server := startV2FixtureWithEnvironment(t, binary, home, home, filepath.Join(home, "data"), endpoint.URL+"/v1",
 		[]string{"KODEX_MODEL_MEASUREMENT_URL=" + endpoint.URL + "/model-measurements"})
 	session := newV2FixtureSession(t, ctx, server.Client)
-	task := Input{ID: "msg_modelinputfixture", Text: publicMarker + " KODEX_DIAGNOSTIC_SECRET=" + secretMarker, Delivery: DeliverySteer}
+	task := Input{ID: "msg_modelinputfixture", Text: publicMarker, Delivery: DeliverySteer}
+	for _, field := range fields {
+		task.Text += " " + field + "=" + secretMarker
+	}
 	if _, err := server.Client.ExecuteV2Turn(ctx, session, home, task, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +91,13 @@ func TestNativeV2CapturesActualModelRequest(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("related model request measurement was not observed")
 	}
-	actual = bytes.ReplaceAll(actual, []byte("KODEX_DIAGNOSTIC_SECRET="+secretMarker), []byte("[REDACTED]"))
+	for _, field := range fields {
+		assignment := []byte(field + "=" + secretMarker)
+		if !bytes.Contains(actual, assignment) {
+			t.Fatalf("fixture assignment missing on provider request for %s", field)
+		}
+		actual = bytes.ReplaceAll(actual, assignment, []byte("[REDACTED]"))
+	}
 	digest := sha256.Sum256(snapshot.Content)
 	var expected, stored any
 	if snapshot.RequestRef != observed.Ref || snapshot.Phase != observed.Phase || snapshot.Status != "CAPTURED" ||

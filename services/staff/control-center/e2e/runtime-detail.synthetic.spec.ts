@@ -431,7 +431,15 @@ for (const width of [1440, 390, 2900]) {
         const diff: RuntimeRevisionDiff =
           diffReads === 1
             ? {
-                current,
+                current: {
+                  ...current,
+                  selection: {
+                    accountRef: "pacc_backup_history",
+                    providerDefinitionKey: "opencode-backup",
+                    model: "current-model",
+                    reason: "PRIMARY_UNAVAILABLE",
+                  },
+                },
                 previous: {
                   ...current,
                   ref: "revision_previous",
@@ -467,6 +475,15 @@ for (const width of [1440, 390, 2900]) {
     ).toBeVisible();
     await expect(
       page.getByText("current-model", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("pacc_backup_history", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("opencode-backup · current-model"),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/основной маршрут был недоступен/),
     ).toBeVisible();
     const providerTrigger = page.getByRole("button", {
       name: "Выберите провайдера",

@@ -56,7 +56,7 @@ func TestOwnerGateExpiryComponent(t *testing.T) {
 		if !t.Run(name, func(t *testing.T) {
 			ttl := int32(2)
 			stepTimeout := int32(600)
-			if name == "workflow-first" {
+			if name == "workflow-first" || name == "legacy" {
 				ttl, stepTimeout = 4, 2
 			}
 			step := entity.WorkflowStep{Key: "review", Position: 1, Name: "Результат", AgentRef: specialist.Ref, Instructions: "Подготовить результат для согласования.", ExpectedResult: "Проверенный результат", TimeoutSeconds: stepTimeout, HumanGateAfter: true, GateDecisions: []string{"APPROVE", "REJECT", "CANCEL"}, ApprovalTimeoutSeconds: &ttl}
@@ -178,13 +178,19 @@ func TestOwnerGateExpiryComponent(t *testing.T) {
 			switch name {
 			case "legacy":
 				expected = "OPEN"
-			case "cancel", "workflow-first", "parallel-first", "parallel-late":
+			case "cancel", "parallel-first", "parallel-late":
 				expected = "CANCELLED"
 			case "approve":
 				expected = "APPROVED"
 			}
 			if err != nil || closed.State != expected {
 				t.Fatalf("unexpected gate outcome: expected=%s actual=%s", expected, closed.State)
+			}
+			if name == "legacy" {
+				resolved := execute(t, owner, command.ResolveOwnerGate, key+"after-pause", &closed.Version, payload)
+				if resolved.Gate == nil || resolved.Gate.State != "APPROVED" {
+					t.Fatal("human wait exhausted a short step budget")
+				}
 			}
 			if expected == "EXPIRED" {
 				if closed.Decision != "" || closed.ResolvedByName != "" || closed.ResolvedAt == nil || closed.Version != gate.Version+1 {
@@ -217,7 +223,7 @@ func TestOwnerGateExpiryComponent(t *testing.T) {
 			if expected == "EXPIRED" && (current.State != "FAILED" || current.SafeErrorCode != "OWNER_GATE_EXPIRED") {
 				t.Fatal("gate expiry was relabeled as execution timeout")
 			}
-			if name == "workflow-first" || parallel {
+			if parallel {
 				if current.State != "FAILED" || current.SafeErrorCode != "RUNTIME_TIMEOUT" {
 					t.Fatal("earlier execution clock lost precedence")
 				}

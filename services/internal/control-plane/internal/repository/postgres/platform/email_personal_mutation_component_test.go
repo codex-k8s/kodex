@@ -26,7 +26,7 @@ import (
 // owner transaction: согласие черновика охватывает точные recipients/folder, body edits используют
 // ограниченный ledger, скрытые cc/bcc и исчерпание требуют новых Gates, send всегда EACH. Тест
 // записывает durable pre-effect UNKNOWN receipt, но не выполняет SMTP/IMAP mutation либо live approval.
-func personalEmailMutationRuntimeFixture(t *testing.T, ctx context.Context, service *platformservice.Service, approver, rootOwner, runtime, gateway, email value.Principal, rootActor, runRef, nodeRef, connectionRef string, mailbox api.Mailbox) (string, []map[string]any, func()) {
+func personalEmailMutationRuntimeFixture(t *testing.T, ctx context.Context, service *platformservice.Service, admin, rootOwner, runtime, gateway, email value.Principal, rootActor, runRef, nodeRef, connectionRef string, mailbox api.Mailbox) (string, []map[string]any, func()) {
 	t.Helper()
 	call := func(key, capability string, input map[string]any) map[string]any {
 		t.Helper()
@@ -39,14 +39,34 @@ func personalEmailMutationRuntimeFixture(t *testing.T, ctx context.Context, serv
 	}
 	approve := func(key string, invocation map[string]any, selection *command.IntegrationApprovalSelection) {
 		t.Helper()
-		gate, err := service.GetOwnerGate(ctx, approver, stringMap(invocation, "gateRef"))
+		ref := stringMap(invocation, "gateRef")
+		if _, err := service.GetOwnerGate(ctx, admin, ref); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatal("administrator could read another user's private mailbox gate", err)
+		}
+		gate, err := service.GetOwnerGate(ctx, rootOwner, ref)
 		if err != nil || gate.State != "OPEN" {
 			t.Fatal("read actual personal email Gate", err)
 		}
-		result, err := service.Execute(ctx, command.Command{Kind: command.ResolveOwnerGate, Principal: approver,
-			Mutation: value.Mutation{IdempotencyKey: key, ExpectedVersion: &gate.Version}, Payload: command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE", IntegrationApproval: selection}})
+		decision := command.Command{Kind: command.ResolveOwnerGate, Principal: admin,
+			Mutation: value.Mutation{IdempotencyKey: "foreign-" + key, ExpectedVersion: &gate.Version}, Payload: command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE", IntegrationApproval: selection}}
+		if _, err := service.Execute(ctx, decision); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatal("administrator could resolve another user's private mailbox gate", err)
+		}
+		stale := gate.Version + 1
+		rejected := decision
+		rejected.Mutation = value.Mutation{IdempotencyKey: "foreign-stale-" + key, ExpectedVersion: &stale}
+		rejected.Payload = command.GateResolutionInput{GateRef: gate.Ref, Decision: "REJECT"}
+		if _, err := service.Execute(ctx, rejected); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatal("foreign decision disclosed a private gate version", err)
+		}
+		decision.Principal, decision.Mutation.IdempotencyKey = rootOwner, key
+		result, err := service.Execute(ctx, decision)
 		if err != nil || result.Gate == nil || result.Gate.State != "APPROVED" {
 			t.Fatal("apply explicit synthetic email Gate decision", err)
+		}
+		decision.Principal = admin
+		if _, err := service.Execute(ctx, decision); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatal("foreign replay disclosed a private mailbox decision", err)
 		}
 	}
 	claim := func(key, ref string) map[string]any {
@@ -82,7 +102,7 @@ func personalEmailMutationRuntimeFixture(t *testing.T, ctx context.Context, serv
 			MailboxRef: mailbox.Id, ConfigurationRevision: mailbox.Revision, Operation: string(semantic.Operation), Sender: mailbox.Sender, Folder: folder, SemanticInputDigest: api.Digest(semantic), EffectKey: semantic.EffectKey}
 		decision, err := service.ResolveEmailAuthorization(ctx, email, request)
 		if err != nil || !decision.Allowed || decision.GateApproved != wantGate || decision.ActorRef != rootActor {
-			t.Fatal("personal mutation lost root credential owner after another user's approval", err)
+			t.Fatal("personal mutation lost root credential owner after gate resolution", err)
 		}
 		return request
 	}

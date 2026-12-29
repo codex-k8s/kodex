@@ -16,7 +16,7 @@ test("keeps exact request structure while masking credentials and binary data", 
       { role: "tool", content: "public result a-header-secret strong-cookie-value\nCookie: application_session=private-cookie-marker; other=private-other-marker" },
       { type: "input_image", image_url: binary },
       { type: "function_call", arguments: '{"query":"fixture","password":"private-nested-marker"}' },
-      { type: "input_file", file_url: "https://example.test/a?token=private-url-marker&format=text" },
+      { type: "input_file", file_url: "https://example.test/a?token=private-url-marker&passwd=private-url-marker&format=text" },
     ],
     tools: [{ type: "function", name: "read_fixture", parameters: { type: "object" } }],
     binary_file: { data: "ZmFrZS1iaW5hcnk=", type: "base64" },
@@ -60,4 +60,46 @@ test("masks copied credentials and binary data inside tool result text", () => {
   const content = JSON.parse(json).messages[0].content;
   assert.match(content, /"state":"ok"/);
   assert.match(content, /INLINE_DATA [0-9]+ bytes sha256:[a-f0-9]{64}/);
+});
+
+test("маскирует текстовые присваивания в ответах инструментов до сохранения", () => {
+  for (const field of ["token", "private_key", "signature", "X_API_KEY", "accessToken", "KODEX_DIAGNOSTIC_SECRET"]) {
+    const marker = "fixture-authorization-marker";
+    const content = `result: ${field} = "${marker} with spaces"\npublic=visible`;
+    const result = sanitizeModelInput({messages: [{role: "tool", content}]}, {});
+    assert.equal(result.status, "CAPTURED");
+    assert.equal(result.json.includes(marker), false, field);
+    assert.ok(result.json.includes("public=visible"));
+    assert.ok(result.json.includes("[REDACTED]"));
+  }
+});
+
+test("скрывает многострочный ключ целиком, даже если конец фрагмента отсутствует", () => {
+  for (const kind of ["PRIVATE KEY", "RSA PRIVATE KEY", "OPENSSH PRIVATE KEY"]) {
+    const prefix = `private_key=-----BEGIN ${kind}-----\nfixture-key-body\n`;
+    const content = `${prefix}-----END ${kind}-----\npublic=visible\n${prefix}`;
+    const result = sanitizeModelInput({messages: [{role: "tool", content}]}, {});
+    assert.equal(result.status, "CAPTURED");
+    assert.doesNotMatch(result.json, /fixture-key-body/);
+    assert.match(result.json, /public=visible/);
+  }
+});
+
+test("скрывает многострочные, экранированные и оборванные реквизиты в тексте и полях окружения", () => {
+  for (const field of ["token", "X_API_KEY", "signature", "password", "private_key", "OPENAI_API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "cookie", "api.key"]) {
+    for (const quote of ["'", '"']) {
+      const prefix = quote + "line 1\\" + quote + "\r\nfixture-marker";
+      for (const name of [field + "=", field + ": ", quote + field + quote + ": "]) {
+        for (const suffix of [quote + "\npublic=visible", "", "\\"]) {
+          const content = "tool result: " + name + prefix + suffix;
+          const result = sanitizeModelInput({messages: [{role: "tool", content}]}, {});
+          assert.equal(result.status, "CAPTURED");
+          assert.doesNotMatch(result.json, /fixture-marker|line 1/, field);
+          if (suffix.startsWith(quote)) assert.match(result.json, /public=visible/);
+        }
+      }
+    }
+    const result = sanitizeModelInput({[field]: "fixture-marker", text: field + "=fixture-marker"}, {});
+    assert.doesNotMatch(result.json, /fixture-marker/, field);
+  }
 });

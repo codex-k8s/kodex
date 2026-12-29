@@ -48,6 +48,24 @@ function sample() {
 }
 
 describe("Обзор таймаутов", () => {
+  it.each(["ru", "en"] as const)(
+    "объясняет паузу при согласовании и отсчёт параллельных этапов в %s",
+    (locale) => {
+      const rows = timeoutGroups(locale).flatMap((group) => group.rows);
+      const help = rows.find((row) =>
+        row.source.includes("approvalTimeoutSeconds"),
+      )?.help;
+      if (locale === "ru") {
+        expect(help).toContain(
+          "процесса и ожидающего этапа приостанавливается",
+        );
+        expect(help).toContain("этапы без согласования продолжают");
+      } else {
+        expect(help).toContain("workflow and waiting step timers pause");
+        expect(help).toContain("other active steps keep running");
+      }
+    },
+  );
   it("сверяет окружение, версию, опубликованную редакцию, дайджест и время чтения", () => {
     const { environment, readiness } = sample();
     expect(matchesTimeoutSnapshot(environment, readiness)).toBe(true);

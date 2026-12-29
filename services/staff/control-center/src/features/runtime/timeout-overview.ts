@@ -230,8 +230,8 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
           text("Процесс и этап", "Workflow and step"),
           text("По версии процесса", "Workflow version"),
           text(
-            "Используется ближайший срок процесса и этапа вместо срока отдельного хода. Ожидание решения может иметь собственный предел.",
-            "The earliest workflow or step deadline replaces the standalone turn limit. An approval may also have its own timeout.",
+            "Вместо срока отдельного хода действует ближайший из сроков процесса и этапа. На время согласования отсчёт для процесса и ожидающего этапа приостанавливается. Параллельные этапы без согласования продолжают расходовать своё время. У согласования может быть свой срок.",
+            "The earlier workflow or step deadline replaces the standalone turn limit. During approval, the workflow and waiting step timers pause. Timers for other active steps keep running. Approval can have its own deadline.",
           ),
           "Workflow.timeoutSeconds · WorkflowStep.timeoutSeconds · approvalTimeoutSeconds",
         ),

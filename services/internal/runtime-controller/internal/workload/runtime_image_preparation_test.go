@@ -2,8 +2,10 @@ package workload
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
@@ -343,4 +345,91 @@ func TestRuntimeImagePreparationAdmissionIdentity(t *testing.T) {
 	if temporaryPreparationQuota(status, "probe") || preparationQuotaValues("requests.cpu=1e99999999") != nil {
 		t.Fatal("invalid quota evidence accepted")
 	}
+}
+
+// TestRuntimeImagePreparationColdHandoff replays a 59-second image pull across a controller restart.
+// The isolated registry fixture may supply its verified manifest digest and measured duration.
+// The complete receipt must remain fresh through the last Kubernetes read before credential materialization.
+// TestRuntimeImagePreparationColdHandoff воспроизводит загрузку образа за 59 секунд с перезапуском контроллера.
+// Изолированный тест реестра может передать проверенный дайджест манифеста и измеренную длительность.
+// Квитанция должна оставаться свежей до последнего чтения Kubernetes перед выдачей учётных данных.
+func TestRuntimeImagePreparationColdHandoff(t *testing.T) {
+	pull := 59 * time.Second
+	measured := os.Getenv("KODEX_TEST_COLD_PULL_DURATION")
+	digest := os.Getenv("KODEX_TEST_COLD_PULL_DIGEST")
+	if measured != "" || digest != "" {
+		var err error
+		pull, err = time.ParseDuration(measured)
+		if err != nil || pull < 59*time.Second || pull >= 95*time.Second || digest == "" {
+			t.Fatal("invalid cold pull fixture")
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		manager, work := imagePreparationFixture(t)
+		if digest != "" {
+			work.RoleImage.Digest = digest
+			work.RoleImage.Reference = manager.config.PromotedRoleImageRepository + "@" + digest
+		}
+		work.DeadlineUnix = time.Now().Add(180 * time.Second).Unix()
+		var err error
+		work.InputDigest, err = work.Digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pod, err := manager.runtimeImagePreparationPod(work, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		node := schedulingNodeFixture("cold-worker")
+		node.UID = "40000000-0000-4000-8000-000000000002"
+		node.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
+		pod.UID = "40000000-0000-4000-8000-000000000001"
+		pod.CreationTimestamp = metav1.Now()
+		pod.Spec.NodeName = node.Name
+		pod.Status.Phase = corev1.PodPending
+		client := fake.NewSimpleClientset(pod, &node)
+		manager.client = client
+		time.Sleep(31 * time.Second)
+		if observed, err := manager.ReconcileRuntimeImagePreparation(t.Context(), work, time.Now()); observed != nil || err != nil {
+			t.Fatal("cold preparation closed at the projection deadline", err)
+		}
+		restarted := &Manager{config: manager.config, client: client}
+		time.Sleep(pull - 31*time.Second)
+		started := metav1.Now()
+		time.Sleep(time.Second)
+		pod.Status.Phase = corev1.PodSucceeded
+		for _, container := range pod.Spec.Containers {
+			pod.Status.ContainerStatuses = append(pod.Status.ContainerStatuses, corev1.ContainerStatus{
+				Name: container.Name, Image: container.Image, ImageID: container.Image,
+				ContainerID: "containerd://synthetic-" + container.Name,
+				State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+					StartedAt: started, FinishedAt: metav1.Now(),
+				}},
+			})
+		}
+		if _, err := client.CoreV1().Pods(pod.Namespace).UpdateStatus(t.Context(), pod, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		observed, err := restarted.ReconcileRuntimeImagePreparation(t.Context(), work, time.Now())
+		if err != nil || observed == nil || observed.Failure != "" || !observed.Matches(work) || observed.PodUID != string(pod.UID) {
+			t.Fatal("restarted controller did not rejoin the exact prepared pod", err)
+		}
+		input := runtimecontract.RunnerInput{
+			OrganizationRef: work.Scope.OrganizationRef, ProjectRef: work.Scope.ProjectRef, SessionRef: work.Scope.SessionRef, AgentRef: work.Scope.AgentRef,
+			RunRef: work.RunRef, NodeRef: work.NodeRef, TurnRef: work.TurnRef, Attempt: work.ExecutionAttempt,
+			ImageReference: work.RoleImage.Reference, ImageManifestDigest: work.RoleImage.Digest,
+			RoleRuntimeContractRevision: work.RoleRuntimeContractRevision, RoleRuntimeContractSHA256: work.RoleRuntimeContractSHA256,
+		}
+		if err := restarted.VerifyRuntimeImagePreparationHandoff(t.Context(), work, observed.RuntimeImagePreparationReceipt, input, time.Now()); err != nil {
+			t.Fatal("fresh handoff refused after a cold pull", err)
+		}
+		time.Sleep(runtimecontract.RuntimeImagePreparationMaximumAge - time.Second)
+		client.PrependReactor("list", "nodes", func(ktesting.Action) (bool, runtime.Object, error) {
+			time.Sleep(2 * time.Second)
+			return false, nil, nil
+		})
+		if err := restarted.VerifyRuntimeImagePreparationHandoff(t.Context(), work, observed.RuntimeImagePreparationReceipt, input, time.Now()); err == nil {
+			t.Fatal("receipt expired during node read but handoff remained authorized")
+		}
+	})
 }

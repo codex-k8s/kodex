@@ -24,12 +24,31 @@ var (
 	queryTelegramCompleteUpdate string
 )
 
-// telegramDeliveryCode admits only adapter-defined safe classifications; arbitrary provider error strings cannot enter durable or public state.
-// telegramDeliveryCode допускает лишь определённые адаптером безопасные классификации; произвольные provider error strings не попадают в durable либо public state.
-func telegramDeliveryCode(code string) bool {
-	switch code {
-	case "TELEGRAM_CONFIGURATION_INVALID", "TELEGRAM_PREFLIGHT_UNAVAILABLE", "TELEGRAM_PROVIDER_REJECTED", "TELEGRAM_RATE_LIMITED", "TELEGRAM_OUTCOME_UNKNOWN":
-		return true
+const (
+	// telegramPreflightUnavailable permits another read-only probe only while the owner has not admitted a send.
+	// telegramPreflightUnavailable разрешает повторить предварительную проверку только до допуска отправки владельцем.
+	telegramPreflightUnavailable = "TELEGRAM_PREFLIGHT_UNAVAILABLE"
+	// telegramOutcomeUnknown retains the reservation when a send may already have reached the provider.
+	// telegramOutcomeUnknown сохраняет резерв квоты, если отправка могла достичь провайдера.
+	telegramOutcomeUnknown = "TELEGRAM_OUTCOME_UNKNOWN"
+)
+
+// validTelegramFailure checks the adapter's evidence against the locked owner phase before quota can be refunded or the delivery rescheduled.
+// validTelegramFailure сверяет доказательство адаптера с заблокированным состоянием владельца до возврата квоты либо повторной постановки в очередь.
+func validTelegramFailure(payload command.InteractionDeliveryInput, started bool) bool {
+	if payload.SafeErrorCode == telegramOutcomeUnknown {
+		return !payload.ConfirmedNoEffect && payload.RetryAfterSeconds == 0
+	}
+	if !payload.ConfirmedNoEffect || payload.UnknownOutcome {
+		return false
+	}
+	switch payload.SafeErrorCode {
+	case "TELEGRAM_CONFIGURATION_INVALID", "TELEGRAM_PROVIDER_REJECTED":
+		return payload.RetryAfterSeconds == 0
+	case telegramPreflightUnavailable:
+		return !started && payload.RetryAfterSeconds == 0
+	case "TELEGRAM_RATE_LIMITED":
+		return payload.RetryAfterSeconds > 0 && payload.RetryAfterSeconds <= 3600
 	default:
 		return false
 	}
@@ -43,13 +62,8 @@ func (repository *Repository) completeTelegramDeliveryTx(ctx context.Context, tx
 	}
 	if payload.DeliveryRef == "" || payload.LeaseRef == "" || payload.Fence == "" || payload.Generation < 1 || !lowerHexDigest(payload.InputDigest) ||
 		payload.ExternalTeamRef != "" || payload.ExternalChannelRef != "" || payload.ExternalPostRef != "" || payload.ExternalThreadRef != "" ||
-		payload.RetryAfterSeconds < 0 || payload.RetryAfterSeconds > 3600 || payload.Success && (payload.UnknownOutcome || payload.ConfirmedNoEffect) ||
-		payload.UnknownOutcome && payload.ConfirmedNoEffect {
-		return commandOutcome{}, errs.ErrInvalid
-	}
-	if payload.Success && (payload.TelegramReceipt == nil || payload.SafeErrorCode != "" || payload.RetryAfterSeconds != 0) ||
-		!payload.Success && (payload.TelegramReceipt != nil || !telegramDeliveryCode(payload.SafeErrorCode)) ||
-		payload.RetryAfterSeconds > 0 && (!payload.ConfirmedNoEffect || payload.SafeErrorCode != "TELEGRAM_RATE_LIMITED") {
+		payload.Success && (payload.UnknownOutcome || payload.ConfirmedNoEffect || payload.TelegramReceipt == nil || payload.SafeErrorCode != "" || payload.RetryAfterSeconds != 0) ||
+		!payload.Success && payload.TelegramReceipt != nil {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	var id, projectID, projectRef, digest, subscriptionID string
@@ -75,11 +89,14 @@ func (repository *Repository) completeTelegramDeliveryTx(ctx context.Context, tx
 	if err != nil || actual != digest || digest != payload.InputDigest {
 		return commandOutcome{}, errs.ErrForbidden
 	}
+	if !payload.Success && !validTelegramFailure(payload, started != nil) {
+		return commandOutcome{}, errs.ErrInvalid
+	}
 	configuration, err := integrationpackage.ParseTelegramConfiguration(snapshot.Configuration)
 	if err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
-	state, code := "UNKNOWN_OUTCOME", "TELEGRAM_OUTCOME_UNKNOWN"
+	state, code := "UNKNOWN_OUTCOME", telegramOutcomeUnknown
 	var receipt any
 	if payload.Success {
 		observed := payload.TelegramReceipt
@@ -92,7 +109,7 @@ func (repository *Repository) completeTelegramDeliveryTx(ctx context.Context, tx
 	} else if payload.ConfirmedNoEffect {
 		state, code = "CANCELLED", payload.SafeErrorCode
 	}
-	retry := payload.ConfirmedNoEffect && attempt < maximum && (payload.RetryAfterSeconds > 0 || code == "TELEGRAM_PREFLIGHT_UNAVAILABLE")
+	retry := payload.ConfirmedNoEffect && attempt < maximum && (payload.RetryAfterSeconds > 0 || code == telegramPreflightUnavailable)
 	delay := time.Duration(payload.RetryAfterSeconds) * time.Second
 	if delay == 0 {
 		delay = time.Duration(15*attempt) * time.Second

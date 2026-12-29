@@ -1,6 +1,7 @@
 import type { ReleaseUpdateStatus } from "@/shared/api/generated/openapi/types.gen";
 import { hasExactKeys, isRecord } from "@/shared/lib/exact-object";
 import {
+  automaticReleaseVersion,
   isNewerRelease,
   isStableUpdateTag,
   releaseVersion,
@@ -189,7 +190,7 @@ export async function checkInstallation(
       !["stable", "rc"].includes(channel) ||
       (channel === "stable"
         ? !isStableUpdateTag(manifest.tag)
-        : !exact && !releaseVersion(manifest.tag))
+        : !exact && !automaticReleaseVersion(manifest.tag, channel))
     )
       return { ok: false, reason: "channel" };
     const outcome = assess(snapshot, manifest, exact);

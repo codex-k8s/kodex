@@ -31,6 +31,8 @@ var queryServerRootDeadlineProof string
 // serverRootDeadlineProof preserves native identity and immutable evidence across timeout and replay.
 // serverRootDeadlineProof сохраняет native identity и immutable evidence при timeout и replay.
 type serverRootDeadlineProof struct {
+	WithinBudget                                                             bool
+	FuturePauseMicros                                                        int64
 	RootState, RootCode, RootProcessState                                    string
 	RootVersion, RootAgentNodes, PlannedNodes, PlannedOpen, PlannedCancelled int64
 	ActiveRuns, ActiveModels, ActiveInvocations, OpenGates, Events           int64
@@ -131,7 +133,7 @@ func testServerWorkflowRootDeadline(t *testing.T, scenario string) {
 	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "deadline-worker", "Исполнитель материала")
 	agent = *execute(command.ChangeAgentCapability, "artifact", &agent.Version, command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true}).Agent
 	planned := strings.HasPrefix(scenario, "planned-")
-	draft := entity.WorkflowVersion{ExecutionMode: "SERVER_DAG_V1", Name: "Проверка часов корня", Purpose: "Точный terminal envelope без исполнения planned anchors.", CoordinatorAgentRef: manager.Ref, Concurrency: 2, TimeoutSeconds: 12, ResultSchema: map[string]any{}}
+	draft := entity.WorkflowVersion{ExecutionMode: "SERVER_DAG_V1", Name: "Проверка часов корня", Purpose: "Точный terminal envelope без исполнения planned anchors.", CoordinatorAgentRef: manager.Ref, Concurrency: 2, TimeoutSeconds: 5, ResultSchema: map[string]any{}}
 	for index, key := range []string{"work", "after"} {
 		step := entity.WorkflowStep{Key: key, Position: int32(index + 1), Name: key, AgentRef: agent.Ref, Instructions: "Вернуть report.md и точную декларацию результата.", TimeoutSeconds: 60, RequiredCapabilityKeys: []string{runtimecontract.ArtifactCapability}, ResultRequirements: []entity.WorkflowResultRequirement{{Key: "report", Kind: "ARTIFACT", FileName: "report.md", MediaType: "text/markdown"}}}
 		if planned && index == 1 {
@@ -143,7 +145,7 @@ func testServerWorkflowRootDeadline(t *testing.T, scenario string) {
 			step.HumanGateAfter = true
 			step.GateDecisions = []string{"APPROVE", "REJECT", "CANCEL"}
 			if scenario == "all-materialized-earlier-gate" {
-				seconds := int32(15)
+				seconds := int32(7)
 				step.ApprovalTimeoutSeconds = &seconds
 			}
 		}
@@ -241,33 +243,28 @@ func testServerWorkflowRootDeadline(t *testing.T, scenario string) {
 		t.Fatal("native root deadline wait exhausted")
 	case <-timer.C:
 	}
-	var fresh []map[string]any
-	if strings.HasSuffix(scenario, "owner-decision") {
-		decision := command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE", Comment: "Позднее решение не должно открывать новую попытку."}
-		_, err = mutate(command.ResolveOwnerGate, "late-owner", &gate.Version, decision)
-		if !errors.Is(err, errs.ErrForbidden) {
-			t.Fatal("late owner decision failed to commit exact runtime timeout", completionOutcomeClass(err))
-		}
-		closed := read()
-		_, err = mutate(command.ResolveOwnerGate, "late-owner", &gate.Version, decision)
-		if !errors.Is(err, errs.ErrForbidden) || !bytes.Equal(closed.Custody, read().Custody) || closed.Events != read().Events {
-			t.Fatal("late owner replay changed historical outcome", completionOutcomeClass(err))
-		}
-	}
-	fresh = claim("expiry-and-independent", 1)
+	// Проверка независимой выдачи не меняет исходные часы и не продлевает права.
+	fresh := claim("expiry-and-independent", 1)
 	after := read()
-	if after.RootState != "FAILED" || after.RootCode != "RUNTIME_TIMEOUT" || after.RootProcessState != "FAILED" || after.ActiveRuns+after.ActiveModels+after.ActiveInvocations+after.OpenGates != 0 || after.PlannedCancelled != before.PlannedNodes || !bytes.Equal(after.Custody, before.Custody) || !after.StartedAt.Equal(before.StartedAt) || !after.DeadlineAt.Equal(before.DeadlineAt) {
-		t.Fatal("root timeout failed atomic materialization-safe closure and immutable custody")
+	if !bytes.Equal(after.Custody, before.Custody) || !after.StartedAt.Equal(before.StartedAt) || !after.DeadlineAt.Equal(before.DeadlineAt) {
+		t.Fatal("human wait rewrote execution clocks or materialized evidence")
 	}
-	if planned {
-		if len(after.EpisodeHistory) != 1 || after.EpisodeHistory[0].State != "CANCELLED" || after.EpisodeHistory[0].Version != before.EpisodeHistory[0].Version+1 {
-			t.Fatal("runtime timeout invented owner rejection or left recovery active")
+	if gate.ExpiresAt != nil {
+		if after.RootState != "FAILED" || after.RootCode != "OWNER_GATE_EXPIRED" || after.RootProcessState != "FAILED" || after.ActiveRuns+after.ActiveModels+after.ActiveInvocations+after.OpenGates != 0 {
+			t.Fatal("explicit gate timeout did not close the graph independently")
 		}
-	}
-	for _, ref := range current.GateRefs {
-		closed, err := service.GetOwnerGate(ctx, owner, ref)
-		if err != nil || closed.State != "CANCELLED" || closed.Decision != "CANCEL" {
-			t.Fatal("root timeout left open or falsely expired owner gate")
+	} else {
+		if !after.WithinBudget || after.RootState != "WAITING_HUMAN" || after.OpenGates != before.OpenGates || after.Events != before.Events || after.RootVersion != before.RootVersion || after.ActiveModels != 0 {
+			t.Fatal("poll consumed budget, changed the graph or issued a waiting lease")
+		}
+		// В будущем при непрерывном ожидании длина паузы равна четырём суткам
+		// за вычетом времени работы до первого обращения, даже при двух решениях.
+		pause := time.Duration(after.FuturePauseMicros) * time.Microsecond
+		if pause < 96*time.Hour-5*time.Second || pause >= 96*time.Hour {
+			t.Fatal("missing or double-counted overlapping human wait", pause)
+		}
+		if planned && (after.PlannedOpen != before.PlannedOpen || len(after.EpisodeHistory) != 1 || after.EpisodeHistory[0].State != "WAITING_OWNER" || after.EpisodeHistory[0].Version != before.EpisodeHistory[0].Version) {
+			t.Fatal("human wait closed recovery or materialized a successor")
 		}
 	}
 	if len(fresh) != 1 || stringMap(fresh[0], "agentRef") != agent.Ref {
@@ -282,8 +279,45 @@ func testServerWorkflowRootDeadline(t *testing.T, scenario string) {
 		t.Fatal("independent native run did not retain its fresh claim")
 	}
 	execute(command.CancelRun, "cleanup-independent", &independentNow.Version, command.RunCommandInput{RunRef: independent.Ref})
-	if len(claim("terminal-repoll", 1)) != 0 {
-		t.Fatal("terminal root re-admitted model work")
+	if strings.HasSuffix(scenario, "owner-decision") {
+		for index, ref := range current.GateRefs {
+			pending, err := service.GetOwnerGate(ctx, owner, ref)
+			if err != nil || pending.State != "OPEN" {
+				t.Fatal("another resolution closed an independent decision")
+			}
+			decision := command.GateResolutionInput{GateRef: ref, Decision: "APPROVE", Comment: "Продолжить после согласования."}
+			key := []string{"resume-first", "resume-second"}[index]
+			execute(command.ResolveOwnerGate, key, &pending.Version, decision)
+			resolved := read()
+			execute(command.ResolveOwnerGate, key, &pending.Version, decision)
+			if resolved.Events != read().Events || !bytes.Equal(resolved.Custody, read().Custody) {
+				t.Fatal("owner decision replay changed historical outcome")
+			}
+		}
+		if !planned && read().RootState != "SUCCEEDED" {
+			t.Fatal("approved parallel workflow did not finish")
+		}
+		if planned {
+			resumed := claim("resumed-attempt", 1)
+			if len(resumed) != 1 || stringMap(resumed[0], "agentRef") != agent.Ref {
+				t.Fatal("approved recovery did not produce exactly one fresh attempt")
+			}
+			deadline, err := runtimecontract.DecodeRuntimeExecutionDeadline(resumed[0]["executionDeadline"])
+			if err != nil || deadline == nil || !deadline.EffectiveDeadlineAt.After(time.Now()) || !deadline.EffectiveDeadlineAt.After(before.DeadlineAt) {
+				t.Fatal("resumed attempt did not receive remaining time")
+			}
+		}
+	}
+	remaining, err := service.GetRun(ctx, owner, root.Ref)
+	if err != nil {
+		t.Fatal("read remaining workflow")
+	}
+	if remaining.State == "RUNNING" || remaining.State == "QUEUED" || remaining.State == "WAITING_HUMAN" {
+		execute(command.CancelRun, "cleanup-root", &remaining.Version, command.RunCommandInput{RunRef: root.Ref})
+	}
+	after = read()
+	if after.OpenGates+after.ActiveRuns+after.ActiveModels+after.ActiveInvocations != 0 || len(claim("terminal-repoll", 1)) != 0 {
+		t.Fatal("terminal root retained or re-admitted work")
 	}
 	final := read()
 	if after.Events != final.Events || after.RootVersion != final.RootVersion || !bytes.Equal(after.Custody, final.Custody) {
@@ -291,9 +325,9 @@ func testServerWorkflowRootDeadline(t *testing.T, scenario string) {
 	}
 	_, err = mutate(command.ResolveOwnerGate, "closed-owner", &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"})
 	if !errors.Is(err, errs.ErrAlreadyResolved) {
-		t.Fatal("closed recovery gate reopened after root timeout", completionOutcomeClass(err))
+		t.Fatal("closed recovery gate reopened after termination", completionOutcomeClass(err))
 	}
 	if read().Events != final.Events {
-		t.Fatal("closed gate changed timeout history")
+		t.Fatal("closed gate changed terminal history")
 	}
 }

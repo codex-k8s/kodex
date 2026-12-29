@@ -81,7 +81,7 @@ type preparedContinuationNotice struct {
 // consumer-контекст до добавления метаданных в текущий снимок. Нет прежней ревизии — nil,nil;
 // ошибки сохраняют диагностику этапа.
 func (repository *Repository) prepareRuntimeContinuationNotice(ctx context.Context, tx pgx.Tx, current scope,
-	snapshot map[string]any, promptSnapshot entity.PromptMaterializationSnapshot,
+	snapshot map[string]any, promptSnapshot entity.PromptMaterializationSnapshot, outcomes ...resumedGateOutcome,
 ) (*preparedContinuationNotice, error) {
 	var previousRef string
 	var rawPrevious []byte
@@ -156,6 +156,9 @@ func (repository *Repository) prepareRuntimeContinuationNotice(ctx context.Conte
 		return nil, runtimeEligibilityDiagnostic(runtimeReasonContinuationWorkflowContext, err)
 	}
 	if err := bindRuntimeContinuationTaskProjection(&noticeSnapshot, snapshot); err != nil {
+		return nil, runtimeEligibilityDiagnostic(runtimeReasonContinuationTaskProjection, err)
+	}
+	if err := bindResumedGateOutcomes(&noticeSnapshot, outcomes); err != nil {
 		return nil, runtimeEligibilityDiagnostic(runtimeReasonContinuationTaskProjection, err)
 	}
 	if err := bindRuntimeContinuationCoreProjection(&noticeSnapshot, promptSnapshot, snapshot); err != nil {

@@ -223,3 +223,46 @@ func TestBaseDockerfileProjection(t *testing.T) {
 		}
 	}
 }
+
+// TestPortableCatalog verifies a public template preserves the local build tuple and owner source.
+// TestPortableCatalog проверяет сохранение локальной пары сборки и исходника владельца с публичным шаблоном.
+func TestPortableCatalog(t *testing.T) {
+	environment := validEnvironmentWithKey("standard", true, true)
+	environment.Input.BaseImageReference = "a.internal/kodex/agent-runner"
+	environment.PublicBaseImage = "ghcr.io/codex-k8s/kodex/agent-runner@" + environment.Input.BaseImageDigest
+	catalog, err := NewCatalog([]Environment{environment})
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := "FROM " + environment.PublicBaseImage + "\n"
+	if catalog.List()[0].DockerfileTemplate != template {
+		t.Fatal("missing portable template")
+	}
+	selection := entity.RoleEnvironmentSelection{EnvironmentKey: "standard", Dockerfile: strings.TrimSpace(template) + " AS build\nFROM build\n"}
+	input, err := catalog.Resolve(selection)
+	if err != nil || input.BaseImageReference != environment.Input.BaseImageReference || input.Dockerfile != selection.Dockerfile {
+		t.Fatalf("portable source lost local build identity: %v", err)
+	}
+	for _, mutate := range []func(*Environment){
+		func(e *Environment) { e.PublicBaseImage += "0" },
+		func(e *Environment) { e.Key = "documents" },
+		func(e *Environment) {
+			e.Input.Platforms = []entity.RoleImagePlatform{{OS: "linux", Architecture: "arm64"}}
+		},
+		func(e *Environment) { e.Input.BaseImageReference = "registry.internal/another-base" },
+	} {
+		bad := environment
+		mutate(&bad)
+		if _, err := NewCatalog([]Environment{bad}); err == nil {
+			t.Fatal("invalid public base accepted")
+		}
+	}
+	environment.PublicBaseImage = ""
+	local, err := NewCatalog([]Environment{environment})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.Resolve(selection); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatal("public alias accepted without catalog authority")
+	}
+}

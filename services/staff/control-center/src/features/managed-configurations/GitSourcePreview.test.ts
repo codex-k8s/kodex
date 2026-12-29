@@ -210,3 +210,133 @@ describe("проверка внешнего пакета до публикаци
     }
   });
 });
+
+describe("выбор версии из Git-каталога", () => {
+  it("использует сохранённый снимок, но повторно проверяет подключение и закрывает выбор при сбое", async () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    });
+    const connection: IntegrationConnection = {
+      ref: "connect_one",
+      version: 7,
+      definitionKey: "github",
+      name: "GitHub",
+      credentialPolicy: "PROJECT_SHARED",
+      credentialsConfigured: true,
+      credentialsHint: "",
+      capabilities: [],
+      grants: [],
+      nextActions: [],
+      definitionVersion: "1.0.0",
+      definitionDigest: "d".repeat(64),
+      state: "CONNECTED",
+      publicConfiguration: { owner: "team", repository: "packages" },
+    };
+    const source = {
+      ref: "mcsrc_example",
+      connectionRef: connection.ref,
+      providerKey: "github",
+      repositoryRef: "team/packages",
+      refName: preview.commitSha,
+      path: "kodex-catalog.v1.json",
+      state: "PREVIEW_READY",
+      previewConfigurationVersion: 9,
+      catalog: {
+        ref: "mcswork_index",
+        commitSha: preview.commitSha,
+        rawContentSha256: "f".repeat(64),
+        entries: [
+          {
+            key: "openapi-mcp",
+            version: "1.0.0",
+            path: "api/package.json",
+            sha256: preview.rawContentSha256,
+          },
+        ],
+      },
+    };
+    const read = vi
+      .spyOn(git, "gitSourceConnection")
+      .mockResolvedValue(connection);
+    const write = vi
+      .spyOn(git, "executeGitSource")
+      .mockRejectedValue({ status: 403 });
+    try {
+      for (const status of ["SYNC_BLOCKED", "PREVIEW_READY"]) {
+        const state = (await captureSetupState(
+          Panel,
+          (app) => app.use(translations()),
+          {
+            configuration: {
+              ref: "cfg",
+              kind: "INTEGRATION_DEFINITION",
+              managedBy: "UI",
+              version: 9,
+              gitSource: { ...source, state: status },
+            },
+          },
+        )) as {
+          catalogSelection: Ref<string>;
+          catalogCurrent: ComputedRef<boolean>;
+          run: (action: "package") => Promise<void>;
+        };
+        expect(state.catalogCurrent.value).toBe(status === "PREVIEW_READY");
+        state.catalogSelection.value = "api/package.json";
+        await state.run("package");
+        if (status === "SYNC_BLOCKED") expect(write).not.toHaveBeenCalled();
+      }
+      expect(read).toHaveBeenCalledTimes(3);
+      for (const status of ["READY", "SYNC_BLOCKED", "DETACHED"]) {
+        const state = (await captureSetupState(
+          Panel,
+          (app) => app.use(translations()),
+          {
+            configuration: {
+              ref: "cfg",
+              kind: "INTEGRATION_DEFINITION",
+              managedBy: "GIT",
+              version: 10,
+              gitSource: {
+                ...source,
+                path: "api/package.json",
+                state: status,
+                acceptedCommitSha: preview.commitSha,
+                acceptedContentSha256: preview.rawContentSha256,
+                previewConfigurationVersion: undefined,
+              },
+            },
+          },
+        )) as {
+          historicalCatalog: ComputedRef<typeof source.catalog | undefined>;
+          catalogCurrent: ComputedRef<boolean>;
+          catalogSelection: Ref<string>;
+          run: (action: "package") => Promise<void>;
+        };
+        expect(state.historicalCatalog.value).toEqual(
+          status === "DETACHED" ? undefined : source.catalog,
+        );
+        expect(state.catalogCurrent.value).toBe(false);
+        state.catalogSelection.value = "api/package.json";
+        await state.run("package");
+        expect(write).toHaveBeenCalledTimes(1);
+      }
+      expect(write.mock.calls[0]?.[0].input).toEqual({
+        catalogRef: "mcswork_index",
+        connectionRef: connection.ref,
+        expectedConnectionVersion: 7,
+        repositoryRef: "team/packages",
+        refName: preview.commitSha,
+        contentFormat: "JSON",
+        path: "api/package.json",
+        previewOnly: true,
+      });
+    } finally {
+      read.mockRestore();
+      write.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+});

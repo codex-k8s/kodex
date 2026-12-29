@@ -56,10 +56,11 @@ function checkMembers(source: string, value: unknown): void {
 
 export class PackageDigestMismatch extends Error {}
 
-export async function previewPackageFile(
+export async function readPackageDocument(
   file: File,
   expectedDigest?: string,
-): Promise<PackageFilePreview> {
+  rejectBOM = false,
+) {
   if (!/\.json$/i.test(file.name) || !file.size || file.size > maxPackageBytes)
     throw new Error("Invalid package file");
   const bytes = await file.arrayBuffer();
@@ -71,9 +72,20 @@ export async function previewPackageFile(
   ).join("");
   if (expectedDigest !== undefined && expectedDigest !== sha256)
     throw new PackageDigestMismatch("Package digest mismatch");
-  const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  const source = new TextDecoder("utf-8", {
+    fatal: true,
+    ignoreBOM: rejectBOM,
+  }).decode(bytes);
   const document = parseConfigurationDocument(source, "JSON");
   checkMembers(source, document);
+  return { document, sha256 };
+}
+
+export async function previewPackageFile(
+  file: File,
+  expectedDigest?: string,
+): Promise<PackageFilePreview> {
+  const { document, sha256 } = await readPackageDocument(file, expectedDigest);
   if (!validate(document)) throw new Error("Invalid integration package");
   const metadata = document.metadata as PackageFilePreview["metadata"];
   const spec = document.spec as PackageSpec;

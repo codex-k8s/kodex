@@ -391,6 +391,27 @@ func assertV2CheckpointRejections(t *testing.T, source string, checkpoint Checkp
 			}
 		})
 	}
+	for _, suffix := range []string{"-journal", "-wal", "-shm", ".unrelated"} {
+		t.Run("stale"+suffix, func(t *testing.T) {
+			destination := t.TempDir()
+			if err := os.Chmod(destination, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			database := filepath.Join(destination, v2DatabasePath)
+			if err := os.WriteFile(database+suffix, []byte("unrelated"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := RestoreV2StateCheckpoint(destination, source, checkpoint.SessionID, checkpoint.SHA256); !errors.Is(err, ErrCheckpoint) {
+				t.Fatalf("restore accepted unrelated SQLite state: %v", err)
+			}
+			if _, err := os.Lstat(database); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("restore published a database beside unrelated state")
+			}
+			if previous, err := os.ReadFile(database + suffix); err != nil || string(previous) != "unrelated" {
+				t.Fatal("restore replaced unrelated SQLite state")
+			}
+		})
+	}
 	verified, err := os.ReadFile(source)
 	if err != nil || !bytes.Equal(verified, good) {
 		t.Fatal("original checkpoint changed while testing isolated copies")

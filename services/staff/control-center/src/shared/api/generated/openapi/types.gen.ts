@@ -842,6 +842,24 @@ export type IntegrationDefinitionGitSourceInput = {
      * Подготовить предпросмотр с точным SHA, сохраняя текущую ревизию и режим управления.
      */
     previewOnly?: boolean;
+    /**
+     * Проверенный снимок индекса для выбора пакета по точному пути, только при previewOnly.
+     */
+    catalogRef?: OpaqueRef;
+};
+
+export type IntegrationGitCatalogEntry = {
+    key: string;
+    version: string;
+    path: string;
+    sha256: string;
+};
+
+export type IntegrationGitCatalog = {
+    ref: OpaqueRef;
+    commitSha: string;
+    rawContentSha256: string;
+    entries: Array<IntegrationGitCatalogEntry>;
 };
 
 export type IntegrationGitSourcePreviewOperation = {
@@ -865,7 +883,7 @@ export type IntegrationGitSourcePreview = {
 };
 
 /**
- * Безопасная owner-проекция без credential, SourceWork, package и lease. READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin. SYNC_BLOCKED сохраняет прошлую опубликованную ревизию. PREVIEW_READY показывает проверенный план с привязкой к версии конфигурации UI. failureCode присутствует только в SYNC_BLOCKED.
+ * Безопасная owner-проекция без credential, SourceWork, package и lease. READY имеет полный accepted pin и syncedAt; refresh QUEUED/CLAIMED может сохранять прежний pin. SYNC_BLOCKED сохраняет прошлую опубликованную ревизию. PREVIEW_READY показывает проверенный индекс либо план с привязкой к версии конфигурации UI. Последний успешный индекс доступен для чтения при сбое обновления. failureCode присутствует только в SYNC_BLOCKED.
  */
 export type ManagedConfigurationGitSource = {
     ref: OpaqueRef;
@@ -883,6 +901,7 @@ export type ManagedConfigurationGitSource = {
     syncedAt?: Timestamp;
     previewConfigurationVersion?: number;
     preview?: IntegrationGitSourcePreview;
+    catalog?: IntegrationGitCatalog;
     failureCode?: 'UNAVAILABLE' | 'CREDENTIAL_REJECTED' | 'ACCESS_DENIED' | 'NOT_FOUND' | 'DIVERGED' | 'CONTENT_INVALID' | 'RESPONSE_INVALID';
 };
 
@@ -4123,6 +4142,17 @@ export type PublicRuntimeRevisionIdentity = {
     attempt: number;
     revisionDigest: string;
     createdAt: Timestamp;
+    selection?: RuntimeModelSelection;
+};
+
+/**
+ * Выбор модели при создании сессии. Доступен только при праве чтения соответствующего аккаунта.
+ */
+export type RuntimeModelSelection = {
+    accountRef: string;
+    providerDefinitionKey: string;
+    model: string;
+    reason: 'PRIMARY' | 'PRIMARY_UNAVAILABLE' | 'PERSONAL' | 'LEAST_USED' | 'WEIGHTED';
 };
 
 /**
@@ -4561,6 +4591,20 @@ export type RepositoryBundleManifestPage = {
     complete: boolean;
 };
 
+/**
+ * Дословная редакция ответа сотрудника. Номера строк начинаются с единицы, обе границы включены. Только адресное чтение возвращает Markdown.
+ */
+export type ChatTextReview = {
+    requestTurnRef: OpaqueRef;
+    sourceTurnRef: OpaqueRef;
+    sourceMessageRef: OpaqueRef;
+    revision: number;
+    firstLine: number;
+    lastLine: number;
+    sha256: string;
+    markdown?: string;
+};
+
 export type OwnerGate = {
     resolutionKind?: 'SUPERSEDED';
     reworkPlan?: WorkflowReworkPreview;
@@ -4587,6 +4631,7 @@ export type OwnerGate = {
     sourceAttachmentSetRef?: OpaqueRef;
     decisionConsequences: Array<OwnerGateDecisionConsequence>;
     kubernetesChild?: KubernetesOwnerGateChild;
+    textReview?: ChatTextReview;
     integrationIntent?: IntegrationIntent;
     nextActions: Array<NextAction>;
 };

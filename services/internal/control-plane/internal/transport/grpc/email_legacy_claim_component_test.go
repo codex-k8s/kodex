@@ -24,8 +24,9 @@ func TestLegacyEmailClaimCasterFixture(t *testing.T) {
 	if os.Getenv("KODEX_EMAIL_LEGACY_CLAIM") != "1" {
 		t.Skip("legacy CP producer entrypoint required")
 	}
+	kind := os.Getenv("KODEX_EMAIL_CLAIM_KIND")
 	binary := os.Getenv("KODEX_EMAIL_GATEWAY_TEST_BINARY")
-	if binary == "" {
+	if binary == "" || kind != "health" && kind != "invocation" {
 		t.Fatal("gateway fixture binary required")
 	}
 	raw, err := io.ReadAll(io.LimitReader(os.Stdin, 256<<10))
@@ -50,7 +51,7 @@ func TestLegacyEmailClaimCasterFixture(t *testing.T) {
 	}
 	item["expiresAt"], item["credential"], item["definitionPackage"] = expires, credential, definition
 	var claim proto.Message
-	if os.Getenv("KODEX_EMAIL_CLAIM_KIND") == "health" {
+	if kind == "health" {
 		claim = CastIntegrationConnectionTestClaim(item)
 	} else {
 		var scope map[string]string
@@ -67,8 +68,9 @@ func TestLegacyEmailClaimCasterFixture(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	child := exec.CommandContext(ctx, binary, "-test.run=^TestCPProducedEmailClaim$", "-test.timeout=12s")
+	child.Env = []string{"TMPDIR=" + t.TempDir(), "GOMAXPROCS=2", "KODEX_EMAIL_CLAIM_KIND=" + kind, "KODEX_EMAIL_LEGACY_CLAIM=1"}
 	child.Stdin = bytes.NewReader(encoded)
-	if output, err := child.CombinedOutput(); err != nil {
-		t.Fatalf("gateway rejected old owner claim: %v\n%s", err, output)
+	if err := child.Run(); err != nil {
+		t.Fatal("gateway rejected old owner claim")
 	}
 }
