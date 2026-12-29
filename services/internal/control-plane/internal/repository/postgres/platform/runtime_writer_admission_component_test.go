@@ -93,46 +93,7 @@ func exercisePreparedWriterProjection(t *testing.T, ctx context.Context, pool *p
 	worker value.Principal, instance, runRef, sessionRef, initialWorkspaceState string,
 ) map[string]any {
 	t.Helper()
-	trusted := *repository
-	if err := trusted.ConfigureRPCProfile(transportprofile.TrustedCluster); err != nil {
-		t.Fatal(err)
-	}
-	broker := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{ExternalActorID: "kodex-system-subject",
-		ExternalTenantID: "kodex-installation", CallerWorkload: "secret-broker", Operation: "platform.credential-projections.runtime.resolve"}, "secret-broker")
-	broker, err := repository.ResolvePrincipal(ctx, broker)
-	if err != nil {
-		t.Fatal(err)
-	}
-	claim := func(key string, lease command.LeaseInput) command.Result {
-		t.Helper()
-		result, err := service.Execute(ctx, command.Command{Kind: command.ClaimExecution, Principal: worker,
-			Mutation: value.Mutation{IdempotencyKey: "prepared-writer-claim-" + runRef + key}, Payload: lease})
-		if err != nil {
-			t.Fatalf("claim %s: %v", key, err)
-		}
-		return result
-	}
-	request := command.LeaseInput{WorkloadInstance: instance, Limit: 1, ImagePreparationSupported: true}
-	handoff := func(index int) map[string]any {
-		t.Helper()
-		offer := claim(fmt.Sprintf("-offer-%d", index), request)
-		if offer.ImagePreparation == nil || offer.ImagePreparation.RunRef != runRef || len(offer.RuntimeItems) != 0 {
-			t.Fatal("owner did not offer the exact image preparation")
-		}
-		work := offer.ImagePreparation
-		report := request
-		report.PreviousImagePreparationRef, report.ImagePreparationFence = work.TaskRef, offer.ImagePreparationFence
-		report.ImagePreparation = &runtimecontract.RuntimeImagePreparationObservation{RuntimeImagePreparationReceipt: runtimecontract.RuntimeImagePreparationReceipt{
-			TaskRef: work.TaskRef, TaskAttempt: work.TaskAttempt, InputDigest: work.InputDigest, ObservedAtUnix: time.Now().Unix(),
-			PodUID: "30000000-0000-4000-8000-000000000001", NodeUID: "30000000-0000-4000-8000-000000000002",
-			NodeName: "prepared.fixture.invalid", RoleImage: work.RoleImage, RelayImage: work.RelayImage,
-		}}
-		result := claim(fmt.Sprintf("-handoff-%d", index), report)
-		if len(result.RuntimeItems) != 1 || stringMap(result.RuntimeItems[0], "sessionRef") != sessionRef {
-			t.Fatal("owner did not hand off one exact execution")
-		}
-		return result.RuntimeItems[0]
-	}
+	trusted, broker, handoff := preparedWriterHandoff(t, ctx, repository, service, worker, instance, runRef, sessionRef)
 	read := func(ref string) (state, phase, writer, workspaceState, workspaceWriter, checkpoint string) {
 		t.Helper()
 		if err := pool.QueryRow(ctx, `SELECT l.state,COALESCE(l.writer_admission,''),COALESCE(n.native_writer_lease_ref,''),
@@ -363,4 +324,55 @@ func assertPreparedWriterValidationUnavailable(t *testing.T, ctx context.Context
 	if valid, err := trusted.ValidateRuntimeCredentialProjection(ctx, broker, input); err != nil || valid {
 		t.Fatal("pending lease was accepted by credential validation", err)
 	}
+}
+
+// preparedWriterHandoff obtains a real pending lease for the requested run and a broker principal
+// for the separate admission call. The preparation observation is synthetic and contains no credentials.
+// preparedWriterHandoff получает настоящую ожидающую аренду запуска и субъекта брокера для
+// отдельного допуска. Наблюдение подготовки синтетическое и не содержит учётных данных.
+func preparedWriterHandoff(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service,
+	worker value.Principal, instance, runRef, sessionRef string,
+) (Repository, value.Principal, func(int) map[string]any) {
+	t.Helper()
+	trusted := *repository
+	if err := trusted.ConfigureRPCProfile(transportprofile.TrustedCluster); err != nil {
+		t.Fatal(err)
+	}
+	broker := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{ExternalActorID: "kodex-system-subject",
+		ExternalTenantID: "kodex-installation", CallerWorkload: "secret-broker", Operation: "platform.credential-projections.runtime.resolve"}, "secret-broker")
+	broker, err := repository.ResolvePrincipal(ctx, broker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := func(key string, lease command.LeaseInput) command.Result {
+		t.Helper()
+		result, err := service.Execute(ctx, command.Command{Kind: command.ClaimExecution, Principal: worker,
+			Mutation: value.Mutation{IdempotencyKey: "prepared-writer-claim-" + runRef + key}, Payload: lease})
+		if err != nil {
+			t.Fatalf("claim %s: %v", key, err)
+		}
+		return result
+	}
+	request := command.LeaseInput{WorkloadInstance: instance, Limit: 1, ImagePreparationSupported: true}
+	handoff := func(index int) map[string]any {
+		t.Helper()
+		offer := claim(fmt.Sprintf("-offer-%d", index), request)
+		if offer.ImagePreparation == nil || offer.ImagePreparation.RunRef != runRef || len(offer.RuntimeItems) != 0 {
+			t.Fatal("owner did not offer the exact image preparation")
+		}
+		work := offer.ImagePreparation
+		report := request
+		report.PreviousImagePreparationRef, report.ImagePreparationFence = work.TaskRef, offer.ImagePreparationFence
+		report.ImagePreparation = &runtimecontract.RuntimeImagePreparationObservation{RuntimeImagePreparationReceipt: runtimecontract.RuntimeImagePreparationReceipt{
+			TaskRef: work.TaskRef, TaskAttempt: work.TaskAttempt, InputDigest: work.InputDigest, ObservedAtUnix: time.Now().Unix(),
+			PodUID: "30000000-0000-4000-8000-000000000001", NodeUID: "30000000-0000-4000-8000-000000000002",
+			NodeName: "prepared.fixture.invalid", RoleImage: work.RoleImage, RelayImage: work.RelayImage,
+		}}
+		result := claim(fmt.Sprintf("-handoff-%d", index), report)
+		if len(result.RuntimeItems) != 1 || stringMap(result.RuntimeItems[0], "sessionRef") != sessionRef {
+			t.Fatal("owner did not hand off one exact execution")
+		}
+		return result.RuntimeItems[0]
+	}
+	return trusted, broker, handoff
 }
