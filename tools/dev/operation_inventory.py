@@ -1730,6 +1730,7 @@ RUNTIME = "test_portable_runtime_equivalence.RuntimeEquivalence."
 MANAGED_FILE = "test_portable_managed_file_equivalence.ManagedFile.test_source_and_cleanup"
 LOCAL = "test_portable_local_equivalence.LocalEquivalence."
 CONTINUATION = "test_portable_continuation_equivalence.Continuation."
+NATIVE_CONTINUATION = "test_portable_continuation_equivalence.NativeContinuation."
 SANDBOX = "test_portable_sandbox_equivalence.SandboxEquivalence."
 MIGRATION = "test_portable_migration_equivalence.Migration."
 SERVICE_MODE = "test_portable_service_mode_equivalence.ServiceModeEquivalence."
@@ -1756,10 +1757,12 @@ PAIRS = {
                             ("test_portable_frontend_equivalence.FrontendEquivalence.test_dependencies",)),
     "исполнитель установки": (RESULT, "Запуск двух режимов, совпадение подтверждений и SQL пустой очереди. Отмена, отказ доступа, повтор, смена запуска и отключение на моделях systemd, Kubernetes и БД",
                               ("test_portable_executor_equivalence.Executor.test_connections",)),
-    "продолжение": (PREFLIGHT, "Режимы первоначальной и опубликованной политики. Отмена, дрейф цели, потеря ответа и повторное открытие мастера. Дочерний install.sh смоделирован",
-                     (CONTINUATION + "test_published", CONTINUATION + "test_initial")),
-    "восстановление установки": (PREFLIGHT, "Частично запущенные службы с доступом к API и ключам шлюза. Отмена, дрейф цели и сверка после потери ответа. Дочерний install.sh смоделирован",
-                                 (CONTINUATION + "test_workloads", CONTINUATION + "test_api", CONTINUATION + "test_egress")),
+    "продолжение": (RESULT, "Первоначальная и опубликованная политика. Отмена, потеря ответа, повторное открытие и продолжение через install.sh до сверки служб. Проверка отпечатка и UID, внешние системы смоделированы",
+                     (CONTINUATION + "test_published", CONTINUATION + "test_initial",
+                      NATIVE_CONTINUATION + "test_resume_published", NATIVE_CONTINUATION + "test_resume_initial")),
+    "восстановление установки": (RESULT, "Восстановление запущенных служб через install.sh с проверкой завершённых Job и отказом при смене UID. Для API и шлюза отдельно проверены отмена и потеря ответа. Kubernetes и БД смоделированы",
+                                 (CONTINUATION + "test_workloads", CONTINUATION + "test_api", CONTINUATION + "test_egress",
+                                  NATIVE_CONTINUATION + "test_resume_workloads")),
     "локальные секреты": (RESULT, "Удаление точного Secret с возвратом брокера и сброс двух пространств по HTTPS на модели Kubernetes. Отмена, отказ без маркера и при смене версий. sudo и проверка ссылок смоделированы",
                           (LOCAL + "test_orphan", LOCAL + "test_reset")),
     "публичный вход": (RESULT, "Одинаковые план, шесть ресурсов, четыре файла systemd и журнал. Отмена, отказ доступа, дрейф UID и снимка, отказ внешним источникам полномочий, применение и сверка на модели Kubernetes и systemd. Без публичного HTTPS и SSO",
@@ -1770,7 +1773,7 @@ PAIRS = {
                      (MANAGED_FILE,)),
     "очистка пробы": (RESULT, "Удаление одной точной версии в модели S3, чтение до и после, отмена, отказ без права удаления с сохранённой копией и целями",
                      (CATALOG + "test_cleanup",)),
-    "сборка образа": (PREFLIGHT, "Диагностика отказа допуска для точной сборки и счётчики отчёта интерфейса через Vue SSR. Без запуска сборки, решения владельца и браузера",
+    "сборка образа": (RESULT, "Запрос через редактор, один POST, сверка 14 полей отчёта после отказа в допуске образа. Смена UID и отсутствие доступа отклонены. Синтетический HTTP, без реальной сборки, сканера, подписи и публикации",
                       ("test_portable_admission_equivalence.AdmissionEquivalence.test_build_report",)),
     "диагностика": (RESULT, "Скрипт проверки и image-tool-inventory на изолированной файловой системе, сверка 50 наблюдений в Vue SSR, отказ при смене образа и без права чтения. Kubernetes и BuildKit смоделированы, найденные команды проверены отдельно на модели",
                     (RUNTIME + "test_inventory",)),
@@ -1821,7 +1824,7 @@ PAIRS = {
                                       (TRUST_RESTORE + "test_prepare",)),
     "завершение восстановления доверия": (RESULT, "CompleteRestore до COMPLETED, отказ при устаревшей ревизии и сверка повтора на локальной модели контроллера. Без PITR",
                                           (TRUST_RESTORE + "test_complete",)),
-    "подготовка хоста": (PREFLIGHT, "Ubuntu 24.04 и ведомость компонентов, отмена и отказ перед обновлением пакетов",
+    "подготовка хоста": (RESULT, "Изолированный узел Ubuntu с отдельной файловой системой. Распаковка архивов, права пользователя, защита K3s и SSH. APT, службы и сеть смоделированы. Без IPv6 и реестра",
                          (HOSTS + "test_host",)),
     "сброс хоста": (RESULT, "Сброс синтетического узла без моста IPv6 в изоляции, точный набор путей и квитанция",
                     (HOSTS + "test_reset",)),
@@ -1930,14 +1933,21 @@ PAIRS = {
                          tuple(DRILL + "test_" + name for name in ("pull", "backup", "restore", "readback", "approval"))),
     "учётная запись S3": (RESULT, "Файл плана переключения по снимку без применения", (DRILL + "test_s3",)),
 }
+COMPONENT_RESULTS = {
+    "вход и сертификаты": "ClusterIssuer с точными параметрами ACME и текущим поколением Ready. Для Keycloak конфигурация Control Center, шесть проекций, сборка Kustomize, карта клиентов и ролей, отказ при изменении TLS. Ответы Keycloak и Kubernetes смоделированы",
+    "панели": "Только Control Center. Маршруты, значения OAuth2 Proxy, правила сети и сверка отсутствия Headlamp и его привязки cluster-admin. Отказ чтения или наличие каждого объекта отклоняются. Модели Helm и Kubernetes",
+    "материалы": "Готовый тестовый материал, статическая и динамическая записи реестра. Отказ чтения не разрешает создание динамического секрета или начальных корней. Две области S3, проекции CA и mTLS. Неполное чтение Secret останавливает установку до S3. Модели NATS и Kubernetes, без внешнего провайдера",
+    "установка служб": "Установка trust-manager и отказ при смене UID, меток, удалении или лишних репликах на моделях Helm и Kubernetes. Для реестра проверены пять объектов, авторизация на локальном HTTPS и отказ при чужом сертификате или неверном ответе. Без регистрации узла и переноса образов",
+    "GitHub и ARC": "Настройки организации, две проверки владельца, рендер Helm и сетевых политик, четыре обновления и отказ проверки прав на Secret и Pod. GitHub, Kubernetes, Helm и доступ API смоделированы",
+    "поставка Actions": "Две квитанции Actions, ревизия Git, артефакты сборки и рендера, проверка проекций и вызовов до итоговой сверки. Модели GitHub, Kubernetes и развёртывания",
+}
 for group, modes in MODE_PROFILES["tools/install/portable_components.py"].items():
     if group not in ("состав установки", "подготовка хоста", "сброс хоста"):
-        PAIRS[group] = PREFLIGHT, ", ".join(modes), tuple(COMPONENTS + "test_" + mode.replace("-", "_") for mode in modes)
-PAIRS["состав установки"] = PREFLIGHT, "Все варианты для существующего Kubernetes по отдельности", tuple(
-    case for _, _, cases in PAIRS.values() for case in cases if case.startswith(COMPONENTS))
-PAIRS["вход и сертификаты"] = (
-    RESULT, "cert-manager до проверки ClusterIssuer при подменённых Helm и Kubernetes. Отказ после смены сервера ACME или с Ready старого поколения. Для Keycloak только проверка до записи",
-    PAIRS["вход и сертификаты"][2])
+        cases = tuple(COMPONENTS + "test_" + mode.replace("-", "_") for mode in modes)
+        PAIRS[group] = RESULT, COMPONENT_RESULTS[group], cases
+PAIRS["состав установки"] = (
+    RESULT, "Выбор состава, применение и сверка каждого варианта для существующего Kubernetes с обязательными зависимостями. Границы моделирования указаны у компонентов. Полная установка на одном узле не выполняется",
+    tuple(case for _, _, cases in PAIRS.values() for case in cases if case.startswith(COMPONENTS)))
 
 
 def comparison_index():
@@ -1975,7 +1985,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.51.1", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.52.0", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -2174,6 +2184,10 @@ def report():
         "Bash, jq, yq, kustomize, kubectl, Node.js, OpenSSL, Go и заполненный локальный кеш зависимостей. "
         "Тесты внешнего доступа используют TLS на loopback. У выпуска временный ключ и имитация GitHub.",
         "",
+        "В группе `--group components` сравниваются отдельные варианты установки, а не все сочетания настроек. "
+        "Для реестра нужны curl и Python с bcrypt. Запросы к реестру идут по HTTPS в отдельном сетевом пространстве. "
+        "В `--group continuation` есть также прогоны через установщик до итоговой сверки. Внешние службы и Kubernetes заменяет оснастка.",
+        "",
         "В группе `--group settings` сравниваются файлы после локального рендера. "
         "Группа `--group observations` запускает обе программы в Bubblewrap без сети. Синтетический kubeconfig "
         "расположен внутри изоляции по штатному пути. Метаданные Kubernetes, слои реестра и журнал "
@@ -2239,7 +2253,7 @@ def report():
         "Запрос защищён версией и UID. Отдельно проверяются сохранность исключённого пространства и чтение после потери ответа.",
         "",
         "Из корня репозитория выполните "
-        "`timeout 1500s xvfb-run -a -s '-screen 0 1600x1200x24' python3 -B tools/dev/test_operation_equivalence.py`. "
+        "`timeout 3600s xvfb-run -a -s '-screen 0 1600x1200x24' python3 -B tools/dev/test_operation_equivalence.py`. "
         "Для отдельной группы добавьте `--group` и её имя, например `--group tunnel` для локального туннеля. "
         "Список групп доступен через `python3 -B tools/dev/test_operation_equivalence.py --help`. "
         "Мастер открывается в Tk, консольная программа запускается отдельно. Проверки используют временные файлы "

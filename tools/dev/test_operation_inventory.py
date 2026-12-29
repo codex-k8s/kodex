@@ -18,8 +18,9 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(set(index), set(PROFILES))
         self.assertEqual([name for name, (level, _, _) in index.items() if level == UNPAIRED], [],
                          "Для самостоятельного профиля нужна парная проверка CLI и интерфейса")
-        self.assertEqual(index["состав установки"][0], PREFLIGHT)
-        self.assertEqual(index["материалы"][0], PREFLIGHT)
+        for name in ("состав установки", "поставка Actions", "GitHub и ARC", "материалы", "панели", "вход и сертификаты", "установка служб",
+                     "подготовка хоста", "сборка образа", "продолжение", "восстановление установки"):
+            self.assertEqual(index[name][0], RESULT, name)
         self.assertEqual(index["архив сессии"][0], INTERNAL)
         self.assertEqual(index["ключ SSH"][0], RESULT)
         tested = set()
