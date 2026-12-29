@@ -132,6 +132,126 @@ class AccessTest(unittest.TestCase):
         self.abort_after = None
         return approval
 
+    def stop_after_write(self, review, stage):
+        save = api.wizard.write_json
+
+        def stop(path, value, **kwargs):
+            save(path, value, **kwargs)
+            if path.parent != Path(self.fields["directory"]):
+                return
+            if (stage == "proof" and path.name.endswith(".api.json") or
+                    stage == "plan" and path.name == "api-" + api.fingerprint(value) + ".json" or
+                    stage == "start" and value.get("state") == "STARTED" and not path.name.endswith("-last.json") or
+                    stage == "last" and path.name.endswith("-last.json")):
+                raise InterruptedError(stage)
+
+        with patch.object(api.wizard, "write_json", side_effect=stop), self.assertRaisesRegex(InterruptedError, stage):
+            self.call("reconcile", "apply", review)
+
+    def test_interruption_before_publication_never_blocks_a_new_confirmation(self):
+        for stage in ("proof", "plan", "start", "last"):
+            with self.subTest(stage=stage):
+                path = self.folder / stage
+                path.mkdir(mode=0o700)
+                self.fields["directory"] = str(path)
+                self.rules = [dict(p, before="old", resourceVersion="1") if i < 2 else p
+                              for i, p in enumerate(self.rules)]
+                self.writes.clear()
+                self.calls.clear()
+                self.stop_after_write(self.call("reconcile"), stage)
+                self.assertNotIn(("reconcile", "temporary"), self.calls)
+                self.assertFalse(list(path.glob("*.pointer.json")))
+                self.assertIn("нет попыток", self.call("reconcile", "readback"))
+                self.call("reconcile", "apply", self.call("reconcile"))
+                self.assertEqual(self.writes, ["rule-0", "rule-1"])
+                self.assertIn("подтверждено", self.call("reconcile", "readback"))
+
+    def test_interruption_after_pointer_has_all_material_for_readback(self):
+        replace = os.replace
+
+        def stop(source, destination):
+            replace(source, destination)
+            if Path(destination).name.endswith(".pointer.json"):
+                raise InterruptedError("published")
+
+        review = self.call("reconcile")
+        with patch.object(os, "replace", side_effect=stop), self.assertRaisesRegex(InterruptedError, "published"):
+            self.call("reconcile", "apply", review)
+        self.assertNotIn(("reconcile", "temporary"), self.calls)
+        with self.assertRaisesRegex(api.wizard.Rejected, "OPERATION_READBACK_REQUIRED"):
+            self.call("reconcile")
+        self.assertIn("Изменений нет", self.call("reconcile", "readback"))
+        self.call("reconcile", "apply", self.call("reconcile"))
+        self.assertEqual(self.writes, ["rule-0", "rule-1"])
+
+    def test_unpublished_resumption_keeps_the_previous_binding(self):
+        self.interrupt(1)
+        self.call("reconcile", "readback")
+        pointer, = self.folder.glob("*.pointer.json")
+        saved = pointer.read_bytes()
+        self.stop_after_write(self.call("reconcile"), "last")
+        self.assertEqual(pointer.read_bytes(), saved)
+        self.rules[0]["resourceVersion"] = "9"
+        with self.assertRaises(api.wizard.Rejected):
+            self.call("reconcile")
+        self.rules[0]["resourceVersion"] = "2"
+        self.assertIn("Осталось — 1", self.call("reconcile", "readback"))
+        self.assertEqual(self.writes, ["rule-0"])
+        self.call("reconcile", "apply", self.call("reconcile"))
+        self.assertEqual(self.writes, ["rule-0", "rule-1"])
+
+    def test_interrupted_resumption_without_new_patch_retains_the_binding(self):
+        self.interrupt(1)
+        self.call("reconcile", "readback")
+        self.interrupt(1)
+        self.assertIn("Новых изменений нет", self.call("reconcile", "readback"))
+        review = self.call("reconcile")
+        self.rules[0]["resourceVersion"] = "9"
+        with self.assertRaises(api.wizard.Rejected):
+            self.call("reconcile")
+        self.rules[0]["resourceVersion"] = "2"
+        self.call("reconcile", "apply", review)
+        self.assertEqual(self.writes, ["rule-0", "rule-1"])
+
+    def test_timer_completion_requires_an_intact_snapshot(self):
+        self.interrupt(1)
+        self.call("reconcile", "readback")
+        snapshot, = self.folder.glob("api-remainder-*.json")
+        self.rules[1].update(resourceVersion="8", before="target")
+        snapshot.unlink()
+        with self.assertRaises(api.wizard.Rejected):
+            self.call("reconcile", "readback")
+        api.wizard.write_json(snapshot, {"rules": self.rules})
+        with self.assertRaises(api.wizard.Rejected):
+            self.call("reconcile", "readback")
+        self.assertFalse(list(self.folder.glob("*.completion.json")))
+        self.assertEqual(self.writes, ["rule-0"])
+
+    def test_timer_completion_preserves_the_checked_prefix_and_history(self):
+        self.interrupt(1)
+        self.call("reconcile", "readback")
+        resolution, = self.folder.glob("*.resolution.json")
+        saved = resolution.read_bytes()
+        self.rules[1].update(resourceVersion="8", before="target")
+        for index, key in [(0, "resourceVersion"), (0, "before"), (0, "metadata"), (1, "uid"), (1, "metadata")]:
+            with self.subTest(index=index, key=key):
+                previous = self.rules[index][key]
+                self.rules[index][key] = "foreign"
+                with self.assertRaises(api.wizard.Rejected):
+                    self.call("reconcile", "readback")
+                self.rules[index][key] = previous
+                self.assertFalse(list(self.folder.glob("*.completion.json")))
+        for _ in range(2):
+            self.assertIn("подтверждено", self.call("reconcile", "readback"))
+        self.assertEqual(resolution.read_bytes(), saved)
+        self.assertEqual(len(list(self.folder.glob("*.completion.json"))), 1)
+        self.assertNotIn("Продолжение", self.call("reconcile").details)
+        self.rules[0]["resourceVersion"] = "9"
+        with self.assertRaises(api.wizard.Rejected):
+            self.call("reconcile", "readback")
+        self.assertEqual(self.calls.count(("reconcile", "temporary")), 1)
+        self.assertEqual(self.writes, ["rule-0"])
+
     def test_partial_readback_after_restart_needs_fresh_explicit_approval(self):
         original = self.interrupt(1)
         with self.assertRaisesRegex(api.wizard.Rejected, "OPERATION_READBACK_REQUIRED"):

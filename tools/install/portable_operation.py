@@ -143,6 +143,13 @@ def prior(folder, group):
                        final["state"] in RESOLUTIONS and type(final["checked"]) is int and
                        wizard.HEX.fullmatch(final["proof"]) and
                        final == dict(data, state=final["state"], checked=final["checked"], proof=final["proof"]), INVALID)
+        completion = folder / (stem + ".completion.json")
+        if final["state"] == "RESUMABLE" and os.path.lexists(completion):
+            verified = wizard.read_json(completion)
+            wizard.require(type(verified["completed"]) is int and wizard.HEX.fullmatch(verified["verification"]) and
+                           verified == dict(final, state="VERIFIED", completed=verified["completed"],
+                                            verification=verified["verification"]), INVALID)
+            return verified
         return final
     return data
 
@@ -185,10 +192,13 @@ def reconcile(folder, group, action, state, proof, *, evidence=None):
     return True
 
 
-def perform(folder, group, review, approved, operation, *, evidence=None, validate=None, single_use_plan=False):
+def perform(folder, group, review, approved, operation, *, evidence=None, validate=None, single_use_plan=False,
+            recover=None, prepare=None):
     """До первого эффекта фиксирует намерение. Новый запуск не повторяет прерванное изменение."""
     wizard.require(review == approved, INVALID)
     with wizard.lock_directory(folder):
+        if recover:
+            recover()
         previous = unresolved_legacy(folder, group) or prior(folder, group)
         wizard.require(not previous or previous["state"] in RESOLUTIONS, "OPERATION_READBACK_REQUIRED")
         if previous and previous["state"] == "VERIFIED":
@@ -199,6 +209,8 @@ def perform(folder, group, review, approved, operation, *, evidence=None, valida
         if validate:
             validate()
         attempt = uuid.uuid4().hex
+        if prepare:
+            prepare(attempt)
         record = dict(action=review.action, attempt=attempt, state="STARTED", time=int(time.time()))
         if isinstance(group, Scope):
             record.update(scope=str(group), evidence=witness(evidence))

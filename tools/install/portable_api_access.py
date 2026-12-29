@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import time
 
 import portable_wizard as wizard
 from portable_local_history import LocalHistory
@@ -103,6 +104,12 @@ def prepare_local(config, folder, fields, proof):
     return details
 
 
+def preserve(path, value):
+    if not os.path.lexists(path):
+        wizard.write_json(path, value)
+    wizard.require(wizard.read_json(path) == value, INVALID)
+
+
 def run(config, folder, proof, apply):
     step = proof["step"]
     if step == "policy":
@@ -114,8 +121,6 @@ def run(config, folder, proof, apply):
         return wizard.checksum(policy(config, params, "readback"))
     pin = fingerprint(proof["plan"])
     path = folder / ("api-" + pin + ".json")
-    if apply and not os.path.lexists(path):
-        wizard.write_json(path, proof["plan"])
     wizard.require(wizard.read_json(path) == proof["plan"], INVALID)
     args = ["--plan", str(path), "--approved-plan-sha", pin, *proof["edge"]]
     timer = step == "timer"
@@ -148,6 +153,10 @@ def compare_rules(reviewed, observed):
     return changed, remaining
 
 
+def remainder_path(folder, pin):
+    return folder / f"api-remainder-{pin}.json"
+
+
 def check_remainder(config, folder, identity, proof):
     saved = folder / ("api-" + fingerprint(proof["plan"]) + ".json")
     wizard.require(wizard.read_json(saved) == proof["plan"], INVALID)
@@ -156,12 +165,40 @@ def check_remainder(config, folder, identity, proof):
     wizard.require(dict(current, rules=proof["rules"]) == proof, INVALID)
     changed, remaining = compare_rules(proof["rules"], current["rules"])
     if not remaining:
-        run(config, folder, proof, False)
+        run(config, folder, current, False)
         return "VERIFIED", current, "Состояние подтверждено."
     if not changed:
+        # При остановке новой попытки до первого PATCH уже сверенный
+        # префикс предыдущей попытки по-прежнему обязателен.
+        remainder = remainder_path(folder, digest(current))
+        if os.path.lexists(remainder):
+            wizard.require(wizard.read_json(remainder) == current, INVALID)
+            return "RESUMABLE", current, f"Новых изменений нет. Осталось — {remaining}. Заново подтвердите остаток."
         return "NOT_APPLIED", current, "Изменений нет. Заново проверьте и подтвердите план."
     return "RESUMABLE", current, (f"Изменено правил — {changed}. Осталось — {remaining}. "
                                   "Проверьте и подтвердите оставшиеся изменения.")
+
+
+def record_readback(folder, group, record, proof, state, current):
+    # Таймер может закончить запись после частичной сверки. У проверенного
+    # префикса должны сохраниться даже версии, прочитанные в тот момент.
+    pin = digest(current)
+    if state == "RESUMABLE" and (record["state"] in UNRESOLVED or record.get("proof") == pin):
+        preserve(remainder_path(folder, pin), current)
+    if record["state"] in UNRESOLVED:
+        wizard.require(reconcile(folder, group, "reconcile", state, current, evidence=digest(proof)), INVALID)
+    elif record["state"] == "RESUMABLE" and state == "VERIFIED":
+        path = remainder_path(folder, record["proof"])
+        wizard.require(os.path.lexists(path), INVALID)
+        saved = wizard.read_json(path)
+        wizard.require(digest(saved) == record["proof"] and dict(saved, rules=current["rules"]) == current, INVALID)
+        changed, remaining = compare_rules(saved["rules"], current["rules"])
+        wizard.require(changed and not remaining, INVALID)
+        wizard.write_json(folder / f"{group}-{record['attempt']}.completion.json",
+                          dict(record, state="VERIFIED", completed=int(time.time()), verification=pin))
+    else:
+        expected = record.get("verification", pin) if state == "VERIFIED" else record.get("proof")
+        wizard.require(record["state"] == state and expected == pin, INVALID)
 
 
 def execute(action, fields, approved=None):
@@ -185,11 +222,7 @@ def execute(action, fields, approved=None):
                                proof["cluster"] == identity[1], INVALID)
                 if step == "reconcile" and "rules" in proof:
                     state, current, message = check_remainder(config, folder, identity, proof)
-                    if record["state"] in UNRESOLVED:
-                        wizard.require(reconcile(folder, group, step, state, current, evidence=digest(proof)), INVALID)
-                    else:
-                        wizard.require(record["state"] == state and
-                                       (state == "VERIFIED" or record["proof"] == digest(current)), INVALID)
+                    record_readback(folder, group, record, proof, state, current)
                     return message + " Попытка " + record["attempt"]
                 result = run(config, folder, proof, False)
                 reconcile(folder, group, step, "VERIFIED", result, evidence=digest(proof))
@@ -214,13 +247,20 @@ def execute(action, fields, approved=None):
                 return details + "\nПроверка пройдена. Запись недоступна без допуска владельца."
             return review
 
+        def prepare(attempt):
+            if step == "reconcile" and record and record["state"] == "RESUMABLE":
+                preserve(remainder_path(folder, record["proof"]), proof)
+            wizard.write_json(folder / (attempt + ".api.json"), proof)
+            if "plan" in proof:
+                preserve(folder / ("api-" + fingerprint(proof["plan"]) + ".json"), proof["plan"])
+
         def apply(group):
             attempt = prior(folder, group)["attempt"]
-            wizard.write_json(folder / (attempt + ".api.json"), proof)
             run(config, folder, proof, True)
             return "Применение и проверка завершены. Попытка " + attempt
 
-        return history.perform(digest(proof), review, approved, apply, bind_remainder=step == "reconcile")
+        return history.perform(digest(proof), review, approved, apply, bind_remainder=step == "reconcile",
+                               prepare=prepare)
 
 
 class ApiAccessPanel(OperationPanel):
