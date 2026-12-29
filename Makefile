@@ -77,6 +77,7 @@ test-web-only-release:
 	@timeout 30s python3 -B tools/install/test_bootstrap_upgrade.py
 	@timeout 60s python3 -B tools/install/test_bootstrap_image_upgrade.py
 	@timeout 30s python3 -B tools/install/test_upgrade_delivery.py
+	@timeout 150s bash scripts/tests/deploy-platform-preflight-test.sh
 	@timeout 30s python3 -B tools/install/test_provider_probe_rollout.py
 	@timeout 30s python3 -B tools/install/test_assistant_readback.py
 	# Проверка рендерит два установочных профиля с отдельным лимитом 60 секунд на каждый.
