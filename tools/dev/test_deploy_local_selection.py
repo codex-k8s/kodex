@@ -85,20 +85,19 @@ class DeployLocalSelectionTest(unittest.TestCase):
         self.assertNotIn("not implemented", result.stderr)
 
     def test_archive_dns_is_owned_by_controller_without_issuer(self):
-        policy = SCRIPT.parents[2] / "deploy/k8s/base/session-archive/networkpolicy.yaml"
+        # Правило DNS добавляется общим компонентом при сборке манифеста контроллера.
+        rendered = subprocess.run(
+            ["kubectl", "kustomize", str(SCRIPT.parents[2] / "deploy/k8s/base/session-archive")],
+            capture_output=True, text=True, timeout=10,
+            env={"PATH": os.environ["PATH"], "KUBECONFIG": "/dev/null", "KUBECTL_KUBERC": "false", "KUBERC": "off"},
+        )
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
         result = subprocess.run(
-            ["yq", "-o=json", ".", str(policy)],
-            capture_output=True, text=True, timeout=5,
+            ["yq", "-o=json", 'select(.kind == "NetworkPolicy" and .metadata.name == "session-archive-exact-paths")', "-"],
+            input=rendered.stdout, capture_output=True, text=True, timeout=5,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        decoder = json.JSONDecoder()
-        remaining = result.stdout.lstrip()
-        documents = []
-        while remaining:
-            document, end = decoder.raw_decode(remaining)
-            documents.append(document)
-            remaining = remaining[end:].lstrip()
-        controller = next(item for item in documents if item["metadata"]["name"] == "session-archive-exact-paths")
+        controller = json.loads(result.stdout)
         self.assertEqual(controller["spec"]["podSelector"]["matchLabels"], {
             "app.kubernetes.io/name": "session-archive",
             "app.kubernetes.io/component": "archive-controller",
