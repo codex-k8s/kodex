@@ -100,11 +100,11 @@ FROM control_plane.integration_definitions WHERE stable_key='mattermost'`, conne
 		ConnectionRef: connectionRef, ExternalTeamRef: "team-ref", ExternalChannelRef: "channel-ref", ExternalUserDigest: digest,
 		ExternalEventRef: "wrong-event", ExternalPostRef: "wrong-reply", ExternalRootPostRef: "another-question",
 		GateRef: gateRef, RunRef: runRef, ExpectedGateVersion: 1, Decision: "APPROVE", Message: "Approved"}
-	send := func(key string) error {
-		_, err := service.Execute(ctx, command.Command{Kind: command.AcceptInteractionMessage, Principal: acceptor, Mutation: value.Mutation{IdempotencyKey: key}, Payload: reply})
+	send := func(key string, sourceVersion int64) error {
+		_, err := service.Execute(ctx, command.Command{Kind: command.AcceptInteractionMessage, Principal: acceptor, Mutation: value.Mutation{IdempotencyKey: key, ExpectedVersion: &sourceVersion}, Payload: reply})
 		return err
 	}
-	if err := send("mm-workflow-wrong-thread"); !errors.Is(err, errs.ErrNotFound) {
+	if err := send("mm-workflow-wrong-thread", connection.Version); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("expected no gate for another thread, got %v", err)
 	}
 	gate, err := service.GetOwnerGate(ctx, owner, gateRef)
@@ -112,8 +112,15 @@ FROM control_plane.integration_definitions WHERE stable_key='mattermost'`, conne
 		t.Fatal("unmatched reply changed gate")
 	}
 	reply.ExternalEventRef, reply.ExternalPostRef, reply.ExternalRootPostRef = "correct-event", "correct-reply", "question"
+	if err := send("mm-workflow-stale-listener", version); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("stale listener resolved current gate: %v", err)
+	}
+	gate, err = service.GetOwnerGate(ctx, owner, gateRef)
+	if err != nil || gate.State != "OPEN" || gate.Version != 1 {
+		t.Fatal("stale listener changed gate")
+	}
 	for _, key := range []string{"mm-workflow-approve", "mm-workflow-replay"} {
-		if err := send(key); err != nil {
+		if err := send(key, connection.Version); err != nil {
 			t.Fatalf("gate decision %s: %v", key, err)
 		}
 	}

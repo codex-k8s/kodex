@@ -293,7 +293,7 @@ func (repository *Repository) authorizeCommand(ctx context.Context, tx pgx.Tx, c
 		if !ok {
 			return errs.ErrInvalid
 		}
-		human, err := repository.resolveInteractionIdentity(ctx, tx, current, payload)
+		human, err := repository.resolveInteractionIdentity(ctx, tx, current, payload, input.Mutation.ExpectedVersion)
 		if err != nil {
 			return err
 		}

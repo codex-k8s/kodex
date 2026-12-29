@@ -222,20 +222,20 @@ func (repository *Repository) ListInteractionIdentities(ctx context.Context, pri
 	return result, next, nil
 }
 
-// resolveInteractionIdentity resolves exact external mapping inside the trusted tenant transaction
-// and replaces actor ID/ref/name/role plus mapping ID on a scope copy. Missing mapping is
-// Forbidden; backend failure Unavailable. It clears credential-authentication time so an
-// interaction cannot inherit fresh interactive authentication; other trusted scope fields remain
-// unchanged.
-// resolveInteractionIdentity разрешает exact external mapping внутри trusted tenant transaction и
-// заменяет actor ID/ref/name/role с mapping ID в scope copy. Missing mapping даёт Forbidden,
-// backend failure — Unavailable. Очищает credential-authentication time, чтобы interaction не
-// наследовала fresh interactive authentication; прочие trusted scope fields сохраняются.
-func (repository *Repository) resolveInteractionIdentity(ctx context.Context, tx pgx.Tx, current scope, input command.InteractionMessageInput) (scope, error) {
+// resolveInteractionIdentity requires the listener's pinned connection version before resolving
+// the author or reading a receipt. A missing version or stale mapping is forbidden. Database
+// failures are unavailable. The mapped scope cannot inherit fresh interactive authentication.
+// resolveInteractionIdentity требует версию подключения исходной подписки до определения автора
+// и чтения квитанции. Отсутствие версии или устаревшая привязка закрывают доступ. При сбое БД
+// возвращается ошибка доступности. Автор сообщения не наследует недавнюю проверку входа.
+func (repository *Repository) resolveInteractionIdentity(ctx context.Context, tx pgx.Tx, current scope, input command.InteractionMessageInput, sourceVersion *int64) (scope, error) {
+	if sourceVersion == nil || *sourceVersion < 1 {
+		return scope{}, errs.ErrForbidden
+	}
 	human := current
 	err := tx.QueryRow(ctx, queryInteractionIdentityResolve, pgx.StrictNamedArgs{"organization_id": current.organizationID,
 		"connection_ref": input.ConnectionRef, "team_ref": input.ExternalTeamRef, "channel_ref": input.ExternalChannelRef, "user_digest": input.ExternalUserDigest,
-		"event_digest": interactionDigest(input.ConnectionRef, input.ExternalEventRef),
+		"source_version": *sourceVersion, "event_digest": interactionDigest(input.ConnectionRef, input.ExternalEventRef),
 	}).Scan(&human.actorID, &human.actorRef, &human.actorName, &human.role, &human.interactionIdentityID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return scope{}, errs.ErrForbidden

@@ -197,9 +197,10 @@ func checkMattermostLifecycle(t *testing.T, ctx context.Context, observer *pgx.C
 	check("CONNECTED", true, 7, 2, "DUE")
 	acceptor := worker
 	acceptor.Permission = "platform.interactions.messages.accept"
+	sourceVersion := int64(7)
 	replay := command.Command{
 		Kind: command.AcceptInteractionMessage, Principal: acceptor,
-		Mutation: value.Mutation{IdempotencyKey: "inherited-message-replay"},
+		Mutation: value.Mutation{IdempotencyKey: "inherited-message-replay", ExpectedVersion: &sourceVersion},
 		Payload: command.InteractionMessageInput{
 			ConnectionRef: ref, ExternalTeamRef: "team", ExternalChannelRef: "channel", ExternalUserDigest: strings.Repeat("d", 64),
 			ExternalEventRef: "event-original", ExternalPostRef: "root", ExternalRootPostRef: "root", Message: "Prepare report",
@@ -299,6 +300,10 @@ func checkMattermostLifecycle(t *testing.T, ctx context.Context, observer *pgx.C
 		t.Fatal("restore inbound grant", err)
 	}
 	check("CONNECTED", true, 12, 1, "CANCELLED")
+	if _, err := service.Execute(ctx, replay); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatal("stale listener accessed a receipt after reactivation", err)
+	}
+	sourceVersion = 12
 	if _, err := service.Execute(ctx, replay); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatal("stale identity accessed a receipt after reactivation", err)
 	}

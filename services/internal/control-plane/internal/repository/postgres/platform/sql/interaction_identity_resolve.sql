@@ -7,6 +7,7 @@ JOIN control_plane.subjects subject ON subject.id=mapping.subject_id AND subject
 JOIN control_plane.memberships membership ON membership.subject_id=subject.id AND membership.organization_id=subject.organization_id
  AND membership.project_id IS NULL AND membership.active
 WHERE mapping.organization_id=@organization_id::uuid AND connection.ref=@connection_ref
+  AND connection.version=@source_version
   AND connection.definition_key='mattermost' AND connection.lifecycle_state='ACTIVE'
   AND connection.enabled AND connection.state IN ('CONNECTED','DEGRADED')
   AND mapping.state='ACTIVE' AND subject.active AND subject.kind='USER'

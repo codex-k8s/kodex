@@ -30,7 +30,7 @@ func (fn listenFunc) Listen(ctx context.Context, source *controlplanev1.Interact
 // testSource creates a synthetic inbound-enabled connection snapshot with a caller-selected credential materialization revision.
 // RU: testSource создаёт синтетический снимок подключения с входящей capability и выбранной тестом ревизией материализации реквизитов.
 func testSource(revision string) *controlplanev1.InteractionSource {
-	return &controlplanev1.InteractionSource{ConnectionRef: "connection", CredentialMaterializationRef: revision, EnabledCapabilities: []string{"mattermost.inbound"}}
+	return &controlplanev1.InteractionSource{ConnectionRef: "connection", ConnectionVersion: 19, CredentialMaterializationRef: revision, EnabledCapabilities: []string{"mattermost.inbound"}}
 }
 
 // discoveryControl delays a synthetic discovery outage until an existing listener has started, making cancellation observable.
@@ -126,7 +126,10 @@ func TestRejectedSenderDoesNotDisconnectChannel(t *testing.T) {
 	for _, code := range []codes.Code{codes.InvalidArgument, codes.PermissionDenied, codes.NotFound, codes.FailedPrecondition, codes.Unauthenticated, codes.Unavailable} {
 		t.Run(code.String(), func(t *testing.T) {
 			calls := 0
-			control := messageControl{accept: func(context.Context, *controlplanev1.AcceptInteractionMessageRequest) (*controlplanev1.AcceptInteractionMessageResponse, error) {
+			control := messageControl{accept: func(_ context.Context, request *controlplanev1.AcceptInteractionMessageRequest) (*controlplanev1.AcceptInteractionMessageResponse, error) {
+				if request.GetMutation().GetExpectedVersion() != 19 {
+					t.Error("inbound event lost the listener connection version")
+				}
 				calls++
 				if calls == 1 {
 					return nil, status.Error(code, "synthetic rejection")
@@ -271,6 +274,9 @@ func TestSourcePassesVerifiedIdentityAndExactGateTuple(t *testing.T) {
 		}
 		if request.GetConnectionRef() != "connection" || request.GetExternalTeamRef() != "team" || request.GetExternalChannelRef() != "channel" || request.GetExternalUserDigest() != "verified-digest" || request.GetGateRef() != "gate" || request.GetExpectedGateVersion() != 7 || request.GetRunRef() != "run" || request.GetDecision() != controlplanev1.OwnerGateDecision_OWNER_GATE_DECISION_APPROVE {
 			t.Errorf("identity or gate tuple was lost: %v", request)
+		}
+		if request.GetMutation().GetExpectedVersion() != 19 {
+			t.Error("decision lost the listener connection version")
 		}
 		if request.GetMutation().GetIdempotencyKey() != stableKey("connection", "event") {
 			t.Error("message receipt identity changed")

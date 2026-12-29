@@ -69,13 +69,13 @@ FROM control_plane.integration_definitions WHERE stable_key='mattermost'`, conne
 			t.Fatal(err)
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
-		return repository.resolveInteractionIdentity(ctx, tx, current, input)
+		return repository.resolveInteractionIdentity(ctx, tx, current, input, &version)
 	}
 	human, err := resolve(message)
 	if err != nil || human.actorID != current.actorID || human.interactionIdentityID == "" || !human.credentialAuthenticatedAt.IsZero() {
 		t.Fatalf("mapped identity: %v", err)
 	}
-	ackRunRef := testInteractionACK(t, ctx, repository, pool, owner, connectionRef)
+	ackRunRef := testInteractionACK(t, ctx, repository, pool, owner, connectionRef, version)
 	t.Run("retire_obsolete_ACK", testInteractionACKAuthority)
 	testInteractionUnknownOutcome(t, ctx, repository, pool, ackRunRef)
 	for _, field := range []string{"team", "channel", "user", "connection"} {
@@ -113,6 +113,7 @@ FROM control_plane.integration_definitions WHERE stable_key='mattermost'`, conne
 	if !foundSource {
 		t.Fatal("interaction source not projected")
 	}
+	version = 2
 	if _, err := resolve(message); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("changed connection retained identity authority: %v", err)
 	}
@@ -145,7 +146,6 @@ FROM control_plane.runs run JOIN control_plane.run_nodes node ON node.run_id=run
 WHERE run.organization_id=$1::uuid AND run.ref=$2 ORDER BY node.id LIMIT 1 RETURNING ref`, current.organizationID, ackRunRef).Scan(&gateRef); err != nil {
 		t.Fatal(err)
 	}
-	version = 2
 	bind.Mutation.IdempotencyKey = "identity-bind-member"
 	payload := bind.Payload.(command.InteractionIdentityInput)
 	payload.SubjectRef = memberRef
@@ -161,9 +161,12 @@ WHERE run.organization_id=$1::uuid AND run.ref=$2 ORDER BY node.id LIMIT 1 RETUR
 	if err := repository.requireAccess(ctx, tx, current, "gate.resolve", entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "OWNER_GATE", ResourceRef: gateRef}); err != nil {
 		t.Fatalf("owner cannot resolve test gate: %v", err)
 	}
-	human, err = repository.resolveInteractionIdentity(ctx, tx, current, message)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := repository.resolveInteractionIdentity(ctx, tx, current, message, &created.InteractionIdentity.ConnectionVersion); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("previous listener acquired a replacement author's authority: %v", err)
+	}
+	human, err = repository.resolveInteractionIdentity(ctx, tx, current, message, &version)
+	if err != nil || human.actorRef != memberRef {
+		t.Fatalf("expected the current mapped author: %v", err)
 	}
 	if err := repository.requireAccess(ctx, tx, human, "gate.resolve", entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "OWNER_GATE", ResourceRef: gateRef}); err == nil {
 		t.Fatal("mapped member acquired gateway gate authority")
@@ -176,7 +179,7 @@ WHERE run.organization_id=$1::uuid AND run.ref=$2 ORDER BY node.id LIMIT 1 RETUR
 		replay.Message = "Prepare bounded result"
 		for _, key := range []string{"ack-accept", "ack-replay-after-rebind"} {
 			result, err := service.Execute(ctx, command.Command{Kind: command.AcceptInteractionMessage, Principal: acceptor,
-				Mutation: value.Mutation{IdempotencyKey: key}, Payload: replay})
+				Mutation: value.Mutation{IdempotencyKey: key, ExpectedVersion: &version}, Payload: replay})
 			if !errors.Is(err, errs.ErrForbidden) || result.Run != nil || result.Runtime != nil {
 				t.Errorf("previous event replay with %s returned run=%t runtime=%t err=%v", key, result.Run != nil, result.Runtime != nil, err)
 			}

@@ -388,7 +388,7 @@ func (repository *Repository) acceptInteractionMessage(ctx context.Context, tx p
 	if err := validateInteractionSourceInput(definition, capabilityKey, payload.GateRef, payload.Decision); err != nil {
 		return commandOutcome{}, err
 	}
-	human, err := repository.resolveInteractionIdentity(ctx, tx, scope, payload)
+	human, err := repository.resolveInteractionIdentity(ctx, tx, scope, payload, input.Mutation.ExpectedVersion)
 	if err != nil {
 		return commandOutcome{}, err
 	}
@@ -556,6 +556,7 @@ func (repository *Repository) acceptInteractionInbound(ctx context.Context, tx p
 	}
 	nested := input
 	nested.Kind = command.LaunchRun
+	nested.Mutation.ExpectedVersion = nil
 	nested.Payload = command.LaunchRunInput{
 		ProjectRef: selected.projectRef,
 		Title:      "i18n:MATTERMOST_INBOUND_RUN",
