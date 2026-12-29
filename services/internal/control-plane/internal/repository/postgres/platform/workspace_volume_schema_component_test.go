@@ -127,6 +127,16 @@ const continuationRevisionFixtureVersion int64 = 20261230000300
 //go:embed testdata/continuation_revision_catalog.json
 var continuationRevisionCatalogJSON []byte
 
+// workflowJournalEffectFixtureVersion qualifies the trigger for explicitly declared journal writes.
+// workflowJournalEffectFixtureVersion закрепляет схему с проверкой явно разрешённой записи журнала.
+const workflowJournalEffectFixtureVersion int64 = 20261230000400
+
+// workflowJournalEffectCatalogJSON pins the measured catalogs before and after backup grants.
+// workflowJournalEffectCatalogJSON закрепляет измеренные каталоги до и после выдачи прав резервирования.
+//
+//go:embed testdata/workflow_journal_effect_catalog.json
+var workflowJournalEffectCatalogJSON []byte
+
 // roomOutputsFixtureVersion identifies the schema that checks access to files in completed room replies.
 // roomOutputsFixtureVersion определяет схему, проверяющую доступ к файлам ответов общей беседы.
 const roomOutputsFixtureVersion int64 = 20261228000400
@@ -388,6 +398,8 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 		raw = jiraDescriptionCatalogJSON
 	case continuationRevisionFixtureVersion:
 		raw = continuationRevisionCatalogJSON
+	case workflowJournalEffectFixtureVersion:
+		raw = workflowJournalEffectCatalogJSON
 	case localProvidersFixtureVersion:
 		raw = localProvidersCatalogJSON
 	case roomOutputsFixtureVersion:
@@ -449,7 +461,7 @@ func usesWorkspaceReleaseCatalog(version int64) bool {
 		version == runtimeInspectionFixtureVersion || version == providerModelProbeFixtureVersion ||
 		version == queuedWorkflowInitialStepFixtureVersion || version == resultPurgeFixtureVersion || version == agentFileLimitsFixtureVersion ||
 		version == sessionDeliveryLimitsFixtureVersion || version == privateChatFixtureVersion || version == providerRouteDecisionFixtureVersion || version == installationBackupFixtureVersion || version == skillFileVisibilityFixtureVersion || version == backupRehearsalFixtureVersion || version == availabilityFixtureVersion ||
-		version == runtimeFileRunTargetFixtureVersion || version == projectFileFoldersFixtureVersion || version == probeDiagnosticsFixtureVersion || version == chatSharesFixtureVersion || version == chatOverviewFixtureVersion || version == privateFilesFixtureVersion || version == chatRoomsFixtureVersion || version == supportViewsFixtureVersion || version == roomOutputsFixtureVersion || version == localProvidersFixtureVersion || version == gatePauseFixtureVersion || version == textReviewFixtureVersion || version == jiraDescriptionFixtureVersion || version == continuationRevisionFixtureVersion
+		version == runtimeFileRunTargetFixtureVersion || version == projectFileFoldersFixtureVersion || version == probeDiagnosticsFixtureVersion || version == chatSharesFixtureVersion || version == chatOverviewFixtureVersion || version == privateFilesFixtureVersion || version == chatRoomsFixtureVersion || version == supportViewsFixtureVersion || version == roomOutputsFixtureVersion || version == localProvidersFixtureVersion || version == gatePauseFixtureVersion || version == textReviewFixtureVersion || version == jiraDescriptionFixtureVersion || version == continuationRevisionFixtureVersion || version == workflowJournalEffectFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.
