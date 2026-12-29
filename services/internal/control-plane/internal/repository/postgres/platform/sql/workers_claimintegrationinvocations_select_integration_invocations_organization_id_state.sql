@@ -70,6 +70,32 @@ WHERE i.organization_id=$1::uuid
   AND (r.project_id IS NOT NULL OR control_plane.owned_organization_assistant_run(r.organization_id,r.root_run_id))
   AND root.state IN ('RUNNING','WAITING_HUMAN')
   AND control_plane.runtime_execution_before_deadline(i.organization_id,i.run_id)
+  -- Согласие может прийти до завершения исходного хода. Для первой выдачи
+  -- такой записи проверяем права запуска так же, как после остановки.
+  -- Повторное чтение выданной аренды и сверка неизвестного исхода независимы.
+  AND (n.state<>'RUNNING' OR NOT resumed.ordinary_write OR i.state<>'READY' OR i.generation<>0
+    OR r.target_type<>'AGENT' OR (r.id=root.id AND r.source<>'CONTROL_CENTER')
+    OR (i.approval_policy='HUMAN_SCOPED' AND NOT EXISTS (
+      SELECT 1 FROM control_plane.owner_gates gate
+      WHERE gate.integration_invocation_id=i.id AND gate.organization_id=i.organization_id
+        AND gate.root_run_id=root.id AND gate.project_id=r.project_id
+        AND gate.scope_kind='PROJECT' AND gate.state='APPROVED' AND gate.decision='APPROVE'
+    )) OR EXISTS (
+      SELECT 1 FROM control_plane.catalog_access_targets executor
+      WHERE executor.organization_id=i.organization_id AND executor.kind='AGENT'
+        AND executor.id=n.agent_id AND executor.project_id=r.project_id
+        AND initiator.active AND initiator.organization_id=i.organization_id
+        AND control_plane.catalog_resource_visible(i.organization_id,initiator.id,'agent.launch','AGENT',executor.id,
+          executor.project_id,executor.owner_id,executor.related_ids,statement_timestamp(),false)
+        AND (r.id=root.id OR EXISTS (
+          SELECT 1 FROM control_plane.workflow_versions version
+          JOIN control_plane.catalog_access_targets target ON target.organization_id=i.organization_id
+            AND target.kind='WORKFLOW' AND target.id=version.workflow_id AND target.project_id=root.project_id
+          WHERE version.id=root.workflow_version_id AND version.id=r.workflow_version_id AND version.organization_id=i.organization_id
+            AND control_plane.catalog_resource_visible(i.organization_id,initiator.id,'workflow.launch','WORKFLOW',target.id,
+              target.project_id,target.owner_id,target.related_ids,statement_timestamp(),false)
+        ))
+    ))
   AND (n.state='RUNNING' OR (
     -- Уже выданный Kubernetes claim может ждать exact child Gate после завершения исходного хода.
     -- Это допускает owner read/renew, но не выдачу нового claim или обход проверки Gate перед Begin.

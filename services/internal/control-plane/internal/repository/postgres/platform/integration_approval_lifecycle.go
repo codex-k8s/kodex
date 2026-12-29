@@ -10,8 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// queryStoppedUnstarted locks ordinary writes whose original executor has stopped without issuing an effect lease.
-// queryStoppedUnstarted блокирует обычные записи после остановки исполнителя до выдачи аренды действия.
+// queryStoppedUnstarted locks approved ordinary writes before their first lease, including early decisions.
+// queryStoppedUnstarted блокирует согласованные обычные записи до первой выдачи, включая ранние решения.
 //
 //go:embed sql/integration_invocation__stopped_unstarted.sql
 var queryStoppedUnstarted string

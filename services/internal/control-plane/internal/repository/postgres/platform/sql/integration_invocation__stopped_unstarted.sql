@@ -14,7 +14,7 @@ WHERE i.organization_id=@organization_id::uuid AND i.state='READY' AND i.generat
     AND i.effect_receipt_id IS NULL AND i.lease_ref IS NULL AND i.effect_fence_digest IS NULL
     AND i.claimed_workload='' AND i.claimed_lease_ref='' AND i.claimed_fence_digest=''
     AND i.risk<>'READ' AND (i.approval_policy='HUMAN_EACH_EFFECT'
-        OR (i.approval_policy='HUMAN_SCOPED' AND (r.id<>root.id OR n.state IN ('QUEUED','SUCCEEDED'))))
+        OR (i.approval_policy='HUMAN_SCOPED' AND (r.id<>root.id OR n.state IN ('QUEUED','RUNNING','SUCCEEDED'))))
     AND d.adapter_owner=@workload AND d.execution_route=@route
     AND c.definition_key NOT IN ('ssh-compose','kubernetes-managed','ssh-managed','ssh-execute','email')
     AND i.operation NOT IN ('github.repository.bundle.publish','mattermost.inbound','mattermost.gate_decisions')
@@ -28,15 +28,18 @@ WHERE i.organization_id=@organization_id::uuid AND i.state='READY' AND i.generat
         WHERE gate.integration_invocation_id=i.id AND gate.organization_id=i.organization_id
             AND gate.root_run_id=root.id AND gate.project_id=r.project_id
             AND gate.scope_kind='PROJECT' AND gate.state='APPROVED' AND gate.decision='APPROVE')
-    AND ((n.state IN ('FAILED','SUCCEEDED') AND n.finished_at IS NOT NULL)
+    -- При раннем согласии аренда модели может оставаться активной.
+    -- Повторный отбор проверит допуск ровно этого ещё не выданного действия.
+    AND ((n.state='RUNNING' AND (r.id<>root.id OR r.source='CONTROL_CENTER'))
+        OR (n.state IN ('FAILED','SUCCEEDED') AND n.finished_at IS NOT NULL)
         OR (n.state='QUEUED' AND (r.state='RUNNING' OR (r.id=root.id AND r.state='WAITING_HUMAN')) AND EXISTS (
             SELECT 1 FROM control_plane.session_storage storage
             WHERE storage.session_id=r.session_id AND storage.organization_id=i.organization_id
                 AND storage.project_id=r.project_id AND storage.native_checkpoint IS NOT NULL
                 AND storage.state='LIVE' AND storage.native_writer_lease_ref IS NULL
                 AND storage.native_writer_revision_id IS NULL)))
-    AND NOT EXISTS (SELECT 1 FROM control_plane.runtime_leases active
-        WHERE active.node_id=n.id AND active.state='CLAIMED')
+    AND (n.state='RUNNING' OR NOT EXISTS (SELECT 1 FROM control_plane.runtime_leases active
+        WHERE active.node_id=n.id AND active.state='CLAIMED'))
     AND control_plane.runtime_execution_before_deadline(i.organization_id,i.run_id)
 ORDER BY i.created_at,i.id
 FOR UPDATE OF i SKIP LOCKED

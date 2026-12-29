@@ -104,7 +104,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 	}
 	execute(t, command.ChangeIntegrationGrant, owner, "grant", &currentConnection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, CapabilityKey: "github.pull_request.review.create", AgentRef: agent.Ref, Enabled: true, ApprovalPolicy: "HUMAN_EACH_EFFECT"})
 	previousInvocation := ""
-	for _, decision := range []string{"NO_GATE", "APPROVE_EVICTED", "APPROVE_EVICTED_CONTINUATION", "APPROVE_LOST_WRITER", "APPROVE_THEN_LOST_WRITER", "APPROVE_LOST_WRITER_LIVE", "APPROVE_THEN_TIMEOUT", "APPROVE_THEN_EXITED", "APPROVE_INTERRUPTED", "APPROVE_LATE_CHECKPOINT", "APPROVE", "APPROVE_STOPPED", "APPROVE_THEN_STOPPED", "APPROVE_THEN_COMPLETE", "APPROVE_FAILED", "REJECT", "CANCEL", "CANCEL_WITH_PENDING_WRITE", "CANCEL_WITH_UNKNOWN_WRITE", "EMPTY_REJECT", "TERMINAL", "APPROVE_LONG_INLINE", "APPROVE_LARGE", "APPROVE_EARLY_ALIAS", "APPROVE_NEW_INTENT", "APPROVE_UNKNOWN_ALIAS", "EXPIRED_ALIAS", "APPROVE_REVOKED", "APPROVE_REVOKED_STOPPED"} {
+	for _, decision := range []string{"NO_GATE", "APPROVE_EVICTED", "APPROVE_EVICTED_CONTINUATION", "APPROVE_LOST_WRITER", "APPROVE_THEN_LOST_WRITER", "APPROVE_LOST_WRITER_LIVE", "APPROVE_THEN_TIMEOUT", "APPROVE_THEN_EXITED", "APPROVE_INTERRUPTED", "APPROVE_LATE_CHECKPOINT", "APPROVE", "APPROVE_STOPPED", "APPROVE_THEN_STOPPED", "APPROVE_THEN_COMPLETE", "APPROVE_FAILED", "REJECT", "CANCEL", "CANCEL_WITH_PENDING_WRITE", "CANCEL_WITH_UNKNOWN_WRITE", "EMPTY_REJECT", "TERMINAL", "APPROVE_LONG_INLINE", "APPROVE_LARGE", "APPROVE_EARLY_ALIAS", "APPROVE_NEW_INTENT", "APPROVE_UNKNOWN_ALIAS", "EXPIRED_ALIAS", "APPROVE_REVOKED", "APPROVE_REVOKED_STOPPED", "APPROVE_REVOKED_EARLY"} {
 		t.Run(decision, func(t *testing.T) {
 			actor := owner
 			var launch *entity.AccessBinding
@@ -237,7 +237,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 			completeOrigin := func() {
 				execute(t, command.CompleteExecution, worker, decision+"-complete-origin", nil, command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(origin), LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"), Success: true, ResultSummary: "Waiting for owner", Usage: turnUsageFixture()})
 			}
-			early := decision == "APPROVE_EARLY_ALIAS" || decision == "APPROVE_NEW_INTENT" || decision == "APPROVE_UNKNOWN_ALIAS"
+			early := decision == "APPROVE_REVOKED_EARLY" || decision == "APPROVE_EARLY_ALIAS" || decision == "APPROVE_NEW_INTENT" || decision == "APPROVE_UNKNOWN_ALIAS"
 			interruption := map[string]string{
 				"APPROVE_EVICTED_CONTINUATION": "i18n:RUNTIME_ENVIRONMENT_EVICTED",
 				"APPROVE_EVICTED":              "i18n:RUNTIME_ENVIRONMENT_EVICTED", "APPROVE_THEN_TIMEOUT": runtimeTimeoutSummary,
@@ -380,9 +380,16 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				if err != nil || stringMap(state, "state") != "FAILED" || stringMap(state, "safeErrorCode") != integrationNotStarted || stringMap(state, "effectReceiptRef") != "" {
 					t.Fatal("revocation left an approved action unsettled", err)
 				}
+				wantState := "FAILED"
+				if early {
+					// The still running turn can report the refusal without a new launch.
+					// Текущий ход сообщает об отказе без выдачи новой аренды модели.
+					completeOrigin()
+					wantState = "SUCCEEDED"
+				}
 				models := execute(t, command.ClaimExecution, worker, decision+"-resume", nil, command.LeaseInput{WorkloadInstance: "feedback-runtime", Limit: 1}).RuntimeItems
 				current, err := service.GetRun(ctx, actor, run.Ref)
-				if err != nil || len(models) != 0 || current.State != "FAILED" {
+				if err != nil || len(models) != 0 || current.State != wantState {
 					t.Fatalf("revoked run did not close: models=%d state=%s error=%v", len(models), current.State, err)
 				}
 				return
