@@ -25,21 +25,22 @@ labels("egress-gateway";"platform-egress") as $selector |
 system("interaction-gateway";"interaction-adapter") as $interaction |
 system("integration-gateway";"integration-worker") as $integration |
 [
-  allow(8080; [system("secret-broker";"secret-broker"), $integration, $interaction,
+  allow(8080; [system("secret-broker";"secret-broker"), $integration,
                system("release-artifact-materializer";"release-bootstrap")]),
   allow(8081; [system("stt-tts-service";"internal-service")]),
   allow(8082; [system("email-bridge";null)]),
   allow(8083; [$integration]),
   allow(8084; [(peer("kodex-runtime";"agent-runner";"role-runtime") |
                .podSelector.matchLabels["runtime.kodex.dev/managed"] = "true")]),
-  allow(8086; [$interaction]),
+  (allow(8086; [$interaction]) | .ports += [{protocol:"TCP",port:8088}]),
   allow(8087; [system("runtime-controller";"internal-controller")]),
+  allow(8089; [system("secret-broker";"secret-broker")]),
   allow(9090; [peer("observability";"prometheus";null)])
 ] as $expectedIngress |
 [
   servicePort("connect";8080),servicePort("stt-connect";8081),
   servicePort("mail-connect";8082),servicePort("runtime-connect";8084),
-  servicePort("tg-connect";8086),servicePort("web-read-tls";8087)
+  servicePort("tg-connect";8086),servicePort("web-read-tls";8087),servicePort("model-connect";8089)
 ] as $mainPorts |
 # Два разных policy.json должны оба ссылаться на свои immutable ConfigMap.
 ([.[] | select(.kind=="ConfigMap" and .immutable==true and
@@ -65,7 +66,7 @@ all($pod.volumes[]; keys==["configMap","name"] or keys==["name","secret"]) and
 ([$container | .. | objects | select(has("secretKeyRef") or has("secretRef"))] == []) and
 $main.selector==$selector and ($main.ports|sort)==($mainPorts|sort) and
 $openapi.selector==($selector+{"kodex.dev/integration-egress-generation":"1"}) and
-$openapi.ports==[servicePort("openapi-connect";8083)] and
+$openapi.ports==[servicePort("openapi-connect";8083),servicePort("chat-connect";8088)] and
 $technical.selector==$selector and $technical.publishNotReadyAddresses==true and
 $technical.ports==[servicePort("metrics";9090)] and
 ([$container.ports[] | {name,protocol,port:.containerPort}]|sort)==
@@ -76,5 +77,13 @@ $policy.podSelector=={matchLabels:$selector} and
   {ports:[{port:53,protocol:"TCP"},{port:53,protocol:"UDP"}],
    to:[{namespaceSelector:{matchLabels:{"kubernetes.io/metadata.name":"kube-system"}},podSelector:{matchLabels:{"k8s-app":"kube-dns"}}}]},
   {ports:[{port:8443,protocol:"TCP"}],to:[peer("kube-system";"traefik";null)]},
-  {ports:[{port:443,protocol:"TCP"}]}
+  {ports:[{port:443,protocol:"TCP"}]},
+  {ports:[{port:80,protocol:"TCP"}], to:[
+    {ipBlock:{cidr:"0.0.0.0/0",except:[
+      "0.0.0.0/8","10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","169.254.0.0/16","172.16.0.0/12",
+      "192.0.0.0/24","192.0.2.0/24","192.31.196.0/24","192.52.193.0/24","192.88.99.0/24",
+      "192.168.0.0/16","192.175.48.0/24","198.18.0.0/15","198.51.100.0/24","203.0.113.0/24",
+      "224.0.0.0/4","240.0.0.0/4"]}},
+    {ipBlock:{cidr:"2000::/3",except:["2001::/23","2001:db8::/32","2002::/16","2620:4f:8000::/48","3fff::/20"]}}
+  ]}
 ] | sort)

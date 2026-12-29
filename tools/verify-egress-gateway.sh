@@ -87,7 +87,8 @@ for gateway_render in "$base_render" "$staging_render" "$production_render"; do
     ([.spec.template.spec.containers[0].env[] | select(.name == "EGRESS_GATEWAY_STT_CONNECT_LISTEN" and .value == ":8081")] | length == 1) and
     ([.spec.template.spec.containers[0].ports[] | select(.name == "stt-connect" and .containerPort == 8081)] | length == 1)' "$gateway_render" >/dev/null
 
-  if rg -n '0\.0\.0\.0/0|::/0|privileged:[[:space:]]*true|hostNetwork:[[:space:]]*true' "$gateway_render" >/dev/null; then
+  # Единственная сеть 0.0.0.0/0 допустима лишь с точными исключениями HTTP, проверенными выше в jq.
+  if [[ $(rg -c '0\.0\.0\.0/0' "$gateway_render") != 1 ]] || rg -n '::/0|privileged:[[:space:]]*true|hostNetwork:[[:space:]]*true' "$gateway_render" >/dev/null; then
     echo "rendered egress gateway contains a prohibited broad or privileged setting" >&2
     exit 1
   fi
@@ -104,6 +105,7 @@ for mutation in \
   '(.[] | select(.kind=="Deployment").spec.template.spec.volumes[] | select(.name=="runtime-signing").secret.secretName)="foreign"' \
   '(.[] | select(.kind=="Deployment").spec.template.spec.containers[0].volumeMounts[] | select(.name=="runtime-proxy-ca").readOnly)=false' \
   '(.[] | select(.kind=="Service" and .metadata.name=="egress-gateway").spec.ports)+=[{"name":"other","port":9999}]' \
+  '(.[] | select(.kind=="NetworkPolicy" and .metadata.name=="egress-gateway-exact-runtime-paths").spec.egress[] | select(.ports[0].port==80).to[0].ipBlock.except)=[]' \
   '(.[] | select(.kind=="NetworkPolicy" and .metadata.name=="egress-gateway-exact-runtime-paths").spec.ingress[] | select(.ports[0].port==8084).from)+=[{}]'
 do
   yq -o=json -I=0 '.' "$base_render" | jq -s "$mutation" >"$temporary_directory/mutated.json"

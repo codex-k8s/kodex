@@ -333,3 +333,14 @@ func TestProviderSSEBlockedWriteBudgetIsPreserved(t *testing.T) {
 		t.Fatal("blocked downstream write was not joined")
 	}
 }
+
+// TestCancelledProxyStreamRejectsEOF covers a cancelled upstream that returns a clean HTTP EOF.
+// TestCancelledProxyStreamRejectsEOF проверяет отказ при получении обычного EOF после отмены потока.
+func TestCancelledProxyStreamRejectsEOF(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(context.Canceled)
+	body := proxyIdleResponseBody{ReadCloser: io.NopCloser(strings.NewReader("")), ctx: ctx, cancel: cancel, timeout: time.Second}
+	if _, err := body.Read(make([]byte, 1)); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancellation was reported as normal stream completion")
+	}
+}

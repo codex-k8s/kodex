@@ -4,8 +4,8 @@ title: Egress gateway
 type: service
 status: approved
 owner: security
-version: 1.3.0
-updated: 2026-11-07
+version: 1.4.0
+updated: 2026-12-29
 ---
 
 # Egress gateway
@@ -31,11 +31,11 @@ CONNECT после наследования бюджета и запрет ра�
 Изменение требует нового immutable gateway image; живой rollout проверяется отдельно.
 
 `egress-gateway` — самостоятельный platform deployable для ограниченного
-исходящего HTTPS-трафика. Он принимает только bodyless HTTP `CONNECT` к
+исходящего трафика. В профиле сквозного HTTPS он принимает только bodyless HTTP `CONNECT` к
 утверждённому `FQDN:443`, проверяет фактический TLS `ClientHello` и выполняет
 внешний dial только к проверенному literal IP. Gateway не завершает TLS, не
 имеет application credentials и не меняет проверку сертификата либо hostname
-в TLS stack потребителя.
+в TLS stack потребителя. Маршруты с завершением TLS на шлюзе описаны ниже.
 
 ## Опубликованный runtime-контракт
 
@@ -50,6 +50,7 @@ CONNECT после наследования бюджета и запрет ра�
 | OpenAPI CONNECT port | `8083/TCP`, имя `openapi-connect`; отдельный ClusterIP Service `egress-gateway-openapi` выбирает только Pod текущего поколения owner-проекции, остальные listener не переключаются |
 | Runtime CONNECT port | `8084/TCP`, имя `runtime-connect`; прежний authenticated runtime profile |
 | Optional native CONNECT port | `8085/TCP`, имя `native-connect`; отдельный Service `egress-gateway-native`, только integration-gateway и immutable operator pins; по умолчанию отсутствует |
+| Локальные модели | `8089/TCP`, имя `model-connect`. Только Secret Broker и только при наличии локальных маршрутов в каталоге |
 | Technical Service | `egress-gateway-technical.kodex-system.svc.cluster.local`; публикует и not-ready Pod для закрытого readback |
 | Technical port | `9090/TCP`, имя `metrics` |
 | Endpoint Pod labels | `app.kubernetes.io/name=egress-gateway`, `app.kubernetes.io/component=platform-egress` |
@@ -88,10 +89,11 @@ Pod labels в точном namespace и на точном порту.
 
 Secret Broker допускается только из `kodex-system` с обоими labels
 `app.kubernetes.io/name=secret-broker` и
-`app.kubernetes.io/component=secret-broker` к `8080/TCP`. Это путь наблюдения
-provider catalog и device authorization; STT/mail listeners для broker закрыты.
+`app.kubernetes.io/component=secret-broker` к `8080/TCP` и `8089/TCP`. Первый
+используется для внешнего каталога и авторизации устройства, второй для проверки
+локальных моделей. STT и почта для брокера закрыты.
 Регрессия `make test-egress-broker-network-policy` (бюджет150 секунд)
-проверяет двусторонний путь и объединение ingress policies в обоих profiles,
+проверяет двусторонний путь и объединение правил входящего трафика в `web-only`,
 чужие namespace/name/component, UDP и порты8081/8082. Удаление peer,
 расширение selector и отдельная allow-all policy должны приводить к FAIL.
 Это render-проверка; реальный CNI и успешный свежий provider catalog после
@@ -103,6 +105,31 @@ rollout фиксируются отдельно в #1160/#1158.
 `tools/render-egress-gateway.sh` обязан заменить ровно один image input на
 построенный и допущенный exact OCI digest из exact node-reachable registry;
 нулевое значение не является заявлением о существующем образе.
+
+## Локальный сервер инференса
+
+Владелец или уполномоченный администратор выбирает в Control Center протокол
+сервера, например `CHAT_COMPLETIONS` для llama-server, и указывает базовый URL
+`http://192.168.10.50:8080/v1`. При использовании HTTP на участке от шлюза
+до сервера ключ и содержимое запроса передаются открытым текстом. Используйте
+такой маршрут только в доверенной сети.
+
+После публикации каталога Secret Broker проверяет `GET /v1/models` либо
+запрашивает модель через `POST /v1/chat/completions`. Исполнитель использует
+свой обычный вход `8084` с подписанным допуском на ту же редакцию маршрута.
+На обоих входах CONNECT и SNI должны указывать внутреннее имя этой редакции
+на порту 443. Шлюз завершает TLS и сверяет метод, путь и заголовок ключа.
+Имя сервера и порт для HTTP берутся только из каталога, соединение открывается
+по закреплённому частному IPv4 без повторного DNS. Смена DNS не переносит
+полномочия на другой IP. Ответы 3xx отклоняются, у 4xx и 5xx передаётся только
+статус. Шлюз не хранит ключ. Порт 8080 не принимает внутреннее имя маршрута.
+
+Если список не загрузился, сопоставьте редакцию каталога в `GET /policy` с
+опубликованной. Проверьте, что процесс llama-server слушает сетевой адрес
+на нужном порту, правила сети пропускают TCP от шлюза к закреплённому IP,
+а маршрут из сети кластера не пересекается с сетями Pod и Service. При 401
+или 403 проверьте ключ, при 404 — путь и поддерживаемые сервером методы.
+Не включайте ключ в команды диагностики.
 
 ## Machine policy
 

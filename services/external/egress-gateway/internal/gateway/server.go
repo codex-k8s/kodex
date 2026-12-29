@@ -147,6 +147,7 @@ type Server struct {
 	active        map[net.Conn]bool
 	perSource     map[string]int
 	authenticated bool
+	localModels   *policy.ModelProviderAccess
 	transportTLS  *tls.Config
 	interceptCA   *TLSInterceptAuthority
 	upstreamRoots *x509.CertPool
@@ -165,6 +166,22 @@ func New(parent context.Context, address string, accessPolicy AccessPolicy, reso
 		context: lifecycleContext, cancel: cancel, global: make(chan struct{}, limits.MaximumConnections),
 		active: make(map[net.Conn]bool), perSource: make(map[string]int),
 	}, nil
+}
+
+// NewLocalModelBroker restricts a CNI-isolated listener to TLS aliases of installed local providers.
+// It neither accepts runtime grants nor exposes the base policy's opaque HTTPS tunnels.
+// NewLocalModelBroker ограничивает изолированный CNI вход TLS-именами установленных локальных провайдеров.
+// Вход не принимает допуски исполнителей и не открывает сквозные HTTPS-туннели базовой политики.
+func NewLocalModelBroker(parent context.Context, address string, providers *policy.ModelProviderAccess, resolver Resolver, dialer LiteralDialer, readiness Readiness, metrics *observability.Metrics, interceptCA *TLSInterceptAuthority) (*Server, error) {
+	if !providers.HasLocalModelProviders() || interceptCA == nil {
+		return nil, errors.New("local model broker requires a catalog and a TLS authority")
+	}
+	server, err := New(parent, address, providers, resolver, dialer, readiness, metrics)
+	if err != nil {
+		return nil, err
+	}
+	server.localModels, server.interceptCA = providers, interceptCA
+	return server, nil
 }
 
 // NewAuthenticated creates a separate CONNECT listener requiring a runtime credential and TLS authority.
@@ -377,6 +394,15 @@ func (server *Server) handle(client net.Conn) {
 			webAccess, allowed = server.policy.(AuthenticatedAccessPolicy).AuthorizeAuthenticated(hostname, port, credential)
 			return allowed && (webAccess.WebRead != nil) == webReadListener
 		})
+	} else if server.localModels != nil {
+		request, reader, err = connect.Parse(client, limits.MaximumHeaderBytes, duration(limits.HeaderTimeoutMilliseconds), func(hostname string, port int) bool {
+			route := server.localModels.LocalModelProviderRoute(hostname)
+			if port != 443 || route == nil {
+				return false
+			}
+			webAccess = runtimecontract.RuntimeProxyAccess{ProviderAccess: true, ModelProvider: route}
+			return true
+		})
 	} else {
 		request, reader, err = connect.Parse(client, limits.MaximumHeaderBytes, duration(limits.HeaderTimeoutMilliseconds), server.policy.Allows)
 	}
@@ -409,7 +435,7 @@ func (server *Server) handle(client net.Conn) {
 		return
 	}
 	_ = client.SetWriteDeadline(time.Time{})
-	if server.authenticated {
+	if server.authenticated || server.localModels != nil {
 		server.proxyTLS(client, reader, target, webAccess, limits)
 		return
 	}

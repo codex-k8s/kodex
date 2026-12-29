@@ -25,6 +25,16 @@ func TestPublicRegistrationRoute(t *testing.T) {
 		baseURL   string
 		want      bool
 	}{
+		"local_ip":                 {addresses: []string{"192.168.10.50/32"}, baseURL: "http://192.168.10.50:8080/v1", want: true},
+		"local_dns":                {addresses: []string{"172.20.4.10/32"}, baseURL: "http://inference.office.lan:8091/api/v1", want: true},
+		"local_foreign_pin":        {addresses: []string{"192.168.10.51/32"}, baseURL: "http://192.168.10.50:8080/v1"},
+		"local_public":             {addresses: []string{"8.8.8.8/32"}, baseURL: "http://models.example.com:8080/v1"},
+		"local_mixed":              {addresses: []string{"192.168.10.50/32", "8.8.8.8/32"}, baseURL: "http://inference.office.lan:8080/v1"},
+		"local_loopback":           {addresses: []string{"127.0.0.1/32"}, baseURL: "http://inference.office.lan:8080/v1"},
+		"local_link_local":         {addresses: []string{"169.254.1.1/32"}, baseURL: "http://inference.office.lan:8080/v1"},
+		"local_metadata":           {addresses: []string{"169.254.169.254/32"}, baseURL: "http://169.254.169.254:80/v1"},
+		"local_cluster":            {addresses: []string{"10.43.0.1/32"}, baseURL: "http://kubernetes.default.svc.cluster.local:443/v1"},
+		"local_broad":              {addresses: []string{"192.168.10.0/24"}, baseURL: "http://inference.office.lan:8080/v1"},
 		"public":                   {addresses: []string{"8.8.8.8/32", "2606:4700:4700::1111/128"}, want: true},
 		"private":                  {addresses: []string{"10.12.0.1/32"}},
 		"mixed_public_and_special": {addresses: []string{"8.8.8.8/32", "192.31.196.1/32"}},
@@ -36,9 +46,14 @@ func TestPublicRegistrationRoute(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			candidate := provider
 			candidate.ProviderID = "candidate"
+			candidate.API = runtimecontract.ModelAPIChatCompletions
+			candidate.RouteKind = "DIRECT"
 			candidate.BaseURL = "https://models.example.com/v1"
 			if test.baseURL != "" {
 				candidate.BaseURL = test.baseURL
+			}
+			if strings.HasPrefix(candidate.BaseURL, "http://") {
+				candidate.Models = []runtimecontract.ModelProviderModel{}
 			}
 			candidate.AddressCIDRs = test.addresses
 			catalog := runtimecontract.ModelProviderCatalog{
@@ -51,7 +66,7 @@ func TestPublicRegistrationRoute(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got := validRegistrationRoute(bytes.NewReader(payload), candidate.DefinitionKey()); got != test.want {
-				t.Fatalf("public route eligibility = %t, want %t", got, test.want)
+				t.Fatalf("route eligibility = %t, want %t", got, test.want)
 			}
 			if validRegistrationRoute(bytes.NewReader(payload), "opencode-unknown") {
 				t.Fatal("unknown route selected the catalog default")

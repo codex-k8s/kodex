@@ -73,12 +73,15 @@ def pod(objects, name):
 
 def verify(objects):
     broker, gateway = pod(objects, "secret-broker"), pod(objects, "egress-gateway")
-    assert permits(objects, gateway, broker, "Ingress", 8080), "broker ingress blocked"
-    assert permits(objects, gateway, broker, "Egress", 8080), "broker egress blocked"
-    cases = [(broker, 8081, "TCP"), (broker, 8082, "TCP"), (broker, 8080, "UDP"),
-             (("foreign-namespace", broker[1]), 8080, "TCP")]
-    for key in ("app.kubernetes.io/name", "app.kubernetes.io/component"):
-        cases.append(((broker[0], {**broker[1], key: "foreign-workload"}), 8080, "TCP"))
+    cases = [(broker, 8081, "TCP"), (broker, 8082, "TCP")]
+    for port in (8080, 8089):
+        assert permits(objects, gateway, broker, "Ingress", port), "broker ingress blocked"
+        assert permits(objects, gateway, broker, "Egress", port), "broker egress blocked"
+        cases.extend([(broker, port, "UDP"), (("foreign-namespace", broker[1]), port, "TCP")])
+        for key in ("app.kubernetes.io/name", "app.kubernetes.io/component"):
+            cases.append(((broker[0], {**broker[1], key: "foreign-workload"}), port, "TCP"))
+    for name in ("integration-gateway", "interaction-gateway"):
+        cases.append((pod(objects, name), 8089, "TCP"))
     for source, port, protocol in cases:
         assert not permits(objects, gateway, source, "Ingress", port, protocol), "unrelated ingress admitted"
 
@@ -89,7 +92,7 @@ def main():
                                 capture_output=True, check=True, timeout=60)
         objects = [item for item in yaml.safe_load_all(result.stdout) if item]
         verify(objects)
-        for mutation in ("missing-peer", "namespace", "component", "extra-port", "empty-peer", "additive-policy"):
+        for mutation in ("missing-peer", "namespace", "component", "extra-port", "empty-peer", "additive-policy", "local-foreign"):
             changed = copy.deepcopy(objects)
             policy = next(item for item in changed if item["kind"] == "NetworkPolicy"
                           and item["metadata"]["name"] == "egress-gateway-exact-runtime-paths")
@@ -107,11 +110,14 @@ def main():
                 rule["ports"].append({"protocol": "TCP", "port": 8081})
             elif mutation == "empty-peer":
                 rule["from"].append({})
-            else:
+            elif mutation == "additive-policy":
                 extra = copy.deepcopy(policy)
                 extra["metadata"]["name"] = "synthetic-unrestricted-ingress"
                 extra["spec"]["ingress"] = [{}]
                 changed.append(extra)
+            elif mutation == "local-foreign":
+                local = next(r for r in policy["spec"]["ingress"] if r.get("ports") == [{"protocol": "TCP", "port": 8089}])
+                local["from"].append({})
             try:
                 verify(changed)
             except AssertionError:

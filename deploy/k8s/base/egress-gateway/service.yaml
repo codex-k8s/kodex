@@ -17,6 +17,7 @@ spec:
     - {name: mail-connect, port: 8082, targetPort: mail-connect, protocol: TCP}
     - {name: runtime-connect, port: 8084, targetPort: runtime-connect, protocol: TCP}
     - {name: web-read-tls, port: 8087, targetPort: web-read-tls, protocol: TCP}
+    - {name: model-connect, port: 8089, targetPort: model-connect, protocol: TCP}
 ---
 apiVersion: v1
 kind: Service
