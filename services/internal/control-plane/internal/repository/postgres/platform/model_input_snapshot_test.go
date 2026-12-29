@@ -16,7 +16,7 @@ import (
 func TestRedactFormedPromptText(t *testing.T) {
 	text := "Fixture code block:\n" +
 		"```json\n{\"token\":\"fixture-plain-token\",\"api_key\":\"fixture-inline-key\",\"state\":\"ok\"}\n```\n" +
-		"https://example.test/a?token=fixture-signed-url&display=1\n" +
+		"https://example.test/a?token=fixture-signed-url&passwd=fixture-signed-url&display=1\n" +
 		"data:image/png;base64,fixture-inline-file\n" +
 		"eyJfixtureHeader.fixturePayload.fixtureSignature\n" +
 		"xoxb-fixture-chat-token\n" +
@@ -90,6 +90,28 @@ func TestFormedPromptPrivateKey(t *testing.T) {
 		clean := redactFormedPromptText(prefix + "-----END " + kind + "-----\npublic=visible\n" + prefix)
 		if strings.Contains(clean, "fixture-key-body") || !strings.Contains(clean, "public=visible") {
 			t.Errorf("invalid multiline key redaction for %s", kind)
+		}
+	}
+}
+
+// TestDiagnosticCredentialBoundaries hides quoted credentials through the matching quote or the end of a tool excerpt.
+// TestDiagnosticCredentialBoundaries скрывает реквизиты до парной кавычки либо до конца фрагмента ответа инструмента.
+func TestDiagnosticCredentialBoundaries(t *testing.T) {
+	for _, field := range []string{"token", "X_API_KEY", "signature", "password", "private_key", "OPENAI_API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "cookie", "api.key"} {
+		for _, quote := range []string{"'", "\""} {
+			prefix := quote + "line 1\\" + quote + "\r\nfixture-marker"
+			for _, name := range []string{field + "=", field + ": ", quote + field + quote + ": "} {
+				for _, suffix := range []string{quote + "\npublic=visible", "", "\\"} {
+					clean := redactFormedPromptText("tool result: " + name + prefix + suffix)
+					if strings.Contains(clean, "fixture-marker") || strings.Contains(clean, "line 1") || strings.HasPrefix(suffix, quote) && !strings.Contains(clean, "public=visible") {
+						t.Errorf("invalid quoted redaction for %s", field)
+					}
+				}
+			}
+		}
+		clean := redactFormedPrompt(map[string]any{field: "fixture-marker", "text": field + "=fixture-marker"}).(map[string]any)
+		if clean[field] != "[REDACTED]" || strings.Contains(clean["text"].(string), "fixture-marker") {
+			t.Errorf("invalid field redaction for %s", field)
 		}
 	}
 }
