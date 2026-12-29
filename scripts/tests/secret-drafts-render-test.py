@@ -48,4 +48,4 @@ registry = json.loads((ROOT / "tools/install/secret-projections.json").read_text
 entry = next(item for item in registry["secrets"] if item["name"] == "secret-broker-draft-keyring")
 assert entry["dynamic"] is False and entry["lifecycle_owner"] == "secret-broker-draft-bootstrap"
 assert entry["items"] == [{"key": "keyring.json", "source": {"type": "material", "ref": "kodex/secret-broker-draft-keyring", "field": "keyring.json"}}]
-print("Both secret draft profile renders preserve namespace, key mount and durable guard boundaries")
+print("The web-only render preserves secret draft namespace, key mount and durable guard boundaries")

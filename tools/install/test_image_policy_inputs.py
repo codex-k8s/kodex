@@ -29,7 +29,7 @@ def fixture():
 
 
 class Tests(unittest.TestCase):
-    def test_both_complete_web_profile_manifests(self):
+    def test_complete_web_only_manifest(self):
         root = Path(__file__).resolve().parents[2]
         for name in ('web-only',):
             raw = subprocess.check_output(['kubectl','kustomize',str(root/'deploy/k8s/profiles'/name)], timeout=30)

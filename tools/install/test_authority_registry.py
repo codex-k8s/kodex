@@ -61,7 +61,7 @@ class FakeState:
 
 
 class AuthorityRegistry(unittest.TestCase):
-    def test_preflight_validates_both_profiles_before_cluster_access(self):
+    def test_preflight_requires_web_only_in_both_renders_before_cluster_access(self):
         for outdated in (None, 'render', 'previous-render'):
             with self.subTest(outdated=outdated), tempfile.TemporaryDirectory() as directory:
                 argv = ['authority_registry.py', 'preflight-workloads', '--context', 'synthetic']

@@ -52,7 +52,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(pod['initContainers'][0]['securityContext']['runAsUser'], 9007199254740993)
         self.assertEqual(pod['containers'][1]['image'], 'synthetic.example.invalid/sidecar:fixed')
 
-    def test_both_real_profiles_use_same_canonical_go_projection(self):
+    def test_web_only_uses_canonical_go_projection(self):
         for name in ('web-only',):
             with self.subTest(name=name):
                 output = subprocess.run(['kubectl', '--kubeconfig', '/synthetic/unused', '--context', 'synthetic-offline',
