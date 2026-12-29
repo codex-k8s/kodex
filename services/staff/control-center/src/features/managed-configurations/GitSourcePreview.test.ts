@@ -289,6 +289,40 @@ describe("выбор версии из Git-каталога", () => {
         if (status === "SYNC_BLOCKED") expect(write).not.toHaveBeenCalled();
       }
       expect(read).toHaveBeenCalledTimes(3);
+      for (const status of ["READY", "SYNC_BLOCKED", "DETACHED"]) {
+        const state = (await captureSetupState(
+          Panel,
+          (app) => app.use(translations()),
+          {
+            configuration: {
+              ref: "cfg",
+              kind: "INTEGRATION_DEFINITION",
+              managedBy: "GIT",
+              version: 10,
+              gitSource: {
+                ...source,
+                path: "api/package.json",
+                state: status,
+                acceptedCommitSha: preview.commitSha,
+                acceptedContentSha256: preview.rawContentSha256,
+                previewConfigurationVersion: undefined,
+              },
+            },
+          },
+        )) as {
+          historicalCatalog: ComputedRef<typeof source.catalog | undefined>;
+          catalogCurrent: ComputedRef<boolean>;
+          catalogSelection: Ref<string>;
+          run: (action: "package") => Promise<void>;
+        };
+        expect(state.historicalCatalog.value).toEqual(
+          status === "DETACHED" ? undefined : source.catalog,
+        );
+        expect(state.catalogCurrent.value).toBe(false);
+        state.catalogSelection.value = "api/package.json";
+        await state.run("package");
+        expect(write).toHaveBeenCalledTimes(1);
+      }
       expect(write.mock.calls[0]?.[0].input).toEqual({
         catalogRef: "mcswork_index",
         connectionRef: connection.ref,

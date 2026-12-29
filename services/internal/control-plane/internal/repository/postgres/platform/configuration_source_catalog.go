@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
@@ -95,4 +96,52 @@ func selectedCatalogEntry(catalog *entity.IntegrationGitCatalog, ref, commit, pa
 func matchesCatalogManifest(work entity.ManagedConfigurationSourceWork, definition integrationpackage.Package, digest string) bool {
 	entry := work.CatalogEntry
 	return entry == nil || work.PreviewOnly && entry.Path == work.Path && entry.Key == definition.Metadata.Key && entry.Version == definition.Metadata.Version && entry.SHA256 == digest
+}
+
+// projectPublishedCatalog reads a historical index only for authorized configuration history. An accepted file must
+// still match its original source, commit, path and raw digest. No external request or new installation is authorized.
+// projectPublishedCatalog открывает исторический индекс только при разрешённом чтении истории конфигурации.
+// Принятый файл должен совпасть по источнику, коммиту, пути и дайджесту. Чтение не разрешает обращение к Git или установку.
+func (repository *Repository) projectPublishedCatalog(ctx context.Context, tx pgx.Tx, current scope, set *managedSet) (time.Time, error) {
+	git := set.GitSource
+	if set.Kind != "INTEGRATION_DEFINITION" || git == nil || set.Archived || git.State == entity.ConfigurationSourceDetached ||
+		set.ManagedBy != "GIT" && git.Catalog == nil {
+		return time.Time{}, nil
+	}
+	if set.ManagedBy == "GIT" {
+		if git.AcceptedRevisionRef == "" {
+			return time.Time{}, nil
+		}
+		source, err := readConfigurationSource(ctx, tx, current.organizationID, set.Ref)
+		if err != nil || source.Ref != git.Ref || source.Generation != git.Generation || source.Ref != set.Source {
+			return time.Time{}, errs.ErrUnavailable
+		}
+		catalog, err := readIntegrationGitCatalog(ctx, tx, current.organizationID, source)
+		if err != nil || catalog == nil {
+			return time.Time{}, err
+		}
+		entry := selectedCatalogEntry(catalog, catalog.Ref, git.AcceptedCommitSHA, git.Path)
+		if entry == nil || entry.SHA256 != git.AcceptedContentSHA256 || git.RefName != git.AcceptedCommitSHA || set.SourceRevision != git.AcceptedCommitSHA {
+			return time.Time{}, errs.ErrUnavailable
+		}
+		git.Catalog = catalog
+	}
+	var target any = organizationTarget(current.organizationRef)
+	permission := "organization.manage"
+	if set.ProjectRef != "" {
+		permission = "project.manage"
+		target = entity.AccessScope{Kind: "RESOURCE_INSTANCE", ProjectRef: set.ProjectRef, ResourceKind: "PROJECT", ResourceRef: set.ProjectRef}
+	}
+	until, err := repository.requireAccessUntil(ctx, tx, current, permission, target)
+	if err == nil {
+		var connectionUntil time.Time
+		connectionUntil, err = repository.requireAccessUntil(ctx, tx, current, "integration.manage", entity.AccessScope{
+			Kind: "RESOURCE_INSTANCE", ResourceKind: "INTEGRATION", ResourceRef: git.ConnectionRef})
+		until = earlierAccessDeadline(until, connectionUntil)
+	}
+	if errors.Is(err, errs.ErrNotFound) || errors.Is(err, errs.ErrForbidden) {
+		set.GitSource = nil
+		return time.Time{}, nil
+	}
+	return until, err
 }

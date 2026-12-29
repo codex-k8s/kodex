@@ -120,6 +120,18 @@ func (repository *Repository) projectCFGActions(ctx context.Context, tx pgx.Tx, 
 		}
 	}
 	set.NextActions = cfgNextActions(resolved.ManagedConfigurationSet, manageErr == nil, sourceRead, build, shipped)
+	if git := set.GitSource; git != nil && git.Catalog != nil {
+		if manageErr != nil || resolved.GitSource == nil || resolved.GitSource.Catalog == nil || resolved.GitSource.Catalog.Ref != git.Catalog.Ref {
+			set.GitSource = nil
+			return nil
+		}
+		if err := repository.requireAccess(ctx, tx, current, "integration.manage", entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "INTEGRATION", ResourceRef: git.ConnectionRef}); err != nil {
+			if !errors.Is(err, errs.ErrNotFound) && !errors.Is(err, errs.ErrForbidden) {
+				return err
+			}
+			set.GitSource = nil
+		}
+	}
 	return nil
 }
 

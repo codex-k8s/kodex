@@ -76,6 +76,27 @@ function selectPackage(packagePath: string): void {
   refName.value = "";
 }
 const catalog = computed(() => source.value?.catalog);
+const historicalCatalog = computed(() => {
+  const git = source.value;
+  const index = git?.catalog;
+  if (
+    !index ||
+    props.configuration.managedBy !== "GIT" ||
+    props.configuration.kind !== "INTEGRATION_DEFINITION" ||
+    props.configuration.archived ||
+    git.state === "DETACHED" ||
+    git.previewConfigurationVersion ||
+    index.commitSha !== git.acceptedCommitSha ||
+    index.commitSha !== git.refName ||
+    !validCatalogEntries(index.entries) ||
+    !index.entries.some(
+      (entry) =>
+        entry.path === git.path && entry.sha256 === git.acceptedContentSha256,
+    )
+  )
+    return;
+  return index;
+});
 const catalogSelection = ref("");
 const catalogEntry = computed(() =>
   catalog.value?.entries.find((entry) => entry.path === catalogSelection.value),
@@ -257,6 +278,7 @@ async function run(
   action: "configure" | "refresh" | "apply" | "retry" | "package",
 ): Promise<void> {
   if (working.value || awaitingRead.value || props.disabled) return;
+  if (action === "package" && !catalogCurrent.value) return;
   working.value = true;
   problem.value = undefined;
   try {
@@ -431,6 +453,20 @@ async function run(
         </dd></template
       >
     </dl>
+    <details v-if="historicalCatalog" class="git-source-panel__history">
+      <summary>{{ t("packageFile.historicalCatalog") }}</summary>
+      <p>{{ t("packageFile.historicalHint") }}</p>
+      <code dir="ltr">{{ historicalCatalog.commitSha }}</code>
+      <p>{{ t("packageFile.indexDigest") }}</p>
+      <code dir="ltr">{{ historicalCatalog.rawContentSha256 }}</code>
+      <ul>
+        <li v-for="item in historicalCatalog.entries" :key="item.path">
+          <strong>{{ item.key }} · {{ item.version }}</strong>
+          <div dir="ltr">{{ item.path }}</div>
+          <code dir="ltr">SHA-256 {{ item.sha256 }}</code>
+        </li>
+      </ul>
+    </details>
     <fieldset v-if="usesPreview && catalog" class="git-source-panel__catalog">
       <legend>{{ t("packageFile.catalog") }}</legend>
       <code dir="ltr">{{ catalog.commitSha }}</code>
@@ -685,6 +721,16 @@ async function run(
 }
 .git-source-panel__catalog select {
   max-width: 100%;
+}
+.git-source-panel__history {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.git-source-panel__history summary {
+  cursor: pointer;
+}
+.git-source-panel__history li + li {
+  margin-top: 0.75rem;
 }
 .git-source-panel h3 {
   margin: 0;

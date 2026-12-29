@@ -6,6 +6,9 @@ export const packageFileMessages = {
     verifyIndex: "Проверить каталог",
     entry: "Пакет и версия",
     catalog: "Каталог из Git",
+    historicalCatalog: "Каталог на момент публикации",
+    historicalHint:
+      "Этот снимок доступен только для чтения. Чтобы установить другую версию, заново проверьте источник в отдельной конфигурации.",
     catalogReady: "Каталог проверен. Выберите пакет.",
     catalogHelp:
       "Укажите общее подключение, репозиторий и полный SHA коммита с файлом kodex-catalog.v1.json в корне. Настройка прав и публикация выполняются отдельно.",
@@ -50,6 +53,9 @@ export const packageFileMessages = {
     verifyIndex: "Verify catalog",
     entry: "Package and version",
     catalog: "Git catalog",
+    historicalCatalog: "Catalog at publication",
+    historicalHint:
+      "This snapshot is read-only. To install another version, verify the source again in a separate configuration.",
     catalogReady: "Catalog verified. Choose a package.",
     catalogHelp:
       "Choose a shared connection and enter a repository and full commit SHA with kodex-catalog.v1.json at its root. Publishing and granting access are separate steps.",

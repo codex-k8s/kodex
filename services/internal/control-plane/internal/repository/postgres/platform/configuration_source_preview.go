@@ -247,7 +247,7 @@ func (repository *Repository) publishIntegrationGitSourcePreview(ctx context.Con
 	if err != nil || tag.RowsAffected() != 1 {
 		return commandOutcome{}, errs.ErrConflict
 	}
-	if err := discardIntegrationGitSourcePreview(ctx, tx, current, source, false); err != nil {
+	if err := discardIntegrationGitSourcePreview(ctx, tx, current, source, true); err != nil {
 		return commandOutcome{}, err
 	}
 	source, err = readConfigurationSource(ctx, tx, current.organizationID, set.Ref)

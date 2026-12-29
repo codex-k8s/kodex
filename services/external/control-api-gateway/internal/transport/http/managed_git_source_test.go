@@ -438,4 +438,22 @@ func TestIntegrationGitCatalog(t *testing.T) {
 	if _, err := managedGitSourceView(configuration); err == nil {
 		t.Fatal("foreign content admitted")
 	}
+	configuration.ManagedBy = cp.ManagedConfigurationOwner_MANAGED_CONFIGURATION_OWNER_GIT
+	configuration.Source, configuration.SourceRevision = source.Ref, source.RefName
+	source.PreviewConfigurationVersion, source.Preview = 0, nil
+	source.State = cp.ManagedConfigurationSourceState_MANAGED_CONFIGURATION_SOURCE_STATE_SYNC_BLOCKED
+	source.FailureCode = cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_CREDENTIAL_REJECTED
+	source.AcceptedRevisionRef, source.SyncedAt = configuration.CurrentRevision.Ref, configuration.UpdatedAt
+	source.AcceptedCommitSha, source.AcceptedContentSha256 = source.RefName, item.Sha256
+	if result, err := managedGitSourceView(configuration); err != nil || result.Catalog == nil || result.Preview != nil {
+		t.Fatalf("historical index lost after publication: %v", err)
+	}
+	for _, field := range []*string{&source.Path, &source.AcceptedContentSha256, &source.AcceptedRevisionRef, &source.Catalog.CommitSha} {
+		original := *field
+		*field = strings.Repeat("f", len(original))
+		if _, err := managedGitSourceView(configuration); err == nil {
+			t.Fatal("historical index accepted outside its original file")
+		}
+		*field = original
+	}
 }

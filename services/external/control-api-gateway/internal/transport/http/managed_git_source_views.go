@@ -53,12 +53,28 @@ func managedGitSourceView(configuration *cp.ManagedConfigurationSet) (*generated
 		result.PreviewConfigurationVersion = &value.PreviewConfigurationVersion
 	}
 	if index := value.GetCatalog(); index != nil {
-		if !previewOnly {
+		if detached || configuration.Kind != cp.ManagedConfigurationKind_MANAGED_CONFIGURATION_KIND_INTEGRATION_DEFINITION {
 			return nil, errManagedConfigurationShape
 		}
 		catalog, err := integrationGitCatalogView(index)
 		if err != nil {
 			return nil, err
+		}
+		if !previewOnly {
+			if configuration.CurrentRevision == nil || configuration.CurrentRevision.Ref != value.AcceptedRevisionRef ||
+				catalog.CommitSha != value.AcceptedCommitSha || catalog.CommitSha != value.RefName {
+				return nil, errManagedConfigurationShape
+			}
+			matched := false
+			for _, entry := range catalog.Entries {
+				if entry.Path == value.Path && entry.Sha256 == value.AcceptedContentSha256 {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return nil, errManagedConfigurationShape
+			}
 		}
 		result.Catalog = catalog
 	}

@@ -95,10 +95,19 @@ for (const width of [390, 1280]) {
         await route.fulfill({
           json: {
             configuration: { ...configuration, gitSource: source },
-            items: [],
-            total: 0,
+            items: configuration.currentRevision
+              ? [configuration.currentRevision]
+              : [],
+            total: configuration.currentRevision ? 1 : 0,
           },
         });
+        return;
+      }
+      if (
+        url.pathname ===
+        "/api/v1/managed-configurations/configuration/git-write-backs"
+      ) {
+        await route.fulfill({ json: { items: [], total: 0 } });
         return;
       }
       if (
@@ -188,6 +197,44 @@ for (const width of [390, 1280]) {
       path: pkg,
       catalogRef: "mcswork_fresh",
     });
+    configuration.version++;
+    configuration.managedBy = "GIT";
+    configuration.source = source.ref;
+    configuration.sourceRevision = commit;
+    configuration.currentRevision = {
+      ref: "revision_published",
+      revision: 1,
+      state: "PUBLISHED",
+      contentFormat: "JSON",
+      content: "{}",
+      digest: "d".repeat(64),
+      validationDiagnostics: [],
+      createdAt: configuration.updatedAt,
+    };
+    source = {
+      ...source,
+      version: source.version + 1,
+      state: "SYNC_BLOCKED",
+      failureCode: "ACCESS_DENIED",
+      previewConfigurationVersion: undefined,
+      acceptedCommitSha: commit,
+      acceptedContentSha256: metadata.sha256,
+      acceptedRevisionRef: configuration.currentRevision.ref,
+      syncedAt: configuration.updatedAt,
+    };
+    await page.reload();
+    await panel.getByText("Каталог на момент публикации").click();
+    const history = panel.locator("details");
+    await expect(history).toContainText(metadata.version);
+    await expect(history).toContainText(metadata.sha256);
+    await expect(history).toContainText(catalog.rawContentSha256);
+    await expect(review).toHaveCount(0);
+    await expect(history.getByRole("button")).toHaveCount(0);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
     expect(requests).toHaveLength(2);
     expect(failures).toEqual([]);
   });
@@ -231,13 +278,11 @@ for (const width of [390, 1280]) {
       await forwardSyntheticStaticRequest(route);
     });
     await page.goto("/e2e/fixtures/impact.html?kind=integration-create");
-    await page
-      .locator('input[accept^=".zip"]')
-      .setInputFiles({
-        name: "synthetic.zip",
-        mimeType: "application/zip",
-        buffer,
-      });
+    await page.locator('input[accept^=".zip"]').setInputFiles({
+      name: "synthetic.zip",
+      mimeType: "application/zip",
+      buffer,
+    });
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel(/Ожидаемый SHA коммита/).fill(commit);
     await dialog.getByLabel("SHA-256 файла каталога").fill(digest(index));

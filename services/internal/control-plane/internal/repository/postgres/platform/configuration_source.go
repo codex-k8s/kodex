@@ -391,7 +391,7 @@ func (repository *Repository) changeConfigurationSource(ctx context.Context, tx 
 				return commandOutcome{}, errs.ErrUnavailable
 			}
 		}
-		if source.PreviewConfigurationVersion > 0 {
+		if readErr == nil && set.Kind == "INTEGRATION_DEFINITION" {
 			if err := discardIntegrationGitSourcePreview(ctx, tx, current, source, sameRepository && (index || payload.CatalogRef != "")); err != nil {
 				return commandOutcome{}, err
 			}

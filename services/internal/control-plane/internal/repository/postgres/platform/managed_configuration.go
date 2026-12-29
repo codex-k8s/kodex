@@ -445,6 +445,11 @@ func (repository *Repository) changeManagedConfiguration(ctx context.Context, tx
 			if _, err := tx.Exec(ctx, queryConfigurationSourceCancelWork, configuration.id); err != nil {
 				return commandOutcome{}, errs.ErrUnavailable
 			}
+			if configuration.Kind == revisionservice.KindIntegrationDefinition {
+				if err := discardIntegrationGitSourcePreview(ctx, tx, current, source, false); err != nil {
+					return commandOutcome{}, err
+				}
+			}
 			result, err := repository.sourceState(ctx, tx, current, source, entity.ConfigurationSourceDetached, "")
 			if err != nil {
 				return commandOutcome{}, err
@@ -922,6 +927,10 @@ func (repository *Repository) ListManagedConfigurationHistory(ctx context.Contex
 	if err := repository.projectCFGActions(ctx, tx, current, &set.ManagedConfigurationSet); err != nil {
 		return entity.ManagedConfigurationSet{}, nil, 0, "", err
 	}
+	catalogUntil, err := repository.projectPublishedCatalog(ctx, tx, current, &set)
+	if err != nil {
+		return entity.ManagedConfigurationSet{}, nil, 0, "", err
+	}
 	next := ""
 	if len(items) > int(limit) {
 		items = items[:limit]
@@ -932,6 +941,9 @@ func (repository *Repository) ListManagedConfigurationHistory(ctx context.Contex
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return entity.ManagedConfigurationSet{}, nil, 0, "", errs.ErrConflict
+	}
+	if accessDeadlineExpired(catalogUntil) {
+		set.GitSource = nil
 	}
 	return set.ManagedConfigurationSet, items, total, next, nil
 }
