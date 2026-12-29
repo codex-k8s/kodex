@@ -9821,6 +9821,7 @@ message ManagedConfigurationGitSource {
   ManagedConfigurationSourceFailure failure_code = 14;
   int64 preview_configuration_version = 15;
   IntegrationGitSourcePreview preview = 16;
+  IntegrationGitCatalog catalog = 17;
 }
 
 message IntegrationGitSourcePreview {
@@ -9864,6 +9865,7 @@ message ConfigureIntegrationDefinitionGitSourceRequest {
   string configuration_ref = 2;
   ManagedConfigurationGitSourceInput source = 3;
   bool preview_only = 4;
+  string catalog_ref = 5;
 }
 message ApplyIntegrationDefinitionGitSourcePreviewRequest {
   MutationContext mutation = 1;
@@ -11639,4 +11641,20 @@ message RuntimeModelSelection {
   string provider_definition_key = 2;
   string model = 3;
   RuntimeModelSelectionReason reason = 4;
+}
+
+// Проверенный индекс из того же подключения и репозитория без реквизитов и содержимого пакетов.
+message IntegrationGitCatalog {
+  string ref = 1;
+  string commit_sha = 2;
+  string raw_content_sha256 = 3;
+  repeated IntegrationGitCatalogEntry entries = 4;
+}
+
+// Поля издателя проверяются при чтении манифеста по точному коммиту.
+message IntegrationGitCatalogEntry {
+  string key = 1;
+  string version = 2;
+  string path = 3;
+  string sha256 = 4;
 }
