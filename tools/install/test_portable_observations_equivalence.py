@@ -136,7 +136,9 @@ class ObservationSandbox(NetworkTools):
                 self.assertTrue(path.is_file() and path.resolve() == path)
                 target = Path(snapshot, "release", name)
                 target.parent.mkdir(exist_ok=True)
+                target.parent.chmod(0o755)
                 shutil.copyfile(path, target)
+                target.chmod(0o755 if path.stat().st_mode & 0o111 else 0o644)
             if client_lock:
                 # Только тестовый выпуск клиента. Рабочая ведомость не изменяется.
                 (snapshot / "install/components.lock.json").write_text(json.dumps(client_lock))
