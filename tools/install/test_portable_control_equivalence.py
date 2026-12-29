@@ -1,9 +1,11 @@
 """Сверка шагов обслуживания через настоящий мастер и CLI без записи в инфраструктуру."""
 
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import time
 import unittest
@@ -66,6 +68,74 @@ console.log(JSON.stringify({deployment:api,service,installation,target,plan}));
 """
 
 
+# Исторические планы и две цепочки квитанций связаны с той же установкой,
+# что и нынешние Job, API и новый Pod PostgreSQL прежнего StatefulSet.
+ARCHIVE = """
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fixture, uid, metadata } from './tools/release/fixtures/authority-catalog-synthetic.mjs';
+import { authorityOwnerPostgresObjects } from './tools/release/fixtures/authority-owner-postgres-synthetic.mjs';
+import { syntheticMigrationBaseline, syntheticMigrationTerminal } from './tools/release/fixtures/migration-api-terminal-synthetic.mjs';
+import { migrationOwnerDatabaseArgs } from './tools/release/migration-owner-database.mjs';
+import { workflowFileProvenanceMigration } from './tools/release/workflow-file-provenance-migration-contract.mjs';
+import { fingerprint } from './tools/release/scoped-release.mjs';
+const [context,kubeconfig,clusterUID] = process.argv.slice(1);
+const {profile:target,resources,api,service} = fixture();
+Object.assign(target,{context,clusterUID});
+const {namespaceUID} = target;
+const {pod,set,backend} = authorityOwnerPostgresObjects();
+backend.database = 'control_plane';
+const {profile,after:version} = workflowFileProvenanceMigration;
+const sql = readFileSync('tools/release/workflow-file-provenance-backup-migration.sql');
+const sqlSHA256 = createHash('sha256').update(sql).digest('hex');
+const jobName = 'control-plane-migrate-'+version, jobUID=uid(81), serviceUID=service.metadata.uid;
+const spec = {backoffLimit:0,activeDeadlineSeconds:300,template:{spec:{containers:[]}}};
+const job = {apiVersion:'batch/v1',kind:'Job',metadata:{name:jobName,namespace:'kodex-system'},spec};
+const sourceSHA = 'a'.repeat(40), maintenanceID = uid(80);
+const migration = {kind:'CONTROL_PLANE_MIGRATION',version:2,profile,context,kubeconfig,clusterUID,namespaceUID,
+  migrationVersion:String(version),job,source:{revision:sourceSHA},portableTarget:target,postconditionSQLSHA256:sqlSHA256,
+  postgres:{uid:uid(82),ownerUID:set.metadata.uid},postgresBackend:backend,
+  imageEvidence:{source:sourceSHA},componentHandoff:{publicationSHA256:'c'.repeat(64)}};
+const history = [{type:'HEADER',kind:migration.kind,version:1,planSHA256:fingerprint(migration)},
+  {type:'CREATE_INTENT',jobName},{type:'CREATE_ACK',jobUID},
+  {type:'READBACK',jobUID,jobName,status:'PASS',schemaPostcondition:'PASS',migrationVersion:String(version),sourceRevision:sourceSHA},
+  {type:'TERMINAL_READBACK',jobUID}];
+const proof = {profile:'WORKFLOW_FILE_PROVENANCE_BACKUP_051',database:'control_plane',readOnly:'on',gooseVersion:version,
+  serverVersionNum:180003,backupQualification:'CANONICAL_BACKUP',publicSequenceSafe:true,historyMatches:true,schemaMatches:true,
+  artifactPredecessorApplied:true,schemaCatalog:{catalogDigest:'31d4205868c2e96b508f8c1ce3572a55477407580486053a23c16044227d80ad'}};
+const at = seconds => new Date(Date.UTC(2024,0,1,0,0,seconds)).toISOString();
+function seal(value,key){
+  const {[key]:old,...body} = value;
+  return {...body,[key]:fingerprint(body)};
+}
+const authority = seal({...syntheticMigrationBaseline(target),policyRevision:110,observedAt:at(0)},'baselineSHA256');
+const isolation = {target,serviceUID,maintenanceID,migrationRestore:{profile,authority}};
+const closed = {maintenanceID};
+const terminal = syntheticMigrationTerminal({isolation,closed,deployment:api,sourceSHA});
+const planned = seal({...terminal,jobName,jobUID,podUID:uid(83),migrationVersion:version,
+  migrationPlanSHA256:fingerprint(migration),migrationEvidenceSHA256:fingerprint(history),migrationTargetSHA256:fingerprint(target),
+  publicationSHA256:fingerprint(migration.imageEvidence),handoffSHA256:fingerprint(migration.componentHandoff),
+  sourceCompatibility:{...terminal.sourceCompatibility,postconditionSQLSHA256:sqlSHA256},
+  postcondition:{...terminal.postcondition,observedAt:at(0),sqlSHA256,postgresSHA256:fingerprint(migration.postgres),
+    backendSHA256:fingerprint(backend),schemaCatalogSHA256:fingerprint(proof.schemaCatalog)}},'terminalSHA256');
+const restore = {schema:'kodex.component-api-traffic-plan/v1',action:'restore',migrationRestoreProfile:profile,
+  migrationSourceSHA:sourceSHA,sourceSHA,target,previousIsolationSHA256:fingerprint(isolation),closePlanSHA256:fingerprint(closed),
+  maintenanceID,serviceUID,authority:planned,afterSpec:service.spec,afterAnnotations:{}};
+const applied = seal({...planned,observedAt:at(12),postcondition:{...planned.postcondition,observedAt:at(11)},
+  authority:seal({...authority,observedAt:at(12)},'baselineSHA256')},'terminalSHA256');
+const events = [{type:'HEADER',schema:'kodex.component-api-traffic-evidence/v1',at:at(5),planSHA256:fingerprint(restore),maintenanceID},
+  {type:'MIGRATION_CONFIRMED',at:at(13),plannedTerminalSHA256:planned.terminalSHA256,authority:applied},
+  {type:'INTENT',step:'apply',at:at(14)},{type:'OBSERVED',state:'RESTORED',at:at(15),maintenanceID,serviceUID}];
+resources.set('job/'+jobName,{...job,metadata:{...metadata(jobName,81),
+  annotations:{'kodex.dev/cp-workflow-file-provenance-migration-plan':fingerprint(migration)}},
+  status:{succeeded:1,conditions:[{type:'Complete',status:'True'}]}});
+resources.set('pod/'+pod.metadata.name,pod);
+resources.set('statefulset/'+set.metadata.name,set);
+console.log(JSON.stringify({migration,history,restore,events,archive:{resources:Object.fromEntries(resources),
+  backend,proof,command:migrationOwnerDatabaseArgs}}));
+"""
+
+
 # По умолчанию клиент допускает только чтение. Отказ происходит в самой программе,
 # после независимой проверки подключения мастером.
 CLIENT = r'''#!/usr/bin/python3 -IS
@@ -95,7 +165,7 @@ if a[0] == "--kubeconfig":
 if path.read_bytes() != config.read_bytes() or path.stat().st_mode & 0o777 != 0o600 or a[:2] != ["--context", "k3d-kodex"]:
     fail()
 a = a[2:]
-if a[0] in ("--request-timeout=12s", "--request-timeout=15s", "--request-timeout=25s", "--request-timeout=30s"):
+if a[0] in ("--request-timeout=12s", "--request-timeout=15s", "--request-timeout=20s", "--request-timeout=25s", "--request-timeout=30s"):
     a = a[1:]
 if a == ["config", "view", "--minify", "--flatten", "--raw", "-o", "json"]:
     emit(config.read_text())
@@ -110,6 +180,27 @@ if a in (worker, cluster):
         print("private-diagnostic", file=sys.stderr)
         sys.exit(1)
     emit(fixture["worker"] if a == worker else fixture["cluster"])
+if "archive" in fixture:
+    data = fixture["archive"]
+    resources = data["resources"]
+    if a == ["get", "namespace", "kodex-system", "-o", "json"]:
+        emit(resources["namespace/kodex-system"])
+    if len(a) == 7 and a[:3] in (["get"] + ns, ns + ["get"]) and a[-2:] == ["-o", "json"]:
+        key = "/".join(a[3:5])
+        if key in resources:
+            emit(resources[key])
+    if a == data["command"]:
+        raw = sys.stdin.buffer.read()
+        if mode == "forbid-exec":
+            (root / "denied").touch()
+            print("private-diagnostic", file=sys.stderr)
+            sys.exit(1)
+        if raw.startswith(b"SELECT ") and b"pg_catalog.pg_control_system()" in raw:
+            emit(data["backend"])
+        if raw == Path("tools/release/workflow-file-provenance-backup-migration.sql").read_bytes():
+            (root / "catalog").touch()
+            emit(data["proof"])
+    fail()
 if "cancel" in fixture:
     f = fixture["cancel"]
     if a == ["get", "namespace", "kodex-system", "-o", "json"]:
@@ -232,10 +323,15 @@ class ControlEquivalence(ObservationSandbox, unittest.TestCase):
 
     def isolated(self, case):
         mounts = ["--tmpfs", "/srv", "--ro-bind", panel.wizard.ROOT / MIGRATION, BASE / "source.sql"]
-        if case == "stop":
+        extra = RELEASE_FILES if case in ("stop", "cancel") else ()
+        if case == "archive":
+            mounts += ["--ro-bind", shutil.which("yq"), BASE / "yq"]
+            extra = (*RELEASE_FILES, "fixtures/migration-api-terminal-synthetic.mjs",
+                     "fixtures/authority-owner-postgres-synthetic.mjs")
+        if case in ("stop", "archive"):
             mounts += ["--ro-bind", panel.wizard.ROOT / POSTGRES, Path("/src") / POSTGRES,
                        "--symlink", sys.executable, BASE / "python3"]
-        self.sandbox(__file__, case, CLIENT, mounts, release_files=RELEASE_FILES if case in ("stop", "cancel") else ())
+        self.sandbox(__file__, case, CLIENT, mounts, release_files=extra)
 
     def test_stop(self):
         self.isolated("stop")
@@ -273,10 +369,11 @@ class ControlEquivalence(ObservationSandbox, unittest.TestCase):
         self.plan = BASE / "cli-plan.json"
         self.inputs = {key: write(BASE / key, dict(role=key)) for key in keys}
         self.fixture = responses()
-        if case == "stop":
+        if case in ("stop", "archive"):
             self.cli(["git", "add", "deploy"])
             self.cli(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                       "commit", "-qm", "Манифест PostgreSQL"])
+        if case == "stop":
             backup = json.loads(self.cli(["node", "--input-type=module", "-e", BACKUP_STATE]))
             backup["target"].update(context=CONTEXT, clusterUID=uid(1))
             self.fixture["backup"] = backup
@@ -406,6 +503,66 @@ class ControlEquivalence(ObservationSandbox, unittest.TestCase):
                 reference["--evidence"] = str(output) + ".jsonl"
         self.assertEqual(flags, reference)
 
+    def verify_archive(self):
+        data = json.loads(self.cli(["node", "--input-type=module", "-e", ARCHIVE, CONTEXT, CONFIG, uid(1)]))
+        for path, key in zip(self.inputs.values(), ("migration", "history", "restore", "events"), strict=True):
+            rows = data[key]
+            if isinstance(rows, list):
+                path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            else:
+                write(path, rows)
+        archived = {path: path.read_bytes() for path in self.inputs.values()}
+        self.fixture["archive"] = data["archive"]
+        write(BASE / "responses", self.fixture)
+        self.mode("forbid-exec")
+        self.assertIn(uid(1), self.invoke("review"))
+        self.invoke("apply", False)
+        self.assertFalse((BASE / "denied").exists())
+        self.assertIn("Результат не подтверждён", self.invoke("apply", True))
+        self.assertTrue((BASE / "denied").exists())
+        self.mode("forbid-exec")
+        self.assertEqual(self.cli(self.command(), ok=False).strip(), "MIGRATION_ARCHIVE_READBACK_REJECTED")
+        self.assertTrue((BASE / "denied").exists())
+        self.assertFalse((BASE / "catalog").exists())
+        self.assertEqual(list(self.directory.glob("*.json")), [])
+
+        self.mode("read")
+        direct = json.loads(self.cli(self.command()))
+        self.assertTrue((BASE / "catalog").exists())
+        (BASE / "catalog").unlink()
+        self.assertIn(uid(1), self.invoke("review"))
+        message = self.invoke("apply", True)
+        self.assertIn("Архив и состояние схемы сверены", message)
+        self.assertTrue((BASE / "catalog").exists())
+        path, = self.directory.glob("*.json")
+        self.assertIn(path.name, message)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.safe(path.read_text())
+        desktop = json.loads(path.read_bytes())
+        for record in (direct, desktop):
+            self.assertEqual(datetime.fromisoformat(record.pop("observedAt")).tzinfo, timezone.utc)
+        self.assertEqual(desktop, direct)
+        self.assertEqual(direct["schema"], "kodex.component-migration-archive-readback/v1")
+        self.assertEqual(direct["clusterUID"], uid(1))
+        self.assertEqual(direct["gooseVersion"], data["archive"]["proof"]["gooseVersion"])
+        self.assertEqual(direct["schemaCatalogSHA256"], panel.fingerprint(data["archive"]["proof"]["schemaCatalog"]))
+        self.assertEqual(direct["archivedTerminalSHA256"], data["events"][1]["authority"]["terminalSHA256"])
+        self.assertEqual(direct["migrationPlanSHA256"], panel.fingerprint(data["migration"]))
+        self.assertEqual(direct["migrationEvidenceSHA256"], panel.fingerprint(data["history"]))
+        fields = ("migrationPlan", "migrationJournal", "restorePlan", "restoreJournal")
+        self.assertEqual(direct["archiveInputsSHA256"], {k: hashlib.sha256(raw).hexdigest()
+                                                         for k, raw in zip(fields, archived.values(), strict=True)})
+        # После смены схемы прежний отчёт остаётся исторической записью.
+        original = path.read_bytes()
+        data["archive"]["proof"]["historyMatches"] = False
+        write(BASE / "responses", self.fixture)
+        self.assertEqual(self.cli(self.command(), ok=False).strip(), "MIGRATION_ARCHIVE_DATABASE_CHANGED")
+        self.assertIn(uid(1), self.invoke("review"))
+        self.assertIn("Результат не подтверждён", self.invoke("apply", True))
+        self.assertEqual(list(self.directory.glob("*.json")), [path])
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual({source: source.read_bytes() for source in archived}, archived)
+
     def exercise(self):
         self.choose()
         self.mode("deny")
@@ -440,6 +597,8 @@ class ControlEquivalence(ObservationSandbox, unittest.TestCase):
                 self.assertIn("не подтверждён", self.invoke("apply", True))
                 runner.assert_not_called()
             self.assertFalse((BASE / "denied").exists())
+            if self.case == "archive":
+                self.verify_archive()
             return
         raw = self.cli(self.command())
         if self.case == "inspect":
