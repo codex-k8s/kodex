@@ -199,7 +199,7 @@ def registry_fixture(root):
     unit = root / "host/etc/systemd/system/k3s.service"
     unit.parent.mkdir(parents=True)
     installer = (Path(__file__).resolve().parents[2] / "tools/install/prepare-host.sh").read_text()
-    unit.write_text(installer.split("cat >/etc/systemd/system/k3s.service <<'EOF'\n")[1].split("\nEOF\n")[0] + "\n")
+    unit.write_text(installer.split("install -m 0644 /dev/stdin /etc/systemd/system/k3s.service <<'EOF'\n")[1].split("\nEOF\n")[0] + "\n")
     (root / "host/etc/default").mkdir()
     process = root / "host/proc/4331/environ"
     process.parent.mkdir(parents=True)
