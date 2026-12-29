@@ -77,6 +77,12 @@ export async function chatRoomScenario(
   const galleryReady = new Promise<void>((resolve) => {
     continueGallery = resolve;
   });
+  let pauseOpening = false;
+  let opening = false;
+  let releaseOpening!: () => void;
+  const openingReady = new Promise<void>((resolve) => {
+    releaseOpening = resolve;
+  });
   let previews = 0;
   let historyUnavailable = false;
   let created = false;
@@ -208,6 +214,12 @@ export async function chatRoomScenario(
       const ref = path.split("/")[2] ?? "";
       if (path.endsWith("/content")) {
         previews++;
+        if (ref === "artifact_pic_upload" && pauseOpening) {
+          opening = true;
+          await openingReady;
+        }
+        if (ref === "artifact_pic_output_10") unexpected.push("Лишний снимок");
+
         expect(url.searchParams.get("purpose")).toBe("PREVIEW");
         if (ref === "artifact_pic_late3") {
           previewRequested = true;
@@ -631,6 +643,49 @@ export async function chatRoomScenario(
   }, position.ref);
   expect(Math.abs(offset - position.offset)).toBeLessThanOrEqual(2);
   expect(previews).toBe(previewsBeforePaging);
+  // В ответе сотрудника больше изображений, чем мест в галерее.
+  answer.artifacts = Array.from(
+    { length: 11 },
+    (_, i) => "artifact_pic_output_" + String(i),
+  );
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  const output = modal.locator('[data-message="message_ai"]');
+  await expect(output.locator(".thumbnails img")).toHaveCount(10);
+  await expect(output.locator(".attachment")).toContainText(
+    "artifact_pic_output_10",
+  );
+  await checkWidth();
+
+  // Отложенный ответ из другого сообщения не должен перекрыть второй выбор.
+  pauseOpening = true;
+  const completed = page.waitForResponse(
+    (r) =>
+      r.url().includes("/artifact_pic_upload/") && r.url().includes("/content"),
+  );
+  try {
+    await modal
+      .locator('[data-message="message_6"] .thumbnails button')
+      .click();
+    await expect.poll(() => opening).toBe(true);
+    await output.locator(".thumbnails button").first().click();
+    await expect(gallery.locator(".original")).toHaveAttribute(
+      "alt",
+      /^artifact_pic_output_0/,
+    );
+  } finally {
+    releaseOpening();
+  }
+  await (await completed).finished();
+  await page.keyboard.press("ArrowRight");
+  await expect(gallery.locator(".original")).toHaveAttribute(
+    "alt",
+    /^artifact_pic_output_1/,
+  );
+  await expect(page.locator(".original")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".original")).toHaveCount(0);
   await button("Состав беседы").click();
   await modal.getByRole("checkbox", { name: peer.name }).uncheck();
   await button("Сохранить").click();
