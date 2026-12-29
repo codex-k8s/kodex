@@ -579,7 +579,7 @@ PROFILES.update({
         "test_portable_change_delivery.py, telegram-resource-create.test.mjs, telegram-port-repair.test.mjs"),
     "сканер": release_step("Обновить службу проверки артефактов", "artifact-scanner-release.mjs",
         "Сканер артефактов",
-        "artifact-scanner-release.test.mjs"),
+        "artifact-scanner-release.test.mjs, probe-artifact-antivirus.test.mjs"),
     "доступ API": ("Сверить сетевые ограничения доступа к Kubernetes API и обновить адреса",
         "Оператор кластера с допуском владельца или оператор локального стенда", "Мастер → Вход и сеть → Доступ к API",
         "portable_api_access → kubernetes-api-egress.sh и reconcile-local-api-egress.mjs",
@@ -1848,7 +1848,7 @@ PAIRS = {
                          (RELEASE_STEPS + "test_restart", RELEASE_STEPS + "test_lost_restart")),
     "доступ реестра": (RESULT, "Только маршрут узла до реестра, включая потерю ответа и сверку. Без получения образа",
                         (RELEASE_STEPS + "test_route", RELEASE_STEPS + "test_lost_route")),
-    "сканер": (RESULT, "Выпуск конфигурации сканера на двух и трёх репликах, обрыв после создания ConfigMap и после смены Deployment, продолжение с закреплённым UID",
+    "сканер": (RESULT, "Выпуск конфигурации сканера на двух и трёх репликах, обрыв после создания ConfigMap и после смены Deployment, продолжение с закреплённым UID. Для прямого CLI и проверочной пробы один приватный снимок подключения на операцию. Замена исходного файла после чтения не меняет цель",
                  (RELEASE_STEPS + "test_scanner", RELEASE_STEPS + "test_lost_scanner")),
     "стабильный выпуск": (RESULT, "План, исходное состояние, применение и сверка Control Center с пятью маршрутами, без браузера",
                             (RELEASE_STEPS + "test_frontend",)),
@@ -1987,7 +1987,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.52.5", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.52.6", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
