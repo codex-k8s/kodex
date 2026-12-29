@@ -24,6 +24,29 @@ def require(condition, code):
         raise Rejected(code)
 
 
+def require_web_only_target(resources, *, rejection='UPGRADE_TARGET_PROFILE_REJECTED'):
+    """Проверяем новый рендер до подстановки выполненных Job из истории."""
+    key = 'kodex.dev/profile'
+
+    def mapping(parent, name):
+        value = parent.get(name, {})
+        require(isinstance(value, dict), rejection)
+        return value
+
+    for resource in resources:
+        require(isinstance(resource, dict), rejection)
+        kind = resource.get('kind')
+        objects = [resource]
+        if kind == 'CronJob':
+            objects.append(mapping(mapping(resource, 'spec'), 'jobTemplate'))
+        if kind in ('Deployment', 'StatefulSet', 'DaemonSet', 'Job', 'CronJob'):
+            objects.append(mapping(mapping(objects[-1], 'spec'), 'template'))
+        for obj in objects:
+            labels = mapping(mapping(obj, 'metadata'), 'labels')
+            if len(objects) > 1 or key in labels:
+                require(labels.get(key) == 'web-only', rejection)
+
+
 def exact_keys(value, keys):
     require(isinstance(value, dict) and set(value) == set(keys), "PROFILE_FIELDS_REJECTED")
 

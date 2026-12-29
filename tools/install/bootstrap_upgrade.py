@@ -16,7 +16,7 @@ import subprocess
 import yaml
 import bootstrap_completion as completion
 import release_materializer
-from deployment_profile import require, Rejected
+from deployment_profile import require, Rejected, require_web_only_target
 from portable_state import State, seal, verify_resource, verify_schemas, normalized_pod
 
 SCHEMA = 'kodex.bootstrap-upgrade/v1'
@@ -355,29 +355,6 @@ def installation(resources):
             r.get('metadata', {}).get('namespace') == 'kodex-system' and r['metadata'].get('name') == 'kodex-installation-profile']
     require(len(rows) == 1, 'UPGRADE_INSTALLATION_PROFILE_REQUIRED')
     return rows[0]['data']
-
-
-def require_web_only_target(resources):
-    """Проверяем новый рендер до подстановки выполненных Job из истории."""
-    key = 'kodex.dev/profile'
-    rejection = 'UPGRADE_TARGET_PROFILE_REJECTED'
-
-    def mapping(parent, name):
-        value = parent.get(name, {})
-        require(isinstance(value, dict), rejection)
-        return value
-
-    for resource in resources:
-        kind = resource.get('kind')
-        objects = [resource]
-        if kind == 'CronJob':
-            objects.append(mapping(mapping(resource, 'spec'), 'jobTemplate'))
-        if kind in ('Deployment', 'StatefulSet', 'DaemonSet', 'Job', 'CronJob'):
-            objects.append(mapping(mapping(objects[-1], 'spec'), 'template'))
-        for obj in objects:
-            labels = mapping(mapping(obj, 'metadata'), 'labels')
-            if len(objects) > 1 or key in labels:
-                require(labels.get(key) == 'web-only', rejection)
 
 
 def comparable_predecessor(job, target):

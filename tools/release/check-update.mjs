@@ -128,6 +128,12 @@ function verifyRelease(values, source, files) {
   return manifest;
 }
 
+// Проверка подписи допускает исторический профиль для сверки уже
+// установленной версии. Выпуск и получение новой поставки его исключают.
+function requireReleaseTarget(manifest) {
+  if (manifest.profile !== "web-only") throw new Error("UPDATE_RELEASE_PROFILE_REJECTED");
+}
+
 function check(values, source, files, installation) {
   const manifest = verifyRelease(values, source, files);
   const installed = installation ?? readInstallation(values.installed).snapshot;
@@ -251,6 +257,7 @@ function prepareRelease(values) {
     schema: updateManifestSchema, repository: updateRepository, tag, sourceSHA,
     profile: lock.profile, schemaHeads: lock.schema_heads, releaseLockSHA256,
   };
+  requireReleaseTarget(manifest);
   assertUpdateInstallation(manifest);
   validateReleaseLock(releaseLock, manifest);
   validateSourceSchemaHeads(manifest);
@@ -288,6 +295,7 @@ async function acquireRelease(values) {
   const source = discover("rc", values.tag);
   const files = await readExactReleaseAssets(values, source);
   const manifest = verifyRelease(values, source, files);
+  requireReleaseTarget(manifest);
   const directory = mkdtempSync(join(parent, "kodex-release-"));
   try {
     verifyRelease(values, source, writeReleaseAssets(directory, files));

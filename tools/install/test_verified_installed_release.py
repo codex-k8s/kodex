@@ -93,11 +93,21 @@ class VerifiedInstalledReleaseTest(unittest.TestCase):
     def openssl(*command):
         return subprocess.run(["openssl", *map(str, command)], capture_output=True, check=True, timeout=10).stdout
 
+    def historical_profile(self):
+        profile = "web-with-mattermost"
+        self.lock["profile"] = profile
+        self.lock_path.write_text(json.dumps(self.lock))
+        self.lock_sha = hashlib.sha256(self.lock_path.read_bytes()).hexdigest()
+        self.resources[0]["data"]["release-lock.sha256"] = self.lock_sha
+        for workload in self.resources[1:]:
+            for item in (workload, workload["spec"]["template"]):
+                item["metadata"]["labels"]["kodex.dev/profile"] = profile
+
     def signed(self, tag):
         manifest = self.assets / "release-manifest.json"
         signature = self.assets / "release-manifest.sig"
         manifest.write_text(json.dumps({"schema": "kodex.update-manifest/v1", "repository": "codex-k8s/kodex",
-                                        "sourceSHA": SOURCE, "profile": "web-only", "tag": tag,
+                                        "sourceSHA": SOURCE, "profile": self.lock["profile"], "tag": tag,
                                         "schemaHeads": HEADS, "releaseLockSHA256": self.lock_sha}, separators=(",", ":")))
         self.openssl("pkeyutl", "-sign", "-rawin", "-inkey", self.key, "-in", manifest, "-out", signature)
         return manifest, signature
@@ -133,12 +143,35 @@ class VerifiedInstalledReleaseTest(unittest.TestCase):
                                        capture_output=True, check=True, timeout=15)
                 self.assertEqual(json.loads(check.stdout)["status"], "SAME_SCHEMA_CANDIDATE")
 
+    def test_prior_signed_release_is_only_a_source(self):
+        self.historical_profile()
+        tag = "v1.2.3"
+        self.write_evidence(tag)
+        original = {p.name: p.read_bytes() for p in self.assets.iterdir()}
+        release = load_verified_release(str(self.evidence), None)
+        state = ReleaseState(release)
+        state.profile = "web-with-mattermost"
+        with patch.object(snapshot.bootstrap_completion, "verify_jobs"), patch.object(snapshot, "verify_readback"):
+            captured = snapshot.capture(state, TARGET, release)
+        self.assertEqual(captured, {"profile": state.profile, "schemaHeads": HEADS, "tag": tag})
+        self.lock_path.chmod(0o600)
+        self.render.chmod(0o600)
+        receipt = self.root / "receipt.json"
+        receipt.write_text(json.dumps({"status": "RELEASE_ACQUIRED", "directory": str(self.assets),
+                                      "sourceSHA": SOURCE, "schemaHeads": HEADS, "profile": state.profile,
+                                      "releaseLockSHA256": self.lock_sha}))
+        receipt.chmod(0o600)
+        with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_PROFILE_MISMATCH$"):
+            verify_acquired_render(self.render, receipt, fresh=True)
+        self.assertEqual({p.name: p.read_bytes() for p in self.assets.iterdir()}, original)
+
     def test_acquired_release_binds_fresh_render_and_jobs_to_signed_digests(self):
         self.lock_path.chmod(0o600)
         receipt = self.root / "receipt.json"
         receipt.touch(mode=0o600)
         receipt.write_text(json.dumps({"status": "RELEASE_ACQUIRED", "directory": str(self.assets),
-                                      "sourceSHA": SOURCE, "schemaHeads": HEADS, "releaseLockSHA256": self.lock_sha}))
+                                      "sourceSHA": SOURCE, "schemaHeads": HEADS, "releaseLockSHA256": self.lock_sha,
+                                      "profile": "web-only"}))
         self.render.touch(mode=0o600)
         self.render.write_text(yaml.safe_dump_all(self.resources))
         verify_acquired_render(self.render, receipt, fresh=True)
@@ -158,6 +191,15 @@ class VerifiedInstalledReleaseTest(unittest.TestCase):
         self.render.write_text(yaml.safe_dump_all([*self.resources, historical_job]))
         verify_acquired_render(self.render, receipt)
         with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_LOCKED_IMAGE_MISMATCH$"):
+            verify_acquired_render(self.render, receipt, fresh=True)
+        # При допустимом образе метки исторического Job тоже проверяются.
+        template = historical_job["spec"]["template"]
+        template["spec"]["containers"][0]["image"] = self.refs["control-plane"]
+        historical_job["metadata"]["labels"] = {"kodex.dev/profile": "web-only"}
+        template["metadata"] = {"labels": {"kodex.dev/profile": "web-with-mattermost"}}
+        self.render.write_text(yaml.safe_dump_all([*self.resources, historical_job]))
+        verify_acquired_render(self.render, receipt)
+        with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_PROFILE_MISMATCH$"):
             verify_acquired_render(self.render, receipt, fresh=True)
 
     def test_exact_candidate_tag_is_preserved_in_installation_snapshot(self):

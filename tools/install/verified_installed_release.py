@@ -8,7 +8,7 @@ import tempfile
 import yaml
 
 import bootstrap_completion
-from deployment_profile import read_render_profile, require
+from deployment_profile import read_render_profile, require, require_web_only_target
 from portable_state import verify_resource
 from portable_wizard import path_of, read_file, read_json, unique_fields
 
@@ -124,6 +124,9 @@ def verify_acquired_render(render, receipt, *, fresh=False):
     directory = path_of(observation["directory"])
     lock_raw = read_file(directory / "release-lock.json", ASSET_LIMITS["release-lock.json"], private=True)
     lock = json.loads(lock_raw, object_pairs_hook=unique_fields)
+    if fresh:
+        # Квитанция прежнего установщика может относиться к снятому с поставки профилю.
+        require(observation.get("profile") == lock.get("profile") == "web-only", "RELEASE_SNAPSHOT_PROFILE_MISMATCH")
     resources = list(filter(None, yaml.safe_load_all(read_file(render, 32 << 20, private=True))))
     declaration = verified_render_installation(resources)["data"]
     heads = json.loads(declaration["schema-heads.json"], object_pairs_hook=unique_fields)
@@ -132,6 +135,8 @@ def verify_acquired_render(render, receipt, *, fresh=False):
             bootstrap_completion.digest(lock_raw) and heads == observation["schemaHeads"] == lock["schema_heads"],
             "RELEASE_SNAPSHOT_PACKAGE_PINS_MISMATCH")
     verify_release_images(resources, lock, fresh=fresh)
+    if fresh:
+        require_web_only_target(resources, rejection="RELEASE_SNAPSHOT_PROFILE_MISMATCH")
 
 
 def load_verified_release(evidence_path, completion):

@@ -121,6 +121,30 @@ class WizardTest(unittest.TestCase):
                     self.assertTrue(summary["storage"]["usesDefaultClass"])
         self.assertFalse((self.state / "preimage").exists())
 
+    def test_fresh_installation_rejects_retired_render_before_reading_cluster(self):
+        # Профиль меняется при согласованном дайджесте. Любая попытка доступа
+        # к кластеру фиксируется заглушкой, в том числе при прямом apply.
+        resources = self.profiled_resources("bundled", "managed")
+        for item in resources:
+            labels = item["metadata"].get("labels", {})
+            if "kodex.dev/profile" in labels:
+                labels["kodex.dev/profile"] = "web-with-mattermost"
+        marker = self.state / "access"
+        stub = self.state / "kubectl"
+        stub.write_text('#!/bin/sh\n: >"$HOME/access"\nexit 1\n')
+        stub.chmod(0o700)
+        raw = yaml.dump_all(resources, Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper)).encode()
+        Path(self.config["render"]).write_bytes(raw)
+        for mode in ("preflight-install", "apply"):
+            with self.subTest(mode=mode):
+                result = subprocess.run([wizard.ROOT / "install.sh", "--portable-release", "--mode", mode,
+                                         "--context", "fixture", "--render", self.config["render"],
+                                         "--render-sha256", wizard.checksum(raw)], timeout=90, capture_output=True,
+                                        env={"HOME": str(self.state), "PATH": str(self.state) + os.pathsep + os.environ["PATH"]})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(marker.exists())
+                self.assertIn(b"INSTALL_TARGET_PROFILE_REJECTED", result.stderr)
+
     def test_desktop_and_cli_plan_the_same_release(self):
         config = self.stage_render("bundled", "managed")
         cli = self.plan_cli(config, "profile.json")

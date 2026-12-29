@@ -21,6 +21,7 @@ class InstallationState:
         self.workload_calls = 0
         self.schema_calls = []
         self.changed_profile = False
+        self.profile = "web-only"
         self.changed_resource_version = False
         self.changed_schema = False
         self.empty_schema = False
@@ -44,7 +45,7 @@ class InstallationState:
             self.workload_calls += 1
             rows = []
             for ordinal, name in enumerate(WORKLOADS, start=1):
-                profile = "web-with-mattermost" if self.changed_profile and ordinal == 1 else "web-only"
+                profile = "web-with-mattermost" if self.changed_profile and ordinal == 1 else self.profile
                 replicas = 0 if self.zero_replicas and ordinal == 1 else 2
                 rv = "opaque-new" if self.changed_resource_version and self.workload_calls == 2 else "opaque-old"
                 labels = {"app.kubernetes.io/part-of": "kodex", "kodex.dev/profile": profile}

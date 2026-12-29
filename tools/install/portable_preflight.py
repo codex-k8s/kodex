@@ -16,12 +16,16 @@ import provider_sandbox_profile
 import ssh_identity_profile
 import ssh_qualification_profile
 import image_policy_inputs
-from deployment_profile import Rejected, require, https_endpoint, read_render_profile, verify_proxy_controller, verify_proxy_pods
+from deployment_profile import (
+    Rejected, require, https_endpoint, read_render_profile, require_web_only_target,
+    verify_proxy_controller, verify_proxy_pods,
+)
 
 
 PREFLIGHT_REJECTION = "Portable preflight rejected"
 SIGNING_KEYS_REQUIRED = "OIDC_SIGNING_KEYS_REQUIRED"
 DEPENDENCY_FAILURE_HELP = {
+    "INSTALL_TARGET_PROFILE_REJECTED": "Для новой установки нужен единый профиль web-only. Проверьте метки ресурсов в комплекте.",
     "OIDC_DNS_FAILED": "Проверьте, что имя провайдера OIDC разрешается на машине оператора.",
     "OIDC_DNS_OUTSIDE_ALLOWLIST": "Сверьте все A и AAAA записи провайдера OIDC с разрешёнными адресами в профиле.",
     "OIDC_CA_REQUIRED": "Укажите файл корневого сертификата для внешнего провайдера OIDC.",
@@ -215,12 +219,15 @@ def main():
     parser.add_argument("--ingress-namespace")
     parser.add_argument("--ingress-service")
     parser.add_argument("--plan", action="store_true")
+    parser.add_argument("--fresh", action="store_true")
     args = parser.parse_args()
     try:
         raw = Path(args.render).read_bytes()
         require(len(raw) <= 32 * 1024 * 1024 and hashlib.sha256(raw).hexdigest() == args.sha256,
                 "RENDER_DIGEST_MISMATCH")
         resources = list(filter(None, yaml.safe_load_all(raw)))
+        if args.fresh:
+            require_web_only_target(resources, rejection="INSTALL_TARGET_PROFILE_REJECTED")
         provider_sandbox_profile.validate_render(resources)
         ssh_identity_profile.validate_render(resources)
         ssh_qualification_profile.validate_render(resources)

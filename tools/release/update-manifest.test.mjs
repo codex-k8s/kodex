@@ -375,6 +375,26 @@ test("новая установка получает подписанные фа
   assert.deepEqual(readdirSync(moved.output), []);
 });
 
+test("подписанный прежний профиль читается, но недоступен для новой установки и обновления", (t) => {
+  const legacy = { profile: "web-with-mattermost" };
+  const input = fixture(releaseLock(sourceSHA, legacy), legacy);
+  const scenario = stageFixture(t, "rc", tag, input);
+  const report = scenario.scheduled("record");
+  assert.equal(report.status, 0, report.stderr);
+  assert.equal(JSON.parse(report.stdout).status, "PROFILE_MISMATCH");
+  assert.equal(scenario.run().status, 1);
+  for (const options of [{}, { bundle: scenario.directory }]) {
+    const result = scenario.acquire(options);
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr.trim(), "UPDATE_RELEASE_PROFILE_REJECTED");
+    assert.equal(result.stdout, "");
+  }
+  assert.deepEqual(readdirSync(scenario.output), []);
+  for (const [key, { name }] of Object.entries(updateAssets)) {
+    assert.deepEqual(readFileSync(join(scenario.directory, name)), input[key]);
+  }
+});
+
 test("передача рендереру отклоняет drift снимка, квитанции и подписи до записи lock", async (t) => {
   const input = fixture();
   const scenario = stageFixture(t, "rc", tag, input);
@@ -556,6 +576,8 @@ test("издатель готовит stable и RC с точными байта�
   rejected(prepare({ tag: "v1.07.0" }), "UPDATE_LOCAL_TAG_REJECTED");
   rejected(prepare({ tag: "v1.8.0" }), "UPDATE_LOCAL_TAG_REJECTED");
   rejected(prepare({}, Buffer.concat([lock, Buffer.from(" ")])), "UPDATE_LOCK_DIGEST_MISMATCH");
+  const retired = releaseLock(commit, { profile: "web-with-mattermost" });
+  rejected(prepare({ "release-lock-sha256": digest(retired) }, retired), "UPDATE_RELEASE_PROFILE_REJECTED");
   const ambiguous = Buffer.from(lock.toString("utf8").replace('"profile":', '"profile": "invalid", "profile":'));
   rejected(prepare({ "release-lock-sha256": digest(ambiguous) }, ambiguous), "UPDATE_RELEASE_LOCK_REJECTED");
   const incomplete = releaseLock(commit, { images: [] });

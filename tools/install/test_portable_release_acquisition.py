@@ -168,6 +168,14 @@ class AcquisitionTest(unittest.TestCase):
         self.fixture = SignedFixture(self)
         self.fields = self.fixture.fields
 
+    def test_historical_package_cannot_be_saved_as_a_new_installation(self):
+        self.fixture.example.historical_profile()
+        self.fixture.example.signed(TAG)
+        for fields in (self.fields, self.fixture.local()):
+            with self.assertRaisesRegex(wizard.Rejected, "^RELEASE_REJECTED$"):
+                release.execute('release-review', fields)
+        self.assertEqual(list(self.fixture.output.iterdir()), [])
+
     def test_exact_cli_equivalence_stable_readback_and_retry(self):
         output = self.fixture.output
         cli = self.fixture.root / 'cli'

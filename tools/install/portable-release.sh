@@ -336,7 +336,11 @@ if ((${#provider_profile_arguments[@]})); then
   python3 "$root/tools/install/provider_sandbox_profile.py" --check --render "$temporary/render.yaml" --profile "${provider_profile_arguments[1]}"
 fi
 python3 "$root/tools/install/image_policy_inputs.py" --check --mode "$image_policy_inputs_mode" --render "$temporary/render.yaml"
-timeout 60s python3 "$root/tools/install/portable_preflight.py" --plan \
+fresh_arguments=()
+if [[ "$mode" == apply || "$mode" == preflight-install ]]; then
+  fresh_arguments+=(--fresh)
+fi
+timeout 60s python3 "$root/tools/install/portable_preflight.py" --plan "${fresh_arguments[@]}" \
   --render "$temporary/render.yaml" --sha256 "$expected_sha"
 python3 "$root/tools/install/clamav_profile.py" --check --mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --storage-profile "$clamav_storage_profile" --mirrors "$clamav_mirrors" --render "$temporary/render.yaml"
 python3 -B "$root/tools/install/ssh_identity_profile.py" --check --render "$temporary/render.yaml"
