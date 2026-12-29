@@ -212,6 +212,8 @@ async function page(
     canDeliverWorkMessage: Ref<boolean>;
     broadcastSessionLimitExceeded: Ref<boolean>;
     addressedRecipients: Ref<LogicalWorkSession[]>;
+    blockedReason: Ref<string | undefined>;
+    draftDestination: Ref<string>;
     continuationNotice: Ref<{ message: string; action: string } | undefined>;
     startAgain: Ref<{ path: object; label: string } | undefined>;
     staleEnvironmentLink: Ref<object | undefined>;
@@ -728,15 +730,20 @@ it.each([true, false])(
   },
 );
 
-it.each(["RUNNING", "QUEUED"] as const)(
+it.each(["RUNNING", "QUEUED", "WAITING_HUMAN", "CANCELLING"] as const)(
   "при потере связи с исполнителем %s предлагает сверить состояние без повторного запуска",
   async (runState) => {
-    const { state, platform } = await page(runState);
+    const canCancel = runState === "QUEUED";
+    const { state, platform } = await page(runState, {
+      prepare(current) {
+        current.nextActions = canCancel ? ["OPEN", "CANCEL"] : ["OPEN"];
+      },
+    });
     const run = platform.runs.run_one;
     if (!run) throw new Error("Synthetic run is missing");
     readChatRecipient.mockResolvedValueOnce({
       ...run,
-      nextActions: ["OPEN"],
+      nextActions: run.nextActions,
       sessionReadiness: {
         sessionRef: run.sessionRef,
         storageState: "INITIALIZING",
@@ -749,6 +756,12 @@ it.each(["RUNNING", "QUEUED"] as const)(
         message: "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
         action: "REFRESH",
       }),
+    );
+    expect(state.draftDestination.value).toBe("");
+    expect(state.blockedReason.value).toBe(
+      canCancel
+        ? "runs.waitingWriter runs.cancelWaitingWriter"
+        : "runs.waitingWriter",
     );
   },
 );
@@ -797,6 +810,8 @@ it.each([
     await vi.waitFor(() =>
       expect(state.continuationNotice.value).toEqual({ message, action }),
     );
+    if (reason === "WORKSPACE_WRITER_UNCONFIRMED")
+      expect(state.blockedReason.value).toBe("runs.closedWriter");
     if (message === "runs.chatNoContinuation")
       expect(state.historyOnly.value).toBe(true);
     if (action === "START_NEW") {

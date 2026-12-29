@@ -118,7 +118,7 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 	}
 	agent = *granted.Agent
 	var waitingConnection string
-	if preMain == "gate-before-checkpoint" || preMain == "evicted-before-checkpoint" || preMain == "provider-before-checkpoint" {
+	if preMain == "gate-before-checkpoint" || preMain == "evicted-before-checkpoint" || preMain == "provider-before-checkpoint" || preMain == "lost-writer" {
 		connection := execute(command.CreateConnection, owner, "gate-connection", command.ConnectionInput{
 			DefinitionKey: "synthetic", Name: "Workspace journal", PublicConfiguration: map[string]any{"journal": "workspace"},
 		}).Connection

@@ -62,7 +62,10 @@ import {
   openAssistantWorkspace,
   requestAssistantRunDebug,
 } from "@/features/assistant/events";
-import { runDefaultTaskTitleKey } from "@/features/workboard/model";
+import {
+  isTerminalRun,
+  runDefaultTaskTitleKey,
+} from "@/features/workboard/model";
 import {
   canAttachGateFiles,
   hasValidGateScope,
@@ -1408,11 +1411,7 @@ const continuationNotice = computed<
   )
     return {
       message: "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
-      action:
-        activityTarget.value.state === "RUNNING" ||
-        activityTarget.value.state === "QUEUED"
-          ? "REFRESH"
-          : "START_NEW",
+      action: isTerminalRun(activityTarget.value) ? "START_NEW" : "REFRESH",
     };
   if (workspaceSendBlocked.value)
     return { message: workspaceSnapshotMessage, action: "START_NEW" };
@@ -1828,22 +1827,31 @@ const writerBlocked = computed(
     continuationNotice.value?.message ===
     "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
 );
-const blockedReason = computed(() =>
-  writerBlocked.value
-    ? [
-        translator.t("runs.closedWriter"),
-        turn.value.trim() ? translator.t("runs.unsentDraft") : "",
-      ]
-        .join(" ")
-        .trim()
-    : undefined,
-);
+const blockedReason = computed(() => {
+  if (!writerBlocked.value) return undefined;
+  const closed = continuationNotice.value?.action === "START_NEW";
+  const current = actionRun.value;
+  const canCancel =
+    !closed &&
+    !supportReadOnly &&
+    current?.ref === activityTarget.value?.ref &&
+    current?.sessionRef === activityTarget.value?.sessionRef &&
+    current?.nextActions.includes("CANCEL");
+  return [
+    translator.t(closed ? "runs.closedWriter" : "runs.waitingWriter"),
+    canCancel ? translator.t("runs.cancelWaitingWriter") : "",
+    turn.value.trim() ? translator.t("runs.unsentDraft") : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+});
 const draftDialog = ref(false);
 const copyResult = ref("");
 const draftDestination = computed(() => {
   const target = activityTarget.value;
   if (
     !writerBlocked.value ||
+    continuationNotice.value?.action !== "START_NEW" ||
     !target?.projectRef ||
     target.target.type !== "AGENT" ||
     !startAgain.value ||

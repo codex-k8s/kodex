@@ -25,7 +25,7 @@ SELECT session.ref, COALESCE(storage.state, 'UNTRACKED'), COALESCE(storage.nativ
        control_plane.session_workspace_snapshot_failed(session.organization_id, session.project_id, session.id),
        COALESCE(task.ref, ''), COALESCE(task.kind, ''), COALESCE(task.state, ''),
        COALESCE(task.attempt, 0), COALESCE(task.maximum_attempts, 0), COALESCE(task.safe_error_code, ''),
-       run.state IN ('RUNNING','QUEUED') AND EXISTS (
+       run.state IN ('RUNNING','QUEUED','CANCELLED') AND EXISTS (
            SELECT 1
            FROM control_plane.session_workspace_storage workspace
            JOIN control_plane.runtime_leases writer ON writer.id = workspace.writer_lease_id
@@ -33,7 +33,8 @@ SELECT session.ref, COALESCE(storage.state, 'UNTRACKED'), COALESCE(storage.nativ
            JOIN control_plane.run_nodes pending ON pending.id = writer.node_id
              AND pending.organization_id = run.organization_id AND pending.run_id = run.id
              AND pending.agent_id = workspace.agent_id AND pending.type = 'AGENT_EXECUTION'
-             AND pending.state = 'QUEUED'
+             -- Отмена закрывает задание, но не подтверждает остановку прежнего исполнителя.
+             AND (run.state = 'CANCELLED' OR pending.state = 'QUEUED')
            WHERE workspace.organization_id = run.organization_id AND workspace.session_id = session.id
              AND workspace.project_id = run.project_id AND workspace.state = 'BLOCKED'
              AND NOT workspace.writer_released

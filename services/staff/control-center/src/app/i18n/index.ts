@@ -3469,6 +3469,10 @@ const ru = {
     transferDraft: "Перенести текст черновика",
     draftWarning:
       "В новый чат можно перенести только текст. История и файлы останутся здесь. Если в новом чате уже есть черновик, текст добавится к нему.",
+    waitingWriter:
+      "Ждём подтверждения остановки записи в рабочую папку. Не отправляйте задание повторно. Проверьте уже выполненные действия.",
+    cancelWaitingWriter:
+      "Чтобы прекратить ожидание, нажмите «Отменить запуск» в заголовке. Остановится весь запуск. Уже выполненные действия сохранятся.",
     closedWriter:
       "В этом чате больше нельзя отправлять сообщения. Не удалось подтвердить остановку записи в рабочую папку. История сохранена.",
     unsentDraft: "Черновик не отправлен.",
@@ -10046,6 +10050,10 @@ const en = {
     transferDraft: "Transfer draft text",
     draftWarning:
       "Only text can be moved. History and attachments stay here. Text will be appended to any existing draft in the new chat.",
+    waitingWriter:
+      "Waiting for confirmation that the workspace writer has stopped. Check the actions already taken before sending any new task.",
+    cancelWaitingWriter:
+      "To stop waiting, use Cancel run in the header. This stops the entire run. Actions already taken will remain in effect.",
     closedWriter:
       "You can no longer send messages in this chat. Workspace shutdown could not be confirmed. Your history is saved.",
     unsentDraft: "Draft not sent.",

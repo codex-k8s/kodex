@@ -211,6 +211,10 @@ export const serverTokenTranslations = {
     "Возобновление обработки ожидающих сообщений",
     "Resuming pending messages",
   ],
+  RUNTIME_WORKLOAD_EXITED: [
+    "Исполнитель завершил работу с ошибкой. Перед повтором проверьте, какие действия уже выполнены.",
+    "The worker exited with an error. Check which actions have already completed before retrying.",
+  ],
   RUNTIME_ENVIRONMENT_EVICTED: [
     "Окружение исполнения выселено. Причину следует проверить перед повторным запуском.",
     "The execution environment was evicted. Check the cause before retrying.",

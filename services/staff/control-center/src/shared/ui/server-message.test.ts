@@ -61,6 +61,8 @@ describe("Closed server message keys", () => {
   );
 
   it.each([
+    ["ru", "RUNTIME_WORKLOAD_EXITED", "Исполнитель завершил работу с ошибкой"],
+    ["en", "RUNTIME_WORKLOAD_EXITED", "The worker exited with an error"],
     ["ru", "RUNTIME_INTERRUPTED", "Исполнение прервано"],
     ["en", "RUNTIME_INTERRUPTED", "Execution was interrupted"],
     ["ru", "RUNTIME_ENVIRONMENT_EVICTED", "Окружение исполнения выселено"],

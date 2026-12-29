@@ -108,6 +108,7 @@ describe("закрытая локализация failed результата", 
     "PROVIDER_POLICY_DENIED",
     "RUNTIME_CONFIGURATION_STALE",
     "RUNTIME_PROVIDER_UNAVAILABLE",
+    "RUNTIME_WORKLOAD_EXITED",
   ])("локализует только точный FAILED %s", (code) => {
     expect(assistantFailureMessageKey(code, "FAILED")).toBe(
       `serverMessages.${code}`,
@@ -120,7 +121,7 @@ describe("закрытая локализация failed результата", 
       assistantFailureMessageKey(`Ошибка ${code}`, "FAILED"),
     ).toBeUndefined();
   });
-  it.each(["RUNTIME_WORKLOAD_EXITED", "FUTURE_RUNTIME_ERROR"])(
+  it.each(["UNKNOWN_WORKLOAD_ERROR", "FUTURE_RUNTIME_ERROR"])(
     "не выводит сырой terminal code %s в сообщении",
     (code) => {
       expect(assistantFailureMessageKey(code, "FAILED")).toBe(

@@ -32,6 +32,9 @@ func TestWorkspaceWriterRecoveryComponent(t *testing.T) {
 	t.Run("provider_before_checkpoint", func(t *testing.T) {
 		runWorkspaceWriterOwnerComponent(t, false, "provider-before-checkpoint")
 	})
+	t.Run("cancel_missing_without_join", func(t *testing.T) {
+		runWorkspaceWriterOwnerComponent(t, false, "lost-writer")
+	})
 	t.Run("evicted_before_checkpoint", func(t *testing.T) {
 		runWorkspaceWriterOwnerComponent(t, false, "evicted-before-checkpoint")
 	})
@@ -108,7 +111,7 @@ func testExpiredWorkspaceWriter(t *testing.T, ctx context.Context, repository *R
 		expectedState = "WAITING_HUMAN"
 	}
 	var expiry time.Time
-	interrupted := scenario == "evicted-before-checkpoint" || scenario == "provider-before-checkpoint"
+	interrupted := scenario == "evicted-before-checkpoint" || scenario == "provider-before-checkpoint" || scenario == "lost-writer"
 	if interrupted {
 		code, summary := "RUNTIME_UNAVAILABLE", "i18n:RUNTIME_ENVIRONMENT_EVICTED"
 		if scenario == "provider-before-checkpoint" {
@@ -180,6 +183,31 @@ func testExpiredWorkspaceWriter(t *testing.T, ctx context.Context, repository *R
 			if err != nil || (held.State != "RUNNING" && held.State != "QUEUED") || held.SessionReadiness == nil ||
 				held.SessionReadiness.Reason != "WORKSPACE_WRITER_UNCONFIRMED" {
 				t.Fatalf("unconfirmed writer missing after approval: state=%s, err=%v", held.State, err)
+			}
+			if scenario == "lost-writer" {
+				if !slices.Contains(held.NextActions, "CANCEL") {
+					t.Fatalf("no way to close run with missing writer: %v", held.NextActions)
+				}
+				stop := command.Command{Kind: command.CancelRun, Principal: owner,
+					Mutation: value.Mutation{ExpectedVersion: &held.Version, IdempotencyKey: "close-missing-writer"},
+					Payload:  command.RunCommandInput{RunRef: run.Ref}}
+				for range 2 {
+					if _, err := service.Execute(ctx, stop); err != nil {
+						t.Fatal("cannot cancel interrupted run", err)
+					}
+					assertIntegrationCancelGraph(t, ctx, pool, stringMap(invocation, "invocationRef"), run.Ref, "CANCELLED")
+				}
+				after, err := service.GetRun(ctx, owner, run.Ref)
+				if err != nil || after.State != "CANCELLED" || after.SessionReadiness == nil || after.SessionReadiness.Reason != "WORKSPACE_WRITER_UNCONFIRMED" || slices.Contains(after.NextActions, "RETRY") || slices.Contains(after.NextActions, "ADD_TURN") {
+					t.Fatalf("cancellation reopened unconfirmed storage: %s %v %+v %v", after.State, after.NextActions, after.SessionReadiness, err)
+				}
+				fresh := execute(command.LaunchRun, owner, "new-after-cancel", command.LaunchRunInput{
+					ProjectRef: run.ProjectRef, Target: run.Target, Task: "Start a new session after checking the journal.",
+				}).Run
+				if fresh == nil || fresh.SessionRef == run.SessionRef {
+					t.Fatal("cancelled session was reused without join")
+				}
+				return
 			}
 			expectedState = held.State
 		}
