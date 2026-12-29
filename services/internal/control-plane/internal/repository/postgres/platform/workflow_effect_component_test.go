@@ -314,13 +314,13 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 	}
 	assertOwnerGateApprovalConsequence(t, gate, false, true)
 	stopModel := func() {
-		code := "PROVIDER_UNAVAILABLE"
+		code, summary := "PROVIDER_UNAVAILABLE", "i18n:RUNTIME_PROVIDER_UNAVAILABLE"
 		if mode == "provider-invalid" {
-			code = "PROVIDER_TOOL_INVALID"
+			code, summary = "PROVIDER_TOOL_INVALID", "Invalid synthetic tool response"
 		}
 		f.execute(command.CompleteExecution, "effect-interrupt-provider", nil, command.CompleteExecutionInput{
 			LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"),
-			SafeErrorCode: code, ResultSummary: "i18n:RUNTIME_" + code,
+			SafeErrorCode: code, ResultSummary: summary,
 		})
 	}
 	revokeGrant := func() {
@@ -360,6 +360,14 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 			}
 			if again, err := service.ClaimIntegrationInvocations(ctx, gateway, "effect-retry-denied", 1); err != nil || len(again) != 0 {
 				t.Fatal("unstarted terminal effect issued work", err)
+			}
+			var generation, events int64
+			if err := pool.QueryRow(ctx, `SELECT i.generation, count(e.id)
+FROM control_plane.integration_invocations i
+JOIN control_plane.run_events e ON e.organization_id=i.organization_id AND e.safe_delta->>'IntegrationInvocationRef'=i.ref
+WHERE i.ref=$1 AND e.type='TURN_PROGRESS' AND e.safe_summary='i18n:INTEGRATION_NOT_STARTED'
+GROUP BY i.id`, stringMap(invocation, "invocationRef")).Scan(&generation, &events); err != nil || generation != 0 || events != 1 {
+				t.Fatal("expected one notice and no external lease for the unstarted write", err)
 			}
 			if next := f.claims("effect-denied-manager"); len(next) != 1 || stringMap(next[0], "agentRef") != manager.Ref {
 				t.Fatal("denied write did not release the recovery manager")

@@ -2228,6 +2228,7 @@ describe("RunTranscript: компактная работа", () => {
       { summary: "i18n:INTEGRATION_ACTION_FAILED" },
       { summary: "i18n:INTEGRATION_ACTION_OUTCOME_UNKNOWN" },
       { summary: "i18n:INTEGRATION_ADMISSION_BLOCKED" },
+      { summary: "i18n:INTEGRATION_NOT_STARTED" },
       { summary: "Действие интеграции выполнено успешно. Важный результат" },
       { state: "FAILED" as const },
       { state: "CANCELLED" as const },

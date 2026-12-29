@@ -16,6 +16,10 @@ import (
 //go:embed sql/integration_invocation__stopped_unstarted.sql
 var queryStoppedUnstarted string
 
+// integrationNotStarted marks a confirmed refusal before the first external lease.
+// integrationNotStarted обозначает подтверждённый отказ до первой внешней аренды.
+const integrationNotStarted = "INTEGRATION_NOT_STARTED"
+
 // unstartedInvocation retains only the locked identifiers needed for the continuation, event and audit.
 // unstartedInvocation содержит только идентификаторы заблокированных записей для продолжения, события и аудита.
 type unstartedInvocation struct{ id, ref, rootID, projectID, nodeRef, reason string }
@@ -32,7 +36,7 @@ func (repository *Repository) settleStoppedInvocationsTx(ctx context.Context, tx
 		return serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	stopped, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (unstartedInvocation, error) {
-		item := unstartedInvocation{reason: "INTEGRATION_NOT_STARTED"}
+		item := unstartedInvocation{reason: integrationNotStarted}
 		err := row.Scan(&item.id, &item.ref, &item.rootID, &item.projectID, &item.nodeRef)
 		return item, err
 	})
@@ -133,7 +137,12 @@ func (repository *Repository) recordUnstartedInvocationTx(ctx context.Context, t
 	if _, err := repository.scheduleIntegrationContinuation(ctx, tx, current, item.id, item.projectID); err != nil {
 		return err
 	}
-	if _, err := repository.emitIntegrationActionEvent(ctx, tx, current, item.projectID, item.rootID, item.ref, item.nodeRef, "FAILED"); err != nil {
+	if item.reason == integrationNotStarted {
+		if _, err := repository.emitRunEventWithBinding(ctx, tx, current, item.projectID, item.rootID, item.ref, "TURN_PROGRESS",
+			item.nodeRef, "", "", "", nil, nil, "i18n:"+integrationNotStarted, "", "", item.ref); err != nil {
+			return err
+		}
+	} else if _, err := repository.emitIntegrationActionEvent(ctx, tx, current, item.projectID, item.rootID, item.ref, item.nodeRef, "FAILED"); err != nil {
 		return err
 	}
 	ref, err := newRef("aud")

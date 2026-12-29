@@ -89,6 +89,23 @@ describe("полнота закрытого реестра server tokens", () =>
     },
   );
   it.each([
+    [
+      "ru",
+      "Согласованное действие не началось. Проверьте права и статус поручения.",
+    ],
+    [
+      "en",
+      "The approved action did not start. Check permissions and the task status.",
+    ],
+  ] as const)(
+    "показывает, что подтверждённое действие ещё не выполнялось, в %s",
+    (locale, expected) => {
+      const key = serverMessageKey("i18n:INTEGRATION_NOT_STARTED");
+      expect(key).toBe("serverMessages.INTEGRATION_NOT_STARTED");
+      expect(i18n.global.t(key ?? "", {}, { locale })).toBe(expected);
+    },
+  );
+  it.each([
     ["ru", "Модель временно перегружена. Повторите запрос позже."],
     ["en", "The model is temporarily overloaded. Try again later."],
   ] as const)(

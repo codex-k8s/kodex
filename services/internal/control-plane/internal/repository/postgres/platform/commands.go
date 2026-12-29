@@ -2538,10 +2538,10 @@ func (repository *Repository) emitIntegrationActionEvent(ctx context.Context, tx
 	return repository.emitRunEventWithBinding(ctx, tx, scope, projectID, rootRunID, invocationRef, "TURN_PROGRESS", nodeRef, "", "", "", nil, nil, integrationActionOutcomeMessage(state), "RUNNING", "RUNNING", invocationRef)
 }
 
-// validIntegrationActionBinding checks TURN_PROGRESS, bounded inv_ reference grammar and one of
-// three closed terminal integration outcome summaries without resolving the invocation itself.
-// validIntegrationActionBinding проверяет TURN_PROGRESS, ограниченную inv_ reference grammar и
-// одну из трёх закрытых terminal integration outcome summaries без разрешения самого invocation.
+// validIntegrationActionBinding checks TURN_PROGRESS, the inv_ reference and a closed set of
+// outcome and admission summaries. It never grants access to the invocation.
+// validIntegrationActionBinding проверяет TURN_PROGRESS, ссылку inv_ и закрытый набор кодов
+// исхода и допуска. Сама проверка не даёт прав на вызов.
 func validIntegrationActionBinding(eventType, summary, ref string) bool {
 	if eventType != "TURN_PROGRESS" || len(ref) < 8 || len(ref) > 96 || !strings.HasPrefix(ref, "inv_") {
 		return false
@@ -2551,7 +2551,8 @@ func validIntegrationActionBinding(eventType, summary, ref string) bool {
 			return false
 		}
 	}
-	return summary == "i18n:INTEGRATION_ACTION_SUCCEEDED" || summary == "i18n:INTEGRATION_ACTION_FAILED" || summary == "i18n:INTEGRATION_ACTION_OUTCOME_UNKNOWN" || summary == sshComposeAdmissionBlockSummary
+	return summary == "i18n:INTEGRATION_ACTION_SUCCEEDED" || summary == "i18n:INTEGRATION_ACTION_FAILED" ||
+		summary == "i18n:INTEGRATION_ACTION_OUTCOME_UNKNOWN" || summary == sshComposeAdmissionBlockSummary || summary == "i18n:"+integrationNotStarted
 }
 
 // emitRunEventWithBinding validates explicit integration binding, closes terminal tool activity

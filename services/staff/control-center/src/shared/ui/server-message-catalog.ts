@@ -675,6 +675,10 @@ export const serverTokenTranslations = {
     "Маршрут интеграции не принадлежит текущей области",
     "Integration route is outside the current ownership scope",
   ],
+  INTEGRATION_NOT_STARTED: [
+    "Согласованное действие не началось. Проверьте права и статус поручения.",
+    "The approved action did not start. Check permissions and the task status.",
+  ],
   INTEGRATION_REQUEST_REJECTED: [
     "Интеграция отклонила запрос",
     "Integration rejected the request",
