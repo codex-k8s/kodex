@@ -105,7 +105,11 @@ for (const { role, actor, user, completion } of scenarios)
     async ({ page, context }) => {
       const viewId = "view_" + user.ref;
       const accessPath =
-        "/administration/access/participants?memberRef=" + user.ref;
+        (completion === "stop"
+          ? "/administration/access"
+          : "/administration/access/participants") +
+        "?memberRef=" +
+        user.ref;
       const room = {
         ref: "room_fixture",
         title: "Беседа участника",

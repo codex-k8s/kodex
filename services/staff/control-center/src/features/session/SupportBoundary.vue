@@ -18,7 +18,8 @@ const route = useRoute();
 const active = computed(() => props.bootstrap?.supportViewRef ?? "");
 const inspectAccess = computed(
   () =>
-    route.path === "/administration/access/participants" &&
+    route.name === "access" &&
+    (!route.params.section || route.params.section === "participants") &&
     ["OWNER", "ADMINISTRATOR"].includes(props.bootstrap?.platformRole ?? ""),
 );
 const current = ref<SupportView>();
