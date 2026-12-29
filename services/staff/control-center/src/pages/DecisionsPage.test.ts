@@ -1,5 +1,16 @@
 import { createPinia } from "pinia";
-import { createSSRApp, defineComponent, h, ref } from "vue";
+import {
+  compile,
+  createRenderer,
+  createSSRApp,
+  defineComponent,
+  h,
+  nextTick,
+  ref,
+  ssrContextKey,
+  type Ref,
+  type SetupContext,
+} from "vue";
 import { renderToString } from "@vue/server-renderer";
 import { createI18n } from "vue-i18n";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -32,6 +43,12 @@ import { i18n as applicationI18n } from "@/app/i18n";
 
 import { usePlatformStore } from "@/features/platform/store";
 import DecisionsPage from "@/pages/DecisionsPage.vue";
+import decisionSource from "./DecisionsPage.vue?raw";
+import ChatTextReview from "@/features/workboard/components/ChatTextReview.vue";
+import RepositoryBundleManifest from "@/features/workboard/RepositoryBundleManifest.vue";
+import * as navigation from "@/features/workboard/gate-navigation";
+import * as manifests from "@/features/workboard/repository-bundle-manifest";
+import { resetOwnerRequests } from "@/shared/api/owner-lifetime";
 import type {
   AuditEvent,
   OwnerGate,
@@ -166,7 +183,191 @@ async function decisionsRenderContext() {
   return { pinia, router, platform };
 }
 
+const review = {
+  requestTurnRef: "trn_question",
+  sourceTurnRef: "trn_response",
+  sourceMessageRef: "msg_response",
+  revision: 1,
+  firstLine: 1,
+  lastLine: 1,
+  sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+};
+
+// В Node шаблоны Vue загружаются для SSR. Для проверки снятия выбора
+// монтируем клиентские обработчики страницы и настоящие хуки обеих карточек.
+async function mountVerification(initial: OwnerGate) {
+  const { pinia, router, platform } = await decisionsRenderContext();
+  vi.spyOn(platform, "loadAudit").mockResolvedValue(undefined);
+  const errors: unknown[] = [];
+  const root = {};
+  const renderer = createRenderer<object, object>({
+    patchProp() {},
+    insert() {},
+    remove() {},
+    createElement: () => ({}),
+    createText: () => ({}),
+    createComment: () => ({}),
+    setText() {},
+    setElementText() {},
+    parentNode: () => root,
+    nextSibling: () => null,
+  });
+  const cards =
+    decisionSource.match(
+      /<(?:ChatTextReview|RepositoryBundleManifest)\s[\s\S]*?\/>/gu,
+    ) ?? [];
+  expect(cards).toHaveLength(2);
+  type Page = {
+    catalog: { items: Ref<OwnerGate[]> };
+    reviewReady: (gate: OwnerGate) => boolean;
+    decide: (gate: OwnerGate) => Promise<void>;
+    busyRef: Ref<string>;
+  };
+  const page = DecisionsPage as unknown as {
+    setup(props: unknown, context: SetupContext): Page;
+  };
+  let state!: Page;
+  const app = renderer.createApp(
+    defineComponent({
+      components: {
+        ChatTextReview: { ...ChatTextReview, render: () => null },
+        RepositoryBundleManifest: {
+          ...RepositoryBundleManifest,
+          render: () => null,
+        },
+      },
+      setup(props, context) {
+        state = page.setup(props, context);
+        state.catalog.items.value = [initial];
+        return { ...state };
+      },
+      render: compile(`<div v-if="selected">${cards.join("")}</div>`),
+    }),
+  );
+  app.config.errorHandler = (error) => errors.push(error);
+  app.use(pinia).use(router).use(applicationI18n);
+  app.provide(ssrContextKey, {});
+  app.mount(root);
+  await nextTick();
+  return { app, state, platform, errors };
+}
+
 describe("DecisionsPage", () => {
+  it("закрывает последнюю проверенную редакцию при одобрении без ошибки Vue", async () => {
+    const item = { ...gate, textReview: review };
+    vi.spyOn(navigation, "readAddressedGate").mockResolvedValue({
+      ...item,
+      textReview: { ...review, markdown: "abc" },
+    });
+    const { app, state, platform, errors } = await mountVerification(item);
+    try {
+      await vi.waitFor(() => expect(state.reviewReady(item)).toBe(true));
+      const decide = vi
+        .spyOn(platform, "decide")
+        .mockImplementation(async () => {
+          state.catalog.items.value = [];
+          await nextTick();
+          return { ...item, state: "APPROVED" as const, version: 2 };
+        });
+      await state.decide(item);
+      expect(decide).toHaveBeenCalledOnce();
+      expect(errors).toEqual([]);
+      expect(state.busyRef.value).toBe("");
+      expect(state.reviewReady(item)).toBe(false);
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("не отправляет решение после отзыва проверки во время подготовки", async () => {
+    const item = { ...gate, textReview: review };
+    vi.spyOn(navigation, "readAddressedGate").mockResolvedValue({
+      ...item,
+      textReview: { ...review, markdown: "abc" },
+    });
+    const { app, state, platform, errors } = await mountVerification(item);
+    try {
+      await vi.waitFor(() => expect(state.reviewReady(item)).toBe(true));
+      const decide = vi.spyOn(platform, "decide").mockResolvedValue(item);
+      const applying = state.decide(item);
+      expect(state.busyRef.value).toBe(item.ref);
+      resetOwnerRequests();
+      await applying;
+      expect(decide).not.toHaveBeenCalled();
+      expect(state.busyRef.value).toBe("");
+      expect(state.reviewReady(item)).toBe(false);
+      expect(errors).toEqual([]);
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("при возврате к той же карточке заново проверяет текст", async () => {
+    const item = { ...gate, textReview: review };
+    vi.spyOn(navigation, "readAddressedGate")
+      .mockResolvedValueOnce({
+        ...item,
+        textReview: { ...review, markdown: "abc" },
+      })
+      .mockRejectedValue(new Error("unavailable"));
+    const { app, state, errors } = await mountVerification(item);
+    try {
+      await vi.waitFor(() => expect(state.reviewReady(item)).toBe(true));
+      const other = { ...item, ref: "gat_other" };
+      state.catalog.items.value = [other];
+      await nextTick();
+      expect(state.reviewReady(other)).toBe(false);
+      expect(state.reviewReady(item)).toBe(false);
+      state.catalog.items.value = [item];
+      await nextTick();
+      expect(state.reviewReady(item)).toBe(false);
+      expect(errors).toEqual([]);
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("снимает последнюю карточку состава публикации без ошибки Vue", async () => {
+    vi.spyOn(
+      manifests,
+      "readCompleteRepositoryBundleManifest",
+    ).mockRejectedValue(new Error("unavailable"));
+    const item = {
+      ...gate,
+      integrationIntent: { operation: "github.repository.bundle.publish" },
+    } as OwnerGate;
+    const { app, state, errors } = await mountVerification(item);
+    try {
+      state.catalog.items.value = [];
+      await nextTick();
+      expect(errors).toEqual([]);
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it.each([true, false])(
+    "при загрузке редакции учитывает реальное право решения (%s)",
+    async (allowed) => {
+      gate.textReview = review;
+      const actions = gate.nextActions;
+      if (!allowed) gate.nextActions = [];
+      try {
+        const { pinia, router } = await decisionsRenderContext();
+        const app = createSSRApp(DecisionsPage)
+          .use(pinia)
+          .use(router)
+          .use(applicationI18n);
+        const html = await renderToString(app);
+        expect(html).toContain("chat-review");
+        expect(html).not.toContain("decision-response");
+        expect(html.includes("decision-unavailable")).toBe(!allowed);
+      } finally {
+        gate.nextActions = actions;
+        delete gate.textReview;
+      }
+    },
+  );
   it("оставляет переход к самому решению рядом с раскрытием полного результата", async () => {
     const { pinia, router, platform } = await decisionsRenderContext();
     const read = vi.spyOn(platform, "readRunWorkspace");

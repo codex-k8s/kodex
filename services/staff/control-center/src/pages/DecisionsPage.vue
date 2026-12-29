@@ -772,6 +772,8 @@ async function decide(gate: OwnerGate): Promise<void> {
       !current?.canResolve ||
       current.gate.ref !== gate.ref ||
       current.gate.version !== gate.version ||
+      !reviewReady(current.gate) ||
+      (decision === "APPROVE" && !bundleManifestReady(current.gate)) ||
       (attachmentSetRef && !canAttachFiles.value)
     )
       return;
@@ -1279,6 +1281,8 @@ const serverMessage = useServerMessage();
 
           <section class="decision-copy">
             <h3>{{ $t("decisions.fullQuestion") }}</h3>
+            <!-- При закрытии обе проверки отзывают допуск своей карточки.
+                 К этому моменту выбор уже мог измениться или исчезнуть. -->
             <ChatTextReview
               v-if="selected.gate.textReview"
               :key="
@@ -1289,7 +1293,7 @@ const serverMessage = useServerMessage();
                 ].join(':')
               "
               :gate="selected.gate"
-              @verified="markReview(selected.gate, $event)"
+              :onVerified="markReview.bind(null, selected.gate)"
             />
             <DecisionStageResult
               v-else-if="hasStageResult(selected.gate)"
@@ -1329,7 +1333,7 @@ const serverMessage = useServerMessage();
             :key="`${selected.gate.ref}:${selected.gate.version}`"
             :gate-ref="selected.gate.ref"
             :gate-version="selected.gate.version"
-            @verified="setBundleVerified(selected.gate, $event)"
+            :onVerified="setBundleVerified.bind(null, selected.gate)"
           />
           <KubernetesChildGatePanel :gate="selected.gate" />
           <section
@@ -1515,7 +1519,9 @@ const serverMessage = useServerMessage();
             </div>
           </div>
           <div
-            v-else-if="view === 'PENDING'"
+            v-else-if="
+              view === 'PENDING' && !supportReadOnly && !selected.canResolve
+            "
             class="decision-unavailable"
             role="status"
           >
