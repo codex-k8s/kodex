@@ -2,7 +2,7 @@
 import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
 import { measuredListPages } from "@/shared/ui/cursor-list";
 import { useRoute } from "vue-router";
-import { computed, onBeforeUnmount, watch } from "vue";
+import { computed, onBeforeUnmount, shallowRef, watch } from "vue";
 import { useChatArchive } from "./archive";
 import ChatWorkBranch from "./ChatWorkBranch.vue";
 import { isAssistantMessage } from "./read-through";
@@ -103,6 +103,34 @@ const {
 } = catalog;
 const { items: assistantItems, problem: assistantProblem } = assistants;
 const assistant = computed(() => assistantItems.value[0]);
+// Если профиля нет, оставляем только пустое место до конца нажатия.
+// Нативный клик остаётся на исходной ссылке, отпустить кнопку можно и вне неё.
+const heldSlot = shallowRef<AbortController>();
+function releaseSlot() {
+  heldSlot.value?.abort();
+  heldSlot.value = undefined;
+}
+function holdSlot(event: PointerEvent) {
+  if (!event.isPrimary || event.button !== 0 || !assistants.loading.value)
+    return;
+  releaseSlot();
+  const controller = new AbortController();
+  heldSlot.value = controller;
+  const options = { signal: controller.signal, capture: true };
+  const finish = (end: PointerEvent) => {
+    if (end.pointerId !== event.pointerId) return;
+    if (end.type === "pointercancel") return releaseSlot();
+    // В WebKit после pointerup ещё предстоят mouseup и нативный click.
+    requestAnimationFrame(() => {
+      if (heldSlot.value === controller) releaseSlot();
+    });
+  };
+  window.addEventListener("pointerup", finish, options);
+  window.addEventListener("pointercancel", finish, options);
+  window.addEventListener("blur", releaseSlot, { signal: controller.signal });
+}
+onBeforeUnmount(releaseSlot);
+
 interface TargetRow {
   key: string;
   ref: string;
@@ -342,12 +370,12 @@ onBeforeUnmount(() => clearTimeout(timer));
 </script>
 
 <template>
-  <div class="chat-project-section">
+  <div class="chat-project-section" @pointerdown.capture="holdSlot">
     <p v-if="archiveProblem" role="alert">
       {{ $t("chatNavigation.archiveError") }}
     </p>
     <ProblemNotice
-      v-if="assistantProblem"
+      v-if="assistantProblem && !heldSlot"
       :problem="assistantProblem"
       @retry="assistants.load()"
     />
@@ -359,6 +387,14 @@ onBeforeUnmount(() => clearTimeout(timer));
       :assistant-ref="assistant.agentRef"
       :profile-ref="assistant.ref"
       :image-url="agentImage(assistant.agentRef)"
+    />
+    <!-- Профиль и каталог загружаются независимо. Резервируем высоту
+         обычной строки, чтобы ответ не сдвигал ссылку под указателем. -->
+    <ChatNavRow
+      v-else-if="assistants.loading.value || heldSlot"
+      :title="$t('common.loading')"
+      :class="{ 'chat-assistant-spacer': !assistants.loading.value }"
+      role="status"
     />
     <ProblemNotice
       v-if="catalogProblem"
@@ -493,6 +529,9 @@ onBeforeUnmount(() => clearTimeout(timer));
 <style scoped>
 .chat-project-section {
   min-width: 0;
+}
+.chat-assistant-spacer {
+  visibility: hidden;
 }
 .chat-project-section p {
   margin: 4px 6px;
