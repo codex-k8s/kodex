@@ -10,13 +10,14 @@ type ChatRoomMember struct {
 // ChatRoom represents the current audience and concurrency version.
 // ChatRoom описывает состав беседы и версию для записи.
 type ChatRoom struct {
-	Ref        string
-	ProjectRef string
-	Title      string
-	Version    int32
-	CanManage  bool
-	Users      []ChatRoomMember
-	Agents     []ChatRoomMember
+	Ref                 string
+	ProjectRef          string
+	Title               string
+	Version             int32
+	CanManage           bool
+	Users               []ChatRoomMember
+	Agents              []ChatRoomMember
+	LaunchableAgentRefs []string
 }
 
 // ChatRoomPage represents one page and optional project invitees.
@@ -30,16 +31,17 @@ type ChatRoomPage struct {
 // ChatRoomMessage represents a human entry or a linked agent response.
 // ChatRoomMessage описывает сообщение человека либо связанный ответ сотрудника.
 type ChatRoomMessage struct {
-	Ref        string
-	AuthorRef  string
-	AuthorName string
-	FromAgent  bool
-	Text       string
-	OccurredAt string
-	ReplyRef   string
-	Mentions   []string
-	Artifacts  []string
-	State      string
+	Ref                  string
+	AuthorRef            string
+	AuthorName           string
+	FromAgent            bool
+	Text                 string
+	OccurredAt           string
+	ReplyRef             string
+	Mentions             []string
+	Artifacts            []string
+	ArtifactRevisionRefs map[string]string
+	State                string
 }
 
 // ChatRoomHistory represents a newest-first window for a verified participant.

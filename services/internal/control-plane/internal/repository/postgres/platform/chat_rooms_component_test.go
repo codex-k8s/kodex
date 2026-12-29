@@ -71,6 +71,25 @@ func TestChatRoomsComponent(t *testing.T) {
 	if _, err := service.ReplaceChatRoomMembers(ctx, member, mutation("remove"), room.Ref, nil, nil); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("non-owner edit: %v", err)
 	}
+	if len(room.LaunchableAgentRefs) != 2 || !slices.Contains(room.LaunchableAgentRefs, second.Ref) {
+		t.Fatal("missing authorized employees in the room")
+	}
+	disabled := execute(command.SetAgentEnabled, owner, "disable", &second.Version, command.AgentInput{Ref: second.Ref, Enabled: false}).Agent
+	paused, err := service.ReadChatRoom(ctx, member, room.Ref, "")
+	if err != nil || len(paused.Room.Agents) != 2 || !slices.Equal(paused.Room.LaunchableAgentRefs, []string{agent.Ref}) {
+		t.Fatalf("disabled member must remain visible but not callable: %v", err)
+	}
+	if _, err := service.SendChatRoomMessage(ctx, member, mutation("disabled"), room.Ref, "No partial run", "", staff, ""); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("disabled room recipient: %v", err)
+	}
+	if _, err := service.CreateChatRoom(ctx, owner, value.Mutation{IdempotencyKey: "room-disabled-create"}, project.Ref, "Unavailable", nil, staff); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("new invitation of disabled employee: %v", err)
+	}
+	execute(command.SetAgentEnabled, owner, "enable", &disabled.Version, command.AgentInput{Ref: second.Ref, Enabled: true})
+	restored, err := service.ReadChatRoom(ctx, member, room.Ref, "")
+	if err != nil || len(restored.Room.LaunchableAgentRefs) != 2 || len(restored.Items) != 0 || restored.Room.Version != room.Version {
+		t.Fatalf("restored eligibility without membership change: %v", err)
+	}
 	file, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: "room-image-upload"}, platformrepo.ArtifactUpload{
 		ProjectRef: project.Ref, FileName: "input.txt", MediaType: "text/plain", SizeBytes: 4, Reader: strings.NewReader("data")})
 	if err != nil {
@@ -84,6 +103,7 @@ func TestChatRoomsComponent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ordinary: %v", err)
 	}
+	t.Run("original_attachment_revision", testChatRoomAttachmentRevision)
 	history, err := service.ReadChatRoom(ctx, member, room.Ref, "")
 	if err != nil || len(history.Items) != 1 || len(history.Items[0].Artifacts) != 1 || history.Items[0].Artifacts[0] != file.Ref {
 		t.Fatalf("gallery: %d %v", len(history.Items), err)
@@ -328,7 +348,7 @@ func TestChatRoomsComponent(t *testing.T) {
 		t.Fatalf("add viewer: %v", err)
 	}
 	limited, err := service.ReadChatRoom(ctx, viewer, room.Ref, "")
-	if err != nil || len(limited.Room.Agents) != 0 || len(limited.Items) != len(history.Items) {
+	if err != nil || len(limited.Room.Agents) != 0 || len(limited.Room.LaunchableAgentRefs) != 0 || len(limited.Items) != len(history.Items) {
 		t.Fatalf("project-only membership: %v, %d agents, %d messages", err, len(limited.Room.Agents), len(limited.Items))
 	}
 	for i, item := range limited.Items {
@@ -339,6 +359,24 @@ func TestChatRoomsComponent(t *testing.T) {
 			t.Fatal("catalog filtering changed the shared conversation")
 		}
 	}
+	reader, readerRef := previewAuthorityActor(t, ctx, repository, service, owner, "room-staff-reader", []string{"project.view", "agent.view"}, target)
+	version = int64(limited.Room.Version)
+	edited, err := service.ReplaceChatRoomMembers(ctx, owner, mutation("staff-reader"), room.Ref, []string{readerRef}, staff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version = int64(edited.Version)
+	observed, err := service.ReadChatRoom(ctx, reader, room.Ref, "")
+	if err != nil || len(observed.Room.Agents) != 2 || len(observed.Room.LaunchableAgentRefs) != 0 || len(observed.Items) != len(history.Items) {
+		t.Fatalf("read-only agent catalog must not imply launch: %v", err)
+	}
+	if _, err := service.SendChatRoomMessage(ctx, reader, mutation("no-launch"), room.Ref, "No launch", original, nil, ""); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("reply requires launch authority: %v", err)
+	}
+	if _, err := service.SendChatRoomMessage(ctx, reader, mutation("human-only"), room.Ref, "For everyone", "", nil, ""); err != nil {
+		t.Fatalf("human message requires no agent authority: %v", err)
+	}
+
 }
 
 // TestRoomTask preserves a complete user request even when quoting a long multiline answer.

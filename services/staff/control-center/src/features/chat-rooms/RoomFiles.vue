@@ -16,6 +16,7 @@ import { type createRoomGallery, roomImageLimit } from "./model";
 
 const props = defineProps<{
   refs: string[];
+  revisions?: Record<string, string> | undefined;
   projectRef: string;
   gallery: ReturnType<typeof createRoomGallery>;
 }>();
@@ -52,7 +53,11 @@ function discard(item: Item) {
   item.missing = true;
 }
 watch(
-  () => JSON.stringify([props.projectRef, props.refs]),
+  () =>
+    JSON.stringify([
+      props.projectRef,
+      props.refs.map((ref) => [ref, props.revisions?.[ref]]),
+    ]),
   async (_, __, onCleanup) => {
     const task = new AbortController();
     signal = task.signal;
@@ -77,7 +82,14 @@ watch(
         try {
           file = await readProjectArtifact(props.projectRef, ref, task.signal);
           task.signal.throwIfAborted();
-          if (!file.nextActions.includes("DOWNLOAD")) {
+          // Пока загружалась карточка, у файла могла смениться редакция.
+          // Не подменяем вложение новой версией даже при правах на обе.
+          if (
+            !file.nextActions.includes("DOWNLOAD") ||
+            (props.revisions !== undefined &&
+              (!props.revisions[ref] ||
+                props.revisions[ref] !== file.currentRevisionRef))
+          ) {
             discard(item);
             continue;
           }

@@ -4266,6 +4266,10 @@ export type ChatRoom = {
     canManage: boolean;
     users: Array<ChatRoomMember>;
     agents: Array<ChatRoomMember>;
+    /**
+     * Видимые сотрудники беседы, готовые принимать поручения от текущего пользователя. При отправке доступ проверяется повторно.
+     */
+    launchableAgentRefs?: Array<OpaqueRef>;
 };
 
 export type ChatRoomPage = {
@@ -4284,6 +4288,12 @@ export type ChatRoomMessage = {
     replyRef: string;
     mentions: Array<OpaqueRef>;
     artifacts: Array<OpaqueRef>;
+    /**
+     * Отправленная редакция каждого доступного вложения по ссылке на файл.
+     */
+    artifactRevisionRefs?: {
+        [key: string]: OpaqueRef;
+    };
     state: string;
 };
 

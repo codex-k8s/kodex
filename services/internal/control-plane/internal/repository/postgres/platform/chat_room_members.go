@@ -70,7 +70,7 @@ func roomWriteLock(ctx context.Context, tx pgx.Tx, current scope, key, operation
 
 // roomAudience validates every invited identity within the creator's current project scope.
 // roomAudience проверяет каждого адресата в текущей области проекта создателя.
-func roomAudience(ctx context.Context, tx pgx.Tx, current scope, project string, users, agents []string) ([]string, []string, error) {
+func roomAudience(ctx context.Context, tx pgx.Tx, current scope, project string, users, agents []string, retained []entity.ChatRoomMember) ([]string, []string, error) {
 	people, err := roomIDs(users)
 	if err != nil {
 		return nil, nil, err
@@ -90,7 +90,11 @@ func roomAudience(ctx context.Context, tx pgx.Tx, current scope, project string,
 	}
 	if len(staff) > 0 {
 		var count int
-		if err := tx.QueryRow(ctx, chatRoomAgents, current.organizationID, project, staff, current.actorID).Scan(&count); err != nil {
+		previous := make([]string, len(retained))
+		for i, agent := range retained {
+			previous[i] = agent.Ref
+		}
+		if err := tx.QueryRow(ctx, chatRoomAgents, current.organizationID, project, staff, current.actorID, previous).Scan(&count); err != nil {
 			return nil, nil, errs.ErrUnavailable
 		}
 		if count != len(staff) {
@@ -152,7 +156,7 @@ func (repository *Repository) CreateChatRoom(ctx context.Context, p value.Princi
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return empty, errs.ErrUnavailable
 	}
-	people, staff, err := roomAudience(ctx, tx, current, project, users, agents)
+	people, staff, err := roomAudience(ctx, tx, current, project, users, agents, nil)
 	if err != nil {
 		return empty, err
 	}
@@ -209,7 +213,7 @@ func (repository *Repository) ReplaceChatRoomMembers(ctx context.Context, p valu
 	if int64(rec.room.Version) != *m.ExpectedVersion {
 		return empty, errs.ErrVersionMismatch
 	}
-	people, staff, err := roomAudience(ctx, tx, current, rec.projectID, users, agents)
+	people, staff, err := roomAudience(ctx, tx, current, rec.projectID, users, agents, rec.room.Agents)
 	if err != nil {
 		return empty, err
 	}

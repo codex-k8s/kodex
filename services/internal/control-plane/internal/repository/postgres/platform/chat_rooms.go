@@ -60,6 +60,12 @@ var chatRoomReplace string
 //go:embed sql/chat_room_history.sql
 var chatRoomHistory string
 
+// chatRoomRevisions reads immutable references only for already authorized room files.
+// chatRoomRevisions получает неизменяемые ссылки только для уже разрешённых файлов беседы.
+//
+//go:embed sql/chat_room_revisions.sql
+var chatRoomRevisions string
+
 // chatRoomSent finds a sender-scoped message receipt.
 // chatRoomSent находит квитанцию отправителя.
 //
@@ -121,7 +127,7 @@ func selectRooms(ctx context.Context, tx pgx.Tx, current scope, project, room, c
 		c := &rec.room
 		var agents []string
 		var userNames, agentNames []*string
-		if err := rows.Scan(&c.Ref, &c.ProjectRef, &rec.projectID, &c.Title, &c.Version, &c.CanManage, &rec.userRefs, &agents, &rec.editKey, &rec.editDigest, &userNames, &agentNames); err != nil {
+		if err := rows.Scan(&c.Ref, &c.ProjectRef, &rec.projectID, &c.Title, &c.Version, &c.CanManage, &rec.userRefs, &agents, &rec.editKey, &rec.editDigest, &userNames, &agentNames, &c.LaunchableAgentRefs); err != nil {
 			return nil, errs.ErrUnavailable
 		}
 		c.Users = roomMembers(rec.userRefs, userNames)
@@ -257,8 +263,50 @@ func roomHistory(ctx context.Context, tx pgx.Tx, current scope, rec roomRecord, 
 		if err := filterArtifactReferences(ctx, tx, current, references, nil, nil, true); err != nil {
 			return entity.ChatRoomHistory{}, err
 		}
+		if err := pinRoomRevisions(ctx, tx, current.organizationID, rec.projectID, history.Items); err != nil {
+			return entity.ChatRoomHistory{}, err
+		}
 	}
 	return history, nil
+}
+
+// pinRoomRevisions binds the filtered message attachments to their exact revisions in the same snapshot.
+// pinRoomRevisions связывает прошедшие проверку вложения с точными редакциями в том же снимке.
+func pinRoomRevisions(ctx context.Context, tx pgx.Tx, tenant, project string, messages []entity.ChatRoomMessage) error {
+	var refs []string
+	for _, msg := range messages {
+		refs = append(refs, msg.Artifacts...)
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, chatRoomRevisions, tenant, project, refs)
+	if err != nil {
+		return errs.ErrUnavailable
+	}
+	defer rows.Close()
+	revisions := make(map[string]string, len(refs))
+	for rows.Next() {
+		var ref, revision string
+		if err := rows.Scan(&ref, &revision); err != nil {
+			return errs.ErrUnavailable
+		}
+		revisions[ref] = revision
+	}
+	if rows.Err() != nil {
+		return errs.ErrUnavailable
+	}
+	for i, msg := range messages {
+		pins := make(map[string]string, len(msg.Artifacts))
+		for _, ref := range msg.Artifacts {
+			if revisions[ref] == "" {
+				return errs.ErrUnavailable
+			}
+			pins[ref] = revisions[ref]
+		}
+		messages[i].ArtifactRevisionRefs = pins
+	}
+	return nil
 }
 
 // ReadChatRoom rechecks room and project membership for every page and every refresh.

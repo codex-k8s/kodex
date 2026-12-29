@@ -20437,6 +20437,12 @@ components:
         canManage: { type: boolean }
         users: { type: array, items: { $ref: "#/components/schemas/ChatRoomMember" } }
         agents: { type: array, items: { $ref: "#/components/schemas/ChatRoomMember" } }
+        launchableAgentRefs:
+          description: Видимые сотрудники беседы, готовые принимать поручения от текущего пользователя. При отправке доступ проверяется повторно.
+          type: array
+          maxItems: 500
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/OpaqueRef" }
     ChatRoomPage:
       type: object
       additionalProperties: false
@@ -20459,6 +20465,10 @@ components:
         replyRef: { type: string }
         mentions: { type: array, maxItems: 500, uniqueItems: true, items: { $ref: "#/components/schemas/OpaqueRef" } }
         artifacts: { type: array, maxItems: 500, uniqueItems: true, items: { $ref: "#/components/schemas/OpaqueRef" } }
+        artifactRevisionRefs:
+          description: Отправленная редакция каждого доступного вложения по ссылке на файл.
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/OpaqueRef" }
         state: { type: string }
     ChatRoomHistory:
       type: object

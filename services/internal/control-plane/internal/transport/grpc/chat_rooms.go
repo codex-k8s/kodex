@@ -26,6 +26,7 @@ func castChatRoom(v entity.ChatRoom) *controlplanev1.ChatRoom {
 	result.Title = v.Title
 	result.Version = v.Version
 	result.CanManage = v.CanManage
+	result.LaunchableAgentRefs = v.LaunchableAgentRefs
 	for _, item := range v.Users {
 		result.Users = append(result.Users, castChatRoomMember(item))
 	}
@@ -62,6 +63,7 @@ func castChatRoomMessage(v entity.ChatRoomMessage) *controlplanev1.ChatRoomMessa
 	result.ReplyRef = v.ReplyRef
 	result.Mentions = v.Mentions
 	result.Artifacts = v.Artifacts
+	result.ArtifactRevisionRefs = v.ArtifactRevisionRefs
 	result.State = v.State
 	return result
 }

@@ -48,6 +48,12 @@ async function gallery() {
   const props = reactive({
     gallery: shared,
     refs: ["one", "two", "three"],
+    revisions: {
+      one: "rev_one",
+      two: "rev_two",
+      three: "rev_three",
+      other: "rev_other",
+    },
     projectRef: "project",
   });
   let id = 0;
@@ -180,6 +186,10 @@ it("показывает десять снимков ответа, оставл�
   preview.mockClear();
   const files = Array.from({ length: 11 }, (_, i) => "image-" + String(i));
   props.refs = ["report", ...files];
+  Object.assign(
+    props.revisions,
+    Object.fromEntries(props.refs.map((ref) => [ref, "rev_" + ref])),
+  );
   await vi.waitFor(() =>
     expect(state.items.value.at(-1)?.file?.ref).toBe("image-10"),
   );
@@ -192,4 +202,21 @@ it("показывает десять снимков ответа, оставл�
       .filter((item) => !item.preview)
       .map((item) => item.file?.ref),
   ).toEqual(["report", "image-10"]);
+});
+
+it("не показывает новую редакцию вместо отправленной и освобождает старый адрес", async () => {
+  const { state, props, second, pending, delayed, revoke } = await gallery();
+  const old = second.preview;
+  props.revisions.two = "pinned_earlier_version";
+  pending.resolve(new Blob(["previous"]));
+  await delayed;
+  await vi.waitFor(() => expect(state.images.value).toHaveLength(2));
+  expect(state.items.value[1]).toMatchObject({ missing: true });
+  expect(state.items.value[1]?.file).toBeUndefined();
+  expect(state.current.value).toBeUndefined();
+  expect(revoke).toHaveBeenCalledWith(old);
+  expect(state.images.value.map((item) => item.file?.ref)).toEqual([
+    "one",
+    "three",
+  ]);
 });

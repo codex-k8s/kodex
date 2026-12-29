@@ -3149,6 +3149,7 @@ message ChatRoom {
   bool can_manage = 5;
   repeated ChatRoomMember users = 6;
   repeated ChatRoomMember agents = 7;
+  repeated string launchable_agent_refs = 8;
 }
 message ChatRoomPage {
   repeated ChatRoom items = 1;
@@ -3166,6 +3167,7 @@ message ChatRoomMessage {
   repeated string mentions = 8;
   repeated string artifacts = 9;
   string state = 10;
+  map<string, string> artifact_revision_refs = 11;
 }
 message ChatRoomHistory {
   ChatRoom room = 1;

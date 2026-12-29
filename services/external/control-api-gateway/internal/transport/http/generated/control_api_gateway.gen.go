@@ -15945,13 +15945,16 @@ type ChatResourceIconInput struct {
 
 // ChatRoom defines model for ChatRoom.
 type ChatRoom struct {
-	Agents     []ChatRoomMember `json:"agents"`
-	CanManage  bool             `json:"canManage"`
-	ProjectRef string           `json:"projectRef"`
-	Ref        string           `json:"ref"`
-	Title      string           `json:"title"`
-	Users      []ChatRoomMember `json:"users"`
-	Version    int32            `json:"version"`
+	Agents    []ChatRoomMember `json:"agents"`
+	CanManage bool             `json:"canManage"`
+
+	// LaunchableAgentRefs Видимые сотрудники беседы, готовые принимать поручения от текущего пользователя. При отправке доступ проверяется повторно.
+	LaunchableAgentRefs *[]OpaqueRef     `json:"launchableAgentRefs,omitempty"`
+	ProjectRef          string           `json:"projectRef"`
+	Ref                 string           `json:"ref"`
+	Title               string           `json:"title"`
+	Users               []ChatRoomMember `json:"users"`
+	Version             int32            `json:"version"`
 }
 
 // ChatRoomHistory defines model for ChatRoomHistory.
@@ -15969,16 +15972,18 @@ type ChatRoomMember struct {
 
 // ChatRoomMessage defines model for ChatRoomMessage.
 type ChatRoomMessage struct {
-	Artifacts  []OpaqueRef `json:"artifacts"`
-	AuthorName string      `json:"authorName"`
-	AuthorRef  string      `json:"authorRef"`
-	FromAgent  bool        `json:"fromAgent"`
-	Mentions   []OpaqueRef `json:"mentions"`
-	OccurredAt string      `json:"occurredAt"`
-	Ref        string      `json:"ref"`
-	ReplyRef   string      `json:"replyRef"`
-	State      string      `json:"state"`
-	Text       string      `json:"text"`
+	// ArtifactRevisionRefs Отправленная редакция каждого доступного вложения по ссылке на файл.
+	ArtifactRevisionRefs *map[string]OpaqueRef `json:"artifactRevisionRefs,omitempty"`
+	Artifacts            []OpaqueRef           `json:"artifacts"`
+	AuthorName           string                `json:"authorName"`
+	AuthorRef            string                `json:"authorRef"`
+	FromAgent            bool                  `json:"fromAgent"`
+	Mentions             []OpaqueRef           `json:"mentions"`
+	OccurredAt           string                `json:"occurredAt"`
+	Ref                  string                `json:"ref"`
+	ReplyRef             string                `json:"replyRef"`
+	State                string                `json:"state"`
+	Text                 string                `json:"text"`
 }
 
 // ChatRoomPage defines model for ChatRoomPage.

@@ -71,7 +71,7 @@ func roomAddressees(ctx context.Context, tx pgx.Tx, current scope, rec roomRecor
 		}
 	}
 	for _, ref := range ids {
-		if !slices.ContainsFunc(rec.room.Agents, func(agent entity.ChatRoomMember) bool { return agent.Ref == ref }) {
+		if !slices.Contains(rec.room.LaunchableAgentRefs, ref) {
 			return nil, "", errs.ErrNotFound
 		}
 	}
