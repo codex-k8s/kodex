@@ -157,6 +157,8 @@ import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import { hasStageResult } from "@/features/workboard/stage-result";
 import DecisionStageResult from "@/features/workboard/components/DecisionStageResult.vue";
+import ChatTextReview from "@/features/workboard/components/ChatTextReview.vue";
+import { useTextReview } from "@/features/workboard/text-review";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import {
   runtimeQueueMessage,
@@ -165,6 +167,7 @@ import {
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 const observedView = supportViewRef();
 const supportReadOnly = Boolean(observedView);
+const { reviewReady, markReview } = useTextReview();
 const verifiedBundleManifests = ref<Record<string, number>>({});
 function requiresBundleManifest(gate: OwnerGate): boolean {
   return (
@@ -2661,6 +2664,7 @@ async function decide(
   if (
     busy.value ||
     !validKubernetesChildGate(gate) ||
+    !reviewReady(gate) ||
     !gate.nextActions.includes("RESOLVE_GATE") ||
     !gate.allowedDecisions.includes(decision)
   )
@@ -3421,6 +3425,14 @@ onBeforeUnmount(() => {
                 <p v-if="gate.integrationIntent">
                   {{ gateDisplayQuestion(gate) }}
                 </p>
+                <ChatTextReview
+                  v-else-if="gate.textReview"
+                  :key="
+                    [gate.ref, gate.version, gate.textReview.sha256].join(':')
+                  "
+                  :gate="gate"
+                  @verified="markReview(gate, $event)"
+                />
                 <DecisionStageResult
                   v-else-if="hasStageResult(gate)"
                   :key="[gate.ref, gate.version].join(':')"
@@ -3457,7 +3469,9 @@ onBeforeUnmount(() => {
               />
               <div
                 v-if="
-                  !supportReadOnly && gate.nextActions.includes('RESOLVE_GATE')
+                  !supportReadOnly &&
+                  reviewReady(gate) &&
+                  gate.nextActions.includes('RESOLVE_GATE')
                 "
                 class="gate-response"
               >

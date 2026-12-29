@@ -2,6 +2,8 @@
 import { supportViewRef } from "@/shared/api/support-context";
 import { hasStageResult } from "@/features/workboard/stage-result";
 import DecisionStageResult from "@/features/workboard/components/DecisionStageResult.vue";
+import ChatTextReview from "@/features/workboard/components/ChatTextReview.vue";
+import { useTextReview } from "@/features/workboard/text-review";
 import KubernetesChildGatePanel from "@/features/workboard/components/KubernetesChildGatePanel.vue";
 import { validKubernetesChildGate } from "@/features/workboard/kubernetes-child-gate";
 import { useServerMessage } from "@/shared/ui/server-message";
@@ -85,6 +87,7 @@ import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 
 const supportReadOnly = Boolean(supportViewRef());
+const { reviewReady, markReview } = useTextReview();
 const verifiedBundleManifests = ref<Record<string, number>>({});
 function requiresBundleManifest(gate: OwnerGate): boolean {
   return (
@@ -708,6 +711,7 @@ async function decide(gate: OwnerGate): Promise<void> {
   if (
     !decision ||
     !validKubernetesChildGate(gate) ||
+    !reviewReady(gate) ||
     !gate.nextActions.includes("RESOLVE_GATE") ||
     !gate.allowedDecisions.includes(decision)
   )
@@ -1267,8 +1271,20 @@ const serverMessage = useServerMessage();
 
           <section class="decision-copy">
             <h3>{{ $t("decisions.fullQuestion") }}</h3>
+            <ChatTextReview
+              v-if="selected.gate.textReview"
+              :key="
+                [
+                  selected.gate.ref,
+                  selected.gate.version,
+                  selected.gate.textReview.sha256,
+                ].join(':')
+              "
+              :gate="selected.gate"
+              @verified="markReview(selected.gate, $event)"
+            />
             <DecisionStageResult
-              v-if="hasStageResult(selected.gate)"
+              v-else-if="hasStageResult(selected.gate)"
               :key="`${selected.gate.ref}:${selected.gate.version}`"
               :gate="selected.gate"
               :read="platform.readRunWorkspace"
@@ -1359,7 +1375,11 @@ const serverMessage = useServerMessage();
           </section>
 
           <div
-            v-if="!supportReadOnly && selected.canResolve"
+            v-if="
+              !supportReadOnly &&
+              selected.canResolve &&
+              reviewReady(selected.gate)
+            "
             ref="decisionResponse"
             class="decision-response"
           >

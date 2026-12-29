@@ -290,6 +290,11 @@ func (repository *Repository) recordRunToolCall(ctx context.Context, tx pgx.Tx, 
 			return commandOutcome{}, errs.ErrConflict
 		}
 	}
+	if payload.Tool == runtimecontract.TextReviewTool {
+		if err := validateTextReviewCall(ctx, tx, scope, lease, payload, previous); err != nil {
+			return commandOutcome{}, err
+		}
+	}
 	if payload.Tool == "get_workflow_catalog" {
 		if err := checkCatalogAttempt(ctx, tx, scope, lease, &payload, previous); err != nil {
 			return commandOutcome{}, err
@@ -421,6 +426,7 @@ func toolCapabilityMatches(tool, capability string, integration, configurationAs
 		return capability == ""
 	}
 	expected := map[string]string{
+		runtimecontract.TextReviewTool:      runtimecontract.TextReviewCapability,
 		runtimecontract.WorkspacePolicyTool: runtimecontract.ArtifactCapability,
 		"get_configuration_catalog":         "platform.configuration.read",
 		"get_integration_catalog":           "platform.integration.catalog",
@@ -2266,6 +2272,20 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 			payload.ResultSummary = "i18n:" + payload.PublicationRefusal
 		}
 	}
+	var textReview *entity.ChatTextReview
+	var reviewPurpose string
+	if payload.Success && stringMap(lease, "runID") == lockedRootID && stringMap(lease, "projectID") != "" {
+		textReview, reviewPurpose, err = captureChatTextReview(ctx, tx, scope, lease, payload.ResultSummary)
+		if err != nil {
+			if !errors.Is(err, errs.ErrInvalid) && !errors.Is(err, errs.ErrForbidden) {
+				return commandOutcome{}, err
+			}
+			payload.Success = false
+			payload.SafeErrorCode = runtimeInputInvalidCode
+			payload.ResultSummary = "i18n:CHAT_TEXT_REVIEW_UNAVAILABLE"
+			payload.Artifacts = nil
+		}
+	}
 	nodeState, runState, turnState := "SUCCEEDED", "RUNNING", "COMPLETED"
 	if !payload.Success {
 		nodeState, runState, turnState = "FAILED", "FAILED", "FAILED"
@@ -2473,7 +2493,7 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 			return commandOutcome{}, err
 		}
 	}
-	if payload.Success && humanGateAfter && !rootAlreadyTerminal {
+	if payload.Success && (humanGateAfter || textReview != nil) && !rootAlreadyTerminal {
 		gateNodeRef, _ := newRef("nod")
 		var gateNodeID string
 		if err := tx.QueryRow(ctx, queryRuntimeCompleteexecutionInsertRunNodesRefRootRunIdParentNodeId, gateNodeRef, scope.organizationID, lease["rootRunID"], lease["runID"], lease["nodeID"]).Scan(&gateNodeID); err != nil {
@@ -2485,7 +2505,12 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 		}
 		gateRef, _ := newRef("gat")
 		var gateID string
-		if err := tx.QueryRow(ctx, queryRuntimeCompleteexecutionInsertOwnerGatesRefProjectIdNodeId, pgx.StrictNamedArgs{
+		if textReview != nil {
+			if err := tx.QueryRow(ctx, queryTextReviewOpen, pgx.StrictNamedArgs{"gate_ref": gateRef, "organization_id": scope.organizationID,
+				"project_id": lease["projectID"], "root_run_id": lease["rootRunID"], "node_id": gateNodeID, "purpose": reviewPurpose, "review": asJSON(textReview)}).Scan(&gateID); err != nil {
+				return commandOutcome{}, serializableTransactionError(err, errs.ErrUnavailable)
+			}
+		} else if err := tx.QueryRow(ctx, queryRuntimeCompleteexecutionInsertOwnerGatesRefProjectIdNodeId, pgx.StrictNamedArgs{
 			"gate_ref":                 gateRef,
 			"organization_id":          scope.organizationID,
 			"project_id":               lease["projectID"],
@@ -2497,8 +2522,10 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 		}).Scan(&gateID); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}
-		if err := repository.enqueueGateInteractionDeliveries(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), gateID); err != nil {
-			return commandOutcome{}, err
+		if textReview == nil {
+			if err := repository.enqueueGateInteractionDeliveries(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), gateID); err != nil {
+				return commandOutcome{}, err
+			}
 		}
 		if _, err := tx.Exec(ctx, queryRuntimeCompleteexecutionUpdateRunsStateVersionUpdatedAt, lease["rootRunID"]); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable

@@ -1,8 +1,11 @@
 package httptransport
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"regexp"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
@@ -89,6 +92,18 @@ func validateOwnerGateProjection(gate map[string]any) error {
 	if err := validateWorkflowReworkGate(gate); err != nil {
 		return err
 	}
+	if review, present := gate["textReview"]; present {
+		if len(decisions) != 3 || !decisions["APPROVE"] || !decisions["REQUEST_CHANGES"] || !decisions["REJECT"] ||
+			gate["scopeKind"] != "PROJECT" || gate["integrationIntent"] != nil || gate["kubernetesChild"] != nil ||
+			gate["reworkPlan"] != nil || gate["expiresAt"] != nil || !validChatTextReview(review) {
+			return errOwnerGateShape
+		}
+		for _, raw := range consequences {
+			if raw.(map[string]any)["executesExternalEffect"] == true {
+				return errOwnerGateShape
+			}
+		}
+	}
 	value, exists := gate["integrationIntent"]
 	if !exists {
 		return nil
@@ -169,6 +184,34 @@ func validateOwnerGateProjection(gate map[string]any) error {
 		return errOwnerGateShape
 	}
 	return nil
+}
+
+// validChatTextReview checks the exact selector and any disclosed UTF-8 bytes before public projection.
+// validChatTextReview сверяет выбранную редакцию и раскрываемые байты UTF-8 перед выдачей клиенту.
+func validChatTextReview(value any) bool {
+	review, ok := value.(map[string]any)
+	if !ok {
+		return false
+	}
+	for _, field := range []string{"requestTurnRef", "sourceTurnRef", "sourceMessageRef"} {
+		ref, _ := review[field].(string)
+		if !fileTargetRef(ref) {
+			return false
+		}
+	}
+	revision, _ := review["revision"].(float64)
+	first, _ := review["firstLine"].(float64)
+	last, _ := review["lastLine"].(float64)
+	digest, _ := review["sha256"].(string)
+	if revision < 1 || first < 1 || last < first || last > 65536 || !validManagedDigest(digest) {
+		return false
+	}
+	if _, detailed := review["markdown"]; !detailed {
+		return true
+	}
+	text, _ := review["markdown"].(string)
+	hash := sha256.Sum256([]byte(text))
+	return len(text) <= 64<<10 && strings.TrimSpace(text) != "" && hex.EncodeToString(hash[:]) == digest
 }
 
 // gateText requires a UTF-8 string within inclusive rune-count bounds. It does not trim, localize

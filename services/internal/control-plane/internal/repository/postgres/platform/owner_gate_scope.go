@@ -31,7 +31,7 @@ var queryOwnerGateScope string
 // authority. Query failures дают Unavailable.
 func (repository *Repository) projectOwnerGateScope(ctx context.Context, runner queryRunner, current scope, gate *entity.OwnerGate, actorScoped bool) error {
 	var scopeKind, organizationRef, projectRef string
-	err := runner.QueryRow(ctx, queryOwnerGateScope, current.organizationID, gate.Ref).Scan(&scopeKind, &organizationRef, &projectRef)
+	err := runner.QueryRow(ctx, queryOwnerGateScope, current.organizationID, gate.Ref, nil).Scan(&scopeKind, &organizationRef, &projectRef)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errs.ErrNotFound
 	}
@@ -69,7 +69,7 @@ func (repository *Repository) authorizeOwnerGateCommand(ctx context.Context, tx 
 		return errs.ErrInvalid
 	}
 	var scopeKind, organizationRef, projectRef string
-	err := tx.QueryRow(ctx, queryOwnerGateScope, current.organizationID, payload.GateRef).Scan(&scopeKind, &organizationRef, &projectRef)
+	err := tx.QueryRow(ctx, queryOwnerGateScope, current.organizationID, payload.GateRef, current.actorID).Scan(&scopeKind, &organizationRef, &projectRef)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errs.ErrNotFound
 	}

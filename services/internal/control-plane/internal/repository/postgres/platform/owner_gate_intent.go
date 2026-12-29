@@ -48,8 +48,8 @@ func (repository *Repository) projectGateIntent(ctx context.Context, runner quer
 	if err := repository.projectOwnerGateScope(ctx, runner, current, gate, actorScoped); err != nil {
 		return err
 	}
-	var integration, delivery, completesRun bool
-	var scopeJSON, input, reworkJSON []byte
+	var integration, delivery, completesRun, textReview bool
+	var scopeJSON, input, reworkJSON, reviewJSON []byte
 	var inputDigest, risk, approval, definitionVersion, definitionDigest string
 	var approvalScopePaths []string
 	intent := &entity.IntegrationIntent{}
@@ -61,7 +61,7 @@ func (repository *Repository) projectGateIntent(ctx context.Context, runner quer
 		&gate.SourceAttachmentSetRef, &integration, &delivery, &completesRun,
 		&intent.ConnectionRef, &intent.ConnectionName, &intent.DefinitionKey, &intent.CapabilityKey, &intent.Operation,
 		&intent.EffectKey, &intent.ResourceKind, &scopeJSON, &intent.ResourceScopeDigest, &input, &inputDigest, &risk, &approval,
-		&definitionVersion, &definitionDigest, &approvalScopePaths, &gate.ResolutionKind, &reworkJSON,
+		&definitionVersion, &definitionDigest, &approvalScopePaths, &gate.ResolutionKind, &reworkJSON, &textReview, &reviewJSON,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errs.ErrNotFound
@@ -71,6 +71,30 @@ func (repository *Repository) projectGateIntent(ctx context.Context, runner quer
 	}
 	if err := projectWorkflowReworkPreview(gate, reworkJSON); err != nil {
 		return err
+	}
+	if textReview {
+		if integration || delivery || gate.ReworkPlan != nil || gate.ScopeKind != "PROJECT" {
+			return errs.ErrUnavailable
+		}
+		gate.SourceAttachmentSetRef = ""
+		gate.TextReview = nil
+		if actorScoped && reviewJSON != nil {
+			review, err := decodeChatTextReview(reviewJSON)
+			if err != nil {
+				return err
+			}
+			if len(modes) != 1 || modes[0] != kubernetesGatePreviewDetail {
+				review.Markdown = ""
+			}
+			gate.TextReview = review
+		} else {
+			gate.NextActions = nil
+		}
+		gate.DecisionConsequences = nil
+		for _, decision := range gate.AllowedDecisions {
+			gate.DecisionConsequences = append(gate.DecisionConsequences, entity.OwnerGateDecisionConsequence{Decision: decision, SafeSummary: "i18n:CHAT_TEXT_REVIEW_SCOPE"})
+		}
+		return nil
 	}
 	if actorScoped && gate.SourceAttachmentSetRef != "" {
 		tx, ok := runner.(pgx.Tx)

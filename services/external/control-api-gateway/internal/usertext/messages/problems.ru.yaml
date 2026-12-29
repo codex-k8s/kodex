@@ -306,6 +306,20 @@ RUN_COORDINATION_ROLE:
   other: Координация
 RUN_CANCELLED_BY_OWNER:
   other: Запуск отменён владельцем
+CAPABILITY_GATE_REQUEST_NAME:
+  other: "Согласование текста в чате"
+CAPABILITY_GATE_REQUEST_DESCRIPTION:
+  other: "Позволяет сотруднику отправить ответ или выбранные строки на решение автору чата. Решение принимает человек."
+CHAT_TEXT_REVIEW_TITLE:
+  other: "Согласование текста"
+CHAT_TEXT_REVIEW_SCOPE:
+  other: "Решение касается только показанного текста. После решения сотрудник продолжит этот чат. Для записи во внешнюю систему нужно отдельное разрешение."
+CHAT_TEXT_REVIEW_UNAVAILABLE:
+  other: "Не удалось подтвердить редакцию. Проверьте права и границы выбранного ответа."
+CHAT_TEXT_REVIEW_RESUMED:
+  other: "Решение по тексту принято. Сотрудник продолжит работу в чате."
+CHAT_TEXT_REVIEW_LINES:
+  other: "Строки"
 OWNER_GATE_REVIEW_TITLE:
   other: Проверить результат
 OWNER_GATE_REVIEW_PROMPT:

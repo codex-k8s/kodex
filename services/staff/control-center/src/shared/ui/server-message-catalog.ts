@@ -6,6 +6,28 @@ import {
 
 // Закрытый реестр безопасных сообщений владельца состояния: ru, en.
 export const serverTokenTranslations = {
+  CAPABILITY_GATE_REQUEST_NAME: [
+    "Согласование текста в чате",
+    "Chat text review",
+  ],
+  CAPABILITY_GATE_REQUEST_DESCRIPTION: [
+    "Позволяет сотруднику отправить ответ или выбранные строки на решение автору чата. Решение принимает человек.",
+    "Lets the employee submit a reply or selected lines to the chat author for a human decision.",
+  ],
+  CHAT_TEXT_REVIEW_TITLE: ["Согласование текста", "Text review"],
+  CHAT_TEXT_REVIEW_SCOPE: [
+    "Решение касается только показанного текста. После решения сотрудник продолжит этот чат. Для записи во внешнюю систему нужно отдельное разрешение.",
+    "The decision covers only the text shown. The employee will continue this chat after your decision. External changes require separate permission.",
+  ],
+  CHAT_TEXT_REVIEW_UNAVAILABLE: [
+    "Не удалось подтвердить редакцию. Проверьте права и границы выбранного ответа.",
+    "The revision could not be verified. Check permissions and the selected response range.",
+  ],
+  CHAT_TEXT_REVIEW_RESUMED: [
+    "Решение по тексту принято. Сотрудник продолжит работу в чате.",
+    "Decision recorded. The employee will continue in this chat.",
+  ],
+  CHAT_TEXT_REVIEW_LINES: ["Строки", "Lines"],
   RUNTIME_WAITING_SCHEDULER: [
     "В очереди. Планировщик пока не смог разместить задачу. Следующая проверка пройдёт автоматически.",
     "Queued. The scheduler could not place the task yet. The next check is automatic.",
@@ -1586,6 +1608,10 @@ export const serverTokenTranslations = {
 
 // Подписи известных платформенных прав не зависят от технического имени в API.
 const platformCapabilityMessageKeys = {
+  "platform.gate.request": {
+    name: "serverMessages.CAPABILITY_GATE_REQUEST_NAME",
+    description: "serverMessages.CAPABILITY_GATE_REQUEST_DESCRIPTION",
+  },
   "platform.artifact.manage": {
     name: "assistant.planEditor.capabilities.platform_artifact_manage",
     description: "serverMessages.CAPABILITY_ARTIFACT_MANAGE_DESCRIPTION",

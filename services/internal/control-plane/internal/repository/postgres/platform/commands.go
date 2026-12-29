@@ -3359,12 +3359,13 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 	}
 	var gateID, nodeID, rootRunID, projectID, projectRef, gateNodeRef string
 	var predecessorNodeID, predecessorNodeRef, predecessorRunID, sessionID, integrationInvocationID, integrationApprovalPolicy string
+	var reviewJSON []byte
 	var version int64
 	var allowed []string
 	err := tx.QueryRow(ctx, queryCommandsResolvegateSelectOwnerGatesOrganizationIdRefState, scope.organizationID, payload.GateRef).Scan(
 		&gateID, &nodeID, &rootRunID, &projectID, &projectRef, &version, &allowed, &gateNodeRef,
 		&predecessorNodeID, &predecessorNodeRef, &predecessorRunID, &sessionID,
-		&integrationInvocationID, &integrationApprovalPolicy,
+		&integrationInvocationID, &integrationApprovalPolicy, &reviewJSON,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return commandOutcome{}, errs.ErrAlreadyResolved
@@ -3452,7 +3453,7 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 	runState := "RUNNING"
 	if payload.Decision == "REJECT" {
 		nodeState = "FAILED"
-		if integrationInvocationID == "" {
+		if integrationInvocationID == "" && reviewJSON == nil {
 			runState = "FAILED"
 		}
 	} else if payload.Decision == "CANCEL" {
@@ -3520,10 +3521,17 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 			legacyRootClosed = true
 		}
 	}
-	if payload.Decision == "REQUEST_CHANGES" && legacyRework == nil {
+	if payload.Decision == "REQUEST_CHANGES" && legacyRework == nil || reviewJSON != nil {
 		comment := strings.TrimSpace(payload.Comment)
-		if comment == "" {
+		if comment == "" && payload.Decision == "REQUEST_CHANGES" {
 			return commandOutcome{}, errs.ErrInvalid
+		}
+		if reviewJSON != nil {
+			review, err := decodeChatTextReview(reviewJSON)
+			if err != nil {
+				return commandOutcome{}, err
+			}
+			comment = chatTextReviewFeedback(payload.GateRef, payload.Decision, review, comment)
 		}
 		turnRef, err := newRef("trn")
 		if err != nil {
@@ -3606,7 +3614,11 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 	if err != nil {
 		return commandOutcome{}, err
 	}
-	if payload.Decision == "REQUEST_CHANGES" {
+	if reviewJSON != nil {
+		if _, err := repository.emitRunEvent(ctx, tx, scope, projectID, rootRunID, predecessorNodeRef, "TURN_QUEUED", predecessorNodeRef, "", payload.GateRef, "", "i18n:CHAT_TEXT_REVIEW_RESUMED", "RUNNING", "QUEUED"); err != nil {
+			return commandOutcome{}, err
+		}
+	} else if payload.Decision == "REQUEST_CHANGES" {
 		if _, err := repository.emitRunEvent(ctx, tx, scope, projectID, rootRunID, predecessorNodeRef, "NODE_STATE_CHANGED", predecessorNodeRef, "", "", "", "i18n:OWNER_CHANGES_QUEUED", "RUNNING", "QUEUED"); err != nil {
 			return commandOutcome{}, err
 		}

@@ -89,7 +89,7 @@ func (authority capabilityAuthority) capabilityAllowed(key string, runtime bool)
 		resourceKind, resourceRef, permissions = "PROJECT", authority.projectRef, []string{"project.manage"}
 	case "platform.agent.manage":
 		resourceKind, resourceRef, permissions = "AGENT", authority.agentRef, []string{"agent.manage"}
-	case "platform.run.launch", "platform.run.delegate":
+	case "platform.run.launch", "platform.run.delegate", "platform.gate.request":
 		resourceKind, resourceRef, permissions = "AGENT", authority.agentRef, []string{"agent.launch"}
 	case "platform.gate.resolve":
 		resourceKind, permissions = "OWNER_GATE", []string{"gate.resolve"}

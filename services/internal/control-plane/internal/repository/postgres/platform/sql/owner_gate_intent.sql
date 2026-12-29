@@ -20,7 +20,11 @@ SELECT COALESCE(source.ref,''),
        (SELECT history.value->'reworkPlan' FROM jsonb_array_elements(root.workflow_exception_history) history(value)
         WHERE history.value->>'gateId'=gate.id::text AND history.value->>'gateRef'=gate.ref
             AND history.value->>'kind'='UPSTREAM_REWORK'
-            AND history.value->'reworkPlan'->>'schema'='kodex.workflow-upstream-rework.v1')
+            AND history.value->'reworkPlan'->>'schema'='kodex.workflow-upstream-rework.v1'),
+       gate.text_review IS NOT NULL, CASE WHEN $5::boolean AND gate.text_review IS NOT NULL AND
+         control_plane.catalog_resource_visible(gate.organization_id,$4::uuid,'gate.resolve','OWNER_GATE',
+           gate.id,gate.project_id,root.initiated_by,jsonb_build_object('PROJECT',gate.project_id::text,'RUN',gate.root_run_id::text),statement_timestamp())
+           THEN gate.text_review END
 FROM control_plane.owner_gates gate
 JOIN control_plane.runs root ON root.id=gate.root_run_id AND root.organization_id=gate.organization_id
 JOIN control_plane.run_nodes node ON node.id=gate.node_id AND node.organization_id=gate.organization_id

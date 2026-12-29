@@ -306,6 +306,20 @@ RUN_COORDINATION_ROLE:
   other: Coordination
 RUN_CANCELLED_BY_OWNER:
   other: Run cancelled by owner
+CAPABILITY_GATE_REQUEST_NAME:
+  other: "Chat text review"
+CAPABILITY_GATE_REQUEST_DESCRIPTION:
+  other: "Lets the employee submit a reply or selected lines to the chat author for a human decision."
+CHAT_TEXT_REVIEW_TITLE:
+  other: "Text review"
+CHAT_TEXT_REVIEW_SCOPE:
+  other: "The decision covers only the text shown. The employee will continue this chat after your decision. External changes require separate permission."
+CHAT_TEXT_REVIEW_UNAVAILABLE:
+  other: "The revision could not be verified. Check permissions and the selected response range."
+CHAT_TEXT_REVIEW_RESUMED:
+  other: "Decision recorded. The employee will continue in this chat."
+CHAT_TEXT_REVIEW_LINES:
+  other: "Lines"
 OWNER_GATE_REVIEW_TITLE:
   other: Review the result
 OWNER_GATE_REVIEW_PROMPT:

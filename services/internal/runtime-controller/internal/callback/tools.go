@@ -1187,6 +1187,19 @@ func assistantExecutionTargetBranches(agentRef map[string]any) []map[string]any 
 	}
 }
 
+// textReviewTool selects existing chat text without accepting any replacement content or decision.
+// textReviewTool выбирает текст чата без передачи замены или решения сотрудником.
+func textReviewTool() map[string]any {
+	return map[string]any{
+		"name":        runtimecontract.TextReviewTool,
+		"description": "Only when the user asks for human review of a text proposal, call once before finishing. CURRENT_FINAL selects your forthcoming final Markdown. Put only the proposal there. PREVIOUS_FINAL selects the preceding completed employee reply in this chat without retyping it. To exclude recommendations select only the requested inclusive line range, first_line and last_line as positive decimal strings. Do not guess the range. Purpose explains what is being reviewed. No external action is authorized.",
+		"inputSchema": objectSchema([]string{"purpose", "source"}, map[string]any{
+			"purpose": stringSchema(1, 240), "source": enumSchema("CURRENT_FINAL", "PREVIOUS_FINAL"),
+			"first_line": stringSchema(1, 5), "last_line": stringSchema(1, 5),
+		}),
+	}
+}
+
 // objectSchema returns a closed object descriptor retaining the supplied properties
 // map and nonnil required slice; nil is normalized to an empty JSON array for
 // strict MCP clients. It performs no argument validation or defensive copy.

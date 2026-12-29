@@ -373,7 +373,7 @@ func (server *Server) GetOwnerGate(w http.ResponseWriter, r *http.Request, ref g
 		writeRPCProblem(w, err)
 		return
 	}
-	if response.GetGate() == nil || response.Gate.Ref != ref {
+	if response.GetGate() == nil || response.Gate.Ref != ref || (response.Gate.TextReview != nil && response.Gate.TextReview.Markdown == "") {
 		writeLocalProblem(w, http.StatusBadGateway, "INVALID_UPSTREAM_RESPONSE", false)
 		return
 	}
