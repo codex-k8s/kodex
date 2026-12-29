@@ -139,7 +139,7 @@ class ObservationTests(unittest.TestCase):
 
 
 class InstallerTests(unittest.TestCase):
-    def installer_fixture(self, directory, *, interruption=''):
+    def installer_fixture(self, directory, *, interruption='', desktop_environment=None):
         source = Path(__file__).resolve().parent
         installer = directory / 'tools' / 'install'
         installer.mkdir(parents=True)
@@ -229,6 +229,9 @@ if script == 'installation_parked_queue.py':
     history = log.read_text().splitlines() if log.exists() else []
     with log.open('a') as output:
         output.write('queue:verify\n')
+    if os.environ.get('QUEUE_FIXTURE_NATIVE'):
+        real = Path(os.environ['PYTHONPATH']) / script
+        os.execv(sys.executable, [sys.executable, '-B', str(real), *args[1:]])
     if history.count('queue:verify') + 1 == int(os.environ['QUEUE_FIXTURE_FAIL_CHECK']):
         sys.exit('PARKED_QUEUE_CHANGED')
     print('{"status":"PARKED_QUEUE_VERIFIED","parkedRoots":1}')
@@ -249,8 +252,18 @@ elif script == 'portable_state.py' and args[1] in ('inventory','apply') and os.e
         current = state.get(desired)
         portable_state.verify_resource(desired, current)
         portable_state.verify_workload_ready(current)
+        if os.environ.get('QUEUE_FIXTURE_NATIVE'):
+            Path(os.environ['QUEUE_FIXTURE_STATE']).write_text(json.dumps(current))
         with Path(os.environ['QUEUE_FIXTURE_LOG']).open('a') as output:
             output.write('gateway:ready\n')
+elif script == 'portable_state.py' and args[1] == 'readback' and os.environ.get('QUEUE_FIXTURE_NATIVE'):
+    import portable_state
+    desired = json.loads(Path(args[args.index('--render') + 1]).read_bytes())
+    current = json.loads(Path(os.environ['QUEUE_FIXTURE_STATE']).read_bytes())
+    portable_state.verify_resource(desired, current)
+    portable_state.verify_workload_ready(current)
+    with Path(os.environ['QUEUE_FIXTURE_LOG']).open('a') as output:
+        output.write('gateway:readback\n')
 elif script == 'portable_state.py' and args[1] == 'inventory':
     Path(args[args.index('--inventory') + 1]).write_text('{}')
 elif script not in {
@@ -293,8 +306,21 @@ elif script not in {
             'QUEUE_FIXTURE_DIR': str(directory), 'QUEUE_FIXTURE_LOG': str(log),
             'QUEUE_FIXTURE_RENDER_SHA': render_sha,
             'QUEUE_FIXTURE_INTERRUPTION': interruption,
+            'QUEUE_FIXTURE_NATIVE': '',
             'QUEUE_FIXTURE_STATE': str(directory / 'prepared-release-serving'),
         }
+        if desktop_environment is not None:
+            # В изолированной парной проверке очередь читает штатный CLI.
+            # Подменён только клиент Kubernetes и окружение одного выпуска.
+            self.assertEqual(interruption, 'image-patch-timeout')
+            self.assertEqual(source, Path('/src/tools/install'))
+            self.assertEqual(shutil.which('kubectl'), '/fixture/kubectl')
+            environment['QUEUE_FIXTURE_NATIVE'] = '1'
+            desktop_environment.update({k: v for k, v in environment.items()
+                                        if k.startswith('QUEUE_FIXTURE_') or k in ('PATH', 'PYTHONPATH')})
+            (binaries / 'kubectl').unlink()
+            shutil.copy2(source.parents[1] / 'install.sh', directory / 'install.sh')
+            (installer / 'portable-release.sh').chmod(0o700)
 
         def invoke(action='upgrade', *, fail_check=0, recover=False, extra=(), wizard_readback=False, wizard_upgrade=False):
             arguments = [
