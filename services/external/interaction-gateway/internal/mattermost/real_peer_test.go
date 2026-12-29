@@ -176,6 +176,7 @@ func TestLocalMattermostPeer(t *testing.T) {
 	adapter.proxy = proxyURL
 	verified := make(chan string, 64)
 	var providerWrites, tls13Writes atomic.Int64
+	var loseCreatedResponse atomic.Bool
 	adapter.newTransport = func(endpoint *url.URL) http.RoundTripper {
 		transport := adapter.defaultTransport(endpoint).(*http.Transport)
 		transport.Proxy = http.ProxyURL(proxyURL)
@@ -196,6 +197,12 @@ func TestLocalMattermostPeer(t *testing.T) {
 			}
 			if write && err == nil && response.TLS != nil && response.TLS.Version == tls.VersionTLS13 {
 				tls13Writes.Add(1)
+				// Скрываем только первый ответ о созданном посте. Сам запрос и
+				// запись в Mattermost проходят по штатному защищённому пути.
+				if request.URL.Path == "/api/v4/posts" && response.StatusCode == http.StatusCreated && loseCreatedResponse.CompareAndSwap(true, false) {
+					response.Body.Close()
+					return nil, io.ErrUnexpectedEOF
+				}
 			}
 			return response, err
 		})
@@ -298,6 +305,47 @@ func TestLocalMattermostPeer(t *testing.T) {
 				t.Fatal("duplicate delivery, missing exact provider post or missing adapter TLS 1.3 evidence")
 			}
 			t.Log("Exact post persisted once and all adapter writes negotiated TLS 1.3")
+			t.Run("lost_response", func(t *testing.T) {
+				// После проверки назначения отправляем отдельное событие запуска
+				// в установленный канал. Допуск владельца остаётся одноразовым.
+				snap.EventType, snap.RunRef = "FINISHED", "run_lost_"+audience
+				snap.BotUserID, snap.TeamID, snap.ChannelID = bot.UserID, team.ID, received.GetChannelId()
+				digest, err = integrationpackage.MattermostNotificationDigest(snap)
+				if err != nil {
+					t.Fatal("invalid finished notification pin")
+				}
+				pin := claim.MattermostNotification
+				pin.EventType, pin.RunRef, pin.InputDigest = snap.EventType, snap.RunRef, digest
+				pin.BotUserId, pin.TeamId, pin.ChannelId = snap.BotUserID, snap.TeamID, snap.ChannelID
+				claim.DeliveryRef, claim.Lease.Ref = "delivery_lost_"+audience, "lease_lost_"+audience
+				calls = 0
+				writesBefore, tls13Before := providerWrites.Load(), tls13Writes.Load()
+				loseCreatedResponse.Store(true)
+				defer loseCreatedResponse.Store(false)
+				receipt, sendErr := adapter.DeliverNotification(t.Context(), claim, begin)
+				success, code := Outcome(sendErr)
+				if loseCreatedResponse.Load() || calls != 1 || receipt != nil || success || code != "INTERACTION_UNAVAILABLE" || ConfirmedNoEffect(sendErr) {
+					t.Fatal("lost response did not produce an uncertain outcome without a receipt")
+				}
+				if replay, replayErr := adapter.DeliverNotification(t.Context(), claim, begin); !errors.Is(replayErr, ErrNotificationNotAdmitted) || replay != nil || calls != 2 {
+					t.Fatal("repeated admission was not rejected after response loss")
+				}
+				var history struct {
+					Posts map[string]peerPost `json:"posts"`
+				}
+				call("GET", "/channels/"+snap.ChannelID+"/posts", nil, access.Token, http.StatusOK, &history)
+				want := "Work finished.\n\n[Open in Kodex](https://control.example.test/projects/prj_fixture/runs/" + snap.RunRef + "?chat=1)"
+				count := 0
+				for id, post := range history.Posts {
+					if post.Message == want && post.User == bot.UserID && post.Channel == snap.ChannelID && post.Root == "" && id != "" && post.ID == id {
+						count++
+					}
+				}
+				if count != 1 || providerWrites.Load() != writesBefore+1 || tls13Writes.Load() != tls13Before+1 {
+					t.Fatal("response loss produced a duplicate or missing provider post")
+				}
+				t.Log("Lost HTTP 201, uncertain outcome, replay denied, one TLS 1.3 write and one persisted post verified")
+			})
 		})
 	}
 	peer := peerChannel{adapter: adapter, credential: credential, base: "https://" + hostname, channel: channel.ID, team: team.ID, bot: bot.UserID, author: admin.ID, verified: verified}
