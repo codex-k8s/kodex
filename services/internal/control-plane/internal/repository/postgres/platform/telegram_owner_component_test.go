@@ -372,6 +372,23 @@ func TestTelegramSubscriptionOwnerComponent(t *testing.T) {
 	unknown := command.Command{Kind: command.CompleteInteractionDelivery, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "telegram-provider-unknown"}, Payload: command.InteractionDeliveryInput{
 		DeliveryRef: freshBegin.DeliveryRef, LeaseRef: freshBegin.LeaseRef, Fence: freshBegin.Fence, Generation: freshBegin.Generation, InputDigest: freshBegin.InputDigest,
 		UnknownOutcome: true, SafeErrorCode: "TELEGRAM_OUTCOME_UNKNOWN"}}
+	// An admitted send cannot return to preflight or refund quota on ambiguous provider evidence.
+	// Начатая отправка не может вернуться к предварительной проверке или вернуть квоту по неоднозначному ответу.
+	for _, code := range []string{"TELEGRAM_PREFLIGHT_UNAVAILABLE", "TELEGRAM_OUTCOME_UNKNOWN", "TELEGRAM_RATE_LIMITED"} {
+		invalid := unknown
+		invalid.Mutation.IdempotencyKey = "telegram-contradiction-" + strings.ToLower(code)
+		payload := unknown.Payload.(command.InteractionDeliveryInput)
+		payload.UnknownOutcome = false
+		payload.ConfirmedNoEffect = true
+		payload.SafeErrorCode = code
+		invalid.Payload = payload
+		if _, err := service.Execute(ctx, invalid); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("contradictory completion after Begin accepted for %s: %v", code, err)
+		}
+	}
+	if err := pool.QueryRow(ctx, telegramSubscriptionCountersFixture, subscription.Ref).Scan(&used, &rate, &subscriptionVersion, &enabled); err != nil || used != 1 {
+		t.Fatal("invalid completion refunded a possible send", err)
+	}
 	if result, err := service.Execute(ctx, unknown); err != nil || stringMap(result.Runtime, "state") != "UNKNOWN_OUTCOME" {
 		t.Fatal("possible send did not remain terminal unknown", err)
 	}

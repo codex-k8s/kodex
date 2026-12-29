@@ -4,7 +4,7 @@ title: Ограниченные исходящие уведомления Telegr
 type: operations
 status: approved
 owner: developer
-version: 1.0.25
+version: 1.0.26
 updated: 2026-12-29
 ---
 
@@ -179,7 +179,8 @@ WebSocket. Gateway объявляет поддержку в `SESSION_READY`. П�
 | Claim → Begin | Атомарно проверяются текущие полномочия и ограничения, резервируется quota, фиксируются effect-start и exact input digest. Повтор Begin не разрешает ещё один send |
 | Quiet/rate/expiry/revoke до Begin | Внешнего эффекта нет. Задержка ограничена owner queue; expiry/revoke закрывают intent. Текущие project/connection/subscription/grant проверяются повторно, cached receipt не выдаёт authority |
 | Provider success → complete | Сохраняются exact Telegram receipt и terminal success, lease закрывается. Подписка и её grant сохраняют прежние срок и оставшийся лимит; Lost completion ACK восстанавливается owner readback/повтором completion, а не send |
-| Проверенный429 | Только валидный Bot API envelope с bounded retry_after доказывает no-effect. Owner может назначить bounded следующую attempt с новыми lease/fence и всеми свежими проверками |
+| Сбой предварительной проверки | До Begin код `TELEGRAM_PREFLIGHT_UNAVAILABLE` допускает ограниченный повтор. После Begin владелец сверяет отметку начала отправки под блокировкой и отклоняет этот код. Противоречивое подтверждение отсутствия эффекта, включая UNKNOWN и 429 без задержки, не меняет ни аренду, ни квоту. Без корректной квитанции истечение аренды после Begin оставляет UNKNOWN |
+| Проверенный 429 | Только валидный Bot API envelope с bounded retry_after доказывает no-effect. Owner может назначить bounded следующую attempt с новыми lease/fence и всеми свежими проверками |
 | Иной подтверждённый provider rejection | No-effect фиксируется закрытым кодом. Не применяется другой bot/chat/topic; migration/permission отказ требует явного исправления настройки |
 | Transport failure/неверный success после dispatch | UNKNOWN_OUTCOME, без автоматического retry send. Telegram не предоставляет универсальную idempotency для sendMessage; exactly-once не обещается |
 | Lease expiry после Begin | Возможный эффект сохраняется как UNKNOWN, старый lease отзывается. Новый credential либо idempotency key не разрешает повтор этого intent |
