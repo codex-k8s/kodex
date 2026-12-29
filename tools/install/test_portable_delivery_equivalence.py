@@ -1,10 +1,14 @@
 """Две штатные точки входа поставки на одних и тех же временных файлах."""
 
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -14,6 +18,7 @@ import portable_restore_targets as targets
 import portable_wizard as wizard
 import test_portable_restore_targets as target_fixture
 import test_portable_wizard as plan_fixture
+from test_portable_session_watch import CONNECTION, PRIVATE
 import test_portable_release_acquisition as signed
 from test_portable_gui import NetworkTools, descendants
 
@@ -35,7 +40,7 @@ class DeliveryEquivalence(NetworkTools, unittest.TestCase):
 
         self.in_desktop(drive)
 
-    def invoke(self, name, confirm=None):
+    def invoke(self, name, confirm=None, expected=()):
         button = self.controls[name]
         self.assertTrue(button.winfo_viewable() and button.instate(("!disabled",)), name)
         with patch("tkinter.messagebox.askokcancel", return_value=bool(confirm)) as dialog:
@@ -43,6 +48,9 @@ class DeliveryEquivalence(NetworkTools, unittest.TestCase):
             self.assertEqual(dialog.call_count, int(confirm is not None))
             if confirm is not None:
                 self.assertEqual(dialog.call_args.kwargs["default"], "cancel")
+                for value in expected:
+                    self.assertIn(value, dialog.call_args.args[1])
+                self.assertFalse(PRIVATE in dialog.call_args.args[1])
                 if not confirm:
                     return
             self.assertTrue(button.instate(("disabled",)))
@@ -53,6 +61,7 @@ class DeliveryEquivalence(NetworkTools, unittest.TestCase):
                 self.assertLess(time.monotonic(), deadline)
                 self.window.update()
                 time.sleep(0.01)
+            self.assertFalse(PRIVATE in self.status.cget("text"))
             return self.status.cget("text")
 
     def test_plan_external(self):
@@ -89,6 +98,142 @@ class DeliveryEquivalence(NetworkTools, unittest.TestCase):
         self.page("Установка", exercise)
         self.assertFalse((fixture.state / "preimage").exists())
         self.assertFalse(Path(config["kubeconfig"]).exists())
+
+        # После реального плана обе стороны заново проходят допуск и применение
+        # с одинаковыми исходными файлами и независимыми журналами попыток.
+        context = config["context"]
+        connection = CONNECTION | {"current-context": context, "contexts": [CONNECTION["contexts"][0] | {"name": context}]}
+        wizard.write_json(Path(config["kubeconfig"]), connection)
+        Path(config["oidc_ca_file"]).write_text("synthetic-ca")
+        profile = fixture.state / filename
+        cli = self.install_attempt(profile, config, plan, "cli")
+        gui = self.install_attempt(profile, config, plan, "gui")
+        self.assertEqual(cli, gui)
+
+    def install_attempt(self, profile, config, plan, channel):
+        state = profile.parent / channel
+        state.mkdir(mode=0o700)
+        preflight = state / "preflight.json"
+        marker = state / "preimage/apply-started.sha256"
+        calls = []
+        denied = True
+        cluster = plan_fixture.CLUSTER
+        connection = Path(config["kubeconfig"]).read_bytes()
+
+        def kubectl(pinned, *args):
+            self.assertEqual(Path(pinned["kubeconfig"]).read_bytes(), connection)
+            if args == ("config", "view", "--minify", "--flatten", "--raw", "-o", "json"):
+                return connection
+            self.assertNotEqual(pinned["kubeconfig"], config["kubeconfig"])
+            if denied:
+                raise wizard.Rejected("KUBERNETES_READ_FAILED")
+            if args[:2] == ("get", "namespace"):
+                uid = {"kube-system": cluster, "kodex-system": plan_fixture.NAMESPACE}[args[2]]
+                return json.dumps(dict(kind="Namespace", metadata=dict(name=args[2], uid=uid))).encode()
+            if args in (("get", "storageclasses", "-o", "json"), ("get", "nodes", "-o", "json")):
+                return b'{"kind":"List","items":[]}'
+            self.assertEqual(args[:3], ("-n", "kodex-system", "get"))
+            return b'{}' if marker.exists() else b''
+
+        def native(args, *, stdout, **options):
+            # Граница настоящего дочернего install.sh. Даже при ошибке теста
+            # вызов с неизвестным режимом не передаётся внешней программе.
+            def flag(key):
+                self.assertEqual(args.count(key), 1)
+                return args[args.index(key)+1]
+            self.assertEqual(args[:2], [str(wizard.ROOT / "install.sh"), "--portable-release"])
+            self.assertEqual(flag("--render-sha256"), plan["renderSHA256"])
+            self.assertFalse(PRIVATE in " ".join(args))
+            mode = flag("--mode")
+            if mode != "plan":
+                self.assertEqual(flag("--expected-cluster-uid"), plan_fixture.CLUSTER)
+                self.assertEqual(flag("--context"), config["context"])
+                self.assertNotEqual(flag("--kubeconfig"), config["kubeconfig"])
+                self.assertEqual(Path(flag("--kubeconfig")).read_bytes(), connection)
+                calls.append(mode)
+            if mode == "plan":
+                stdout.write(json.dumps(plan).encode())
+            elif mode == "preflight-install":
+                stdout.write(json.dumps(dict(status="PREFLIGHT_PASSED", renderSHA256=plan["renderSHA256"])).encode())
+            else:
+                self.assertEqual(flag("--expected-installation-namespace"), plan_fixture.NAMESPACE)
+                if mode == "apply":
+                    self.assertEqual(Path(flag("--preimage-directory")), marker.parent)
+                    marker.parent.mkdir(mode=0o700)
+                    marker.touch(mode=0o600, exist_ok=False)
+                    marker.write_text(plan["renderSHA256"] + "\n")
+                else:
+                    self.assertEqual(mode, "readback")
+                    self.assertTrue(marker.exists())
+            return nullcontext(SimpleNamespace(wait=lambda: int(mode == "apply")))
+
+        def cli(phase, error=None):
+            args = ["portable_wizard.py", "--state-directory", str(state), "--config", str(profile), "--phase", phase]
+            out, err = io.StringIO(), io.StringIO()
+            mask = os.umask(0o077)
+            try:
+                with patch.object(sys, "argv", args), redirect_stdout(out), redirect_stderr(err):
+                    result = wizard.main()
+            finally:
+                os.umask(mask)
+            self.assertFalse(PRIVATE in out.getvalue() + err.getvalue())
+            self.assertEqual(result, int(error is not None))
+            if error:
+                self.assertIn(error, err.getvalue())
+                self.assertFalse(out.getvalue())
+                return
+            return json.loads(out.getvalue())["status"]
+
+        def desktop_attempt():
+            nonlocal denied, cluster
+            self.fill("Рабочий каталог (0700)", state)
+            self.fill("Готовый installation.json", profile)
+            check, apply = desktop.ACTIONS["preflight"], desktop.ACTIONS["apply"]
+            if marker.exists():
+                self.assertIn("Готово", self.invoke(check))
+                self.assertIn("Состояние проверено", self.invoke(apply, True, preview))
+                return
+            self.assertIn("права оператора", self.invoke(check))
+            self.assertFalse(preflight.exists())
+            self.assertTrue(self.controls[apply].instate(("disabled",)))
+            denied = False
+            self.assertIn("Готово", self.invoke(check))
+            self.invoke(apply, False, preview)
+            self.assertFalse(marker.exists())
+            cluster = plan_fixture.NAMESPACE
+            self.assertIn("Сверьте целевой кластер", self.invoke(apply, True, preview))
+            self.assertFalse(marker.exists())
+            self.assertTrue(self.controls[apply].instate(("disabled",)))
+            cluster = plan_fixture.CLUSTER
+            self.assertIn("Готово", self.invoke(check))
+            self.assertIn("Проверьте профиль", self.invoke(apply, True, preview))
+            self.assertTrue(marker.exists())
+            self.assertTrue(self.controls[apply].instate(("disabled",)))
+
+        preview = (desktop.CONFIRM["apply"], plan_fixture.CLUSTER, plan["renderSHA256"])
+        with patch.object(wizard, "kubectl_bytes", side_effect=kubectl), patch.object(subprocess, "Popen", side_effect=native):
+            if channel == "cli":
+                cli("preflight", "KUBERNETES_READ_FAILED")
+                self.assertFalse(preflight.exists())
+                denied = False
+                self.assertEqual(cli("preflight"), "PREFLIGHT_PASSED")
+                cluster = plan_fixture.NAMESPACE
+                cli("apply", "PREFLIGHT_TARGET_MISMATCH")
+                self.assertFalse(marker.exists())
+                cluster = plan_fixture.CLUSTER
+                cli("apply", "APPLY_FAILED")
+                self.assertTrue(marker.exists())
+                self.assertEqual(cli("apply"), "READ_BACK")
+            else:
+                self.page("Установка", desktop_attempt)
+                self.page("Установка", desktop_attempt)
+        self.assertEqual(calls, ["preflight-install", "apply", "readback"])
+        self.assertEqual(marker.read_text().strip(), plan["renderSHA256"])
+        for path in state.rglob("*"):
+            if path.is_file():
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertFalse(PRIVATE.encode() in path.read_bytes())
+        return preflight.read_bytes(), marker.read_bytes()
 
     def test_acquire_and_stage(self):
         fixture = signed.SignedFixture(self)
