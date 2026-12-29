@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	port "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
@@ -99,8 +102,11 @@ func assertPersonalJiraResourcePermissions(t *testing.T, ctx context.Context, re
 	}
 	_, _, gateway := resolveIntegrationEffectTestPrincipals(t, ctx, repository)
 	rpc := personalRuntimeRPCClient(t, workers)
-	before := strings.Repeat("строка\n", 450) + "конец исходника"
-	after := "||Поле||Значение||\n|ссылка|[Документ|https://example.invalid]|\n* Пункт\n" + strings.Repeat("строка\n", 450) + "конец новой редакции"
+	before := strings.Repeat("A & B ", 5300) + "конец исходника"
+	before += strings.Repeat("Z", 32768-len(before))
+	after := "||Поле||Значение||\n|ссылка|[Документ|https://example.invalid]|\n* Пункт 🟢\nконец новой редакции"
+	after += strings.Repeat("Z", 16384-len(after))
+	editorLimit := len(utf16.Encode([]rune(after)))
 	read, err := service.ResolveIntegrationInvocation(ctx, worker, map[string]string{"run_ref": run.Ref, "node_ref": stringMap(leases[0], "nodeRef"), "connection_ref": connection.Ref, "capability_key": "jira.issue.read", "idempotency_key": "jira-source-read"}, map[string]any{"issue_key": "DEMO-1", "for_description_update": true})
 	if err != nil || stringMap(read, "state") != "READY" {
 		t.Fatal("resolve Jira source read", err)
@@ -116,7 +122,7 @@ func assertPersonalJiraResourcePermissions(t *testing.T, ctx context.Context, re
 	}
 	summary := asJSON(map[string]string{"key": "DEMO-1", "issue_id": "123", "summary": "Proposal", "status": "Open", "description": before, "description_sha256": strings.Repeat("a", 64), "updated": "2026-12-29T11:00:00.000+0400"})
 	hash := sha256.Sum256(summary)
-	execute(command.CompleteIntegrationInvocation, gateway, "complete-source", nil, command.IntegrationInvocationInput{InvocationRef: start.InvocationRef, LeaseRef: start.LeaseRef, Fence: start.Fence, Generation: start.Generation, Success: true, ResultSummary: string(summary), EffectKey: stringMap(source, "effectKey"), InputDigest: stringMap(source, "inputDigest"), ProviderEffectRef: "jira-issue:DEMO-1", ResponseDigest: hex.EncodeToString(hash[:])})
+	execute(command.CompleteIntegrationInvocation, gateway, "complete-source", nil, command.IntegrationInvocationInput{InvocationRef: start.InvocationRef, LeaseRef: start.LeaseRef, Fence: start.Fence, Generation: start.Generation, Success: true, ResultSummary: string(summary), EffectKey: stringMap(source, "effectKey"), InputDigest: stringMap(source, "inputDigest"), ProviderEffectRef: "jira-description-source:DEMO-1:" + strconv.Itoa(editorLimit), ResponseDigest: hex.EncodeToString(hash[:])})
 	storedRead, err := service.GetIntegrationInvocation(ctx, gateway, start.InvocationRef)
 	receipt := stringMap(storedRead, "effectReceiptRef")
 	if err != nil || receipt == "" {
@@ -137,6 +143,10 @@ func assertPersonalJiraResourcePermissions(t *testing.T, ctx context.Context, re
 			input = map[string]any{"issue_key": "DEMO-1", "transition_id": "11"}
 		} else if operation == integrationpackage.JiraDescriptionUpdate {
 			input = map[string]any{"issue_key": "DEMO-1", "source_receipt_ref": receipt, "description_wiki": after}
+			tooLong := map[string]any{"issue_key": "DEMO-1", "source_receipt_ref": receipt, "description_wiki": strings.Repeat("X", editorLimit+1)}
+			if _, err := service.ResolveIntegrationInvocation(ctx, worker, map[string]string{"run_ref": run.Ref, "node_ref": stringMap(leases[0], "nodeRef"), "connection_ref": connection.Ref, "capability_key": operation, "idempotency_key": "jira-editor-limit"}, tooLong); !errors.Is(err, errs.ErrInvalid) {
+				t.Fatal("proposal above the editor limit did not fail validation before approval", err)
+			}
 			for key, bad := range map[string]any{"issue_key": "DEMO-2", "source_receipt_ref": "efr_foreign123", "current_description": "forged", "description_wiki": "[link](https://example.invalid)", "summary": "unauthorized"} {
 				invalid := map[string]any{"issue_key": "DEMO-1", "source_receipt_ref": receipt, "description_wiki": after}
 				invalid[key] = bad
@@ -147,7 +157,7 @@ func assertPersonalJiraResourcePermissions(t *testing.T, ctx context.Context, re
 		}
 		invocation, err := service.ResolveIntegrationInvocation(ctx, worker, map[string]string{"run_ref": run.Ref, "node_ref": stringMap(leases[0], "nodeRef"), "connection_ref": connection.Ref, "capability_key": operation, "idempotency_key": "personal-jira-" + operation}, input)
 		if err != nil || stringMap(invocation, "state") != "WAITING_APPROVAL" {
-			t.Fatal("personal Jira write bypassed Human Gate or failed exact pinning", err)
+			t.Fatal("personal Jira write bypassed Human Gate or failed exact pinning", operation, err)
 		}
 		var storedProfile string
 		if err := repository.pool.QueryRow(ctx, `SELECT pin.resource_permission_profile FROM control_plane.integration_personal_invocation_credentials pin
@@ -214,6 +224,12 @@ JOIN control_plane.integration_invocations invocation ON invocation.id=pin.invoc
 		if err != nil || len(work) != 1 || stringMap(work[0], "invocationRef") != stringMap(invocation, "invocationRef") || stringMap(work[0], "resourcePermissionProfile") != contract.Profile || work[0]["credential"] != nil {
 			t.Fatal("personal Jira claim lost mandatory permission check", err)
 		}
+		if operation == integrationpackage.JiraDescriptionUpdate {
+			bounded, ok := work[0]["boundedInput"].(map[string]any)
+			if !ok || bounded["current_description"] != before || bounded["description_wiki"] != after {
+				t.Fatal("worker claim lost the full approved Jira text")
+			}
+		}
 		if operation == "jira.issue.create" {
 			bounded, ok := work[0]["boundedInput"].(map[string]any)
 			configuration, configured := work[0]["configuration"].(map[string]any)
@@ -277,4 +293,24 @@ JOIN control_plane.integration_invocations invocation ON invocation.id=pin.invoc
 		t.Fatal(err)
 	}
 	execute(command.CancelRun, owner, "cancel", &fresh.Version, command.RunCommandInput{RunRef: run.Ref})
+}
+
+// TestJiraDescriptionSourceLimit requires a canonical editor limit pinned to the same Jira issue.
+// TestJiraDescriptionSourceLimit требует канонический предел редактора для той же задачи Jira.
+func TestJiraDescriptionSourceLimit(t *testing.T) {
+	for ref, want := range map[string]int{
+		"jira-description-source:DEMO-1:1":       1,
+		"jira-description-source:DEMO-1:999999":  999999,
+		"jira-description-source:DEMO-1:1000000": 0,
+		"jira-description-source:DEMO-1:0":       0,
+		"jira-description-source:DEMO-1:+20":     0,
+		"jira-description-source:DEMO-1:020":     0,
+		"jira-description-source:DEMO-1:20:30":   0,
+		"jira-description-source:DEMO-10:20":     0,
+		"jira-issue:DEMO-1":                      0,
+	} {
+		if got := jiraDescriptionSourceLimit(ref, "DEMO-1"); got != want {
+			t.Fatalf("source %q returned limit %d, want %d", ref, got, want)
+		}
+	}
 }

@@ -2,6 +2,8 @@ package integration
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -23,10 +25,23 @@ const jiraAfterTime = "2026-12-29T11:03:00.000+0400"
 // jiraWikiFixture сохраняет точную разметку Wiki с таблицей, списком и ссылкой.
 const jiraWikiFixture = "h2. Описание\n||Поле||Значение||\n|ссылка|[Документ|https://example.invalid]|\n* Пункт\n"
 
+// jiraDescriptionFixture covers the maximum source and proposal after JSON escaping, preserving ordinary Wiki scenarios.
+// jiraDescriptionFixture покрывает максимальные размеры после экранирования JSON и обычные сценарии с разметкой Wiki.
+func jiraDescriptionFixture(scenario string) (string, string) {
+	if scenario == "prepare-overflow" {
+		return strings.Repeat("\"", 32768), jiraWikiFixture
+	}
+	if strings.HasSuffix(scenario, "-large") {
+		return strings.Repeat("A&", 16384), strings.Repeat("&", 16384)
+	}
+	return "body", jiraWikiFixture
+}
+
 // jiraDescriptionSession validates real HTTP requests and limits the mock mutation to one description.
 // jiraDescriptionSession проверяет настоящие HTTP-запросы и разрешает тестовую запись только одного описания.
 func jiraDescriptionSession(t *testing.T, invocation Request, scenario string, writes *int) func(*http.Request) *http.Response {
 	t.Helper()
+	before, after := jiraDescriptionFixture(scenario)
 	return func(r *http.Request) *http.Response {
 		t.Helper()
 		path := strings.TrimPrefix(r.URL.Path, "/tracker/rest/api/2/")
@@ -42,7 +57,7 @@ func jiraDescriptionSession(t *testing.T, invocation Request, scenario string, w
 					ExtraData map[string]string
 				}
 			}
-			if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Fields) != 1 || body.Fields["description"] != jiraWikiFixture || body.HistoryMetadata.Type != jiraDescriptionHistoryType || body.HistoryMetadata.ExtraData["effectKey"] != invocation.EffectKey {
+			if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Fields) != 1 || body.Fields["description"] != after || body.HistoryMetadata.Type != jiraDescriptionHistoryType || body.HistoryMetadata.ExtraData["effectKey"] != invocation.EffectKey {
 				t.Fatal("description changed other fields or content")
 			}
 			*writes++
@@ -73,14 +88,14 @@ func jiraDescriptionSession(t *testing.T, invocation Request, scenario string, w
 			if scenario == "renderer" {
 				field["renderer"] = "unknown"
 			}
-			if scenario == "limit" {
+			if scenario == "limit" || scenario == "prepare-limit" {
 				field["maxLength"] = 10
 			}
 			out = map[string]any{"fields": map[string]any{"description": field}}
 		case "issue/DEMO-1":
 			issue := jiraServerIssueFixture()
 			fields := issue["fields"].(map[string]any)
-			fields["updated"] = jiraBeforeTime
+			fields["description"], fields["updated"] = before, jiraBeforeTime
 			if scenario == "stale" {
 				fields["updated"] = jiraAfterTime
 			}
@@ -94,7 +109,7 @@ func jiraDescriptionSession(t *testing.T, invocation Request, scenario string, w
 				issue["id"] = "3"
 			}
 			if *writes != 0 {
-				fields["updated"], fields["description"] = jiraAfterTime, jiraWikiFixture
+				fields["updated"], fields["description"] = jiraAfterTime, after
 				if scenario == "mismatch" {
 					fields["description"] = "partial"
 				}
@@ -117,13 +132,16 @@ func jiraDescriptionSession(t *testing.T, invocation Request, scenario string, w
 // TestJiraDescriptionUpdate verifies the exact source, edit authority, readback and recovery without another PUT.
 // TestJiraDescriptionUpdate сверяет исходник, права редактирования, результат и восстановление без второго PUT.
 func TestJiraDescriptionUpdate(t *testing.T) {
-	for _, scenario := range []string{"prepare", "success", "denied", "readonly", "renderer", "limit", "stale", "substitute", "foreign", "moved", "lost", "mismatch", "missing-marker", "wrong-actor", "markdown", "no-profile"} {
+	for _, scenario := range []string{"prepare", "prepare-limit", "prepare-large", "prepare-overflow", "success", "success-large", "denied", "readonly", "renderer", "limit", "stale", "substitute", "foreign", "moved", "lost", "mismatch", "missing-marker", "wrong-actor", "markdown", "no-profile"} {
 		t.Run(scenario, func(t *testing.T) {
 			adapter := testAdapter(t)
 			credential := testCredential(t, adapter, "synthetic-server-token")
 			operation := integrationpackage.JiraDescriptionUpdate
 			input := atlassianServerInput(operation)
-			if scenario == "prepare" {
+			before, after := jiraDescriptionFixture(scenario)
+			hash := sha256.Sum256([]byte(before))
+			input["current_description"], input["description_wiki"], input["description_sha256"] = before, after, hex.EncodeToString(hash[:])
+			if strings.HasPrefix(scenario, "prepare") {
 				operation = "jira.issue.read"
 				input = map[string]any{"issue_key": "DEMO-1", "for_description_update": true}
 			}
@@ -133,7 +151,7 @@ func TestJiraDescriptionUpdate(t *testing.T) {
 			req := atlassianServerInvocation(t, adapter, jiraServerDefinition, operation, input, credential)
 			req.PersonalCredentialAdmission = true
 			req.ResourcePermissionProfile = integrationpackage.CredentialResourcePermissionJiraDescriptionV1
-			if scenario == "prepare" {
+			if strings.HasPrefix(scenario, "prepare") {
 				req.ResourcePermissionProfile = integrationpackage.CredentialResourcePermissionJiraObjectReadV1
 			}
 			if scenario == "no-profile" {
@@ -157,12 +175,20 @@ func TestJiraDescriptionUpdate(t *testing.T) {
 			}
 			result, err := adapter.Execute(t.Context(), req)
 			switch scenario {
-			case "prepare":
+			case "prepare", "prepare-limit", "prepare-large":
+				providerRef := "jira-description-source:DEMO-1:32767"
+				if scenario == "prepare-limit" {
+					providerRef = "jira-description-source:DEMO-1:10"
+				}
+				digest := sha256.Sum256([]byte(result.Summary))
+				if err != nil || result.Receipt.ProviderEffectRef != providerRef || len(result.Summary) > maximumResponseBytes || result.Receipt.ResponseDigest != hex.EncodeToString(digest[:]) {
+					t.Fatal("read receipt lost its editor limit or exact result digest", err)
+				}
 				var read map[string]string
-				if err != nil || writes != 0 || json.Unmarshal([]byte(result.Summary), &read) != nil || read["description"] != "body" || read["updated"] != jiraBeforeTime || read["issue_id"] != "1" || read["description_sha256"] != atlassianServerInput(integrationpackage.JiraDescriptionUpdate)["description_sha256"] {
+				if err != nil || writes != 0 || json.Unmarshal([]byte(result.Summary), &read) != nil || read["description"] != before || read["updated"] != jiraBeforeTime || read["issue_id"] != "1" || read["description_sha256"] != hex.EncodeToString(hash[:]) {
 					t.Fatal("read receipt lost exact source", err)
 				}
-			case "success", "lost":
+			case "success", "success-large", "lost":
 				if scenario == "lost" {
 					if !IsUnknownOutcome(err) {
 						t.Fatal("lost PUT response became a known result", err)

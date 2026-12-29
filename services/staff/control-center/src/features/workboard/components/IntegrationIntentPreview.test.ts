@@ -145,17 +145,20 @@ it("Jira показывает исходное и новое описание ц
     values: { project_key: "DEMO" },
     digest: "a".repeat(64),
   };
+  const fillBytes = (suffix: string, limit: number) =>
+    "&".repeat(limit - new TextEncoder().encode(suffix).length) + suffix;
   const fields = Object.entries({
     issue_key: "DEMO-1",
     issue_id: "123",
     source_receipt_ref: "efr_source",
     updated: "2026-12-29T11:00:00.000+0400",
     description_sha256: "b".repeat(64),
-    current_description: "старый ".repeat(600) + "конец первого",
-    description_wiki:
+    current_description: fillBytes("старый конец первого", 32768),
+    description_wiki: fillBytes(
       "||Раздел||Ответ||\n|ссылка|[Документ|https://example.invalid]|\n* Пункт\n" +
-      "новый ".repeat(600) +
-      "конец второго",
+        "новый конец второго",
+      16384,
+    ),
   }).map(([key, text]) => ({
     key,
     value: text,

@@ -1,7 +1,7 @@
 -- name: jira_description__source :one
 -- Только квитанция чтения той же задачи этим сотрудником в том же запуске,
 -- с действующей привязкой чтения и неизменившейся персональной учётной записью.
-SELECT receipt.result_summary,receipt.response_digest
+SELECT receipt.result_summary,receipt.response_digest,receipt.provider_effect_ref
 FROM control_plane.integration_effect_receipts receipt
 JOIN control_plane.integration_invocations i ON i.id=receipt.invocation_id AND i.organization_id=receipt.organization_id
   AND i.effect_receipt_id=receipt.id AND i.input_digest=receipt.input_digest AND i.effect_key=receipt.effect_key
@@ -17,7 +17,6 @@ WHERE receipt.organization_id=@organization_id::uuid AND receipt.ref=@receipt_re
   AND i.operation='jira.issue.read' AND i.capability_key=i.operation AND i.risk='READ'
   AND i.definition_digest=@definition_digest AND i.resource_scope_digest=@resource_scope_digest
   AND i.bounded_input->>'issue_key'=@issue_key AND i.bounded_input->'for_description_update'='true'::jsonb
-  AND receipt.provider_effect_ref='jira-issue:'||@issue_key
   AND (connection.credential_policy='PROJECT_SHARED' OR
        (connection.credential_policy='INITIATOR_REQUIRED' AND EXISTS (
         SELECT 1 FROM control_plane.integration_personal_invocation_credentials pin

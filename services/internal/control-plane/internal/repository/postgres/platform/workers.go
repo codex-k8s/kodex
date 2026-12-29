@@ -1554,7 +1554,9 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 	if definition.ValidateInvocationApprovalPolicy(capability, approvalPolicy, canonicalInput) != nil {
 		return nil, errs.ErrForbidden
 	}
-	if len(encodedInput) > 64<<10 && (definitionKey != "github" || capability.Operation != "github.repository.content.update") && definitionKey != integrationpackage.KubernetesDefinitionKey {
+	// The two bounded Jira strings may expand sixfold during canonical JSON escaping.
+	// Две ограниченные строки Jira при экранировании в каноническом JSON могут вырасти в шесть раз.
+	if len(encodedInput) > 64<<10 && capability.Operation != integrationpackage.JiraDescriptionUpdate && (definitionKey != "github" || capability.Operation != "github.repository.content.update") && definitionKey != integrationpackage.KubernetesDefinitionKey {
 		return nil, errs.ErrInvalid
 	}
 	var resourceScope map[string]string

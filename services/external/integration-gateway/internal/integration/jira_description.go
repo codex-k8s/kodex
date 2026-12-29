@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +19,22 @@ import (
 // jiraDescriptionHistoryType marks the single approved field update in the server changelog without altering the visible text.
 // jiraDescriptionHistoryType отмечает согласованное изменение поля в журнале Jira без вставки меток в текст.
 const jiraDescriptionHistoryType = "kodex.jira.description.v1"
+
+// jiraDescriptionFields selects the exact projection used by the source, preflight and confirmation reads.
+// jiraDescriptionFields задаёт точный набор полей для чтения исходника, сверки перед записью и подтверждения.
+const jiraDescriptionFields = "project,summary,status,description,updated"
+
+// jiraDescriptionJSON retains JSON escaping for controls and quotes but does not expand Wiki markup for HTML.
+// jiraDescriptionJSON экранирует управляющие знаки и кавычки JSON, сохраняя исходные символы разметки Wiki.
+func jiraDescriptionJSON(value any) ([]byte, error) {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buffer.Bytes(), []byte("\n")), nil
+}
 
 // jiraDescriptionIntent contains the authorized proposal and the previous revision supplied by the control plane.
 // jiraDescriptionIntent содержит согласованное предложение и предыдущую редакцию от сервиса управления.
@@ -71,7 +89,7 @@ func (adapter *Adapter) readJiraDescription(ctx context.Context, request Request
 	if integrationpackage.JiraDescriptionLimit(configuration) == 0 || !jiraIssueInProject(key, configuration["project_key"]) {
 		return issue, &SafeError{Code: "INTEGRATION_REQUEST_REJECTED"}
 	}
-	query := url.Values{"fields": {"project,summary,status,description,updated"}}
+	query := url.Values{"fields": {jiraDescriptionFields}}
 	if history {
 		query.Set("expand", "changelog")
 	}
@@ -130,7 +148,8 @@ func (adapter *Adapter) jiraDescriptionAccess(ctx context.Context, request Reque
 // prepareJiraDescription extends explicit issue reads with a version and digest for a later independent approval.
 // prepareJiraDescription дополняет явно запрошенное чтение версией и дайджестом для последующего отдельного согласования.
 func (adapter *Adapter) prepareJiraDescription(ctx context.Context, request Request, capability integrationpackage.Capability, configuration map[string]string, key string) (Result, error) {
-	if _, err := adapter.jiraDescriptionAccess(ctx, request, capability, configuration, key); err != nil {
+	limit, err := adapter.jiraDescriptionAccess(ctx, request, capability, configuration, key)
+	if err != nil {
 		return Result{}, err
 	}
 	issue, err := adapter.readJiraDescription(ctx, request, capability, configuration, key, false)
@@ -141,7 +160,7 @@ func (adapter *Adapter) prepareJiraDescription(ctx context.Context, request Requ
 	if issue.text != "" {
 		output["description"] = strings.ReplaceAll(issue.text, "\r\n", "\n")
 	}
-	return providerResult(request, "jira-issue:"+issue.Key, output)
+	return providerResult(request, "jira-description-source:"+issue.Key+":"+strconv.Itoa(limit), output)
 }
 
 // updateJiraDescription sends exactly one PUT by immutable issue ID after a fresh source and permission check.

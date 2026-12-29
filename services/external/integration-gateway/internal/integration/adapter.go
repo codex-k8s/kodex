@@ -560,6 +560,13 @@ func validateExecutionResult(capability integrationpackage.Capability, request R
 		return Result{}, err
 	}
 	canonicalOutput, err := capability.ValidateOutput([]byte(result.Summary))
+	if err == nil && len(canonicalOutput) > maximumResponseBytes && request.DefinitionKey == jiraServerDefinition &&
+		capability.Operation == "jira.issue.read" && request.Input["for_description_update"] == true {
+		var source map[string]string
+		if err = json.Unmarshal(canonicalOutput, &source); err == nil {
+			canonicalOutput, err = jiraDescriptionJSON(source)
+		}
+	}
 	if err != nil {
 		if capability.Risk != "READ" {
 			return Result{}, &UnknownOutcomeError{stage: "response_validation"}
