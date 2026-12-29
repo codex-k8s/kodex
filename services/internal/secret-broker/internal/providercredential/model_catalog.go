@@ -114,6 +114,10 @@ type ModelCatalog struct {
 // default и необязательный model-default признак; поля описывают наблюдённые возможности, не авторизацию
 // account.
 type CatalogModel struct {
+	ContextWindowTokens          *int32
+	MaximumOutputTokens          *int32
+	InputModalities              []string
+	OutputModalities             []string
 	ID                           string
 	DefaultReasoningEffort       string
 	ReasoningEfforts             []string

@@ -144,7 +144,7 @@ func (config ModelProviderConfiguration) validateDefinition() error {
 	if !config.validProbeMode() || !validModelProviderAPI(config.API) || !validModelRouteKind(config.RouteKind, config.RouteVersion) ||
 		!ValidDNSLabel(config.ProviderID) || len(config.ProviderID) > 63 ||
 		len(config.Models) > 128 || config.Models == nil ||
-		(IsLocalModelProviderURL(config.BaseURL) && (config.API == "" || config.RouteKind != "DIRECT" || len(config.Models) != 0)) ||
+		(IsLocalModelProviderURL(config.BaseURL) && (config.API == "" || config.RouteKind != "DIRECT" || config.RouteVersion != "" || len(config.Models) != 0)) ||
 		(!IsLocalModelProviderURL(config.BaseURL) && len(config.Models) == 0) {
 		return ErrModelProviderConfiguration
 	}
