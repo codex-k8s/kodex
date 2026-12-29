@@ -2122,24 +2122,139 @@ describe("RunTranscript: компактная работа", () => {
       };
     });
   }
-  function renderFailure(events: RunEvent[], debug = false) {
+  async function renderChat(
+    events: RunEvent[],
+    debug = false,
+    workflow = true,
+  ) {
     const items = buildRunTranscriptItems(events, { platform: "Kodex" });
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/", component: { render: () => null } }],
+    });
+    await router.push("/");
     return renderToString(
       createSSRApp({
         render: () =>
           h(RunTranscript, {
             items,
             conversation: true,
-            workflow: true,
+            workflow,
             chronological: true,
             debug,
           }),
-      }).use(i18n),
+      })
+        .use(router)
+        .use(i18n),
     );
   }
+  it("после решения показывает результат точного вызова и сохраняет исходное ожидание в отладке", async () => {
+    const invocationRef = "inv_fixture123";
+    const call: RunEvent = {
+      ref: "evt_tool_pending",
+      type: "TOOL_CALL_RECORDED",
+      messageKind: "TOOL_CALL",
+      runRef: execution.runRef,
+      nodeRef: execution.nodeRef,
+      execution,
+      run: {
+        ...runActivityFixture({ activitySummary: "", lastEventSequence: 23 }),
+        ref: execution.runRef,
+      },
+      summary: "",
+      sequence: 20,
+      graphRevision: 7,
+      occurredAt: "2026-12-29T15:00:00Z",
+      toolCall: {
+        ref: "tcl_fixture123",
+        tool: "invoke_integration",
+        state: "SUCCEEDED",
+        revision: 2,
+        durationMs: 20,
+        safeParameters: {},
+        safeResult: JSON.stringify({
+          version: 1,
+          invocationRef,
+          state: "WAITING_APPROVAL",
+          inputSHA256: "a".repeat(64),
+        }),
+      },
+    };
+    const outcome: RunEvent = {
+      ...call,
+      ref: "evt_outcome",
+      sequence: 23,
+      graphRevision: 10,
+      occurredAt: "2026-12-30T15:00:00Z",
+      type: "TURN_PROGRESS",
+      messageKind: "INTERMEDIATE_MESSAGE",
+      toolCall: undefined,
+      summary: "i18n:INTEGRATION_ACTION_SUCCEEDED",
+      integrationInvocationRef: invocationRef,
+    };
+    const initial = JSON.stringify(call);
+    const waiting = i18n.global.t("states.WAITING_HUMAN");
+    expect(await renderChat([call], false, false)).toContain(waiting);
+    for (const [summary, state] of [
+      [outcome.summary, "SUCCEEDED"],
+      ["i18n:INTEGRATION_ACTION_FAILED", "FAILED"],
+      ["i18n:INTEGRATION_NOT_STARTED", "FAILED"],
+      ["i18n:INTEGRATION_ACTION_OUTCOME_UNKNOWN", "NEEDS_ATTENTION"],
+    ] as const) {
+      const html = await renderChat(
+        [{ ...outcome, summary }, call],
+        false,
+        false,
+      );
+      expect(html).not.toContain(waiting);
+      expect(html).not.toContain("WAITING_APPROVAL");
+      expect(html).toContain(i18n.global.t(`states.${state}`));
+    }
+    const debug = await renderChat([call, outcome], true, false);
+    expect(debug).toContain(waiting);
+    expect(
+      buildRunTranscriptItems([call, outcome])[0]?.toolCall?.safeResult,
+    ).toBe(call.toolCall?.safeResult);
+    const uncertain = {
+      ...outcome,
+      ref: "evt_unknown",
+      sequence: 22,
+      summary: "i18n:INTEGRATION_ACTION_OUTCOME_UNKNOWN",
+    };
+    expect(
+      await renderChat([call, uncertain, outcome], false, false),
+    ).toContain(i18n.global.t("states.SUCCEEDED"));
+    expect(
+      await renderChat(
+        [
+          call,
+          { ...uncertain, summary: "i18n:INTEGRATION_ACTION_FAILED" },
+          outcome,
+        ],
+        false,
+        false,
+      ),
+    ).toContain(waiting);
+    expect(JSON.stringify(call)).toBe(initial);
+    for (const mismatch of [
+      { integrationInvocationRef: "inv_other123" },
+      { integrationInvocationRef: undefined },
+      { sequence: 19 },
+      { execution: { ...execution, attempt: 2 } },
+      { execution: { ...execution, turnRef: "trn_other" } },
+      { runRef: "run_other" },
+      { nodeRef: "nod_other" },
+      { summary: "Сообщение пользователя" },
+      { progress: "Дополнительная запись" },
+    ]) {
+      expect(
+        await renderChat([call, { ...outcome, ...mismatch }], false, false),
+      ).toContain(waiting);
+    }
+  });
   it("оставляет одну причину тайм-аута и раскрывает статусы трёх узлов, включая отменённый без исполнителя", async () => {
     const events = timeoutEvents();
-    const html = await renderFailure(events);
+    const html = await renderChat(events);
     expect(html.split(timeout).length - 1).toBe(1);
     const details = html.match(
       /<details class="run-transcript__failure-nodes"[^>]*>([\s\S]*?)<\/details>/u,
@@ -2148,7 +2263,7 @@ describe("RunTranscript: компактная работа", () => {
     expect(details).toMatch(/Подготовить черновик.*Ошибка/u);
     expect(details).toMatch(/Учебный процесс.*Ошибка/u);
     expect(details).toMatch(/Выдать отчёт.*Отменён/u);
-    const debug = await renderFailure(events, true);
+    const debug = await renderChat(events, true);
     expect(debug).not.toContain("run-transcript__failure-nodes");
     expect(debug.match(/class="run-activity-item__content"/gu)).toHaveLength(5);
   });
@@ -2183,7 +2298,7 @@ describe("RunTranscript: компактная работа", () => {
       { sequence: 34 },
       { graphRevision: 34 },
     ] satisfies Partial<RunEvent>[]) {
-      const html = await renderFailure(
+      const html = await renderChat(
         events.map((event) =>
           event === root ? { ...event, ...change } : event,
         ),
@@ -2198,7 +2313,7 @@ describe("RunTranscript: компактная работа", () => {
       nodeState: "FAILED",
       node: { ...dependent.node, state: "FAILED" },
     };
-    const html = await renderFailure(
+    const html = await renderChat(
       events.map((event) => (event === dependent ? secondFailure : event)),
     );
     expect(html.split(timeout).length - 1).toBe(5);

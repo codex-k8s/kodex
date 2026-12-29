@@ -79,6 +79,7 @@ export interface RunActivityItem {
   executionNodeType?: RunNode["type"];
   executionSafeErrorCode?: RunNode["safeErrorCode"];
   integrationInvocationRef?: string;
+  integrationOutcome?: "SUCCEEDED" | "FAILED" | "NEEDS_ATTENTION";
   genericIntegrationFailure?: boolean;
   workMessage?: WorkMessage;
   inputSessionRef?: string;
@@ -407,6 +408,24 @@ function genericIntegrationFailureSummary(value: string | undefined): boolean {
   );
 }
 
+// Привязка к вызову уже проверена. Сводка определяет только вид результата.
+function integrationOutcome(
+  summary: string,
+): RunActivityItem["integrationOutcome"] {
+  for (const [code, state] of [
+    ["INTEGRATION_ACTION_SUCCEEDED", "SUCCEEDED"],
+    ["INTEGRATION_ACTION_FAILED", "FAILED"],
+    ["INTEGRATION_NOT_STARTED", "FAILED"],
+    ["INTEGRATION_ACTION_OUTCOME_UNKNOWN", "NEEDS_ATTENTION"],
+  ] as const) {
+    if (
+      summary === `i18n:${code}` ||
+      serverTokenTranslations[code].some((text) => text === summary)
+    )
+      return state;
+  }
+}
+
 type IntegrationReceiptState =
   | "SUCCEEDED"
   | "FAILED"
@@ -659,6 +678,10 @@ export function buildRunTranscriptItems(
   const items: RunActivityItem[] = [];
   const revisions = new Map<string, number>();
   const positionByKey = new Map<string, number>();
+  const pending = new Map<
+    string,
+    { item: RunActivityItem; sequence: number } | null
+  >();
   const finalScopes = new Set(
     events
       .filter((event) => publishedRunMessage(event)?.phase === "FINAL")
@@ -761,6 +784,22 @@ export function buildRunTranscriptItems(
       executionNode.turnRef === event.execution.turnRef &&
       executionNode.attempt === event.execution.attempt,
     );
+    const receipt =
+      integrationBound && tool ? integrationToolReceipt(tool) : undefined;
+    const completion =
+      integrationBound &&
+      event.type === "TURN_PROGRESS" &&
+      event.messageKind === "INTERMEDIATE_MESSAGE" &&
+      !event.message &&
+      !event.progress?.trim() &&
+      !event.toolCall &&
+      !event.artifact &&
+      !event.artifactRef &&
+      !event.gate &&
+      !event.gateRef &&
+      !event.edge &&
+      !event.edgeRef &&
+      !event.incident;
     const item: RunActivityItem = {
       id: previous?.id ?? key ?? event.ref,
       kind,
@@ -919,30 +958,61 @@ export function buildRunTranscriptItems(
           : undefined,
       integrationInvocationRef: integrationBound
         ? tool
-          ? (successfulIntegrationInvocationRef(tool) ??
-            failedIntegrationInvocationRef(tool))
+          ? receipt?.state === "SUCCEEDED" || receipt?.state === "FAILED"
+            ? receipt.invocationRef
+            : undefined
           : !event.message && !event.progress?.trim()
             ? event.integrationInvocationRef
             : undefined
         : undefined,
       genericIntegrationFailure:
-        integrationBound &&
-        event.type === "TURN_PROGRESS" &&
-        event.messageKind === "INTERMEDIATE_MESSAGE" &&
+        completion &&
         event.runState === "RUNNING" &&
         event.nodeState === "RUNNING" &&
-        genericIntegrationFailureSummary(event.summary) &&
-        !event.message &&
-        !event.progress?.trim() &&
-        !event.toolCall &&
-        !event.artifact &&
-        !event.artifactRef &&
-        !event.gate &&
-        !event.gateRef &&
-        !event.edge &&
-        !event.edgeRef &&
-        !event.incident,
+        genericIntegrationFailureSummary(event.summary),
     };
+    // Уведомление о результате может прийти уже после остановки Pod.
+    // Обновляем только представление, сохраняя первоначальную квитанцию и событие.
+    if (
+      (receipt?.state === "WAITING_APPROVAL" || completion) &&
+      Number.isSafeInteger(event.sequence) &&
+      event.sequence > 0
+    ) {
+      const id = JSON.stringify([
+        event.runRef,
+        scope,
+        receipt?.invocationRef ?? event.integrationInvocationRef,
+      ]);
+      if (
+        receipt &&
+        tool &&
+        event.type === "TOOL_CALL_RECORDED" &&
+        event.messageKind === "TOOL_CALL" &&
+        (tool.revision ?? 0) >= 2 &&
+        !event.message
+      ) {
+        pending.set(
+          id,
+          pending.has(id) ? null : { item, sequence: event.sequence },
+        );
+      } else if (completion && item.integrationInvocationRef) {
+        const waiting = pending.get(id);
+        if (waiting && waiting.sequence < event.sequence) {
+          const state = integrationOutcome(event.summary);
+          if (state) {
+            const previousOutcome = waiting.item.integrationOutcome;
+            if (
+              previousOutcome &&
+              previousOutcome !== "NEEDS_ATTENTION" &&
+              previousOutcome !== state
+            ) {
+              delete waiting.item.integrationOutcome;
+              pending.set(id, null);
+            } else waiting.item.integrationOutcome = state;
+          }
+        }
+      }
+    }
     if (previousPosition !== undefined) items[previousPosition] = item;
     else {
       if (key) positionByKey.set(key, items.length);

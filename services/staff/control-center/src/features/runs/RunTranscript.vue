@@ -245,7 +245,8 @@ const displayItems = computed(() => {
             activity,
             fileRead,
             catalog,
-            metadata,
+            metadata:
+              !props.debug && item.integrationOutcome ? undefined : metadata,
             response:
               fileRead || catalog || metadata || web || activity
                 ? undefined
@@ -396,13 +397,14 @@ function visibleState(state: string | undefined, working: boolean): boolean {
       )),
   );
 }
-function toolState(tool: NonNullable<RunActivityItem["toolCall"]>): string {
-  return integrationToolPresentationState(tool) ?? tool.state;
+function toolState(item: RunActivityItem): string {
+  if (!props.debug && item.integrationOutcome) return item.integrationOutcome;
+  const tool = item.toolCall;
+  return tool ? (integrationToolPresentationState(tool) ?? tool.state) : "";
 }
-function missingToolResult(
-  tool: NonNullable<RunActivityItem["toolCall"]>,
-): string {
-  const state = toolState(tool);
+function missingToolResult(item: RunActivityItem): string {
+  const state = toolState(item);
+  if (!props.debug && item.integrationOutcome) return t(`states.${state}`);
   if (state === "WAITING_HUMAN" || state === "NEEDS_ATTENTION")
     return t(`states.${state}`);
   return t(
@@ -462,7 +464,7 @@ function groupToolState(items: readonly PresentedTranscriptItem[]): string {
     return state;
   if (state === "WAITING_HUMAN" || state === "NEEDS_ATTENTION") return state;
   if (props.closedExecutionKeys.includes(key) || first?.historical) return "";
-  const last = items.at(-1)?.toolCall;
+  const last = items.at(-1);
   const waiting = last && toolState(last);
   if (waiting === "NEEDS_ATTENTION" || waiting === "WAITING_HUMAN")
     return waiting;
@@ -1372,10 +1374,9 @@ function time(value: string): string {
                       />
                       <StatusBadge
                         v-if="
-                          item.toolCall &&
-                          visibleState(toolState(item.toolCall), false)
+                          item.toolCall && visibleState(toolState(item), false)
                         "
-                        :state="toolState(item.toolCall)"
+                        :state="toolState(item)"
                         :tone="
                           completedWebTool(item.toolCall)
                             ? 'neutral'
@@ -1597,7 +1598,7 @@ function time(value: string): string {
                                 !item.toolResult.details?.output
                               "
                             >
-                              {{ missingToolResult(item.toolCall) }}
+                              {{ missingToolResult(item) }}
                             </p>
                           </template>
                           <p v-else-if="item.toolResult?.web?.output">
@@ -1710,7 +1711,7 @@ function time(value: string): string {
                               !item.toolResult?.details?.output
                             "
                           >
-                            {{ missingToolResult(item.toolCall) }}
+                            {{ missingToolResult(item) }}
                           </p>
                           <small v-if="item.toolResult?.details?.masked">{{
                             $t("runs.toolValueMasked")
