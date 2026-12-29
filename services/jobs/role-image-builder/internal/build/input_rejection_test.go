@@ -42,7 +42,7 @@ func rejectionFixture(t *testing.T) (*Executor, *controlplanev1.RoleImageBuildIn
 	executor := &Executor{
 		config: Config{WorkspaceRoot: t.TempDir(), ExpectedFrontendSHA256: digest, ExpectedBuilderSHA256: digest,
 			ExpectedToolchainSHA256: digest, RoleRuntimeContractRevision: 2, RoleRuntimeContractSHA256: digest},
-		allowedBases: baseAllowlist{base + "@sha256:" + digest: {}},
+		allowedBases: baseAllowlist{base + "@sha256:" + digest: ""},
 		materializer: &Materializer{repository: repository},
 	}
 	return executor, input
@@ -199,5 +199,32 @@ func TestInputRejectionPublicSummaryIsClosed(t *testing.T) {
 	}
 	if got := rejectInput(rejectionPrivateSentinel, errors.New(rejectionPrivateSentinel)).Error(); got != inputRejectedSummary {
 		t.Fatal("typed error leaked an unknown reason")
+	}
+}
+
+// TestPortableSourceRechecksPolicy verifies stale pins and unsupported platforms stop before fetch.
+// TestPortableSourceRechecksPolicy проверяет отказ до загрузки при устаревшей паре или иной платформе.
+func TestPortableSourceRechecksPolicy(t *testing.T) {
+	executor, input := rejectionFixture(t)
+	public := "ghcr.io/codex-k8s/kodex/agent-runner@" + input.BaseImageDigest
+	input.Dockerfile = "FROM " + public + "\n"
+	input.Platforms = []*controlplanev1.RoleImagePlatform{{Os: "linux", Architecture: "arm64"}}
+	executor.allowedBases[input.BaseImageReference+"@"+input.BaseImageDigest] = public
+	executor.config.TrustedRoleBaseRepository = input.BaseImageReference
+	executor.config.TrustedRoleBaseDigest = input.BaseImageDigest
+	for _, platform := range []string{"arm64", "amd64"} {
+		input.Platforms[0].Architecture = platform
+		if platform == "amd64" {
+			executor.config.TrustedRoleBaseDigest = "sha256:" + strings.Repeat("b", 64)
+		}
+		if _, _, err := executor.Prepare(t.Context(), input, nil); InputRejectionReason(err) != inputReasonOwnerDockerfile {
+			t.Fatalf("public origin was not rejected: %v", err)
+		}
+	}
+	executor.config.TrustedRoleBaseDigest = input.BaseImageDigest
+	executor.materializer.client = &http.Client{Transport: rejectedInputTransport{}}
+	if _, diagnostic, err := executor.Prepare(t.Context(), input, nil); diagnostic != "INPUT_DIGEST_MISMATCH" ||
+		!errors.Is(err, ErrMaterialization) || InputRejectionReason(err) != "" {
+		t.Fatal("approved public origin did not reach the synthetic fetch")
 	}
 }

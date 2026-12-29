@@ -299,18 +299,37 @@ class RegistrySource(unittest.TestCase):
             source.write_text(json.dumps(lock))
             command = [str(root / 'tools/release/render-web-only.sh'), '--lock', str(source), '--lock-sha256', hashlib.sha256(source.read_bytes()).hexdigest(), '--output', str(render), '--public-host', 'console.example.invalid', '--public-origin', 'https://console.example.invalid', '--oidc-issuer', 'https://sso.example.invalid/realms/test', '--oidc-jwks-url', 'https://sso.example.invalid/realms/test/protocol/openid-connect/certs', '--oidc-connect-address', 'keycloak.kodex-identity.svc:8443', '--oidc-tls-server-name', 'sso.example.invalid', '--promoted-pull-host', 'kodex-image-registry-pull.kodex-system.svc.cluster.local', '--kubernetes-api-service-cidr', '192.0.2.10/32', '--kubernetes-api-endpoint-cidrs', '192.0.2.11/32', '--kubernetes-api-endpoint-ports', '6443', '--ingress-class', 'nginx', '--cluster-issuer', 'test-issuer', '--ingress-namespace', 'ingress-nginx', '--ingress-pod-name', 'ingress-nginx', '--oidc-namespace', 'kodex-identity', '--oidc-pod-name', 'keycloak', '--oidc-pod-component', 'identity', '--oidc-target-port', '8443']
             local_clamav = [*command, '--clamav-storage-profile', 'node-local-rwo']
+            # Отсутствие Git-истории в установочном архиве не меняет точный источник из lock.
+            official = copy.deepcopy(lock)
+            official['registry'] = dict(push='ghcr.io', node_pull='ghcr.io', repository_prefix='codex-k8s/kodex')
+            for image in [*official['images'], official['role_image_input']]:
+                image['repository'] = image['repository'].replace('synthetic/', 'codex-k8s/kodex/')
+                image['pull_ref'] = 'ghcr.io/' + image['repository'] + '@' + (image.get('digest') or image['manifest_digest'])
+            public_source = directory / 'official-lock.json'
+            public_source.write_text(json.dumps(official))
             without_monitors = [*local_clamav, '--disable-monitoring-resources']
+            without_monitors[without_monitors.index('--lock') + 1] = str(public_source)
+            without_monitors[without_monitors.index('--lock-sha256') + 1] = hashlib.sha256(public_source.read_bytes()).hexdigest()
             result = subprocess.run(without_monitors, cwd=root, capture_output=True, timeout=150, env={**os.environ, 'GOMAXPROCS': '2', 'GOFLAGS': '-p=1', 'GOWORK': 'off'})
             self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode()[-3000:])
             resources = [item for item in registry.yaml.safe_load_all(render.read_text()) if item]
             self.assertEqual(clamav_profile.transform(resources, storage_profile='node-local-rwo'), resources)
             self.assertFalse(any(item['apiVersion'] == 'monitoring.coreos.com/v1' for item in resources))
+            def catalog(rendered):
+                raw = next(item['data']['catalog.json'] for item in rendered if item['kind'] == 'ConfigMap'
+                           and item['metadata']['name'].startswith('kodex-role-environments-'))
+                return {item['key']: item for item in json.loads(raw)['environments']}
+            standard = catalog(resources)['standard']
+            self.assertEqual(standard['publicBaseImage'], 'ghcr.io/codex-k8s/kodex/agent-runner@' + standard['baseImageDigest'])
+            self.assertEqual(standard['baseImageReference'], 'kodex-image-registry-pull.kodex-system.svc.cluster.local/kodex/agent-runner')
+            self.assertNotIn('publicBaseImage', catalog(resources)['documents'])
             without_exporters = [*local_clamav, '--disable-observability']
             result = subprocess.run(without_exporters, cwd=root, capture_output=True, timeout=150, env={**os.environ, 'GOMAXPROCS': '2', 'GOFLAGS': '-p=1', 'GOWORK': 'off'})
             self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode()[-3000:])
             resources = [item for item in registry.yaml.safe_load_all(render.read_text()) if item]
             self.assertEqual(clamav_profile.transform(resources, storage_profile='node-local-rwo'), resources)
             self.assertTrue(any(item['apiVersion'] == 'monitoring.coreos.com/v1' for item in resources))
+            self.assertNotIn('publicBaseImage', catalog(resources)['standard'])
             pull_service = registry.one(resources, 'Service', 'kodex-image-registry-pull')
             self.assertIn({'name': 'internal-https', 'port': 443, 'targetPort': 'registry', 'protocol': 'TCP'},
                           pull_service['spec']['ports'])

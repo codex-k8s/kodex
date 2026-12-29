@@ -622,7 +622,12 @@ func validateRecipe(input entity.RoleImageRecipeInput) error {
 		!utf8.ValidString(input.InstallationBlock) || len(input.InstallationBlock) > 64<<10 || strings.ContainsRune(input.InstallationBlock, 0) {
 		return errs.ErrInvalid
 	}
-	if validateDockerfile(input.Dockerfile, input.BaseImageReference, input.BaseImageDigest) != nil {
+	// Каталог уже сверил источник. Здесь проверяем синтаксис сохранённой версии.
+	public := ""
+	if input.EnvironmentKey == "standard" {
+		public = roleimagebuild.PublicRunnerPin(input.BaseImageReference + "@" + input.BaseImageDigest)
+	}
+	if validateDockerfile(input.Dockerfile, input.BaseImageReference, input.BaseImageDigest, public) != nil {
 		return errs.ErrInvalid
 	}
 	platformKeys := make([]string, 0, len(input.Platforms))
@@ -662,8 +667,8 @@ func validateRecipe(input entity.RoleImageRecipeInput) error {
 // source into the recipe input error without exposing parser diagnostics.
 // validateDockerfile применяет те же правила закреплённых стадий, что и сборщик, и возвращает
 // ошибку входа рецепта без раскрытия диагностик парсера.
-func validateDockerfile(input, baseReference, baseDigest string) error {
-	if _, err := roleimagebuild.ParseSource(input, baseReference+"@"+baseDigest); err != nil {
+func validateDockerfile(input, baseReference, baseDigest, public string) error {
+	if _, err := roleimagebuild.ParseCatalogSource(input, baseReference+"@"+baseDigest, public); err != nil {
 		return errs.ErrInvalid
 	}
 	return nil

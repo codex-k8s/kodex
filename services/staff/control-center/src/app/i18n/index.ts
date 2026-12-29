@@ -2810,6 +2810,9 @@ const ru = {
     buildBaseHelp:
       "Выбор закреплённого базового образа и шаблона Dockerfile. Рабочее окружение сотрудника настраивается отдельно.",
     chooseBuildBase: "Выберите базу сборки",
+    updateDockerfilePins: "Обновить ссылки FROM",
+    updateDockerfilePinsConfirm:
+      "Заменить {previous} на {next} во всех стадиях? Остальные команды сохранятся. Проверьте изменения перед новой сборкой.",
     applyDockerfileTemplate: "Подставить шаблон Dockerfile",
     applyDockerfileTemplateConfirm:
       "Заменить текущий исходный текст шаблоном выбранной базы?",
@@ -7974,6 +7977,9 @@ const en = {
     buildBaseHelp:
       "Selects the pinned base image and Dockerfile template. Each employee's environment is configured separately.",
     chooseBuildBase: "Choose a build base",
+    updateDockerfilePins: "Update FROM references",
+    updateDockerfilePinsConfirm:
+      "Replace {previous} with {next} in all stages? The other instructions will be preserved. Review the changes before rebuilding.",
     applyDockerfileTemplate: "Use Dockerfile template",
     applyDockerfileTemplateConfirm:
       "Replace the current source with the template for the selected base?",

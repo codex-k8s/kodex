@@ -35,6 +35,7 @@ vi.mock("@/shared/ui/confirmation", () => ({
   requestConfirmation: vi.fn().mockResolvedValue(true),
 }));
 import Component from "./RoleImageEditor.vue";
+import { requestConfirmation } from "@/shared/ui/confirmation";
 
 const disposers: Array<() => void> = [];
 afterEach(() => {
@@ -187,6 +188,36 @@ describe.each(["ORGANIZATION", "PROJECT"] as const)(
       props.recipeRef = "another";
       expect(setup.buildsExpanded.value).toBe(false);
       expect(setup.revisionsExpanded.value).toBe(false);
+    });
+    it("показывает обе базы и сохраняет команды после подтверждения", async () => {
+      const { setup, store } = await mount(scopeKind);
+      const old = "old.invalid/kodex/agent-runner@sha256:" + "a".repeat(64);
+      const next =
+        "ghcr.io/codex-k8s/kodex/agent-runner@sha256:" + "b".repeat(64);
+      const draft = (base: string) =>
+        "FROM " + base + " AS build\nRUN printf source\nFROM build\n";
+      store.environments.splice(0, 1, {
+        key: "standard",
+        available: true,
+        dockerfileTemplate: "FROM " + next + "\n",
+      });
+      setup.dockerfile.value = draft(old);
+      expect(setup.canSave.value).toBe(false);
+      vi.mocked(requestConfirmation).mockResolvedValueOnce(false);
+      await setup.applyDockerfileTemplate();
+      const confirmation = vi
+        .mocked(requestConfirmation)
+        .mock.calls.at(-1)?.[0];
+      if (typeof confirmation !== "object")
+        throw new Error("Missing confirmation");
+      expect(confirmation.message).toContain(old);
+      expect(confirmation.message).toContain(next);
+      expect(setup.dockerfile.value).toBe(draft(old));
+      await setup.applyDockerfileTemplate();
+      expect(setup.dockerfile.value).toBe(draft(next));
+      expect(setup.canSave.value).toBe(true);
+      expect(store.update).not.toHaveBeenCalled();
+      expect(store.command).not.toHaveBeenCalled();
     });
     it("смена базы сохраняет стадии, шаблон применяется только по явной команде", async () => {
       const { setup, source } = await mount(scopeKind);

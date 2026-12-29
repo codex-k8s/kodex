@@ -72,3 +72,26 @@ func TestLoadBaseAllowlistRejectsUnknownFieldsAndDuplicateBase(t *testing.T) {
 		})
 	}
 }
+
+// TestPortableBaseAllowlist checks the public pin cannot become a separate allowed repository.
+// TestPortableBaseAllowlist проверяет запрет выдачи отдельного допуска публичному репозиторию.
+func TestPortableBaseAllowlist(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	public := "ghcr.io/codex-k8s/kodex/agent-runner"
+	local := "registry.example/kodex/agent-runner"
+	path := filepath.Join(t.TempDir(), "catalog.json")
+	data := `{"schemaVersion":1,"environments":[{"key":"standard","available":true,"platforms":[{"os":"linux","architecture":"amd64","variant":""}],"publicBaseImage":"` + public + "@" + digest + `","baseImageReference":"` + local + `","baseImageDigest":"` + digest + `"}]}`
+	for _, doc := range []string{data, strings.Replace(data, public, "foreign.invalid/runner", 1), strings.Replace(data, digest, "sha256:"+strings.Repeat("b", 64), 1), strings.Replace(data, "amd64", "arm64", 1)} {
+		if err := os.WriteFile(path, []byte(doc), 0600); err != nil {
+			t.Fatal(err)
+		}
+		allowed, err := loadBaseAllowlist(path)
+		if doc != data {
+			if err == nil {
+				t.Fatal("untrusted catalog accepted")
+			}
+		} else if err != nil || !allowed.Allows(local, digest) || allowed.Allows(public, digest) || allowed[local+"@"+digest] != public+"@"+digest {
+			t.Fatalf("incorrect public base binding: %v", err)
+		}
+	}
+}

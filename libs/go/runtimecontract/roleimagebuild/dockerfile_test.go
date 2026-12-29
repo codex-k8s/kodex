@@ -61,3 +61,43 @@ func TestPlatformTemplateIsOnlyAPreview(t *testing.T) {
 		}
 	}
 }
+
+// TestPortableStages checks the exact same source on two mirrors and keeps script data intact.
+// TestPortableStages проверяет один исходник с двумя зеркалами и неизменность содержимого скриптов.
+func TestPortableStages(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	public := PublicRunnerRepository + "@" + digest
+	script := "RUN <<'END'\nFROM " + public + "\nEND\n"
+	source := "FROM " + public + " AS build\n" + script + "FROM " + public + " AS output\nCOPY --from=build /x /x\nRUN --mount=type=bind,from=0,target=/old true\nFROM output\n"
+	for _, host := range []string{"a.internal", "b.internal:5000"} {
+		pin := host + "/kodex/agent-runner@" + digest
+		parsed, err := ParseCatalogSource(source, pin, public)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, alias, multi := parsed.FinalStage()
+		if alias != "kodex-user-rootfs" || !multi || parsed.text != source || !strings.Contains(result, script) ||
+			strings.Count(result, pin) != 2 || strings.Count(result, public) != 1 || !strings.Contains(result, "FROM output AS "+alias) {
+			t.Fatal("mirror mapping changed the owner source or script")
+		}
+		if _, err := ParseSource(source, pin); err == nil {
+			t.Fatal("unlisted public origin accepted")
+		}
+		for _, invalid := range []string{
+			"FROM unknown.invalid/agent-runner@" + digest,
+			"FROM " + public + "0",
+			"FROM latest",
+			"COPY --from=other /x /x",
+			"ONBUILD COPY --from=foreign /x /x",
+			"COPY --from=99 /x /x",
+			"RUN --mount=type=bind,from=foreign,target=/old true",
+		} {
+			if _, err := ParseCatalogSource(source+invalid+"\nFROM output\n", pin, public); err == nil {
+				t.Fatalf("untrusted stage accepted: %s", invalid)
+			}
+		}
+		if _, err := ParseCatalogSource(source, pin, public+"0"); err == nil {
+			t.Fatal("unrelated public pin accepted")
+		}
+	}
+}
