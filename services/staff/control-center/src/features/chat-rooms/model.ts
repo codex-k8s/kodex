@@ -15,13 +15,15 @@ export function lookup(members: ChatRoomMember[], ref: string) {
   return members.find((member) => member.ref === ref)?.name;
 }
 
+export const roomImageLimit = 10;
+
 export function acceptsImages(files: File[]) {
   return (
     files.filter(
       (file) =>
         file.type.startsWith("image/") ||
         /\.(?:png|jpe?g|gif|webp|bmp|heic|avif|svg|tiff?)$/iu.test(file.name),
-    ).length <= 10
+    ).length <= roomImageLimit
   );
 }
 

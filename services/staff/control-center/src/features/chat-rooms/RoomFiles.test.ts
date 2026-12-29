@@ -25,12 +25,13 @@ vi.mock("@/shared/api/artifact-revisions", () => ({
       currentRevisionRef: "rev_" + ref,
       previewAvailable: true,
       nextActions: ["DOWNLOAD"],
-      mediaType: "image/png",
+      mediaType: ref === "report" ? "application/pdf" : "image/png",
     }),
 }));
 
 type Item = { file?: { ref: string }; preview?: string; missing?: boolean };
 interface Gallery {
+  items: Ref<Item[]>;
   images: Ref<Item[]>;
   current: Ref<Item | undefined>;
   openImage(item: Item): Promise<void>;
@@ -160,4 +161,25 @@ it("очистка старого сообщения не сбрасывает �
   await delayed;
   expect(state.current.value).toBeUndefined();
   expect(other.current.value).toBe(next);
+});
+
+it("показывает десять снимков ответа, оставляя документ и остальные файлы для скачивания", async () => {
+  const { state, props, pending, delayed } = await gallery();
+  pending.resolve(new Blob(["previous"]));
+  await delayed;
+  preview.mockClear();
+  const files = Array.from({ length: 11 }, (_, i) => "image-" + String(i));
+  props.refs = ["report", ...files];
+  await vi.waitFor(() =>
+    expect(state.items.value.at(-1)?.file?.ref).toBe("image-10"),
+  );
+  expect(state.images.value.map((item) => item.file?.ref)).toEqual(
+    files.slice(0, 10),
+  );
+  expect(preview).toHaveBeenCalledTimes(10);
+  expect(
+    state.items.value
+      .filter((item) => !item.preview)
+      .map((item) => item.file?.ref),
+  ).toEqual(["report", "image-10"]);
 });

@@ -12,7 +12,7 @@ import { readArtifactPreview } from "@/shared/api/artifact-preview";
 import { downloadBlob } from "@/shared/ui/download-blob";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import { useRoomLabels } from "@/shared/ui/chat-room-labels";
-import type { createRoomGallery } from "./model";
+import { type createRoomGallery, roomImageLimit } from "./model";
 
 const props = defineProps<{
   refs: string[];
@@ -66,8 +66,8 @@ watch(
     });
     let index = 0;
     const cancelled = () => task.signal.aborted;
-    const queue = async () => {
-      while (index < props.refs.length) {
+    const queue = async (end: number, withImages: boolean) => {
+      while (index < end) {
         if (cancelled()) return;
         const n = index++;
         const item = items.value[n];
@@ -82,6 +82,7 @@ watch(
             continue;
           }
           if (
+            withImages &&
             file.previewAvailable &&
             /^image\/(?:png|jpeg|webp|gif|avif)$/iu.test(file.mediaType)
           ) {
@@ -103,7 +104,17 @@ watch(
         }
       }
     };
-    await Promise.all([queue(), queue()]);
+    // В ответе сотрудника могут быть сотни файлов. Не запрашиваем
+    // изображения сверх лимита. Документы и отказы оставляют место
+    // следующему снимку в порядке сообщения, независимо от скорости сети.
+    while (index < entries.length && !cancelled()) {
+      const remaining = roomImageLimit - images.value.length;
+      const end =
+        remaining > 0
+          ? Math.min(index + remaining, entries.length)
+          : entries.length;
+      await Promise.all([queue(end, remaining > 0), queue(end, remaining > 0)]);
+    }
   },
   { immediate: true },
 );
