@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import portable_maintenance as panel
 import test_portable_control_repair as catalog
+import test_portable_control_plans as plans
 from test_portable_gui import descendants
 from test_portable_observations_equivalence import BASE, CONFIG, CONTEXT, ObservationSandbox
 from test_portable_trust_equivalence import SOURCE, stage_public_source, uid, write
@@ -175,12 +176,19 @@ if a == ["get", "namespace", "kube-system", "--ignore-not-found", "-o", "json"]:
 ns = ["-n", "kodex-system"]
 cluster = ["get", "namespace", "kube-system", "-o", "json"]
 worker = ns + ["get", "deployment", "integration-gateway", "-o", "json"]
-if a in (worker, cluster):
+if a == cluster or (a == worker and "migration" not in fixture):
     if mode == "deny":
         (root / "denied").touch()
         print("private-diagnostic", file=sys.stderr)
         sys.exit(1)
     emit(fixture["worker"] if a == worker else fixture["cluster"])
+if "migration" in fixture:
+    sys.path.insert(0, "/src/tools/install")
+    from test_portable_control_plans import query
+    try:
+        emit(query(root, fixture["migration"], a, mode))
+    except Exception:
+        fail()
 if "archive" in fixture:
     data = fixture["archive"]
     resources = data["resources"]
@@ -325,6 +333,9 @@ class ControlEquivalence(ObservationSandbox, unittest.TestCase):
     def isolated(self, case):
         mounts = ["--tmpfs", "/srv", "--ro-bind", panel.wizard.ROOT / MIGRATION, BASE / "source.sql"]
         extra = RELEASE_FILES if case in ("stop", "cancel") else ()
+        if case in plans.HEADS:
+            mounts += plans.mounts(self, case, CASES[case][1], panel.wizard.ROOT, BASE)
+            extra = plans.FIXTURES
         if case == "archive":
             mounts += ["--ro-bind", shutil.which("yq"), BASE / "yq"]
             extra = (*RELEASE_FILES, "fixtures/migration-api-terminal-synthetic.mjs",
@@ -332,7 +343,7 @@ class ControlEquivalence(ObservationSandbox, unittest.TestCase):
         if case in ("stop", "archive"):
             mounts += ["--ro-bind", panel.wizard.ROOT / POSTGRES, Path("/src") / POSTGRES,
                        "--symlink", sys.executable, BASE / "python3"]
-        self.sandbox(__file__, case, CLIENT, mounts, release_files=extra)
+        self.sandbox(__file__, case, CLIENT, mounts, release_files=extra, timeout=180 if case in plans.HEADS else 70)
 
     def test_stop(self):
         self.isolated("stop")
@@ -400,12 +411,18 @@ class ControlEquivalence(ObservationSandbox, unittest.TestCase):
         write(BASE / "responses", self.fixture)
         self.mode("read")
         if self.tool == "migration":
-            stage_public_source([(BASE / "source.sql", MIGRATION)])
+            if case in plans.HEADS:
+                paths = [*plans.files(case, self.profile), *(p.relative_to(BASE) for p in (BASE / plans.SQL).glob("*.sql"))]
+                stage_public_source([(BASE / p, p) for p in paths])
+            else:
+                stage_public_source([(BASE / "source.sql", MIGRATION)])
             for args in (["init", "-q"], ["config", "remote.origin.url", "https://github.com/codex-k8s/kodex.git"],
-                         ["add", "services"], ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                         ["add", "."], ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                                                "commit", "-qm", "Макет миграции"]):
                 self.cli(["git", "-C", SOURCE, *args])
             self.revision = self.cli(["git", "-C", SOURCE, "rev-parse", "HEAD"]).strip()
+        if case in plans.HEADS:
+            plans.prepare(self, BASE, CONTEXT, write)
         if case == "repair":
             write(self.inputs["plan"], dict(kind="CONTROL_PLANE_MIGRATION", clusterUID=uid(1), profile=self.profile,
                                              migrationVersion="20261121000200", source=dict(revision=self.revision)))
@@ -481,7 +498,7 @@ class ControlEquivalence(ObservationSandbox, unittest.TestCase):
                 if not confirm:
                     return
             self.assertTrue(button.instate(("disabled",)))
-            deadline = time.monotonic() + (80 if self.case.startswith("catalog") else 30)
+            deadline = time.monotonic() + (80 if self.case.startswith("catalog") or self.case in plans.HEADS else 30)
             while button.instate(("disabled",)) and self.button("review").instate(("disabled",)):
                 self.assertLess(time.monotonic(), deadline)
                 self.window.update()
@@ -606,7 +623,10 @@ class ControlEquivalence(ObservationSandbox, unittest.TestCase):
             self.assertFalse((BASE / "denied").exists())
             if self.case == "archive":
                 self.verify_archive()
-            return
+            if self.case not in plans.HEADS:
+                return
+            first.write_text(first.read_text()[:-1])
+            plans.denied(self, BASE)
         raw = self.cli(self.command())
         if self.case == "inspect":
             observed = json.loads(raw)
@@ -630,6 +650,11 @@ class ControlEquivalence(ObservationSandbox, unittest.TestCase):
             self.assertEqual(json.loads(raw), dict(status="PLAN_ONLY", action="stop", planSHA256=panel.fingerprint(plan)))
             self.assertEqual(plan["afterSpec"]["replicas"], 0)
             self.assertEqual(plan["postgresBackend"], self.fixture["backup"]["backend"])
+        elif self.case in plans.HEADS:
+            self.assertTrue((BASE / "before").exists())
+            (BASE / "before").unlink()
+            self.assertEqual(json.loads(raw), dict(status="PLANNED", planSHA256=panel.fingerprint(plan),
+                             jobName=plan["job"]["metadata"]["name"], sourceRevision=self.revision))
         else:
             self.assertEqual(json.loads(raw)["planSHA256"], panel.fingerprint(plan))
             self.assertEqual(plan["migrationVersion"], "20260908000300")
@@ -641,6 +666,9 @@ class ControlEquivalence(ObservationSandbox, unittest.TestCase):
         self.assertEqual(output.stat().st_mode & 0o777, 0o600)
         actual = json.loads(output.read_bytes())
         self.assertIn(panel.fingerprint(actual), message)
+        if self.case in plans.HEADS:
+            self.assertTrue((BASE / "before").exists())
+            plans.compare(self, SOURCE, plan, actual, panel.fingerprint)
         if self.case == "migration":
             self.assertNotEqual(actual.pop("id"), plan.pop("id"))
         if self.case == "stop":
@@ -652,6 +680,8 @@ class ControlEquivalence(ObservationSandbox, unittest.TestCase):
                 self.assertEqual(note.pop("maintenanceID"), record.pop("maintenanceID"))
                 record["note"] = note
         self.assertEqual(plan, actual)
+        if self.case in plans.HEADS:
+            plans.execute(self, BASE, CONTEXT, CONFIG, output, panel.fingerprint)
 
 
 if __name__ == "__main__":
