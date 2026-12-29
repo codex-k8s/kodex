@@ -89,6 +89,11 @@ def attach(resources):
     (owner,) = [item for item in spec['template']['spec']['containers'] if item['name'] == 'control-plane']
     require(not any(item['name'] == FLAG for item in owner['env']))
     channel = render(resources)
+    # Канал создаётся после Kustomize основного профиля. Его селекторы остаются прежними.
+    for item in channel:
+        if item['kind'] == 'Deployment':
+            for obj in (item, item['spec']['template']):
+                require(obj['metadata']['labels'].setdefault('kodex.dev/profile', 'web-only') == 'web-only')
     owner['env'].append({'name': FLAG, 'value': 'true'})
     resources.extend(channel)
 

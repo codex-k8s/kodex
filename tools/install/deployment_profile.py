@@ -15,6 +15,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
+INSTALL_TARGET_PROFILE_REJECTED = "INSTALL_TARGET_PROFILE_REJECTED"
+
+
 class Rejected(ValueError):
     pass
 
@@ -36,6 +39,9 @@ def require_web_only_target(resources, *, rejection='UPGRADE_TARGET_PROFILE_REJE
     for resource in resources:
         require(isinstance(resource, dict), rejection)
         kind = resource.get('kind')
+        # kubectl разворачивает списки в отдельные объекты после выбора фазы.
+        # Каждый объект поставки должен пройти проверку отдельным документом.
+        require(isinstance(kind, str) and not kind.endswith('List') and 'items' not in resource, rejection)
         objects = [resource]
         if kind == 'CronJob':
             objects.append(mapping(mapping(resource, 'spec'), 'jobTemplate'))
@@ -486,7 +492,11 @@ def render_profile(resources, profile, public_host, lock_bytes):
     require(isinstance(lock, dict) and isinstance(lock.get("schema_heads"), dict) and
             set(lock["schema_heads"]) == {"control-plane", "internal-rpc-authority", "email-bridge"} and
             all(type(v) is int and v > 0 for v in lock["schema_heads"].values()), "SCHEMA_PIN_SET_REJECTED")
+    require(lock.get("profile") == "web-only", INSTALL_TARGET_PROFILE_REJECTED)
+    # Проверяем исходники до исключения служб и окончательный набор с добавленными ресурсами.
+    require_web_only_target(resources, rejection=INSTALL_TARGET_PROFILE_REJECTED)
     result = transform(resources, profile, public_host)
+    require_web_only_target(result, rejection=INSTALL_TARGET_PROFILE_REJECTED)
     result[-1]["data"]["source.sha"] = lock["source_sha"]
     result[-1]["data"]["schema-heads.json"] = json.dumps(lock["schema_heads"], sort_keys=True)
     result[-1]["data"]["release-lock.sha256"] = hashlib.sha256(lock_bytes).hexdigest()

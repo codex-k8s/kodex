@@ -185,8 +185,12 @@ def show(parent):
                 reply = (None, message, '')
             except ImportError:
                 reply = (None, 'Для сравнения установите зависимости мастера с PyYAML.', '')
-            except Exception:
-                reply = (None, 'Проверьте версию и поля JSON, имя хоста, исходный YAML и ведомость выпуска.', '')
+            except Exception as error:
+                message = 'Проверьте версию и поля JSON, имя хоста, исходный YAML и ведомость выпуска.'
+                if isinstance(error, profile.Rejected) and str(error) == profile.INSTALL_TARGET_PROFILE_REJECTED:
+                    message = ('Для новой установки нужны ведомость и ресурсы web-only. '
+                               'Каждый ресурс должен быть отдельным документом YAML.')
+                reply = (None, message, '')
             result.put(reply)
 
         def finish():

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import yaml
 import portable_preflight as preflight
-from deployment_profile import Rejected, transform, validate, verify_proxy_controller, verify_proxy_pods, read_render_profile
+from deployment_profile import Rejected, transform, validate, verify_proxy_controller, verify_proxy_pods, read_render_profile, require_web_only_target, render_profile
 
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLED = {"version": 1, "identity": {"mode": "bundled"}, "public_tls": {"mode": "managed"}}
@@ -153,6 +153,7 @@ class ProfileTest(unittest.TestCase):
             rendered=transform(resources,profile,"app.example.invalid")
             channel,=[r for r in rendered if r["kind"]=="Deployment" and r["metadata"]["name"]=="control-maintenance"]
             self.assertEqual(channel["spec"]["replicas"],0)
+            require_web_only_target(rendered)
             owner,=[r for r in rendered if r["kind"]=="Deployment" and r["metadata"]["name"]=="control-plane"]
             self.assertIn({"name":"CONTROL_PLANE_MAINTENANCE_CHANNEL_ENABLED","value":"true"},
                           next(c for c in owner["spec"]["template"]["spec"]["containers"] if c["name"]=="control-plane")["env"])
@@ -369,6 +370,24 @@ class ProfileTest(unittest.TestCase):
             wrong=copy.deepcopy(profile);wrong["public_tls"]["ingress"][key]=value
             with self.subTest(key=key,value=value),self.assertRaises(Rejected):validate(wrong)
 
+    def test_render_rejects_retired_or_missing_profile_and_resource_lists(self):
+        lock = {"source_sha": "a" * 40, "schema_heads": {
+            "control-plane": 5, "email-bridge": 2, "internal-rpc-authority": 8}}
+        resources = self.renders["web-only"]
+        web = lock | {"profile": "web-only"}
+        retired = "web-with-mattermost"
+        job = copy.deepcopy(next(item for item in resources if item["kind"] == "Job"))
+        job["spec"]["template"]["metadata"]["labels"]["kodex.dev/profile"] = retired
+        for label, inputs, release in (
+            ("missing", resources, lock),
+            ("retired", resources, lock | {"profile": retired}),
+            ("job", [*resources, job], web),
+            ("list", [*resources, {"apiVersion": "v1", "kind": "List", "items": [job]}], web),
+            ("typed", [*resources, {"apiVersion": "batch/v1", "kind": "JobList", "items": [job]}], web),
+        ):
+            with self.subTest(case=label), self.assertRaisesRegex(Rejected, "^INSTALL_TARGET_PROFILE_REJECTED$"):
+                render_profile(inputs, BUNDLED, "app.example.invalid", json.dumps(release).encode())
+
     def test_desktop_renders_the_reviewed_inputs_only(self):
         from tempfile import TemporaryDirectory
         import portable_deployment_profile as screen
@@ -377,7 +396,7 @@ class ProfileTest(unittest.TestCase):
             home = Path(directory)
             source, lock = home / "input.yaml", home / "release.json"
             source.write_text(self.installed_source(self.renders["web-only"]))
-            lock.write_text(json.dumps({"source_sha": "a"*40, "schema_heads": {
+            lock.write_text(json.dumps({"profile": "web-only", "source_sha": "a"*40, "schema_heads": {
                 "control-plane": 5, "email-bridge": 2, "internal-rpc-authority": 8}}))
             config = dict(BUNDLED, maintenance_channel=True)
             fields = dict(profile=json.dumps(config), input=str(source), release=str(lock), host="app.example.invalid")

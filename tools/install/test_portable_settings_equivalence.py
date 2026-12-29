@@ -36,7 +36,7 @@ class SettingsEquivalence(NetworkTools, unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.folder = Path(directory.name)
         self.lock = self.folder / "lock.json"
-        self.lock.write_text(json.dumps({"source_sha": "a" * 40, "schema_heads": {
+        self.lock.write_text(json.dumps({"profile": "web-only", "source_sha": "a" * 40, "schema_heads": {
             "control-plane": 5, "email-bridge": 2, "internal-rpc-authority": 8}}))
         self.config = self.folder / "source.json"
         self.rendered = self.folder / "console.yaml"
@@ -150,6 +150,34 @@ class SettingsEquivalence(NetworkTools, unittest.TestCase):
             self.assertIn("Не удалось открыть профиль", self.frame.grid_slaves(row=8)[0].cget("text"))
             self.assertTrue(self.button("save").instate(("disabled",)))
             self.assertFalse(self.rendered.exists())
+            self.assertFalse(list(self.folder.glob("kodex-profile-*")))
+
+        self.open_tool("Профиль развёртывания…", "offline", self.folder / "absent", exercise)
+
+    def test_retired_release(self):
+        self.config.write_text(json.dumps(fixture.BUNDLED))
+        original = self.lock.read_bytes()
+        retired = json.dumps(json.loads(original) | {"profile": "web-with-mattermost"}).encode()
+        self.lock.write_bytes(retired)
+        with self.subTest(surface="CLI"):
+            self.cli("render", rejected=True)
+            self.assertFalse(self.rendered.exists())
+
+        def exercise():
+            self.status = self.frame.grid_slaves(row=8)[0]
+            self.fill("Ресурсы YAML", self.source)
+            self.fill("Ведомость выпуска JSON", self.lock)
+            self.fill("Имя хоста без https://", self.host)
+            self.load()
+            self.assertIn("web-only", self.invoke("render"))
+            self.assertTrue(self.button("save").instate(("disabled",)))
+            self.lock.write_bytes(original)
+            self.assertIn("Сверьте список", self.invoke("render"))
+            self.digest = self.frame.grid_slaves(row=7)[0].get("1.0", "end-1c").split("SHA-256 · ")[-1]
+            self.assertRegex(self.digest, r"^[0-9a-f]{64}$")
+            self.lock.write_bytes(retired)
+            self.assertIn("web-only", self.invoke("save", True))
+            self.assertTrue(self.button("save").instate(("disabled",)))
             self.assertFalse(list(self.folder.glob("kodex-profile-*")))
 
         self.open_tool("Профиль развёртывания…", "offline", self.folder / "absent", exercise)
