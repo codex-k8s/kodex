@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -103,7 +104,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 	}
 	execute(t, command.ChangeIntegrationGrant, owner, "grant", &currentConnection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, CapabilityKey: "github.pull_request.review.create", AgentRef: agent.Ref, Enabled: true, ApprovalPolicy: "HUMAN_EACH_EFFECT"})
 	previousInvocation := ""
-	for _, decision := range []string{"NO_GATE", "APPROVE_EVICTED", "APPROVE_EVICTED_CONTINUATION", "APPROVE_THEN_TIMEOUT", "APPROVE_THEN_EXITED", "APPROVE_INTERRUPTED", "APPROVE_LATE_CHECKPOINT", "APPROVE", "APPROVE_STOPPED", "APPROVE_THEN_STOPPED", "APPROVE_THEN_COMPLETE", "APPROVE_FAILED", "REJECT", "CANCEL", "CANCEL_WITH_PENDING_WRITE", "CANCEL_WITH_UNKNOWN_WRITE", "EMPTY_REJECT", "TERMINAL", "APPROVE_LONG_INLINE", "APPROVE_LARGE", "APPROVE_EARLY_ALIAS", "APPROVE_NEW_INTENT", "APPROVE_UNKNOWN_ALIAS", "EXPIRED_ALIAS", "APPROVE_REVOKED", "APPROVE_REVOKED_STOPPED"} {
+	for _, decision := range []string{"NO_GATE", "APPROVE_EVICTED", "APPROVE_EVICTED_CONTINUATION", "APPROVE_LOST_WRITER", "APPROVE_THEN_LOST_WRITER", "APPROVE_LOST_WRITER_LIVE", "APPROVE_THEN_TIMEOUT", "APPROVE_THEN_EXITED", "APPROVE_INTERRUPTED", "APPROVE_LATE_CHECKPOINT", "APPROVE", "APPROVE_STOPPED", "APPROVE_THEN_STOPPED", "APPROVE_THEN_COMPLETE", "APPROVE_FAILED", "REJECT", "CANCEL", "CANCEL_WITH_PENDING_WRITE", "CANCEL_WITH_UNKNOWN_WRITE", "EMPTY_REJECT", "TERMINAL", "APPROVE_LONG_INLINE", "APPROVE_LARGE", "APPROVE_EARLY_ALIAS", "APPROVE_NEW_INTENT", "APPROVE_UNKNOWN_ALIAS", "EXPIRED_ALIAS", "APPROVE_REVOKED", "APPROVE_REVOKED_STOPPED"} {
 		t.Run(decision, func(t *testing.T) {
 			actor := owner
 			var launch *entity.AccessBinding
@@ -119,19 +120,28 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				t.Helper()
 				return execute(t, command.ClaimExecution, worker, decision+key, nil, command.LeaseInput{WorkloadInstance: "feedback-runtime", Limit: 1}).RuntimeItems
 			}
-			if decision == "APPROVE_EVICTED_CONTINUATION" {
+			lostWriter := strings.Contains(decision, "LOST_WRITER")
+			if decision == "APPROVE_EVICTED_CONTINUATION" || decision == "APPROVE_LOST_WRITER_LIVE" {
 				first := claimComponentExecution(t, ctx, service, worker, run.Ref, decision+"-first")
 				completeClaimedExecution(t, ctx, service, worker, first, decision+"-first", false)
 				run = execute(t, command.AddSessionTurn, actor, decision+"-second", nil, command.SessionTurnInput{
 					SessionRef: run.SessionRef, RunRef: run.Ref, Task: "Write once after approval.",
 				}).Run
-				claim = preparedGateContinuation(t, ctx, r, service, worker, run, stringMap(first, "runtimeRevisionRef"))
+				if !lostWriter {
+					claim = preparedGateContinuation(t, ctx, r, service, worker, run, stringMap(first, "runtimeRevisionRef"))
+				}
 			}
 			claimed := claim("-origin")
 			if len(claimed) != 1 {
 				t.Fatal("origin was not claimed")
 			}
 			origin := claimed[0]
+			if lostWriter {
+				current, err := service.GetRun(ctx, owner, run.Ref)
+				if err != nil || current.SessionReadiness == nil || current.SessionReadiness.Reason == "WORKSPACE_WRITER_UNCONFIRMED" || origin["workspaceStorage"] != nil {
+					t.Fatal("expected a live writer without managed workspace", err)
+				}
+			}
 			if decision == "NO_GATE" {
 				completion := gateInterruptionFixture(origin, "i18n:RUNTIME_ENVIRONMENT_EVICTED")
 				result := execute(t, command.CompleteExecution, worker, decision+"-evicted", nil, completion)
@@ -234,11 +244,17 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				"APPROVE_THEN_EXITED": "i18n:RUNTIME_WORKLOAD_EXITED", "APPROVE_INTERRUPTED": runtimeInterruptedSummary,
 				"APPROVE_LATE_CHECKPOINT": "i18n:RUNTIME_PROVIDER_UNAVAILABLE",
 			}[decision]
+			if lostWriter {
+				interruption = "i18n:RUNTIME_ENVIRONMENT_EVICTED"
+			}
 			stopped := decision == "APPROVE_STOPPED" || decision == "APPROVE_REVOKED_STOPPED" || decision == "APPROVE_THEN_STOPPED" || interruption != ""
 			stopRuntime := func() {
 				f := &workflowRecoveryRegression{t: t, ctx: ctx, pool: pool, repository: r, service: service, owner: owner, worker: worker, runRef: run.Ref}
 				if interruption != "" {
 					completion := gateInterruptionFixture(origin, interruption)
+					if lostWriter {
+						completion.NativeSession = nil
+					}
 					if decision == "APPROVE_LATE_CHECKPOINT" {
 						completion.NativeSession, completion.SafeErrorCode = nil, "PROVIDER_UNAVAILABLE"
 					}
@@ -375,6 +391,57 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				stopRuntime()
 			} else if decision == "APPROVE_THEN_COMPLETE" {
 				completeOrigin()
+			}
+			if lostWriter {
+				ref := stringMap(invocation, "invocationRef")
+				for range 2 {
+					if work, err := service.ClaimIntegrationInvocations(ctx, gateway, "feedback-stale-writer", 1); err != nil || len(work) != 0 {
+						t.Fatal("unconfirmed writer authorized an effect", err)
+					}
+				}
+				pending, err := service.GetIntegrationInvocation(ctx, worker, ref)
+				if err != nil || stringMap(pending, "state") != "READY" || stringMap(pending, "effectReceiptRef") != "" {
+					t.Fatal("lost writer manufactured an integration result", err)
+				}
+				held, err := service.GetRun(ctx, actor, run.Ref)
+				if err != nil || held.State != "RUNNING" || !slices.Contains(held.NextActions, "CANCEL") || held.SessionReadiness == nil {
+					t.Fatal("interrupted run cannot be cancelled", err)
+				}
+				if held.SessionReadiness.Reason != "WORKSPACE_WRITER_UNCONFIRMED" {
+					t.Errorf("missing writer reason after approval: %s", held.SessionReadiness.Reason)
+				}
+				for range 2 {
+					execute(t, command.CancelRun, actor, decision+"-cancel", &held.Version, command.RunCommandInput{RunRef: run.Ref})
+					assertIntegrationCancelGraph(t, ctx, pool, ref, run.Ref, "CANCELLED")
+				}
+				assertWorkspaceRetryBlocked(t, ctx, service, actor, *run, "WORKSPACE_WRITER_UNCONFIRMED")
+				// Only the original writer can return its checkpoint after cancellation.
+				// Releasing custody must never restore the cancelled write.
+				// Даже после отмены только исходный исполнитель может вернуть историю.
+				// Снимок снимает блокировку, но не восстанавливает отменённую запись.
+				late := gateInterruptionFixture(origin, interruption)
+				wrong := late
+				wrong.Generation++
+				if _, err := service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker,
+					Mutation: value.Mutation{IdempotencyKey: decision + "-wrong-generation"}, Payload: wrong}); !errors.Is(err, errs.ErrForbidden) {
+					t.Fatal("foreign generation settled an expired writer", err)
+				}
+				for range 2 {
+					saved := execute(t, command.CompleteExecution, worker, decision+"-late-checkpoint", nil, late)
+					if saved.Runtime["nativeCheckpointRecorded"] != true {
+						t.Fatal("late checkpoint missing after cancel")
+					}
+				}
+				closed, err := service.GetRun(ctx, actor, run.Ref)
+				if err != nil || closed.State != "CANCELLED" || closed.SessionReadiness == nil ||
+					closed.SessionReadiness.Reason != "NO_SESSION_BLOCKER" || !slices.Contains(closed.NextActions, "RETRY") {
+					t.Fatal("writer custody not cleared after exact late checkpoint", err)
+				}
+				assertIntegrationCancelGraph(t, ctx, pool, ref, run.Ref, "CANCELLED")
+				if work, err := service.ClaimIntegrationInvocations(ctx, gateway, "feedback-cancelled", 1); err != nil || len(work) != 0 {
+					t.Fatal("late checkpoint restored an external action", err)
+				}
+				return
 			}
 			if strings.HasPrefix(decision, "CANCEL_WITH_") {
 				secondGate, err := service.GetOwnerGate(ctx, owner, stringMap(pendingWrite, "gateRef"))

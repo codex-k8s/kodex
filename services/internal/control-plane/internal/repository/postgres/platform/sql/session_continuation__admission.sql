@@ -15,6 +15,16 @@ SELECT session.ref, session.target_type, COALESCE(session.project_id::text,''), 
            SELECT 1 FROM control_plane.session_workspace_storage workspace
            WHERE workspace.organization_id=session.organization_id AND workspace.session_id=session.id
              AND (workspace.state IN ('BLOCKED','PURGED') OR storage.native_writer_lease_ref IS NOT NULL)
+       ) OR (
+           -- Без управляемой рабочей области владение историей остаётся у прежнего
+           -- исполнителя и после отмены. Активная аренда сохраняет обычные правила очереди.
+           storage.native_writer_lease_ref IS NOT NULL AND NOT EXISTS (
+               SELECT 1 FROM control_plane.runtime_leases writer
+               JOIN control_plane.runs source ON source.id=writer.run_id AND source.organization_id=session.organization_id
+               WHERE writer.organization_id=session.organization_id AND source.session_id=session.id
+                 AND writer.ref=storage.native_writer_lease_ref AND writer.runtime_revision_id=storage.native_writer_revision_id
+                 AND writer.state='CLAIMED' AND writer.expires_at>statement_timestamp()
+           )
        )
 FROM control_plane.sessions session
 LEFT JOIN control_plane.runs run ON run.organization_id=session.organization_id
