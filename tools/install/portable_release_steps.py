@@ -483,11 +483,16 @@ def execute(action, fields, approved=None):
                     command = command_for("readback", params, pinned["kubeconfig"])
                     raw = invoke(command, 3600, kubeconfig=pinned["kubeconfig"])
                     observed = scanner_response("readback", scanner, raw)
-                    if resume["state"] == "RESUMABLE":
-                        wizard.require(observed["status"] == "PREPARED" and
-                                       proof_digest(scanner_checkpoint(observed)) == resume["proof"], INVALID)
+                    if prepared:
+                        # После NOT_STARTED карту мог подготовить отдельный CLI.
+                        # Важна последняя сверка того же плана и UID, прежняя
+                        # попытка мастера при этом остаётся в журнале без записи.
+                        wizard.require(observed["status"] == "PREPARED" and observed["configMapUID"] == prepared and
+                                       scanner_checkpoint(observed) == wizard.read_json(folder / f"{scope(mode)}.config.json"),
+                                       INVALID)
                     else:
                         wizard.require(observed["status"] == "NOT_STARTED", INVALID)
+
         def apply():
             with sealed_inputs(tool, params, pinned, identity, folder, digest) as (values, kubeconfig):
                 command = command_for(mode, values, kubeconfig)

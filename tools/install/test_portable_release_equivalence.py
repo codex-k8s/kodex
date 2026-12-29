@@ -282,7 +282,7 @@ class ReleaseEquivalence(ObservationSandbox, unittest.TestCase):
         self.assertEqual(partial, self.state())
         self.partial = partial
 
-    def resume_prepared_scanner(self):
+    def reject_scanner_before_write(self):
         # Отказ до создания ConfigMap тоже требует отдельной сверки.
         self.mode("deny")
         self.assertIn("заблокирован", self.invoke("apply", True))
@@ -291,6 +291,9 @@ class ReleaseEquivalence(ObservationSandbox, unittest.TestCase):
         self.mode("read")
         self.check("readback")
         self.assertIn("NOT_STARTED", self.invoke("apply", True))
+
+    def resume_prepared_scanner(self):
+        self.reject_scanner_before_write()
         self.assertIn("Продолжение", self.check("apply"))
         self.mode("lost-config")
         self.assertIn("заблокирован", self.invoke("apply", True))
@@ -315,6 +318,25 @@ class ReleaseEquivalence(ObservationSandbox, unittest.TestCase):
         self.assertEqual(self.state(), changed)
         fixture.STATE.write_text(json.dumps(self.partial))
         self.check("apply")
+
+    def resume_external_config(self, outcome):
+        # Новый журнал. Сначала мастер доказал отсутствие записи, затем
+        # CLI подготовил ConfigMap и потерял ответ до обновления Deployment.
+        self.reset()
+        directory = BASE / "external"
+        directory.mkdir(mode=0o700)
+        self.fill("Личный каталог (0700)", directory)
+        self.check("apply")
+        self.reject_scanner_before_write()
+        self.prepare_scanner_only()
+        self.check("readback")
+        self.assertIn("PREPARED", self.invoke("apply", True))
+        self.assertIn(fixture.uid(7), self.check("apply"))
+        self.invoke("apply", False)
+        self.assertEqual(self.state(), self.partial)
+        self.assertIn("прошла", self.invoke("apply", True))
+        self.assertEqual(self.state(), outcome)
+        self.assertEqual(panel.fingerprint(json.loads(self.plan.read_bytes())), self.digest)
 
     def exercise(self):
         self.check_plan()
@@ -434,6 +456,8 @@ class ReleaseEquivalence(ObservationSandbox, unittest.TestCase):
             self.check("apply")
             self.assertIn("Повторный запуск не выполнялся", self.invoke("apply", True))
             self.assertEqual(self.state(), outcome)
+        if self.case == "scanner" and not self.lost:
+            self.resume_external_config(outcome)
         if self.case == "registry":
             self.assertIn("freshPull NOT_RUN", message)
             report, = self.directory.glob("node-registry-host-route-readback-*.json")
