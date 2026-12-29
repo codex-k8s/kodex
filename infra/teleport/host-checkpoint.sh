@@ -117,9 +117,24 @@ service_evidence() {
   printf '%s\n' "$invocation"
 }
 
+host_data_evidence() {
+  local directory
+  for directory in "$data_directory" "$certificate_directory"; do
+    [[ -d "$directory" && ! -L "$directory" && "$(stat -c '%u:%g:%a' "$directory")" == 0:0:700 ]] ||
+      fail 'unsafe Teleport data directory'
+    stat -c '%d:%i' "$directory"
+  done
+  file_evidence "$teleport_kubeconfig" 600
+  file_evidence "$ca_key_file" 600
+  file_evidence "$proxy_key_file" 600
+  file_evidence "$ca_certificate_file" 644
+  file_evidence "$proxy_certificate_file" 644
+  file_evidence "$trust_bundle_file" 644
+}
+
 host_evidence() {
   set -e
-  local stage=$1 directory
+  local stage=$1
   printf '%s\0' "$stage" "$host_attempt" "$host" "$backend_address" "$kube_cluster_name" "$github_organization" \
     "$github_team" "$ssh_login" "$kubernetes_group"
   sha256sum </etc/machine-id
@@ -129,19 +144,7 @@ host_evidence() {
   file_evidence "$github_client_secret_file" 600
   require_absent "$unit_file.d"
   if ((stage >= 1)); then account_evidence; fi
-  if ((stage >= 2)); then
-    for directory in "$data_directory" "$certificate_directory"; do
-      [[ -d "$directory" && ! -L "$directory" && "$(stat -c '%u:%g:%a' "$directory")" == 0:0:700 ]] ||
-        fail 'unsafe Teleport data directory'
-      stat -c '%d:%i' "$directory"
-    done
-    file_evidence "$teleport_kubeconfig" 600
-    file_evidence "$ca_key_file" 600
-    file_evidence "$proxy_key_file" 600
-    file_evidence "$ca_certificate_file" 644
-    file_evidence "$proxy_certificate_file" 644
-    file_evidence "$trust_bundle_file" 644
-  fi
+  if ((stage >= 2)); then host_data_evidence; fi
   if ((stage >= 3)); then file_evidence "$config_file" 600; fi
   if ((stage >= 4)); then file_evidence "$unit_file" 644; fi
   if ((stage >= 5)); then service_evidence; fi

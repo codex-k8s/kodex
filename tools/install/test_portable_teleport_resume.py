@@ -72,7 +72,7 @@ class HostFixture(TeleportFixture):
         for file in ("bootstrap-host.sh", "host-checkpoint.sh"):
             source = (panel.wizard.ROOT / "infra/teleport" / file).read_text()
             source = source.replace("((EUID == 0))", "true")
-            for path in ("/etc/teleport.yaml", "/etc/systemd/system", "/var/lib/", "/run/", "/home/", "/etc/machine-id"):
+            for path in ("/etc/teleport.yaml", "/etc/systemd/system", "/var/lib/", "/run/", "/home/", "/etc/machine-id", "/usr/local/bin/teleport"):
                 source = source.replace(path, str(self.root) + path)
             source = source.replace("/usr/bin/sudo", str(self.root / "sudo"))
             self.assertNotIn("/usr/bin/sudo", source)
@@ -117,6 +117,11 @@ fi''')
         self.tool("useradd", r'''echo useradd >>"$FIX/actions"
 mkdir "$FIX/home/kodex-teleport"
 printf '%s' "${@: -2:1}" >"$FIX/account"''')
+        self.tool("cmp", r'''if [[ -n "${BAD_CMP:-}" && ! -e "$FIX/compared" ]]; then
+  touch "$FIX/compared"
+  exit 2
+fi
+exec /usr/bin/cmp "$@"''')
         self.tool("getent", r'''[[ -f "$FIX/account" ]] || exit 2
 if [[ "$1" == passwd ]]; then
   echo "kodex-teleport:x:1001:1001:$(cat "$FIX/account"):$FIX/home/kodex-teleport:/bin/bash"
@@ -127,16 +132,29 @@ else echo 'kodex-teleport:x:1001:'; fi''')
   -Gn) echo "kodex-teleport${EXTRA_GROUP:-}" ;;
   *) exit 85 ;;
 esac''')
-        self.tool("passwd", r'''[[ "$1" == -S ]]
+        self.tool("passwd", r'''[[ "$1" == -S && -z "${BAD_PASSWD:-}" ]]
 echo "kodex-teleport ${LOCK_STATUS:-L} fixture"''')
         self.tool("teleport", r'''[[ "$1" == configure && "${FAIL_CONFIG:-}" != true ]]''')
         self.tool("openssl", r'''[[ "${FAIL_CERT:-}" != true ]] || exit 89
 exec /usr/bin/openssl "$@"''')
         self.tool("curl", """echo '{"auth":{"type":"github"}}'""")
+        binary = self.root / "usr/local/bin/teleport"
+        binary.parent.mkdir(parents=True)
+        binary.touch()
         self.tool("systemctl", r'''case "$1" in
  show)
+  if [[ "$2" == --timestamp=us ]]; then
+    [[ -s "$FIX/started" ]]
+    if [[ -n "${BAD_TIME:-}" ]]; then echo unknown; exit 0; fi
+    if [[ -n "${STALE_SERVICE:-}" ]]; then echo "Mon 2000-01-03 00:00:00.000000 UTC"
+    else cat "$FIX/started"; fi
+    exit 0
+  fi
   if [[ "$2" == -p ]]; then
     case "$3" in
+      ActiveState)
+        [[ -z "${BUS_FAILURE:-}" ]] || exit 1
+        if [[ -f "$FIX/running" ]]; then echo active; else echo inactive; fi; exit 0 ;;
       FragmentPath) echo "$FIX/etc/systemd/system/teleport.service"; exit 0 ;;
       DropInPaths) echo "${OVERRIDE:-}"; exit 0 ;;
       LoadState) echo not-found; exit 4 ;;
@@ -150,24 +168,37 @@ exec /usr/bin/openssl "$@"''')
   echo "UnitFileState=enabled"
   if [[ -f "$FIX/running" ]]; then echo ActiveState=active; else echo ActiveState=inactive; fi
   printf 'InvocationID=%032d\n' "${SERVICE_ID:-1}" ;;
- start) echo start >>"$FIX/actions"; touch "$FIX/running" ;;
- is-active|is-enabled) [[ -f "$FIX/running" ]] ;;
+ start|restart)
+  echo "$1" >>"$FIX/actions"
+  touch "$FIX/running"
+  LC_ALL=C date -u '+%a %Y-%m-%d %H:%M:%S.%6N UTC' >"$FIX/started" ;;
+ is-active|is-enabled) [[ -z "${BUS_FAILURE:-}" && -f "$FIX/running" ]] ;;
  enable|daemon-reload) true ;;
  *) exit 81 ;;
 esac''')
         self.tool("tctl", r'''case "$2" in
   status) true ;;
   create)
-    [[ "$3" != -f ]]
+    if [[ "$3" == -f ]]; then
+      kind=$(jq -er .kind "$4")
+      echo "upsert-$kind" >>"$FIX/actions"
+      cp "$4" "$FIX/$kind"
+      exit 0
+    fi
     kind=$(jq -er .kind "$3")
     [[ "$kind" != "${FAIL_KIND:-}" && ! -e "$FIX/$kind" ]]
     echo "$kind" >>"$FIX/actions"
     cp "$3" "$FIX/$kind" ;;
   get)
+    [[ "$3" != "${FAIL_GET:-}" ]] || exit 87
+    if [[ "$3" == "${EMPTY_READ:-}" ]]; then echo '[]'; exit 0; fi
     case "$3" in
       github|roles)
         if [[ "$3" == roles && "${POLICY_CHANGE:-}" == true ]]; then echo explicit >"$FIX/policy"; fi
-        if [[ "$3" == "${FOREIGN_OBJECT:-}" ]]; then echo '[{"metadata":{"name":"kodex-dev-access"}}]'; else echo '[]'; fi ;;
+        if [[ "$3" == "${FOREIGN_OBJECT:-}" ]]; then echo '[{"metadata":{"name":"kodex-dev-access"}}]'
+        elif [[ "$3" == roles && -s "$FIX/role" ]]; then jq '[.]' "$FIX/role"
+        elif [[ "$3" == github && -s "$FIX/github" ]]; then jq '[.]' "$FIX/github"
+        else echo '[]'; fi ;;
       role/*) jq '[. | .spec.allow.kubernetes_resources=[{"api_group":"*","kind":"*","name":"*","namespace":"*","verbs":["*"]}] |
        .spec.deny={} | .spec.options.create_db_user=false | .spec.options.create_desktop_user=false]' "$FIX/role" ;;
       github/github) jq '[. | .spec.endpoint_url="" | .spec.api_endpoint_url=""]' "$FIX/github" ;;
@@ -246,6 +277,75 @@ esac''')
         (self.root / "policy").write_text("deny")
         self.call("preflight", resume=True)
         self.assertEqual((self.root / "actions").read_text().splitlines(), ["useradd", "start", "role", "github"])
+
+    def test_legacy_reapply_after_route_interruption_preserves_running_service(self):
+        self.call("apply", ok=True)
+        actions = self.root / "actions"
+        previous = actions.read_bytes()
+        seal = self.checkpoint.read_bytes()
+        for attempt in range(2):
+            with self.subTest(attempt=attempt):
+                self.call("apply", legacy=True, ok=True)
+                self.assertEqual(actions.read_bytes(), previous)
+                self.assertEqual(self.checkpoint.read_bytes(), seal)
+                self.call("readback", ok=True)
+        self.call("apply", legacy=True, OVERRIDE="external.conf")
+        self.call("apply", legacy=True, FAIL_GET="github/github")
+        self.assertEqual(actions.read_bytes(), previous)
+        (self.root / "secret").write_text("synthetic-renewed")
+        self.call("apply", legacy=True, ok=True)
+        self.assertEqual(actions.read_bytes(), previous + b"upsert-github\n")
+
+    def test_legacy_changed_cluster_or_unloaded_material_requires_activation(self):
+        self.call("apply", ok=True)
+        cluster = self.root / "cluster"
+        cluster.write_text(cluster.read_text().replace('"users":[{}]', '"users":[{"name":"new"}]'))
+        self.call("apply", legacy=True, ok=True)
+        actions = self.root / "actions"
+        self.assertEqual(actions.read_text().splitlines().count("restart"), 1)
+        self.assertIn("new", (self.root / "var/lib/teleport/kubeconfig").read_text())
+        self.call("apply", legacy=True, ok=True)
+        self.assertEqual(actions.read_text().splitlines().count("restart"), 1)
+        self.call("apply", legacy=True, ok=True, STALE_SERVICE="yes")
+        self.assertEqual(actions.read_text().splitlines().count("restart"), 2)
+
+    def test_legacy_partial_install_only_creates_missing_connector(self):
+        self.call("apply", ok=True)
+        actions = self.root / "actions"
+        previous = actions.read_bytes()
+        (self.root / "github").unlink()
+        self.call("apply", legacy=True, FAIL_GET="github")
+        self.assertEqual(actions.read_bytes(), previous)
+        self.call("apply", legacy=True, ok=True)
+        self.assertEqual(actions.read_bytes(), previous + b"github\n")
+
+    def test_legacy_rejects_bad_ownership_or_unknown_service_and_reconciles_role(self):
+        self.call("apply", ok=True)
+        actions = self.root / "actions"
+        previous = actions.read_bytes()
+        for directory in ("var/lib/teleport", "var/lib/teleport/certs"):
+            with self.subTest(directory=directory):
+                path = self.root / directory
+                path.chmod(0o777)
+                try:
+                    self.call("apply", legacy=True)
+                    self.call("readback", legacy=True)
+                finally:
+                    path.chmod(0o700)
+        for failure in ("BUS_FAILURE", "BAD_TIME", "BAD_CMP", "BAD_PASSWD", "FAIL_CERT"):
+            with self.subTest(failure=failure):
+                self.call("apply", legacy=True, **{failure: "true"})
+        for target in ("role/kodex-dev-access", "github/github"):
+            with self.subTest(target=target):
+                self.call("apply", legacy=True, EMPTY_READ=target)
+        with self.subTest(state="unknown"):
+            self.assertEqual(actions.read_bytes(), previous)
+        role = self.root / "role"
+        saved = role.read_text()
+        role.write_text(saved.replace('"version": "v8"', '"version": "v7"'))
+        self.call("apply", legacy=True, ok=True)
+        self.assertEqual(role.read_text(), saved)
+        self.assertEqual(actions.read_bytes(), previous + b"upsert-role\n")
 
     def test_effective_sudo_denial_is_required_before_grants_resume_and_readback(self):
         policy = self.root / "policy"
