@@ -143,6 +143,8 @@ def schema_details(review):
             elif source < upgrade.CHAT_ROOM_OUTPUTS_SCHEMA:
                 lines.append('Комплект добавляет выдачу результатов в общих беседах.')
             lines.append('Выпуск prealpha.11 добавляет локальные модели по HTTP.')
+        if source < upgrade.CONTINUATION_REVISION_SCHEMA <= upgrade.CURRENT_IMAGE_SCHEMA:
+            lines.append('После смены исполнителя история продолжения сохраняется для каждой ревизии.')
         if source < upgrade.JIRA_DESCRIPTION_SCHEMA <= upgrade.CURRENT_IMAGE_SCHEMA:
             lines.append('Поддерживается согласование изменений описания задачи Jira.')
         if source < upgrade.CHAT_TEXT_REVIEW_SCHEMA <= upgrade.CURRENT_IMAGE_SCHEMA:

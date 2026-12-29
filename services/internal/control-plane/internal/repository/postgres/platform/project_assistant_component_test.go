@@ -97,7 +97,7 @@ func assertProjectAssistantPurgeGraph(t *testing.T, ctx context.Context, pool *p
 	}
 	t.Logf("project purge graph: nodes=%d digest=%s edges=%d digest=%s", nodes, nodeDigest, edges, edgeDigest)
 	switch version {
-	case supportViewsFixtureVersion, roomOutputsFixtureVersion, localProvidersFixtureVersion, gatePauseFixtureVersion, textReviewFixtureVersion, jiraDescriptionFixtureVersion:
+	case supportViewsFixtureVersion, roomOutputsFixtureVersion, localProvidersFixtureVersion, gatePauseFixtureVersion, textReviewFixtureVersion, jiraDescriptionFixtureVersion, continuationRevisionFixtureVersion:
 		if nodes != 158 || nodeDigest != "582917772831c9b6edf4cb843c21a186" ||
 			edges != 406 || edgeDigest != "91c807ff5899c14d030a40c8785c7758" ||
 			serverEdges != 381 || serverDigest != "6e7958577656dffb18c6da2d8bde538a" {
