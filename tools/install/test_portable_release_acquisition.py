@@ -76,7 +76,7 @@ class SchemaGuideTest(unittest.TestCase):
         expected = (
             20261217000100, 20261217000300, 20261217000400, 20261218000100,
             20261218000200, 20261222000100, 20261222000200, 20261222000300,
-            20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100, 20261224000200, 20261228000400,
+            20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100, 20261224000200, 20261229000100,
         )
         self.assertEqual(release.schema_steps(source), expected)
         upgrade = release.upgrade
@@ -103,8 +103,9 @@ class SchemaGuideTest(unittest.TestCase):
             (20261223000100, 'Прямой переход запрещён'),
             (20261224000100, 'Прямой переход запрещён'),
             (20261224000200, 'одного шага'),
-            (20261228000300, 'одного шага'),
-            (20261228000400, 'совпадает'),
+            (20261228000300, 'Прямой переход запрещён'),
+            (20261228000400, 'одного шага'),
+            (20261229000100, 'совпадает'),
             (20261217000200, 'путь к схеме мастера не найден'),
             (release.upgrade.CURRENT_IMAGE_SCHEMA + 1, 'Не выполняйте откат'),
         ):
@@ -121,17 +122,20 @@ class SchemaGuideTest(unittest.TestCase):
                 if source == 20261223000100:
                     self.assertIn('20261224000100 → 20261224000200', details)
                     self.assertIn('129 → 130', details)
-                    self.assertEqual(release.schema_steps(source), (20261224000200, 20261228000400))
+                    self.assertEqual(release.schema_steps(source), (20261224000200, 20261229000100))
                 if source == 20261224000200:
                     self.assertIn('130 → 131', details)
                     self.assertIn('выдача результатов', details)
-                    self.assertEqual(release.schema_steps(source), (20261228000400,))
+                    self.assertEqual(release.schema_steps(source), (20261229000100,))
                 if source == 20261228000300:
                     self.assertNotIn('130 → 131', details)
                     self.assertIn('выдачу результатов', details)
-                    self.assertEqual(release.schema_steps(source), (20261228000400,))
+                    self.assertEqual(release.schema_steps(source), (20261228000400, 20261229000100))
+                if source == 20261228000400:
+                    self.assertIn('локальные модели по HTTP', details)
+                    self.assertEqual(release.schema_steps(source), (20261229000100,))
                 self.assertIn('Установка и политика RPC не проверялись', details)
-                self.assertEqual('Наличие комплектов не проверялось' in details, source in (20261214000100, 20261223000100, 20261224000100))
+                self.assertEqual('Наличие комплектов не проверялось' in details, source in (20261214000100, 20261223000100, 20261224000100, 20261228000300))
                 self.assertEqual('Если действует политика RPC 125' in details, source == 20261214000100)
                 self.assertEqual('Пробное восстановление' in details, source not in release.rehearsal.RESTORED)
                 self.assertEqual(list(fixture.output.iterdir()), [])
@@ -145,10 +149,10 @@ class SchemaGuideTest(unittest.TestCase):
 
     def test_every_room_migration_is_required(self):
         upgrade = release.upgrade
-        for intermediate in (20261228000100, 20261228000200, 20261228000250, 20261228000300):
+        for intermediate in (20261228000100, 20261228000200, 20261228000250, 20261228000300, 20261228000400):
             with patch.dict(upgrade.EXACT_CATALOG_PROOFS):
                 del upgrade.EXACT_CATALOG_PROOFS[intermediate]
-                self.assertIsNone(upgrade.combined_predecessor(20261228000400))
+                self.assertIsNone(upgrade.combined_predecessor(20261229000100))
                 self.assertIsNone(release.schema_steps(20261224000200))
 
     def test_unknown_gaps_and_ambiguous_routes_never_suggest_a_plan(self):

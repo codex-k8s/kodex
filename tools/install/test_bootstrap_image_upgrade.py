@@ -542,7 +542,7 @@ class ImageUpgradeTests(unittest.TestCase):
     def test_room_bundle_matches_all_independent_catalog_measurements(self):
         directory = Path(__file__).resolve().parents[2] / 'services/internal/control-plane/internal/repository/postgres/platform/testdata'
         previous = None
-        for name in ('chat_shares', 'chat_overview', 'private_files', 'chat_rooms', 'support_views', 'chat_room_outputs'):
+        for name in ('chat_shares', 'chat_overview', 'private_files', 'chat_rooms', 'support_views', 'chat_room_outputs', 'local_model_providers'):
             with self.subTest(name=name):
                 measured = json.loads((directory / f'{name}_catalog.json').read_bytes())
                 version = measured['version']
@@ -557,6 +557,8 @@ class ImageUpgradeTests(unittest.TestCase):
 
     def test_each_schema_requires_its_proved_predecessor(self):
         for target, predecessor, skipped in (
+            (upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA, upgrade.CHAT_ROOM_OUTPUTS_SCHEMA, upgrade.SUPPORT_VIEWS_SCHEMA),
+            (upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA, upgrade.CHAT_SHARING_IMAGE_SCHEMA, upgrade.PROBE_IMAGE_SCHEMA),
             (upgrade.CHAT_ROOM_OUTPUTS_SCHEMA, upgrade.SUPPORT_VIEWS_SCHEMA, upgrade.CHAT_ROOMS_SCHEMA),
             (upgrade.CHAT_ROOM_OUTPUTS_SCHEMA, upgrade.CHAT_SHARING_IMAGE_SCHEMA, upgrade.PROBE_IMAGE_SCHEMA),
             (upgrade.SUPPORT_VIEWS_SCHEMA, upgrade.CHAT_ROOMS_SCHEMA, upgrade.PRIVATE_FILES_SCHEMA),
