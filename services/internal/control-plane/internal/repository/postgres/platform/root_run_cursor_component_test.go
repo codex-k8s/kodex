@@ -44,7 +44,9 @@ func TestRootRunCursorComponent(t *testing.T) {
 	manager = *execute(command.ChangeAgentCapability, owner, "delegate-capability", command.AgentBindingInput{AgentRef: manager.Ref, BindingRef: "platform.run.delegate", Enabled: true}, &manager.Version).Agent
 	manager = *execute(command.ChangeAgentCapability, owner, "file-capability", command.AgentBindingInput{AgentRef: manager.Ref, BindingRef: "platform.artifact.manage", Enabled: true}, &manager.Version).Agent
 	specialist := createLifecycleAgent(t, ctx, service, owner, project.Ref, "root-cursor-specialist", "Specialist")
-	root := execute(command.LaunchRun, owner, "launch", command.LaunchRunInput{ProjectRef: project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: manager.Ref}, Task: "Delegate two bounded tasks."}, nil).Run
+	// Use a shared run to test exact grants. Private employee chats have a separate author-only boundary.
+	// Проверяем точечные права на общем запуске. У личного чата сотрудника доступ дополнительно ограничен автором.
+	root := execute(command.LaunchRun, owner, "launch", command.LaunchRunInput{ProjectRef: project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: manager.Ref}, Source: "INTEGRATION", Task: "Delegate two bounded tasks."}, nil).Run
 	claimed := execute(command.ClaimExecution, worker, "claim", command.LeaseInput{WorkloadInstance: "root-cursor-worker", Limit: 1}, nil).RuntimeItems
 	if len(claimed) != 1 || stringMap(claimed[0], "runRef") != root.Ref {
 		t.Fatal("exact root lease missing")
