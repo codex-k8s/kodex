@@ -305,6 +305,18 @@ onBeforeUnmount(() => {
     :busy="writing"
     @close="navigate()"
   >
+    <template v-if="!directory && !creating && !editing" #before-title>
+      <button
+        type="button"
+        class="icon-button"
+        :aria-label="labels.rooms"
+        :title="labels.rooms"
+        :disabled="writing"
+        @click="navigate('list')"
+      >
+        <ArrowLeft :size="18" aria-hidden="true" />
+      </button>
+    </template>
     <RoomEditor
       v-if="creating || (editing && room?.canManage)"
       :room="room"
@@ -374,11 +386,15 @@ onBeforeUnmount(() => {
           <button
             v-if="!supportReadOnly && room.canManage"
             type="button"
-            class="button button--small"
+            class="button button--small room-edit"
+            :aria-label="labels.edit"
+            :title="labels.edit"
             :disabled="writing"
             @click="editing = true"
           >
-            <Users :size="16" />{{ labels.edit }}
+            <Users :size="16" aria-hidden="true" /><span>{{
+              labels.edit
+            }}</span>
           </button>
         </div>
         <div
@@ -497,16 +513,6 @@ onBeforeUnmount(() => {
         {{ $t("common.loading") }}
       </p>
     </template>
-    <template v-if="!directory && !creating && !editing" #actions>
-      <button
-        type="button"
-        class="button button--small"
-        :disabled="writing"
-        @click="navigate('list')"
-      >
-        <ArrowLeft :size="16" />{{ labels.rooms }}
-      </button>
-    </template>
   </ModalDialog>
 </template>
 <style scoped>
@@ -542,6 +548,9 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 12ch;
   overflow-wrap: anywhere;
+}
+.chat-room-modal :deep(.modal__header h2) {
+  flex: 1;
 }
 .chat-room-modal :deep(.modal__body:has(> .thread)) {
   display: flex;
@@ -650,7 +659,51 @@ time {
 .quoted:hover {
   background: var(--accent-soft);
 }
-@media (max-width: 520px) {
+@media (max-width: 520px), (max-height: 480px) {
+  .chat-room-modal:has(.thread) {
+    padding: 0;
+  }
+  .chat-room-modal :deep(.modal:has(.thread)) {
+    width: 100%;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  .chat-room-modal:has(.thread) :deep(.modal__header) {
+    padding: max(4px, env(safe-area-inset-top)) 10px 4px;
+    gap: 6px;
+  }
+  .chat-room-modal:has(.thread) :deep(.modal__header h2) {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .chat-room-modal :deep(.modal__body:has(> .thread)) {
+    min-height: 0;
+    padding: 4px 10px max(8px, env(safe-area-inset-bottom));
+  }
+  .thread {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+    gap: 4px;
+  }
+  .roster details {
+    flex: 1;
+    min-width: 0;
+  }
+  .roster summary {
+    padding-block: 10px;
+  }
+  .room-edit {
+    width: 44px;
+    min-height: 44px;
+  }
+  .room-edit span {
+    display: none;
+  }
   article {
     max-width: 97%;
     padding: 8px;

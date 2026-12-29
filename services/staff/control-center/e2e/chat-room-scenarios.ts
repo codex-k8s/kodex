@@ -275,7 +275,10 @@ export async function chatRoomScenario(
     return route.fallback();
   });
   const path = "/projects/" + projectRef + "/runs";
-  await page.setViewportSize({ width, height: width > 600 ? 900 : 740 });
+  await page.setViewportSize({
+    width,
+    height: width > 600 ? 900 : width === 320 ? 640 : 740,
+  });
   if (width > 600) {
     // В широком профиле перед сменой роли загружается главная страница.
     // Дожидаемся и содержимого, чтобы переход не оборвал загрузку её стилей.
@@ -364,6 +367,12 @@ export async function chatRoomScenario(
   await expect(previous.locator(".thumbnails img")).toHaveCount(10);
   // Новые сообщения должны прокручивать только ленту, поля ввода остаются на месте.
   await expect(modal.locator(".feed")).toBeVisible();
+  await expect(button("Общие беседы")).toBeInViewport();
+  await expect(button("Состав беседы")).toBeInViewport();
+  if (width <= 390) {
+    const feed = await modal.locator(".feed").boundingBox();
+    expect(feed?.height).toBeGreaterThan(270);
+  }
   expect(
     await modal
       .locator(".modal__body")
