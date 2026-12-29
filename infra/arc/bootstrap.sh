@@ -68,6 +68,10 @@ elif ((github_app_argument_count == 3)); then
 fi
 
 [[ -n "$expected_context" ]] || fail "exact Kubernetes context is required"
+# Helm не использует обёртку kubectl. Чужие параметры подключения
+# не должны переопределять выбранную цель при прямом запуске или из мастера.
+unset -v "${!HELM_KUBE@}"
+export HELM_KUBECONTEXT="$expected_context"
 case "$mode" in preflight|apply|readback) ;; *) fail "mode must be preflight, apply or readback" ;; esac
 [[ "$registry_namespace" =~ ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$ ]] ||
   fail "exact registry namespace is required"

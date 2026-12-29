@@ -23,6 +23,10 @@ while (($# > 0)); do
 done
 
 [[ -n "$expected_context" ]] || fail 'exact context is required'
+# Helm не использует обёртку kubectl. Чужие параметры подключения
+# не должны переопределять выбранную цель при прямом запуске или из мастера.
+unset -v "${!HELM_KUBE@}"
+export HELM_KUBECONTEXT="$expected_context"
 [[ "$mode" == preflight || "$mode" == apply-controllers || "$mode" == readback ]] ||
   fail 'mode is invalid'
 
@@ -114,10 +118,8 @@ if [[ "$mode" == apply-controllers ]]; then
 fi
 
 if [[ "$mode" == readback ]]; then
-  for resource in bundles.trust.cert-manager.io; do
-    kubectl get customresourcedefinition "$resource" >/dev/null 2>&1 ||
-      fail "required CRD is absent: $resource"
-  done
+  kubectl get customresourcedefinition bundles.trust.cert-manager.io >/dev/null 2>&1 ||
+    fail "required CRD is absent: bundles.trust.cert-manager.io"
   require_ready_deployment_by_selector cert-manager \
     'app.kubernetes.io/instance=kodex-trust-manager,app.kubernetes.io/name=trust-manager' \
     'trust-manager'

@@ -22,8 +22,8 @@ class Components(DesktopFixture):
         self.fields.update(trust="1", directory=str(self.root), env=str(self.env), surfaces="Из файла", access="0")
         self.save()
         self.uid = "10000000-0000-4000-8000-000000000001"
-        view = {"current-context": "synthetic", "contexts": [{"name": "synthetic"}],
-                "clusters": [{"cluster": {"server": "https://synthetic.invalid"}}], "users": [{"user": {}}]}
+        view = {"current-context": "synthetic", "contexts": [{"name": "synthetic", "context": {"cluster": "test", "user": "test"}}],
+                "clusters": [{"name": "test", "cluster": {"server": "https://synthetic.invalid"}}], "users": [{"name": "test", "user": {"token": "synthetic-value"}}]}
         mock = patch.object(panel.wizard, "kubectl_bytes", return_value=json.dumps(view).encode())
         self.kubectl = mock.start()
         self.addCleanup(mock.stop)
@@ -121,6 +121,31 @@ class Components(DesktopFixture):
             with self.assertRaisesRegex(panel.wizard.Rejected, "OPERATION_READBACK_REQUIRED"):
                 panel.install("apply", self.fields, review)
             self.assertEqual(len(self.calls), 1)
+
+    def test_namespace_replacement_during_installation_cannot_be_confirmed(self):
+        def replace(argv, *args, **kwargs):
+            result = self.simulate(argv, *args, **kwargs)
+            if "--check-configuration" not in argv:
+                self.identity.side_effect = lambda _, name: self.uid if name == "kube-system" else "20000000-0000-4000-8000-000000000002"
+            return result
+
+        with patch.object(panel, "invoke", side_effect=replace):
+            review = panel.install("plan", self.fields)
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.install("apply", self.fields, review)
+            self.assertIn(common.UNKNOWN, panel.install("status", self.fields))
+            review = panel.install("plan", self.fields)
+            with self.assertRaisesRegex(panel.wizard.Rejected, "OPERATION_READBACK_REQUIRED"):
+                panel.install("apply", self.fields, review)
+            self.assertEqual(len(self.calls), 1)
+
+    def test_external_connection_source_rejected_before_namespace_read(self):
+        view = json.loads(self.kubectl.return_value)
+        view["users"][0]["user"] = {"tokenFile": "/fixture/variable"}
+        self.kubectl.return_value = json.dumps(view).encode()
+        with self.assertRaises(panel.wizard.Rejected):
+            panel.install("plan", self.fields)
+        self.identity.assert_not_called()
 
     def test_host_gate_refuses_wrong_mode_and_absent_second_login(self):
         fields = self.fields | {"host": "1", "trust": "0"}

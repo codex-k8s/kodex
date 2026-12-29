@@ -209,6 +209,7 @@ if component_selected host; then
 fi
 
 export KUBECONFIG=$KODEX_KUBECONFIG
+export KUBECTL_KUBERC=false KUBERC=off
 [[ -f "$KUBECONFIG" && -r "$KUBECONFIG" ]] || fail 'Kubernetes configuration is absent'
 installer_temporary_directory=$(mktemp -d)
 trap 'rm -rf -- "$installer_temporary_directory"' EXIT
@@ -375,14 +376,6 @@ if component_selected trust; then
     --context "$KODEX_KUBE_CONTEXT" --mode readback
 fi
 
-api_service_ip=$(kubectl -n default get service kubernetes -o json | jq -er '.spec.clusterIP')
-api_endpoint_cidrs=$(kubectl -n default get endpoints kubernetes -o json | jq -er '
-  [.subsets[]?.addresses[]?.ip | . + "/32"] | unique | sort | select(length > 0) | join(",")
-')
-api_endpoint_ports=$(kubectl -n default get endpoints kubernetes -o json | jq -er '
-  [.subsets[]?.ports[]?.port | tostring] | unique | sort | select(length > 0) | join(",")
-')
-
 # Выполняет выбранную фазу management bootstrap с прежними общими аргументами.
 # Вызывающие ветви сохраняют проверки, порядок фаз и обработку отказа; значения
 # передаются буквально, без изменения переменных или чтения env-файлов.
@@ -404,6 +397,13 @@ bootstrap_management_surfaces() {
 
 if component_selected management; then
   kodex_require_env KODEX_PUBLIC_IPV4_CIDR || exit 1
+  api_service_ip=$(kubectl -n default get service kubernetes -o json | jq -er '.spec.clusterIP')
+  api_endpoint_cidrs=$(kubectl -n default get endpoints kubernetes -o json | jq -er '
+    [.subsets[]?.addresses[]?.ip | . + "/32"] | unique | sort | select(length > 0) | join(",")
+  ')
+  api_endpoint_ports=$(kubectl -n default get endpoints kubernetes -o json | jq -er '
+    [.subsets[]?.ports[]?.port | tostring] | unique | sort | select(length > 0) | join(",")
+  ')
   bootstrap_management_surfaces apply-monitoring
   bootstrap_management_surfaces apply-surfaces
 fi

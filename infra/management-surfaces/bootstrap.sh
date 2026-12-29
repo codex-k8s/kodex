@@ -72,6 +72,10 @@ while (($# > 0)); do
 done
 
 [[ -n "$context" ]] || fail 'exact context is required'
+# Helm не использует обёртку kubectl. Чужие параметры подключения
+# не должны переопределять выбранную цель при прямом запуске или из мастера.
+unset -v "${!HELM_KUBE@}"
+export HELM_KUBECONTEXT="$context"
 case "$monitoring_scope" in cluster|kodex) ;; *) fail 'monitoring scope is invalid' ;; esac
 if [[ -n "$kubeconfig" ]]; then
   [[ "$kubeconfig" == /* && -f "$kubeconfig" ]] || fail 'absolute kubeconfig is required'

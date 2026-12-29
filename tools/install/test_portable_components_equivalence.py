@@ -1,4 +1,6 @@
-"""Через настоящий install.sh проверяем состав и отказ до запуска каждого компонента."""
+"""Проверка состава, отказов и установки сертификатов через настоящий install.sh."""
+
+import hashlib
 
 import json
 import os
@@ -14,13 +16,24 @@ import portable_operation
 from test_portable_gui import NetworkTools, descendants
 
 
-# Перечень допустимых действий исчерпывающий. После чтения UID готовность
-# отклоняется всегда, включая прямой CLI. Команды установки в PATH отсутствуют.
+# Перечень допустимых действий исчерпывающий. После чтения UID обычная проверка
+# останавливается на готовности. Отдельный сценарий моделирует Helm и cert-manager.
 CLIENT = r'''#!/usr/bin/python3 -IS
-import json, sys
+import json, os, sys
 from pathlib import Path
 base = Path(sys.argv[0]).resolve().parent
 args = sys.argv[1:]
+if Path(sys.argv[0]).name == "helm":
+    if args[0] == "pull":
+        (Path(args[args.index("--destination")+1]) / "test.tgz").write_bytes(b"fixture-chart")
+    else:
+        assert args[:3] == ["upgrade", "--install", "cert-manager"]
+        assert "--atomic" in args and "--wait" in args and "crds.enabled=true" in args
+        settings = {k:v for k,v in os.environ.items() if k.startswith("HELM_KUBE")}
+        assert settings == {"HELM_KUBECONTEXT": "fixture"} and os.environ["KUBECONFIG"] == os.environ["KODEX_TARGET_KUBECONFIG"]
+        with (base / "installs").open("a") as out:
+            out.write("cert-manager\n")
+    sys.exit(0)
 if Path(sys.argv[0]).name == "git":
     if args == ["rev-parse", "HEAD"]:
         print("a" * 40)
@@ -32,12 +45,38 @@ path = Path(args[1])
 if path != base.parent / "connection":
     assert path.name == "kubeconfig.json" and path.parent.name.startswith("kodex-connection-")
 assert path.stat().st_mode & 0o777 == 0o600
+if (base / "mode").exists():
+    command = args[4:]
+    mode = (base / "mode").read_text()
+    if command == ["get", "--raw=/readyz"]:
+        sys.exit(0)
+    if command == ["create", "namespace", "cert-manager", "--dry-run=client", "-o", "yaml"]:
+        print('{"kind":"Namespace","metadata":{"name":"cert-manager"}}')
+        sys.exit(0)
+    if command == ["apply", "--server-side", "--field-manager=kodex-install", "-f", "-"]:
+        data = json.load(sys.stdin)
+        if data["kind"] == "ClusterIssuer":
+            (base / "issuer").write_text(json.dumps(data))
+        else:
+            assert data["kind"] == "Namespace" and data["metadata"]["name"] == "cert-manager"
+        sys.exit(0)
+    if command[:4] == ["-n", "cert-manager", "rollout", "status"]:
+        assert command[4] in ("deployment/cert-manager", "deployment/cert-manager-webhook", "deployment/cert-manager-cainjector")
+        sys.exit(0)
+    if command == ["get", "clusterissuer", "letsencrypt-production", "-o", "json"]:
+        issuer = json.loads((base / "issuer").read_text())
+        issuer["metadata"]["generation"] = 2
+        issuer["status"] = {"conditions":[{"type":"Ready","status":"True","observedGeneration":1 if mode == "old" else 2}]}
+        if mode == "foreign":
+            issuer["spec"]["acme"]["server"] = "https://foreign.invalid/directory"
+        print(json.dumps(issuer))
+        sys.exit(0)
 if "config" in args:
     if "jsonpath={.contexts[0].name}" in args:
         print("fixture")
     else:
-        print(json.dumps({"current-context":"fixture", "contexts":[{"name":"fixture"}],
-                          "clusters":[{"cluster":{"server":"https://fixture.invalid"}}], "users":[{"user":{}}]}))
+        print(json.dumps({"current-context":"fixture", "contexts":[{"name":"fixture","context":{"cluster":"test","user":"test"}}],
+                          "clusters":[{"name":"test","cluster":{"server":"https://fixture.invalid"}}], "users":[{"name":"test","user":{"token":"synthetic-private"}}]}))
 elif "namespace" in args:
     name = args[args.index("namespace") + 1]
     index = ["kube-system", "kodex-system"].index(name) + 1
@@ -156,8 +195,62 @@ class ComponentEquivalence(NetworkTools, unittest.TestCase):
             self.assertFalse((self.tools / "unexpected").exists())
             self.assertFalse((self.root / "material").exists())
             self.assertFalse(any("synthetic-" in p.read_text() for p in history.glob("*.json")))
+            if key == "cert-manager":
+                self.certificates()
 
         self.open_tool("Установка по компонентам…", "fixture", self.config, exercise, tab="Установка")
+
+    def certificates(self):
+        # Временная копия отличается только хешем локальной модели архива Helm.
+        release = self.root / "release"
+        scripts = release / "tools/install"
+        scripts.mkdir(parents=True)
+        for name in ("bootstrap-cert-manager.sh", "target_kubectl.py", "load-env.sh"):
+            shutil.copy(panel.INSTALL.parent / "tools/install" / name, scripts)
+        installer = shutil.copy(panel.INSTALL, release)
+        lock = json.loads((panel.INSTALL.parent / "tools/install/components.lock.json").read_bytes())
+        cert, = [c for c in lock["charts"] if c["name"] == "cert-manager"]
+        cert["sha256"] = hashlib.sha256(b"fixture-chart").hexdigest()
+        (scripts / "components.lock.json").write_text(json.dumps(lock))
+        for command in ("jq", "sha256sum", "find"):
+            (self.tools / command).symlink_to(shutil.which(command, path=os.defpath))
+        # Проигрываем только последнюю попытку ожидания Ready.
+        seq = self.tools / "seq"
+        seq.write_text('#!/bin/bash\n[[ "$*" == "1 60" ]] && echo 60\n')
+        seq.chmod(0o700)
+        (self.tools / "helm").symlink_to(self.tools / "kubectl")
+        self.values.update(ACME_EMAIL="issuer@fixture.invalid", INGRESS_CLASS="ingress-fixture")
+        valid = self.file("acme", "")
+        self.env.update(HELM_KUBECONTEXT="other", HELM_KUBEAPISERVER="https://other.invalid")
+        with patch.object(panel, "INSTALL", Path(installer)):
+            self.fill("Файл .kodex-env (0600)", valid)
+            for mode in ("ready", "foreign", "old"):
+                with self.subTest(mode=mode):
+                    (self.tools / "mode").write_text(mode)
+                    folder = self.root / mode
+                    folder.mkdir(mode=0o700)
+                    self.fill("Личный каталог журнала (0700)", folder)
+                    direct = self.console("cert-manager", valid, apply=True)
+                    if mode == "ready":
+                        self.assertEqual(direct.returncode, 0)
+                    else:
+                        self.assertNotEqual(direct.returncode, 0)
+                        self.assertIn(b"ACME ClusterIssuer is not ready", direct.stderr)
+                    issued = (self.tools / "issuer").read_bytes()
+                    self.assertEqual(json.loads(issued)["spec"]["acme"]["email"], self.values["ACME_EMAIL"])
+                    (self.tools / "issuer").unlink()
+                    self.assertIn("Компоненты", self.operation("plan"))
+                    result = self.operation("apply", "ok")
+                    self.assertEqual(issued, (self.tools / "issuer").read_bytes())
+                    if mode == "ready":
+                        self.assertIn("Установщик завершил", result)
+                        done, = folder.glob("*.done.json")
+                        self.assertEqual(json.loads(done.read_bytes())["state"], "VERIFIED")
+                    else:
+                        self.assertEqual(result, portable_operation.UNKNOWN)
+                        self.assertFalse(list(folder.glob("*.done.json")))
+        self.assertFalse((self.tools / "unexpected").exists())
+        self.assertEqual((self.tools / "installs").read_text().splitlines(), ["cert-manager"] * 6)
 
 
 for component in CASES:

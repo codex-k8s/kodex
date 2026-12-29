@@ -3,7 +3,6 @@
 from contextlib import contextmanager
 import hashlib
 import ipaddress
-import json
 import os
 from pathlib import Path
 import re
@@ -160,10 +159,7 @@ def prepare(parts, fields):
                 binding.append((name, wizard.checksum(content)))
                 values[name] = str(write(work, name, content))
         config = dict(context=context, kubeconfig=values["KODEX_KUBECONFIG"])
-        with wizard.sealed_connection(config) as (pinned, hashes):
-            view = json.loads(wizard.read_file(Path(pinned["kubeconfig"]), 8 << 20, private=True))
-            wizard.require(not any("exec" in row["user"] or "auth-provider" in row["user"] for row in view["users"]),
-                           INVALID)
+        with wizard.sealed_connection(config, static=True) as (pinned, hashes):
             cluster = wizard.namespace_uid(pinned, "kube-system")
             namespace = wizard.namespace_uid(pinned, "kodex-system")
             lines.append(f"{context} · кластер {cluster}\nkodex-system · {namespace or 'новое пространство'}")
@@ -204,11 +200,17 @@ def install(action, fields, approved=None):
                 invoke(command, 5400)
                 wizard.require(machine() == review.binding[-1], INVALID)
                 return "Узел подготовлен. Проверьте независимый вход по SSH до закрытия прежнего сеанса."
-            wizard.require(wizard.namespace_uid(pinned, "kube-system") == review.binding[-3], INVALID)
+
+            cluster, namespace = review.binding[-3:-1]
+            wizard.require(wizard.namespace_uid(pinned, "kube-system") == cluster and
+                           wizard.namespace_uid(pinned, "kodex-system") == namespace, INVALID)
             output = invoke(command, 10800, keep=1 << 20)
+            # Установка вправе создать отсутствующее пространство, но не
+            # подтвердить подмену цели, существовавшей на момент проверки.
             wizard.require(re.search(rb"^Kodex installation completed: mode=(bare-metal|existing-kubernetes) components=" +
-                                    ",".join(parts).encode() + rb"\n$", output, re.M) and
-                           wizard.namespace_uid(pinned, "kube-system") == review.binding[-3], INVALID)
+                                     ",".join(parts).encode() + rb"\n\Z", output, re.M) and
+                           wizard.namespace_uid(pinned, "kube-system") == cluster and
+                           (not namespace or wizard.namespace_uid(pinned, "kodex-system") == namespace), INVALID)
             message = "Установщик завершил выбранные этапы и их штатные проверки."
             if "platform" in parts:
                 match = RELEASE.search(output)

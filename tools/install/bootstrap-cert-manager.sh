@@ -31,6 +31,10 @@ done
 
 case "$mode" in preflight|apply|readback) ;; *) fail 'mode is invalid' ;; esac
 [[ -n "$context" ]] || fail 'exact Kubernetes context is required'
+# Helm не использует обёртку kubectl. Чужие параметры подключения
+# не должны переопределять выбранную цель при прямом запуске или из мастера.
+unset -v "${!HELM_KUBE@}"
+export HELM_KUBECONTEXT="$context"
 [[ "$acme_email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] ||
   fail 'ACME email is invalid'
 [[ "$ingress_class" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] ||
@@ -81,9 +85,18 @@ for deployment in cert-manager cert-manager-cainjector cert-manager-webhook; do
     fail "cert-manager deployment is unavailable: $deployment"
 done
 for attempt in $(seq 1 60); do
-  if kubectl get clusterissuer letsencrypt-production -o json 2>/dev/null | jq -e '
-    any(.status.conditions[]?; .type == "Ready" and .status == "True")
-  ' >/dev/null; then
+  if kubectl get clusterissuer letsencrypt-production -o json 2>/dev/null |
+    jq -e --arg email "$acme_email" --arg server "$acme_server" --arg ingress "$ingress_class" '
+      .metadata.generation as $generation |
+      .apiVersion == "cert-manager.io/v1" and .kind == "ClusterIssuer" and
+      .metadata.name == "letsencrypt-production" and .metadata.deletionTimestamp == null and
+      ($generation | type == "number" and . > 0) and
+      (.spec.acme | .email == $email and .server == $server and
+        .privateKeySecretRef.name == "letsencrypt-production-account-key" and
+        (.solvers | length) == 1 and .solvers[0].http01.ingress.class == $ingress) and
+      ([.status.conditions[]? | select(.type == "Ready")] |
+        length == 1 and .[0].status == "True" and .[0].observedGeneration == $generation)
+    ' >/dev/null; then
     break
   fi
   ((attempt < 60)) || fail 'ACME ClusterIssuer is not ready'
