@@ -72,7 +72,8 @@ func TestPersonalModelAccountLaunchComponent(t *testing.T) {
 	}); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatal("owner could revoke another user's personal account", err)
 	}
-	// The fixture records credential metadata only; model discovery uses the normal owner task path.
+	// The fixture records credential metadata only. Model discovery uses the normal owner task path.
+	// Оснастка сохраняет только метаданные реквизитов. Каталог заполняют штатные задачи владельца.
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO control_plane.provider_credential_revisions
 		 (ref,organization_id,provider_account_id,revision_number,secret_name,secret_uid,secret_resource_version,content_sha256,observed_at)
@@ -129,6 +130,7 @@ func TestPersonalModelAccountLaunchComponent(t *testing.T) {
 	if err != nil || diff.Current.Selection == nil || diff.Current.Selection.AccountRef != self.Ref || diff.Current.Selection.Reason != "PERSONAL" || diff.Current.Selection.Model != model || diff.Current.Selection.ProviderDefinitionKey != provider.DefinitionKey() {
 		t.Fatal("missing personal account in the owner's history", err)
 	}
+	verifyDelegatedPersonalModelAccount(t, ctx, service, owner, worker, project.Ref, agent.Ref, self.Ref)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -146,5 +148,44 @@ func TestPersonalModelAccountLaunchComponent(t *testing.T) {
 	_, err = repository.selectReadyProviderAccountForAgent(ctx, tx, owner.AuthorityTenant, agent.Ref, "")
 	if !errors.Is(err, errs.ErrPersonalModelAccountRequired) {
 		t.Fatal("unattended launch borrowed a personal account", err)
+	}
+}
+
+// verifyDelegatedPersonalModelAccount starts a shared-account parent and delegates to a personal-account child.
+// The child must resolve its own policy against the root user without inheriting the parent account or using the worker identity.
+// verifyDelegatedPersonalModelAccount запускает родителя с общим аккаунтом и делегирует работу сотруднику с личным аккаунтом.
+// Дочерняя сессия применяет свою политику к исходному пользователю без наследования общего аккаунта или подстановки системного исполнителя.
+func verifyDelegatedPersonalModelAccount(t *testing.T, ctx context.Context, service *platformservice.Service, owner, worker value.Principal, projectRef, childRef, accountRef string) {
+	t.Helper()
+	execute := newComponentCommandExecutor(t, ctx, service, "personal-model-delegation-")
+	parent := createLifecycleAgent(t, ctx, service, owner, projectRef, "model-account-parent", "Delegating fixture worker")
+	execute(command.ChangeAgentCapability, owner, "enable", &parent.Version, command.AgentBindingInput{
+		AgentRef: parent.Ref, BindingRef: "platform.run.delegate", Enabled: true,
+	})
+	root := execute(command.LaunchRun, owner, "launch", nil, command.LaunchRunInput{
+		ProjectRef: projectRef, Task: "Delegate a synthetic request.", Target: entity.RunTarget{Type: "AGENT", Ref: parent.Ref},
+	}).Run
+	claim := func(key string, run *entity.Run) map[string]any {
+		t.Helper()
+		leases := execute(command.ClaimExecution, worker, key, nil, command.LeaseInput{WorkloadInstance: "runtime-delegation-fixture", Limit: 1}).RuntimeItems
+		if run == nil || len(leases) != 1 || stringMap(leases[0], "runRef") != run.Ref {
+			t.Fatalf("missing exact lease for %s", key)
+		}
+		return leases[0]
+	}
+	lease := claim("parent", root)
+	if ref := stringMap(lease, "providerAccountRef"); ref == "" || ref == accountRef {
+		t.Fatal("delegating parent did not use a distinct shared account")
+	}
+	child := execute(command.DelegateExecution, worker, "delegate", nil, command.DelegateInput{
+		LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"),
+		TargetAgentRef: childRef, Task: "Return only a synthetic result.",
+	}).Run
+	if stringMap(claim("child", child), "providerAccountRef") != accountRef {
+		t.Fatal("delegated execution did not use the root user's personal account")
+	}
+	diff, err := service.GetRuntimeRevisionDiff(ctx, owner, child.Ref, "")
+	if err != nil || diff.Current.Selection == nil || diff.Current.Selection.AccountRef != accountRef || diff.Current.Selection.Reason != "PERSONAL" {
+		t.Fatal("delegated account not reflected in the root user's diagnostics", err)
 	}
 }
