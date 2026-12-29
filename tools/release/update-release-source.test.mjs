@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readPublishedUpdate } from "./update-release-source.mjs";
+import { discoverOrganizationTag, readPublishedUpdate } from "./update-release-source.mjs";
 
 const tag = "v1.7.0-rc.2";
 const prefix = "/codex-k8s/kodex/releases/download/" + tag + "/";
@@ -87,4 +87,31 @@ test("ошибка одной загрузки отменяет соседние
   }), /UPDATE_RELEASE_ASSET_MISSING/);
   assert.equal(waiting.length, 2);
   assert.ok(waiting.every((signal) => signal.aborted));
+});
+
+test("профиль организации сверяет последнюю страницу тегов с Git ref и исключает beta без точного выбора", async () => {
+  const sha = "a".repeat(40);
+  const profile = { channel: "rc", repository: "example-org/kodex-fork", headers: () => ({}) };
+  const names = Array.from({ length: 100 }, (_, i) => ({ name: "v1.0." + i, commit: { sha } }));
+  const next = "v2.0.0-rc.3";
+  const requests = [];
+  const page = async (url, options) => {
+    assert.equal(url.origin, "https://api.github.com");
+    assert.equal(options.redirect, "manual");
+    assert.equal(options.headers.authorization, undefined);
+    const path = url.pathname.substring(("/repos/" + profile.repository + "/").length) + url.search;
+    requests.push(path);
+    if (path === "tags?per_page=100&page=1") return Response.json(names);
+    if (path === "tags?per_page=100&page=2")
+      return Response.json([{ name: next, commit: { sha } }, { name: "v3.0.0-beta.1", commit: { sha } }]);
+    if (path !== "git/ref/tags/" + next) throw new Error("Unexpected Git ref");
+    return Response.json({ ref: "refs/tags/" + next, object: { type: "commit", sha } });
+  };
+  assert.deepEqual(await discoverOrganizationTag(profile, undefined, page),
+    { status: "TAG_DISCOVERED", tag: next, sourceSHA: sha, objectSHA: sha });
+  assert.equal(requests.length, 3);
+  await assert.rejects(discoverOrganizationTag(profile, undefined, () => Response.json(names)), /UPDATE_GIT_REFS_REJECTED/);
+  await assert.rejects(discoverOrganizationTag(profile, undefined, (url, options) =>
+    url.pathname.endsWith("/tags") ? page(url, options) :
+      Response.json({ ref: "refs/tags/" + next, object: { type: "commit", sha: "b".repeat(40) } })), /UPDATE_TAG_CHANGED/);
 });

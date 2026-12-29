@@ -139,10 +139,10 @@ function signedManifest(bytes, signature, publicKeyPEM, expectedKeySHA256) {
 
 // Закрепляет одну исходную версию и точные байты lock относительно наблюдаемого
 // тега из доверенного репозитория. Пригодность lock к применению проверяет штатный валидатор поставки.
-export function verifyUpdateManifest({ bytes, signature, publicKeyPEM, expectedKeySHA256, observedTag, observedSourceSHA, releaseLock }) {
+export function verifyUpdateManifest({ bytes, signature, publicKeyPEM, expectedKeySHA256, observedTag, observedSourceSHA, releaseLock, expectedRepository = updateRepository }) {
   const manifest = signedManifest(bytes, signature, publicKeyPEM, expectedKeySHA256);
   requireValue(exactKeys(manifest, ["schema", "repository", "tag", "sourceSHA", "profile", "schemaHeads", "releaseLockSHA256"]) &&
-    manifest.schema === updateManifestSchema && manifest.repository === updateRepository &&
+    manifest.schema === updateManifestSchema && manifest.repository === expectedRepository &&
     isUpdateTag(manifest.tag) && validHex(manifest.sourceSHA, sha1Pattern) &&
     manifest.profile === "web-only" && validSchemaHeads(manifest.schemaHeads) &&
     validHex(manifest.releaseLockSHA256, sha256Pattern), "UPDATE_MANIFEST_REJECTED");

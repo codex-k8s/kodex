@@ -87,6 +87,10 @@ function candidateSummary(candidate) {
 function validReport(report) {
   const selection = report?.selectedTag;
   const optionalFields = selection === undefined ? [] : ["selectedTag"];
+  if (report?.sourceProfileSHA256 !== undefined) {
+    if (!matchesExactly(report.sourceProfileSHA256, digestPattern)) return false;
+    optionalFields.push("sourceProfileSHA256");
+  }
   if (
     !exactKeys(report, ["schema", "checkedAt", "status", "channel", "signerSHA256", "installationSHA256", "currentTag", "candidate", "errorCode", ...optionalFields]) ||
     report.schema !== statusSchema ||
@@ -240,7 +244,7 @@ export function readUpdateCheck(path, context, now = Date.now) {
   const lastCheckedAt = report.checkedAt;
   if (report.channel !== context.channel || report.signerSHA256 !== context.signerSHA256 ||
       report.installationSHA256 !== context.installationSHA256 || report.currentTag !== context.currentTag ||
-      report.selectedTag !== context.selectedTag)
+      report.selectedTag !== context.selectedTag || report.sourceProfileSHA256 !== context.sourceProfileSHA256)
     return { status: "CONFIGURATION_CHANGED", lastCheckedAt };
   const age = now() - Date.parse(lastCheckedAt);
   if (age < 0 || age > maximumStatusAgeMs) return { status: "STALE_CHECK", lastCheckedAt };

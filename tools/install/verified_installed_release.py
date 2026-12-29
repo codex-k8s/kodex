@@ -16,6 +16,7 @@ NAMESPACE = "kodex-system"
 WORKLOADS = ("control-plane", "control-api-gateway", "runtime-controller", "staff-control-center")
 CONTROLLED_WORKLOADS = {"Deployment", "StatefulSet", "DaemonSet", "CronJob"}
 EVIDENCE_FIELDS = {"tag", "directory", "publicKey", "signerSHA256", "render", "renderSHA256"}
+PROFILE_EVIDENCE_FIELDS = (EVIDENCE_FIELDS - {"publicKey", "signerSHA256"}) | {"sourceProfile"}
 ASSET_LIMITS = {"release-manifest.json": 8192, "release-manifest.sig": 64, "release-lock.json": 262144}
 VERIFIER = Path(__file__).resolve().parents[1] / "release" / "check-update.mjs"
 
@@ -75,7 +76,6 @@ def verify_package(evidence, declaration):
     directory = path_of(evidence["directory"])
     require(directory.resolve() == directory and directory.is_dir(), "RELEASE_SNAPSHOT_PACKAGE_PATH_REJECTED")
     assets = {name: read_file(directory / name, limit) for name, limit in ASSET_LIMITS.items()}
-    key = read_file(path_of(evidence["publicKey"]), 4096)
     heads = json.loads(declaration["schema-heads.json"], object_pairs_hook=unique_fields)
     require(bootstrap_completion.digest(assets["release-lock.json"]) == declaration["release-lock.sha256"],
             "RELEASE_SNAPSHOT_RELEASE_LOCK_MISMATCH")
@@ -84,15 +84,19 @@ def verify_package(evidence, declaration):
         folder = Path(temporary)
         for name, content in assets.items():
             (folder / name).write_bytes(content)
-        (folder / "public.pem").write_bytes(key)
+        if "sourceProfile" in evidence:
+            identity = ["--source-profile", str(path_of(evidence["sourceProfile"]))]
+        else:
+            (folder / "public.pem").write_bytes(read_file(path_of(evidence["publicKey"]), 4096))
+            identity = ["--public-key", str(folder / "public.pem"), "--signer-sha256", evidence["signerSHA256"]]
         (folder / "initial.json").write_text(json.dumps({"profile": lock["profile"], "schemaHeads": heads, "tag": None}),
                                             encoding="utf-8")
         result = subprocess.run(["node", str(VERIFIER), "verify",
                                  "--manifest", str(folder / "release-manifest.json"),
                                  "--signature", str(folder / "release-manifest.sig"),
-                                 "--public-key", str(folder / "public.pem"),
+                                 *identity,
                                  "--release-lock", str(folder / "release-lock.json"),
-                                 "--tag=" + evidence["tag"], "--signer-sha256", evidence["signerSHA256"],
+                                 "--tag=" + evidence["tag"],
                                  "--source-sha", declaration["source.sha"], "--installed", str(folder / "initial.json")],
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False)
     require(result.returncode == 0 and 0 < len(result.stdout) <= 8192, "RELEASE_SNAPSHOT_SIGNED_PACKAGE_REJECTED")
@@ -136,7 +140,7 @@ def verify_acquired_render(render, receipt, *, fresh=False):
 def load_verified_release(evidence_path, completion):
     """Связывает доказательство подписанного выпуска с точными байтами рендера."""
     evidence = read_json(path_of(evidence_path))
-    require(isinstance(evidence, dict) and set(evidence) == EVIDENCE_FIELDS and
+    require(isinstance(evidence, dict) and set(evidence) in (EVIDENCE_FIELDS, PROFILE_EVIDENCE_FIELDS) and
             all(isinstance(value, str) and value for value in evidence.values()), "RELEASE_SNAPSHOT_EVIDENCE_REJECTED")
     raw = read_file(path_of(evidence["render"]), 32 << 20)
     render_sha = bootstrap_completion.digest(raw)

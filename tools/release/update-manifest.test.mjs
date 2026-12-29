@@ -586,11 +586,15 @@ test("издатель готовит stable и RC с точными байта�
     assert.equal(JSON.parse(verified.stdout).candidate.tag, candidate);
   }
 
+  const fork = prepare({ repository: "example-org/kodex-fork" });
+  assert.equal(fork.status, 0, fork.stderr);
+  const forkManifest = join(JSON.parse(fork.stdout).directory, "release-manifest.json");
+  assert.equal(JSON.parse(readFileSync(forkManifest)).repository, "example-org/kodex-fork");
   const firstBundles = readdirSync(output).sort();
   const repeated = prepare();
   assert.equal(repeated.status, 0, repeated.stderr);
   const completed = readdirSync(output).sort();
-  assert.equal(completed.length, 3);
+  assert.equal(completed.length, 4);
   assert.ok(firstBundles.every((name) => completed.includes(name)));
   function rejected(result, code) {
     assert.equal(result.status, 1, result.stderr);
@@ -598,6 +602,7 @@ test("издатель готовит stable и RC с точными байта�
     assert.equal(result.stdout, "");
     assert.deepEqual(readdirSync(output).sort(), completed);
   }
+  rejected(prepare({ repository: "org/../kodex" }), "UPDATE_SOURCE_PROFILE_REJECTED");
   rejected(prepare({ tag: "preview/../invalid" }), "UPDATE_RELEASE_TAG_REJECTED");
   rejected(prepare({ tag: "v1.07.0" }), "UPDATE_LOCAL_TAG_REJECTED");
   rejected(prepare({ tag: "v1.8.0" }), "UPDATE_LOCAL_TAG_REJECTED");
@@ -627,4 +632,115 @@ test("издатель готовит stable и RC с точными байта�
   git("commit", "--quiet", "--allow-empty", "-m", "another source");
   git("tag", "-f", stable);
   rejected(prepare(), "UPDATE_TAG_SOURCE_MISMATCH");
+});
+
+test("приватный форк проходит чтение, подготовку и проверку только с доверенным профилем", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "kodex-update-fork-"));
+  t.after(() => rmSync(directory, { force: true, recursive: true }));
+  const cli = fileURLToPath(new URL("./check-update.mjs", import.meta.url));
+  const repository = "example-org/kodex-fork";
+  const beta = "v1.7.0-beta.1";
+  const input = fixture(undefined, { repository, tag: beta });
+  const put = (name, bytes) => {
+    const path = join(directory, name);
+    writeFileSync(path, bytes, { mode: 0o600 });
+    return path;
+  };
+  const config = {
+    schema: "kodex.update-source/v1", repository, channel: "rc",
+    publicKey: put("reader.pem", input.publicKeyPEM), signerSHA256: input.expectedKeySHA256,
+    nodePull: "registry.example.invalid", repositoryPrefix: "kodex",
+    gitTokenFile: put("read-only", "fixture-read"),
+  };
+  const configure = (changes = {}) => put("source.json", JSON.stringify({ ...config, ...changes }));
+  const profilePath = configure();
+  const installedPath = put("installed.json", JSON.stringify(installed));
+  for (const [key, { name }] of Object.entries(updateAssets)) put(name, input[key]);
+  const preload = put("offline.mjs", `
+    import { readFileSync } from "node:fs";
+    const tag = ${JSON.stringify(beta)}, sha = ${JSON.stringify(sourceSHA)};
+    const names = ["release-manifest.json", "release-manifest.sig", "release-lock.json"];
+    let reads = 0;
+    globalThis.fetch = async (url, options) => {
+      if (options.redirect !== "manual") throw new Error("Unexpected redirect policy");
+      if (url.origin === "https://release-assets.githubusercontent.com") {
+        if (options.headers) throw new Error("Credential forwarded");
+        return new Response(readFileSync(new URL("." + url.pathname, import.meta.url)));
+      }
+      const base = "https://api.github.com/repos/example-org/kodex-fork/";
+      if (!url.href.startsWith(base) || options.headers.authorization !== "Bearer fixture-read")
+        throw new Error("Unexpected private request");
+      const path = url.href.slice(base.length);
+      const object = "b".repeat(40);
+      if (path === "git/ref/tags/" + tag)
+        return Response.json({ ref: "refs/tags/" + tag, object: { type: "tag", sha: object } });
+      if (path === "git/tags/" + object)
+        return Response.json({ sha: object, tag, object: { type: "commit", sha:
+          ++reads > 1 && process.env.FIXTURE_MOVED ? "c".repeat(40) : sha } });
+      if (path === "releases/tags/" + tag) return Response.json({
+        tag_name: tag, draft: false, assets: names.map((name, i) => ({ name, id: i + 1 })),
+      });
+      if (path.startsWith("releases/assets/") && options.headers.accept === "application/octet-stream") {
+        const name = names[Number(path.split("/").pop()) - 1];
+        return Response.redirect("https://release-assets.githubusercontent.com/" + name);
+      }
+      throw new Error("Unexpected API path");
+    };
+  `);
+  const run = (command, inputs, extra = {}) => {
+    const args = Object.entries(inputs).flatMap(([name, value]) => ["--" + name, value]);
+    const result = spawnSync(process.execPath, ["--import", preload, cli, command, "--source-profile", profilePath, ...args],
+      { env: { PATH: process.env.PATH, ...extra }, encoding: "utf8", timeout: 10000 });
+    assert.ok(!(result.stdout + result.stderr).includes("fixture-read"));
+    return result;
+  };
+  const success = (result) => {
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const selection = { channel: "rc", tag: beta, installed: installedPath };
+  const scheduled = { ...selection, "state-dir": directory };
+  const acquire = { tag: beta, "output-parent": directory };
+  assert.equal(run("acquire", { ...acquire, bundle: directory }).stderr.trim(), "UPDATE_SOURCE_PROFILE_REJECTED");
+  assert.equal(run("acquire", acquire, { NODE_TLS_REJECT_UNAUTHORIZED: "0" }).stderr.trim(), "UPDATE_SOURCE_TLS_REJECTED");
+  assert.equal(run("acquire", { ...acquire, "public-key": config.publicKey }).status, 1);
+  put("source.json", JSON.stringify(config).replace('{"schema":', '{"channel":"stable","schema":'));
+  assert.equal(run("acquire", acquire).stderr.trim(), "UPDATE_SOURCE_PROFILE_REJECTED");
+  configure();
+  chmodSync(config.gitTokenFile, 0o644);
+  assert.equal(run("acquire", acquire).status, 1);
+  chmodSync(config.gitTokenFile, 0o600);
+  const acquired = success(run("acquire", acquire));
+  assert.equal(acquired.repository, repository);
+  const report = success(run("record", scheduled));
+  assert.equal(report.status, "SAME_SCHEMA_CANDIDATE");
+  const candidate = { "candidate-tag": beta, "candidate-source-sha": sourceSHA,
+    "candidate-lock-sha256": acquired.releaseLockSHA256 };
+  const stage = { ...scheduled, ...candidate, "output-parent": directory };
+  const staged = success(run("stage", stage));
+  const verify = { ...selection, ...candidate, directory: staged.directory, "stage-sha256": staged.receiptSHA256,
+    "output-lock": join(directory, "verified.json") };
+  assert.equal(success(run("verify-stage", verify)).status, "UPDATE_STAGE_VERIFIED");
+  assert.deepEqual(readFileSync(verify["output-lock"]), input.releaseLock);
+  verify["output-lock"] = join(directory, "rejected.json");
+  assert.equal(run("stage", stage, { FIXTURE_MOVED: "yes" }).stderr.trim(), "UPDATE_TAG_CHANGED");
+  configure({ nodePull: "another.example.invalid" });
+  assert.equal(success(run("status", scheduled)).status, "CONFIGURATION_CHANGED");
+  assert.equal(run("stage", stage).status, 1);
+  assert.equal(run("verify-stage", verify).stderr.trim(), "UPDATE_SOURCE_REGISTRY_REJECTED");
+  configure({ repository: "other-org/kodex-fork" });
+  assert.equal(success(run("status", scheduled)).status, "CONFIGURATION_CHANGED");
+  assert.equal(run("verify-stage", verify).stderr.trim(), "UPDATE_MANIFEST_REJECTED");
+  configure({ gitTokenFile: put("new-read-only", "fixture-read") });
+  assert.equal(run("verify-stage", verify).stderr.trim(), "UPDATE_STAGE_RECEIPT_MISMATCH");
+  configure({ signerSHA256: "a".repeat(64) });
+  assert.equal(run("stage", stage).stderr.trim(), "UPDATE_SIGNER_REJECTED");
+  configure({ channel: "stable" });
+  assert.equal(run("stage", stage).status, 1);
+  configure();
+  put("release-manifest.sig", Buffer.alloc(64));
+  assert.equal(run("stage", stage).stderr.trim(), "UPDATE_SIGNATURE_REJECTED");
+  assert.ok(!readdirSync(directory).includes("rejected.json"));
+  chmodSync(profilePath, 0o644);
+  assert.equal(run("stage", stage).status, 1);
 });

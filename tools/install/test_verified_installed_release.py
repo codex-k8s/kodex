@@ -3,6 +3,7 @@ from copy import deepcopy
 from dataclasses import replace
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -103,10 +104,10 @@ class VerifiedInstalledReleaseTest(unittest.TestCase):
             for item in (workload, workload["spec"]["template"]):
                 item["metadata"]["labels"]["kodex.dev/profile"] = profile
 
-    def signed(self, tag):
+    def signed(self, tag, repository="codex-k8s/kodex"):
         manifest = self.assets / "release-manifest.json"
         signature = self.assets / "release-manifest.sig"
-        manifest.write_text(json.dumps({"schema": "kodex.update-manifest/v1", "repository": "codex-k8s/kodex",
+        manifest.write_text(json.dumps({"schema": "kodex.update-manifest/v1", "repository": repository,
                                         "sourceSHA": SOURCE, "profile": self.lock["profile"], "tag": tag,
                                         "schemaHeads": HEADS, "releaseLockSHA256": self.lock_sha}, separators=(",", ":")))
         self.openssl("pkeyutl", "-sign", "-rawin", "-inkey", self.key, "-in", manifest, "-out", signature)
@@ -119,6 +120,59 @@ class VerifiedInstalledReleaseTest(unittest.TestCase):
         self.evidence.write_text(json.dumps({"tag": tag, "directory": str(self.assets), "publicKey": str(self.public),
                                               "signerSHA256": self.signer, "render": str(self.render),
                                               "renderSHA256": hashlib.sha256(self.render.read_bytes()).hexdigest()}))
+
+    def test_fork_readback_requires_its_profile_and_signed_repository(self):
+        tag = "v0.1.0-beta.1"
+        repository = "example-org/kodex-fork"
+        self.write_evidence(tag)
+        self.signed(tag, repository)
+        with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_SIGNED_PACKAGE_REJECTED$"):
+            load_verified_release(str(self.evidence), None)
+        source = self.root / "source.json"
+        source.touch(mode=0o600)
+        profile = dict(schema="kodex.update-source/v1", repository=repository, channel="rc",
+                       publicKey=str(self.public), signerSHA256=self.signer, nodePull=REGISTRY["node_pull"],
+                       repositoryPrefix=REGISTRY["repository_prefix"])
+        source.write_text(json.dumps(profile))
+        evidence = json.loads(self.evidence.read_bytes())
+        del evidence["publicKey"], evidence["signerSHA256"]
+        self.evidence.write_text(json.dumps(dict(evidence, sourceProfile=str(source))))
+        release = load_verified_release(str(self.evidence), None)
+        self.assertEqual(release.snapshot["tag"], tag)
+        self.assets.chmod(0o700)
+        for file in self.assets.iterdir():
+            file.chmod(0o600)
+        shim = self.root / "offline.mjs"
+        shim.write_text("""
+globalThis.fetch = async (url) => {
+  if (url.href !== "https://api.github.com/repos/example-org/kodex-fork/git/ref/tags/v0.1.0-beta.1")
+    throw new Error("Unexpected request");
+  return Response.json({ref: "refs/tags/v0.1.0-beta.1", object: {type: "commit", sha: "a".repeat(40)}});
+};
+""")
+        env = dict(PATH=os.environ["PATH"], HOME=str(self.root), NODE_OPTIONS="--import=" + str(shim))
+        installer = str(VERIFIER.parents[2] / "install.sh")
+        acquired = subprocess.run([installer, "--signed-release", "--source-profile", str(source),
+                                   "--tag", tag, "--bundle", str(self.assets), "--output-parent", str(self.root)],
+                                  env=env, capture_output=True, check=True, timeout=15)
+        receipt = self.root / "acquired.json"
+        receipt.touch(mode=0o600)
+        receipt.write_bytes(acquired.stdout)
+        self.render.chmod(0o600)
+        verify_acquired_render(self.render, receipt)
+        self.resources[0]["data"]["source.sha"] = "b" * 40
+        self.render.write_text(yaml.safe_dump_all(self.resources))
+        rejected = subprocess.run([installer, "--portable-release", "--mode", "plan", "--source-profile", str(source),
+                                   "--signed-tag", tag, "--signed-bundle", str(self.assets), "--render", str(self.render),
+                                   "--render-sha256", hashlib.sha256(self.render.read_bytes()).hexdigest()],
+                                  env=env, capture_output=True, check=False, timeout=15)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn(b"RELEASE_SNAPSHOT_PACKAGE_PINS_MISMATCH", rejected.stderr)
+        self.resources[0]["data"]["source.sha"] = SOURCE
+        self.render.write_text(yaml.safe_dump_all(self.resources))
+        source.write_text(json.dumps(dict(profile, repository="example-org/other-fork")))
+        with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_SIGNED_PACKAGE_REJECTED$"):
+            load_verified_release(str(self.evidence), None)
 
     def test_signed_stable_and_rc_are_used_after_readback(self):
         for tag, next_tag in (("v1.2.3", "v1.2.4"), ("v1.2.3-rc.2", "v1.2.3-rc.3")):
