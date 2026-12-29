@@ -753,6 +753,10 @@ export async function runImmutableControlPlaneMigration(phase, options, io) {
   }
   const plan = retainedPlan;
   const stagedCatalog=schemaRepair&&artifactGrantCatalogRequired(plan);
+  const recoverySHA=options['--artifact-grant-catalog-recovery-sha'];
+  const recoveryRejected='PERSONAL_ARTIFACT_GRANT_CATALOG_RECOVERY_REJECTED';
+  if(recoverySHA!==undefined)ensure(phase==='apply-artifact-grant-catalog'&&existsSync(options['--evidence'])&&
+    existsSync(plan.backupMaintenance?.evidencePath),recoveryRejected);
   if(schemaRepair)ensure(stagedCatalog===!options['--personal-executor-sha']&&
     stagedCatalog===!options['--artifact-grant-catalog-inputs'],'PERSONAL_ARTIFACT_GRANT_CATALOG_SOURCE_REJECTED');
   const personalExecutor=isPersonalIntegrationsMigrationProfile(profile)&&(artifactRepair||['inspect','handoff','start-readers','resume'].includes(phase))
@@ -807,8 +811,10 @@ export async function runImmutableControlPlaneMigration(phase, options, io) {
       backupBoundaryJournal=privateJournal(plan.backupMaintenance.evidencePath,backupControllerMaintenanceHeader(closed));
       requireOpenBackupBoundary(backupBoundaryJournal.events,planSHA256);
       backupProof(plan);
-      if(!backupBoundaryJournal.events.some(event=>event.type==='BACKUP_MIGRATION_BOUND'))
+      if(!backupBoundaryJournal.events.some(event=>event.type==='BACKUP_MIGRATION_BOUND')){
+        ensure(recoverySHA===undefined,recoveryRejected);
         backupBoundaryJournal.append({type:'BACKUP_MIGRATION_BOUND',migrationPlanSHA256:planSHA256});
+      }
     }
     durable=privateJournal(options['--evidence'],{version:1,kind:'CONTROL_PLANE_MIGRATION',planSHA256},{readOnly});
   } catch(error) { backupBoundaryJournal?.close();apiIsolationJournal?.close();throw error; }
@@ -819,6 +825,13 @@ export async function runImmutableControlPlaneMigration(phase, options, io) {
 
   let revalidation;
   try {
+    // После потери ответа разрешаем только сверку прежнего намерения. Проверка
+    // выполняется под тем же lock, что и дописывание квитанции по Job.
+    if(recoverySHA!==undefined){
+      const recorded=journal.events.filter(row=>row.type==='PERSONAL_ARTIFACT_GRANT_CATALOG_CREATE_INTENT');
+      ensure(durable.bytesSHA256===recoverySHA&&recorded.length===1&&recorded[0].migrationPlanSHA256===planSHA256&&
+        recorded[0].planSHA256===options['--artifact-grant-catalog-plan-sha'],recoveryRejected);
+    }
     if(isPersonalIntegrationsMigrationProfile(profile))bindPersonalArtifactSocketExecutor(journal,personalExecutor,{repair:socketRepair,grantRepair,schemaRepair:schemaRepair&&!stagedCatalog,terminalRepair,readOnly:true});
     const repairBound=journal.events.filter(e=>e.type===telegramPortRepairBound);
     ensure(repairBound.length<=1&&(!repairBound.length||portRepair&&repairBound[0].repairSHA256===portRepair.sha256&&repairBound[0].jobUID===portRepair.repair.jobUID),telegramPortRepairCodes.pinRequired);

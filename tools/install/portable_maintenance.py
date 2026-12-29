@@ -6,7 +6,8 @@ import re
 import uuid
 
 import portable_wizard as wizard
-from portable_operation import Scope, reconcile, OperationPanel, Pending, Review, invoke, perform, receipt, workspace, INVALID
+from portable_operation import (Scope, reconcile, OperationPanel, Pending, Review, invoke, perform, prior, receipt,
+                                unresolved_legacy, witness, workspace, INVALID)
 from portable_release_steps import target, fingerprint, LIMIT
 
 WORKFLOW = "workflow-file-provenance-backup"
@@ -439,6 +440,19 @@ def observations(tool, value, plan):
         yield "resume", "VERIFIED"
 
 
+CATALOG_APPLY = "apply-artifact-grant-catalog"
+
+
+def catalog_attempt(folder, group, journal):
+    # Не переносим разрешение между разными журналами или старыми попытками
+    # без привязки к исходному плану и области.
+    wizard.require(not unresolved_legacy(folder, group), INVALID)
+    attempt = prior(folder, group)
+    if attempt and attempt["state"] == "STARTED":
+        wizard.require(attempt["action"] == CATALOG_APPLY and attempt["evidence"] == witness(journal), INVALID)
+        return attempt
+
+
 def changes_state(mode):
     return mode not in ("plan", "inspect", "status") and not mode.startswith("plan-")
 
@@ -496,7 +510,14 @@ def execute(action, fields, approved=None):
                 pins["implicit"] = wizard.checksum(wizard.read_file(journal, LIMIT, private=True))
             summary.append("Журнал · " + journal.name)
         change = changes_state(mode)
-        if change:
+        recovery = catalog_attempt(folder, scope(mode), journal) if mode == CATALOG_APPLY else None
+        if recovery:
+            digest = pins.get("evidence", pins.get("implicit"))
+            wizard.require(digest, INVALID)
+            command.extend(("--artifact-grant-catalog-recovery-sha", digest))
+            summary.append("Сверка прежней попытки · " + recovery["attempt"])
+            summary.append("Будет проверено существующее задание и дополнен журнал. Новое задание не создаётся.")
+        elif change:
             summary.append("Подтвердите окно работ. Шаг может прервать обслуживание или изменить схему.")
         review = Review(mode, "\n".join(summary), (identity, command, pins, folder.stat().st_ino, name))
         if action == "review":
@@ -520,6 +541,15 @@ def execute(action, fields, approved=None):
                          connection_binding=identity[0] if tool not in ("mail", "worker") else None)
             verify_config()
             message = result(tool, profile, mode, raw, output, identity, plan)
+            if mode == CATALOG_APPLY:
+                value = json.loads(raw, object_pairs_hook=wizard.unique_fields)
+                wizard.require(value["status"] == "ARTIFACT_GRANT_CATALOG_APPLIED" and
+                               value["migrationPlanSHA256"] == fingerprint(plan) and
+                               value["planSHA256"] == fields["repair"] and wizard.UID.fullmatch(value["jobUID"]) and
+                               value["schemaVersion"] == 20261121000100, INVALID)
+                if recovery:
+                    wizard.require(reconcile(folder, scope(mode), mode, "VERIFIED", value, evidence=journal), INVALID)
+                message += f"\nВерсия схемы · {value['schemaVersion']}\nUID задания · {value['jobUID']}"
             if plan and mode in ("status", "inspect"):
                 value = json.loads(raw, object_pairs_hook=wizard.unique_fields)
                 wizard.require(plan_record(tool, profile, files, pins["plan"], identity[1]) == plan, INVALID)
@@ -529,6 +559,12 @@ def execute(action, fields, approved=None):
                         message = f"{message}\n{MODES[previous]} · {note}"
             return message
 
+        if recovery:
+            wizard.require(review == approved, INVALID)
+            with wizard.lock_directory(folder):
+                wizard.require(catalog_attempt(folder, scope(mode), journal) == recovery, INVALID)
+                validate()
+                return run()
         if change:
             return perform(folder, scope(mode), review, approved, run, evidence=journal, validate=validate)
         wizard.require(review == approved, INVALID)
@@ -615,6 +651,9 @@ class MaintenancePanel(DocumentPanel):
 
     def apply_failure(self, fields):
         _, _, mode = parse(fields)
+        if mode == CATALOG_APPLY:
+            return (super().apply_failure(fields) + " Снова выберите тот же шаг, журнал и SHA-256 исправления, "
+                    "чтобы сверить существующее задание.")
         if changes_state(mode):
             return super().apply_failure(fields)
         if mode in ("status", "inspect"):

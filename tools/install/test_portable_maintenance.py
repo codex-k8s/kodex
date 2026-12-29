@@ -63,6 +63,9 @@ class Maintenance(DesktopFixture):
                 self.assertIn("повторите сверку", message)
             elif key == "plan" or key.startswith("plan-"):
                 self.assertIn("План не подтверждён", message)
+            elif key == "apply-artifact-grant-catalog":
+                self.assertIn(common.UNKNOWN, message)
+                self.assertIn("сверить существующее задание", message)
             else:
                 self.assertEqual(message, common.UNKNOWN)
 
@@ -150,6 +153,45 @@ class Maintenance(DesktopFixture):
                                                  {"beforeResourceVersion":"1"})))
         self.assertFalse(list(panel.observations("mail",{"stage":"stopped","podsGone":False},{})))
         self.assertFalse(list(panel.observations("migration",{"status":"RESERVED_NOT_CREATED"},{})))
+
+    def test_catalog_recovery_binds_attempt_journal_and_receipt(self):
+        plan = dict(self.migration, profile=panel.PERSONAL[1], migrationVersion="20261114170000")
+        path = self.root / "plan"
+        journal = self.root / "migration.jsonl"
+        other = self.root / "other.jsonl"
+        panel.wizard.write_json(path, plan)
+        for file in (journal, other):
+            panel.wizard.write_json(file, {"type": "HEADER"})
+        self.fields.update(plan=str(path), evidence=str(journal), profile=plan["profile"],
+                           mode=panel.MODES["apply-artifact-grant-catalog"], repair="b" * 64)
+        with patch.object(panel, "invoke", side_effect=panel.wizard.Rejected("SYNTHETIC_LOST_ACK")):
+            with self.assertRaises(panel.wizard.Rejected):
+                self.approved()
+
+        with self.assertRaises(panel.wizard.Rejected):
+            panel.execute("review", dict(self.fields, evidence=str(other)))
+        review = panel.execute("review", self.fields)
+        self.assertIn("Новое задание не создаётся", review.details)
+        journal.write_bytes(journal.read_bytes() + b'{"type":"CHANGED"}\n')
+        with self.assertRaises(panel.wizard.Rejected):
+            panel.execute("apply", self.fields, review)
+        self.assertEqual(self.calls, [])
+
+        valid = dict(status="ARTIFACT_GRANT_CATALOG_APPLIED", jobUID=self.uid, schemaVersion=20261121000100,
+                     migrationPlanSHA256=panel.fingerprint(plan), planSHA256=self.fields["repair"])
+        for wrong in (dict(migrationPlanSHA256="a" * 64), dict(planSHA256="d" * 64),
+                      dict(jobUID="private-sentinel"), dict(schemaVersion=20261114170000), dict(status="PASS")):
+            with patch.object(panel, "invoke", return_value=json.dumps(valid | wrong).encode()):
+                with self.assertRaises(panel.wizard.Rejected):
+                    self.approved()
+            self.assertIn(common.UNKNOWN, panel.execute("receipt", self.fields))
+        with patch.object(panel, "invoke", return_value=json.dumps(valid).encode()) as run:
+            self.assertIn(self.uid, self.approved())
+            self.assertEqual(run.call_args.args[0][-2:], ["--artifact-grant-catalog-recovery-sha",
+                                                          panel.wizard.checksum(journal.read_bytes())])
+            self.assertIn("подтвердил завершение", panel.execute("receipt", self.fields))
+            self.assertIn("Повторный запуск", self.approved())
+            run.assert_called_once()
 
     def test_unknown_result_blocks_replay_and_new_profile_cannot_adopt_plan(self):
         self.approved()

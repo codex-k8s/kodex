@@ -9,6 +9,7 @@ import {fixture,uid} from './authority-catalog-synthetic.mjs';
 import {canonicalPostgresBackupSpec} from '../backup-postgres-boundary.mjs';
 import {authorityOwnerDatabaseArgs} from '../migration-owner-database.mjs';
 import {deriveCanonicalRegistryAdvance} from '../authority-rotation-transition.mjs';
+import {telegramRegistrySource} from '../authority-telegram-transition.mjs';
 import {authorityReadbackContract} from '../authority-readback-targets.mjs';
 import {catalogAuthorityBaselineSQL,readCatalogAuthorityBaseline} from '../catalog-authority-baseline.mjs';
 
@@ -32,9 +33,11 @@ export function historicalCatalog106Source(t,revision=catalog106SourceSHA){
 
 // Только Kubernetes/SQL transport заменены оснасткой; исполняются настоящие
 // pinned source/template, owner-shape, namespace, canonical registry и DB readers.
-export function baselineFixture(t,{revision=catalog106SourceSHA}={}){
- const f=fixture(),source=historicalCatalog106Source(t,revision).path;
- const canonical=readFileSync(`${source}/deploy/k8s/base/internal-rpc-authority-publisher/key-delivery-targets.yaml`,'utf8');
+export function baselineFixture(t,{revision=catalog106SourceSHA,stagedSource}={}){
+ // В изолированной копии ART050 нет истории Git. Используем тот же проверенный
+ // реестр 106. Путь и ревизия исходников остаются у фактического исполнителя.
+ const f=fixture(),source=stagedSource?.path??historicalCatalog106Source(t,revision).path;
+ const canonical=stagedSource?telegramRegistrySource('predecessor').raw:readFileSync(`${source}/deploy/k8s/base/internal-rpc-authority-publisher/key-delivery-targets.yaml`,'utf8');
  const advance=deriveCanonicalRegistryAdvance(f.registry.data['key-delivery-targets.yaml'],canonical);
  f.registry.data['key-delivery-targets.yaml']=advance.raw;f.registry.data['authority-policy.json']=f.desired.raw;
  const intentID=uid(60),operationID=advance.identity.ownerOperationID;

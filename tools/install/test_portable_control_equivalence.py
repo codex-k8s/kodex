@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import portable_maintenance as panel
+import test_portable_control_repair as catalog
 from test_portable_gui import descendants
 from test_portable_observations_equivalence import BASE, CONFIG, CONTEXT, ObservationSandbox
 from test_portable_trust_equivalence import SOURCE, stage_public_source, uid, write
@@ -357,6 +358,12 @@ class ControlEquivalence(ObservationSandbox, unittest.TestCase):
     def test_repair(self):
         self.isolated("repair")
 
+    def test_repair_current_head(self):
+        catalog.isolated(self, __file__, RELEASE_FILES, historical=False)
+
+    def test_repair_staged_050_051(self):
+        catalog.isolated(self, __file__, RELEASE_FILES, historical=True)
+
     def test_cancel(self):
         self.isolated("cancel")
 
@@ -474,7 +481,7 @@ class ControlEquivalence(ObservationSandbox, unittest.TestCase):
                 if not confirm:
                     return
             self.assertTrue(button.instate(("disabled",)))
-            deadline = time.monotonic() + 30
+            deadline = time.monotonic() + (80 if self.case.startswith("catalog") else 30)
             while button.instate(("disabled",)) and self.button("review").instate(("disabled",)):
                 self.assertLess(time.monotonic(), deadline)
                 self.window.update()
@@ -653,6 +660,9 @@ if __name__ == "__main__":
     # В одноразовом процессе воспроизводим строгую маску запуска всего набора.
     os.umask(0o077)
     case = ControlEquivalence()
-    case.prepare(sys.argv[1])
-    case.open_tool("Миграции и остановка служб…", CONTEXT, CONFIG, case.exercise, "Выпуск")
+    if sys.argv[1].startswith("catalog"):
+        catalog.exercise(case, sys.argv[1])
+    else:
+        case.prepare(sys.argv[1])
+        case.open_tool("Миграции и остановка служб…", CONTEXT, CONFIG, case.exercise, "Выпуск")
     print("PASS")
