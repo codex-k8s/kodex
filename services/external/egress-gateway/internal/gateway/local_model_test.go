@@ -1,6 +1,10 @@
 package gateway
 
 import (
+	"encoding/json"
+	"encoding/pem"
+	"os"
+
 	"context"
 	"crypto/tls"
 	"encoding/base64"
@@ -26,6 +30,20 @@ import (
 // Разрешённому частному IP соответствует единственный доступный тестовый HTTP-сервер.
 func localModelClient(t *testing.T, broker bool, config runtimecontract.ModelProviderConfiguration, handler http.HandlerFunc) *http.Client {
 	t.Helper()
+	origin := httptest.NewServer(handler)
+	t.Cleanup(origin.Close)
+	client, _ := pinnedModelClient(t, broker, config, origin.Listener.Addr().String())
+	return client
+}
+
+// pinnedModelClient maps one controlled LAN endpoint to an isolated loopback listener for transport tests.
+// pinnedModelClient связывает единственный разрешённый адрес локальной сети с тестовым сервером на loopback.
+func pinnedModelClient(t *testing.T, broker bool, config runtimecontract.ModelProviderConfiguration, originAddress string) (*http.Client, []byte) {
+	t.Helper()
+	ep, err := netip.ParseAddrPort(originAddress)
+	if err != nil || !ep.Addr().IsLoopback() || ep.Port() == 0 {
+		t.Fatal("test model must listen on loopback")
+	}
 	base, _, external := providerGatewayFixture(t, "https://external.example.com/api", runtimecontract.ModelAPIChatCompletions)
 	providers, err := policy.NewModelProviderAccess(base, &runtimecontract.ModelProviderCatalog{
 		Schema: runtimecontract.ModelProviderCatalogSchema, ManagedBy: "git", SourceRevision: config.SourceRevision,
@@ -43,11 +61,9 @@ func localModelClient(t *testing.T, broker bool, config runtimecontract.ModelPro
 		providers.ModelProviderRoute(route.ProxyHostname()) != nil || providers.LocalModelProviderRoute("external.example.com") != nil {
 		t.Fatal("local and external provider policies overlapped")
 	}
-	origin := httptest.NewServer(handler)
-	t.Cleanup(origin.Close)
 	resolver := &fakeResolver{err: io.ErrUnexpectedEOF}
 	dialer := &continuityDialer{endpoints: map[netip.AddrPort]string{
-		netip.MustParseAddrPort("192.168.10.50:8080"): origin.Listener.Addr().String(),
+		netip.MustParseAddrPort("192.168.10.50:8080"): originAddress,
 	}}
 	authority, roots := proxyAuthorityFixture(t)
 	var server *Server
@@ -96,7 +112,7 @@ func localModelClient(t *testing.T, broker bool, config runtimecontract.ModelPro
 	}, CheckRedirect: func(*http.Request, []*http.Request) error {
 		t.Error("local provider redirect escaped the gateway")
 		return http.ErrUseLastResponse
-	}}
+	}}, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: authority.certificate.Raw})
 }
 
 // localModelConfig returns a local descriptor with the same private pin for literal and DNS tests.
@@ -331,5 +347,37 @@ func TestLocalModelResponseIsolation(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), reflection) {
 		t.Fatal("local provider key appeared in diagnostic output")
+	}
+}
+
+// TestLocalModelBridge serves only the native runner fixture until its parent closes stdin.
+// The ephemeral proxy grant and public CA are delivered over a private pipe, never the build log.
+// TestLocalModelBridge обслуживает проверку исполнителя до закрытия stdin родительским процессом.
+// Одноразовый допуск и открытый сертификат передаются по каналу процесса, без вывода в журнал сборки.
+func TestLocalModelBridge(t *testing.T) {
+	if os.Getenv("KODEX_TEST_MODEL_ORIGIN") == "" {
+		t.Skip("requires native model fixture")
+	}
+	config := localModelConfig("192.168.10.50", runtimecontract.ModelAPIChatCompletions)
+	config.BaseURL = "http://192.168.10.50:8080/api/v1"
+	client, ca := pinnedModelClient(t, false, config, os.Getenv("KODEX_TEST_MODEL_ORIGIN"))
+	transport := client.Transport.(*http.Transport)
+	proxy, err := transport.Proxy(nil)
+	if err != nil {
+		t.Fatal("test proxy unavailable")
+	}
+	h, _ := strings.CutPrefix(transport.ProxyConnectHeader.Get("Proxy-Authorization"), "Basic ")
+	token, err := base64.StdEncoding.DecodeString(h)
+	user, pass, ok := strings.Cut(string(token), ":")
+	if err != nil || !ok || pass == "" {
+		t.Fatal("missing test grant")
+	}
+	proxy.User = url.UserPassword(user, pass)
+	ready := map[string]string{"model": config.ProxyBaseURL(), "proxy": proxy.String(), "ca": string(ca)}
+	if err := json.NewEncoder(os.Stdout).Encode(ready); err != nil {
+		t.Fatal("cannot start native model fixture")
+	}
+	if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+		t.Fatal("native fixture control pipe failed")
 	}
 }

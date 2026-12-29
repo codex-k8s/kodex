@@ -1,6 +1,10 @@
 package opencode
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +15,48 @@ import (
 	"testing"
 	"time"
 )
+
+// localGatewayFixture runs the real egress handler with synthetic authorization and a single pinned origin.
+// The module-only test still exercises streaming when the companion test binary has not been built.
+// localGatewayFixture запускает штатный шлюз с тестовым допуском и одной закреплённой целью.
+// Без соседнего тестового бинарника проверка модуля всё равно проверяет потоковый ответ.
+func localGatewayFixture(t *testing.T, home string, model *httptest.Server) (string, []string) {
+	t.Helper()
+	binary := os.Getenv("KODEX_TEST_MODEL_GATEWAY")
+	if binary == "" {
+		return model.URL + "/api/v1", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestLocalModelBridge$", "-test.timeout=85s")
+	cmd.Env = []string{"KODEX_TEST_MODEL_ORIGIN=" + model.Listener.Addr().String()}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = in.Close()
+		if err := cmd.Wait(); err != nil {
+			t.Error("model gateway failed")
+		}
+	})
+	var ready struct{ Model, Proxy, CA string }
+	if err := json.NewDecoder(out).Decode(&ready); err != nil || ready.Proxy == "" || ready.CA == "" || !strings.HasSuffix(ready.Model, ".model.invalid/api/v1") {
+		t.Fatal("test gateway did not become ready")
+	}
+	ca := filepath.Join(home, "proxy-ca.crt")
+	if err := os.WriteFile(ca, []byte(ready.CA), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return ready.Model, []string{"HTTPS_PROXY=" + ready.Proxy, "HTTP_PROXY=" + ready.Proxy, "NO_PROXY=127.0.0.1,localhost", "NODE_EXTRA_CA_CERTS=" + ca, "SSL_CERT_FILE=" + ca}
+}
 
 // TestNativeV2LocalModelStock checks real OpenCode streaming and signed MCP delivery against a local Chat Completions server.
 // TestNativeV2LocalModelStock проверяет поток OpenCode и подписанный вызов MCP с локальным сервером Chat Completions.
@@ -31,6 +77,9 @@ func TestNativeV2LocalModelStock(t *testing.T) {
 				Content json.RawMessage
 			}
 			Tools []struct{ Function struct{ Name string } }
+		}
+		if os.Getenv("KODEX_TEST_MODEL_GATEWAY") != "" && (r.Host != "192.168.10.50:8080" || r.TLS != nil || r.Header.Get("Proxy-Authorization") != "") {
+			t.Error("unexpected local origin transport")
 		}
 		if r.Method != "POST" || r.URL.Path != "/api/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer synthetic-placeholder" || json.NewDecoder(r.Body).Decode(&body) != nil || !body.Stream {
 			t.Error("unexpected local inference request")
@@ -74,7 +123,8 @@ data: [DONE]
 	}))
 	defer model.Close()
 	home := t.TempDir()
-	server := startV2Fixture(t, binary, home, home, model.URL+"/api/v1", func(config map[string]any) {
+	modelURL, env := localGatewayFixture(t, home, model)
+	server := startV2FixtureWithEnvironment(t, binary, home, home, filepath.Join(home, "data"), modelURL, env, func(config map[string]any) {
 		fixtureMCPConfig(mcp.URL)(config)
 		rules := config["policies"].([]map[string]string)
 		rules[len(rules)-1]["resource"] = "kodex_get_stock:*"
