@@ -1745,8 +1745,9 @@ PAIRS = {
     "подключение Telegram": (RESULT, "Десять объектов на модели Kubernetes и выпуска. Отказ доступа, отмена, дозапись девяти после потери ответа и сверка UID. Загрузка кандидата egress на модель узла и сверка без повтора. Без активации, PostgreSQL и исправления порта",
                              ("test_portable_telegram_equivalence.TelegramEquivalence.test_dormant",
                               "test_portable_telegram_equivalence.EgressEquivalence.test_candidate")),
-    "обновление установки": (PREFLIGHT, "Равенство манифеста обновления с миграцией и без, отмена и дрейф исходника. Квитанция кроме времени на моделях SQL и Kubernetes, без обновления кластера",
-                            (MIGRATION + "test_images", MIGRATION + "test_migration")),
+    "обновление установки": (RESULT, "Смена образа шлюза без миграции в модели Kubernetes и SQL. Для обновления с миграцией проверяется подготовка, отмена и дрейф исходника",
+                            (MIGRATION + "test_images", MIGRATION + "test_migration",
+                             "test_portable_queue_upgrade_equivalence.QueueUpgrade.test_images")),
     "проверка выпуска в браузере": (RESULT, "Web Crypto и SSR Control Center, verify и verify-stage на тех же подписанных файлах, смена профиля и снимка, отказ чужой подписи, подмены SHA и образов. Без сети, входа и браузера",
                                     ("test_portable_release_web_equivalence.ReleaseWebEquivalence.test_release",)),
     "изоляция провайдера": (RESULT, "Включение, отключение и согласование профиля на моделях API, блокировки БД и готовности Pod. Равные планы и состояния, отмена, отказ сервера и продолжение после потери подтверждения",
@@ -1864,7 +1865,7 @@ PAIRS = {
                              (MAINTENANCE + "test_backup",)),
     "ремонт миграции": (PREFLIGHT, "Подготовка плана исправления каталога прав артефактов до отказа в доступе",
                          (MAINTENANCE + "test_repair",)),
-    "подготовка миграции": (PREFLIGHT, "Отказ при незавершённой строке журнала миграции и смене документа после проверки",
+    "подготовка миграции": (RESULT, "Сверка архива workflow-file-provenance-backup и истории схемы, приватный отчёт, отказ в чтении, смена схемы и подмена документов. Kubernetes и SQL смоделированы",
                              (MAINTENANCE + "test_archive",)),
     "чтение резерва": (RESULT, "Список, метаданные и повторное чтение версий на локальной модели S3 по HTTPS, отмена и повреждённое содержимое",
                         (CATALOG + "test_backup",)),
@@ -1970,7 +1971,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.46.0", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.47.0", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
