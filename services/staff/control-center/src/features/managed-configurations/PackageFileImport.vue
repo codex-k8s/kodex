@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { IntegrationGitCatalogEntry } from "@/shared/api/generated/openapi/types.gen";
 import { FileUp, FileArchive } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
@@ -19,6 +20,14 @@ const picker = ref<HTMLInputElement>();
 const zipPicker = ref<HTMLInputElement>();
 const archive = shallowRef<GitPackageArchive>();
 const path = ref("");
+const catalog = shallowRef<IntegrationGitCatalogEntry[]>();
+const entryPath = ref("");
+const entry = computed(() =>
+  catalog.value?.find((item) => item.path === entryPath.value),
+);
+const readingIndex = computed(
+  () => !!archive.value?.catalog && archive.value.catalog === path.value,
+);
 const commit = ref("");
 const archiveError = ref("");
 const invalidArchive = ref(false);
@@ -31,7 +40,8 @@ const blocked = computed(() => props.disabled || props.occupied);
 const mismatch = computed(
   () =>
     !!expected.value.trim() &&
-    expected.value.trim().toLowerCase() !== preview.value?.sha256,
+    (entry.value?.sha256 ?? expected.value.trim().toLowerCase()) !==
+      preview.value?.sha256,
 );
 const commitMismatch = computed(
   () =>
@@ -44,6 +54,7 @@ const ready = computed(
     !blocked.value &&
     !reading.value &&
     !!path.value &&
+    (!catalog.value || !!entry.value) &&
     !commitMismatch.value &&
     /^[a-f0-9]{64}$/i.test(expected.value.trim()),
 );
@@ -57,6 +68,16 @@ watch(
 watch(
   [path, commit, expected],
   () => {
+    catalog.value = undefined;
+    entryPath.value = "";
+    archiveError.value = "";
+    if (archive.value) preview.value = undefined;
+  },
+  { flush: "sync" },
+);
+watch(
+  entryPath,
+  () => {
     archiveError.value = "";
     if (archive.value) preview.value = undefined;
   },
@@ -66,6 +87,8 @@ let active: AbortSignal | undefined;
 function clear(): void {
   active?.removeEventListener("abort", clear);
   active = undefined;
+  catalog.value = undefined;
+  entryPath.value = "";
   archive.value = undefined;
   path.value = "";
   commit.value = "";
@@ -100,7 +123,8 @@ async function choose(file?: File, fromArchive = false): Promise<void> {
       const result = await openGitPackageArchive(file);
       if (active === signal) {
         archive.value = result;
-        if (result.paths.length === 1) path.value = result.paths[0] ?? "";
+        if (result.catalog) path.value = result.catalog;
+        else if (result.paths.length === 1) path.value = result.paths[0] ?? "";
       }
       return;
     }
@@ -123,13 +147,33 @@ async function verify(): Promise<void> {
   archiveError.value = "";
   reading.value = true;
   try {
+    const candidate = entry.value;
+    const revision = commit.value.trim().toLowerCase();
+    if (readingIndex.value && !catalog.value) {
+      const items = await current.readIndex(selected, revision, digest);
+      if (
+        archive.value === current &&
+        selected === path.value &&
+        revision === commit.value.trim().toLowerCase() &&
+        digest === expected.value.trim().toLowerCase()
+      )
+        catalog.value = items;
+      return;
+    }
     const result = await current.preview(
-      selected,
-      commit.value.trim().toLowerCase(),
-      digest,
+      candidate?.path ?? selected,
+      revision,
+      candidate?.sha256 ?? digest,
     );
     if (
+      candidate &&
+      (candidate.key !== result.metadata.key ||
+        candidate.version !== result.metadata.version)
+    )
+      throw new PackageDigestMismatch("Package metadata mismatch");
+    if (
       archive.value === current &&
+      candidate === entry.value &&
       selected === path.value &&
       !commitMismatch.value &&
       digest === expected.value.trim().toLowerCase()
@@ -224,7 +268,15 @@ function apply(): void {
       @close="clear"
     >
       <div class="package-file__review" :aria-busy="reading">
-        <p>{{ $t("packageFile.archiveHelp") }}</p>
+        <p>
+          {{
+            $t(
+              readingIndex
+                ? "packageFile.indexHelp"
+                : "packageFile.archiveHelp",
+            )
+          }}
+        </p>
         <label
           >{{ $t("gitSource.path") }}
           <select v-model="path" :disabled="reading" required>
@@ -253,7 +305,9 @@ function apply(): void {
           {{ $t("packageFile.wrongCommit") }}
         </p>
         <label
-          >{{ $t("packageFile.digest") }}
+          >{{
+            $t(readingIndex ? "packageFile.indexDigest" : "packageFile.digest")
+          }}
           <input
             v-model="expected"
             dir="ltr"
@@ -262,6 +316,17 @@ function apply(): void {
             :disabled="reading || !path"
             required
           />
+        </label>
+        <label v-if="catalog"
+          >{{ $t("packageFile.entry") }}
+          <select v-model="entryPath" :disabled="reading" required>
+            <option value="" disabled>
+              {{ $t("packageFile.selectPath") }}
+            </option>
+            <option v-for="item in catalog" :key="item.path" :value="item.path">
+              {{ item.key }} · {{ item.version }} · {{ item.path }}
+            </option>
+          </select>
         </label>
         <p v-if="archiveError" role="alert">{{ $t(archiveError) }}</p>
         <p v-else-if="reading" role="status">{{ $t("common.loading") }}</p>
@@ -276,7 +341,13 @@ function apply(): void {
           :disabled="!ready"
           @click="verify"
         >
-          {{ $t("packageFile.verify") }}
+          {{
+            $t(
+              readingIndex && !catalog
+                ? "packageFile.verifyIndex"
+                : "packageFile.verify",
+            )
+          }}
         </button>
       </template>
     </ModalDialog>
@@ -300,7 +371,7 @@ function apply(): void {
             </dd>
             <dt>{{ $t("gitSource.path") }}</dt>
             <dd>
-              <code dir="ltr">{{ path }}</code>
+              <code dir="ltr">{{ entry?.path ?? path }}</code>
             </dd>
           </template>
           <dt>{{ $t("gitSource.fileDigest") }}</dt>

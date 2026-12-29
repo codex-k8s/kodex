@@ -34,9 +34,18 @@ function validInput(
   if (!value || typeof value !== "object") return false;
   const input = value as Partial<IntegrationDefinitionGitSourceInput>;
   const extra = input.previewOnly === true ? ",previewOnly" : "";
+  const catalog = input.catalogRef === undefined ? "" : "catalogRef,";
+  if (
+    catalog &&
+    (!input.previewOnly ||
+      input.contentFormat !== "JSON" ||
+      !validGitRef(input.catalogRef) ||
+      !input.catalogRef.startsWith("mcswork_"))
+  )
+    return false;
   return (
     Object.keys(input).sort().join(",") ===
-      `connectionRef,contentFormat,expectedConnectionVersion,path${extra},refName,repositoryRef` &&
+      `${catalog}connectionRef,contentFormat,expectedConnectionVersion,path${extra},refName,repositoryRef` &&
     (!input.previewOnly || /^[a-f0-9]{40}$/.test(input.refName ?? "")) &&
     validGitRef(input.connectionRef) &&
     Number.isSafeInteger(input.expectedConnectionVersion) &&

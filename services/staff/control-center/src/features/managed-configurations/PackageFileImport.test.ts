@@ -40,6 +40,8 @@ interface State {
   archive: Ref<GitPackageArchive | undefined>;
   archiveError: Ref<string>;
   path: Ref<string>;
+  entryPath: Ref<string>;
+  catalog: Ref<{ path: string; version: string }[] | undefined>;
   commit: Ref<string>;
   ready: Ref<boolean>;
   verify(): Promise<void>;
@@ -366,6 +368,82 @@ describe("импорт из закреплённого ZIP Git", () => {
       expect(emitted).not.toHaveBeenCalled();
     } finally {
       app.unmount();
+    }
+  });
+});
+
+describe("выбор пакета из проверенного каталога ZIP", () => {
+  const metadata = template.metadata as { key: string; version: string };
+  const entry = {
+    key: metadata.key,
+    version: metadata.version,
+    path: "api/package.json",
+    sha256: packageDigest,
+  };
+  const other = { ...entry, path: "api/other.json", version: "98.0.0" };
+  const index = JSON.stringify({
+    schema: "kodex.integration-catalog/v1",
+    entries: [entry, other],
+  });
+  const indexDigest = createHash("sha256").update(index).digest("hex");
+  const path = "snapshot/kodex-catalog.v1.json";
+  const archive = (raw = index) =>
+    archiveFile(
+      gitZip({
+        [path]: strToU8(raw),
+        ["snapshot/" + entry.path]: strToU8(source),
+        ["snapshot/" + other.path]: strToU8(source),
+      }),
+    );
+  it("проверяет независимую сумму индекса, версию и файл перед переносом в редактор", async () => {
+    const { state, emitted, app } = setup();
+    try {
+      await state.choose(archive());
+      expect(state.path.value).toBe(path);
+      state.commit.value = revision;
+      state.expected.value = packageDigest;
+      await state.verify();
+      expect(state.catalog.value).toBeUndefined();
+      expect(state.archiveError.value).toBe("gitSource.digestMismatch");
+      state.expected.value = indexDigest;
+      await state.verify();
+      expect(state.catalog.value?.map((row) => row.version)).toEqual([
+        entry.version,
+        other.version,
+      ]);
+      expect(state.ready.value).toBe(false);
+      state.entryPath.value = "snapshot/" + other.path;
+      await state.verify();
+      expect(state.preview.value).toBeUndefined();
+      state.apply();
+      expect(emitted).not.toHaveBeenCalled();
+      state.entryPath.value = "snapshot/" + entry.path;
+      await state.verify();
+      expect(state.preview.value?.sha256).toBe(packageDigest);
+      state.apply();
+      expect(emitted).toHaveBeenCalledOnce();
+    } finally {
+      app.unmount();
+    }
+  });
+  it("отбрасывает недопустимый снимок целиком даже с верной суммой", async () => {
+    for (const raw of [
+      index.replace("api/other", "../other"),
+      index.replace("api/other", "api/absent"),
+      index.replace(other.version, entry.version),
+      index.replace('"entries":', '"entries":[],"entries":'),
+      index.replace('"key":', '"key":"other","key":'),
+      index.replace("/v1", "/v2"),
+      "\ufeff" + index,
+    ]) {
+      const zip = await openGitPackageArchive(archive(raw));
+      await expect(
+        zip.readIndex(
+          path,
+          revision,
+          createHash("sha256").update(raw).digest("hex"),
+        ),
+      ).rejects.toThrow();
     }
   });
 });
