@@ -161,7 +161,7 @@ test-portable-backup-views:
 	@cd tools/install && timeout 30s python3 -B -m unittest test_portable_restore_targets.DiagnosticsTest test_portable_restore_targets.ControllerBoundaryTest
 
 test-install-contract:
-	@cd tools/install && timeout 100s python3 -B -m unittest test_provider_catalog_online test_provider_catalog_rollout test_provider_route_review test_model_provider_tls_proof
+	@cd tools/install && timeout 100s python3 -B -m unittest test_provider_catalog_online test_provider_catalog_rollout test_provider_route_review test_model_provider_tls_proof test_local_model_network
 	@timeout 90s python3 -B scripts/tests/rolling-availability-test.py
 	@timeout 60s python3 -B scripts/tests/local-ingress-target-test.py
 	@timeout 30s python3 -B tools/dev/operation_inventory.py

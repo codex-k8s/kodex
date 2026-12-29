@@ -102,20 +102,9 @@ COMMIT;
     require(requests.execute(state, plan['postgres'], sql) == {'step': step}, 'PROVIDER_PUBLICATION_STEP_DRIFT')
 
 
-def route(plan):
-    catalog = rollout.installer.validate_configuration(
-        rollout.exact_json(plan['catalog']['data']['provider.json'])
-    )
-    return next(
-        provider
-        for provider in catalog['providers']
-        if 'opencode-' + provider['provider_id'] == plan['definitionKey']
-    )
-
-
 def verify_network(plan):
     """Повторно проверяет TLS и все адреса. Ротация адресов требует отдельного решения."""
-    provider = route(plan)
+    provider = rollout.target_provider(plan)
     pins = provider['address_cidrs']
     endpoint = provider['base_url']
     require(tls.resolve_registration_pins(endpoint) == pins, 'PROVIDER_DNS_CHANGED')
@@ -165,7 +154,7 @@ def begin(state, plan, sha, request, expired):
                 require_rolling(deployment)
             try:
                 verify_network(plan)
-                provider = route(plan)
+                provider = rollout.target_provider(plan)
                 if provider['base_url'].startswith('http://'):
                     lan.check_cluster(state, provider['address_cidrs'])
             except Rejected as exc:
@@ -271,7 +260,7 @@ def update(state, plan, sha, path, request, fence):
     require(recovering or request['state'] == 'APPLYING', 'PROVIDER_PUBLICATION_REQUEST_NOT_APPLYING')
     log, receipt = observe_publication(state, plan, sha, path, request)
     observed = log['observed']
-    provider = route(plan)
+    provider = rollout.target_provider(plan)
     if provider['base_url'].startswith('http://'):
         verify_network(plan)
         require(rollout.request_for_plan(state, plan, sha) == request, 'PROVIDER_PUBLICATION_PREIMAGE_DRIFT')
@@ -303,7 +292,7 @@ def update(state, plan, sha, path, request, fence):
             if not recorded:
                 progress(state, plan, sha, request, 'VERIFYING')
         fence.before_write()
-        return {'step': rollout.transition(state, plan, sha, request, 'publish', route(plan))['state']}
+        return {'step': rollout.transition(state, plan, sha, request, 'publish', rollout.target_provider(plan))['state']}
 
     step = list(STEPS)[len(observed)]
     pending = 'RECOVERY_REQUIRED' if recovering else STEPS[step]

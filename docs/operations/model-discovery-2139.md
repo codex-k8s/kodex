@@ -4,8 +4,8 @@ title: Поисковый каталог моделей и Z.ai Coding Plan
 type: operations
 status: approved
 owner: manager
-version: 1.0.5
-updated: 2026-12-06
+version: 1.0.6
+updated: 2026-12-29
 ---
 
 # Поисковый каталог моделей и Z.ai Coding Plan
@@ -15,6 +15,9 @@ updated: 2026-12-06
 поставляется отдельно от `kodex.model-provider-catalog/v1`, который задаёт
 только разрешённые маршруты установки. Импорт не создаёт accounts, credentials,
 runtime profiles или grants и не меняет выбранные модели сотрудников.
+
+Для подключения сервера в офисной сети и чтения его моделей по `/api/v1/models`
+см. [Локальный сервер моделей](local-model-provider-2578.md).
 
 ## Сквозная карта
 

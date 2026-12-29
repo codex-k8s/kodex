@@ -473,6 +473,24 @@ class Tests(unittest.TestCase):
                     rollout.create_plan(state, SOURCE, request_file, proof_file, path / 'invalid.json', REQUEST)
                 self.assertFalse((path / 'invalid.json').exists())
 
+    def test_local_route_requires_online_network_checks_even_for_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            plan, deployments, initial, base = setup_publication(path)
+            catalog = json.loads(plan['catalog']['data']['provider.json'])
+            provider = catalog['providers'][-1]
+            provider.update(base_url='http://192.168.10.50:8080/api/v1', address_cidrs=['192.168.10.50/32'],
+                            route_kind='DIRECT', models=[])
+            provider.pop('route_version')
+            plan['catalog'] = rollout.installer.catalog_configmap(rollout.compact(catalog).decode())
+            plan['registrationSha256'] = rollout.registration(provider)[1]
+            state = FakeInstallation(deployments, initial, base)
+            for replay in (False, True):
+                plan['replay'] = replay
+                with patch.object(rollout, 'source_identity'), self.assertRaisesRegex(Rejected, 'LOCAL_REQUIRES_ONLINE'):
+                    rollout.apply_next(state, plan, 'd' * 64, path / 'state', None, None)
+            self.assertEqual(state.actions, [])
+
     def test_missing_maintenance_never_writes(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)

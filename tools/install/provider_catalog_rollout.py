@@ -424,12 +424,18 @@ def load_plan(path, expected, state):
             set(plan['deployments']) == set(COMPONENTS) and type(plan['replay']) is bool,
             'PROVIDER_PUBLICATION_PLAN_INVALID')
     require(target(state) == {field: plan[field] for field in ('clusterUID', 'namespaceUID')}, 'PROVIDER_PUBLICATION_TARGET_DRIFT')
+    target_provider(plan)
+    return plan
+
+
+def target_provider(plan):
+    """Извлекает ровно согласованный маршрут, включая повторную публикацию."""
     raw = plan['catalog']['data']['provider.json']
     require(plan['catalog'] == installer.catalog_configmap(raw), 'PROVIDER_PUBLICATION_PLAN_INVALID')
     configuration = installer.validate_configuration(exact_json(raw))
     matches = [item for item in configuration['providers'] if 'opencode-' + item['provider_id'] == plan['definitionKey']]
     require(len(matches) == 1 and registration(matches[0])[1] == plan['registrationSha256'], 'PROVIDER_PUBLICATION_PLAN_INVALID')
-    return plan
+    return matches[0]
 
 
 def egress_policy_matches(response, desired_catalog, desired_base):
@@ -813,6 +819,8 @@ def require_phase_consumers(state, plan, plan_sha, step, broker_resume):
 def apply_next(state, plan, plan_sha, directory, closed_plan, closed_evidence, readback_only=False, acknowledge_unapplied=False):
     """Выполняет максимум один CAS, а после неизвестного результата допускает только сверку."""
     source_identity(plan['sourceSha'])
+    # Только онлайн-служба сверяет служебные адреса и устанавливает правило для одобренной пары адреса и порта.
+    require(not target_provider(plan)['base_url'].startswith('http://'), 'PROVIDER_PUBLICATION_LOCAL_REQUIRES_ONLINE')
     require(directory.is_absolute() and directory.parent.resolve() == directory.parent,
             'PROVIDER_PUBLICATION_STATE_DIRECTORY_INVALID')
     with state_lock(directory):
