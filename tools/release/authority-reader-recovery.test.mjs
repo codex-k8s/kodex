@@ -38,8 +38,16 @@ test('public recovery CLI observes lost ACK without duplicate PATCH and keeps no
   for(const [name,value]of [['manifest',{version:1,targets:[f.target]}],['rotation',f.rotation],['capability',f.capability]])writeFileSync(join(dir,name+'.json'),JSON.stringify(value));
   writeFileSync(join(bin,'sudo'),`#!/usr/bin/env node
 const fs=require('node:fs'),a=process.argv.slice(2),p=process.env.READER_TEST_STATE,s=JSON.parse(fs.readFileSync(p));
+if(a.length===4&&a[0]==='-n'&&a[1]===process.execPath&&a[2].endsWith('/authority-executable-readback.mjs')&&a[3]==='--host'){
+ const t=JSON.parse(fs.readFileSync(0));
+ if(t.podUID!==s.pod.metadata.uid||t.role!=='issuer'||t.imageID!==s.target.image)process.exit(85);
+ process.stdout.write(JSON.stringify({version:1,role:t.role,pid:10,startTicks:'20',binarySHA256:s.capability.imageBinaries.issuer}));
+ process.exit(0);
+}
 if(a.splice(0,5).join(' ')!=='-n k3s kubectl --context default')process.exit(80);
 let out;if(a[0]==='config')out='default';
+else if(a[0]==='get'&&a[1]==='deployments,replicasets,pods')out=JSON.stringify({items:[s.listed,s.pod]});
+else if(a[0]==='get'&&a[1]==='pod'&&a[2]===s.pod.metadata.name)out=JSON.stringify(s.pod);
 else if(a[0]==='get'){if(a[1]==='namespace')out=JSON.stringify({metadata:{uid:'namespace',labels:{'kodex.dev/environment':'staging'}}});else if(a[1]==='configmap')out=JSON.stringify(s.registry);else if(a[1]==='deployment')out=JSON.stringify(a[2]==='internal-rpc-authority-publisher'?s.publisher:s.deployment);else process.exit(81);}
 else if(a[0]==='patch'){const patch=JSON.parse(a[a.indexOf('-p')+1]);for(const t of patch.filter(x=>x.op==='test')){const actual=t.path.split('/').slice(1).reduce((x,k)=>x[k],s.deployment);if(JSON.stringify(actual)!==JSON.stringify(t.value))process.exit(82);}s.deployment.spec=patch.at(-1).value;s.deployment.metadata.resourceVersion='5';s.patches++;fs.writeFileSync(p,JSON.stringify(s));process.exit(83);}else process.exit(84);process.stdout.write(out);
 `,{mode:0o755});
@@ -50,5 +58,27 @@ else if(a[0]==='patch'){const patch=JSON.parse(a[a.indexOf('-p')+1]);for(const t
   r=cli('observe','--plan',plan,'--evidence',evidence);assert.equal(r.status,0,r.stderr);assert.equal(JSON.parse(readFileSync(stateFile)).patches,1);
   r=cli('apply','--plan',plan,'--evidence',evidence,'--confirm','RECOVER-STAGING-AUTHORITY-READERS');assert.equal(r.status,1);assert.equal(JSON.parse(readFileSync(stateFile)).patches,1);
   r=cli('apply','--plan',plan,'--evidence',join(dir,'stale.jsonl'),'--confirm','RECOVER-STAGING-AUTHORITY-READERS');assert.equal(r.status,1);assert.equal(JSON.parse(readFileSync(stateFile)).patches,1);
+  const ready=JSON.parse(readFileSync(stateFile)),d=ready.deployment;
+  Object.assign(d.status,{availableReplicas:1,readyReplicas:1});
+  ready.listed=structuredClone(d);
+  ready.pod={kind:'Pod',metadata:{name:'reader',namespace:'kodex-system',uid:'33333333-3333-4333-8333-333333333333',
+   ownerReferences:[{controller:true,uid:d.metadata.uid}]},spec:structuredClone(d.spec.template.spec),
+   status:{phase:'Running',conditions:[{type:'Ready',status:'True'}],initContainerStatuses:[{
+    name:'internal-rpc-authority-issuer',ready:true,restartCount:0,state:{running:{}},
+    containerID:'containerd://'+'b'.repeat(64),imageID:ready.target.image}]}};
+  const observe=state=>{
+   writeFileSync(stateFile,JSON.stringify(state));
+   const result=cli('observe','--plan',plan,'--evidence',evidence);
+   assert.equal(JSON.parse(readFileSync(stateFile)).patches,1);
+   return result;
+  };
+  const changed=structuredClone(ready);
+  changed.listed.spec.paused=true;
+  assert.match(observe(changed).stderr,/AUTHORITY_CHANGED_DURING_READBACK/);
+  const wrongImage=structuredClone(ready);
+  wrongImage.pod.spec.initContainers[0].image=f.deployment.spec.template.spec.initContainers[0].image;
+  assert.match(observe(wrongImage).stderr,/AUTHORITY_IMAGE_MISMATCH/);
+  r=observe(ready);assert.equal(r.status,0,r.stderr);
+  assert.equal(JSON.parse(r.stdout).targets[0].binariesVerified,true);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

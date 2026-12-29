@@ -66,7 +66,8 @@ test('public immutable sidecar observe and future Job capture never request shel
  const directory=mkdtempSync(join(tmpdir(),'authority-cli-'));
  try {
   const {pod,container}=fixture();pod.kind='Pod';pod.metadata.ownerReferences=[{uid:'rs',controller:true}];
-  const deployment={kind:'Deployment',metadata:{name:'control-api-gateway',uid:'deployment',generation:1},spec:{replicas:1,template:{spec:pod.spec}},status:{observedGeneration:1,replicas:1,updatedReplicas:1,readyReplicas:1,availableReplicas:1}};
+  pod.status.conditions=[{type:'Ready',status:'True'}];
+  const deployment={kind:'Deployment',metadata:{name:'control-api-gateway',namespace:'kodex-system',uid:'deployment',generation:1},spec:{replicas:1,template:{spec:pod.spec}},status:{observedGeneration:1,replicas:1,updatedReplicas:1,readyReplicas:1,availableReplicas:1}};
   const rs={kind:'ReplicaSet',metadata:{uid:'rs',ownerReferences:[{uid:'deployment',controller:true}]}};
   const capability={revision:'d'.repeat(40),imageBinaries:{issuer:proof.binarySHA256}},cap=join(directory,'cap.json');writeFileSync(cap,JSON.stringify(capability));
   const plan={version:1,context:'synthetic',namespaceUID:uid,intent:'fixture',capability,targets:[{name:deployment.metadata.name,uid:'deployment',before:{},after:deployment.spec,rollback:{profile:'image',roles:['issuer']}}]};

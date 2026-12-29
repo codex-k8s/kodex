@@ -10,14 +10,18 @@ from unittest.mock import patch
 
 import portable_runner_delivery as runner
 import portable_trust_delivery as trust
+from portable_operation import digest
 from test_portable_gui import descendants
 from test_portable_trust_fixture import BASE, CLIENT, CONFIG, CONTEXT, DesktopPair
-from test_portable_trust_equivalence import metadata, namespace, uid, write
+from test_portable_trust_equivalence import (DATA, SOURCE, ISSUER, issuer, metadata, migrator, namespace,
+                                             stage_public_source, status, uid, write)
 
 GATEWAY = "control-api-gateway"
 HOLD = "image-admission-controller"
 CONSOLE = BASE / "console"
 EFFECT = BASE / "patch"
+WATCH = "authority-freshness-fixture"
+SIDECAR = "internal-rpc-authority-issuer"
 
 STUB = CLIENT + r'''
 if a == ["config","current-context"]:
@@ -41,12 +45,56 @@ if (len(a)==8 and a[:4]==["-n",ns,"get","secret"] and a[5:7]==["--ignore-not-fou
 controller="image-admission-controller"
 patch=root/"patch"
 d=fixture["deployment"]
+if "watch" in fixture:
+    job = fixture["watch"]["metadata"]["name"]
+    if a == ["get","job",job,"-n",ns,"-o","json"]:
+        emit(fixture["watch"])
+    if a == ["logs","job/"+job,"-n",ns,"-c","migrate"]:
+        from datetime import datetime, timezone
+        emit(dict(version=1,observedAt=datetime.now(timezone.utc).isoformat()))
+    if a[:-1] == ["patch","deployment",d["metadata"]["name"],"-n",ns,"--type=json","-p"]:
+        permission()
+        if patch.exists() or json.loads(a[-1]) != [
+            dict(op="test",path="/metadata/uid",value=d["metadata"]["uid"]),
+            dict(op="test",path="/metadata/resourceVersion",value=d["metadata"]["resourceVersion"]),
+            dict(op="test",path="/spec",value=d["spec"]),
+            dict(op="replace",path="/spec",value=fixture["after"]),
+        ]:
+            fail()
+        patch.write_text(a[-1])
+        if mode == "lost":
+            sys.exit(7)
+        emit("patched")
+    if patch.exists():
+        d["spec"]=json.loads(patch.read_bytes())[3]["value"]
+        d["metadata"].update(generation=2,resourceVersion="8")
+        if mode!="warming":
+            d["status"]["observedGeneration"]=2
+        pod=fixture["pod"]
+        if mode=="foreign-image":
+            image="registry.invalid/authority@sha256:"+"f"*64
+            pod["spec"]["initContainers"][0]["image"]=image
+            pod["status"]["initContainerStatuses"][0]["imageID"]=image
+        if a==["get","deployments,replicasets,pods","-n",ns,"-o","json"]:
+            if mode=="replaced-spec":
+                d["spec"]["paused"]=True
+            emit(dict(items=[d,fixture["replicaset"],pod]))
+        if a==["exec",pod["metadata"]["name"],"-n",ns,"-c","internal-rpc-authority-issuer","--",
+               "/usr/local/bin/internal-rpc-authority-executable-proof","--role","issuer"]:
+            (root/"executable").touch()
+            emit(dict(version=1,role="issuer",pid=1,startTicks="1500",
+                      binarySHA256=("a" if mode=="wrong-binary" else "d")*64))
+        if a==["get","pod",pod["metadata"]["name"],"-n",ns,"-o","json"]:
+            emit(pod)
 if a==["get","deployment",d["metadata"]["name"],"-n",ns,"-o","json"]:
     permission()
     if mode=="drift":
         (root/"drift").touch()
         d["status"]["availableReplicas"]=0
-    if patch.exists():
+    if patch.exists() and mode=="lost":
+        (root/"disconnected").touch()
+        sys.exit(8)
+    if patch.exists() and "watch" not in fixture:
         d["spec"]["template"]["spec"]["containers"][0]["env"]=json.loads(patch.read_bytes())[3]["value"]
     emit(d)
 if a==["get","jobs","-n",ns,"-l","kodex.dev/image-admission-orchestrated=true","-o","json"]:
@@ -100,7 +148,8 @@ def deployment(tool):
 @unittest.skipUnless(os.environ.get("DISPLAY"), "Xvfb required")
 class DeliveryEquivalence(DesktopPair, unittest.TestCase):
     def test_sidecar(self):
-        self.sandbox(__file__, "sidecar", STUB)
+        self.sandbox(__file__, "sidecar", STUB, ["--tmpfs", "/srv", "--ro-bind",
+                     trust.wizard.ROOT / DATA / "migration-job.yaml", BASE / "migration-job.yaml"], timeout=100)
 
     def test_issuer(self):
         self.sandbox(__file__, "material", STUB)
@@ -126,10 +175,11 @@ class DeliveryEquivalence(DesktopPair, unittest.TestCase):
             self.fill(runner.TEXT["until"], until)
             return ["--action", "enable", "--until", until]
         if tool == "sidecar":
+            revision = self.freshness()
             binaries = dict(issuer="d"*64, verifier="e"*64)
-            capability = write(BASE / "capability", dict(version=1, protocol=2, revision="c"*40,
-                               imageVersion="c"*40, binaries=binaries, imageBinaries=binaries))
-            target = dict(name=GATEWAY, profile="image", roles=["issuer"], image="registry.invalid/authority@sha256:"+"b"*64)
+            capability = write(BASE / "capability", dict(version=1, protocol=2, revision=revision,
+                               imageVersion=revision, binaries=binaries, imageBinaries=binaries))
+            target = dict(name=GATEWAY, profile="image", roles=["issuer"], image=ISSUER)
             manifest = write(BASE / "manifest", dict(version=1, capability=str(capability), targets=[target]))
             self.choose("manifest", manifest)
             return ["--manifest", manifest]
@@ -202,8 +252,111 @@ class DeliveryEquivalence(DesktopPair, unittest.TestCase):
             self.assertEqual((before["name"], before["spec"], before["ready"]), (GATEWAY, "BEFORE", True))
             self.assertIn(uid(2), self.invoke("review"))
             self.assertIn("Подтверждена исходная конфигурация", self.invoke("apply", True))
+            self.apply_sidecar(script, command, path)
         else:
             self.apply_hold(command, path, actual["target"])
+
+    def freshness(self):
+        stage_public_source([(BASE / "migration-job.yaml", DATA / "migration-job.yaml")])
+        for args in (["init", "-q"], ["config", "remote.origin.url", "https://github.com/codex-k8s/kodex.git"],
+                     ["add", "deploy"], ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                          "commit", "-qm", "Макет миграции"]):
+            self.cli(["git", "-C", SOURCE, *args])
+        job = migrator()
+        job["metadata"]["name"] = WATCH
+        job["spec"]["template"]["spec"]["containers"][0]["args"][2] = "freshness-watch"
+        fixture = json.loads((BASE / "responses").read_bytes())
+        desired = deployment("sidecar")["spec"]
+        desired["template"]["spec"]["initContainers"] = [issuer()]
+        rs = dict(kind="ReplicaSet", metadata=dict(metadata("gateway-rs", 13),
+            ownerReferences=[dict(uid=uid(5), controller=True)]))
+        pod = dict(kind="Pod", metadata=dict(metadata("gateway-pod", 14),
+            ownerReferences=[dict(uid=uid(13), controller=True)]), spec=desired["template"]["spec"],
+            status=dict(phase="Running", conditions=[dict(type="Ready", status="True")],
+                        initContainerStatuses=[status(SIDECAR, ISSUER)]))
+        write(BASE / "responses", dict(fixture, watch=job, after=desired, replicaset=rs, pod=pod))
+        return self.cli(["git", "-C", SOURCE, "rev-parse", "HEAD"]).strip()
+
+    def sidecar_step(self, step):
+        self.fill("Шаг", trust.STEPS[step])
+        self.window.update()
+        self.choose("plan", self.plan)
+        if step == "apply":
+            self.fill("Имя задания проверки свежести", WATCH)
+
+    def sidecar_journal(self, path, plan):
+        rows = [json.loads(row) for row in path.read_text().splitlines()]
+        self.assertEqual([row["status"] for row in rows], ["INTENT", "UNKNOWN"])
+        for row in rows:
+            self.assertTrue(row.pop("at"))
+            self.assertEqual(row.pop("intent"), json.loads(plan.read_bytes())["intent"])
+            self.assertEqual((row["target"], row["operation"]), (GATEWAY, "apply"))
+        return rows
+
+    def apply_sidecar(self, script, command, path):
+        self.plan = path
+        evidence = BASE / "cli.jsonl"
+        self.mode("lost")
+        self.cli([*script, "apply", "--context", CONTEXT, "--plan", CONSOLE, "--status-job", WATCH,
+                  "--evidence", evidence, "--confirm", "APPLY-STAGING-AUTHORITY-SIDECARS"], ok=False)
+        (BASE / "disconnected").unlink()
+        self.patch = json.loads(EFFECT.read_bytes())
+        self.journal = self.sidecar_journal(evidence, CONSOLE)
+        self.mode("warming")
+        self.assertFalse(json.loads(self.cli(command))["targets"][0]["ready"])
+        for mode, code in (("wrong-binary", "AUTHORITY_BINARY_READBACK_MISMATCH"),
+                           ("replaced-spec", "AUTHORITY_CHANGED_DURING_READBACK"),
+                           ("foreign-image", "AUTHORITY_IMAGE_MISMATCH")):
+            self.mode(mode)
+            self.assertIn(code, self.cli(command, ok=False), mode)
+        self.mode("ready")
+        (BASE / "executable").unlink()
+        observed = json.loads(self.cli(command))
+        self.assertEqual(observed["targets"], [dict(name=GATEWAY, spec="AFTER", ready=True)])
+        self.assertEqual(observed["intent"], json.loads(CONSOLE.read_bytes())["intent"])
+        self.observed = dict(observed, intent=json.loads(path.read_bytes())["intent"])
+        (BASE / "executable").unlink()
+        EFFECT.unlink()
+        self.mode("lost")
+        self.sidecar_step("apply")
+        self.assertIn(GATEWAY, self.invoke("review"))
+        self.invoke("apply", False)
+        self.assertFalse(EFFECT.exists())
+        self.assertIn("Результат не подтверждён", self.invoke("apply", True))
+        (BASE / "disconnected").unlink()
+        self.assertEqual(json.loads(EFFECT.read_bytes()), self.patch)
+        self.assertEqual(self.sidecar_journal(path.with_suffix(".apply.jsonl"), path), self.journal)
+
+    def resume_sidecar(self):
+        self.actions = dict(trust.ACTIONS, choose="Выбрать файл…")
+        self.fill("Операция", trust.TOOLS["sidecar"][0])
+        self.window.update()
+        self.fill("Личный каталог (0700)", self.folder)
+        self.sidecar_step("apply")
+        self.assertIn("Результат не подтверждён", self.invoke("receipt"))
+        self.invoke("review")
+        self.assertIn("Результат не подтверждён", self.invoke("apply", True))
+        self.sidecar_step("observe")
+        for mode in ("warming", "wrong-binary", "replaced-spec", "foreign-image"):
+            self.mode(mode)
+            self.invoke("review")
+            message = self.invoke("apply", True)
+            self.assertIn("Переход не завершён" if mode == "warming" else "Результат не подтверждён", message)
+            self.assertFalse(list(self.folder.glob("*.resolution.json")))
+        (BASE / "executable").unlink()
+        self.mode("ready")
+        self.invoke("review")
+        self.assertIn("Потребители и их исполняемые файлы проверены", self.invoke("apply", True))
+        self.assertTrue((BASE / "executable").exists())
+        resolution, = self.folder.glob("*.resolution.json")
+        proof = trust.wizard.read_json(resolution)
+        self.assertEqual((proof["action"], proof["state"], proof["proof"]), ("apply", "VERIFIED", digest(self.observed)))
+        self.sidecar_step("apply")
+        self.assertIn("Исполнитель подтвердил завершение", self.invoke("receipt"))
+        self.invoke("review")
+        self.assertIn("Повторный запуск не выполнялся", self.invoke("apply", True))
+        self.assertEqual(json.loads(EFFECT.read_bytes()), self.patch)
+        self.assertEqual(self.sidecar_journal(self.plan.with_suffix(".apply.jsonl"), self.plan), self.journal)
 
     def apply_hold(self, command, path, target):
         operations = target["patch"]
@@ -238,4 +391,6 @@ if __name__ == "__main__":
         case.open("Исполнители и допуск образов…", "Выпуск", runner, case.exercise)
     else:
         case.open("Доставка доверия и издатель очистки…", "Политика RPC", trust, case.exercise)
+        if sys.argv[1] == "sidecar":
+            case.open("Доставка доверия и издатель очистки…", "Политика RPC", trust, case.resume_sidecar)
     print("PASS")

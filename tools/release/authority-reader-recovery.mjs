@@ -4,9 +4,7 @@ import {readFileSync,writeFileSync,openSync,writeSync,fsyncSync,closeSync} from 
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {fingerprint} from './scoped-release.mjs';
-import {planRecoverySidecars,validateReaderRecovery} from './authority-sidecar-rollout.mjs';
-import {readAuthorityExecutable} from './authority-executable-readback.mjs';
-import {workloadPods} from '../dev/component-manifest.mjs';
+import {planRecoverySidecars,validateReaderRecovery,verifySidecarExecutables} from './authority-sidecar-rollout.mjs';
 
 const namespace='kodex-system';
 function requireValue(ok,code){if(!ok)throw new Error(code);}
@@ -63,23 +61,26 @@ export async function main(args){
  }
  const rows=readFileSync(options['--evidence'],'utf8').trim().split('\n').map(JSON.parse);
  requireValue(rows[0]?.status==='INTENT'&&rows.every(row=>row.planSHA256===planSHA256),'READER_RECOVERY_EVIDENCE_CHANGED');
- const result=[];
+ const result=[],serving=[];
  for(const target of plan.targets){
   const current=get('deployment',target.name);requireValue(current.metadata.uid===target.uid,'READER_RECOVERY_WORKLOAD_REPLACED');
   const state=fingerprint(current.spec)===fingerprint(target.after)?'AFTER':fingerprint(current.spec)===fingerprint(target.before)?'BEFORE':'DRIFT';
   const ready=state==='AFTER'&&current.status?.observedGeneration>=current.metadata.generation&&['replicas','updatedReplicas','readyReplicas','availableReplicas'].every(k=>current.status[k]===current.spec.replicas);
-  let binariesVerified=false;
   if(ready){
-   const resources=JSON.parse(kube('get','deployments,replicasets,pods','-n',namespace,'-o','json')).items,pods=workloadPods(current,resources);
-   requireValue(pods.length===current.spec.replicas,'ALL_READER_PODS_REQUIRED');
-   for(const pod of pods)for(const role of target.request.roles){
-    const container=[...(pod.spec.containers??[]),...(pod.spec.initContainers??[])].find(c=>c.name===`internal-rpc-authority-${role}`);
-    requireValue(container&&readAuthorityExecutable(pod,container,{kube,k3sSudo:true})===(target.request.profile==='image'?plan.capability.imageBinaries:plan.capability.binaries)[role],'READER_RECOVERY_BINARY_MISMATCH');
-   }
-   const after=get('deployment',target.name);requireValue(after.metadata.uid===current.metadata.uid&&fingerprint(after.spec)===fingerprint(current.spec),'READER_RECOVERY_CHANGED_DURING_READBACK');
-   binariesVerified=true;
+   requireValue(target.rollback.profile===target.request.profile&&fingerprint(target.rollback.roles)===fingerprint(target.request.roles),
+    'READER_RECOVERY_PLAN_REJECTED');
+   serving.push(target);
   }
-  result.push({name:target.name,uid:target.uid,state,ready,binariesVerified});
+  result.push({name:target.name,uid:target.uid,state,ready,binariesVerified:false});
+ }
+ if(serving.length) {
+  verifySidecarExecutables(serving,plan.capability,{kube,k3sSudo:true});
+  for(const target of serving) {
+   const after=get('deployment',target.name);
+   requireValue(after.metadata.uid===target.uid&&!after.metadata.deletionTimestamp&&
+    fingerprint(after.spec)===fingerprint(target.after),'READER_RECOVERY_CHANGED_DURING_READBACK');
+   result.find(row=>row.uid===target.uid).binariesVerified=true;
+  }
  }
  process.stdout.write(JSON.stringify({planSHA256,targets:result})+'\n');
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planSidecars,rollbackSidecars,validateFreshnessWatch} from './authority-sidecar-rollout.mjs';
+import {planSidecars,rollbackSidecars,validateFreshnessWatch,verifySidecarExecutables} from './authority-sidecar-rollout.mjs';
 const image='registry.invalid/authority@sha256:'+'a'.repeat(64),nextImage=image.replaceAll('a'.repeat(64),'b'.repeat(64));
 const inspect=path=>({revision:(path.endsWith('next')?'b':'a').repeat(40)});
 function deployment(){return {kind:'Deployment',metadata:{name:'control-api-gateway',namespace:'kodex-system',uid:'uid',resourceVersion:'7',generation:2,labels:{'app.kubernetes.io/part-of':'kodex','kodex.dev/local-profile':'hot-reload'}},status:{observedGeneration:2,replicas:1,updatedReplicas:1,readyReplicas:1,availableReplicas:1},spec:{replicas:1,template:{spec:{containers:[{name:'app',image,volumeMounts:[{name:'source',mountPath:'/workspace',readOnly:true}]}],initContainers:[{name:'internal-rpc-authority-issuer',image,command:['/workspace/tools/dev/run-go-hot-reload.sh'],args:['services/internal/internal-rpc-authority','./cmd/internal-rpc-authority-issuer','issuer'],volumeMounts:[{name:'source',mountPath:'/workspace',readOnly:true},{name:'secret',mountPath:'/private',readOnly:true}]},{name:'platform-worker-grant-agent',image,volumeMounts:[{name:'source',mountPath:'/workspace',readOnly:true}]}],volumes:[{name:'source',hostPath:{path:'/srv/kodex-dev/old',type:'Directory'}},{name:'secret',secret:{secretName:'existing'}}]}}}};}
@@ -26,6 +26,33 @@ test('foreign roles, unhealthy replicas, shared dedicated mounts and source mism
  assert.throws(()=>planSidecars(deployment(),{...target,roles:['verifier']},inspect));assert.throws(()=>planSidecars(deployment(),{...target,source:{...target.source,revision:'c'.repeat(40)}},inspect));
 });
 function watch(){return {metadata:{namespace:'kodex-system',name:'authority-freshness-uuid'},spec:{template:{spec:{serviceAccountName:'internal-rpc-authority-migrator',automountServiceAccountToken:false,containers:[{name:'migrate',image:'docker.io/library/golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef',command:['/workspace/tools/dev/run-go-command.sh'],args:['services/internal/internal-rpc-authority','./cmd/cli','freshness-watch'],volumeMounts:[{name:'source',mountPath:'/workspace',readOnly:true}]}],volumes:[{name:'source',hostPath:{path:'/srv/kodex-dev/next',type:'Directory'}}]}}}};}
+test('Прежняя точка монтирования или смена готовности не подтверждают план доставки исходников',()=>{
+ const item=deployment(),plan=planSidecars(item,target,inspect),digest='d'.repeat(64);
+ item.spec=plan.after;
+ const pod={kind:'Pod',metadata:{name:'consumer',namespace:'kodex-system',uid:'11111111-2222-4333-8444-555555555555',
+  ownerReferences:[{uid:item.metadata.uid,controller:true}]},spec:structuredClone(item.spec.template.spec),
+  status:{phase:'Running',conditions:[{type:'Ready',status:'True'}],initContainerStatuses:[{
+   name:'internal-rpc-authority-issuer',ready:true,restartCount:0,containerID:'containerd://'+'e'.repeat(64),state:{running:{}}
+  }]}};
+ const observe=mutate=>{
+  let reads=0;
+  const kube=(command,resource)=>{
+   if(command==='exec')return digest;
+   assert.equal(command,'get');
+   if(resource==='pod')return JSON.stringify(pod);
+   assert.equal(resource,'deployments,replicasets,pods');
+   const snapshot=structuredClone([item,pod]);
+   mutate(snapshot,++reads);
+   return JSON.stringify({items:snapshot});
+  };
+  verifySidecarExecutables([plan],{binaries:{issuer:digest}},{kube});
+  assert.equal(reads,2);
+ };
+ observe(()=>{});
+ assert.throws(()=>observe(([,p])=>{p.spec.volumes.at(-1).hostPath.path='/srv/kodex-dev/old';}),/AUTHORITY_SOURCE_MISMATCH/);
+ assert.throws(()=>observe(([d],n)=>{if(n===2)d.status.readyReplicas=0;}),/AUTHORITY_CHANGED_DURING_READBACK/);
+ assert.throws(()=>observe(([,p],n)=>{if(n===2)p.status.conditions[0].status='False';}),/ALL_AUTHORITY_PODS_REQUIRED/);
+});
 test('policy watch pins executable source; stale, future and forged observations cannot authorize rollback',()=>{
  const now=Date.parse('2026-09-08T16:00:00Z'),cap={protocol:2,revision:'b'.repeat(40)};
  const line=(version,age)=>JSON.stringify({version,observedAt:new Date(now-age).toISOString()});
