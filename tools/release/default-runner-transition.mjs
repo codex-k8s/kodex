@@ -7,7 +7,7 @@ import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, 
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { portableRunnerTarget } from "./portable-runner-target.mjs";
-import { fingerprint } from "./scoped-release.mjs";
+import { fingerprint, withPrivatePatchFile } from "./scoped-release.mjs";
 import { runnerPullReference, policyEnvironmentValue, contractAnnotation, pinRuntimeContract, policyDigest, requireStaging } from "./runner-policy-model.mjs";
 
 const namespace = "kodex-system";
@@ -240,7 +240,45 @@ function main(args) {
   }
   requireValue(Object.keys(options).length===5+extra,"APPLY_ARGUMENTS_INVALID");const current=planDefaultRunner(deployments(),saved.nextReference,saved.id,activePolicy,portableTarget,sourcePolicies(),runtimeSandboxAligned);requireValue(fingerprint(current.operations)===fingerprint(saved.operations),"PLAN_PRECONDITION_CHANGED");
   const fd=openSync(options["--evidence"],"wx",0o600),journal=(value)=>{writeSync(fd,`${JSON.stringify({at:new Date().toISOString(),id:saved.id,...value})}\n`);fsyncSync(fd);};
-  try{for(const operation of saved.operations.filter(item=>item.changed)){journal({status:"INTENT",target:operation.name});kube(["-n",namespace,"patch","deployment",operation.name,"--type=json","-p",JSON.stringify(operation.patch)]);kube(["-n",namespace,"rollout","status",`deployment/${operation.name}`,"--timeout=300s"]);let after=get(operation.name);requireValue(after.metadata.uid===operation.uid&&fingerprint(after.spec)===operation.afterSpecSHA256,"TARGET_READBACK_MISMATCH");journal({status:"APPLIED",target:operation.name});if(operation.name==="control-plane"){journal({status:"STABILIZATION_INTENT",target:operation.name});const stabilizationPatch=[{op:"test",path:"/metadata/uid",value:operation.uid},{op:"test",path:"/metadata/resourceVersion",value:after.metadata.resourceVersion},{op:"replace",path:"/spec",value:operation.stabilizedAfter}];kube(["-n",namespace,"patch","deployment",operation.name,"--type=json","-p",JSON.stringify(stabilizationPatch)]);kube(["-n",namespace,"rollout","status",`deployment/${operation.name}`,"--timeout=300s"]);after=get(operation.name);requireValue(after.metadata.uid===operation.uid&&fingerprint(after.spec)===operation.stabilizedAfterSpecSHA256,"STABILIZATION_READBACK_MISMATCH");journal({status:"STABILIZED",target:operation.name});}}journal({status:"PASS",nextReference:saved.nextReference});process.stdout.write(`${JSON.stringify({status:"PASS",id:saved.id})}\n`);}catch{journal({status:"UNKNOWN",code:"DEFAULT_RUNNER_TRANSITION_FAILED"});throw new Error("DEFAULT_RUNNER_TRANSITION_FAILED");}finally{closeSync(fd);}
+  try {
+    applyDefaultRunner(saved, kube, get, journal);
+    process.stdout.write(`${JSON.stringify({status:"PASS",id:saved.id})}\n`);
+  } finally { closeSync(fd); }
+}
+
+export function applyDefaultRunner(saved, kube, get, journal) {
+  const patch = (name, operations) => withPrivatePatchFile(operations,
+    path => kube(["-n",namespace,"patch","deployment",name,"--type=json","--patch-file",path]));
+  const wait = name => kube(["-n",namespace,"rollout","status",`deployment/${name}`,"--timeout=300s"]);
+  try {
+    for (const operation of saved.operations.filter(item => item.changed)) {
+      const { name, uid } = operation;
+      journal({status:"INTENT",target:name});
+      patch(name,operation.patch);
+      wait(name);
+      const after = get(name);
+      requireValue(after.metadata.uid === uid && fingerprint(after.spec) === operation.afterSpecSHA256,
+        "TARGET_READBACK_MISMATCH");
+      journal({status:"APPLIED",target:name});
+      if (name === "control-plane") {
+        journal({status:"STABILIZATION_INTENT",target:name});
+        patch(name, [
+          {op:"test",path:"/metadata/uid",value:uid},
+          {op:"test",path:"/metadata/resourceVersion",value:after.metadata.resourceVersion},
+          {op:"replace",path:"/spec",value:operation.stabilizedAfter},
+        ]);
+        wait(name);
+        const stable = get(name);
+        requireValue(stable.metadata.uid === uid && fingerprint(stable.spec) === operation.stabilizedAfterSpecSHA256,
+          "STABILIZATION_READBACK_MISMATCH");
+        journal({status:"STABILIZED",target:name});
+      }
+    }
+    journal({status:"PASS",nextReference:saved.nextReference});
+  } catch {
+    journal({status:"UNKNOWN",code:"DEFAULT_RUNNER_TRANSITION_FAILED"});
+    throw new Error("DEFAULT_RUNNER_TRANSITION_FAILED");
+  }
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){try{main(process.argv.slice(2));}catch(error){process.stderr.write(`${/^[A-Z_]+$/.test(error.message)?error.message:"DEFAULT_RUNNER_TRANSITION_FAILED"}\n`);process.exitCode=1;}}

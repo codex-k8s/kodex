@@ -6,7 +6,7 @@ import { policyBase, policyDigest, preparePolicy, requireIdle, planBuildKitSpec,
 import { planToolsMetadata } from "./policy-tools-metadata.mjs";
 import { bootstrapDigests } from "./runner-policy-model.mjs";
 import { inspectPolicyPhase, rolloutBudget, planReaderRecovery, requireCompatibleReaderBeforeMaintenance, requireDrainedInventory, samePlan } from "./runner-policy-transition.mjs";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync, copyFileSync, symlinkSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync, copyFileSync, symlinkSync, readdirSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -565,7 +565,10 @@ if(args[0]==='get') {
   fs.writeFileSync(process.env.FIXTURE_STATE,JSON.stringify(state));
 } else if(args[0]==='patch') {
   const value=find(args[1],args[2]); if(!value)process.exit(5);
-  for(const op of JSON.parse(args[args.indexOf('-p')+1])) {
+  if(args.at(-2)!=='--patch-file'||args.includes('-p'))process.exit(94);
+  const path=args.at(-1),file=fs.lstatSync(path),dir=fs.lstatSync(require('node:path').dirname(path));
+  if(!file.isFile()||file.nlink!==1||(file.mode&0o777)!==0o600||!dir.isDirectory()||(dir.mode&0o777)!==0o700)process.exit(95);
+  for(const op of JSON.parse(fs.readFileSync(path))) {
     const parts=op.path.split('/').slice(1), last=parts.pop();let target=value;
     for(const p of parts)target=target[p];
     if(op.op==='test'){if(JSON.stringify(target[last])!==JSON.stringify(op.value))process.exit(6);}else target[last]=op.value;
@@ -574,7 +577,7 @@ if(args[0]==='get') {
   if(value.kind==='Deployment'){value.metadata.generation++;value.status={observedGeneration:value.metadata.generation,replicas:value.spec.replicas,updatedReplicas:value.spec.replicas,readyReplicas:value.spec.replicas,availableReplicas:value.spec.replicas};}
   fs.writeFileSync(process.env.FIXTURE_STATE,JSON.stringify(state));
   fs.appendFileSync(process.env.FIXTURE_CALLS,JSON.stringify({kind:value.kind,name:value.metadata.name})+'\\n');
-  if(process.env.FIXTURE_LOST_ACK==='true')process.exit(7);
+  if(process.env.FIXTURE_LOST_ACK==='true'){process.stderr.write('private-kubectl-diagnostic');process.exit(7);}
 } else if(args[0]!=='rollout')process.exit(8);
 `, { mode: 0o700 });
     writeFileSync(join(bin, "sudo"), `#!/usr/bin/env node
@@ -584,7 +587,7 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
 `,{mode:0o755});
     const cli = fixture?.cli ?? fileURLToPath(new URL("./runner-policy-transition.mjs", import.meta.url));
     const kubeconfig=join(directory,"kubeconfig");writeFileSync(kubeconfig,"synthetic config",{mode:0o600});
-    const environment = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FIXTURE_STATE: statePath, FIXTURE_CALLS: callsPath, FIXTURE_KUBECONFIG:kubeconfig };
+    const environment = { ...process.env, TMPDIR: directory, PATH: `${bin}:${process.env.PATH}`, FIXTURE_STATE: statePath, FIXTURE_CALLS: callsPath, FIXTURE_KUBECONFIG:kubeconfig };
     const bootstrapBefore = { ...bootstrapDigests(f.policy.data), owner:"9".repeat(64), generation:4, recipeVersion:8,
       version:12, created:true,transaction:"5".repeat(64) };
     const priorProjects = [{...bootstrapDigests(f.policy.data),owner:"1".repeat(64),project:"2".repeat(64),generation:2,
@@ -747,6 +750,8 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
     const result = spawnSync(process.execPath, [cli, "apply", ...common,"--kubeconfig",kubeconfig, "--plan", plan, "--evidence", evidence, "--confirm", confirmation, ...portableArgs, ...(issuerOnly?["--k3s-sudo"]:[])], { env: { ...environment, FIXTURE_LOST_ACK: "true" }, encoding: "utf8" });
     assert.equal(result.status, 1);
     assert.equal(JSON.parse(readFileSync(evidence, "utf8").trim().split("\n").at(-1)).status, "UNKNOWN");
+    assert.doesNotMatch(result.stdout + result.stderr + readFileSync(evidence, "utf8"), /private-kubectl-diagnostic/);
+    assert.deepEqual(readdirSync(directory).filter(name => name.startsWith("kodex-cp-mailbox-patch-")), []);
     const observed = join(directory, "lost-observed.json");
     run(["inspect", ...common, "--plan", plan, "--output", observed]);
     assert.equal(JSON.parse(readFileSync(observed)).verified.id, JSON.parse(readFileSync(plan)).id);

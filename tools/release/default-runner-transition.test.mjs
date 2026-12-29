@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { inspectDefaultRunner, planDefaultRunner as createDefaultRunnerPlan, requirePublishedNodeReadback, requireRuntimeBinding, verifyContractWindow } from "./default-runner-transition.mjs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { applyDefaultRunner, inspectDefaultRunner, planDefaultRunner as createDefaultRunnerPlan, requirePublishedNodeReadback, requireRuntimeBinding, verifyContractWindow } from "./default-runner-transition.mjs";
 import { contractAnnotation, policyDigest } from "./runner-policy-model.mjs";
 import { fingerprint } from "./scoped-release.mjs";
 function publicPolicy(host="pull.kodex.works",digest=`sha256:${"b".repeat(64)}`){return{apiVersion:"v1",kind:"ConfigMap",metadata:{name:"policy-next",namespace:"kodex-system",labels:{"app.kubernetes.io/part-of":"kodex","kodex.dev/owner-intent":"true"}},immutable:true,data:{pullRegistryHost:host,promotedPullRepository:`${host}/kodex/roles`,pullCredentialGeneration:"1",trustedRoleBaseDigest:digest,nodeReadbackImage:`${host}/kodex/agent-runner@${digest}`}};}
@@ -86,6 +88,42 @@ test("подтверждение уже согласованного default б�
 });
 
 test("переход требует заранее переключённый закрытый runtime binding",()=>{const policy=publicPolicy(),binding={apiVersion:"admissionregistration.k8s.io/v1",kind:"ValidatingAdmissionPolicyBinding",metadata:{name:"runtime-role-pod-exact-secret-projection"},spec:{policyName:"runtime-role-pod-exact-secret-projection",validationActions:["Deny"],paramRef:{name:"policy-next",namespace:"kodex-system",parameterNotFoundAction:"Deny"}}};assert.doesNotThrow(()=>requireRuntimeBinding(policy,binding,nextRef));binding.spec.paramRef.name="policy-old";assert.throws(()=>requireRuntimeBinding(policy,binding,nextRef),/NOT_TRANSITIONED/);});
+
+test("обе службы и стабилизация получают спецификацию через закрытый файл даже при потере ответа", () => {
+  for (const lost of [false, true]) {
+    const values = [deployment("control-plane"), deployment("runtime-controller")];
+    const plan = planDefaultRunner(values, nextRef, "33333333-3333-4333-8333-333333333333");
+    const get = name => values.find(item => item.metadata.name === name);
+    const calls = [], events = [];
+    const kube = args => {
+      if (args[2] === "rollout") return;
+      const path = args.at(-1), target = get(args[4]);
+      const operations = JSON.parse(readFileSync(path));
+      calls.push({args, path, operations, file:lstatSync(path), directory:lstatSync(dirname(path))});
+      target.metadata.resourceVersion = String(Number(target.metadata.resourceVersion) + 1);
+      target.spec = operations.at(-1).value;
+      if (lost && calls.length === 3) throw new Error("private-kubectl-diagnostic");
+    };
+    const run = () => applyDefaultRunner(plan, kube, get, event => events.push(event));
+    if (lost) assert.throws(run, {message:"DEFAULT_RUNNER_TRANSITION_FAILED"});
+    else run();
+    assert.equal(events.at(-1).status, lost ? "UNKNOWN" : "PASS");
+    assert.doesNotMatch(JSON.stringify(events), /private-kubectl-diagnostic|secretKeyRef/);
+    assert.equal(calls.length, 3);
+    for (const [index, call] of calls.entries()) {
+      const operation = plan.operations[Math.min(index, 1)];
+      assert.deepEqual(call.args, ["-n","kodex-system","patch","deployment",operation.name,"--type=json","--patch-file",call.path]);
+      assert.ok(call.file.isFile() && call.file.nlink === 1 && (call.file.mode & 0o777) === 0o600);
+      assert.ok(call.directory.isDirectory() && (call.directory.mode & 0o777) === 0o700);
+      assert.equal(existsSync(dirname(call.path)), false);
+      assert.deepEqual(call.operations, index < 2 ? operation.patch : [
+        {op:"test",path:"/metadata/uid",value:operation.uid},
+        {op:"test",path:"/metadata/resourceVersion",value:"2"},
+        {op:"replace",path:"/spec",value:operation.stabilizedAfter},
+      ]);
+    }
+  }
+});
 
 test("default runner проверяет фактическую sandbox-проекцию общим renderer", () => {
  const source = `import json

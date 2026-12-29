@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { migrationOwnerDatabase, validateMigrationDatabaseIdentity } from "./migration-owner-database.mjs";
 import { portableRunnerTarget } from "./portable-runner-target.mjs";
-import { fingerprint } from "./scoped-release.mjs";
+import { fingerprint, withPrivatePatchFile } from "./scoped-release.mjs";
 import { bootstrapDigests, contractAnnotation, publishedState, verifyPublishedState } from "./runner-policy-model.mjs";
 import { namespace, applyIssuerAdmissionTransition, preparePolicy, pinRuntimeContract, requireIdle, requireStaging, buildKitDeploymentName, builderRuntimeConfigName, planBuildKitSpec, prepareBuildKitUpgrade, requireBuildKitDeployment, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue, toolsDigestAnnotation } from "./runner-policy-model.mjs";
 
@@ -194,6 +194,8 @@ function main(args) {
   const transport = portableKubeconfig(kubeconfig, context);
   const kubectl = (args, input, timeout = 310_000) => execFileSync(options["--k3s-sudo"] ? "sudo" : "kubectl", [...(options["--k3s-sudo"] ? ["-n", "k3s", "kubectl"] : []), "--kubeconfig", transport, "--context", context, "--namespace", namespace, ...args],
     { encoding: "utf8", input, timeout, maxBuffer: 16 << 20, stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] });
+  const patchResource = (kind, name, operations) => withPrivatePatchFile(operations,
+    path => kubectl(["patch", kind, name, "--type=json", "--patch-file", path]));
   const waitForDeployment = name => {
     const budget = rolloutBudget(name, rolloutTimeout);
     kubectl(["rollout", "status", `deployment/${name}`, budget.flag], undefined, budget.processMs);
@@ -238,10 +240,10 @@ function main(args) {
     const journal = (entry) => { writeSync(fd, `${JSON.stringify({ at: new Date().toISOString(), failedPlanID: saved.failedPlanID, ...entry })}\n`); fsyncSync(fd); };
     try {
       journal({ status: "INTENT", name: "image-admission-controller", incident: saved.incident });
-      kubectl(["patch", "Deployment", "image-admission-controller", "--type=json", "-p", JSON.stringify([
+      patchResource("Deployment", "image-admission-controller", [
         { op: "test", path: "/metadata/uid", value: saved.uid }, { op: "test", path: "/metadata/resourceVersion", value: saved.resourceVersion },
         { op: "test", path: "/spec", value: saved.before }, { op: "replace", path: "/spec", value: saved.after },
-      ])]);
+      ]);
       const readback = get("deployment", "image-admission-controller");
       requireValue(readback.metadata.uid === saved.uid && fingerprint(readback.spec) === fingerprint(saved.after), "READER_RECOVERY_PATCH_UNCONFIRMED");
       waitForDeployment("image-admission-controller");
@@ -515,7 +517,7 @@ function main(args) {
         kubectl(["create", "-f", "-"], JSON.stringify(operation.resource));
         requireValue(fingerprint(content(get(operation.resource.kind, operation.resource.metadata.name))) === fingerprint(content(operation.resource)), "CREATE_READBACK_MISMATCH");
       } else {
-        kubectl(["patch", operation.kind, operation.name, "--type=json", "-p", JSON.stringify(operation.patch)]);
+        patchResource(operation.kind, operation.name, operation.patch);
         const readback = get(operation.kind, operation.name);
         requireValue(readback.metadata.uid === operation.uid && fingerprint(readback[operation.field]) === operation.afterSHA256, "PATCH_READBACK_MISMATCH");
         if (operation.kind === "Deployment") waitForDeployment(operation.name);
