@@ -42,6 +42,18 @@ kodex_load_env() {
   done <"$env_file"
 }
 
+# Рабочее дерево может измениться между проверкой мастером и запуском этапа.
+# Ошибка чтения статуса Git не означает, что дерево чистое.
+kodex_workflow_revision() (
+  local root=$1 expected=$2 sha changes
+  cd -- "$root" || return 1
+  sha=$(git rev-parse HEAD) || return 1
+  [[ "$sha" =~ ^[a-f0-9]{40}$ && ( -z "$expected" || "$expected" == "$sha" ) ]] || return 1
+  changes=$(git status --porcelain --untracked-files=no) || return 1
+  [[ -z "$changes" ]] || return 1
+  printf '%s' "$sha"
+)
+
 kodex_require_env() {
   local key
   for key in "$@"; do

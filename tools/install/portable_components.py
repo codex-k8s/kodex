@@ -167,6 +167,8 @@ def prepare(parts, fields):
             prepared = work / "prepared"
             prepared.mkdir(mode=0o700)
             command = arguments(prepared, values, parts)
+            if sha:
+                command.extend(["--expected-workflow-sha", sha])
             yield Review("install", "\n".join(lines), (*binding, hashes, cluster, namespace, sha)), command, pinned
 
 
@@ -212,6 +214,8 @@ def install(action, fields, approved=None):
                            wizard.namespace_uid(pinned, "kube-system") == cluster and
                            (not namespace or wizard.namespace_uid(pinned, "kodex-system") == namespace), INVALID)
             message = "Установщик завершил выбранные этапы и их штатные проверки."
+            if review.binding[-1]:
+                wizard.require(revision() == review.binding[-1], INVALID)
             if "platform" in parts:
                 match = RELEASE.search(output)
                 wizard.require(match and match[1].decode() == review.binding[-1], INVALID)

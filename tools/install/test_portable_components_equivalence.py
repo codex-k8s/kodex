@@ -253,6 +253,9 @@ class ComponentEquivalence(NetworkTools, unittest.TestCase):
             elif key == "secrets":
                 import test_portable_component_secrets
                 test_portable_component_secrets.verify(self, valid)
+            elif key in ("arc", "platform"):
+                import test_portable_components_delivery
+                test_portable_components_delivery.verify(self, key, parts)
             elif key == "registry":
                 import test_portable_component_registry
                 test_portable_component_registry.verify(self)

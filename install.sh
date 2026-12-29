@@ -8,7 +8,7 @@ fail() {
 
 usage() {
   printf '%s\n' \
-    "Usage: $0 [--env-file <path>] [--components <comma-list|all>] [--non-interactive] [--check-configuration]" \
+    "Usage: $0 [--env-file <path>] [--components <comma-list|all>] [--non-interactive] [--check-configuration] [--expected-workflow-sha <sha>]" \
     'Components: host,cert-manager,identity,trust,management,registry,arc,secrets,platform' \
     'Verified release: install.sh --signed-release --tag <tag> --output-parent <private-directory>' \
     'Desktop installation: install.sh --desktop' \
@@ -16,6 +16,13 @@ usage() {
     'Local delivery: install.sh --portable-release --help' >&2
 }
 
+# Пароли и ключи передаются потребителям через отдельные входные файлы.
+protect_install_credentials() {
+  export -n KODEX_GITHUB_OWNER_PAT KODEX_GITHUB_ARC_TOKEN \
+    KODEX_KEYCLOAK_ADMIN_INITIAL_PASSWORD KODEX_OWNER_INITIAL_PASSWORD \
+    KODEX_RELEASE_REGISTRY_PASSWORD KODEX_S3_ACCESS_KEY KODEX_S3_SECRET_KEY KODEX_SENTRY_DSN
+}
+protect_install_credentials
 repository_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # Явно выбранный локальный delivery path не читает legacy GitHub bootstrap env.
 if [[ "${1:-}" == --signed-release ]]; then
@@ -35,12 +42,16 @@ if [[ "${1:-}" == --portable-wizard ]]; then
   exec python3 -B "$repository_root/tools/install/portable_wizard.py" "$@"
 fi
 env_file="$repository_root/.kodex-env"
+expected_workflow_sha=""
 components=""
 non_interactive=false
 check_configuration=false
 while (($# > 0)); do
   case "$1" in
     --env-file) env_file="${2:-}"; shift 2 ;;
+    --expected-workflow-sha)
+      [[ -z "$expected_workflow_sha" && "${2:-}" =~ ^[a-f0-9]{40}$ ]] || fail 'invalid workflow SHA'
+      expected_workflow_sha=$2; shift 2 ;;
     --components) components="${2:-}"; shift 2 ;;
     --non-interactive) non_interactive=true; shift ;;
     --check-configuration) check_configuration=true; non_interactive=true; shift ;;
@@ -51,7 +62,9 @@ done
 
 # shellcheck source=tools/install/load-env.sh
 source "$repository_root/tools/install/load-env.sh"
+unset GH_TOKEN GITHUB_TOKEN
 kodex_load_env "$env_file" || exit 1
+protect_install_credentials
 kodex_require_env KODEX_INSTALL_MODE KODEX_NAMESPACE KODEX_KUBECONFIG \
   KODEX_KUBE_CONTEXT || exit 1
 [[ "$KODEX_INSTALL_MODE" == bare-metal || "$KODEX_INSTALL_MODE" == existing-kubernetes ]] ||
@@ -148,12 +161,14 @@ if component_selected arc; then
   kodex_require_env KODEX_GITHUB_ARC_TOKEN KODEX_GITHUB_OWNER_PAT \
     KODEX_INGRESS_NAMESPACE KODEX_INGRESS_POD_NAME KODEX_INGRESS_SERVICE_NAME || exit 1
 fi
-if component_selected platform; then
+if any_component_selected arc platform; then
   kodex_require_env KODEX_GITHUB_OWNER_PAT KODEX_CONTROL_HOST KODEX_OIDC_HOST \
     KODEX_OIDC_CONNECT_ADDRESS KODEX_OIDC_TLS_SERVER_NAME \
     KODEX_OIDC_NAMESPACE KODEX_OIDC_POD_NAME KODEX_OIDC_POD_COMPONENT \
     KODEX_OIDC_TARGET_PORT KODEX_INGRESS_CLASS KODEX_CLUSTER_ISSUER \
     KODEX_INGRESS_NAMESPACE KODEX_INGRESS_POD_NAME || exit 1
+fi
+if component_selected platform; then
   if [[ "$KODEX_PUBLIC_TLS_MODE" == enabled &&
     -z "${KODEX_PUBLIC_TLS_ALLOWED_IPV4_ADDRESSES:-}" &&
     -z "${KODEX_PUBLIC_TLS_ALLOWED_IPV6_ADDRESSES:-}" ]]; then
@@ -180,6 +195,9 @@ if ! component_selected registry && any_component_selected secrets platform &&
   [[ ! -e "$material_directory" ]]; then
   kodex_require_env KODEX_RELEASE_REGISTRY_USERNAME KODEX_RELEASE_REGISTRY_PASSWORD || exit 1
 fi
+if [[ -n "$expected_workflow_sha" ]] && ! any_component_selected arc platform; then
+  fail 'workflow SHA requires ARC or platform'
+fi
 # Мастер проверяет тот же набор обязательных полей без открытия внешних соединений.
 if [[ "$check_configuration" == true ]]; then
   if component_selected host; then
@@ -197,6 +215,10 @@ if [[ "$check_configuration" == true ]]; then
   fi
   printf 'Kodex installation configuration checked\n'
   exit 0
+fi
+if any_component_selected arc platform; then
+  expected_workflow_sha=$(kodex_workflow_revision "$repository_root" "$expected_workflow_sha") ||
+    fail 'workflow checkout mismatch'
 fi
 if component_selected host; then
   host_operator_user=${KODEX_HOST_OPERATOR_USER:-${SUDO_USER:-}}
@@ -477,20 +499,24 @@ if component_selected secrets; then
       --field-manager=kodex-install -f - >/dev/null
 fi
 
-workflow_sha_file="$material_directory/github/workflow-sha"
+workflow_sha_file="$installer_temporary_directory/workflow-sha"
 owner_actor_id_file="$material_directory/github/owner-actor-id"
 if any_component_selected arc platform; then
-  printf '%s' "$(git -C "$repository_root" rev-parse HEAD)" >"$workflow_sha_file"
+  kodex_workflow_revision "$repository_root" "$expected_workflow_sha" >/dev/null || fail 'workflow checkout mismatch'
+  printf '%s' "$expected_workflow_sha" >"$workflow_sha_file"
   chmod 0600 "$workflow_sha_file"
+  install -m 0600 "$workflow_sha_file" "$material_directory/github/workflow-sha"
   [[ -s "$registry_docker_config" ]] || fail 'release registry Docker configuration is absent'
   "$repository_root/tools/install/configure-github.sh" \
     --context "$KODEX_KUBE_CONTEXT" --mode apply \
+    --expected-workflow-sha "$expected_workflow_sha" \
     --owner-pat-file "$material_directory/inputs/github-owner-pat" \
     --workflow-sha-file "$workflow_sha_file" \
     --registry-docker-config-file "$registry_docker_config" \
     --owner-actor-id-file "$owner_actor_id_file"
   "$repository_root/tools/install/configure-github.sh" \
     --context "$KODEX_KUBE_CONTEXT" --mode readback \
+    --expected-workflow-sha "$expected_workflow_sha" \
     --owner-pat-file "$material_directory/inputs/github-owner-pat" \
     --workflow-sha-file "$workflow_sha_file" \
     --registry-docker-config-file "$registry_docker_config" \
@@ -498,6 +524,7 @@ if any_component_selected arc platform; then
 fi
 
 if component_selected arc; then
+  kodex_workflow_revision "$repository_root" "$expected_workflow_sha" >/dev/null || fail 'workflow checkout mismatch'
   "$repository_root/infra/arc/bootstrap.sh" --context "$KODEX_KUBE_CONTEXT" \
     --mode apply --github-pat-file "$material_directory/inputs/github-arc-token" \
     --registry-namespace kodex-infra --release-registry-host "$KODEX_REGISTRY_HOST" \
@@ -521,6 +548,7 @@ if component_selected platform; then
     [[ -z "${KODEX_MODEL_PROVIDER_DEFAULT_MODEL:-}" ]] || provider_render_arguments+=(--model-provider-default-model "$KODEX_MODEL_PROVIDER_DEFAULT_MODEL")
   fi
   "$repository_root/tools/install/release-platform.sh" --context "$KODEX_KUBE_CONTEXT" \
+    --expected-workflow-sha "$expected_workflow_sha" \
     --owner-pat-file "$material_directory/inputs/github-owner-pat" \
     --workflow-sha-file "$workflow_sha_file" --profile web-only \
     --public-tls-mode "$KODEX_PUBLIC_TLS_MODE" "${provider_render_arguments[@]}"
@@ -530,5 +558,8 @@ if component_selected management; then
   bootstrap_management_surfaces readback
 fi
 
+if any_component_selected arc platform; then
+  kodex_workflow_revision "$repository_root" "$expected_workflow_sha" >/dev/null || fail 'workflow checkout mismatch'
+fi
 printf 'Kodex installation completed: mode=%s components=%s\n' \
   "$KODEX_INSTALL_MODE" "$components"

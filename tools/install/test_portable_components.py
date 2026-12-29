@@ -90,7 +90,7 @@ class Components(DesktopFixture):
             self.assertIn("№11", message)
             self.assertIn("№12", message)
             self.assertIn("подтвердил", panel.install("status", fields))
-            self.assertEqual(self.calls[0][-1], ",".join(list(panel.PARTS)[1:]))
+            self.assertEqual(self.calls[0][5:], [",".join(list(panel.PARTS)[1:]), "--expected-workflow-sha", "a" * 40])
             self.assertFalse(Path(self.calls[0][2]).exists())
             for path in self.root.glob("components-*.json"):
                 self.assertEqual(set(json.loads(path.read_bytes())), {"action", "attempt", "time", "state", "scope", "evidence"})
