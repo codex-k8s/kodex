@@ -154,6 +154,16 @@ func RestoreV2StateCheckpoint(dataRoot, source, sessionID, expectedSHA256 string
 		return ErrCheckpoint
 	}
 	defer clear(state.Database)
+	// A previous SQLite journal can alter the restored database when the new process opens it.
+	// Журнал прежней SQLite может изменить восстановленную базу при открытии новым процессом.
+	destination, err := os.OpenFile(dataRoot, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return ErrCheckpoint
+	}
+	names, readErr := destination.Readdirnames(1)
+	if closeErr := destination.Close(); len(names) != 0 || readErr != io.EOF || closeErr != nil {
+		return ErrCheckpoint
+	}
 	return writeSyncedPrivateFile(filepath.Join(dataRoot, v2DatabasePath), state.Database)
 }
 

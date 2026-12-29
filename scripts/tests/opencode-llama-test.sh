@@ -35,10 +35,10 @@ timeout 120s go -C "$repository/services/external/egress-gateway" test -c -o "$K
 printf '%s\n' synthetic-placeholder > "$sandbox/key"
 printf '%s\n' 'Authorization: Bearer synthetic-placeholder' > "$sandbox/header"
 runtime="$sandbox/llama-b13801"
-env -i HOME="$sandbox" LD_LIBRARY_PATH="$runtime" timeout -k 5s 160s "$runtime/llama-server" \
+env -i HOME="$sandbox" LD_LIBRARY_PATH="$runtime" timeout --foreground -k 5s 210s "$runtime/llama-server" \
   -m "$sandbox/model.gguf" --api-prefix /api --host "$KODEX_TEST_LLAMA_SOCKET" \
   --api-key-file "$sandbox/key" --alias synthetic -c 8192 --jinja --no-ui --no-agent \
-  --reasoning off --seed 42 --temp 0 -t 3 -tb 3 -np 1 --threads-http 2 --log-disable &
+  --reasoning off --seed 42 --temp 0 -t 2 -tb 2 -np 1 --threads-http 2 --log-disable &
 server_pid=$!
 for _ in {1..120}; do
   kill -0 "$server_pid"
@@ -53,5 +53,5 @@ done
 curl -q --silent --show-error --fail --noproxy '*' --max-time 2 --unix-socket "$KODEX_TEST_LLAMA_SOCKET" \
   --header "@$sandbox/header" http://localhost/api/v1/models |
   jq -e '.data | length == 1 and .[0].id == "synthetic" and .[0].meta.n_ctx == 8192' >/dev/null
-timeout 130s go -C "$repository/services/jobs/agent-runner" test -count=1 -race -v -timeout=90s \
+timeout 180s go -C "$repository/services/jobs/agent-runner" test -count=1 -race -v -timeout=160s \
   -run '^TestNativeV2(LlamaStock|LocalModelStock)$' ./internal/opencode

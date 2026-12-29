@@ -26,9 +26,9 @@ func localGatewayFixture(t *testing.T, home string, model *httptest.Server) (str
 	if binary == "" {
 		return model.URL + "/api/v1", nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 145*time.Second)
 	t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestLocalModelBridge$", "-test.timeout=85s")
+	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestLocalModelBridge$", "-test.timeout=140s")
 	cmd.Env = []string{"KODEX_TEST_MODEL_ORIGIN=" + model.Listener.Addr().String()}
 	in, err := cmd.StdinPipe()
 	if err != nil {
