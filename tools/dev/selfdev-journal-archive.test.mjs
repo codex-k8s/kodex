@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
-  ROOT, JOURNAL, ARCHIVE, SOURCE_COMMIT, BASE_COMMIT, SOURCE_SHA, SOURCE_BLOB,
+  ROOT, JOURNAL, ARCHIVE, SOURCE_COMMIT, BASE_COMMIT, SOURCE_SHA, SOURCE_BLOB, RECOVERY,
   PART_LIMIT, ACTIVE_LIMIT, ACTIVE_DELIMITER, EXTRACTS, ROLLING_MANIFEST, readRolling, buildRollingArtifacts, verifySourceGitPins, sha256, blobSha, validateSource, buildArtifacts, verifyActive, verifyArtifacts, assertWriteTarget,
 } from './selfdev-journal-archive.mjs';
 
@@ -218,6 +218,100 @@ function applyRollFixture(root, previous, archived = Buffer.alloc(0)) {
   for (const [file, bytes] of planned) fs.writeFileSync(path.join(root, file), bytes);
   return planned;
 }
+function withRecoveredFixture(fn) {
+  withFixture(root => {
+    const rolling = readRolling(ROOT, baseline, Buffer.from(active));
+    for (const file of rolling.files) fs.copyFileSync(path.join(ROOT, ARCHIVE, file), path.join(root, ARCHIVE, file));
+    fs.writeFileSync(path.join(root, JOURNAL), active);
+    fn(root, rolling);
+  });
+}
+test('Срез #2111 побайтно совпадает с Git, все шесть переносов и весь хвост сохранены', () => {
+  const git = relative => execFileSync('git', ['show', `${RECOVERY.revision}:${relative}`], { cwd: ROOT });
+  const original = git(JOURNAL);
+  assert.ok(original.equals(fs.readFileSync(path.join(ROOT, ARCHIVE, RECOVERY.file))));
+  assert.equal(sha256(original), RECOVERY.sha256);
+  assert.equal(blobSha(original), RECOVERY.gitBlob);
+  assert.ok(original.length > ACTIVE_LIMIT && original.length <= PART_LIMIT);
+  assert.throws(() => verifyActive(original, baseline), /ACTIVE_SIZE_INVALID/u);
+  const previous = git(ROLLING_MANIFEST);
+  assert.equal(sha256(previous), RECOVERY.manifestSha256);
+  const parts = JSON.parse(previous).parts;
+  const archive = Buffer.concat(parts.map(p => git(`${ARCHIVE}/${p.file}`)));
+  const tail = Buffer.from(original.toString('utf8').split(ACTIVE_DELIMITER)[1]);
+  const rolling = readRolling(ROOT, baseline, Buffer.from(active));
+  assert.deepEqual(rolling.parts.slice(0, parts.length), parts);
+  assert.ok(rolling.history.subarray(0, RECOVERY.historyEnd).equals(Buffer.concat([archive, tail])));
+  assert.doesNotThrow(() => verifyArtifacts(ROOT, original, archive));
+  const corrupt = Buffer.from(original);
+  corrupt[0] ^= 1;
+  assert.throws(() => verifyArtifacts(ROOT, corrupt, archive), /RECOVERY_SOURCE_IDENTITY_MISMATCH/u);
+  assert.throws(() => verifyArtifacts(ROOT, original, archive.subarray(1)), /RECOVERY_PREFIX_MISSING/u);
+});
+test('Усечение, подмена с пересчётом хэша и замена прежней ревизии отвергаются', () => {
+  withRecoveredFixture(root => {
+    const file = path.join(root, ARCHIVE, RECOVERY.file);
+    const old = fs.readFileSync(file);
+    const meta = path.join(root, ROLLING_MANIFEST);
+    const manifest = JSON.parse(fs.readFileSync(meta));
+    const save = value => fs.writeFileSync(meta, JSON.stringify(value, null, 2) + '\n');
+    const verify = () => readRolling(root, baseline, Buffer.from(active));
+    fs.writeFileSync(file, old.subarray(0, -1));
+    assert.throws(verify, /RECOVERY_SOURCE_IDENTITY_MISMATCH/u);
+    const changed = Buffer.from(old);
+    const outcome = changed.indexOf('NOT RUN');
+    assert.ok(outcome >= 0);
+    changed[outcome] ^= 1;
+    fs.writeFileSync(file, changed);
+    assert.throws(verify, /RECOVERY_SOURCE_IDENTITY_MISMATCH/u);
+    save({ ...manifest, recovery: { ...RECOVERY, sha256: sha256(changed), gitBlob: blobSha(changed) } });
+    assert.throws(verify, /RECOVERY_PIN_INVALID/u);
+    fs.writeFileSync(file, old);
+    manifest.parts[0].source.revision = revision;
+    save(manifest);
+    assert.throws(verify, /RECOVERY_MANIFEST_MISMATCH/u);
+  });
+});
+test('Последний исходный checkpoint нельзя удалить даже до первого нового переноса', () => {
+  const original = fs.readFileSync(path.join(ROOT, ARCHIVE, RECOVERY.file), 'utf8');
+  const tail = original.split(ACTIVE_DELIMITER)[1];
+  const shortened = Buffer.from(baselineText + ACTIVE_DELIMITER + tail.slice(0, tail.lastIndexOf('\n## Checkpoint ')));
+  verifyActive(shortened, baseline);
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, ROLLING_MANIFEST)));
+  manifest.parts = manifest.parts.slice(0, 6);
+  const read = relative => relative === ROLLING_MANIFEST ? Buffer.from(JSON.stringify(manifest, null, 2) + '\n') : fs.readFileSync(path.join(ROOT, relative));
+  assert.throws(() => readRolling(ROOT, baseline, shortened, read), /CHECKPOINT_HISTORY_REWRITTEN/u);
+});
+test('Публичная проверка не допускает откат к формату без среза #2111', () => {
+  withFixture(root => {
+    const tool = 'tools/dev/selfdev-journal-archive.mjs';
+    fs.mkdirSync(path.join(root, path.dirname(tool)), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, tool), path.join(root, tool));
+    const git = relative => execFileSync('git', ['show', `${RECOVERY.revision}:${relative}`], { cwd: ROOT });
+    const previous = git(ROLLING_MANIFEST);
+    const before = JSON.parse(previous);
+    for (const file of before.parts.flatMap(p => [p.file, p.source.file])) {
+      fs.copyFileSync(path.join(ROOT, ARCHIVE, file), path.join(root, ARCHIVE, file));
+    }
+    const snapshot = fs.readFileSync(path.join(root, ARCHIVE, before.parts.at(-1).source.file), 'utf8');
+    const tail = git(JOURNAL).toString('utf8').split(ACTIVE_DELIMITER)[1];
+    fs.writeFileSync(path.join(root, JOURNAL), snapshot.split(ACTIVE_DELIMITER)[0] + ACTIVE_DELIMITER + tail);
+    fs.writeFileSync(path.join(root, ROLLING_MANIFEST), previous);
+    assert.throws(() => execFileSync(process.execPath, [tool, '--verify'], { cwd: root, stdio: 'pipe' }), /RECOVERY_PREFIX_MISSING/u);
+  });
+});
+test('Следующий штатный перенос сохраняет срез #2111 и точную историю', () => {
+  withRecoveredFixture((root, before) => {
+    fs.appendFileSync(path.join(root, JOURNAL), checkpoint);
+    const previous = fs.readFileSync(path.join(root, JOURNAL));
+    const planned = applyRollFixture(root, previous, before.archived);
+    const next = readRolling(root, baseline, planned.get(JOURNAL));
+    assert.ok(next.recovered);
+    assert.ok(next.history.equals(Buffer.concat([before.history, Buffer.from(checkpoint)])));
+    assert.ok(next.parts.at(-1).source.size <= ACTIVE_LIMIT);
+    assert.doesNotThrow(() => verifyArtifacts(root, previous, before.archived));
+  });
+});
 test('Rolling сохраняет точные checkpoint bytes, checkbox preimage и frozen original5 parts', () => {
   withFixture(root => {
     const text = baselineText.replace('- [ ] 11.', '- [x] 11.');

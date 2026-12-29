@@ -1,5 +1,5 @@
 {
-  "format": "selfdev-checkpoints-v1",
+  "format": "selfdev-checkpoints-v2",
   "baselineSha256": "0c84dc5f993230e1855c7295cbb1580c64c17948d0b95f96aebab12286452ec2",
   "parts": [
     {
@@ -110,5 +110,15 @@
         "historyEnd": 324795
       }
     }
-  ]
+  ],
+  "recovery": {
+    "revision": "8bf89ff6e082f94279cc54fffc04d4418a3e8e3d",
+    "file": "8bf89ff6-part-001.txt",
+    "gitBlob": "947a9b4199fd3312b00e499225b38a0685613b12",
+    "sha256": "a1085769c62bd8179f742b44fa8f1f800c981d6b11834cd8d997a5bc287b6beb",
+    "size": 239207,
+    "historyStart": 318195,
+    "historyEnd": 335797,
+    "manifestSha256": "d2ddb800e9e243fa3fce7e3c008b80b3ce4a6b53caa2103fd6c1521d8e6f589b"
+  }
 }
