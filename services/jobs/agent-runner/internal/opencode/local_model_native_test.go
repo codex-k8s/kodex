@@ -125,10 +125,7 @@ data: [DONE]
 	home := t.TempDir()
 	modelURL, env := localGatewayFixture(t, home, model)
 	server := startV2FixtureWithEnvironment(t, binary, home, home, filepath.Join(home, "data"), modelURL, env, func(config map[string]any) {
-		fixtureMCPConfig(mcp.URL)(config)
-		rules := config["policies"].([]map[string]string)
-		rules[len(rules)-1]["resource"] = "kodex_get_stock:*"
-		config["permissions"].([]map[string]string)[0]["action"] = "kodex_get_stock"
+		configureStockTool(config, mcp.URL)
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
@@ -142,4 +139,13 @@ data: [DONE]
 	if requests.Load() != 3 {
 		t.Fatal("unexpected model request count")
 	}
+}
+
+// configureStockTool limits the native client's permissions to the stock lookup of this test.
+// configureStockTool ограничивает полномочия нативного клиента чтением остатка в этом тесте.
+func configureStockTool(config map[string]any, endpoint string) {
+	fixtureMCPConfig(endpoint)(config)
+	rules := config["policies"].([]map[string]string)
+	rules[len(rules)-1]["resource"] = "kodex_get_stock:*"
+	config["permissions"].([]map[string]string)[0]["action"] = "kodex_get_stock"
 }
