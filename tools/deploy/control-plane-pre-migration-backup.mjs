@@ -6,13 +6,15 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, lstat, realpath, mkdtemp, statfs } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { withOperatorSnapshot } from "../release/portable-kubernetes-transport.mjs";
 import { pathToFileURL } from "node:url";
 
 const ensure=(ok,code)=>{if(!ok)throw Error(code);};
 const namespace="kodex-system";
 export function sourceDatabasePod(stateful,pods) {
  ensure(stateful?.kind==="StatefulSet" && stateful.metadata?.name==="kodex-postgresql" &&
-  stateful.metadata.namespace===namespace && stateful.metadata.uid && stateful.spec?.replicas===1,"BACKUP_DATABASE_SCOPE_INVALID");
+  stateful.metadata.namespace===namespace && stateful.metadata.uid && !stateful.metadata.deletionTimestamp &&
+  stateful.spec?.replicas===1 && stateful.status?.readyReplicas===1,"BACKUP_DATABASE_SCOPE_INVALID");
  const selected=pods.filter(pod=>!pod.metadata.deletionTimestamp && pod.metadata.ownerReferences?.some(owner=>
   owner.controller===true && owner.kind==="StatefulSet" && owner.uid===stateful.metadata.uid));
  ensure(selected.length===1 && selected[0].status?.phase==="Running","BACKUP_DATABASE_POD_INVALID");
@@ -104,6 +106,12 @@ async function backup({context,kubeconfig,clusterUID,namespaceUID,parent}) {
 
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){
  const args=process.argv.slice(2);
- try{process.stdout.write(`${JSON.stringify(await backup(backupOptions(args)))}\n`);
+ try{
+  const target=backupOptions(args);
+  // Идентификация, поток pg_dump и повторная сверка работают на одном
+  // подключении, даже если исходный файл изменился во время выгрузки.
+  const result=await withOperatorSnapshot(target.kubeconfig,target.context,
+   kubeconfig=>backup({...target,kubeconfig}));
+  process.stdout.write(`${JSON.stringify(result)}\n`);
  }catch(error){process.stderr.write(`Control-plane backup failed: ${/^[A-Z_]+$/.test(error.message)?error.message:"BACKUP_FAILED"}\n`);process.exitCode=1;}
 }

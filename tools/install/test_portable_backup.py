@@ -43,9 +43,12 @@ class BackupTest(unittest.TestCase):
             backup_receipt=str(self.path),
         )
         self.review = backup.Review('stamp', 'test', True)
-        stack.enter_context(
-            patch.object(wizard, 'sealed_connection', side_effect=lambda cfg: contextlib.nullcontext((cfg, {})))
-        )
+
+        def sealed(config, *, static):
+            self.assertTrue(static)
+            return contextlib.nullcontext((config, {}))
+
+        stack.enter_context(patch.object(wizard, 'sealed_connection', side_effect=sealed))
         stack.enter_context(patch.object(backup, 'plan', return_value=(self.binding, self.review)))
         self.command = stack.enter_context(
             patch.object(

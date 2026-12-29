@@ -26,18 +26,25 @@ for(const scenario of ["success","large-inventory","foreign-before","foreign-aft
  test(`backup CLI ${scenario} preserves explicit target and refuses uncertain source`,async()=>{
   const root=await mkdtemp(join(tmpdir(),"kodex-preimage-test-"));
   try{
-   const calls=join(root,"calls.jsonl");
+   const calls=join(root,"calls.jsonl"),path=join(root,"kubeconfig");
+   const config=JSON.stringify({"current-context":"k3d-kodex",
+    contexts:[{name:"k3d-kodex",context:{cluster:"fixture",user:"operator"}}],
+    clusters:[{name:"fixture",cluster:{server:"https://fixture.invalid"}}],
+    users:[{name:"operator",user:{token:"fixture-only"}}]});
+   await writeFile(path,config,{mode:0o600});
    const mock=`#!${process.execPath}
 const fs=require('node:fs');const args=process.argv.slice(2),log=${JSON.stringify(calls)};
 let previous=[];try{previous=fs.readFileSync(log,'utf8').trim().split('\\n').filter(Boolean).map(JSON.parse);}catch{}
 fs.appendFileSync(log,JSON.stringify(args)+'\\n');
+if(fs.readFileSync(args[1],'utf8')!==${JSON.stringify(config)})process.exit(3);
+if(args.includes('view')){process.stdout.write(${JSON.stringify(config)});process.exit(0);}
 const pos=args.indexOf('get'),kind=args[pos+1],name=args[pos+2],after=previous.some(a=>a.includes('pg_dump'));
 if(args.includes('pg_dump')){process.stdout.write('PGDMP-synthetic-fixture');process.exit(0);}
 if(args.includes('psql')){process.stdout.write(JSON.stringify({systemIdentifier:after&&${JSON.stringify(scenario)}==='backend-replacement'?'999':'18446744073709551615',databaseOID:'456',database:'control_plane',port:'5432',serverAddress:null,serverPort:null}));process.exit(0);}
 let value;
 if(kind==='namespace')value={kind:'Namespace',metadata:{name,uid:name==='kube-system'?${JSON.stringify(clusterUID)}:${JSON.stringify(namespaceUID)}}};
 if(kind==='namespace' && name==='kube-system' && (${JSON.stringify(scenario)}==='foreign-before'||(${JSON.stringify(scenario)}==='foreign-after'&&after)))value.metadata.uid='foreign';
-if(kind==='statefulset')value={kind:'StatefulSet',metadata:{name:'kodex-postgresql',namespace:'kodex-system',uid:'database'},spec:{replicas:1}};
+if(kind==='statefulset')value={kind:'StatefulSet',metadata:{name:'kodex-postgresql',namespace:'kodex-system',uid:'database'},spec:{replicas:1},status:{readyReplicas:1}};
 if(kind==='pods')value={items:[{metadata:{name:'database-0',uid:after&&${JSON.stringify(scenario)}==='replacement'?'replacement':'pod',ownerReferences:[{kind:'StatefulSet',controller:true,uid:'database'}]},status:{phase:'Running',containerStatuses:[{name:'postgresql',ready:true,containerID:'container',imageID:'image',restartCount:0}]}}]};
 if(kind==='pods'&&${JSON.stringify(scenario)}==='large-inventory')value.items.push({metadata:{uid:'unrelated',annotations:{synthetic:'x'.repeat(5<<20)}}});
 if(!value)process.exit(2);process.stdout.write(JSON.stringify(value));
@@ -45,12 +52,16 @@ if(!value)process.exit(2);process.stdout.write(JSON.stringify(value));
    await writeFile(join(root,"kubectl"),mock,{mode:0o700});
    await writeFile(join(root,"pg_restore"),`#!${process.execPath}\nprocess.stdout.write('TABLE DATA control_plane runs owner\\nTABLE DATA control_plane artifact_heads owner\\n');\n`,{mode:0o700});
    let result,failed=false;
-   try{result=await execute(process.execPath,[fileURLToPath(new URL("./control-plane-pre-migration-backup.mjs",import.meta.url)),...options(root)],
+   try{result=await execute(process.execPath,[fileURLToPath(new URL("./control-plane-pre-migration-backup.mjs",import.meta.url)),...options(root).map(v=>v==='/synthetic/kubeconfig'?path:v)],
     {env:{PATH:root},timeout:15000});}catch(error){result=error;failed=true;}
    const success=["success","large-inventory"].includes(scenario);
    assert.equal(failed,!success,result.stderr);
    const invoked=(await readFile(calls,"utf8")).trim().split("\n").map(JSON.parse);
-   assert.ok(invoked.every(args=>args[0]==="--kubeconfig"&&args[1]==="/synthetic/kubeconfig"&&args[2]==="--context"&&args[3]==="k3d-kodex"));
+   assert.ok(invoked.every(args=>args[0]==="--kubeconfig"&&args[2]==="--context"&&args[3]==="k3d-kodex"));
+   assert.equal(invoked[0][1],path);
+   assert.ok(invoked[0].includes("view"));
+   assert.match(invoked[1][1],/^\/proc\/\d+\/fd\/\d+$/);
+   assert.ok(invoked.slice(1).every(args=>args[1]===invoked[1][1]&&!args.includes("view")));
    assert.equal(invoked.some(args=>args.includes("exec")),scenario!=="foreign-before");
    for(const args of invoked.filter(args=>args.includes("exec"))){
     assert.deepEqual(args.slice(args.indexOf("--")+1,args.indexOf("--")+4),["env","-i","PATH=/usr/local/bin:/usr/bin:/bin"]);
@@ -69,11 +80,12 @@ if(!value)process.exit(2);process.stdout.write(JSON.stringify(value));
 }
 
 test("pre-migration backup pins singleton database and exact ready instance",()=>{
- const stateful={kind:"StatefulSet",metadata:{name:"kodex-postgresql",namespace:"kodex-system",uid:"database"},spec:{replicas:1}};
+ const stateful={kind:"StatefulSet",metadata:{name:"kodex-postgresql",namespace:"kodex-system",uid:"database"},spec:{replicas:1},status:{readyReplicas:1}};
  const pod={metadata:{name:"database-0",uid:"pod",ownerReferences:[{kind:"StatefulSet",controller:true,uid:"database"}]},
   status:{phase:"Running",containerStatuses:[{name:"postgresql",ready:true,containerID:"container",imageID:"image",restartCount:0}]}};
  assert.equal(sourceDatabasePod(stateful,[pod]).podUID,"pod");
- for(const change of [value=>value.metadata.namespace="foreign",value=>value.spec.replicas=2,value=>value.metadata.uid="replacement"]){
+ for(const change of [value=>value.metadata.namespace="foreign",value=>value.spec.replicas=2,value=>value.metadata.uid="replacement",
+  value=>value.metadata.deletionTimestamp="now",value=>value.status.readyReplicas=0,value=>delete value.status]){
   const value=structuredClone(stateful);change(value);assert.throws(()=>sourceDatabasePod(value,[pod]));
  }
  assert.throws(()=>sourceDatabasePod(stateful,[pod,pod]));

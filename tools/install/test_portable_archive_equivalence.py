@@ -1,5 +1,6 @@
 """Два снимка одной базы через консоль и Tk, затем независимое восстановление в две пустые базы."""
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -38,12 +39,12 @@ def check(ok):
 def uid(index):
     return f"10000000-0000-4000-8000-{index:012d}"
 
-check(a[0] == "--kubeconfig" and Path(a[1]).read_bytes() == (root / "config").read_bytes())
+check(a[0] == "--kubeconfig" and Path(a[1]).read_bytes() == (root / "expected").read_bytes())
 check(a[2:4] == ["--context", "k3d-kodex"] and a[4] in {
     "--request-timeout=12s", "--request-timeout=15s", "--request-timeout=30s", "--request-timeout=600s"})
 a = a[5:]
 if a == ["config", "view", "--minify", "--flatten", "--raw", "-o", "json"]:
-    print((root / "config").read_text(), end="")
+    print(Path(sys.argv[2]).read_text(), end="")
     sys.exit(0)
 if a[:2] == ["-n", "kodex-system"]:
     a = a[2:]
@@ -55,6 +56,9 @@ if a[0] == "exec":
     if (root / "deny").exists():
         print("private-diagnostic", file=sys.stderr)
         sys.exit(1)
+    if a[8] == "psql" and (root / "rotate").exists():
+        # После опознания источника оператор заменяет свой файл подключения.
+        (root / "config").write_text("{}")
     if a[8] == "pg_dump":
         check(a[14:] == ["--format=custom"])
         with (root / "dumps").open("a") as out:
@@ -151,8 +155,13 @@ class ArchiveEquivalence(LocalDatabase, NetworkTools, unittest.TestCase):
         client.write_text(f"#!{sys.executable} -I\n" + CLIENT)
         client.chmod(0o700)
         self.config = self.root / "config"
-        self.config.write_text(json.dumps({"current-context": "k3d-kodex", "contexts": [{"name": "k3d-kodex"}],
-                                           "clusters": [{"cluster": {"server": "https://fixture.invalid"}}]}))
+        self.config.write_text(json.dumps({
+            "current-context": "k3d-kodex",
+            "contexts": [{"name": "k3d-kodex", "context": {"cluster": "fixture", "user": "local"}}],
+            "clusters": [{"name": "fixture", "cluster": {"server": "https://fixture.invalid"}}],
+            "users": [{"name": "local", "user": {"token": "private-fixture"}}],
+        }))
+        (self.root / "expected").write_bytes(self.config.read_bytes())
         self.config.chmod(0o600)
         self.env = {k: os.environ[k] for k in ("LANG", "LD_LIBRARY_PATH") if k in os.environ}
         self.env.update(PATH=str(self.tools), HOME=home.name, KUBECONFIG="/dev/null")
@@ -258,6 +267,65 @@ class ArchiveEquivalence(LocalDatabase, NetworkTools, unittest.TestCase):
         self.assertIn("целостность архива", self.invoke("backup-verify", receipt=self.receipt))
         self.assertEqual(self.summary.cget("text"), "")
         self.assertTrue(self.button("backup-trial").instate(("disabled",)))
+
+    def test_connection_refused(self):
+        value = json.loads(self.config.read_bytes())
+        value["users"][0]["user"] = {"exec": {"command": "fixture.invalid"}}
+        self.config.write_text(json.dumps(value))
+        (self.root / "expected").write_bytes(self.config.read_bytes())
+        self.console("PORTABLE_KUBERNETES_CONNECTION_REJECTED")
+
+        def refuse(root, tabs, pages):
+            self.open(root, tabs, pages)
+            self.assertIn("Внешние обработчики входа", self.invoke("backup-plan"))
+            self.assertTrue(self.button("backup-create").instate(("disabled",)))
+
+        self.in_desktop(refuse)
+        self.assertFalse((self.root / "dumps").exists())
+
+    def test_changed_connection(self):
+        (self.root / "rotate").touch()
+        receipt = self.console()
+        self.assertEqual(self.config.read_text(), "{}")
+        self.assertEqual(receipt["status"], "PASS")
+        self.assertEqual((self.root / "dumps").read_text().splitlines(), ["dump"])
+
+    def test_concurrent_commit(self):
+        """Приостановить реальный pg_dump на посторонней таблице после фиксации снимка."""
+        self.sql("control_plane", "CREATE TABLE control_plane.hold (id integer)")
+        with ThreadPoolExecutor(max_workers=1) as work:
+            with subprocess.Popen([self.pg / "psql", *self.connection, "-XqAt", "-d", "control_plane",
+                                   "-v", "ON_ERROR_STOP=1"], env=self.env, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as blocker:
+                try:
+                    blocker.stdin.write("BEGIN; LOCK TABLE control_plane.hold IN ACCESS EXCLUSIVE MODE; SELECT 1;\n")
+                    blocker.stdin.flush()
+                    self.assertEqual(blocker.stdout.readline().strip(), "1")
+                    future = work.submit(self.console)
+                    deadline = time.monotonic() + 15
+                    while self.sql("control_plane", "SELECT count(*) FROM pg_stat_activity WHERE "
+                                   "application_name = 'pg_dump' AND wait_event_type = 'Lock'") != "1":
+                        if future.done():
+                            future.result()
+                            self.fail("dump bypassed the lock")
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(0.1)
+                    self.sql("control_plane", "BEGIN; SET LOCAL statement_timeout = '2s'; "
+                             "INSERT INTO control_plane.runs VALUES (19, 'later'); "
+                             "INSERT INTO control_plane.artifact_heads VALUES (19); COMMIT")
+                    self.assertEqual(self.counts("control_plane"), "3|3")
+                finally:
+                    blocker.stdin.close()
+                    blocker.wait(timeout=5)
+            receipt = future.result()
+        self.sql("postgres", "CREATE DATABASE earlier")
+        self.pg_tool("pg_restore", *self.connection, "--exit-on-error", "-d", "earlier", receipt["path"])
+        self.assertEqual(self.counts("earlier"), "2|2")
+        self.assertEqual(self.counts("control_plane"), "3|3")
+
+    def counts(self, database):
+        return self.sql(database, "SELECT (SELECT count(*) FROM control_plane.runs), "
+                        "(SELECT count(*) FROM control_plane.artifact_heads)")
 
     def test_backup(self):
         self.in_desktop(self.snapshot)
