@@ -227,7 +227,7 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		if observed := execute(command.ObserveWorkspace, observer, "unconfirmed-stop", block); observed.Runtime["workspaceStorageState"] != "BLOCKED" {
 			t.Fatal("unconfirmed stop did not block the workspace")
 		}
-		assertWorkspaceRetryBlocked(t, ctx, service, owner, *run)
+		assertWorkspaceRetryBlocked(t, ctx, service, owner, *run, "STORAGE_NOT_LIVE")
 		replay, err := service.SendWorkMessage(ctx, owner, mutation, message)
 		if err != nil || replay.Ref != queued.Ref || replay.Version != queued.Version || len(replay.Recipients) != 1 || replay.Recipients[0].State != "ACCEPTED" {
 			t.Fatal("startup timeout changed the queued request", err)
@@ -338,7 +338,7 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		t.Fatal("unknown writer was not retained")
 	}
 	if preMain == "" {
-		assertWorkspaceRetryBlocked(t, ctx, service, owner, *run)
+		assertWorkspaceRetryBlocked(t, ctx, service, owner, *run, "WORKSPACE_WRITER_UNCONFIRMED")
 	}
 	released := blocked
 	released.Phase, released.BlockReason = runtimecontract.WorkspaceObserveReleased, ""

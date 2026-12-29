@@ -40,9 +40,9 @@ func TestWorkspaceWriterRecoveryComponent(t *testing.T) {
 	})
 }
 
-// assertWorkspaceRetryBlocked checks both public snapshots and commands including direct session reuse.
-// assertWorkspaceRetryBlocked проверяет публичные снимки и команды, включая прямое использование сессии.
-func assertWorkspaceRetryBlocked(t *testing.T, ctx context.Context, service *platformservice.Service, owner value.Principal, run entity.Run) {
+// assertWorkspaceRetryBlocked checks the exact blocker in public snapshots and denies reuse through all session commands.
+// assertWorkspaceRetryBlocked проверяет точную причину в публичных снимках и запрет повтора через все команды сессии.
+func assertWorkspaceRetryBlocked(t *testing.T, ctx context.Context, service *platformservice.Service, owner value.Principal, run entity.Run, reason string) {
 	t.Helper()
 	read, err := service.GetRun(ctx, owner, run.Ref)
 	if err != nil {
@@ -53,8 +53,16 @@ func assertWorkspaceRetryBlocked(t *testing.T, ctx context.Context, service *pla
 		t.Fatal(err)
 	}
 	for _, current := range append([]entity.Run{read, graphRun}, graph.Runs...) {
-		if current.Ref == run.Ref && (current.SessionReadiness == nil || current.SessionReadiness.Reason != "STORAGE_NOT_LIVE" ||
-			slices.Contains(current.NextActions, "RETRY") || slices.Contains(current.NextActions, "ADD_TURN")) {
+		if current.Ref != run.Ref {
+			continue
+		}
+		if current.SessionReadiness == nil {
+			t.Fatal("blocked session has no readiness status")
+		}
+		if got := current.SessionReadiness.Reason; got != reason {
+			t.Fatalf("blocked session reason = %q, want %q", got, reason)
+		}
+		if slices.Contains(current.NextActions, "RETRY") || slices.Contains(current.NextActions, "ADD_TURN") {
 			t.Fatal("blocked storage advertised a new attempt")
 		}
 	}
@@ -240,7 +248,7 @@ func testExpiredWorkspaceWriter(t *testing.T, ctx context.Context, repository *R
 	if err != nil || read.State != "FAILED" || read.SafeErrorCode != runtimeCheckpointMissing || !hasWriterState(graph, "FAILED") {
 		t.Fatalf("released writer did not close the interrupted graph: %s, code=%s, %v", read.State, read.SafeErrorCode, err)
 	}
-	assertWorkspaceRetryBlocked(t, ctx, service, owner, run)
+	assertWorkspaceRetryBlocked(t, ctx, service, owner, run, "STORAGE_NOT_LIVE")
 	if invocation != nil {
 		stored, err := service.GetIntegrationInvocation(ctx, worker, stringMap(invocation, "invocationRef"))
 		if err != nil || stringMap(stored, "state") != "CANCELLED" || stringMap(stored, "effectReceiptRef") != "" || stringMap(stored, "safeErrorCode") != runtimeCheckpointMissing {
