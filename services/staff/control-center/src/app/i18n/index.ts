@@ -3015,7 +3015,7 @@ const ru = {
     expectedResult: "Ожидаемый результат",
     approvalTimeout: "Срок согласования, секунд",
     approvalTimeoutHelp:
-      "Пустое поле — без отдельного срока. После истечения процесс завершится ошибкой; общий срок процесса действует независимо.",
+      "Ожидание решения не расходует время процесса и этого этапа. Оставьте поле пустым, чтобы ждать без ограничения. Если заданный срок согласования истечёт, процесс завершится с ошибкой.",
     gateDecisions: "Допустимые решения человека",
     chooseGateDecision:
       "Выберите хотя бы одно решение или отключите согласование.",
@@ -9587,7 +9587,7 @@ const en = {
     expectedResult: "Expected result",
     approvalTimeout: "Approval waiting time, seconds",
     approvalTimeoutHelp:
-      "Leave empty for no separate limit. Expiry fails the process; its execution deadline still applies independently.",
+      "Waiting for approval pauses the workflow and current step timers. Leave this field blank to wait indefinitely. If the approval deadline expires, the workflow fails.",
     gateDecisions: "Allowed human decisions",
     chooseGateDecision:
       "Select at least one decision or turn off human review.",

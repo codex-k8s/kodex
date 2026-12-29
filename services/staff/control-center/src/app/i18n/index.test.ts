@@ -31,6 +31,23 @@ const translationSources = readdirSync(translationRoot, {
   .map((filename) => [relative(translationRoot, filename), filename] as const);
 
 describe("Control Center translations", () => {
+  it.each(["ru", "en"] as const)(
+    "различает паузу в работе и отдельный срок согласования в %s",
+    (locale) => {
+      const key = "workflows.approvalTimeoutHelp";
+      expect(i18n.global.te(key, locale)).toBe(true);
+      const help = i18n.global.t(key, {}, { locale });
+      if (locale === "ru") {
+        expect(help).toContain("не расходует время процесса и этого этапа");
+        expect(help).toMatch(/поле пустым.*без ограничения/);
+        expect(help).toMatch(/срок согласования истечёт.*завершится с ошибкой/);
+      } else {
+        expect(help).toContain("pauses the workflow and current step timers");
+        expect(help).toMatch(/field blank.*indefinitely/);
+        expect(help).toMatch(/approval deadline expires.*workflow fails/);
+      }
+    },
+  );
   it("кратко объясняет подключение модели без смешения языков", () => {
     expect(
       i18n.global.t(
