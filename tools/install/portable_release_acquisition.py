@@ -142,7 +142,9 @@ def schema_details(review):
                              'Сверьте каждую схему при восстановлении.')
             elif source < upgrade.CHAT_ROOM_OUTPUTS_SCHEMA:
                 lines.append('Комплект добавляет выдачу результатов в общих беседах.')
-            lines.append('Последняя миграция добавляет локальные модели по HTTP.')
+            lines.append('Выпуск prealpha.11 добавляет локальные модели по HTTP.')
+        if upgrade.GATE_PAUSE_SCHEMA in steps:
+            lines.append('Во время ожидания решения человека приостанавливается отсчёт времени выполнения процесса.')
         lines.append('На каждый шаг нужны подписанный комплект, совместимые образы и квитанция.')
         if len(steps) > 1:
             lines.append('Наличие комплектов не проверялось.')

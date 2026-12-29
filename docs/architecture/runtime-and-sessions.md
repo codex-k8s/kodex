@@ -83,15 +83,21 @@ Mutation любой зависимости влияет только на сле
 
 ### Устойчивый срок Workflow и этапа
 
-Workflow `timeoutSeconds` и срок каждого опубликованного этапа измеряются
-wall-clock от первого допустимого claim, назначенного control-plane по часам
-PostgreSQL. Очередь до первого claim не входит в срок. После старта ожидание
-дочерних результатов, Human Gate, continuation и reclaim входят в срок; часы
-не приостанавливаются и не сбрасываются. Новая owner-authorized retry создаёт
-новый Run со своими часами, но не продлевает старый Run.
+PostgreSQL фиксирует время первого допуска и исходный срок процесса и этапа
+из опубликованной версии. Очередь до первого допуска исключена. Ожидание
+дочерних результатов, перезапуск исполнителя и продолжение расходуют бюджет.
+По решению владельца в #2506 время согласования с человеком исключается.
+Для корня учитывается объединение интервалов всех согласований этого запуска,
+для этапа только его собственные. Пересечение учитывается один раз. Открытое
+согласование учитывается до момента проверки. Независимый срок принятия
+решения задаёт `approvalTimeoutSeconds`. Если его нет, ожидание бессрочно.
+Пауза не продлевает права, аренды, срок действия ключа или уже выданное
+разрешение на внешнюю запись. Повтор по решению владельца создаёт новый запуск.
 
-Immutable RuntimeRevision содержит `workflow-wall-clock-v1`: exact Run и
-WorkflowVersion refs/digest, step key, configured seconds, first-start/deadline
+В снимке `workflow-wall-clock-v1` обе границы интервала сдвинуты на суммарную
+длительность пауз к моменту выдачи. Поэтому `started_at` в снимке — расчётное
+начало, а исходное время первого допуска остаётся в `runs.execution_started_at`.
+Версия фиксирует ссылки на запуск и процесс, хеш, ключ этапа, бюджет в секундах
 и минимум сроков принадлежащей серверу цепочки родителей. RunnerInput ABI9 и
 role runtime contract3 передают те же pins runner и controller. Оба независимо
 ограничивают выполнение абсолютным deadline; прежний часовой controller
@@ -101,8 +107,8 @@ fallback применяется только к Ordinary Agent без Workflow-�
 | --- | --- |
 | First claim | DB clock назначает неизменяемые root/step часы из pinned published WorkflowVersion; очередь исключена. |
 | Renew, delegate, native effect, credential/file read | Exact lease/fence/generation и текущая authority обязательны; истёкший срок закрыто отклоняется. Invocation lease не переживает срок Workflow. |
-| Continuation, reclaim | Свежая RuntimeRevision сохраняет прежние clocks; controller keeper отменяет и joins до публикации Pod при expired/denied lease. |
-| Human Gate/ожидание без lease | Claim poll или свежая owner gate command фиксирует expiry, не выдаёт новый lease и не возобновляет исполнение. |
+| Continuation, reclaim | Свежая RuntimeRevision учитывает истекшие паузы и сохраняет остаток бюджета; controller keeper отменяет и joins до публикации Pod при expired/denied lease. |
+| Human Gate/ожидание без lease | Утрата Pod не завершает ожидание. Проверяются самостоятельный срок согласования и часы работающих соседних этапов. |
 | Expiry, late complete | Одна owner transaction фиксирует `FAILED/RUNTIME_TIMEOUT`, закрывает весь Run graph, leases, grants, gates и pending effects; уже начатый WRITE сохраняется как `UNKNOWN_OUTCOME`, а не повторяется. |
 | Валидный late complete до закрытия lease | Consumption usage и подтверждённый archive tuple сохраняются; success verdict и артефакты не публикуются. Невалидный tuple не принимается. |
 | Owner cancel/delete | Существующая eligibility/OCC и полный terminal/purge graph сохраняются; immutable clocks не переписываются. |

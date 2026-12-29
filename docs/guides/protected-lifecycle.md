@@ -930,8 +930,10 @@ Schedule
 предыдущую, а не перезаписывает привязку.
 
 Для Workflow и опубликованного этапа deadline назначается DB clock при первом
-допустимом claim и далее неизменен: очередь до claim исключена, Human Gate,
-continuation, ожидание и reclaim входят в wall-clock. Immutable RuntimeRevision
+допустимом claim. Очередь до claim и интервалы ожидания решения человека
+исключены из бюджета исполнения. Ожидание остальных результатов, continuation
+и reclaim расходуют оставшийся бюджет. Пересекающиеся согласования дают одну
+паузу для корня, часы параллельных этапов без согласования продолжают идти. Immutable RuntimeRevision
 и exact runner ABI связывают все ancestor clocks с version/digest источника;
 controller keeper и runner/provider независимо cancel/join по их минимуму.
 Lease продление, делегирование, leased read и новый integration effect не

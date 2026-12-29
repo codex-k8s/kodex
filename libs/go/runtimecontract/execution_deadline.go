@@ -36,10 +36,10 @@ func DecodeRuntimeExecutionDeadline(value any) (*RuntimeExecutionDeadline, error
 	return &deadline, nil
 }
 
-// RuntimeExecutionClock belongs to the owner Run: queue time before the first claim is excluded,
-// while Human Gate, continuation, and reclaim neither pause nor reset the clock.
-// RuntimeExecutionClock принадлежит запуску владельца: очередь до первого claim не входит в срок,
-// а Human Gate, continuation и reclaim не приостанавливают и не сбрасывают часы.
+// RuntimeExecutionClock pins both bounds shifted by the union of human waits as of admission.
+// The first physical claim remains in storage. Continuation never resets the consumed budget.
+// RuntimeExecutionClock сдвигает обе границы на объединённое время ожидания человека при допуске.
+// Первый физический захват остаётся в БД. Продолжение не сбрасывает израсходованный бюджет.
 type RuntimeExecutionClock struct {
 	RunRef                string    `json:"run_ref"`
 	WorkflowVersionRef    string    `json:"workflow_version_ref"`
