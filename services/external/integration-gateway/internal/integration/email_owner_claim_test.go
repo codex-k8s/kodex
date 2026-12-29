@@ -20,6 +20,13 @@ func TestCPProducedEmailClaim(t *testing.T) {
 	if kind == "" {
 		t.Skip("disposable CP producer entrypoint required")
 	}
+	// The separate gateway has no authorization to open the owner's disposable database or start another consumer.
+	// У отдельного gateway нет полномочий открывать одноразовую БД владельца либо запускать следующий процесс.
+	for _, key := range []string{"KODEX_CONTROL_PLANE_TEST_DSN", "KODEX_CONTROL_PLANE_TEST_ADMIN_DSN", "KODEX_EMAIL_GATEWAY_TEST_BINARY", "KODEX_EMAIL_CASTER_TEST_BINARY"} {
+		if _, present := os.LookupEnv(key); present {
+			t.Fatal("email gateway inherited producer configuration")
+		}
+	}
 	raw, err := io.ReadAll(io.LimitReader(os.Stdin, 256<<10))
 	if err != nil {
 		t.Fatal(err)

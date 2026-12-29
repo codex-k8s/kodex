@@ -10,16 +10,13 @@ import (
 	"time"
 )
 
-// testLegacyEmailGatewayClaim sends a trusted synthetic old-producer claim to a bounded caster
-// test process, requiring a credential in that historical shape. The caller supplies only disposable
-// fixture data and a trusted binary: child env/output are not redacted, and this helper sends no mail.
-// testLegacyEmailGatewayClaim передаёт доверенный synthetic old-producer claim ограниченному caster
-// test process, требуя credential исторической формы. Caller задаёт только disposable fixture data
-// и доверенный binary: child env/output не очищаются; сама функция письмо не отправляет.
+// testLegacyEmailGatewayClaim passes a synthetic historical claim through private stdin and exposes only fixture locators to the caster.
+// testLegacyEmailGatewayClaim передаёт историческую синтетическую заявку через закрытый stdin и открывает преобразователю лишь параметры оснастки.
 func testLegacyEmailGatewayClaim(t *testing.T, item map[string]any, kind string) {
 	t.Helper()
 	binary := os.Getenv("KODEX_EMAIL_CASTER_TEST_BINARY")
-	if binary == "" || item["credential"] == nil {
+	gateway := os.Getenv("KODEX_EMAIL_GATEWAY_TEST_BINARY")
+	if binary == "" || gateway == "" || item["credential"] == nil {
 		t.Fatal("legacy producer credential claim required")
 	}
 	raw, err := json.Marshal(item)
@@ -29,9 +26,9 @@ func testLegacyEmailGatewayClaim(t *testing.T, item map[string]any, kind string)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	child := exec.CommandContext(ctx, binary, "-test.run=^TestLegacyEmailClaimCasterFixture$", "-test.timeout=18s")
-	child.Env = append(os.Environ(), "KODEX_EMAIL_CLAIM_KIND="+kind, "KODEX_EMAIL_LEGACY_CLAIM=1")
+	child.Env = []string{"TMPDIR=" + t.TempDir(), "GOMAXPROCS=2", "KODEX_EMAIL_CLAIM_KIND=" + kind, "KODEX_EMAIL_LEGACY_CLAIM=1", "KODEX_EMAIL_GATEWAY_TEST_BINARY=" + gateway}
 	child.Stdin = bytes.NewReader(raw)
-	if output, err := child.CombinedOutput(); err != nil {
-		t.Fatalf("old producer claim rejected: %v\n%s", err, output)
+	if err := child.Run(); err != nil {
+		t.Fatal("old producer claim rejected")
 	}
 }

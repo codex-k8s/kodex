@@ -20,6 +20,9 @@ import (
 // возвращается без проверки gateway.
 func testEmailGatewayClaim(t *testing.T, item map[string]any, kind string) {
 	t.Helper()
+	if kind != "health" && kind != "invocation" {
+		t.Fatal("unexpected managed email claim kind")
+	}
 	if item["credential"] != nil {
 		t.Fatal("managed email claim contains generic credential")
 	}
@@ -40,9 +43,9 @@ func testEmailGatewayClaim(t *testing.T, item map[string]any, kind string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	child := exec.CommandContext(ctx, binary, "-test.run=^TestCPProducedEmailClaim$", "-test.timeout=15s")
-	child.Env = append(os.Environ(), "KODEX_EMAIL_CLAIM_KIND="+kind)
+	child.Env = []string{"TMPDIR=" + t.TempDir(), "GOMAXPROCS=2", "KODEX_EMAIL_CLAIM_KIND=" + kind}
 	child.Stdin = bytes.NewReader(raw)
-	if output, err := child.CombinedOutput(); err != nil {
-		t.Fatalf("gateway CP claim rejected: %v\n%s", err, output)
+	if err := child.Run(); err != nil {
+		t.Fatal("gateway CP claim rejected")
 	}
 }
