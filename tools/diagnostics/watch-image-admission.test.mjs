@@ -86,7 +86,6 @@ const pod = () => ({
     { name: binding.jobRef, uid: job().uid, kind: "Job", controller: true },
   ],
 });
-const clone = (value) => structuredClone(value);
 
 function ownerFailureFixture(t) {
   const source = readFileSync(
@@ -116,6 +115,8 @@ function ownerFailureFixture(t) {
     "persist_owner_failure_code",
     "record_owner_failure",
     "write_marker",
+    "wait_for_file",
+    "wait_for_marker",
   ]
     .map((name) => {
       const fn = source.match(
@@ -166,19 +167,23 @@ test("admit failure persists closed first intent before callback and retries wit
   assert.throws(() => lstatSync(join(f.directory, "admission.complete")));
   assert.throws(() => lstatSync(join(f.directory, "vulnerability.json")));
   const recovery = f.source.match(
-    /      if \[ "\$2" = ADMIT_PREDECESSOR_FAILED \]; then\n[\s\S]*?\n      fi/,
-  )?.[0];
+    /^  admit\)\n(    if \[ "\$#" -eq 2 \]; then\n[\s\S]*?)\n    else/m,
+  )?.[1];
   assert.ok(recovery, "technical admit recovery branch is missing");
-  const result = f.invoke(
-    `load_owner_claim() { exit 77; }\nwrite_technical_rejection() { exit 78; }\n${recovery}`,
-    "success",
-    ["admit", "ADMIT_PREDECESSOR_FAILED"],
-  );
-  assert.equal(result.status, 0, result.stderr);
+  writeFileSync(join(f.directory, "claim.complete"), run + "\n");
+  for (const phase of ["ADMIT", "SCAN", "SIGN"]) {
+    const result = f.invoke(`${recovery}\nfi\nexit 77`, "success", [
+      "admit",
+      phase + "_PREDECESSOR_FAILED",
+    ]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "");
+    assert.throws(() => lstatSync(join(f.directory, "admission.complete")));
+  }
   assert.equal(readFileSync(marker, "utf8"), run + "\n");
   assert.equal(
     readFileSync(f.calls, "utf8"),
-    "ADMISSION_EVIDENCE_ENTRY_EXCEEDS_BOUND\nADMISSION_EVIDENCE_ENTRY_EXCEEDS_BOUND\n",
+    "ADMISSION_EVIDENCE_ENTRY_EXCEEDS_BOUND\n".repeat(4),
   );
   assert.equal(
     readFileSync(intent, "utf8"),
@@ -474,6 +479,72 @@ test("compaction preserves the exact evidence bounds and rejects malformed objec
   }
 });
 
+test("проекция допуска сверяет попытку, состав счётчиков и допустимое решение", () => {
+  const projection = {
+    ...publicDiagnostic(diagnostic()),
+    version: 2,
+    admissionAttemptRef: "imgadm_fixture01",
+    admissionAttempt: 2,
+    matchCount: 3,
+    uniqueAdvisoryCount: 2,
+    suppressedMatchCount: 1,
+  };
+  delete projection.failureCode;
+  delete projection.highOrCriticalMatchCount;
+  const parse = (change) =>
+    parseDiagnostic(JSON.stringify({ ...projection, ...change }), binding);
+  assert.deepEqual(parse({}), projection);
+  assert.deepEqual(publicDiagnostic(projection), projection);
+  assert.ok(parse({ verdict: "ACCEPTED", reason: "RISK_ACCEPTED" }));
+  assert.ok(
+    parse({
+      verdict: "ACCEPTED",
+      reason: "ACCEPTED",
+      blockingMatchCount: 0,
+      matchCount: 0,
+      uniqueAdvisoryCount: 0,
+      unresolvedNoFixMatchCount: 0,
+      suppressedMatchCount: 0,
+    }),
+  );
+  for (const change of [
+    { version: 1 },
+    { version: 3 },
+    { remediation: [] },
+    { failureCode: null },
+    { highOrCriticalMatchCount: 2 },
+    { admissionAttemptRef: "other" },
+    { admissionAttemptRef: "imgadm_fixture01\n" },
+    { admissionAttempt: 0 },
+    { admissionAttempt: 1.5 },
+    { admissionAttempt: Number.MAX_SAFE_INTEGER + 1 },
+    { matchCount: 2 },
+    { uniqueAdvisoryCount: 0 },
+    { uniqueAdvisoryCount: 4 },
+    { suppressedMatchCount: -1 },
+    { blockingMatchCount: 0 },
+    { unresolvedNoFixMatchCount: null },
+    { verdict: "ACCEPTED" },
+    { verdict: "ACCEPTED", reason: "ACCEPTED" },
+    { verdict: "ACCEPTED", reason: "RISK_ACCEPTED", blockingMatchCount: 0 },
+    { reason: "SCAN_TECHNICAL_REJECTION" },
+    { imageDigest: "sha256:" + "a".repeat(64) },
+  ])
+    assert.equal(parse(change), null);
+  const recipe = recipeBinding(projection);
+  assert.equal(
+    parseDiagnostic(
+      JSON.stringify({ ...projection, buildRef: "imgbld_unrelated" }),
+      recipe,
+    ),
+    null,
+  );
+  assert.deepEqual(
+    parseDiagnostic(JSON.stringify(projection), recipe),
+    projection,
+  );
+});
+
 test("diagnostic accepts only exact owner/run/image and public bounded remediation", () => {
   assert.deepEqual(
     parseDiagnostic(JSON.stringify(diagnostic()), binding),
@@ -700,152 +771,96 @@ test("producer derives projection only from readback after successful record", (
   const dir = mkdtempSync(join(tmpdir(), "kodex-admission-producer-test-"));
   try {
     const sha = "d".repeat(64);
+    const attempt = {
+      admissionAttemptRef: "imgadm_fixture01",
+      admissionAttempt: 2,
+    };
+    const claim = {
+      ...attempt,
+      artifactId: binding.artifactRef,
+      manifestDigest: binding.imageDigest,
+      recipeId: diagnostic().recipeRef,
+      recipeGeneration: 4,
+      buildId: diagnostic().buildRef,
+    };
     const receipt = {
+      ...attempt,
       artifactId: binding.artifactRef,
       imageDigest: binding.imageDigest,
       verdict: "REJECTED",
-      policyRevision: "3",
-      policySHA256: sha,
       vulnerabilityEvidenceSHA256: sha,
+      riskAcceptanceSHA256: "",
     };
-    const matches = [
-      {
-        vulnerability: {
-          id: "CVE-2026-12345",
-          severity: "High",
-          fix: { state: "fixed", versions: ["1.2.4"] },
-        },
-        artifact: { name: "@scope/package", version: "1.2.3" },
-      },
-      {
-        vulnerability: {
-          id: "CVE-2026-54321",
-          severity: "Critical",
-          fix: { state: "not-fixed", versions: [] },
-        },
-        artifact: { name: "other", version: "2" },
-      },
-    ];
-    const policy = {
-      schema: "kodex.dev/fix-available-high-or-critical/v1",
-      policyRevision: 3,
-      policySHA256: sha,
-      highOrCriticalMatchCount: 2,
+    const report = {
+      artifactRef: binding.artifactRef,
+      reportSHA256: sha,
+      matchCount: 3,
+      uniqueAdvisoryCount: 2,
       blockingMatchCount: 1,
       unresolvedNoFixMatchCount: 1,
+      suppressedMatchCount: 1,
+      findings: [{ packageName: "private-package" }],
     };
-    const invoke = (report, expectedReceipt = receipt) => {
-      writeFileSync(
-        join(dir, "owner-claim.json"),
-        JSON.stringify({
-          artifactId: expectedReceipt.artifactId,
-          manifestDigest: expectedReceipt.imageDigest,
-          recipeId: diagnostic().recipeRef,
-          recipeGeneration: diagnostic().recipeGeneration,
-          buildId: diagnostic().buildRef,
-        }),
-      );
+    // Здесь проверяем контракт готовой проекции и отказ валидатора.
+    // Реальный валидатор и исходные данные запускает парная проверка CLI с интерфейсом.
+    writeFileSync(
+      join(dir, "image-vulnerability-report-validator"),
+      '#!/bin/sh\n[ "$1" = report ] && [ "$ALLOW" = yes ] && jq -e ".reportSHA256" >/dev/null\n',
+      { mode: 0o700 },
+    );
+    const invoke = (change = {}, projection = report, allow = "yes") => {
+      writeFileSync(join(dir, "owner-claim.json"), JSON.stringify(claim));
       writeFileSync(
         join(dir, "admission.receipt.json"),
-        JSON.stringify(expectedReceipt),
+        JSON.stringify({ ...receipt, ...change }),
       );
-      writeFileSync(join(dir, "vulnerability.json"), JSON.stringify(report));
+      writeFileSync(
+        join(dir, "vulnerability-report.json"),
+        JSON.stringify(projection),
+      );
       const script = `${fn.replaceAll("/work/evidence.readback", dir).replaceAll("/work/owner-claim.json", join(dir, "owner-claim.json"))}\nADMISSION_RUN_ID='${run}'\nemit_admission_diagnostic\n`;
-      return spawnSync("sh", ["-eu", "-c", script], { encoding: "utf8" });
+      return spawnSync("sh", ["-eu", "-c", script], {
+        encoding: "utf8",
+        env: { PATH: dir + ":" + process.env.PATH, ALLOW: allow },
+      });
     };
-    const result = invoke({ matches, kodexPolicy: policy });
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(
-      parseDiagnostic(result.stdout.trim(), binding),
-      diagnostic(),
-    );
-    for (const phase of ["scan", "sign"]) {
-      const technical = invoke({
-        schema: "kodex.dev/vulnerability-evidence-unavailable/v1",
-        phase,
-        reason: "raw-secret-must-not-leak",
-      });
-      assert.equal(technical.status, 0, technical.stderr);
-      assert.doesNotMatch(technical.stdout, /raw-secret/);
-      assert.equal(JSON.parse(technical.stdout).blockingMatchCount, null);
-      assert.equal(
-        JSON.parse(technical.stdout).failureCode,
-        "TECHNICAL_DETAIL_UNKNOWN",
-      );
-    }
-    for (const [reason, code] of [
-      ["vulnerability scan failed", "VULNERABILITY_SCAN_FAILED"],
-      ["SBOM generation failed", "SBOM_GENERATION_FAILED"],
-      ["vulnerability policy evaluation failed", "VULNERABILITY_POLICY_FAILED"],
+    for (const [change, projection, reason] of [
+      [{}, report, "VULNERABILITY"],
+      [
+        { verdict: "ACCEPTED", riskAcceptanceSHA256: "e".repeat(64) },
+        report,
+        "RISK_ACCEPTED",
+      ],
+      [
+        { verdict: "ACCEPTED" },
+        { ...report, blockingMatchCount: 0 },
+        "ACCEPTED",
+      ],
     ]) {
-      const known = invoke({
-        schema: "kodex.dev/vulnerability-evidence-unavailable/v1",
-        phase: "scan",
-        reason,
-      });
-      assert.equal(known.status, 0);
-      assert.equal(JSON.parse(known.stdout).failureCode, code);
-      assert.equal(known.stdout.includes(reason), false);
-    }
-    assert.notEqual(
-      invoke({ matches, kodexPolicy: { ...policy, blockingMatchCount: 0 } })
-        .status,
-      0,
-    );
-    assert.notEqual(
-      invoke({
-        matches,
-        kodexPolicy: { ...policy, policySHA256: "e".repeat(64) },
-      }).status,
-      0,
-    );
-    const unsafe = clone(matches);
-    unsafe[0].artifact.name = "https://private.invalid/token";
-    assert.deepEqual(
-      JSON.parse(invoke({ matches: unsafe, kodexPolicy: policy }).stdout)
-        .remediation,
-      [],
-    );
-    for (const key of ["name", "version"]) {
-      const unsafeIdentifier = clone(matches);
-      unsafeIdentifier[0].artifact[key] += "\n";
-      assert.deepEqual(
-        JSON.parse(
-          invoke({ matches: unsafeIdentifier, kodexPolicy: policy }).stdout,
-        ).remediation,
-        [],
+      const result = invoke(change, projection);
+      assert.equal(result.status, 0, result.stderr);
+      const event = parseDiagnostic(result.stdout.trim(), binding);
+      assert.equal(event?.version, 2);
+      assert.equal(event.reason, reason);
+      assert.equal(event.admissionAttemptRef, attempt.admissionAttemptRef);
+      assert.equal(event.admissionAttempt, attempt.admissionAttempt);
+      assert.equal(event.blockingMatchCount, projection.blockingMatchCount);
+      assert.doesNotMatch(
+        result.stdout,
+        /private-package|remediation|findings/,
       );
     }
-    const many = Array.from({ length: 25 }, (_, i) => ({
-      ...clone(matches[0]),
-      vulnerability: {
-        ...clone(matches[0].vulnerability),
-        id: `CVE-2026-${10000 + i}`,
-      },
-    }));
-    const bounded = invoke({
-      matches: many,
-      kodexPolicy: {
-        ...policy,
-        highOrCriticalMatchCount: 25,
-        blockingMatchCount: 25,
-        unresolvedNoFixMatchCount: 0,
-      },
-    });
-    assert.equal(JSON.parse(bounded.stdout).remediation.length, 20);
-    const accepted = invoke(
-      {
-        matches: [matches[1]],
-        kodexPolicy: {
-          ...policy,
-          highOrCriticalMatchCount: 1,
-          blockingMatchCount: 0,
-          unresolvedNoFixMatchCount: 1,
-        },
-      },
-      { ...receipt, verdict: "ACCEPTED" },
-    );
-    assert.equal(JSON.parse(accepted.stdout).reason, "ACCEPTED");
+    for (const result of [
+      invoke({ admissionAttempt: 3 }),
+      invoke({ admissionAttemptRef: "imgadm_foreign01" }),
+      invoke({ imageDigest: "sha256:" + "a".repeat(64) }),
+      invoke({ artifactId: "imgart_foreign01" }),
+      invoke({}, { ...report, reportSHA256: "c".repeat(64) }),
+      invoke({}, report, "no"),
+    ]) {
+      assert.notEqual(result.status, 0);
+      assert.equal(result.stdout, "");
+    }
     execFileSync("sh", [
       "-n",
       new URL(
