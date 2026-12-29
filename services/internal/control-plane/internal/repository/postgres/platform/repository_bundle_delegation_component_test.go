@@ -224,10 +224,11 @@ func testRepositoryBundleDelegatedOrder(t *testing.T, order string) {
 	}
 	pins := repositoryBundleChildState(t, f, 1, "SUCCEEDED")
 	parent := claimBundleFixtureExecution(t, f, "bundle-final-parent", f.parentRun.Ref)
-	task := stringMap(parent, "task")
-	index := strings.Index(task, "\n\n")
-	if index < 0 || !strings.Contains(task, "SUCCEEDED child execution and model resultSummary do not prove") {
-		t.Fatal("parent input lacks authoritative effect separation")
+	// Verify the typed envelope separately from the editable employee instructions.
+	// Проверяем тип конверта независимо от редактируемых инструкций сотрудника.
+	body, ok := strings.CutPrefix(stringMap(parent, "task"), "kodex.child-results.v1\n\n")
+	if !ok {
+		t.Fatal("parent input lacks the child result envelope")
 	}
 	var snapshot struct {
 		CompletedChildren []struct {
@@ -240,7 +241,7 @@ func testRepositoryBundleDelegatedOrder(t *testing.T, order string) {
 			}
 		}
 	}
-	if json.Unmarshal([]byte(task[index+2:]), &snapshot) != nil || len(snapshot.CompletedChildren) != 1 {
+	if json.Unmarshal([]byte(body), &snapshot) != nil || len(snapshot.CompletedChildren) != 1 {
 		t.Fatal("parent did not receive exact child context")
 	}
 	child := snapshot.CompletedChildren[0]
