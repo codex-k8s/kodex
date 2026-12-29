@@ -16048,6 +16048,18 @@ type ChatShareInput struct {
 // ChatShareInputAudience defines model for ChatShareInput.Audience.
 type ChatShareInputAudience string
 
+// ChatTextReview Дословная редакция ответа сотрудника. Номера строк начинаются с единицы, обе границы включены. Только адресное чтение возвращает Markdown.
+type ChatTextReview struct {
+	FirstLine        int       `json:"firstLine"`
+	LastLine         int       `json:"lastLine"`
+	Markdown         *string   `json:"markdown,omitempty"`
+	RequestTurnRef   OpaqueRef `json:"requestTurnRef"`
+	Revision         int64     `json:"revision"`
+	Sha256           string    `json:"sha256"`
+	SourceMessageRef OpaqueRef `json:"sourceMessageRef"`
+	SourceTurnRef    OpaqueRef `json:"sourceTurnRef"`
+}
+
 // ConfigOverlayDiagnostic defines model for ConfigOverlayDiagnostic.
 type ConfigOverlayDiagnostic struct {
 	Code ConfigOverlayDiagnosticCode `json:"code"`
@@ -19291,8 +19303,11 @@ type OwnerGate struct {
 	ScopeKind                  OwnerGateScopeKind        `json:"scopeKind"`
 	SourceAttachmentSetRef     *OpaqueRef                `json:"sourceAttachmentSetRef,omitempty"`
 	State                      OwnerGateState            `json:"state"`
-	Title                      string                    `json:"title"`
-	Version                    int64                     `json:"version"`
+
+	// TextReview Дословная редакция ответа сотрудника. Номера строк начинаются с единицы, обе границы включены. Только адресное чтение возвращает Markdown.
+	TextReview *ChatTextReview `json:"textReview,omitempty"`
+	Title      string          `json:"title"`
+	Version    int64           `json:"version"`
 }
 
 // OwnerGateAllowedDecisions defines model for OwnerGate.AllowedDecisions.

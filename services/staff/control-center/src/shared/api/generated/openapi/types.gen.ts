@@ -4572,6 +4572,20 @@ export type RepositoryBundleManifestPage = {
     complete: boolean;
 };
 
+/**
+ * Дословная редакция ответа сотрудника. Номера строк начинаются с единицы, обе границы включены. Только адресное чтение возвращает Markdown.
+ */
+export type ChatTextReview = {
+    requestTurnRef: OpaqueRef;
+    sourceTurnRef: OpaqueRef;
+    sourceMessageRef: OpaqueRef;
+    revision: number;
+    firstLine: number;
+    lastLine: number;
+    sha256: string;
+    markdown?: string;
+};
+
 export type OwnerGate = {
     resolutionKind?: 'SUPERSEDED';
     reworkPlan?: WorkflowReworkPreview;
@@ -4598,6 +4612,7 @@ export type OwnerGate = {
     sourceAttachmentSetRef?: OpaqueRef;
     decisionConsequences: Array<OwnerGateDecisionConsequence>;
     kubernetesChild?: KubernetesOwnerGateChild;
+    textReview?: ChatTextReview;
     integrationIntent?: IntegrationIntent;
     nextActions: Array<NextAction>;
 };

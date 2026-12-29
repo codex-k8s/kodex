@@ -20989,6 +20989,20 @@ components:
         offset: { type: integer, minimum: 0, maximum: 256 }
         nextOffset: { type: integer, minimum: 0, maximum: 256 }
         complete: { type: boolean }
+    ChatTextReview:
+      type: object
+      description: Дословная редакция ответа сотрудника. Номера строк начинаются с единицы, обе границы включены. Только адресное чтение возвращает Markdown.
+      additionalProperties: false
+      required: [requestTurnRef, sourceTurnRef, sourceMessageRef, revision, firstLine, lastLine, sha256]
+      properties:
+        requestTurnRef: { $ref: "#/components/schemas/OpaqueRef" }
+        sourceTurnRef: { $ref: "#/components/schemas/OpaqueRef" }
+        sourceMessageRef: { $ref: "#/components/schemas/OpaqueRef" }
+        revision: { type: integer, format: int64, minimum: 1 }
+        firstLine: { type: integer, minimum: 1 }
+        lastLine: { type: integer, minimum: 1 }
+        sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        markdown: { type: string, minLength: 1, maxLength: 65536 }
     OwnerGate:
       type: object
       additionalProperties: false
@@ -21058,6 +21072,8 @@ components:
           }
         kubernetesChild:
           { $ref: "#/components/schemas/KubernetesOwnerGateChild" }
+        textReview:
+          { $ref: "#/components/schemas/ChatTextReview" }
         integrationIntent: { $ref: "#/components/schemas/IntegrationIntent" }
         nextActions:
           { type: array, items: { $ref: "#/components/schemas/NextAction" } }
