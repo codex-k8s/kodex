@@ -16,7 +16,7 @@ from portable_operation import (
     INVALID, OperationPanel, Pending, Review, Scope, digest, invoke, perform, prior, receipt, reconcile, witness, workspace,
 )
 from portable_release_steps import target
-from portable_restore_authority import resource, checked_uid, complete, contains
+from portable_restore_authority import resource, checked_uid, check_single_execution, complete, contains
 
 STEPS = {"prepare": "Подготовить восстановление БД полномочий", "complete": "Подтвердить независимое восстановление"}
 ACTIONS = {"review": "Сверить план", "apply": "Создать задание…", "readback": "Проверить переход"}
@@ -115,7 +115,7 @@ def job(plan, attempt):
 
 def validate_job(actual, expected, *, dry_run=False):
     uid = None if dry_run else checked_uid(actual, "Job", expected["metadata"]["name"], NS)
-    wizard.require(contains(actual, expected), INVALID)
+    check_single_execution(actual, expected)
     pod = actual["spec"]["template"]["spec"]
     container = pod["containers"][0]
     wizard.require(not any(pod.get(key) for key in ("hostNetwork", "hostPID", "hostIPC", "initContainers")) and
@@ -168,7 +168,9 @@ def observe(config, folder, group, phase, restore):
         if not complete(actual):
             return "Задание ещё выполняется. Повторите проверку перехода."
         allowed = ("QUIESCING", "PREPARED", "COMPLETED") if phase == "prepare" else ("COMPLETED",)
-        wizard.require(matches and state["phase"] in allowed and
+        # Prepare, финальное подтверждение служб и Complete продвигают ревизию.
+        # Снимок, не продвинувшийся после согласования, не доказывает переход.
+        wizard.require(matches and state["phase"] in allowed and state["coordination_revision"] > plan["revision"] and
                        state[phase + "_idempotency_key"] == identifiers(phase, restore)[1], INVALID)
         reconcile(folder, group, phase, "VERIFIED", [uid, state["coordination_revision"], state["phase"]],
                   evidence=digest(plan))

@@ -135,6 +135,33 @@ class RestoreTest(DesktopFixture):
             panel.execute("readback",self.fields)
         self.assertEqual(len(self.jobs),2)
 
+    def test_readback_requires_next_coordination_revision(self):
+        self.assertIsInstance(self.apply(), panel.Pending)
+        name, key, _ = panel.identifiers("prepare", self.fields["restore"])
+        self.jobs[name]["status"] = dict(succeeded=1, conditions=[dict(type="Complete",status="True")])
+        self.state.update(phase="QUIESCING", restore_id=self.fields["restore"], prepare_idempotency_key=key,
+                          backup_manifest_digest_sha256="a"*64,
+                          recovery_target_unix=int(panel.datetime.fromisoformat(self.fields["when"]).timestamp()))
+        with self.assertRaises(panel.wizard.Rejected):
+            panel.execute("readback", self.fields)
+        self.assertFalse(list(self.root.glob("*.resolution.json")))
+        self.state["coordination_revision"] += 1
+        self.assertIn("останавливается", panel.execute("readback", self.fields))
+
+    def test_parallel_or_repeated_job_rejected_before_and_after_submission(self):
+        self.assertIsInstance(self.apply(), panel.Pending)
+        actual = next(iter(self.jobs.values()))
+        expected = deepcopy(actual)
+        expected["metadata"].pop("uid")
+        for dry_run in (True, False):
+            actual["spec"].update(parallelism=1, completions=1, suspend=False, completionMode="NonIndexed")
+            panel.validate_job(actual, expected, dry_run=dry_run)
+            for key, value in (("parallelism",2), ("completions",2), ("suspend",True), ("completionMode","Indexed")):
+                with self.subTest(dry_run=dry_run, key=key), self.assertRaises(panel.wizard.Rejected):
+                    changed = deepcopy(actual)
+                    changed["spec"][key] = value
+                    panel.validate_job(changed, expected, dry_run=dry_run)
+
     def test_denial_foreign_image_and_manifest_drift_before_job(self):
         self.allowed=False
         with self.assertRaises(panel.wizard.Rejected):
