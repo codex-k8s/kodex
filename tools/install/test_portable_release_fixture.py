@@ -67,6 +67,7 @@ def application(case):
     pod = dict(containers=[app, agent])
     if case == "scanner":
         name = "previous-scanner"
+        pod["serviceAccountName"] = APP
         state["objects"]["configmap/" + name] = dict(kind="ConfigMap", metadata=meta(6, name) | dict(labels=LABELS),
                                                      data={"clamd.conf": "old"})
         pod["containers"].append(dict(name="skill-scanner", command=["/usr/sbin/clamd"],
@@ -111,9 +112,12 @@ def emit(value):
 def effect(state, operation, mode):
     state["writes"].append(operation)
     STATE.write_text(json.dumps(state))
-    if mode == "lost" and operation != "config":
+    if (mode == "lost" and operation != "config") or (mode == "lost-config" and operation == "config"):
         print("private-diagnostic", file=sys.stderr)
         raise SystemExit(1)
+    if operation == "config":
+        name, = (key for key in state["objects"] if key.startswith("configmap/control-plane-antivirus-"))
+        emit(state["objects"][name])
     emit("")
 
 
@@ -137,7 +141,7 @@ def docker(state, args, mode):
 def change(state, args, mode):
     objects = state["objects"]
     deployment = objects["deployment/" + APP]
-    if state["case"] == "scanner" and args == ["create", "-f", "-"]:
+    if state["case"] == "scanner" and args == ["create", "-f", "-", "-o", "json"]:
         value = json.load(sys.stdin)
         key = "configmap/" + value["metadata"]["name"]
         if value["kind"] == "ConfigMap" and value["immutable"] and key not in objects:

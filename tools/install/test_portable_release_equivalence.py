@@ -106,6 +106,17 @@ class ReleaseEquivalence(ObservationSandbox, unittest.TestCase):
                 self.original = web.public()
         else:
             self.original = fixture.registry() if self.case == "registry" else fixture.application(self.case)
+        if self.case == "scanner" and self.lost:
+            deploy = self.original["objects"]["deployment/control-plane"]
+            labels = fixture.LABELS | {"app.kubernetes.io/name": "control-plane",
+                                       "app.kubernetes.io/component": "internal-service", "kodex.dev/profile": "web-only"}
+            deploy["metadata"]["labels"] = labels
+            deploy["spec"]["template"]["metadata"]["labels"] = labels
+            deploy["spec"]["template"]["spec"]["automountServiceAccountToken"] = False
+            deploy["spec"]["selector"] = {"matchLabels": {"app.kubernetes.io/name": "control-plane"}}
+            deploy["spec"]["replicas"] = 3
+            deploy["spec"]["strategy"]["rollingUpdate"]["maxSurge"] = 2
+            deploy["status"].update(replicas=3, readyReplicas=3, updatedReplicas=3, availableReplicas=3)
         self.reset()
 
     def reset(self):
@@ -189,7 +200,18 @@ class ReleaseEquivalence(ObservationSandbox, unittest.TestCase):
             if self.case == "restart":
                 self.assertIn(fixture.uid(3), message)
                 self.assertIn("control-plane", message)
+            if self.case == "scanner":
+                self.check_scanner_summary(message)
         return message
+
+    def check_scanner_summary(self, message):
+        self.assertIn("kodex-system / control-plane", message)
+        self.assertIn(fixture.uid(3), message)
+        self.assertIn("Реплики · 3" if self.lost else "Реплики · 2", message)
+        self.assertIn("maxSurge=2" if self.lost else "maxSurge=1", message)
+        self.assertIn("maxUnavailable=0", message)
+        self.assertIn("128Mi → 2Gi", message)
+        self.assertIn("previous-scanner → control-plane-antivirus-", message)
 
     def check_plan(self):
         self.fill("Операция", panel.TOOLS[self.tool][0])
@@ -227,6 +249,8 @@ class ReleaseEquivalence(ObservationSandbox, unittest.TestCase):
         self.assertEqual(output.stat().st_mode & 0o777, 0o600)
         self.safe(output.read_text())
         actual = json.loads(output.read_bytes())
+        if self.case == "scanner":
+            self.check_scanner_summary(message)
         self.assertIn(panel.fingerprint(actual.get("plan", actual)), message)
         if self.case == "restart":
             self.assertNotEqual(actual["restartID"], expected["restartID"])
@@ -243,6 +267,55 @@ class ReleaseEquivalence(ObservationSandbox, unittest.TestCase):
     def state(self):
         return json.loads(fixture.STATE.read_bytes())
 
+    def prepare_scanner_only(self):
+        baseline = json.loads(self.cli(self.command("readback")))
+        self.assertEqual(baseline["status"], "NOT_STARTED")
+        self.mode("lost-config")
+        self.assertIn("UNKNOWN", self.cli(self.command("apply"), ok=False))
+        partial = self.state()
+        self.assertEqual(partial["writes"], ["config"])
+        self.mode("read")
+        prepared = json.loads(self.cli(self.command("readback")))
+        self.assertEqual(prepared["status"], "PREPARED")
+        self.assertEqual(prepared["configMapUID"], fixture.uid(7))
+        self.assertEqual(prepared["planSHA256"], self.digest)
+        self.assertEqual(partial, self.state())
+        self.partial = partial
+
+    def resume_prepared_scanner(self):
+        # Отказ до создания ConfigMap тоже требует отдельной сверки.
+        self.mode("deny")
+        self.assertIn("заблокирован", self.invoke("apply", True))
+        self.assertTrue((BASE / "denied").exists())
+        self.assertEqual(self.state(), self.original)
+        self.mode("read")
+        self.check("readback")
+        self.assertIn("NOT_STARTED", self.invoke("apply", True))
+        self.assertIn("Продолжение", self.check("apply"))
+        self.mode("lost-config")
+        self.assertIn("заблокирован", self.invoke("apply", True))
+        self.assertEqual(self.state(), self.partial)
+        self.mode("read")
+        self.check("apply")
+        self.assertIn("заблокирован", self.invoke("apply", True))
+        self.check("readback")
+        self.assertIn("PREPARED", self.invoke("apply", True))
+        self.assertEqual(self.state(), self.partial)
+        confirmed = self.check("apply")
+        self.assertIn("Продолжение", confirmed)
+        self.assertIn(fixture.uid(7), confirmed)
+        self.invoke("apply", False)
+        self.assertEqual(self.state(), self.partial)
+        changed = deepcopy(self.partial)
+        for key, obj in changed["objects"].items():
+            if key.startswith("configmap/control-plane-antivirus-"):
+                obj["metadata"]["uid"] = fixture.uid(999)
+        fixture.STATE.write_text(json.dumps(changed))
+        self.assertNotIn("прошла", self.invoke("apply", True))
+        self.assertEqual(self.state(), changed)
+        fixture.STATE.write_text(json.dumps(self.partial))
+        self.check("apply")
+
     def exercise(self):
         self.check_plan()
         if self.case == "public":
@@ -256,6 +329,8 @@ class ReleaseEquivalence(ObservationSandbox, unittest.TestCase):
             self.assertEqual(json.loads(report.read_bytes()), json.loads((BASE / "inspect.json").read_bytes()))
             self.assertEqual(self.state(), self.original)
         # Повторяем обеими программами один и тот же план из исходного состояния.
+        if self.case == "scanner" and self.lost:
+            self.prepare_scanner_only()
         self.mode("lost" if self.lost else "read")
         if self.lost:
             process = subprocess.run(self.command("apply"), stdin=subprocess.DEVNULL, capture_output=True, timeout=25)
@@ -279,6 +354,9 @@ class ReleaseEquivalence(ObservationSandbox, unittest.TestCase):
         elif self.case == "scanner":
             self.assertEqual(outcome["writes"], ["config", "deployment"])
             self.assertEqual(readback["configMapUID"], fixture.uid(7))
+            self.assertEqual(readback["planSHA256"], self.digest)
+            self.assertEqual(readback["deploymentUID"], fixture.uid(3))
+            self.assertEqual(panel.fingerprint(json.loads(self.plan.read_bytes())), self.digest)
         elif self.case == "frontend":
             self.assertEqual(len(outcome["writes"]), 9)
             self.assertEqual(readback["phase"], "COMPILED_FRONTEND_ROUTE_ONLY")
@@ -300,6 +378,8 @@ class ReleaseEquivalence(ObservationSandbox, unittest.TestCase):
         approved = self.check("apply")
         self.invoke("apply", False)
         self.assertEqual(self.state(), self.original)
+        if self.case == "scanner" and self.lost:
+            self.resume_prepared_scanner()
         self.mode("lost" if self.lost else "read")
         message = self.invoke("apply", True)
         if self.lost:
@@ -326,6 +406,17 @@ class ReleaseEquivalence(ObservationSandbox, unittest.TestCase):
             self.assertIn("заблокирован", self.invoke("status"))
             self.assertEqual(self.state(), outcome)
             self.mode("read")
+            if self.case == "scanner":
+                running = deepcopy(outcome)
+                running["objects"]["deployment/control-plane"]["status"]["availableReplicas"] = 2
+                fixture.STATE.write_text(json.dumps(running))
+                self.assertEqual(json.loads(self.cli(self.command("readback")))["status"], "RUNNING")
+                self.assertIn(fixture.uid(7), self.check("readback"))
+                self.assertIn("ещё идёт", self.invoke("apply", True))
+                self.check("apply")
+                self.assertIn("заблокирован", self.invoke("status"))
+                self.assertEqual(self.state(), running)
+                fixture.STATE.write_text(json.dumps(outcome))
         self.check("readback")
         message = self.invoke("apply", True)
         self.assertIn("прошла", message)
@@ -337,7 +428,7 @@ class ReleaseEquivalence(ObservationSandbox, unittest.TestCase):
         if self.case == "restart":
             receipt, = self.directory.glob("application-restart-readback-*.json")
             self.assertEqual(json.loads(receipt.read_bytes()), json.loads((BASE / "readback.json").read_bytes()))
-        if self.case == "restart" or self.lost:
+        if self.case in ("restart", "scanner") or self.lost:
             self.check("apply")
             self.assertIn("Исполнитель подтвердил завершение", self.invoke("status"))
             self.check("apply")

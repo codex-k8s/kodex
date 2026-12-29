@@ -1,5 +1,6 @@
 """Адресные переходы мастера с синтетическим Kubernetes и изолированным каталогом оператора."""
 
+from copy import deepcopy
 import json
 from pathlib import Path
 import re
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 import portable_release_steps as panel
 import portable_operation as common
+import test_portable_release_fixture as fixture
 from test_portable_kubernetes import DesktopFixture
 
 
@@ -36,6 +38,7 @@ class ReleaseSteps(DesktopFixture):
             self.addCleanup(mock.stop)
         self.calls = []
         self.status = "PASS"
+        self.reply = {}
 
     def invoke(self, argv, *_args, **kwargs):
         if argv[0] == "git":
@@ -56,7 +59,7 @@ class ReleaseSteps(DesktopFixture):
             self.assertNotEqual(path, self.plan)
             self.assertEqual(json.loads(path.read_text()), self.value)
             return b'{"results":[{"status":"PASS"}]}'
-        return json.dumps({"status": self.status}).encode()
+        return json.dumps({"status": self.status, **self.reply}).encode()
 
     def test_only_mutations_block_retries_and_route_readback_does_not_confirm_pull(self):
         window = panel.ReleasePanel.__new__(panel.ReleasePanel)
@@ -170,8 +173,85 @@ class ReleaseSteps(DesktopFixture):
         self.assertEqual(len(self.calls), 2)
         self.assertIn(common.UNKNOWN, panel.execute("status", self.fields))
 
-    def test_running_scanner_needs_independent_readback(self):
+    def scanner(self):
         self.fields.update(tool=panel.TOOLS["artifact-scanner-release"][0])
+        deployment = fixture.application("scanner")["objects"]["deployment/control-plane"]
+        before = deployment["spec"]
+        before["replicas"] = 3
+        before["strategy"]["rollingUpdate"]["maxSurge"] = 2
+        data = {"clamd.conf": "do-not-show", "healthcheck.sh": "do-not-show"}
+        digest = panel.fingerprint(data)
+        name = "control-plane-antivirus-" + digest[:16]
+        after = deepcopy(before)
+        after["template"]["spec"]["volumes"][0]["configMap"]["name"] = name
+        after["template"]["spec"]["volumes"][1]["emptyDir"]["sizeLimit"] = "2Gi"
+        after["template"]["metadata"]["annotations"]["kodex.dev/artifact-scanner-configuration"] = digest
+        self.value = dict(kind="ARTIFACT_SCANNER_RELEASE", version=1, context="k3d-kodex", clusterUID=self.uid,
+                          source=dict(path=str(panel.wizard.ROOT), revision=self.source), deploymentUID=fixture.uid(3),
+                          resourceVersion="101", beforeSpec=before, afterSpec=after,
+                          previous=dict(name="previous-scanner", uid=fixture.uid(6)),
+                          configMap=dict(kind="ConfigMap", metadata=dict(namespace="kodex-system", name=name),
+                                         immutable=True, data=data))
+        panel.wizard.write_json(self.plan, self.value, replace=True)
+        self.reply = dict(planSHA256=panel.fingerprint(self.value), deploymentUID=fixture.uid(3),
+                          configurationSHA256=digest, configMapUID=fixture.uid(7))
+
+    def test_scanner_plan_scope_and_immutable_response(self):
+        self.scanner()
+        review = panel.execute("plan", self.fields)
+        self.assertIn("Реплики · 3", review.details)
+        self.assertNotIn("do-not-show", review.details)
+        self.assertNotIn("Файл шага", review.details)
+        with patch.object(panel, "target", side_effect=AssertionError), self.assertRaises(panel.wizard.Rejected):
+            panel.execute("plan", self.fields | dict(context="another"))
+        changed = deepcopy(self.value["afterSpec"])
+        changed["template"]["spec"]["containers"][0]["image"] = "unreviewed"
+        for update in (dict(kind="other"), dict(clusterUID=fixture.uid(999)), dict(afterSpec=changed),
+                       dict(source=dict(path=str(panel.wizard.ROOT), revision="e"*40))):
+            panel.wizard.write_json(self.plan, self.value | update, replace=True)
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("plan", self.fields)
+        panel.wizard.write_json(self.plan, self.value, replace=True)
+        self.assertFalse(self.calls)
+        for change in (dict(deploymentUID=fixture.uid(9)), dict(configurationSHA256="d"*64),
+                       dict(planSHA256="e"*64), dict(configMapUID="")):
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.scanner_response("apply", self.value, json.dumps(self.reply | change | dict(status="PASS")))
+        for replicas, surge, unavailable in ((1, 1, 0), (17, 1, 0), (3, 0, 0), (3, True, 0), (3, 1, False), (3, 1, 1)):
+            plan = deepcopy(self.value)
+            for key in ("beforeSpec", "afterSpec"):
+                plan[key]["replicas"] = replicas
+                plan[key]["strategy"]["rollingUpdate"].update(maxSurge=surge, maxUnavailable=unavailable)
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.scanner_details(plan)
+
+    def test_scanner_prepared_is_not_complete_and_another_actor_may_finish(self):
+        self.scanner()
+        original = panel.execute("plan", self.fields)
+        self.status = "UNKNOWN"
+        with self.assertRaises(panel.wizard.Rejected):
+            panel.execute("apply", self.fields, original)
+        readback = self.fields | dict(mode=panel.MODES["readback"])
+        self.status = "PREPARED"
+        self.assertIn("PREPARED", panel.execute("apply", readback, panel.execute("plan", readback)))
+        self.assertIn("Продолжение", panel.execute("status", self.fields))
+        with self.assertRaises(panel.wizard.Rejected):
+            panel.execute("apply", self.fields, original)
+        self.status = "PASS"
+        self.reply["configMapUID"] = fixture.uid(999)
+        with self.assertRaises(panel.wizard.Rejected):
+            panel.execute("apply", readback, panel.execute("plan", readback))
+        self.assertIn("Продолжение", panel.execute("status", self.fields))
+        self.reply["configMapUID"] = fixture.uid(7)
+        self.assertIn("прошла", panel.execute("apply", readback, panel.execute("plan", readback)))
+        self.assertIn("подтвердил", panel.execute("status", self.fields))
+        self.assertIn("Повторный запуск", panel.execute("apply", self.fields, panel.execute("plan", self.fields)))
+        self.assertEqual([cmd[2] for cmd in self.calls], ["apply", "readback", "readback", "readback"])
+        for cmd in self.calls[-2:]:
+            self.assertEqual(cmd[-2:], ["--prepared-configmap-uid", fixture.uid(7)])
+
+    def test_running_scanner_needs_independent_readback(self):
+        self.scanner()
         self.status = "RUNNING"
         self.assertIsInstance(panel.execute("apply", self.fields, panel.execute("plan", self.fields)), common.Pending)
         self.assertIn("Дождитесь", panel.execute("status", self.fields))
