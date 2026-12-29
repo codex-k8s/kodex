@@ -348,10 +348,21 @@ const baseReview = computed(() =>
   ),
 );
 const dockerfileBaseChanged = computed(() => baseReview.value.changed);
+const showPortableAction = computed(() =>
+  Boolean(
+    baseReview.value.portable &&
+    baseReview.value.update &&
+    selectedEnvironment.value?.available &&
+    sourceVisible.value &&
+    (!recipe.value || recipe.value.nextActions.includes("UPDATE")),
+  ),
+);
 const templateAction = computed(() =>
-  baseReview.value.update
-    ? t("roleImages.updateDockerfilePins")
-    : t("roleImages.applyDockerfileTemplate"),
+  showPortableAction.value
+    ? t("roleImages.usePortableReference")
+    : baseReview.value.update
+      ? t("roleImages.updateDockerfilePins")
+      : t("roleImages.applyDockerfileTemplate"),
 );
 const historicalDockerfileBase = computed(() => {
   const saved = recipe.value?.environment;
@@ -362,9 +373,27 @@ const historicalDockerfileBase = computed(() => {
     saved.dockerfile === dockerfile.value
   );
 });
+const saveHelp = computed(() => {
+  if (baseReview.value.portable) {
+    return t(
+      showPortableAction.value
+        ? "roleImages.portableReferenceHelp"
+        : "roleImages.portableReferenceManual",
+    );
+  }
+  if (historicalDockerfileBase.value)
+    return t("roleImages.historicalDockerfileBase");
+  return t(
+    recipe.value ? "roleImages.saveAndBuildHelp" : "roleImages.createHelp",
+  );
+});
 const dockerfileMessages = computed(() => {
   const messages = validateDockerfile(dockerfile.value);
-  if (dockerfileBaseChanged.value && !historicalDockerfileBase.value)
+  if (
+    dockerfileBaseChanged.value &&
+    !historicalDockerfileBase.value &&
+    !baseReview.value.portable
+  )
     messages.push("roleImages.dockerfileBaseChanged");
   return messages.map((key) => t(key));
 });
@@ -603,10 +632,15 @@ async function applyDockerfileTemplate(): Promise<void> {
     try {
       confirmed = await requestConfirmation({
         message: update
-          ? t("roleImages.updateDockerfilePinsConfirm", {
-              previous: update.previous,
-              next: update.next,
-            })
+          ? t(
+              showPortableAction.value
+                ? "roleImages.portableReferenceConfirm"
+                : "roleImages.updateDockerfilePinsConfirm",
+              {
+                previous: update.previous,
+                next: update.next,
+              },
+            )
           : t("roleImages.applyDockerfileTemplateConfirm"),
         confirmLabel: templateAction.value,
         tone: "primary",
@@ -1237,6 +1271,7 @@ onBeforeUnmount(() => {
             <button
               v-if="
                 sourceVisible &&
+                !showPortableAction &&
                 selectedEnvironment?.dockerfileTemplate &&
                 (!recipe || recipe.nextActions.includes('UPDATE'))
               "
@@ -1295,16 +1330,18 @@ onBeforeUnmount(() => {
               :label="t('managed.diff')"
             />
             <div class="save-boundary">
-              <p>
-                {{
-                  historicalDockerfileBase
-                    ? t("roleImages.historicalDockerfileBase")
-                    : recipe
-                      ? t("roleImages.saveAndBuildHelp")
-                      : t("roleImages.createHelp")
-                }}
-              </p>
+              <p>{{ saveHelp }}</p>
               <button
+                v-if="showPortableAction"
+                class="button button--primary"
+                type="button"
+                :disabled="store.mutating || templateConfirmationPending"
+                @click="applyDockerfileTemplate"
+              >
+                {{ templateAction }}
+              </button>
+              <button
+                v-else
                 class="button button--primary"
                 type="button"
                 :disabled="store.mutating || !canSave"

@@ -122,6 +122,10 @@ async function mount(
     name: Ref<string>;
     hasLocalChanges: Ref<boolean>;
     canSave: Ref<boolean>;
+    showPortableAction: Ref<boolean>;
+    saveHelp: Ref<string>;
+    templateAction: Ref<string>;
+    dockerfileMessages: Ref<string[]>;
     openedBuildSources: Ref<Set<string>>;
     buildsExpanded: Ref<boolean>;
     revisionsExpanded: Ref<boolean>;
@@ -218,6 +222,95 @@ describe.each(["ORGANIZATION", "PROJECT"] as const)(
       expect(setup.canSave.value).toBe(true);
       expect(store.update).not.toHaveBeenCalled();
       expect(store.command).not.toHaveBeenCalled();
+    });
+    it("предлагает переносимую ссылку при том же дайджесте и меняет только черновик", async () => {
+      const { setup, store, recipe } = await mount(scopeKind);
+      const digest = "sha256:" + "a".repeat(64);
+      const local = "mirror.invalid/kodex/agent-runner@" + digest;
+      const next = "ghcr.io/codex-k8s/kodex/agent-runner@" + digest;
+      const draft = (base: string) =>
+        `FROM ${base} AS build\nRUN printf source\nFROM build\n`;
+      store.environments.splice(0, 1, {
+        key: "standard",
+        available: true,
+        dockerfileTemplate: "FROM " + next + "\n",
+      });
+      store.recipes[recipe.ref] = {
+        ...recipe,
+        environment: { ...recipe.environment, dockerfile: draft(local) },
+      };
+      await setup.load();
+      expect(setup.showPortableAction.value).toBe(true);
+      expect(setup.saveHelp.value).toContain("Дайджест совпадает");
+      expect(setup.templateAction.value).toContain("переносимую ссылку");
+      const comment = "# сохранить локальную правку\n";
+      setup.dockerfile.value += comment;
+      expect(setup.dockerfileMessages.value).toEqual([]);
+      await setup.save();
+      expect(store.update).not.toHaveBeenCalled();
+      vi.mocked(requestConfirmation).mockResolvedValueOnce(false);
+      await setup.applyDockerfileTemplate();
+      const confirmation = vi
+        .mocked(requestConfirmation)
+        .mock.calls.at(-1)?.[0];
+      if (typeof confirmation !== "object")
+        throw new Error("Missing confirmation");
+      expect(confirmation.message).toContain(local);
+      expect(confirmation.message).toContain(next);
+      expect(confirmation.message).toContain("Дайджест");
+      expect(setup.dockerfile.value).toBe(draft(local) + comment);
+      await setup.applyDockerfileTemplate();
+      expect(setup.dockerfile.value).toBe(draft(next) + comment);
+      expect(setup.showPortableAction.value).toBe(false);
+      expect(setup.canSave.value).toBe(true);
+      expect(store.update).not.toHaveBeenCalled();
+      expect(store.command).not.toHaveBeenCalled();
+      await setup.save();
+      expect(store.update).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        expect.objectContaining({ version: 1 }),
+        expect.objectContaining({
+          environment: {
+            environmentKey: "standard",
+            dockerfile: draft(next) + comment,
+          },
+        }),
+      );
+    });
+    it("отменяет перенос при смене шаблона во время подтверждения", async () => {
+      const { setup, store } = await mount(scopeKind);
+      const digest = "a".repeat(64);
+      const local =
+        "FROM mirror.invalid/kodex/agent-runner@sha256:" + digest + "\n";
+      const template = local.replace("mirror.invalid", "ghcr.io/codex-k8s");
+      store.environments.splice(0, 1, {
+        key: "standard",
+        available: true,
+        dockerfileTemplate: template,
+      });
+      setup.dockerfile.value = local;
+      const locale = i18n.global.locale.value;
+      try {
+        i18n.global.locale.value = "en";
+        expect(setup.saveHelp.value).toContain("The digest matches");
+        expect(setup.templateAction.value).toBe("Use portable reference");
+        vi.mocked(requestConfirmation).mockImplementationOnce(() => {
+          store.environments.splice(0, 1, {
+            key: "standard",
+            available: true,
+            dockerfileTemplate: template.replace(digest, "b".repeat(64)),
+          });
+          return Promise.resolve(true);
+        });
+        await setup.applyDockerfileTemplate();
+        expect(setup.dockerfile.value).toBe(local);
+        expect(setup.showPortableAction.value).toBe(false);
+        expect(setup.templateAction.value).toBe("Update FROM references");
+        expect(setup.canSave.value).toBe(false);
+        expect(store.update).not.toHaveBeenCalled();
+      } finally {
+        i18n.global.locale.value = locale;
+      }
     });
     it("смена базы сохраняет стадии, шаблон применяется только по явной команде", async () => {
       const { setup, source } = await mount(scopeKind);

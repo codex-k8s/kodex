@@ -2810,6 +2810,13 @@ const ru = {
     buildBaseHelp:
       "Выбор закреплённого базового образа и шаблона Dockerfile. Рабочее окружение сотрудника настраивается отдельно.",
     chooseBuildBase: "Выберите базу сборки",
+    usePortableReference: "Подставить переносимую ссылку",
+    portableReferenceHelp:
+      "Дайджест совпадает с базой из каталога. Для сохранения подставьте переносимую ссылку в FROM. Сборщик возьмёт образ из зеркала этой установки.",
+    portableReferenceManual:
+      "В первой строке FROM дайджест совпадает с базой из каталога. Проверьте все стадии и укажите переносимую ссылку из шаблона вручную.",
+    portableReferenceConfirm:
+      "Заменить {previous} на {next} в строках FROM черновика? Дайджест образа и остальные команды сохранятся.",
     updateDockerfilePins: "Обновить ссылки FROM",
     updateDockerfilePinsConfirm:
       "Заменить {previous} на {next} во всех стадиях? Остальные команды сохранятся. Проверьте изменения перед новой сборкой.",
@@ -7999,6 +8006,13 @@ const en = {
     buildBaseHelp:
       "Selects the pinned base image and Dockerfile template. Each employee's environment is configured separately.",
     chooseBuildBase: "Choose a build base",
+    usePortableReference: "Use portable reference",
+    portableReferenceHelp:
+      "The digest matches the catalog base. Use the portable FROM reference to save this recipe. The builder will fetch the image from this installation’s mirror.",
+    portableReferenceManual:
+      "The first FROM digest matches the catalog base. Check all stages and enter the portable reference from the template manually.",
+    portableReferenceConfirm:
+      "Replace {previous} with {next} in the draft’s FROM lines? The image digest and other instructions will stay the same.",
     updateDockerfilePins: "Update FROM references",
     updateDockerfilePinsConfirm:
       "Replace {previous} with {next} in all stages? The other instructions will be preserved. Review the changes before rebuilding.",

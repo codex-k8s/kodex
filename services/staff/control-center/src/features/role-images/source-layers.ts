@@ -79,6 +79,21 @@ export function revisionSource(
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+// Совпадение дайджеста объясняет замену адреса. Оно не подтверждает доверие
+// к реестру. В черновик можно подставить только точную ссылку из шаблона.
+const publicRunner =
+  /^ghcr\.io\/codex-k8s\/kodex\/agent-runner@(sha256:[a-f0-9]{64})$/;
+const runnerSource =
+  /^(?:ghcr\.io\/codex-k8s|[a-z0-9][a-z0-9.:-]*)\/kodex\/agent-runner@(sha256:[a-f0-9]{64})$/;
+function sameRunnerDigest(previous: string, next: string): boolean {
+  const digest = next.match(publicRunner)?.[1];
+  return (
+    !!digest &&
+    previous !== next &&
+    previous.match(runnerSource)?.[1] === digest
+  );
+}
+
 // Предлагаем правку только для однозначных однострочных FROM. Содержимое
 // heredoc и продолжения строк остаются целиком на проверке сервера.
 export function reviewDockerfileBase(
@@ -86,12 +101,15 @@ export function reviewDockerfileBase(
   template?: string,
 ): {
   changed: boolean;
+  portable?: true;
   update?: { previous: string; next: string; source: string };
 } {
   const next = template?.trim().split(/\s+/)[1];
   if (!next) return { changed: false };
   if (/<<|\\[ \t]*$/m.test(source)) {
     const first = source.match(/^\s*FROM[ \t]+(\S+)/im)?.[1];
+    if (first && sameRunnerDigest(first, next))
+      return { changed: true, portable: true };
     return { changed: Boolean(first && first !== "\\" && first !== next) };
   }
   const lines = source.split("\n");
@@ -115,18 +133,15 @@ export function reviewDockerfileBase(
   if (!previous) return { changed: false };
   if (
     stale.size !== 1 ||
-    !/^ghcr\.io\/codex-k8s\/kodex\/agent-runner@sha256:[a-f0-9]{64}$/.test(
-      next,
-    ) ||
-    !/^(?:ghcr\.io\/codex-k8s|[a-z0-9][a-z0-9.:-]*)\/kodex\/agent-runner@sha256:[a-f0-9]{64}$/.test(
-      previous,
-    )
+    !publicRunner.test(next) ||
+    !runnerSource.test(previous)
   )
     return { changed: true };
   for (const index of changedLines)
     lines[index] = (lines[index] ?? "").replace(previous, next);
   return {
     changed: true,
+    ...(sameRunnerDigest(previous, next) ? { portable: true as const } : {}),
     update: { previous, next, source: lines.join("\n") },
   };
 }
