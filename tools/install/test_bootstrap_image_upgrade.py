@@ -90,7 +90,7 @@ class ImageUpgradeTests(unittest.TestCase):
                 upgrade.require_web_only_target([cron, service])
             labels['kodex.dev/profile'] = 'web-only'
 
-    def test_profile_transition_only_changes_display_labels(self):
+    def test_rejects_retired_profile_in_both_source_and_target(self):
         label = 'kodex.dev/profile'
         def mark(job, value):
             for obj in (job, job['spec']['template']):
@@ -119,6 +119,10 @@ class ImageUpgradeTests(unittest.TestCase):
                     plan()
                 for job in desired.values():
                     mark(job, 'web-only')
+                with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
+                    plan()
+                for job in previous.values():
+                    mark(job, 'web-only')
                 deployment = next(item for item in target if item['kind'] == 'Deployment')
                 for obj in (deployment, deployment['spec']['template']):
                     labels = obj['metadata']['labels']
@@ -138,7 +142,6 @@ class ImageUpgradeTests(unittest.TestCase):
                         self.assertEqual(first[name]['metadata']['labels'][label], 'web-only')
                         self.assertEqual(first[name]['spec']['backoffLimit'], 0)
                 if not same_schema:
-                    # Одна только новая метка не является новой миграцией.
                     job = desired[upgrade.MIGRATION]
                     image = job['spec']['template']['spec']['containers'][0]
                     original = image['image']
@@ -147,12 +150,9 @@ class ImageUpgradeTests(unittest.TestCase):
                         plan()
                     image['image'] = original
                 job = desired[upgrade.PRESERVED[0]]
-                prior = previous[upgrade.PRESERVED[0]]
-                mark(prior, 'web-only')
                 mark(job, 'web-with-mattermost')
                 with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
                     plan()
-                mark(prior, 'web-with-mattermost')
                 mark(job, 'web-only')
                 job['spec']['template']['metadata']['labels'][label] = 'web-with-mattermost'
                 with self.assertRaises(Rejected):

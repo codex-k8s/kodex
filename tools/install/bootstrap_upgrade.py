@@ -364,22 +364,6 @@ def installation(resources):
     return rows[0]['data']
 
 
-def comparable_predecessor(job, target):
-    """Сравниваем только копию. Сохраняемый Job и его подписанная квитанция остаются исходными."""
-    key = 'kodex.dev/profile'
-    def labels(resource):
-        return [obj.get('metadata', {}).get('labels', {}) for obj in (resource, resource['spec']['template'])]
-
-    # Kustomize ставит профиль на Job и шаблон Pod без изменения селекторов.
-    # Разрешён только прямой переход обеих меток. Иные расхождения остаются видны.
-    if (all(row.get(key) == 'web-with-mattermost' for row in labels(job)) and
-            all(row.get(key) == 'web-only' for row in labels(target))):
-        job = copy.deepcopy(job)
-        for row in labels(job):
-            row[key] = 'web-only'
-    return job
-
-
 def without_images(job):
     """Разрешает для уже исполненного bootstrap только различие в immutable executable image."""
     value = copy.deepcopy(job)
@@ -436,6 +420,7 @@ def prepare(previous_raw, target_raw, profile):
     require(sha(previous_raw) == profile['previous_render_sha256'] and sha(target_raw) == profile['target_render_sha256'],
             'UPGRADE_RENDER_PIN_MISMATCH')
     previous, target = decode_render(previous_raw), decode_render(target_raw)
+    require_web_only_target(previous)
     require_web_only_target(target)
     for resources, source, heads in ((previous, profile['previous_source_sha'], profile['from_schema_heads']),
                                      (target, profile['target_source_sha'], profile['to_schema_heads'])):
@@ -446,17 +431,16 @@ def prepare(previous_raw, target_raw, profile):
     release_materializer.resolve(previous)
     image_only = profile['schema'] == IMAGE_SCHEMA
     for job in [*old.values(), *new.values()]: immutable_job(job)
-    comparable = {name: comparable_predecessor(job, new[name]) for name, job in old.items()}
     if not image_only:
-        require(completion.fingerprint(comparable[MIGRATION]) != completion.fingerprint(new[MIGRATION]), 'UPGRADE_NEW_MIGRATION_REQUIRED')
-    old_migration, new_migration = without_images(comparable[MIGRATION]), without_images(new[MIGRATION])
+        require(completion.fingerprint(old[MIGRATION]) != completion.fingerprint(new[MIGRATION]), 'UPGRADE_NEW_MIGRATION_REQUIRED')
+    old_migration, new_migration = without_images(old[MIGRATION]), without_images(new[MIGRATION])
     for job in (old_migration, new_migration):
         require(type(job['spec'].get('backoffLimit')) is int and job['spec']['backoffLimit'] in (0, 2),
                 'UPGRADE_MIGRATION_CONTRACT_REJECTED')
         job['spec']['backoffLimit'] = 0
     require(old_migration == new_migration, 'UPGRADE_MIGRATION_EFFECT_CHANGED')
     for name in PRESERVED:
-        require(without_images(comparable[name]) == without_images(new[name]), 'UPGRADE_BOOTSTRAP_EFFECT_CHANGED')
+        require(without_images(old[name]) == without_images(new[name]), 'UPGRADE_BOOTSTRAP_EFFECT_CHANGED')
     result = copy.deepcopy(target)
     for index, resource in enumerate(result):
         if resource.get('kind') == 'Job' and resource['metadata']['name'] in (completion.JOBS if image_only else PRESERVED):
@@ -553,6 +537,7 @@ def schema_proof(state, mode, version):
 
 def verify_apply(state, resources, receipt, *, adoption_dossier=None, adoption_phase=None):
     """До первой rollout mutation проверяет genuine composite receipt, cluster/Jobs и exact target catalog."""
+    require_web_only_target(resources)
     if isinstance(receipt, dict) and receipt.get('origin') == completion.ADOPTION_ORIGIN:
         from bootstrap_migration_rollout import verify_apply as verify_adoption
         return verify_adoption(state, resources, receipt, adoption_dossier, adoption_phase)

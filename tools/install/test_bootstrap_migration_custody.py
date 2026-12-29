@@ -22,14 +22,12 @@ from test_deployment_profile import BUNDLED
 
 
 class MigrationCustodyTests(unittest.TestCase):
-    previous_profile = 'web-with-mattermost'
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         old, _, _, _, _ = fixture()
-        self.set_job_profile(old, self.previous_profile)
         self.old = old
         old[0]['metadata']['labels']['app.kubernetes.io/managed-by'] = 'kodex-install'
         old[0]['data']['release-lock.sha256'] = 'c' * 64
@@ -348,12 +346,15 @@ class MigrationCustodyTests(unittest.TestCase):
             target_render=target_path, target_render_sha256=completion.digest(raw), release_lock=lock_path,
             dossier=self.dossier_path, dossier_sha256=self.dossier_sha)
 
-    def test_migrated_adoption_refuses_retired_target_even_when_archive_matches(self):
-        target, args = self.adoption_inputs()
-        self.set_job_profile(target, self.previous_profile)
-        prior = completion.pinned_json(args.expected_custody, args.expected_custody_sha256)
-        with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
-            adoption.prepare_target(adoption.upgrade.decode_render(self.render_raw), target, prior)
+    def test_migrated_adoption_refuses_retired_profile_on_either_side(self):
+        for source in (False, True):
+            with self.subTest(source=source):
+                target, args = self.adoption_inputs()
+                archive = adoption.upgrade.decode_render(self.render_raw)
+                self.set_job_profile(archive if source else target, 'web-with-mattermost')
+                prior = completion.pinned_json(args.expected_custody, args.expected_custody_sha256)
+                with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
+                    adoption.prepare_target(archive, target, prior)
 
     def test_migrated_adoption_keeps_five_effects_and_prepares_only_observed_schema(self):
         target, args = self.adoption_inputs()
