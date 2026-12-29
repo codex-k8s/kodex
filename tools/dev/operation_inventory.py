@@ -303,7 +303,7 @@ PROFILES.update({
         "Оператор с правом читать резерв, создавать новые резервы, заменять проекцию и читать состояние брокера",
         "Мастер → Вход и сеть → Ключи установки → Подготовить смену, Сменить ключ, Сверить состояние",
         "secret-draft-keys rotate → bootstrap-secret-drafts.sh rotate",
-        "Настольный. До смены нужен проверенный резерв. Успех требует подтверждения брокера",
+        "Настольный. До смены нужны подтверждение текущей ревизии брокером и проверенный резерв. После замены требуется подтверждение новой ревизии",
         "test_portable_keys.py, [test_portable_keys_equivalence.py](#сверка-ключей-установки-в-мастере-и-cli), go test ./cmd/secret-draft-keys в secret-broker"),
     "возврат ключей": ("Сохранить, проверить и восстановить набор ключей черновиков при повторной установке",
         "Оператор с правом читать и создавать резерв и проекцию, читать состояние брокера",
@@ -1893,8 +1893,9 @@ PAIRS = {
                           (OBSERVATIONS + "test_session",)),
     "состояние служб": (RESULT, "Только сверка контроллера, включая замену команды Pod или UID Deployment и отказ",
                           (OBSERVATIONS + "test_controller",)),
-    "профиль установки": (RESULT, "Сравнение и сохранение YAML с внешними OIDC и TLS либо комплектным входом",
-                            (SETTINGS + "test_external", SETTINGS + "test_channel", SETTINGS + "test_reject_profile")),
+    "профиль установки": (RESULT, "Сохранение YAML с внешними OIDC и TLS либо комплектным входом, отказ для прежней ведомости",
+                            (SETTINGS + "test_external", SETTINGS + "test_channel", SETTINGS + "test_reject_profile",
+                             SETTINGS + "test_retired_release")),
     "канал": (RESULT, "Только подготовка ресурсов канала с комплектным входом, без переключения режима",
                  (SETTINGS + "test_channel", SETTINGS + "test_reject_profile")),
     "копия базы": (RESULT, "Создание локальной копии и сверка архива, без веб-заявки и пробы из мастера",
@@ -1927,8 +1928,9 @@ PAIRS = {
     "возврат ключей": (RESULT, "Сохранение, экспорт и восстановление на макете",
                         (KEYS + "test_check_backup_after_loss_of_projection",
                          KEYS + "test_preserve_export_restore_and_unacknowledged_rotation")),
-    "смена ключей": (RESULT, "Ротация и потеря ответа на макете",
-                      (KEYS + "test_preserve_export_restore_and_unacknowledged_rotation",)),
+    "смена ключей": (RESULT, "Ротация, потеря ответа и отказ до подтверждения исходной ревизии в модели API",
+                      (KEYS + "test_preserve_export_restore_and_unacknowledged_rotation",
+                       KEYS + "test_rotation_requires_acknowledged_source")),
     "подготовка пробы": (RESULT, "Побайтовая сверка пяти документов без применения",
                          tuple(DRILL + "test_" + name for name in ("pull", "backup", "restore", "readback", "approval"))),
     "учётная запись S3": (RESULT, "Файл плана переключения по снимку без применения", (DRILL + "test_s3",)),
@@ -1985,7 +1987,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.52.2", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.52.3", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
