@@ -129,6 +129,16 @@ check_secret_owner() {
     fail "existing Secret ownership mismatch: $namespace_name/$secret_name"
 }
 
+# Создаём только после успешного чтения без объекта. Ошибка доступа не означает отсутствие.
+read_secret_name() {
+  local namespace_name=$1 name=$2 existing
+  existing=$(kubectl -n "$namespace_name" get secret "$name" --ignore-not-found -o name 2>/dev/null) ||
+    fail "cannot verify presence of Secret: $namespace_name/$name"
+  [[ -z "$existing" || "$existing" == "secret/$name" ]] ||
+    fail "unexpected Secret identity: $namespace_name/$name"
+  printf '%s' "$existing"
+}
+
 label_secret() {
   jq --arg profile "$security_profile" '
     .metadata.labels["app.kubernetes.io/part-of"]="kodex" |
@@ -148,7 +158,8 @@ while IFS=$'\t' read -r secret_name dynamic; do
     continue
   fi
   if [[ "$dynamic" == true ]]; then
-    if ! kubectl -n "$namespace" get secret "$secret_name" >/dev/null 2>&1; then
+    existing_secret=$(read_secret_name "$namespace" "$secret_name")
+    if [[ -z "$existing_secret" ]]; then
       jq -n --arg namespace "$namespace" --arg name "$secret_name" '{
         apiVersion:"v1",kind:"Secret",
         metadata:{namespace:$namespace,name:$name,labels:{
@@ -159,6 +170,8 @@ while IFS=$'\t' read -r secret_name dynamic; do
       }' | kubectl create --field-manager=kodex-install -f - >/dev/null
     fi
     kubectl -n "$namespace" get secret "$secret_name" -o json | jq -e '
+      .metadata.labels["app.kubernetes.io/part-of"] == "kodex" and
+      .metadata.labels["app.kubernetes.io/managed-by"] == "internal-rpc-authority-publisher" and
       .type == "Opaque" and
       (.metadata.annotations["kodex.dev/secret-generation"] | test("^(0|[1-9][0-9]*)$"))
     ' >/dev/null || fail "dynamic authority Secret readback failed: $secret_name"
@@ -253,9 +266,12 @@ roots_digest=$(
     done
   } | sha256sum | awk '{print $1}'
 )
-if kubectl -n kodex-system get secret internal-rpc-authority-bootstrap-roots >/dev/null 2>&1; then
-  [[ "$(kubectl -n kodex-system get secret internal-rpc-authority-bootstrap-roots \
-    -o jsonpath='{.metadata.annotations.kodex\.dev/authority-bootstrap-roots-sha256}')" == "$roots_digest" ]] ||
+existing_secret=$(read_secret_name kodex-system internal-rpc-authority-bootstrap-roots)
+if [[ -n "$existing_secret" ]]; then
+  observed_digest=$(kubectl -n kodex-system get secret internal-rpc-authority-bootstrap-roots \
+    -o jsonpath='{.metadata.annotations.kodex\.dev/authority-bootstrap-roots-sha256}' 2>/dev/null) ||
+    fail 'cannot verify immutable authority bootstrap roots'
+  [[ "$observed_digest" == "$roots_digest" ]] ||
     fail 'immutable authority bootstrap roots differ from generated material'
 else
   roots_manifest="$temporary_directory/authority-bootstrap-roots.yaml"

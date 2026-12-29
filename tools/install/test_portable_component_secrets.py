@@ -56,16 +56,26 @@ if a[0]=="-n":
     assert ns in ("kodex-system","kodex-runtime","kodex-trust")
     if a[2:4]==["get","secret"]:
         path=store/(ns+"."+a[4])
+        denied=root/"deny-read"
+        if denied.exists() and denied.read_text()==a[4] and a[5:] in ([], ["--ignore-not-found","-o","name"]):
+            (root/"denied").touch()
+            print("synthetic-private-diagnostic", file=sys.stderr)
+            sys.exit(1)
+        if a[5:]==["--ignore-not-found","-o","name"]:
+            if path.exists():
+                emit("secret/"+a[4])
+            sys.exit(0)
         if not path.exists():
             sys.exit(1)
+        if a[4]=="internal-rpc-authority-bootstrap-roots" and a[6].startswith("jsonpath="):
+            emit(json.loads(path.read_bytes())["metadata"]["annotations"]["kodex.dev/authority-bootstrap-roots-sha256"])
         if a[5:]==["-o","json"]:
             obj=json.loads(path.read_bytes())
             if a[4]=="runtime-execution-client-tls" and (root/"reject").exists():
                 obj.pop("data")
                 (root/"incomplete").touch()
             emit(obj)
-        assert not a[5:]
-        emit("found")
+        raise AssertionError("Unexpected Secret read")
     assert a[2]=="create" and a[-3:-1]==["--dry-run=client","-o"] and a[-1] in ("yaml","json")
     secret = a[3:5]==["secret","generic"]
     assert secret or a[3]=="configmap"
@@ -137,7 +147,7 @@ def seed(root):
 
 
 def verify(self, valid):
-    # Один статический набор из штатного реестра. Доступ к NATS проверяется отдельно.
+    # Статическая и динамическая проекции из штатного реестра. Доступ к NATS проверяется отдельно.
     release = self.root / "release"
     scripts = release / "tools/install"
     scripts.mkdir(parents=True)
@@ -146,8 +156,11 @@ def verify(self, valid):
     for name in ("target_kubectl.py","load-env.sh","ensure_namespace.py","materialize-secrets.sh","reconcile-pull-docker-config.sh"):
         shutil.copy(source / name, scripts)
     registry = json.loads((source / "secret-projections.json").read_bytes())
-    registry["secrets"] = [s for s in registry["secrets"] if s["name"]=="kodex-image-registry-pull"]
-    self.assertEqual(len(registry["secrets"]),1)
+    dynamic = "internal-rpc-authority-stt-tts-service-issuer-key"
+    roots = "internal-rpc-authority-bootstrap-roots"
+    registry["secrets"] = [s for s in registry["secrets"] if s["name"] in ("kodex-image-registry-pull", dynamic)]
+    self.assertEqual(len(registry["secrets"]),2)
+    self.assertEqual([s["name"] for s in registry["secrets"] if s.get("dynamic")], [dynamic])
     (scripts / "secret-projections.json").write_text(json.dumps(registry))
     for name, body in (("reconcile-nats-runtime-users.sh",'[[ "$*" == "--material-directory $HOME/material" ]] && echo unchanged'),
                        ("materialize-nats-runtime-users.sh",
@@ -180,11 +193,50 @@ def verify(self, valid):
         # Реальная материализация делает десятки обращений к модели API.
         out = subprocess.run([launcher, "--env-file", valid, "--non-interactive", "--components", "secrets"],
                              env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=35)
-        self.assertNotIn(b"synthetic-private", out.stdout + out.stderr)
+        self.assertTrue(b"synthetic-private" not in out.stdout + out.stderr)
         return out
 
     with patch.object(panel,"INSTALL",launcher),patch.object(tempfile,"tempdir",str(self.root)):
         objects.mkdir(mode=0o700)
+        # Отказ в чтении не разрешает создание даже при наличии отдельного права create.
+        for denied in (dynamic, roots, "foreign"):
+            with self.subTest(denied=denied):
+                guard = self.root / "deny-read"
+                guard.write_text(denied)
+                private = self.root / ("blocked-" + denied)
+                private.mkdir(mode=0o700)
+                self.fill("Личный каталог журнала (0700)", private)
+                for channel in ("cli", "gui"):
+                    if denied == "foreign":
+                        # Подходящие тип и поколение не подтверждают владельца.
+                        target = objects / ("kodex-system." + dynamic)
+                        metadata = {"name":dynamic, "namespace":"kodex-system",
+                                    "annotations":{"kodex.dev/secret-generation":"0"},
+                                    "labels":{"app.kubernetes.io/part-of":"kodex",
+                                              "app.kubernetes.io/managed-by":"foreign"}}
+                        foreign = json.dumps(dict(kind="Secret", type="Opaque", data={}, metadata=metadata))
+                        target.write_text(foreign)
+                    if channel == "cli":
+                        failed = console()
+                        self.assertNotEqual(failed.returncode, 0)
+                        self.assertIn(b"dynamic authority Secret readback failed" if denied == "foreign"
+                                      else b"cannot verify presence of Secret", failed.stderr)
+                        partial = snapshot()
+                    else:
+                        self.assertIn("проекции закрытых данных", self.operation("plan"))
+                        self.assertEqual(self.operation("apply", "ok"), portable_operation.UNKNOWN)
+                        self.assertFalse(list(private.glob("*.done.json")))
+                        self.assertTrue(snapshot() == partial, "Resources before denied read differ")
+                    if denied == "foreign":
+                        self.assertTrue(target.read_text() == foreign)
+                    else:
+                        (self.root / "denied").unlink()
+                        self.assertFalse((objects / ("kodex-system." + denied)).exists(),
+                                         "Creation attempted after denied Secret read")
+                    objects.rename(self.root / (channel + "-" + denied))
+                    objects.mkdir(mode=0o700)
+                guard.unlink()
+        self.fill("Личный каталог журнала (0700)", folder)
         initial = [(material / name).read_bytes() for name in PULL]
         direct = console()
         self.assertEqual(direct.returncode,0,direct.stderr[-350:])
@@ -198,7 +250,10 @@ def verify(self, valid):
         self.assertIn("Установщик завершил",result)
         self.assertTrue(snapshot()==expected,"Secret projection differs")
         self.assertIn("Исполнитель подтвердил завершение",self.operation("status"))
-        self.assertTrue(expected["kodex-system.internal-rpc-authority-bootstrap-roots"]["immutable"])
+        self.assertTrue(expected["kodex-system." + roots]["immutable"])
+        issued = expected["kodex-system." + dynamic]
+        self.assertEqual(issued["data"], {})
+        self.assertEqual(issued["metadata"]["annotations"]["kodex.dev/secret-generation"], "0")
         self.assertEqual(set(expected["kodex-system.kodex-installation-ca"]["data"]),{"tls.crt","tls.key"})
         self.assertEqual(set(expected["kodex-trust.kodex-installation-ca"]["data"]),{"tls.crt"})
         self.assertEqual(set(expected["kodex-runtime.runtime-execution-client-tls"]["data"]),{"tls.crt","tls.key","ca.crt"})
@@ -219,6 +274,12 @@ def verify(self, valid):
         for previous in ("gui", "rejected-cli"):
             objects.rename(self.root / previous)
             objects.mkdir(mode=0o700)
+            # Перезапуск сохраняет активное поколение издателя и существующие корни.
+            issued["metadata"]["annotations"]["kodex.dev/secret-generation"] = "5"
+            issued["data"] = {"_generation": "NQ==", "proof": "cHJvb2Y="}
+            for name in (roots, dynamic):
+                key = "kodex-system." + name
+                (objects / key).write_text(json.dumps(expected[key]))
             if previous == "gui":
                 failed = console()
                 self.assertNotEqual(failed.returncode, 0)
@@ -229,5 +290,6 @@ def verify(self, valid):
                 self.assertEqual(self.operation("apply", "ok"), portable_operation.UNKNOWN)
                 self.assertFalse(list(folder.glob("*.done.json")))
                 self.assertTrue(snapshot() == incomplete, "Partial projection differs")
-            self.assertNotIn("kodex-system.kodex-external-s3", snapshot())
+            self.assertTrue("kodex-system.kodex-external-s3" not in snapshot())
+            self.assertTrue(snapshot()["kodex-system." + dynamic] == issued)
             (self.root / "incomplete").unlink()
