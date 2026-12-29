@@ -87,9 +87,16 @@ describe("каталог логических работ", () => {
         await vi.advanceTimersByTimeAsync(500);
         expect(verify).toHaveBeenCalledTimes(2);
         expect(catalog.items.value).toEqual([]);
+        const signal = verify.mock.calls[1]?.[1] as AbortSignal;
+        catalog.invalidate();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(verify).toHaveBeenCalledTimes(2);
+        expect(signal.aborted).toBe(false);
         denied.delete(target);
         expect(catalog.items.value).toEqual([work]);
         expect(catalog.total.value).toBe(1);
+        scope.stop();
+        expect(signal.aborted).toBe(true);
       } finally {
         scope.stop();
         vi.useRealTimers();

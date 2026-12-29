@@ -105,6 +105,9 @@ export function useLogicalWorks(
   const problem = shallowRef<AppProblem>();
   const ready = ref(false);
   let currentRequest: AbortController | undefined;
+  // Сверка запуска относится к владельцу и фильтрам каталога.
+  // Смена курсора и фоновое обновление списка не прерывают чтение графа.
+  let checks: AbortController | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let deferred = false;
   let deferredWindow = 0;
@@ -114,6 +117,8 @@ export function useLogicalWorks(
     deferred = false;
     deferredWindow = 0;
     currentRequest?.abort();
+    checks?.abort();
+    checks = undefined;
     clearTimeout(refreshTimer);
     refreshTimer = undefined;
     items.value = [];
@@ -250,8 +255,10 @@ export function useLogicalWorks(
       if (candidates.size && recheck) {
         for (const work of merged) {
           for (const ref of workRunRefs(work)) {
-            if (candidates.delete(ref) && denied?.has(ref))
-              recheck(ref, request.signal);
+            if (candidates.delete(ref) && denied?.has(ref)) {
+              checks ??= new AbortController();
+              recheck(ref, checks.signal);
+            }
           }
         }
       }
@@ -322,6 +329,8 @@ export function useLogicalWorks(
     if (typeof document !== "undefined")
       document.removeEventListener("visibilitychange", resume);
     currentRequest?.abort();
+    checks?.abort();
+    checks = undefined;
     clearTimeout(refreshTimer);
   });
   // Отказ точного чтения перекрывает уже выданную страницу. Размер исходной
