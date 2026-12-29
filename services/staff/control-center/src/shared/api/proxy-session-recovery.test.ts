@@ -179,6 +179,8 @@ it.each([
   "/projects/prj_fixture/runs/new?chat=1&targetType=AGENT&targetRef=agt_a",
   "/projects/prj_fixture/runs/new?chat=1&targetType=WORKFLOW&targetRef=wfl_z",
   "/chats/kodex?conversationRef=cnv_fixture",
+  "/chats/kodex?sharedChat=ses_fixture",
+  "/projects/prj_fixture?chatRoom=room_example",
   "/projects/prj_fixture/chats/assistant?conversationRef=cnv_fixture",
   "/runs/run_fixture?chat=1&sessionRef=ses_fixture",
   "/projects/prj_fixture/runs/run_fixture?chat=1&nodeRef=nod_fixture",

@@ -1,4 +1,4 @@
-import { appendChatReturn } from "../lib/chat-return";
+import { appendChatOverlayReturn, appendChatReturn } from "../lib/chat-return";
 
 // AuthOnly oauth2-proxy 7.15.3 отвечает plain 401 до BFF. Это не отзыв
 // browser family. Endpoint закреплён infra/management-surfaces/routes.yaml.
@@ -75,6 +75,7 @@ function returnPath(location: RecoveryContext["location"]): string {
     /^[a-z-]{1,48}$/.test(tab)
   )
     query.set("tab", tab);
+  appendChatOverlayReturn(input, query);
   appendChatReturn(path, input, query);
   const suffix = query.toString();
   return suffix ? `${path}?${suffix}` : path;

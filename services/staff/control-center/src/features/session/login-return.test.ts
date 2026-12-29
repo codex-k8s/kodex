@@ -16,6 +16,33 @@ function storageFixture() {
 }
 
 describe("Путь после входа", () => {
+  it.each([
+    "/chats/kodex?chatRoom=room_a-b_1",
+    "/chats/kodex?sharedChat=ses_thread",
+    "/projects/prj_fixture?chatRoom=list",
+    "/projects/prj_fixture/runs/run_fixture?chatRoom=room_example&chat=1",
+    "/chats/kodex?sharedChat=list",
+    "/chats/kodex?chatRoom=new",
+  ])("возвращает в выбранную беседу после входа (%s)", (path) => {
+    expect(safeLoginReturnPath(path + "&state=ignored&code=ignored")).toBe(
+      path,
+    );
+  });
+
+  it.each([
+    "chatRoom=room_a&chatRoom=room_b",
+    "sharedChat=ses_one&chatRoom=room_a",
+    "sharedChat=ses_one&sharedChat=ses_one",
+    "chatRoom=ses_one",
+    "sharedChat=room_a",
+    "sharedChat=new",
+    "chatRoom=room_a%2Fb",
+    "chatRoom=room_" + "a".repeat(124),
+    "sharedChat=https://outside.invalid",
+  ])("отбрасывает неоднозначную или неверную ссылку (%s)", (query) => {
+    expect(safeLoginReturnPath("/chats/kodex?" + query)).toBe("/chats/kodex");
+  });
+
   it("оставляет вкладку и ссылку на выбранный ресурс", () => {
     const path = "/integrations?section=grants&connectionRef=int_example_01";
     expect(safeLoginReturnPath(path + "&unknown=example#section-link")).toBe(

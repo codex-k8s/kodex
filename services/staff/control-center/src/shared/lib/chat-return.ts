@@ -44,3 +44,28 @@ export function appendChatReturn(
     result.set("targetRef", ref);
   }
 }
+
+// Общая беседа открывается поверх текущей страницы. Возвращаем только
+// один адрес окна. После входа доступ заново проверяет сервер.
+export function appendChatOverlayReturn(
+  input: URLSearchParams,
+  result: URLSearchParams,
+): void {
+  if (input.has("chatRoom") && input.has("sharedChat")) return;
+  const rooms = input.getAll("chatRoom");
+  const shared = input.getAll("sharedChat");
+  const room = rooms[0];
+  const session = shared[0];
+  if (
+    rooms.length === 1 &&
+    room &&
+    /^(?:list|new|room_[A-Za-z0-9_-]{1,123})$/.test(room)
+  )
+    result.set("chatRoom", room);
+  if (
+    shared.length === 1 &&
+    session &&
+    /^(?:list|ses_[A-Za-z0-9_-]{1,124})$/.test(session)
+  )
+    result.set("sharedChat", session);
+}
