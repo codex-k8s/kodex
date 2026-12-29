@@ -336,6 +336,53 @@ kubectl(){
             self.assertNotEqual(result.returncode,0)
             self.assertIn('assistant readback transport is invalid',result.stderr)
 
+    def test_release_seed_requires_confirmed_absence(self):
+        functions = TEXT[TEXT.index('ensure_seed_secret() {'):TEXT.index('preflight_recreated_resources() {')]
+        setup = r'''
+set -euo pipefail
+context=fixture
+namespace=kodex-system
+render_file="$temporary_directory/render.yaml"
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+kubectl(){
+  if [[ "$*" == "--context fixture -n kodex-system get secret/$target"* ]]; then
+    case "$reply" in
+      denied) printf 'private diagnostic\n' >&2; return 1 ;;
+      truncated) printf 'secret/%s\n' "$target"; return 1 ;;
+      foreign) printf 'secret/foreign\n' ;;
+      present) printf 'secret/%s\n' "$target" ;;
+      absent) [[ "$*" == *" --ignore-not-found -o name" ]] || return 1 ;;
+      *) exit 91 ;;
+    esac
+    return 0
+  fi
+  [[ "$*" == "--context fixture create "* ]] || exit 92
+  printf '%s\n' "$*" >>"$temporary_directory/calls"
+}
+'''
+        for mode in ('preflight', 'apply', 'upgrade'):
+            for reply in ('denied', 'truncated', 'foreign', 'present', 'absent'):
+                with self.subTest(mode=mode, reply=reply), tempfile.TemporaryDirectory() as directory:
+                    target = 'internal-rpc-authority-snapshot'
+                    root = Path(directory)
+                    (root/'render.yaml').write_text(yaml.safe_dump(dict(apiVersion='v1', kind='Secret',
+                        metadata=dict(namespace='kodex-system', name=target))))
+                    script = setup + functions + f'\nensure_seed_secret {target}\n'
+                    result = subprocess.run(['bash'], input=script, text=True, capture_output=True, timeout=5,
+                        env=dict(PATH=os.environ['PATH'], mode=mode, temporary_directory=directory,
+                                 target=target, reply=reply))
+                    calls = root/'calls'
+                    self.assertEqual(calls.exists(), reply == 'absent')
+                    self.assertEqual(result.returncode, 0 if reply in ('present', 'absent') else 42, result.stderr)
+                    self.assertNotIn('private diagnostic', result.stderr)
+                    self.assertNotIn('foreign', result.stderr)
+                    if calls.exists():
+                        flags = ' --dry-run=server' if mode == 'preflight' else ''
+                        self.assertEqual(calls.read_text().splitlines(), [
+                            f'--context fixture create{flags} --field-manager=kodex-install -f {root}/seed-{target}.yaml'])
+                        self.assertEqual(yaml.safe_load((root/f'seed-{target}.yaml').read_text()),
+                                         yaml.safe_load((root/'render.yaml').read_text()))
+
     def test_email_projection_upgrade_and_preflight_require_existing_without_seed(self):
         function='ensure_email_projection_secret() {'+TEXT.split('ensure_email_projection_secret() {',1)[1].split('\n}',1)[0]+'\n}'
         for mode,arguments in [('upgrade','()'),('preflight','(--existing-only)'),('apply','()')]:

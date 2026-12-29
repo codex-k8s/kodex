@@ -419,16 +419,21 @@ wait_job_terminal() {
 }
 
 ensure_seed_secret() {
-  local name=$1 seed="$temporary_directory/seed-$1.yaml"
-  if kubectl --context "$context" -n "$namespace" get "secret/$name" >/dev/null 2>&1; then
-    return
+  local name=$1 seed="$temporary_directory/seed-$1.yaml" existing
+  local create_arguments=()
+  [[ "$mode" != preflight ]] || create_arguments=(--dry-run=server)
+  existing=$(kubectl --context "$context" -n "$namespace" get "secret/$name" \
+    --ignore-not-found -o name 2>/dev/null) || fail "cannot verify release seed Secret: $name"
+  if [[ -n "$existing" ]]; then
+    [[ "$existing" == "secret/$name" ]] || fail "unexpected release seed Secret identity: $name"
+    return 0
   fi
   SECRET_NAME="$name" yq '
     select(.kind == "Secret" and .metadata.namespace == "kodex-system" and
       .metadata.name == strenv(SECRET_NAME))
   ' "$render_file" >"$seed"
   [[ -s "$seed" ]] || fail "release seed Secret is absent: $name"
-  kubectl --context "$context" create --field-manager=kodex-install -f "$seed" >/dev/null
+  kubectl --context "$context" create "${create_arguments[@]}" --field-manager=kodex-install -f "$seed" >/dev/null
 }
 
 ensure_email_projection_secret() {
@@ -436,20 +441,6 @@ ensure_email_projection_secret() {
   [[ "$mode" != upgrade ]] || projection_arguments=(--existing-only)
   python3 "$repository_root/tools/install/email_projection.py" \
     --render "$render_file" --context "$context" "${projection_arguments[@]}" "$@" || fail 'email projection bootstrap rejected'
-}
-
-preflight_seed_secret() {
-  local name=$1 seed="$temporary_directory/preflight-seed-$1.yaml"
-  if kubectl --context "$context" -n "$namespace" get "secret/$name" >/dev/null 2>&1; then
-    return
-  fi
-  SECRET_NAME="$name" yq '
-    select(.kind == "Secret" and .metadata.namespace == "kodex-system" and
-      .metadata.name == strenv(SECRET_NAME))
-  ' "$render_file" >"$seed"
-  [[ -s "$seed" ]] || fail "release seed Secret is absent: $name"
-  kubectl --context "$context" create --dry-run=server \
-    --field-manager=kodex-install -f "$seed" >/dev/null
 }
 
 preflight_recreated_resources() {
@@ -1077,8 +1068,8 @@ if [[ "$mode" == preflight ]]; then
   preflight_recreated_resources immutable-configmaps \
     'select(.kind == "ConfigMap" and .immutable == true)'
   preflight_recreated_resources jobs 'select(.kind == "Job")'
-  preflight_seed_secret internal-rpc-authority-restore-evidence
-  preflight_seed_secret internal-rpc-authority-snapshot
+  ensure_seed_secret internal-rpc-authority-restore-evidence
+  ensure_seed_secret internal-rpc-authority-snapshot
   ensure_email_projection_secret --dry-run
   printf 'Kodex platform deployment preflight completed\n'
   exit 0

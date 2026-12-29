@@ -195,6 +195,9 @@ def request(args, payload=None):
             return current.get(resource.split("/")[1])
         if resource == "job/"+JOB:
             return current[JOB]["status"]["succeeded"] if cmd[-1].startswith("jsonpath=") else current[JOB]
+        if resource in ("secret/internal-rpc-authority-restore-evidence", "secret/internal-rpc-authority-snapshot"):
+            assert cmd[1:] == ["--ignore-not-found", "-o", "name"]
+            return resource
         if resource.startswith("secret/") or resource == "secret" and "-o" not in cmd:
             return None
         if cmd == ["secret", "synthetic", "-o", "json"] and model["history"] == 1:
