@@ -255,12 +255,12 @@ if "cancel" in fixture:
             dict(op="replace", path="/spec", value=plan["afterSpec"]),
         ]:
             fail()
-        if a[8:] == ["--dry-run=server", "-o", "name"] and mode in ("deny-patch", "lost"):
+        if a[8:] == ["--dry-run=server", "-o", "name"] and mode in ("deny-patch", "lost", "accepted"):
             close["requests"].append("dry-run")
             (root / "responses").write_text(json.dumps(fixture))
-            if mode == "lost":
+            if mode in ("lost", "accepted"):
                 emit("deployment.apps/control-api-gateway")
-        elif a[8:] == ["-o", "name"] and mode == "lost":
+        elif a[8:] == ["-o", "name"] and mode in ("lost", "accepted"):
             intent = json.loads(Path(close["journal"]).read_text().splitlines()[-1])
             if not intent.pop("at") or intent != dict(type="INTENT", step="apply", beforeResourceVersion=metadata["resourceVersion"]):
                 fail()
@@ -269,6 +269,8 @@ if "cancel" in fixture:
                             generation=metadata["generation"] + 1)
             deployment["spec"] = operations[4]["value"]
             (root / "responses").write_text(json.dumps(fixture))
+            if mode == "accepted":
+                emit("deployment.apps/control-api-gateway")
         else:
             fail()
         print("private-diagnostic", file=sys.stderr)

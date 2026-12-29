@@ -1736,8 +1736,8 @@ SERVICE_MODE = "test_portable_service_mode_equivalence.ServiceModeEquivalence."
 PAIRS = {
     "маршруты": (RESULT, "Цикл online, PostgreSQL 18 и Vue SSR списка заявок и диалога решения. Потеря ответа, истечение свидетельства, права и отказ TLS. HTTP смоделирован, без живой публикации",
                   ("test_portable_registration_equivalence.Registration.test_verification_and_expiry",)),
-    "обслуживание": (PREFLIGHT, "Версия обслуживания из SSR Control Center в capture/verify очереди, её смена и снятие режима. Мастер и CLI на модели Kubernetes и БД проверяют план закрытия API перед миграцией истории файлов, отказ в изменении и сверку после потери ответа. Без переключения трафика и ротации",
-                    (SERVICE_MODE + "test_version", SERVICE_MODE + "test_close")),
+    "обслуживание": (RESULT, "Версия обслуживания из SSR Control Center в capture/verify очереди. Закрытие API до CLOSED в CLI и мастере на модели Kubernetes и БД. Проверены отказ, успешная запись и потеря ответа, однократное применение и повторная сверка. Без открытия трафика и ротации",
+                    (SERVICE_MODE + "test_version", SERVICE_MODE + "test_close", SERVICE_MODE + "test_close_ack")),
     "чистка установки": (RESULT, "Одинаковые инвентаризация, план и DELETE одной службы на локальной модели HTTPS. Отмена, отказ доступа, дрейф версии, исключение пространства и сверка после потери ответа. Без удаления томов и образов",
                           ("test_portable_cleanup_equivalence.Cleanup.test_workload",)),
     "запуск мастера": (RESULT, "Оба входа install.sh в изоляции, построение реального плана одного выпуска и сравнение всей квитанции. Отказ при подмене SHA. Без подключения к кластеру и установки",
@@ -1772,7 +1772,7 @@ PAIRS = {
                      (CATALOG + "test_cleanup",)),
     "сборка образа": (PREFLIGHT, "Диагностика отказа допуска для точной сборки и счётчики отчёта интерфейса через Vue SSR. Без запуска сборки, решения владельца и браузера",
                       ("test_portable_admission_equivalence.AdmissionEquivalence.test_build_report",)),
-    "диагностика": (PREFLIGHT, "Общие поля 50 наблюдений в модели ответа BuildKit и модуль выбора команд PWA. Отказ при замене дайджеста, повреждении списка или отсутствии доступа. Без браузера и реальной сборки",
+    "диагностика": (RESULT, "Скрипт проверки и image-tool-inventory на изолированной файловой системе, сверка 50 наблюдений в Vue SSR, отказ при смене образа и без права чтения. Kubernetes и BuildKit смоделированы, найденные команды проверены отдельно на модели",
                     (RUNTIME + "test_inventory",)),
     "данные очереди": (RESULT, "Перемотка двух ревизий Git с тремя заданиями, равенство квитанций, отмена, отказ доступа и смена очереди на модели Kubernetes и SQL",
                        (RUNTIME + "test_queue",)),
@@ -1802,7 +1802,7 @@ PAIRS = {
                                (RECOVERY + "test_restore",)),
     "переход исполнителей": (RESULT, "Привязка политики роли, точный патч, отмена, потеря ответа, сверка и повтор без второй записи",
                              (ROLE + "test_role", ROLE + "test_lost_role")),
-    "выдача полномочий": (PREFLIGHT, "План ключей издателя очистки и отказ при неизменяемом доверии. Без активации роли",
+    "выдача полномочий": (RESULT, "Ключ и доступ издателя. CLI и Tk на независимых PostgreSQL 18 с реальной SQL-миграцией, SCRAM и сменой роли. Продолжение после потери ответа Secret, повтор без нового пароля. Модель Kubernetes, без оркестрации migration и assets",
                          (TRUST_DELIVERY + "test_issuer",)),
     "доставка доверия": (RESULT, "Смена образа издателя в шлюзе, точный PATCH, сверка после потери ответа и перезапуска мастера. Отказ при подмене Deployment, образа Pod и исполняемого файла. Kubernetes смоделирован",
                         (TRUST_DELIVERY + "test_sidecar",)),
@@ -1859,9 +1859,9 @@ PAIRS = {
                           (MAINTENANCE + "test_cancel",)),
     "управление миграцией": (RESULT, "План legacy и сверка RESERVATION_NOT_APPLIED после намерения без создания Job",
                                (MAINTENANCE + "test_migration", MAINTENANCE + "test_inspect")),
-    "миграция профиля": (PREFLIGHT, "Только план sentry-observability до отказа на чтении кластера. Без запуска Job",
+    "миграция профиля": (RESULT, "sentry-observability 044→045. Независимые планы, проверка соединения, остановка, применение, смена образов пяти компонентов и возврат служб с закрытым внешним API. Kubernetes, Job и ответы БД смоделированы",
                           (MAINTENANCE + "test_bounded",)),
-    "миграция с резервом": (PREFLIGHT, "Только план workspace-backup до отказа на чтении кластера. Без проверки прав БД",
+    "миграция с резервом": (RESULT, "workspace-backup 015→028 при отсутствии потребителей резерва. Проверка соединения, остановка, применение, отказ при изменении прав чтения и возврат двух реплик. Kubernetes, Job и ответы БД смоделированы",
                              (MAINTENANCE + "test_backup",)),
     "ремонт миграции": (RESULT, "Каталог прав артефактов при переходе 049→050 на исходниках со схемами по 051. Потеря ответа после создания Job, сверка исходного намерения без повтора. На текущей схеме переход отклонён. Kubernetes, Docker и БД смоделированы",
                          (MAINTENANCE + "test_repair", MAINTENANCE + "test_repair_current_head",
@@ -1975,7 +1975,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.50.0", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.51.0", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "

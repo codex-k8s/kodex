@@ -86,6 +86,9 @@ class ServiceModeEquivalence(ObservationSandbox, unittest.TestCase):
     def test_close(self):
         self.sandbox(__file__, "close", control.CLIENT, ["--tmpfs", "/srv"], release_files=control.RELEASE_FILES)
 
+    def test_close_ack(self):
+        self.sandbox(__file__, "close-ack", control.CLIENT, ["--tmpfs", "/srv"], release_files=control.RELEASE_FILES)
+
     def verify_version(self):
         version = (1 << 53) - 2
         states = [(True, version), (False, version), (True, version + 2), (True, 0),
@@ -124,10 +127,11 @@ class ServiceModeEquivalence(ObservationSandbox, unittest.TestCase):
             self.assertEqual(receipt.read_bytes(), original)
 
 
-    def verify_close(self):
+    def verify_close(self, acknowledged):
         # Одна и та же синтетическая цель закрытия и отмены. Для создания плана
         # обеим сторонам предъявляется состояние до изменения Deployment.
         gui = control.ControlEquivalence()
+        gui.case = "close-ack" if acknowledged else "close"
         gui.init_release()
         revision = gui.cli(["git", "rev-parse", "HEAD"]).strip()
         api = json.loads(gui.cli(["node", "--input-type=module", "-e", control.CLOSED_API, revision, CONTEXT, uid(1)]))
@@ -184,7 +188,7 @@ class ServiceModeEquivalence(ObservationSandbox, unittest.TestCase):
             digest = control.panel.fingerprint(actual)
             apply = [*cli, "apply", *inputs, "--approved-plan-sha", digest]
             group = operation.Scope("maintenance-api-close-apply", uid(1), digest)
-            deployment = self.close_attempts(gui, apply, status, responses, actual, group, recorded, journal)
+            deployment = self.close_attempts(gui, apply, status, responses, actual, group, recorded, journal, acknowledged)
             desktop = self.events(recorded)
 
             # Подмена цели после успешной сверки не должна продлить прежнее подтверждение.
@@ -201,7 +205,7 @@ class ServiceModeEquivalence(ObservationSandbox, unittest.TestCase):
 
         gui.open_tool("Миграции и остановка служб…", CONTEXT, CONFIG, compare, "Выпуск")
 
-    def close_attempts(self, gui, apply, status, responses, plan, group, recorded, journal):
+    def close_attempts(self, gui, apply, status, responses, plan, group, recorded, journal, acknowledged):
         fixture = BASE / "responses"
         digest = control.panel.fingerprint(plan)
 
@@ -226,7 +230,7 @@ class ServiceModeEquivalence(ObservationSandbox, unittest.TestCase):
             receipt = operation.prior(gui.directory, group)
             self.assertEqual(receipt["state"], resolution)
             self.assertEqual(receipt["attempt"], attempt)
-            if resolution == "STARTED":
+            if resolution in operation.UNRESOLVED:
                 self.assertNotIn("proof", receipt)
             else:
                 self.assertEqual(receipt["proof"], operation.digest(observation))
@@ -236,15 +240,24 @@ class ServiceModeEquivalence(ObservationSandbox, unittest.TestCase):
         gui.invoke("apply", False)
         self.assertIsNone(operation.prior(gui.directory, group))
         self.assertFalse(recorded.exists())
-        for mode, expected, resolution in (("deny-patch", "BEFORE", "NOT_APPLIED"), ("lost", "CONVERGING", "STARTED")):
-            # Право чтения есть. В первом случае сервер отклоняет проверку права
-            # изменения, во втором применяет запрос и теряет ответ.
+        delivery = "accepted" if acknowledged else "lost"
+        for mode, expected, resolution in (("deny-patch", "BEFORE", "NOT_APPLIED"), (delivery, "CONVERGING", "PENDING" if acknowledged else "STARTED")):
+            # После отказа в пробном изменении сервер применяет запрос. Наличие ответа
+            # на PATCH само по себе ещё не означает, что все реплики остановлены.
             gui.mode(mode)
             trace = ["dry-run"] if mode == "deny-patch" else ["dry-run", "patch"]
             results = []
             for path in (journal, recorded):
                 write(fixture, dict(responses, close=dict(plan=plan, journal=str(path), requests=[])))
-                if path == journal:
+                if mode == "accepted":
+                    if path == journal:
+                        result = json.loads(gui.cli(apply))
+                        self.assertEqual(result["state"], "CONVERGING")
+                        self.assertEqual(result["maintenanceID"], plan["maintenanceID"])
+                    else:
+                        select("apply")
+                        self.assertIn("CONVERGING", gui.invoke("apply", True))
+                elif path == journal:
                     error = json.loads(gui.cli(apply, ok=False))
                     self.assertEqual(error["status"], "FAIL_OR_UNKNOWN")
                     self.assertEqual(error["code"], "COMPONENT_API_MAINTENANCE_OPERATION_FAILED_OR_UNKNOWN")
@@ -267,9 +280,12 @@ class ServiceModeEquivalence(ObservationSandbox, unittest.TestCase):
                 self.assertEqual(current["spec"], plan["afterSpec"])
                 self.assertEqual(current["metadata"]["annotations"], plan["afterAnnotations"])
                 intent = dict(type="INTENT", step="apply", beforeResourceVersion=plan["beforeResourceVersion"])
-                self.assertEqual(events[-2:], [intent, dict(type="UNKNOWN", step="apply")])
+                if acknowledged:
+                    self.assertEqual(events[-2:], [intent, result])
+                else:
+                    self.assertEqual(events[-2:], [intent, dict(type="UNKNOWN", step="apply")])
             receipt = operation.prior(gui.directory, group)
-            self.assertEqual(receipt["state"], "STARTED")
+            self.assertEqual(receipt["state"], "STARTED" if mode == "deny-patch" else resolution)
             self.assertEqual(receipt["evidence"], operation.witness(recorded))
             attempt = receipt["attempt"]
             self.assertIn(attempt, gui.invoke("receipt"))
@@ -295,7 +311,7 @@ class ServiceModeEquivalence(ObservationSandbox, unittest.TestCase):
         desktop = self.events(recorded)
         self.assertEqual(desktop, self.events(journal))
         self.assertEqual([row["state"] for row in desktop if row["type"] == "OBSERVED"],
-                         ["BEFORE", "CONVERGING", "CLOSED"])
+                         ["BEFORE"] + ["CONVERGING"] * (2 if acknowledged else 1) + ["CLOSED"])
         self.assertEqual(json.loads(fixture.read_bytes()), model)
         for path in gui.directory.iterdir():
             if path.is_file():
@@ -333,8 +349,8 @@ if __name__ == "__main__":
         raise SystemExit("Isolated fixture required")
     if sys.argv[1] == "version":
         ServiceModeEquivalence().verify_version()
-    elif sys.argv[1] == "close":
-        ServiceModeEquivalence().verify_close()
+    elif sys.argv[1] in ("close", "close-ack"):
+        ServiceModeEquivalence().verify_close(sys.argv[1] == "close-ack")
     else:
         raise SystemExit("Unexpected case")
     print("PASS")

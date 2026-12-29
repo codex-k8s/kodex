@@ -40,7 +40,7 @@ class InventoryTest(unittest.TestCase):
         cases = set(index["состав установки"][2])
         shared = set(index["материалы"][2])
         self.assertTrue(shared < cases)
-        self.assertEqual(index["миграция с резервом"][0], PREFLIGHT)
+        self.assertEqual(index["миграция с резервом"][0], RESULT)
         self.assertTrue(cases.isdisjoint(index["миграция с резервом"][2]))
         rows = outcomes(index, cases - shared, set())
         self.assertEqual(rows["состав установки"]["state"], "NOT RUN")
