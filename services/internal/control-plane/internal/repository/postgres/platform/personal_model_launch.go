@@ -89,6 +89,9 @@ func validatePersonalRuntimePreferences(ctx context.Context, tx pgx.Tx, provider
 	if err != nil {
 		return err
 	}
+	if runtimecontract.IsLocalModelProviderURL(configuration.BaseURL) {
+		return errs.ErrConflict
+	}
 	preferences, err := runtimecontract.ParseConfigOverlay(overlay)
 	if err != nil {
 		return errs.ErrInvalid

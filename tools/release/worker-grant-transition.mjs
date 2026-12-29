@@ -236,9 +236,9 @@ async function main(args) {
     const file = lstatSync(options["--handoff-proof"]);
     requireValue(file.isFile() && (file.mode & 0o077) === 0 && file.size > 0 && file.size <= 1 << 20, "PRIVATE_HANDOFF_PROOF_REQUIRED");
     const proof = JSON.parse(readFileSync(options["--handoff-proof"], "utf8"));
-    const { verifyLeaderHandoff, describePodProcesses } = await import("./runtime-leader-handoff.mjs");
+    const { verifyLeaderHandoff, handoffProcesses } = await import("./runtime-leader-handoff.mjs");
     snapshot.leaderUID = get("lease", "runtime-controller-leader").spec.holderIdentity;
-    snapshot.podDetails = pods.map(describePodProcesses);
+    snapshot.podDetails = handoffProcesses(snapshot.pods, get, kubectl);
     snapshot.activeJobs = JSON.parse(kubectl(["--namespace", "kodex-runtime", "get", "jobs", "-o", "json"])).items
       .filter((job) => !job.status?.conditions?.some((item) => ["Complete", "Failed"].includes(item.type) && item.status === "True")).length;
     verifyLeaderHandoff(proof, snapshot);

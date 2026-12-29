@@ -100,11 +100,10 @@ FROM control_plane.integration_definitions WHERE stable_key='mattermost'`, conne
 		ConnectionRef: connectionRef, ExternalTeamRef: "team-ref", ExternalChannelRef: "channel-ref", ExternalUserDigest: digest,
 		ExternalEventRef: "wrong-event", ExternalPostRef: "wrong-reply", ExternalRootPostRef: "another-question",
 		GateRef: gateRef, RunRef: runRef, ExpectedGateVersion: 1, Decision: "APPROVE", Message: "Approved"}
-	send := func(key string) error {
-		_, err := service.Execute(ctx, command.Command{Kind: command.AcceptInteractionMessage, Principal: acceptor, Mutation: value.Mutation{IdempotencyKey: key}, Payload: reply})
-		return err
+	send := func(key string, sourceVersion int64) (command.Result, error) {
+		return service.Execute(ctx, command.Command{Kind: command.AcceptInteractionMessage, Principal: acceptor, Mutation: value.Mutation{IdempotencyKey: key, ExpectedVersion: &sourceVersion}, Payload: reply})
 	}
-	if err := send("mm-workflow-wrong-thread"); !errors.Is(err, errs.ErrNotFound) {
+	if _, err := send("mm-workflow-wrong-thread", connection.Version); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("expected no gate for another thread, got %v", err)
 	}
 	gate, err := service.GetOwnerGate(ctx, owner, gateRef)
@@ -112,14 +111,74 @@ FROM control_plane.integration_definitions WHERE stable_key='mattermost'`, conne
 		t.Fatal("unmatched reply changed gate")
 	}
 	reply.ExternalEventRef, reply.ExternalPostRef, reply.ExternalRootPostRef = "correct-event", "correct-reply", "question"
+	if _, err := send("mm-workflow-stale-listener", version); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("stale listener resolved current gate: %v", err)
+	}
+	gate, err = service.GetOwnerGate(ctx, owner, gateRef)
+	if err != nil || gate.State != "OPEN" || gate.Version != 1 {
+		t.Fatal("stale listener changed gate")
+	}
+	reply.ExpectedGateVersion = 2
+	if _, err := send("mm-workflow-future-open", connection.Version); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("expected a version mismatch for an open gate, got %v", err)
+	}
+	reply.ExpectedGateVersion = 1
 	for _, key := range []string{"mm-workflow-approve", "mm-workflow-replay"} {
-		if err := send(key); err != nil {
+		if _, err := send(key, connection.Version); err != nil {
 			t.Fatalf("gate decision %s: %v", key, err)
 		}
 	}
 	gate, err = service.GetOwnerGate(ctx, owner, gateRef)
 	if err != nil || gate.State != "APPROVED" || gate.Version != 2 {
 		t.Fatal("expected one approved transition")
+	}
+	if _, err := send("mm-workflow-approve", version); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("stale listener replayed an accepted event: %v", err)
+	}
+
+	// Новое сообщение относится к той же ветке. Версия хранится в исходном вопросе бота.
+	reply.ExternalEventRef, reply.ExternalPostRef = "late-event", "late-reply"
+	reply.RunRef = "another-run"
+	if _, err := send("mm-workflow-other-run", connection.Version); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("expected rejection for a different run, got %v", err)
+	}
+	reply.RunRef = runRef
+	reply.ExpectedGateVersion = 0
+	if _, err := send("mm-workflow-missing-version", connection.Version); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("expected rejection for a missing gate version, got %v", err)
+	}
+	reply.ExpectedGateVersion = 3
+	if _, err := send("mm-workflow-future-closed", connection.Version); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("expected rejection for a future gate version, got %v", err)
+	}
+	reply.ExpectedGateVersion = 1
+	if _, err := send("mm-workflow-old-source", version); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("stale listener acknowledged a late reply: %v", err)
+	}
+	for _, attempt := range []struct{ key, outcome string }{
+		{"mm-workflow-late", "STALE"},
+		{"mm-workflow-late", "STALE"},
+		{"mm-workflow-late-replay", "DUPLICATE"},
+	} {
+		result, err := send(attempt.key, connection.Version)
+		if got := stringMap(result.Runtime, "outcome"); err != nil || got != attempt.outcome {
+			t.Fatalf("expected %s for late reply, got %s: %v", attempt.outcome, got, err)
+		}
+	}
+	var receipts, acknowledgements int
+	err = pool.QueryRow(ctx, `SELECT count(DISTINCT r.id), count(d.id)
+FROM control_plane.interaction_message_receipts r
+LEFT JOIN control_plane.interaction_deliveries d ON d.acceptance_receipt_id=r.id
+    AND d.capability_key='mattermost.acknowledgements' AND d.message_key='MATTERMOST_GATE_STALE'
+    AND d.target_root_post_ref='question'
+WHERE r.organization_id=$1::uuid AND r.external_event_digest=$2 AND r.outcome='STALE'`,
+		current.organizationID, interactionDigest(connectionRef, reply.ExternalEventRef)).Scan(&receipts, &acknowledgements)
+	if err != nil || receipts != 1 || acknowledgements != 1 {
+		t.Fatalf("expected one stale reply and acknowledgement, got %d/%d: %v", receipts, acknowledgements, err)
+	}
+	gate, err = service.GetOwnerGate(ctx, owner, gateRef)
+	if err != nil || gate.State != "APPROVED" || gate.Version != 2 {
+		t.Fatal("late reply changed the resolved gate")
 	}
 	result := claimAndCompleteRun(t, ctx, service, worker, runRef, "mm-workflow-callback", false)
 	if result.Run == nil || result.Run.State != "SUCCEEDED" {

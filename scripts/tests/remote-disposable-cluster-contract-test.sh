@@ -238,8 +238,15 @@ cat >"$fixture_root/infra/teleport/bootstrap.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >>"${KODEX_TEST_TELEPORT_ROUTE_COMMAND_LOG:?}"
-[[ "$*" == *'--mode apply'* || "$*" == *'--mode readback'* ]]
 [[ -f ${KUBECONFIG:?} ]]
+case "$*" in
+  *'--mode inventory'*)
+    [[ "${KODEX_TEST_ROUTE_CONFLICT:-}" != true ]] || exit 78
+    printf '%064d\n' 42 ;;
+  *'--mode apply'*) [[ "$*" == *"--preserve-existing --reviewed-route-sha256 $(printf '%064d' 42)"* ]] ;;
+  *'--mode readback'*) ;;
+  *) exit 79 ;;
+esac
 EOF
 cat >"$fixture_root/dev.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -326,6 +333,18 @@ rm -f -- "$checkout_env"
 jq -n --arg ca_sha256 "$ca_sha256" '{version:1,
   clusterUID:"11111111-1111-1111-1111-111111111111",
   apiEndpoint:"https://127.0.0.1:6443",caSHA256:$ca_sha256}' >"$marker_file"
+for action in up teleport; do
+  : >"$teleport_route_command_log"
+  if KODEX_TEST_ROUTE_CONFLICT=true "$fixture_root/tools/dev/remote-dev.sh" "$action" \
+    --env-file "$env_file" --expected-sha "$expected_sha" >/dev/null 2>&1; then
+    fail 'remote command accepted a conflicting Teleport release'
+  fi
+  rg -Fq -- '--mode inventory' "$teleport_route_command_log" ||
+    fail 'remote command did not inspect the existing Teleport route'
+  [[ ! -s "$teleport_host_command_log" && ! -s "$remote_command_log" ]] ||
+    fail 'remote command mutated the host or applications before checking the route'
+done
+: >"$teleport_route_command_log"
 "$fixture_root/tools/dev/remote-dev.sh" up --env-file "$env_file" \
   --expected-sha "$expected_sha" >/dev/null
 rg -F -- '--cluster-marker /var/lib/kodex-dev/cluster-identity.json' \
@@ -417,6 +436,8 @@ if rg -n 'KODEX_REMOTE_KUBECONFIG|k3s/k3s\.yaml.*kodex-dev-remote' \
   "$repository_root/tools/dev/remote-dev.sh" >/dev/null; then
   fail 'remote flow retains a permanent operator kubeconfig'
 fi
+# Сверяем строки исходного сценария с буквальными именами переменных.
+# shellcheck disable=SC2016
 for teleport_ownership_contract in \
   'infra/teleport/bootstrap-host.sh' \
   'infra/teleport/bootstrap.sh' \
@@ -425,6 +446,8 @@ for teleport_ownership_contract in \
   rg -Fq -- "$teleport_ownership_contract" "$repository_root/tools/dev/remote-dev.sh" ||
     fail "host-owned Teleport orchestration is absent: $teleport_ownership_contract"
 done
+# Сверяем строки исходного сценария с буквальными именами переменных.
+# shellcheck disable=SC2016
 for teleport_tls_contract in \
   'Environment=SSL_CERT_FILE=/var/lib/teleport/certs/trust-bundle.pem' \
   'SSL_CERT_FILE="$trust_bundle_file" tctl "$@"' \
@@ -462,6 +485,8 @@ teleport_fixture_directory=$temporary_directory/teleport
 data_directory=$teleport_fixture_directory/data
 kubeconfig=$teleport_fixture_directory/source-kubeconfig
 teleport_kubeconfig=$data_directory/kubeconfig
+# Переменную читает подключённая ниже функция рендера.
+# shellcheck disable=SC2034
 kube_cluster_name=kodex-dev
 mkdir -p "$data_directory"
 cat >"$kubeconfig" <<'EOF'
@@ -483,6 +508,8 @@ users:
       token: fixture
 EOF
 # shellcheck disable=SC1090
+source <(extract_teleport_function render_teleport_kubeconfig)
+# shellcheck disable=SC1090
 source <(extract_teleport_function install_teleport_kubeconfig)
 install_teleport_kubeconfig
 yq -e '
@@ -496,6 +523,8 @@ yq -e '
 yq -e '.clusters[0].name == "default" and ."current-context" == "default"' \
   "$kubeconfig" >/dev/null || fail 'host Teleport mutated the root-owned source kubeconfig'
 
+# Сверяем строки исходного сценария с буквальными именами переменных.
+# shellcheck disable=SC2016
 for marker_contract in \
   'create_cluster_marker' \
   'sudo -n install -m 0600 -o root -g root "$temporary_marker" "$cluster_marker"' \

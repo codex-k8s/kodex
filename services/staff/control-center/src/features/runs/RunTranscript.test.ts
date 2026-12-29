@@ -1519,6 +1519,62 @@ describe("RunTranscript: managed инструменты", () => {
       }
     },
   );
+  it.each([
+    [
+      "WORKFLOW_CATALOG_INPUT_INVALID",
+      "исправьте запрос",
+      "correct the request",
+    ],
+    ["WORKFLOW_CATALOG_PIN_CONFLICT", "исходный запуск", "original run"],
+    [
+      "WORKFLOW_CATALOG_ACCESS_UNAVAILABLE",
+      "Проверьте права",
+      "Check agent permissions",
+    ],
+    ["WORKFLOW_CATALOG_REQUEST_REJECTED", "указатель страницы", "page cursor"],
+    [
+      "WORKFLOW_CATALOG_READ_UNAVAILABLE",
+      "доступность сервиса",
+      "service availability",
+    ],
+    [
+      "TOOL_UNAVAILABLE",
+      "не запускайте процесс повторно",
+      "avoid launching it again",
+    ],
+  ])("объясняет отказ каталога %s в истории", async (code, ru, en) => {
+    for (const [locale, text] of [
+      ["ru", ru],
+      ["en", en],
+    ] as const) {
+      const html = await render(
+        "get_workflow_catalog",
+        {},
+        locale,
+        code,
+        "FAILED",
+      );
+      expect(html).toContain(text);
+      expect(html).toContain(code);
+      expect(
+        await render("read_file", {}, locale, code, "FAILED"),
+      ).not.toContain(text);
+    }
+  });
+  it("показывает исчерпание попыток только по подтверждённому признаку", async () => {
+    for (const catalogBlocked of [true, false, "true"]) {
+      const html = await render(
+        "get_workflow_catalog",
+        { catalogBlocked },
+        "ru",
+        "WORKFLOW_CATALOG_READ_UNAVAILABLE",
+        "FAILED",
+      );
+      expect(html.includes("Повтор этого запроса остановлен")).toBe(
+        catalogBlocked === true,
+      );
+    }
+  });
   it.each(["read_file", "read_task_session", "get_workflow_catalog"])(
     "%s оставляет завершённую metadata-квитанцию только в закрытых деталях",
     async (tool) => {

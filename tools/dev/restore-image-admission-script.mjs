@@ -13,7 +13,7 @@ export const RESTORE_PINS = Object.freeze({
   baselineDataSHA256: '73c2e05e14b769fa9a4bb39ce7c9ffff63aa37ccee59f21edee17ba6bdba44f1',
 });
 export const TRACE_SHA256 = '8fcdcfda8893f2f8e54ecf8f7d828eedec0d4ace0e26db1dc279adb59d50e298';
-const SQL_SHA256 = '9c147119d49fbf24279ef52affecd9fcd3a9bdc113665bc804a7cb80c6e36ec4';
+const SQL_SHA256 = '7d1980b090466424662b6c524fb43ecb79be70748274b9f1f787b209503e3663';
 const namespace = 'kodex-system', id = '320b1cbe46eb01e9908e39eb630a27b2';
 const check = (value, code) => { if (!value) throw new Error(code); };
 

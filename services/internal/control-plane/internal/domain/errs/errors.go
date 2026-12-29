@@ -2,7 +2,10 @@
 // Package errs задаёт стабильные классы ошибок control-plane и закрытые диагностические обёртки, сохраняющие причины без отражения закрытых данных.
 package errs
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // ArtifactPurgeReconciliationReason identifies unresolved manual custody without object locators.
 // ArtifactPurgeReconciliationReason обозначает незавершённую manual custody без object locators.
@@ -41,6 +44,10 @@ var (
 	// ErrForbidden classifies denied authority for an operation; wrapping must preserve its identity without exposing private policy diagnostics.
 	// ErrForbidden классифицирует отказ в полномочии на операцию; обёртка должна сохранять идентичность ошибки, не раскрывая закрытую диагностику политики.
 	ErrForbidden = errors.New("forbidden")
+
+	// ErrSupportViewChanged refuses a request whose view no longer matches the verified session.
+	// ErrSupportViewChanged отклоняет запрос, просмотр которого больше не соответствует проверенной сессии.
+	ErrSupportViewChanged = fmt.Errorf("%w: support view changed", ErrForbidden)
 	// ErrNotFound classifies an unavailable resource in the current read boundary; the sentinel itself does not distinguish absence from intentionally hidden resources.
 	// ErrNotFound классифицирует недоступный ресурс в текущей границе чтения; сама ошибка не различает отсутствие и намеренно скрытый ресурс.
 	ErrNotFound = errors.New("not found")

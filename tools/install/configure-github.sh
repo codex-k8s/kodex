@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset GH_TOKEN GITHUB_TOKEN KODEX_GITHUB_OWNER_PAT KODEX_GITHUB_ARC_TOKEN
+unset -v "${!GIT_@}"
+export GH_HOST=github.com
 
 fail() {
   printf 'Kodex GitHub configuration failed: %s\n' "$*" >&2
@@ -9,7 +12,7 @@ fail() {
 usage() {
   printf '%s\n' \
     "Usage: $0 --context <exact-context> --mode apply|readback" \
-    '  --owner-pat-file <path> --workflow-sha-file <path>' \
+    '  --owner-pat-file <path> --workflow-sha-file <path> [--expected-workflow-sha <sha>]' \
     '  --registry-docker-config-file <path> --owner-actor-id-file <path>' >&2
 }
 
@@ -17,6 +20,7 @@ context=""
 mode=""
 owner_pat_file=""
 workflow_sha_file=""
+expected_workflow_sha=""
 registry_docker_config_file=""
 owner_actor_id_file=""
 while (($# > 0)); do
@@ -24,6 +28,9 @@ while (($# > 0)); do
     --context) context="${2:-}"; shift 2 ;;
     --mode) mode="${2:-}"; shift 2 ;;
     --owner-pat-file) owner_pat_file="${2:-}"; shift 2 ;;
+    --expected-workflow-sha)
+      [[ -z "$expected_workflow_sha" && "${2:-}" =~ ^[a-f0-9]{40}$ ]] || fail 'invalid workflow SHA'
+      expected_workflow_sha=$2; shift 2 ;;
     --workflow-sha-file) workflow_sha_file="${2:-}"; shift 2 ;;
     --registry-docker-config-file) registry_docker_config_file="${2:-}"; shift 2 ;;
     --owner-actor-id-file) owner_actor_id_file="${2:-}"; shift 2 ;;
@@ -52,15 +59,20 @@ done
 
 repository=codex-k8s/kodex
 repository_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-[[ "$(git -C "$repository_root" rev-parse HEAD)" == "$(<"$workflow_sha_file")" ]] ||
+# shellcheck source=tools/install/load-env.sh
+source "$repository_root/tools/install/load-env.sh"
+workflow_sha=$(<"$workflow_sha_file")
+[[ -z "$expected_workflow_sha" || "$expected_workflow_sha" == "$workflow_sha" ]] ||
+  fail 'workflow SHA file differs from the expected revision'
+kodex_workflow_revision "$repository_root" "$workflow_sha" >/dev/null ||
   fail 'repository HEAD differs from the workflow SHA'
 temporary_directory=$(mktemp -d)
 trap 'rm -rf -- "$temporary_directory"' EXIT
 umask 077
 
-export GH_TOKEN
 GH_TOKEN=$(<"$owner_pat_file")
-owner_actor_id=$(gh api user --jq '.id')
+kodex_workflow_main "$workflow_sha" || fail 'GitHub main revision unavailable or changed'
+owner_actor_id=$(GH_TOKEN="$GH_TOKEN" gh api user --jq '.id')
 [[ "$owner_actor_id" =~ ^[1-9][0-9]*$ ]] || fail 'GitHub owner actor ID is invalid'
 if [[ "$mode" == apply ]]; then
   install -d -m 0700 "$(dirname -- "$owner_actor_id_file")"
@@ -82,13 +94,13 @@ api_endpoint_ports=$(kubectl --context "$context" -n default get endpoints kuber
 
 get_variable_value() {
   local name=$1
-  gh api "repos/$repository/actions/variables/$name" --jq '.value'
+  GH_TOKEN="$GH_TOKEN" gh api "repos/$repository/actions/variables/$name" --jq '.value'
 }
 
 set_variable() {
   local name=$1 value=$2 attempt=1 actual_value
   if [[ "$mode" == apply ]]; then
-    gh variable set "$name" --repo "$repository" --body "$value"
+    GH_TOKEN="$GH_TOKEN" gh variable set "$name" --repo "$repository" --body "$value"
   fi
   while ((attempt <= 15)); do
     if actual_value=$(get_variable_value "$name" 2>/dev/null) &&
@@ -112,7 +124,7 @@ if [[ -n "${KODEX_CONTROL_TLS_RECOVERY_HOST:-}" ]]; then
   set_variable KODEX_CONTROL_TLS_RECOVERY_HOST "$KODEX_CONTROL_TLS_RECOVERY_HOST"
 elif get_variable_value KODEX_CONTROL_TLS_RECOVERY_HOST >/dev/null 2>&1; then
   if [[ "$mode" == apply ]]; then
-    gh variable delete KODEX_CONTROL_TLS_RECOVERY_HOST --repo "$repository"
+    GH_TOKEN="$GH_TOKEN" gh variable delete KODEX_CONTROL_TLS_RECOVERY_HOST --repo "$repository"
   else
     fail 'retired Control Center TLS recovery host remains configured'
   fi
@@ -140,14 +152,14 @@ set_variable KODEX_OIDC_TARGET_PORT "$KODEX_OIDC_TARGET_PORT"
 set_variable KODEX_DISABLE_OBSERVABILITY "${KODEX_DISABLE_OBSERVABILITY:-true}"
 
 if [[ "$mode" == apply ]]; then
-  gh secret set KODEX_RELEASE_REGISTRY_DOCKER_CONFIG_JSON --repo "$repository" \
+  GH_TOKEN="$GH_TOKEN" gh secret set KODEX_RELEASE_REGISTRY_DOCKER_CONFIG_JSON --repo "$repository" \
     <"$registry_docker_config_file"
 fi
-gh secret list --repo "$repository" --json name --jq \
+GH_TOKEN="$GH_TOKEN" gh secret list --repo "$repository" --json name --jq \
   'any(.[]; .name == "KODEX_RELEASE_REGISTRY_DOCKER_CONFIG_JSON")' | grep -Fxq true ||
   fail 'release registry GitHub secret is absent'
 
-"$repository_root/infra/github/bootstrap-actions-policy.sh" --mode "$mode" \
+GH_TOKEN="$GH_TOKEN" "$repository_root/infra/github/bootstrap-actions-policy.sh" --mode "$mode" \
   --workflow-sha-file "$workflow_sha_file" \
   --build-owner-actor-id-file "$owner_actor_id_file" \
   --deploy-owner-actor-id-file "$owner_actor_id_file"

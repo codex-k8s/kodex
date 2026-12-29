@@ -1,7 +1,14 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { lstatSync, mkdtempSync, chmodSync, rmSync } from "node:fs";
+import {
+  lstatSync,
+  mkdtempSync,
+  chmodSync,
+  rmSync,
+  writeFileSync,
+  realpathSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -154,7 +161,97 @@ export const metadataTemplates = Object.freeze({
   job: jobTemplate,
 });
 
-export async function watch(options) {
+// Перед любым сетевым обращением закрепляем текущий контекст с его TLS-данными.
+// Все проверки прав, чтения и дочерние процессы используют только этот снимок.
+function connectionIdentity() {
+  const path = process.env.KUBECONFIG;
+  const metadata = lstatSync(path, { bigint: true });
+  if (
+    realpathSync(path) !== path ||
+    !metadata.isFile() ||
+    metadata.nlink !== 1n ||
+    metadata.uid !== BigInt(process.getuid()) ||
+    (metadata.mode & 0o7777n) !== 0o600n ||
+    metadata.size < 1n ||
+    metadata.size > 4194304n
+  )
+    throw new Error("kubeconfig metadata is invalid");
+  return [metadata.dev, metadata.ino, metadata.ctimeNs].join(":");
+}
+
+function pinConnection(cache, base, env, original, binding) {
+  const options = {
+    env,
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 7000,
+    killSignal: "SIGKILL",
+    maxBuffer: 8 << 20,
+  };
+  try {
+    const raw = execFileSync(
+      "kubectl",
+      [
+        ...base,
+        "config",
+        "view",
+        "--minify",
+        "--flatten",
+        "--raw",
+        "-o",
+        "json",
+      ],
+      options,
+    );
+    const config = JSON.parse(raw);
+    const context = config.contexts[0],
+      cluster = config.clusters[0],
+      user = config.users[0];
+    const server = new URL(cluster.cluster.server);
+    const auth = user.user;
+    const allowed = ["client-certificate-data", "client-key-data", "token"];
+    if (
+      original !== connectionIdentity() ||
+      config["current-context"] !== "k3d-kodex" ||
+      config.contexts.length !== 1 ||
+      context.name !== "k3d-kodex" ||
+      config.clusters.length !== 1 ||
+      context.context.cluster !== cluster.name ||
+      config.users.length !== 1 ||
+      context.context.user !== user.name ||
+      server.protocol !== "https:" ||
+      server.username ||
+      server.password ||
+      cluster.cluster["insecure-skip-tls-verify"] ||
+      cluster.cluster["certificate-authority"] ||
+      cluster.cluster["proxy-url"] ||
+      Object.keys(auth).some((key) => !allowed.includes(key)) ||
+      !(
+        auth.token ||
+        (auth["client-key-data"] && auth["client-certificate-data"])
+      )
+    )
+      throw new Error("archive target rejected");
+    env.KUBECONFIG = join(cache, "connection.json");
+    writeFileSync(env.KUBECONFIG, raw, { mode: 0o600, flag: "wx" });
+    for (const grant of [
+      ["get", "persistentvolumeclaims/" + binding.pvc],
+      ["list", "pods"],
+      ["get", "jobs.batch"],
+      ["get", "pods"],
+      ["get", "pods", "--subresource=log"],
+    ])
+      execFileSync(
+        "kubectl",
+        [...base, "auth", "can-i", ...grant, "--quiet"],
+        options,
+      );
+  } catch {
+    // Исключение kubectl может содержать вывод config view.
+    throw new Error("archive connection or access unavailable");
+  }
+}
+
+export async function watch(options, signal) {
   const binding = sessionBinding(options);
   const timeout = options.timeoutSeconds ?? 120;
   if (
@@ -164,13 +261,7 @@ export async function watch(options) {
     process.env.KUBECONFIG !== "/home/s/.kube/config"
   )
     throw new Error("watch configuration is invalid");
-  const metadata = lstatSync(process.env.KUBECONFIG);
-  if (
-    !metadata.isFile() ||
-    metadata.uid !== process.getuid() ||
-    (metadata.mode & 0o777) !== 0o600
-  )
-    throw new Error("kubeconfig metadata is invalid");
+  const original = connectionIdentity();
   const cache = mkdtempSync(join(tmpdir(), "kodex-archive-watch-"));
   chmodSync(cache, 0o700);
   const base = [
@@ -180,7 +271,12 @@ export async function watch(options) {
     "-n",
     "kodex-runtime",
   ];
-  const env = { PATH: process.env.PATH, KUBECONFIG: process.env.KUBECONFIG };
+  const env = {
+    PATH: process.env.PATH,
+    KUBECONFIG: process.env.KUBECONFIG,
+    KUBECTL_KUBERC: "false",
+    KUBERC: "off",
+  };
   const children = new Set();
   const seen = new Set();
   const emit = (event, fields = {}) =>
@@ -196,6 +292,7 @@ export async function watch(options) {
             encoding: "utf8",
             stdio: ["ignore", "pipe", "ignore"],
             timeout: 6000,
+            killSignal: "SIGKILL",
             maxBuffer: 1 << 20,
           },
         ),
@@ -204,10 +301,11 @@ export async function watch(options) {
       return null;
     }
   };
-  const deadline = Date.now() + timeout * 1000;
   let observed = false;
   let bindingReported = false;
   try {
+    pinConnection(cache, base, env, original, binding);
+    const deadline = Date.now() + timeout * 1000;
     emit("WATCH_STARTED", { sessionRef: options.sessionRef });
     while (Date.now() < deadline) {
       const pvc = read(["get", "pvc", binding.pvc], pvcTemplate);
@@ -221,6 +319,7 @@ export async function watch(options) {
           podTemplate,
         );
         for (const pod of Array.isArray(pods) ? pods : []) {
+          if (Date.now() >= deadline) break;
           if (
             seen.has(pod.uid) ||
             pod.phase === "Pending" ||
@@ -293,8 +392,14 @@ export async function watch(options) {
           });
         }
       }
-      await delay(Math.min(1000, Math.max(1, deadline - Date.now())));
+      await delay(
+        Math.min(1000, Math.max(1, deadline - Date.now())),
+        undefined,
+        { signal },
+      );
     }
+    if (original !== connectionIdentity())
+      throw new Error("archive connection changed");
     emit("WATCH_FINISHED", {
       observation: observed ? "WORKER_OBSERVED" : "UNKNOWN_NO_WORKER",
     });
@@ -315,7 +420,7 @@ async function main() {
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === "--help") {
     console.log(
-      "Read-only archive watcher: --session-ref REF --organization-ref REF [--project-ref REF] [--timeout-seconds 1..180]. KUBECONFIG must be /home/s/.kube/config. Uses metadata-only kubectl reads and worker log follow; never retries or changes cluster state. Private temporary cache is removed after child processes join. Raw logs, inputs and credentials are never printed. No worker observed means UNKNOWN, not success.",
+      "Read-only archive watcher: --session-ref REF --organization-ref REF [--project-ref REF] [--timeout-seconds 1..180]. KUBECONFIG must be /home/s/.kube/config. Pins a private static TLS context, checks read permissions and uses metadata-only kubectl reads and worker log follow; never retries or changes cluster state. Private temporary cache is removed after child processes join. Raw logs, inputs and credentials are never printed. No worker observed means UNKNOWN, not success.",
     );
     return;
   }
@@ -332,7 +437,16 @@ async function main() {
       throw new Error("watch arguments are invalid");
     options[key] = key === "timeoutSeconds" ? Number(args[i + 1]) : args[i + 1];
   }
-  await watch(options);
+  // При остановке из терминала тоже дожидаемся дочерних процессов и удаляем снимок.
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const name of signals) process.on(name, cancel);
+  try {
+    await watch(options, controller.signal);
+  } finally {
+    for (const name of signals) process.off(name, cancel);
+  }
 }
 
 if (

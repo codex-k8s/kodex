@@ -2,18 +2,23 @@ import { readFileSync } from "node:fs";
 import { createSSRApp, h } from "vue";
 import { createI18n } from "vue-i18n";
 import { renderToString } from "@vue/server-renderer";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
+import ChatReplyCopy from "@/shared/ui/ChatReplyCopy.vue";
+import { captureSetupState } from "@/test-utils/setup-harness";
 
-async function render(content: string): Promise<string> {
-  const app = createSSRApp({ render: () => h(SafeMarkdown, { content }) });
+async function render(content: string, preview = false): Promise<string> {
+  const app = createSSRApp({
+    render: () => h(SafeMarkdown, { content, preview }),
+  });
   app.use(
     createI18n({
       legacy: false,
       locale: "ru",
       messages: {
         ru: {
+          runs: { openSourceRun: "Открыть исходный запуск" },
           common: {
             status: "Состояние",
             result: "Результат",
@@ -38,6 +43,47 @@ describe("SafeMarkdown", () => {
     const html = await render("Поручение run_1234567890abcdef-.");
     expect(html).toContain("Поручение —.");
     expect(html).not.toContain("—-");
+  });
+
+  it("скрывает версию и заявку процесса во всех представлениях", async () => {
+    const version = "wfv_9Dw3bS7-1Mc_mUvrYPiVjOP-";
+    const launch = "wlaunch_Py2bQF9gZTdAQ0TUKP3Bb8N_";
+    for (const content of [
+      `Запуск ${launch}, версия ${version}.`,
+      `**${launch}** и \`${version}\``,
+      `_${launch}_ и __${version}__`,
+      "__wfv__-2bQF9gZTdAQ0TUKP3Bb8N___",
+      `[${launch}](https://example.invalid/${version})`,
+      `| Заявка | Версия |\n| --- | --- |\n| ${launch} | ${version} |`,
+      `\`\`\`\n${version} ${launch}\n\`\`\``,
+      JSON.stringify({ [version]: `Запуск ${launch}.` }),
+    ]) {
+      for (const preview of [true, false]) {
+        const html = await render(content, preview);
+        expect(html).toContain("—");
+        expect(html).not.toMatch(/wfv_|wlaunch_|9Dw3bS7|2bQF9g|<a /);
+      }
+    }
+  });
+
+  it("не разбивает служебные ссылки курсивом внутри base64url", async () => {
+    const suffix = "Py2bQF9g-_TdAQ_-UKP3Bb8N";
+    const path = "/runs/run_" + suffix + "?chat=1";
+    vi.stubGlobal("location", new URL("https://example.invalid"));
+    try {
+      const text = `См. ${path}. wlaunch_${suffix} wfv_${suffix} __wfl_${suffix}__`;
+      const html = await render(text);
+      expect(html).toContain(`href="${path}"`);
+      expect(html).not.toMatch(/wlaunch_|wfv_|wfl_|<em/);
+      expect(await render(text, true)).not.toMatch(/Py2bQF9g|TdAQ|UKP3Bb8N/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("сохраняет артикулы и короткие обозначения процессов", async () => {
+    const text = "WFV_00123456 wfv_00123456 wlaunch_00000123 SKU-2026-001";
+    expect(await render(text)).toContain(text);
   });
 
   it("оставляет имя инструмента в сообщении и скрывает похожие идентификаторы", async () => {
@@ -241,5 +287,177 @@ describe("SafeMarkdown", () => {
       /href="https:\/\/example.com\/help"[^>]*target="_blank"/,
     );
     expect(html).not.toContain('href="//evil.example/project"');
+  });
+});
+
+describe("исходный запуск в ответе сотрудника", () => {
+  const origin = "https://example.invalid";
+  const path = "/projects/prj_01ABC234/runs/run_ABc12_-345?chat=1";
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("копирует исходный Markdown без подмены текста подписью перехода", async () => {
+    vi.stubGlobal("location", new URL(origin));
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const markdown =
+      origin +
+      path +
+      ". [Исходный ответ](" +
+      path +
+      ") " +
+      "wlaunch_Py2bQF9gZTdAQ0TUKP3Bb8N_ `wfv_9Dw3bS7-1Mc_mUvrYPiVjOP-`";
+    const state = await captureSetupState(ChatReplyCopy, undefined, {
+      markdown,
+    });
+    try {
+      expect(await render(markdown, true)).toContain("Открыть исходный запуск");
+      expect(await render(markdown)).toContain("Исходный ответ</a>");
+      expect(await render(markdown)).not.toMatch(/wlaunch_|wfv_/);
+      expect(await render(markdown, true)).not.toMatch(/wlaunch_|wfv_/);
+      await (state.copy as () => Promise<void>)();
+      expect(writeText).toHaveBeenCalledWith(markdown);
+    } finally {
+      (state.reset as () => void)();
+    }
+  });
+
+  it.each([origin, "example.invalid", ""])(
+    "распознаёт %s до маскирования и оставляет пунктуацию за ссылкой",
+    async (host) => {
+      vi.stubGlobal("location", new URL(origin));
+      const content =
+        "См. (" + host + path + "), затем " + host + path + ". run_1234567890";
+      const html = await render(content);
+      expect(html.match(/<a href=/g)).toHaveLength(2);
+      expect(html).toContain(
+        'href="' + path + '" rel="noopener noreferrer" target="_self"',
+      );
+      expect(html).toContain("Открыть исходный запуск</a>");
+      expect(html).toContain("), затем ");
+      expect(html).toContain(". —");
+      expect(html).not.toContain('tabindex="-1"');
+      const preview = await render(content, true);
+      expect(preview).toContain("Открыть исходный запуск");
+      expect(preview).not.toMatch(/<a |prj_|run_/);
+    },
+  );
+
+  it("сохраняет подпись Markdown, выбор узла или сессии и не активирует ссылку в коде", async () => {
+    vi.stubGlobal("location", new URL(origin));
+    const url = origin + path + "&nodeRef=nod_fixture";
+    const markdown =
+      "[Предложение](" +
+      url +
+      ") /runs/run_example1?chat=1&sessionRef=ses_first";
+    const html = await render(markdown);
+    expect(html).toContain('href="' + path + '&amp;nodeRef=nod_fixture"');
+    expect(html).toContain("Предложение</a>");
+    expect(html).toContain(
+      'href="/runs/run_example1?chat=1&amp;sessionRef=ses_first"',
+    );
+    expect(await render(markdown, true)).not.toContain("<a ");
+    expect(await render("\u0060" + url + "\u0060")).not.toContain("<a ");
+  });
+
+  it("скрывает параметры отклонённой ссылки в подписи, коде и данных", async () => {
+    vi.stubGlobal("location", new URL(origin));
+    const url = origin + path + "&token=PRIVATE_VALUE";
+    for (const content of [
+      "[" + url + "](" + url + ")",
+      "![" + url + "](" + url + ")",
+      "`" + url + "`",
+      "**" + url + "**",
+      JSON.stringify({ url }),
+    ]) {
+      for (const preview of [true, false]) {
+        expect(await render(content, preview)).not.toMatch(/PRIVATE_VALUE|<a /);
+      }
+    }
+    const snippet =
+      'const src = "' + url + '"; const n = check("?token=example");';
+    const html = await render("```js\n" + snippet + "\n```");
+    expect(html).toContain("const src = ");
+    expect(html).toContain("const n = check(");
+    expect(html).toContain("?token=example");
+    expect(html).not.toContain("PRIVATE_VALUE");
+  });
+
+  it("сохраняет подписи и соседние ссылки при скобках внутри отклонённого адреса", async () => {
+    vi.stubGlobal("location", new URL(origin));
+    const valid = "[Принято](" + origin + path + ")";
+    const invalid =
+      "[Проверить](" + origin + path + "&token=(part)PRIVATE_VALUE)";
+    const html = await render(
+      "(" + valid + ") " + invalid + valid + "[Сайт](https://example.org/help)",
+    );
+    expect(html.match(/<a href=/g)).toHaveLength(3);
+    expect(html).toContain("Проверить");
+    expect(html).not.toContain("PRIVATE_VALUE");
+    expect(html).toContain('href="https://example.org/help"');
+  });
+
+  it("оставляет доступным только разрешённый адрес рядом с отклонённым", async () => {
+    vi.stubGlobal("location", new URL(origin));
+    const content =
+      "См. " +
+      origin +
+      path +
+      ", затем **//example.invalid" +
+      path +
+      "&token=PRIVATE_VALUE**.";
+    const html = await render(content);
+    expect(html.match(/<a href=/g)).toHaveLength(1);
+    expect(html).toContain('href="' + path + '"');
+    expect(html).toContain("<strong>—</strong>");
+    expect(html).not.toContain("PRIVATE_VALUE");
+    expect(await render(content, true)).not.toMatch(/PRIVATE_VALUE|<a /);
+  });
+
+  it.each([
+    "url=" + origin + path + "&token=PRIVATE_VALUE",
+    "//example.invalid" + path + "&token=PRIVATE_VALUE",
+    "//user:PRIVATE_VALUE@example.invalid" + path,
+    origin + "/x/.." + path + "#PRIVATE_VALUE",
+    "url=" + origin + path + "&token=__PRIVATE__",
+    origin + path + "&token=(PRIVATE_VALUE)",
+    origin + path + "&token[]=PRIVATE_VALUE",
+    origin + path + "&token=(part)PRIVATE_VALUE",
+    "url=" + origin + path + "&filter[1]=(part)PRIVATE_VALUE",
+    origin + path + "&token=part)PRIVATE_VALUE",
+    origin + path + "]&token=PRIVATE_VALUE",
+  ])("скрывает недоверенный адрес целиком в %s", async (url) => {
+    vi.stubGlobal("location", new URL(origin));
+    for (const content of [
+      "См. " + url + ", конец",
+      "[Проверить](" + url + ")",
+      "`" + url + "`",
+      "```\n" + url + "\n```",
+      JSON.stringify({ url }),
+    ]) {
+      for (const preview of [true, false]) {
+        const html = await render(content, preview);
+        expect(html).not.toMatch(/PRIVATE|<a |Открыть исходный запуск/);
+      }
+    }
+  });
+
+  it.each([
+    "https://outside.invalid" + path,
+    "//example.invalid" + path,
+    "javascript:" + origin + path,
+    "https://example.invalid@outside.invalid" + path,
+    "https://user:PRIVATE_VALUE@example.invalid" + path,
+    origin + "/x/.." + path,
+    origin + path + "&token=PRIVATE_VALUE",
+    origin + path + "&chat=1",
+    origin + path + "#PRIVATE_VALUE",
+    origin + path + "&nodeRef=run_wrong",
+    origin + path + "&redirect=https://example.invalid",
+  ])("не создаёт переход для %s", async (url) => {
+    vi.stubGlobal("location", new URL(origin));
+    const html = await render(url + " [Подпись](" + url + ")");
+    expect(html).not.toMatch(/<a |PRIVATE_VALUE|Открыть исходный запуск/);
   });
 });

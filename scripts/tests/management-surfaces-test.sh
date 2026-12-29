@@ -68,9 +68,12 @@ surface_bootstrap_line=$(grep -n 'infra/management-surfaces/bootstrap.sh' "$dev_
   "$session_store_line" -lt "$surface_bootstrap_line" ]] ||
   fail 'local proxy session store is not reconciled before management surfaces'
 (
+  # shellcheck source=../../tools/install/load-env.sh
+  source "$repository_root/tools/install/load-env.sh"
+  kubectl() { printf 'secret/sh.helm.release.v1.oauth2-control-center.v3\n'; }
   helm() {
     case "$1" in
-      status) printf '{"info":{"status":"pending-upgrade"}}\n' ;;
+      status) printf '{"name":"oauth2-control-center","namespace":"kodex-system","version":3,"info":{"status":"pending-upgrade"}}\n' ;;
       history)
         printf '[{"revision":1,"status":"superseded"},{"revision":2,"status":"deployed"},{"revision":3,"status":"pending-upgrade"}]\n'
         ;;
@@ -78,13 +81,20 @@ surface_bootstrap_line=$(grep -n 'infra/management-surfaces/bootstrap.sh' "$dev_
       *) return 1 ;;
     esac
   }
+  [[ "$(kodex_helm_status oauth2-control-center kodex-system)" == pending-upgrade ]] || exit 1
+  # Из исполняемого сценария нужна только функция, без запуска установки.
+  # shellcheck source=/dev/null
   source <(sed -n '/^recover_interrupted_helm_release() {$/,/^}$/p' "$bootstrap")
-  if (recover_interrupted_helm_release oauth2-control-center kodex-system) 2>/dev/null; then
+  if reason=$(recover_interrupted_helm_release oauth2-control-center kodex-system 2>&1); then
     exit 1
   fi
+  [[ "$reason" == *'proxy session backend requires explicit compatible recovery'* ]]
 ) || fail 'Control Center session-store release accepted an incompatible Helm rollback'
+# Проверяем буквальные команды сценария до подстановки переменных.
+# shellcheck disable=SC2016
 routes_apply_line=$(grep -n 'kubectl apply --server-side --field-manager=kodex-management -f "$routes"' \
   "$bootstrap" | cut -d: -f1)
+# shellcheck disable=SC2016
 oauth2_upgrade_line=$(grep -n 'helm upgrade --install "oauth2-$surface"' "$bootstrap" | cut -d: -f1 | head -n 1)
 [[ -n "$routes_apply_line" && -n "$oauth2_upgrade_line" &&
   "$routes_apply_line" -lt "$oauth2_upgrade_line" ]] ||
@@ -209,6 +219,9 @@ cat >"$temporary_directory/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 arguments=" $* "
+if [[ "$arguments" == *' get secrets -l owner=helm,name='*' -o name ' ]]; then
+  exit 0
+fi
 if [[ "$*" == 'config current-context' ]]; then
   printf 'fixture-context\n'
   exit 0
@@ -241,17 +254,17 @@ if [[ "$arguments" =~ \ rollout\ status\ deployment/(oauth2-control-center|oauth
   exit 0
 fi
 if [[ "$arguments" == *' get deployment oauth2-'*' -o json '* ]]; then
-  role=kodex-owner
-  [[ "$arguments" != *' get deployment oauth2-headlamp '* ]] || role=admin
   if [[ "$arguments" == *' get deployment oauth2-grafana '* ]]; then
-    printf '%s\n' '{"spec":{"template":{"spec":{"hostAliases":[{"ip":"10.43.99.185","hostnames":["sso.example.test"]}],"containers":[{"name":"oauth2-proxy","args":["--whitelist-domain=grafana.example.test","--whitelist-domain=sso.example.test","--oidc-groups-claim=groups","--allowed-group=kodex-admins","--allowed-group=kodex-owners","--allowed-group=kodex-monitoring","--allowed-group=kodex-developers"]}]}}}}'
-  else
-    role_flags=$(jq -cn --arg role "$role" '["--allowed-role=" + $role]')
-    if [[ "$arguments" == *' get deployment oauth2-control-center '* ]]; then
-      role_flags=${FAKE_CONTROL_CENTER_ROLE_FLAGS:-'["--allowed-role=kodex-login","--allowed-role=kodex-owner"]'}
+    role_flags='["--whitelist-domain=grafana.example.test","--whitelist-domain=sso.example.test","--oidc-groups-claim=groups","--allowed-group=kodex-admins","--allowed-group=kodex-owners","--allowed-group=kodex-monitoring","--allowed-group=kodex-developers"]'
+    if [[ -n "${FAKE_GRAFANA_EXTRA:-}" ]]; then
+      role_flags=$(jq -c --arg field "$FAKE_GRAFANA_EXTRA" '. + [$field]' <<<"$role_flags")
     fi
-    printf '{"spec":{"template":{"spec":{"hostAliases":[{"ip":"10.43.99.185","hostnames":["sso.example.test"]}],"containers":[{"name":"oauth2-proxy","args":%s}]}}}}\n' "$role_flags"
+  elif [[ "$arguments" == *' get deployment oauth2-control-center '* ]]; then
+    role_flags=${FAKE_CONTROL_CENTER_ROLE_FLAGS:-'["--allowed-role=kodex-login","--allowed-role=kodex-owner"]'}
+  else
+    role_flags=${FAKE_HEADLAMP_ROLE_FLAGS:-'["--allowed-role=admin"]'}
   fi
+  printf '{"spec":{"template":{"spec":{"hostAliases":[{"ip":"10.43.99.185","hostnames":["sso.example.test"]}],"containers":[{"name":"oauth2-proxy","args":%s}]}}}}\n' "$role_flags"
   exit 0
 fi
 if [[ "$arguments" == *' get networkpolicy oauth2-'*'-exact-paths -o json '* ]]; then
@@ -370,6 +383,14 @@ for invalid_roles in \
   FAKE_CONTROL_CENTER_ROLE_FLAGS="$invalid_roles" expect_readback_rejected \
     kodex-headlamp-admin cluster-admin StatefulSet \
     'Control Center OAuth2 Proxy role gate mismatch' invalid-control-center-roles
+done
+for extra in --allowed-group=other --allowed-role=other --oidc-groups-claim=other --whitelist-domain=other.example.test; do
+  FAKE_GRAFANA_EXTRA="$extra" expect_readback_rejected \
+    kodex-headlamp-admin cluster-admin StatefulSet 'OAuth2 Proxy group gate mismatch' invalid-grafana-permissions
+done
+for roles in '["--allowed-role=admin","--allowed-role=other"]' '["--allowed-role=admin","--allowed-group=other"]'; do
+  FAKE_HEADLAMP_ROLE_FLAGS="$roles" expect_readback_rejected \
+    kodex-headlamp-admin cluster-admin StatefulSet 'OAuth2 Proxy role gate mismatch' invalid-headlamp-permissions
 done
 # Portable release не добавляет retry hot-reload; обе закрытые цепочки сохраняют OAuth2.
 FAKE_CONTROL_CENTER_CHAIN=kodex-system-oauth2-control-center-chain@kubernetescrd \

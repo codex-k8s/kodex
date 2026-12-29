@@ -4,8 +4,8 @@ title: Эксплуатация email-bridge
 type: runbook
 status: approved
 owner: sre
-version: 1.1.0
-updated: 2026-09-05
+version: 1.1.1
+updated: 2026-12-29
 ---
 
 # Email bridge
@@ -30,8 +30,9 @@ Tracing shutdown и Sentry flush имеют независимые пятисе�
 неотменённого контекста; отказ первого не пропускает второй. Ошибка cleanup
 сохраняется в итоговом результате. Runtime logger использует общий безопасный
 observability handler. Constructor, invalid enabled settings, Prometheus при
-disabled и независимость cleanup покрыты EMAIL unit/race; rendered оба профиля
-проверяют exact Secret/mount/env/egress.
+disabled и независимость cleanup покрыты EMAIL unit/race. В манифестах
+`web-only` проверяются ссылки на Secret, точки подключения томов,
+переменные окружения и правила исходящего трафика.
 
 Live startup мог остановиться раньше telemetry; совпадение живого stage и
 готовность EMAIL подтверждаются только отдельным штатным rollout/readback.

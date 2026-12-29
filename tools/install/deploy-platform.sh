@@ -131,7 +131,8 @@ if [[ -n "$kubeconfig" ]]; then
   kubeconfig_arguments=(--kubeconfig "$kubeconfig")
 fi
 [[ -z "$migration_adoption_dossier" || "$migration_adoption_dossier" == /* ]] || fail 'migration adoption dossier must be absolute'
-[[ "$(kubectl config current-context)" == "$context" ]] || fail 'current Kubernetes context mismatch'
+current_context=$(kubectl config current-context 2>/dev/null) || fail 'cannot verify current Kubernetes context'
+[[ "$current_context" == "$context" ]] || fail 'current Kubernetes context mismatch'
 
 namespace=kodex-system
 runtime_namespace=kodex-runtime
@@ -157,13 +158,11 @@ try:
 except (OSError, Rejected):
     raise SystemExit('Upgrade render snapshot rejected') from None
 PY
-elif [[ "$mode" == apply ]] || ((${#completion_arguments[@]})); then
+else
   # Подготовка admission, resume и readback потребляют байты из того же снимка.
   (umask 077; cp -- "$render_file" "$temporary_directory/verified-render.yaml")
 fi
-if [[ "$mode" == apply || "$mode" == upgrade ]] || ((${#completion_arguments[@]})); then
-  render_file="$temporary_directory/verified-render.yaml"
-fi
+render_file="$temporary_directory/verified-render.yaml"
 # Prepared upgrade render не является fresh-install input: bootstrap effects не повторяются.
 if [[ "$mode" == apply ]]; then
   # У прежнего forward был отдельный профиль, но ещё не было версионного имени Job.
@@ -174,6 +173,23 @@ if [[ "$mode" == apply ]]; then
       (.metadata.name | test("^kodex-bootstrap-upgrade-[a-f0-9]{24}$")))))' "$render_file" |
     jq -se 'length == 0' >/dev/null || fail 'prepared upgrade render requires verified completion receipt and upgrade mode'
 fi
+# Прямой вызов не проходит через portable-release.sh. Берём уже зафиксированный
+# снимок и проверяем профиль всех объектов, включая выполненные задания.
+python3 -B - "$repository_root/tools/install" "$render_file" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+
+sys.path.insert(0, sys.argv[1])
+from deployment_profile import Rejected, require_web_only_target
+
+try:
+    resources = yaml.safe_load_all(Path(sys.argv[2]).read_bytes())
+    require_web_only_target(item for item in resources if item is not None)
+except (OSError, Rejected, yaml.YAMLError, ValueError):
+    raise SystemExit("INSTALL_TARGET_PROFILE_REJECTED") from None
+PY
 # Отдельный каталог нельзя применять поверх установленной встроенной политики без отдельного перехода.
 if [[ "$mode" != readback ]]; then
   catalog_delivery_target=$(yq -N -r '
@@ -311,7 +327,7 @@ fi
 render_filter() {
   local name=$1 expression=$2 output
   output="$temporary_directory/$name.yaml"
-  yq "$expression" "$render_file" >"$output"
+  yq "$expression" "$render_file" >"$output" 2>/dev/null || fail "cannot select release phase: $name"
   [[ -s "$output" ]] || fail "release phase is empty: $name"
   printf '%s' "$output"
 }
@@ -419,16 +435,21 @@ wait_job_terminal() {
 }
 
 ensure_seed_secret() {
-  local name=$1 seed="$temporary_directory/seed-$1.yaml"
-  if kubectl --context "$context" -n "$namespace" get "secret/$name" >/dev/null 2>&1; then
-    return
+  local name=$1 seed="$temporary_directory/seed-$1.yaml" existing
+  local create_arguments=()
+  [[ "$mode" != preflight ]] || create_arguments=(--dry-run=server)
+  existing=$(kubectl --context "$context" -n "$namespace" get "secret/$name" \
+    --ignore-not-found -o name 2>/dev/null) || fail "cannot verify release seed Secret: $name"
+  if [[ -n "$existing" ]]; then
+    [[ "$existing" == "secret/$name" ]] || fail "unexpected release seed Secret identity: $name"
+    return 0
   fi
   SECRET_NAME="$name" yq '
     select(.kind == "Secret" and .metadata.namespace == "kodex-system" and
       .metadata.name == strenv(SECRET_NAME))
   ' "$render_file" >"$seed"
   [[ -s "$seed" ]] || fail "release seed Secret is absent: $name"
-  kubectl --context "$context" create --field-manager=kodex-install -f "$seed" >/dev/null
+  kubectl --context "$context" create "${create_arguments[@]}" --field-manager=kodex-install -f "$seed" >/dev/null
 }
 
 ensure_email_projection_secret() {
@@ -436,20 +457,6 @@ ensure_email_projection_secret() {
   [[ "$mode" != upgrade ]] || projection_arguments=(--existing-only)
   python3 "$repository_root/tools/install/email_projection.py" \
     --render "$render_file" --context "$context" "${projection_arguments[@]}" "$@" || fail 'email projection bootstrap rejected'
-}
-
-preflight_seed_secret() {
-  local name=$1 seed="$temporary_directory/preflight-seed-$1.yaml"
-  if kubectl --context "$context" -n "$namespace" get "secret/$name" >/dev/null 2>&1; then
-    return
-  fi
-  SECRET_NAME="$name" yq '
-    select(.kind == "Secret" and .metadata.namespace == "kodex-system" and
-      .metadata.name == strenv(SECRET_NAME))
-  ' "$render_file" >"$seed"
-  [[ -s "$seed" ]] || fail "release seed Secret is absent: $name"
-  kubectl --context "$context" create --dry-run=server \
-    --field-manager=kodex-install -f "$seed" >/dev/null
 }
 
 preflight_recreated_resources() {
@@ -465,17 +472,21 @@ preflight_recreated_resources() {
 }
 
 reconcile_immutable_configmaps() {
-  local name current expected current_content expected_content
+  local name current expected current_content expected_content names
+  names=$(yq -N -r '
+    select(.kind == "ConfigMap" and .metadata.namespace == "kodex-system" and
+      .immutable == true) | .metadata.name
+  ' "$render_file" | sort -u) || fail 'cannot enumerate immutable ConfigMaps'
   while IFS= read -r name; do
     [[ -n "$name" ]] || continue
     [[ "${migration_adoption:-false}" != true || "$name" != kodex-installation-profile ]] || continue
     [[ "$mode" != upgrade || "$name" != internal-rpc-authority-publisher-target-registry ]] || continue
     # Версия рецепта является новой immutable identity; прежнюю историю не удаляем.
     [[ "$mode" != upgrade || ! "$name" =~ ^kodex-materializer-script-[a-f0-9]{24}$ ]] || continue
-    if ! current=$(kubectl --context "$context" -n "$namespace" get \
-      "configmap/$name" -o json 2>/dev/null); then
-      continue
-    fi
+    current=$(kubectl --context "$context" -n "$namespace" get \
+      "configmap/$name" --ignore-not-found -o json 2>/dev/null) ||
+      fail "cannot read immutable ConfigMap: $name"
+    [[ -n "$current" ]] || continue
     expected=$(CONFIGMAP_NAME="$name" yq -o=json -I=0 '
       select(.kind == "ConfigMap" and .metadata.namespace == "kodex-system" and
         .metadata.name == strenv(CONFIGMAP_NAME))
@@ -500,15 +511,12 @@ reconcile_immutable_configmaps() {
       kubectl --context "$context" -n "$namespace" delete "configmap/$name" \
         --wait=true --timeout=3m >/dev/null
     fi
-  done < <(yq -N -r '
-    select(.kind == "ConfigMap" and .metadata.namespace == "kodex-system" and
-      .immutable == true) | .metadata.name
-  ' "$render_file" | sort -u)
+  done <<<"$names"
 }
 
 prune_role_environment_configmaps() {
   [[ -z "${profile_mode:-}" ]] || return 0
-  local expected name current referenced
+  local expected name current referenced names
   expected=$(yq -N -r '
     select(.kind == "ConfigMap" and
       .metadata.labels["app.kubernetes.io/name"] == "kodex-role-environments") |
@@ -523,6 +531,8 @@ prune_role_environment_configmaps() {
     ')
   [[ "$referenced" == "$expected" ]] ||
     fail 'workloads do not reference one exact role environment catalog'
+  names=$(kubectl --context "$context" -n "$namespace" get configmaps \
+    -l app.kubernetes.io/name=kodex-role-environments -o json 2>/dev/null | jq -r '.items[].metadata.name') || fail 'cannot enumerate role environment ConfigMaps'
   while IFS= read -r name; do
     [[ -n "$name" && "$name" != "$expected" ]] || continue
     current=$(kubectl --context "$context" -n "$namespace" get "configmap/$name" -o json)
@@ -539,16 +549,15 @@ prune_role_environment_configmaps() {
       kubectl --context "$context" -n "$namespace" delete "configmap/$name" \
         --wait=true --timeout=3m >/dev/null
     fi
-  done < <(kubectl --context "$context" -n "$namespace" get configmaps \
-    -l app.kubernetes.io/name=kodex-role-environments -o json | jq -r '.items[].metadata.name')
+  done <<<"$names"
 }
 
 reconcile_image_admission_policy_parameters() {
   local name=kodex-image-admission-policy current expected current_spec expected_spec
-  if ! current=$(kubectl --context "$context" -n "$namespace" get \
-    "imageadmissionpolicyparameters.supplychain.kodex.dev/$name" -o json 2>/dev/null); then
-    return
-  fi
+  current=$(kubectl --context "$context" -n "$namespace" get \
+    "imageadmissionpolicyparameters.supplychain.kodex.dev/$name" --ignore-not-found -o json 2>/dev/null) ||
+    fail 'cannot read image admission policy parameters'
+  [[ -n "$current" ]] || return 0
   expected=$(PARAMETERS_NAME="$name" yq -o=json -I=0 '
     select(.apiVersion == "supplychain.kodex.dev/v1alpha1" and
       .kind == "ImageAdmissionPolicyParameters" and
@@ -579,15 +588,20 @@ prepare_image_admission_preflight() {
   [[ -z "${profile_mode:-}" ]] || return 0
   local parameters=kodex-image-admission-policy
   local binding=kodex-image-admission-controller-jobs
-  local current expected current_identity expected_identity
-  if kubectl --context "$context" -n "$namespace" get \
-    "imageadmissionpolicyparameters.supplychain.kodex.dev/$parameters" >/dev/null 2>&1; then
-    return
-  fi
-  if ! current=$(kubectl --context "$context" get \
+  local current expected current_identity expected_identity resource
+  current=$(kubectl --context "$context" get \
     "validatingadmissionpolicybinding.admissionregistration.k8s.io/$binding" \
-    -o json 2>/dev/null); then
-    return
+    --ignore-not-found -o json 2>/dev/null) || fail 'cannot read image admission policy binding'
+  [[ -n "$current" ]] || return 0
+  # До первого применения выпуска тип параметров может ещё не существовать.
+  resource=$(kubectl --context "$context" get \
+    customresourcedefinition/imageadmissionpolicyparameters.supplychain.kodex.dev \
+    --ignore-not-found -o name 2>/dev/null) || fail 'cannot verify image admission policy CRD'
+  if [[ -n "$resource" ]]; then
+    resource=$(kubectl --context "$context" -n "$namespace" get \
+      "imageadmissionpolicyparameters.supplychain.kodex.dev/$parameters" \
+      --ignore-not-found -o name 2>/dev/null) || fail 'cannot read image admission policy parameters'
+    [[ -z "$resource" ]] || return 0
   fi
   expected=$(BINDING_NAME="$binding" yq -o=json -I=0 '
     select(.apiVersion == "admissionregistration.k8s.io/v1" and
@@ -610,15 +624,21 @@ prepare_image_admission_preflight() {
   kubectl --context "$context" delete \
     "validatingadmissionpolicybinding.admissionregistration.k8s.io/$binding" \
     --wait=true --timeout=3m >/dev/null
-  if kubectl --context "$context" get \
-    "validatingadmissionpolicybinding.admissionregistration.k8s.io/$binding" >/dev/null 2>&1; then
-    fail 'stale image admission policy binding remains after deletion'
-  fi
+  resource=$(kubectl --context "$context" get \
+    "validatingadmissionpolicybinding.admissionregistration.k8s.io/$binding" \
+    --ignore-not-found -o name 2>/dev/null) || fail 'cannot verify image admission policy binding deletion'
+  [[ -z "$resource" ]] || fail 'stale image admission policy binding remains after deletion'
   printf 'Stale image admission policy binding retired before preflight\n'
 }
 
 wait_trust_material() {
-  local resource_name
+  local resource_name certificates bundles
+  certificates=$(yq -N -r '
+    select(.kind == "Certificate" and
+      (strenv(KODEX_DEPLOY_PUBLIC_TLS_MODE) == "enabled" or
+       .metadata.name != strenv(KODEX_DEPLOY_PUBLIC_CERTIFICATE_NAME))) |
+    .metadata.name
+  ' "$render_file" | sort -u) || fail 'cannot enumerate trust Certificates'
   while IFS= read -r resource_name; do
     [[ -n "$resource_name" ]] || continue
     if ! kubectl --context "$context" -n "$namespace" wait --for=condition=Ready \
@@ -628,33 +648,31 @@ wait_trust_material() {
       fi
       fail "Certificate is not ready: $resource_name"
     fi
-  done < <(yq -N -r '
-    select(.kind == "Certificate" and
-      (strenv(KODEX_DEPLOY_PUBLIC_TLS_MODE) == "enabled" or
-       .metadata.name != strenv(KODEX_DEPLOY_PUBLIC_CERTIFICATE_NAME))) |
-    .metadata.name
-  ' "$render_file" | sort -u)
+  done <<<"$certificates"
+  bundles=$(yq -N -r 'select(.kind == "Bundle") | .metadata.name' "$render_file" | sort -u) || fail 'cannot enumerate trust Bundles'
   while IFS= read -r resource_name; do
     [[ -n "$resource_name" ]] || continue
     kubectl --context "$context" wait --for=condition=Synced \
       "bundle/$resource_name" --timeout=10m >/dev/null ||
       fail "trust Bundle is not synced: $resource_name"
-  done < <(yq -N -r 'select(.kind == "Bundle") | .metadata.name' "$render_file" | sort -u)
+  done <<<"$bundles"
 }
 
 public_tls_descendant_count() {
   kubectl --context "$context" -n "$namespace" get \
     certificaterequests.cert-manager.io,orders.acme.cert-manager.io,challenges.acme.cert-manager.io \
-    -o json | jq --arg prefix "$public_certificate_name-" '
+    -o json 2>/dev/null | jq -e --arg prefix "$public_certificate_name-" '
       [.items[] | select(.metadata.name | startswith($prefix))] | length
     '
 }
 
 retire_owner_managed_public_certificate() {
   [[ -z "${profile_mode:-}" ]] || fail 'portable TLS repair requires a separate fenced operation'
-  local certificate_json deadline
-  if certificate_json=$(kubectl --context "$context" -n "$namespace" get \
-    "certificate/$public_certificate_name" -o json 2>/dev/null); then
+  local certificate_json deadline count
+  certificate_json=$(kubectl --context "$context" -n "$namespace" get \
+    "certificate/$public_certificate_name" --ignore-not-found -o json 2>/dev/null) ||
+    fail 'cannot read public TLS Certificate'
+  if [[ -n "$certificate_json" ]]; then
     jq -e \
       --arg namespace "$namespace" \
       --arg name "$public_certificate_name" '
@@ -671,18 +689,21 @@ retire_owner_managed_public_certificate() {
   fi
   deadline=$((SECONDS + 180))
   while ((SECONDS < deadline)); do
-    [[ "$(public_tls_descendant_count)" == 0 ]] && return
+    count=$(public_tls_descendant_count) || fail 'cannot read public TLS ACME descendants'
+    [[ "$count" == 0 ]] && return 0
     sleep 2
   done
   fail 'public TLS ACME descendants were not garbage-collected'
 }
 
 verify_public_tls_deferred() {
-  if kubectl --context "$context" -n "$namespace" get \
-    "certificate/$public_certificate_name" >/dev/null 2>&1; then
-    fail 'deferred public TLS Certificate remains active'
-  fi
-  [[ "$(public_tls_descendant_count)" == 0 ]] ||
+  local certificate count
+  certificate=$(kubectl --context "$context" -n "$namespace" get \
+    "certificate/$public_certificate_name" --ignore-not-found -o name 2>/dev/null) ||
+    fail 'cannot read public TLS Certificate'
+  [[ -z "$certificate" ]] || fail 'deferred public TLS Certificate remains active'
+  count=$(public_tls_descendant_count) || fail 'cannot read public TLS ACME descendants'
+  [[ "$count" == 0 ]] ||
     fail 'deferred public TLS ACME descendants remain active'
 }
 
@@ -741,7 +762,7 @@ public_tls_preflight() {
   local http_timeout_seconds=${KODEX_PUBLIC_TLS_HTTP_TIMEOUT_SECONDS:-10}
   local allowed_ipv4_raw=${KODEX_PUBLIC_TLS_ALLOWED_IPV4_ADDRESSES:-}
   local allowed_ipv6_raw=${KODEX_PUBLIC_TLS_ALLOWED_IPV6_ADDRESSES:-}
-  local allowed_ipv4_output allowed_ipv6_output san dns_output address
+  local allowed_ipv4_output allowed_ipv6_output san dns_output address normalized names
   local -a allowed_ipv4=() allowed_ipv6=() sans=() san_ipv4=() san_ipv6=()
   local -a observed_ipv4=() observed_ipv6=()
 
@@ -801,17 +822,24 @@ public_tls_preflight() {
   mapfile -t allowed_ipv6 <<<"$allowed_ipv6_output"
   [[ -n "$allowed_ipv4_output" || -n "$allowed_ipv6_output" ]] ||
     fail 'at least one public TLS allowed address is required'
-  mapfile -t sans < <(jq -r '.spec.dnsNames[]' "$certificate_file")
+  names=$(jq -er '.spec.dnsNames[]' "$certificate_file") || fail 'cannot enumerate public TLS SANs'
+  mapfile -t sans <<<"$names"
 
   for san in "${sans[@]}"; do
     dns_output=$(timeout "$((dns_timeout_seconds + 2))s" \
       dig +time="$dns_timeout_seconds" +tries=1 +short A "$san") ||
       fail "public TLS DNS A lookup failed: $san"
-    mapfile -t san_ipv4 < <(canonical_dns_addresses 4 <<<"$dns_output")
+    normalized=$(canonical_dns_addresses 4 <<<"$dns_output") ||
+      fail "cannot normalize public TLS IPv4 addresses: $san"
+    san_ipv4=()
+    [[ -z "$normalized" ]] || mapfile -t san_ipv4 <<<"$normalized"
     dns_output=$(timeout "$((dns_timeout_seconds + 2))s" \
       dig +time="$dns_timeout_seconds" +tries=1 +short AAAA "$san") ||
       fail "public TLS DNS AAAA lookup failed: $san"
-    mapfile -t san_ipv6 < <(canonical_dns_addresses 6 <<<"$dns_output")
+    normalized=$(canonical_dns_addresses 6 <<<"$dns_output") ||
+      fail "cannot normalize public TLS IPv6 addresses: $san"
+    san_ipv6=()
+    [[ -z "$normalized" ]] || mapfile -t san_ipv6 <<<"$normalized"
     ((${#san_ipv4[@]} + ${#san_ipv6[@]} > 0)) ||
       fail "public TLS SAN has no A or AAAA records: $san"
     for address in "${san_ipv4[@]}"; do
@@ -828,9 +856,13 @@ public_tls_preflight() {
     done
   done
 
-  [[ "$(printf '%s\n' "${observed_ipv4[@]}" | sed '/^$/d' | sort -u)" == "$allowed_ipv4_output" ]] ||
+  normalized=$(printf '%s\n' "${observed_ipv4[@]}" | sed '/^$/d' | sort -u) ||
+    fail 'cannot collect public TLS IPv4 addresses'
+  [[ "$normalized" == "$allowed_ipv4_output" ]] ||
     fail 'public TLS allowed IPv4 addresses differ from the rendered SAN DNS snapshot'
-  [[ "$(printf '%s\n' "${observed_ipv6[@]}" | sed '/^$/d' | sort -u)" == "$allowed_ipv6_output" ]] ||
+  normalized=$(printf '%s\n' "${observed_ipv6[@]}" | sed '/^$/d' | sort -u) ||
+    fail 'cannot collect public TLS IPv6 addresses'
+  [[ "$normalized" == "$allowed_ipv6_output" ]] ||
     fail 'public TLS allowed IPv6 addresses differ from the rendered SAN DNS snapshot'
 }
 
@@ -844,20 +876,30 @@ if [[ "$mode" == defer-public-tls ]]; then
 fi
 
 wait_authority_projections() {
-	local phase=${1:-all} name required_keys allowed_keys event_scoped deadline secret_json scoped_registry
+	local phase=${1:-all} name required_keys allowed_keys event_scoped deadline secret_json scoped_registry projections
 	[[ "$phase" == bootstrap || "$phase" == all ]] ||
 		fail "authority projection phase is invalid: $phase"
 	scoped_registry="$temporary_directory/authority-projections-$phase.json"
   python3 "$repository_root/tools/install/authority_registry.py" projection-plan \
     --render "$render_file" --projection-registry "$projection_registry" --output "$scoped_registry"
   jq -e '(.secrets | length) > 0' "$scoped_registry" >/dev/null || fail 'rendered authority projections are absent'
+	projections=$(jq -r --arg phase "$phase" '
+		.secrets[] |
+		select(.dynamic == true) |
+		select($phase == "all" or
+			(any(.items[]; .key == "issuance_directive_jti") | not)) |
+		[.name,
+			([.items[] | select(.required != false) | .key] | sort | @json),
+			([.items[].key] | sort | @json),
+			(any(.items[]; .key == "issuance_directive_jti") | tostring)] | @tsv' \
+			"$scoped_registry") || fail 'cannot enumerate authority Secret projections'
 	while IFS=$'\t' read -r name required_keys allowed_keys event_scoped; do
 		[[ -n "$name" ]] || continue
 		deadline=$((SECONDS + 600))
 		while ((SECONDS < deadline)); do
-			secret_json=$(kubectl --context "$context" -n "$namespace" \
-				get secret "$name" -o json 2>/dev/null || true)
-			if jq -e --argjson required "$required_keys" --argjson allowed "$allowed_keys" \
+			if secret_json=$(kubectl --context "$context" -n "$namespace" \
+				get secret "$name" -o json 2>/dev/null) &&
+				jq -e --argjson required "$required_keys" --argjson allowed "$allowed_keys" \
 				--argjson event_scoped "$event_scoped" '
 				(.metadata.annotations["kodex.dev/secret-generation"] // "") as $generation |
 				(.data // {}) as $data |
@@ -883,42 +925,34 @@ wait_authority_projections() {
       sleep 2
     done
     ((SECONDS < deadline)) || fail "authority Secret projection is not ready: $name"
-	done < <(jq -r --arg phase "$phase" '
-		.secrets[] |
-		select(.dynamic == true) |
-		select($phase == "all" or
-			(any(.items[]; .key == "issuance_directive_jti") | not)) |
-		[.name,
-			([.items[] | select(.required != false) | .key] | sort | @json),
-			([.items[].key] | sort | @json),
-			(any(.items[]; .key == "issuance_directive_jti") | tostring)] | @tsv' \
-			"$scoped_registry")
+	done <<<"$projections"
 }
 
 wait_workloads() {
-  local kind name resource
+  local kind name resource workloads
+  workloads=$(yq -N -r '
+    select(.kind == "Deployment" or .kind == "StatefulSet" or .kind == "DaemonSet") |
+    [.kind,.metadata.name] | @tsv
+  ' "$render_file" | sort -u) || fail 'cannot enumerate release workloads'
   while IFS=$'\t' read -r kind name; do
     [[ -n "$kind" && -n "$name" ]] || continue
     resource=${kind,,}
     kubectl --context "$context" -n "$namespace" rollout status "$resource/$name" \
       --timeout=15m >/dev/null || fail "workload rollout failed: $kind/$name"
-  done < <(yq -N -r '
-    select(.kind == "Deployment" or .kind == "StatefulSet" or .kind == "DaemonSet") |
-    [.kind,.metadata.name] | @tsv
-  ' "$render_file" | sort -u)
+  done <<<"$workloads"
 }
 
 wait_system_assistant() {
 	local deadline warm_json pvc_name pvc_json leader_uid pods_json leader_pod endpoint
 	deadline=$((SECONDS + 15 * 60))
 	while ((SECONDS < deadline)); do
-		warm_json=$(kubectl --context "$context" -n "$runtime_namespace" get pod/system-assistant-warm -o json 2>/dev/null || true)
-		if [[ -n "$warm_json" ]] && jq -e '
+		if warm_json=$(kubectl --context "$context" -n "$runtime_namespace" get pod/system-assistant-warm -o json 2>/dev/null) &&
+			[[ -n "$warm_json" ]] && jq -e '
 			any(.status.conditions[]?; .type == "Ready" and .status == "True")
 		' <<<"$warm_json" >/dev/null; then
 			pvc_name=$(jq -r '.spec.volumes[]? | select(.name == "session") | .persistentVolumeClaim.claimName // ""' <<<"$warm_json")
-			pvc_json=$(kubectl --context "$context" -n "$runtime_namespace" get "pvc/$pvc_name" -o json 2>/dev/null || true)
-			if [[ -n "$pvc_json" ]] && jq -e '
+			if pvc_json=$(kubectl --context "$context" -n "$runtime_namespace" get "pvc/$pvc_name" -o json 2>/dev/null) &&
+				[[ -n "$pvc_json" ]] && jq -e '
 				.status.phase == "Bound" and
 				(.spec.storageClassName | type == "string" and length > 0)
 			' <<<"$pvc_json" >/dev/null; then
@@ -931,10 +965,13 @@ wait_system_assistant() {
 
 	deadline=$((SECONDS + 2 * 60))
 	while ((SECONDS < deadline)); do
-		leader_uid=$(kubectl --context "$context" -n "$namespace" get lease/runtime-controller-leader \
-			-o jsonpath='{.spec.holderIdentity}' 2>/dev/null || true)
-		pods_json=$(kubectl --context "$context" -n "$namespace" get pods \
-			-l app.kubernetes.io/name=runtime-controller -o json 2>/dev/null || true)
+		if ! leader_uid=$(kubectl --context "$context" -n "$namespace" get lease/runtime-controller-leader \
+			-o jsonpath='{.spec.holderIdentity}' 2>/dev/null) || [[ -z "$leader_uid" ]] ||
+			! pods_json=$(kubectl --context "$context" -n "$namespace" get pods \
+				-l app.kubernetes.io/name=runtime-controller -o json 2>/dev/null); then
+			sleep 2
+			continue
+		fi
 		leader_pod=$(jq -r --arg uid "$leader_uid" \
 			'[.items[]? | select(.metadata.uid == $uid) | .metadata.name] | first // ""' \
 			<<<"$pods_json")
@@ -1059,17 +1096,19 @@ if [[ "$mode" == preflight ]]; then
   served_api_versions=$(kubectl --context "$context" --request-timeout=15s api-versions)
   # Переменные ниже принадлежат yq, не Bash.
   # shellcheck disable=SC2016
+  rendered_api_versions=$(yq -N -r '
+    select(.kind == "CustomResourceDefinition") |
+    .spec.group as $group | .spec.versions[] | select(.served == true) |
+    $group + "/" + .name
+  ' "$render_file" | sort -u) || fail 'cannot enumerate CustomResourceDefinition API versions'
   while IFS= read -r api_version; do
+    [[ -n "$api_version" ]] || continue
     [[ "$api_version" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?/v[0-9][a-z0-9]*$ ]] ||
       fail "rendered CustomResourceDefinition API version is invalid: $api_version"
     if ! rg -Fx -- "$api_version" <<<"$served_api_versions" >/dev/null; then
       preflight_expression+=" and .apiVersion != \"$api_version\""
     fi
-  done < <(yq -N -r '
-    select(.kind == "CustomResourceDefinition") |
-    .spec.group as $group | .spec.versions[] | select(.served == true) |
-    $group + "/" + .name
-  ' "$render_file" | sort -u)
+  done <<<"$rendered_api_versions"
   preflight_expression+=')'
   known_resources_file=$(render_filter preflight-known-resources "$preflight_expression")
   python3 "$repository_root/tools/install/portable_state.py" preflight-apply \
@@ -1077,8 +1116,8 @@ if [[ "$mode" == preflight ]]; then
   preflight_recreated_resources immutable-configmaps \
     'select(.kind == "ConfigMap" and .immutable == true)'
   preflight_recreated_resources jobs 'select(.kind == "Job")'
-  preflight_seed_secret internal-rpc-authority-restore-evidence
-  preflight_seed_secret internal-rpc-authority-snapshot
+  ensure_seed_secret internal-rpc-authority-restore-evidence
+  ensure_seed_secret internal-rpc-authority-snapshot
   ensure_email_projection_secret --dry-run
   printf 'Kodex platform deployment preflight completed\n'
   exit 0
@@ -1091,11 +1130,13 @@ if [[ "$mode" == apply || "$mode" == upgrade ]]; then
     public_tls_preflight
   fi
   apply_render custom-resource-definitions 'select(.kind == "CustomResourceDefinition")'
+  rendered_crds=$(yq -N -r 'select(.kind == "CustomResourceDefinition") | .metadata.name' "$render_file") || fail 'cannot enumerate CustomResourceDefinitions'
   while IFS= read -r resource_name; do
+    [[ -n "$resource_name" ]] || continue
     kubectl --context "$context" wait --for=condition=Established \
       "customresourcedefinition/$resource_name" --timeout=3m >/dev/null ||
       fail "CustomResourceDefinition was not established: $resource_name"
-  done < <(yq -N -r 'select(.kind == "CustomResourceDefinition") | .metadata.name' "$render_file")
+  done <<<"$rendered_crds"
 
   reconcile_image_admission_policy_parameters
   ensure_seed_secret internal-rpc-authority-restore-evidence
@@ -1181,7 +1222,10 @@ if [[ "$mode" == resume-workloads ]]; then
          .metadata.name == "internal-rpc-authority-publisher-exact-paths"))
     '
   fi
-  if yq -e 'select(.kind == "ConfigMap" and .metadata.labels."kodex.dev/provider-sandbox-profile" == "v1")' "$render_file" >/dev/null; then
+  sandbox_profile=$(yq -N -r '
+    select(.kind == "ConfigMap" and .metadata.labels."kodex.dev/provider-sandbox-profile" == "v1") | .kind
+  ' "$render_file") || fail 'cannot read provider sandbox profile from release render'
+  if [[ -n "$sandbox_profile" ]]; then
     apply_render bootstrap-provider-sandbox '
       select((.kind == "ConfigMap" and .metadata.labels."kodex.dev/provider-sandbox-profile" == "v1") or
         (.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "runtime-role-pod-exact-secret-projection"))
@@ -1223,8 +1267,9 @@ for job_name in kodex-postgresql-runtime-credentials internal-rpc-authority-migr
     # Только пять bootstrap Jobs уже проверены по receipt; другие Jobs обязательны live.
     continue
   fi
-  [[ "$(kubectl --context "$context" -n "$namespace" get "job/$job_name" \
-    -o jsonpath='{.status.succeeded}')" == 1 ]] || fail "Job readback failed: $job_name"
+  job_succeeded=$(kubectl --context "$context" -n "$namespace" get "job/$job_name" \
+    -o jsonpath='{.status.succeeded}' 2>/dev/null) || fail "cannot read Job status: $job_name"
+  [[ "$job_succeeded" == 1 ]] || fail "Job readback failed: $job_name"
 done
 failing_pods=$(kubectl --context "$context" -n "$namespace" get pods -o json | jq -r '
   [.items[] | select(any(.status.containerStatuses[]?;

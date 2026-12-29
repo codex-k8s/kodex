@@ -1521,6 +1521,38 @@ export const serverTokenTranslations = {
     "Окружение системного помощника обновлено",
     "System assistant environment updated",
   ],
+  SUPPORT_VIEW_START: [
+    "Начат просмотр от имени участника",
+    "Started viewing as a member",
+  ],
+  SUPPORT_VIEW_STOP: [
+    "Просмотр от имени участника завершён",
+    "Stopped viewing as a member",
+  ],
+  SUPPORT_VIEW_EXPIRED: [
+    "Время просмотра от имени участника истекло",
+    "Member view expired",
+  ],
+  SUPPORT_VIEW_REVOKED: [
+    "Право просмотра от имени участника отозвано",
+    "Member view permission was revoked",
+  ],
+  SUPPORT_VIEW_READ: [
+    "Просмотр данных от имени участника",
+    "Viewed data as a member",
+  ],
+  SUPPORT_VIEW_DENIED: [
+    "Отказ в просмотре от имени участника",
+    "Member view denied",
+  ],
+  CHAT_ROOM_ACTIVITY: [
+    "Действие в общем чате проекта",
+    "Project group chat activity",
+  ],
+  CHAT_OVERVIEW_READ: [
+    "Просмотр переписки в режиме обзора чатов",
+    "Read a conversation in chat overview mode",
+  ],
   CHAT_SHARE_PRIVATE: ["Общий доступ к чату закрыт", "Chat sharing disabled"],
   CHAT_SHARE_PROJECT: [
     "Чат открыт для чтения участникам проекта",

@@ -63,6 +63,7 @@ spec:
               app.kubernetes.io/name: egress-gateway
       ports:
         - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 8089}
     - to:
         - ipBlock: {cidr: __KODEX_KUBERNETES_API_SERVICE_CIDR__}
       ports:

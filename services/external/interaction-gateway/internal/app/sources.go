@@ -151,13 +151,17 @@ func (manager *sourceManager) Reconcile(parent context.Context, desired []*contr
 // Defined per-message rejections leave the channel connected; transport failures propagate to the listener, and cancellation stops reconnects.
 // RU: Заданные отказы отдельному сообщению не разрывают канал; транспортные ошибки возвращаются listener, а отмена прекращает переподключения.
 func (manager *sourceManager) run(ctx context.Context, source *controlplanev1.InteractionSource) {
+	// Версия принадлежит подписке. Нельзя брать текущую версию во время обработки запоздалого сообщения.
+	connectionVersion := source.GetConnectionVersion()
 	degraded := false
 	for {
 		err := manager.adapter.Listen(ctx, source, func(messageContext context.Context, message mattermost.Message) error {
 			acceptContext, cancel := context.WithTimeout(messageContext, manager.config.RequestTimeout)
 			defer cancel()
 			response, err := manager.control.AcceptInteractionMessage(acceptContext, &controlplanev1.AcceptInteractionMessageRequest{
-				Mutation:      &controlplanev1.MutationContext{IdempotencyKey: stableKey(source.GetConnectionRef(), message.EventRef)},
+				Mutation: &controlplanev1.MutationContext{
+					IdempotencyKey: stableKey(source.GetConnectionRef(), message.EventRef), ExpectedVersion: &connectionVersion,
+				},
 				ConnectionRef: source.GetConnectionRef(), ExternalEventRef: message.EventRef,
 				ExternalPostRef: message.PostRef, ExternalRootPostRef: message.RootPostRef,
 				ExternalChannelRef: message.ChannelRef, ExternalUserDigest: message.UserDigest,

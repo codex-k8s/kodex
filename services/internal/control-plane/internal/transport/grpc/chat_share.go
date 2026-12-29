@@ -58,7 +58,7 @@ func castSharedChatMessage(v entity.SharedChatMessage) *controlplanev1.SharedCha
 // castSharedChatPage projects one ordered page with an optional cursor.
 // castSharedChatPage передаёт страницу с курсором.
 func castSharedChatPage(v entity.SharedChatPage) *controlplanev1.SharedChatPage {
-	result := &controlplanev1.SharedChatPage{}
+	result := &controlplanev1.SharedChatPage{CanOverview: v.CanOverview}
 	for _, item := range v.Items {
 		result.Items = append(result.Items, castSharedChat(item))
 	}
@@ -82,7 +82,7 @@ func castSharedChatHistory(v entity.SharedChatHistory) *controlplanev1.SharedCha
 // ListSharedChats Возвращает только личные чаты, доступные читателю.
 func (server *Server) ListSharedChats(ctx context.Context, request *controlplanev1.ListSharedChatsRequest) (*controlplanev1.ListSharedChatsResponse, error) {
 	return queryResponse(ctx, controlplanev1.PlatformQueryService_ListSharedChats_FullMethodName, func(p value.Principal) (*controlplanev1.ListSharedChatsResponse, error) {
-		data, err := server.service.ListSharedChats(ctx, p, request.GetSearch(), request.GetCursor(), request.GetProjectRef())
+		data, err := server.service.ListSharedChats(ctx, p, request.GetSearch(), request.GetCursor(), request.GetProjectRef(), request.GetOverview())
 		if err != nil {
 			return nil, err
 		}
@@ -94,7 +94,7 @@ func (server *Server) ListSharedChats(ctx context.Context, request *controlplane
 // ReadSharedChat Читает страницу переписки без прав на исполнение.
 func (server *Server) ReadSharedChat(ctx context.Context, request *controlplanev1.ReadSharedChatRequest) (*controlplanev1.ReadSharedChatResponse, error) {
 	return queryResponse(ctx, controlplanev1.PlatformQueryService_ReadSharedChat_FullMethodName, func(p value.Principal) (*controlplanev1.ReadSharedChatResponse, error) {
-		data, err := server.service.ReadSharedChat(ctx, p, request.GetSessionRef(), request.GetCursor())
+		data, err := server.service.ReadSharedChat(ctx, p, request.GetSessionRef(), request.GetCursor(), request.GetOverview())
 		if err != nil {
 			return nil, err
 		}

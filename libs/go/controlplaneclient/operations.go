@@ -56,6 +56,38 @@ const ReadBrandingOperation = "platform.query.branding.get"
 // UpdateBrandingOperation выбирает версионную замену оформления организации.
 const UpdateBrandingOperation = "platform.command.branding.update"
 
+// ListChatRoomsOperation Lists accessible rooms and eligible members for a selected project.
+// ListChatRoomsOperation Возвращает доступные беседы и участников выбранного проекта.
+const ListChatRoomsOperation = "platform.query.chat-rooms.list"
+
+// CreateChatRoomOperation Creates a project conversation with its author as a member.
+// CreateChatRoomOperation Создаёт беседу проекта с обязательным участием автора.
+const CreateChatRoomOperation = "platform.command.chat-rooms.create"
+
+// ReadChatRoomOperation Reads one window after checking room membership.
+// ReadChatRoomOperation Возвращает страницу сообщений после проверки состава беседы.
+const ReadChatRoomOperation = "platform.query.chat-room.read"
+
+// ReplaceChatRoomMembersOperation Replaces the audience at an exact version.
+// ReplaceChatRoomMembersOperation Заменяет состав беседы по версии.
+const ReplaceChatRoomMembersOperation = "platform.command.chat-room.members.replace"
+
+// SendChatRoomMessageOperation Saves a message and dispatches explicitly addressed agents once.
+// SendChatRoomMessageOperation Сохраняет сообщение и однократно запускает адресованных сотрудников.
+const SendChatRoomMessageOperation = "platform.command.chat-room.message.send"
+
+// GetSupportViewOperation Checks the active support session and its remaining lifetime.
+// GetSupportViewOperation Проверяет действующий режим просмотра и срок действия.
+const GetSupportViewOperation = "platform.query.support-view.get"
+
+// StartSupportViewOperation Starts audited read-only access after fresh authentication.
+// StartSupportViewOperation Открывает просмотр с аудитом после повторной аутентификации.
+const StartSupportViewOperation = "platform.command.support-view.start"
+
+// StopSupportViewOperation Ends the current support session without acting as its subject.
+// StopSupportViewOperation Закрывает просмотр от имени исходной учётной записи.
+const StopSupportViewOperation = "platform.command.support-view.stop"
+
 // ListSharedChatsOperation returns only personal chats currently shared with the actor.
 // ListSharedChatsOperation возвращает только личные чаты, доступные читателю.
 const ListSharedChatsOperation = "platform.query.shared-chats.list"
@@ -202,6 +234,14 @@ func ControlAPIGatewayOperations() map[string]string {
 	return map[string]string{
 		ReadBrandingOperation:                                     controlplanev1.PlatformQueryService_GetBranding_FullMethodName,
 		UpdateBrandingOperation:                                   controlplanev1.PlatformCommandService_UpdateBranding_FullMethodName,
+		ListChatRoomsOperation:                                    controlplanev1.PlatformQueryService_ListChatRooms_FullMethodName,
+		CreateChatRoomOperation:                                   controlplanev1.PlatformCommandService_CreateChatRoom_FullMethodName,
+		ReadChatRoomOperation:                                     controlplanev1.PlatformQueryService_ReadChatRoom_FullMethodName,
+		ReplaceChatRoomMembersOperation:                           controlplanev1.PlatformCommandService_ReplaceChatRoomMembers_FullMethodName,
+		SendChatRoomMessageOperation:                              controlplanev1.PlatformCommandService_SendChatRoomMessage_FullMethodName,
+		GetSupportViewOperation:                                   controlplanev1.PlatformQueryService_GetSupportView_FullMethodName,
+		StartSupportViewOperation:                                 controlplanev1.PlatformCommandService_StartSupportView_FullMethodName,
+		StopSupportViewOperation:                                  controlplanev1.PlatformCommandService_StopSupportView_FullMethodName,
 		ListSharedChatsOperation:                                  controlplanev1.PlatformQueryService_ListSharedChats_FullMethodName,
 		ReadSharedChatOperation:                                   controlplanev1.PlatformQueryService_ReadSharedChat_FullMethodName,
 		GetChatShareOperation:                                     controlplanev1.PlatformQueryService_GetChatShare_FullMethodName,

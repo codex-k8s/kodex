@@ -4,13 +4,11 @@ import {chmodSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {main} from './authority-rotation-source-delivery.mjs';
-import {authorityGoImage,createPublisherSourceCAS,createSourceMigrationJob} from './authority-rotation-source-delivery-model.mjs';
+import {createPublisherSourceCAS,createSourceMigrationJob} from './authority-rotation-source-delivery-model.mjs';
 import {fingerprint} from './scoped-release.mjs';
 
 const context='staging-exact',uidA='14390000-0000-4000-8000-00000000000a',uidB='14390000-0000-4000-8000-00000000000b';
-const env=Object.entries({GOMODCACHE:'/go/pkg/mod',GOCACHE:'/go/build-cache/cache',GOWORK:'off',GOTOOLCHAIN:'local',GOTMPDIR:'/go/build-cache/tmp',HOME:'/go/build-cache/home'}).map(([name,value])=>({name,value}));
-const cache=(name,path=`/srv/kodex-dev/cache/${name}`)=>({name,hostPath:{path,type:'Directory'}}),mount=(name,mountPath,readOnly)=>({name,mountPath,readOnly});
-const labels={'app.kubernetes.io/name':'internal-rpc-authority','app.kubernetes.io/component':'migrator'};
+import {publisher,migration,prerequisites} from './fixtures/authority-delivery-synthetic.mjs';
 
 test('CLI plan связывает проверенный --source без несуществующего inspectSource.path',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'asp-'));chmodSync(directory,0o700);t.after(()=>rmSync(directory,{recursive:true,force:true}));
@@ -44,14 +42,6 @@ test('CLI plan связывает проверенный --source без нес�
  assert.equal(createPublisherSourceCAS(before,plan).spec.template.spec.volumes.find(v=>v.name==='dev-source').hostPath.path,source);
  await assert.rejects(main(args('e'.repeat(40)),io),/EXACT_CLEAN_SOURCE_REQUIRED/);assert.equal(dryRuns,1);
 });
-
-function publisher(){return {kind:'Deployment',metadata:{name:'internal-rpc-authority-publisher',namespace:'kodex-system',uid:'14390000-0000-4000-8000-000000000001',resourceVersion:'7'},spec:{replicas:1,template:{metadata:{},spec:{containers:[{name:'publisher',image:authorityGoImage,workingDir:'/workspace/services/internal/internal-rpc-authority',command:['/workspace/tools/dev/run-go-hot-reload.sh'],args:['services/internal/internal-rpc-authority','./cmd/internal-rpc-authority-publisher','publisher'],env,volumeMounts:[mount('dev-source','/workspace',true),mount('dev-go-mod','/go/pkg/mod',true),mount('dev-go-sumdb','/go/pkg/sumdb',true),mount('dev-go-tools','/go/tools',true),mount('dev-build-publisher','/go/build-cache',false),mount('tmp','/tmp',false)]}],volumes:[cache('dev-source','/srv/kodex-dev/workspace-release1226'),cache('dev-go-mod'),cache('dev-go-sumdb'),cache('dev-go-tools'),cache('dev-build-publisher'),{name:'tmp',emptyDir:{}}]}}}};}
-function migration(){return {kind:'Job',metadata:{name:'internal-rpc-authority-migrate',namespace:'kodex-system'},spec:{template:{metadata:{labels},spec:{serviceAccountName:'internal-rpc-authority-migrator',automountServiceAccountToken:false,restartPolicy:'Never',containers:[{name:'migrate',image:authorityGoImage,workingDir:'/workspace/services/internal/internal-rpc-authority',command:['/workspace/tools/dev/run-go-command.sh'],args:['services/internal/internal-rpc-authority','./cmd/cli','up'],env:[...env,{name:'INTERNAL_RPC_AUTHORITY_POSTGRES_DSN_FILE',value:'/var/run/secrets/kodex/internal-rpc-authority/postgres/dsn'},{name:'INTERNAL_RPC_AUTHORITY_POSTGRES_TLS_SERVER_NAME',value:'internal-rpc-authority-postgresql-rw.kodex-system.svc.cluster.local'}],volumeMounts:[mount('dev-source','/workspace',true),mount('dev-go-mod','/go/pkg/mod',true),mount('dev-go-sumdb','/go/pkg/sumdb',true),mount('dev-go-tools','/go/tools',true),mount('dev-build-migrate','/go/build-cache',false),mount('tmp','/tmp',false),mount('postgresql-credentials','/var/run/secrets/kodex/internal-rpc-authority/postgres',true),mount('postgresql-ca','/var/run/config/kodex/internal-rpc-authority/postgresql',true)]}],volumes:[cache('dev-source','/srv/kodex-dev/old'),cache('dev-go-mod'),cache('dev-go-sumdb'),cache('dev-go-tools'),cache('dev-build-migrate'),{name:'tmp',emptyDir:{}},{name:'postgresql-credentials',secret:{secretName:'internal-rpc-authority-postgres-migration'}},{name:'postgresql-ca',configMap:{name:'internal-rpc-authority-postgresql-ca'}}]}}}};}
-function prerequisites(){
- const sa={kind:'ServiceAccount',metadata:{name:'internal-rpc-authority-migrator',labels},automountServiceAccountToken:false};
- const egress={kind:'NetworkPolicy',metadata:{name:'internal-rpc-authority-migrator'},spec:{podSelector:{matchLabels:labels},policyTypes:['Ingress','Egress'],egress:[{to:[{podSelector:{matchLabels:{'app.kubernetes.io/name':'kodex-postgresql'}}}],ports:[{port:5432,protocol:'TCP'}]},{to:[{namespaceSelector:{matchLabels:{'kubernetes.io/metadata.name':'kube-system'}},podSelector:{matchLabels:{'k8s-app':'kube-dns'}}}],ports:[{port:53,protocol:'UDP'},{port:53,protocol:'TCP'}]}]}};
- const ingress={kind:'NetworkPolicy',metadata:{name:'internal-rpc-authority-postgresql-from-migrator'},spec:{podSelector:{matchLabels:{'app.kubernetes.io/name':'kodex-postgresql'}},policyTypes:['Ingress'],ingress:[{from:[{podSelector:{matchLabels:labels}}],ports:[{port:5432,protocol:'TCP'}]}]}};return {sa,egress,ingress};
-}
 
 test('public source-delivery CLI keeps one CREATE across UNKNOWN, observe and publisher',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'authority-source-cli-'));chmodSync(directory,0o700);t.after(()=>rmSync(directory,{recursive:true,force:true}));

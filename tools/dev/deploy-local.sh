@@ -1150,15 +1150,22 @@ wait_certificates() {
 }
 
 ensure_seed_secrets() {
-  local name output
+  local name output names existing
+  names=$(yq -N -r 'select(.kind == "Secret") | .metadata.name' "$render" | sort -u) ||
+    fail 'cannot enumerate local seed Secrets'
   while IFS= read -r name; do
     [[ -n "$name" ]] || continue
-    kubectl -n "$namespace" get "secret/$name" >/dev/null 2>&1 && continue
+    existing=$(kubectl -n "$namespace" get "secret/$name" --ignore-not-found -o name 2>/dev/null) ||
+      fail "cannot verify local seed Secret: $name"
+    if [[ -n "$existing" ]]; then
+      [[ "$existing" == "secret/$name" ]] || fail "unexpected local seed Secret identity: $name"
+      continue
+    fi
     output="$temporary_directory/secret-$name.yaml"
     SECRET_NAME="$name" yq 'select(.kind == "Secret" and .metadata.name == strenv(SECRET_NAME))' \
       "$render" >"$output"
     kubectl create --field-manager=kodex-local-dev -f "$output" >/dev/null
-  done < <(yq -N -r 'select(.kind == "Secret") | .metadata.name' "$render" | sort -u)
+  done <<<"$names"
 }
 
 readback_local_object_storage_secret() {
@@ -1368,7 +1375,7 @@ readback_session_archive() {
 }
 
 ensure_local_object_storage_secret() {
-  local secret_directory="$temporary_directory/object-storage-secret" state manifest digest current_digest
+  local secret_directory="$temporary_directory/object-storage-secret" state manifest digest current current_digest
   state=$(kubectl -n "$namespace" get secrets \
     -l 'kodex.dev/local-credential=object-storage' -o json | jq -c '
       [.items[] | select(
@@ -1380,7 +1387,8 @@ ensure_local_object_storage_secret() {
       elif length == 1 then .[0] else empty end
     ')
   if [[ -z "$state" ]]; then
-    state=$(kubectl -n "$namespace" get secret/kodex-external-s3 -o json 2>/dev/null || true)
+    state=$(kubectl -n "$namespace" get secret/kodex-external-s3 --ignore-not-found -o json 2>/dev/null) ||
+      fail 'cannot verify legacy object storage Secret'
     if [[ -n "$state" ]] && ! jq -e '
       .metadata.labels["app.kubernetes.io/part-of"] == "kodex" and
       .metadata.labels["kodex.dev/local-profile"] == "hot-reload"
@@ -1425,9 +1433,10 @@ ensure_local_object_storage_secret() {
         "kodex.dev/local-credential":"object-storage"
       }} | .immutable = true | del(.status)
     ' <<<"$state")
-    if kubectl -n "$namespace" get "secret/$object_storage_secret_name" >/dev/null 2>&1; then
-      current_digest=$(kubectl -n "$namespace" get "secret/$object_storage_secret_name" -o json |
-        jq -Sc '.data' | sha256sum | awk '{print $1}')
+    current=$(kubectl -n "$namespace" get "secret/$object_storage_secret_name" --ignore-not-found -o json 2>/dev/null) ||
+      fail 'cannot verify object storage Secret'
+    if [[ -n "$current" ]]; then
+      current_digest=$(jq -Sc '.data' <<<"$current" | sha256sum | awk '{print $1}')
       [[ "$current_digest" == "$digest" ]] || fail 'content-addressed object storage Secret differs'
     else
       kubectl create --field-manager=kodex-local-dev -f - <<<"$manifest" >/dev/null
@@ -1443,7 +1452,7 @@ ensure_local_object_storage_secret() {
 }
 
 ensure_session_archive_worker_secret() {
-  local source manifest current source_digest current_digest stale
+  local source manifest current source_digest current_digest stale names
   source=$(kubectl -n "$namespace" get "secret/$object_storage_secret_name" -o json) ||
     fail 'session archive source object storage Secret is absent'
   manifest=$(jq --arg name "$object_storage_secret_name" '
@@ -1471,7 +1480,8 @@ ensure_session_archive_worker_secret() {
     }
   ' <<<"$source")
   source_digest=$(jq -Sc '.data' <<<"$manifest" | sha256sum | awk '{print $1}')
-  current=$(kubectl -n "$runtime_namespace" get "secret/$object_storage_secret_name" -o json 2>/dev/null || true)
+  current=$(kubectl -n "$runtime_namespace" get "secret/$object_storage_secret_name" --ignore-not-found -o json 2>/dev/null) ||
+    fail 'cannot verify session archive runtime Secret'
   if [[ -n "$current" ]]; then
     current_digest=$(jq -Sc '.data' <<<"$current" | sha256sum | awk '{print $1}')
     [[ "$current_digest" == "$source_digest" ]] ||
@@ -1479,12 +1489,14 @@ ensure_session_archive_worker_secret() {
   else
     kubectl create --field-manager=kodex-local-dev -f - <<<"$manifest" >/dev/null
   fi
+  names=$(kubectl -n "$runtime_namespace" get secrets \
+    -l 'kodex.dev/local-credential=session-archive-object-storage' \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null) ||
+    fail 'cannot enumerate session archive runtime Secrets'
   while IFS= read -r stale; do
     [[ -n "$stale" && "$stale" != "$object_storage_secret_name" ]] || continue
     kubectl -n "$runtime_namespace" delete "secret/$stale" --wait=true --timeout=2m >/dev/null
-  done < <(kubectl -n "$runtime_namespace" get secrets \
-    -l 'kodex.dev/local-credential=session-archive-object-storage' \
-    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
+  done <<<"$names"
   readback_session_archive_worker_secret
 }
 

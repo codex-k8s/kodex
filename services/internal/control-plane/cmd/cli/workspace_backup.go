@@ -52,6 +52,8 @@ func validPostgresCommand(command string) bool {
 	switch command {
 	case artifactRetentionGrantCommand, workflowFileProvenanceCommand, personalIntegrationsUpgradeCommand, personalIntegrationsBackupUpgradeCommand:
 		return true
+	case inspectBackupACLCommand, repairBackupACLCommand:
+		return true
 	case "check", "up", "status", workspaceBackupUpgradeCommand, githubBackupUpgradeCommand, sentryUpgradeCommand, sentryBackupUpgradeCommand, telegramUpgradeCommand, telegramBackupUpgradeCommand, workspaceBackupRestoreCommand:
 		return true
 	default:
@@ -91,11 +93,21 @@ func restoreWorkspaceBackupACL(ctx context.Context, database *sql.DB) error {
 	if err := database.QueryRowContext(ctx, string(selector)).Scan(&version); err != nil {
 		return err
 	}
+	file, err := workspaceBackupRestoreFile(version)
+	if err != nil {
+		return err
+	}
+	return executeWorkspaceBackupStatement(ctx, database, file)
+}
+
+// workspaceBackupRestoreFile limits both ordinary and reviewed repairs to the same registered schema versions.
+// RU: workspaceBackupRestoreFile допускает для обоих вариантов ремонта только один реестр версий схемы.
+func workspaceBackupRestoreFile(version int64) (string, error) {
 	switch version {
 	case 20261026001500, 20261026001600, 20261026001700, 20261027000100, 20261028000100, 20261029000100, 20261029000200, 20261029000300, 20261030000100, 20261105000100, 20261106000100, 20261107000100, 20261108000100, 20261109000100, 20261113000100, 20261114120000, 20261114130000, 20261114140000, 20261114150000, 20261114160000, 20261114170000:
-		return executeWorkspaceBackupStatement(ctx, database, fmt.Sprintf("restore_%d.sql", version))
+		return fmt.Sprintf("restore_%d.sql", version), nil
 	default:
-		return errors.New("workspace backup restore schema is not registered")
+		return "", errors.New("workspace backup restore schema is not registered")
 	}
 }
 

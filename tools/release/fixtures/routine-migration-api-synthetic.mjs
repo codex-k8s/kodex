@@ -27,12 +27,13 @@ const require=createRequire(import.meta.url),transport=require('./routine-migrat
 
 // Настоящие owner factory, JSON files, argv parser и child CLI сохраняются.
 // Только external Kubernetes/SQL transport заменён finite metadata fixture.
-export function routineMigrationAPIFixture(t,{predecessorSource=false,authoritySquashSource=false,rolloutAnnotations,applicationSource,executorSource,profile='sentry-observability-backup',stagedArtifactCatalog=false,prepareStagedArtifactCatalog}={}){
+export function routineMigrationAPIFixture(t,{predecessorSource=false,authoritySquashSource=false,rolloutAnnotations,applicationSource,executorSource,profile='sentry-observability-backup',stagedArtifactCatalog=false,isolatedStage=false,prepareStagedArtifactCatalog}={}){
  const root=fileURLToPath(new URL('../../../',import.meta.url)).replace(/\/$/,'');
  const personal=isPersonalIntegrationsMigrationProfile(profile);
  assert.ok(personal||['sentry-observability','sentry-observability-backup'].includes(profile));
  const backup=profile.endsWith('-backup');
  assert.equal(typeof stagedArtifactCatalog,'boolean');
+ assert.ok(!isolatedStage||stagedArtifactCatalog);
  assert.ok(!stagedArtifactCatalog||profile==='personal-integrations-backup');
  assert.ok(prepareStagedArtifactCatalog===undefined||stagedArtifactCatalog&&typeof prepareStagedArtifactCatalog==='function');
  assert.ok(!executorSource||personal&&applicationSource);
@@ -53,7 +54,8 @@ export function routineMigrationAPIFixture(t,{predecessorSource=false,authorityS
  const kubeconfig=join(directory,'explicit config');writeFileSync(kubeconfig,'synthetic',{mode:0o600});
  const save=(name,value)=>writeFileSync(join(directory,name),JSON.stringify(value,null,2)+'\n',{mode:0o600});
  const journal=(name,events)=>writeFileSync(join(directory,name),events.map(row=>JSON.stringify(row)+'\n').join(''),{mode:0o600});
- const baseline=baselineFixture(t,{revision:personal?catalog106SourceSHA:sourceSHA}),cohort=stagedArtifactCatalog?personalIntegrationsStagedInputsFixture(profile,personalStagedInputsSchema):componentCohortFixture(profile),apps=Object.fromEntries(cohort.deployments.map(app=>[app.metadata.name,app]));
+ const baseline=baselineFixture(t,isolatedStage?{revision:sourceSHA,stagedSource:selected}:{revision:personal?catalog106SourceSHA:sourceSHA});
+ const cohort=stagedArtifactCatalog?personalIntegrationsStagedInputsFixture(profile,personalStagedInputsSchema):componentCohortFixture(profile),apps=Object.fromEntries(cohort.deployments.map(app=>[app.metadata.name,app]));
  if(stagedArtifactCatalog){
   for(const value of [cohort.value,cohort.target,cohort.observed])value.context='k3d-synthetic';
   cohort.observed.nodes[0].metadata.name='k3d-synthetic-server-0';

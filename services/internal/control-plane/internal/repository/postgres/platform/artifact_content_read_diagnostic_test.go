@@ -211,3 +211,34 @@ func TestArtifactDownloadDiagnosticDoesNotExpandRetryEligibility(t *testing.T) {
 		}
 	}
 }
+
+// TestArtifactDownloadAccessRecheckDiagnostic verifies a single post-commit check loses all raw SQL
+// details and keeps both driver classification and the original denial semantics.
+// TestArtifactDownloadAccessRecheckDiagnostic проверяет, что после фиксации единственная проверка
+// не выдаёт исходные данные SQL и сохраняет класс отказа драйвера и смысл отказа в доступе.
+func TestArtifactDownloadAccessRecheckDiagnostic(t *testing.T) {
+	for _, test := range []struct {
+		cause        error
+		class, state string
+	}{
+		{&pgconn.PgError{Code: "40001", Message: "PRIVATE", Detail: "PRIVATE"}, artifactread.ClassPostgres, "40001"},
+		{&pgconn.PgError{Code: "PRIVATE", Message: "PRIVATE"}, artifactread.ClassPostgres, "OTHER"},
+		{fmt.Errorf("PRIVATE: %w", context.Canceled), artifactread.ClassCanceled, "NONE"},
+		{context.DeadlineExceeded, artifactread.ClassDeadline, "NONE"},
+		{errors.New("PRIVATE"), artifactread.ClassDriver, "NONE"},
+	} {
+		err := checkDownloadAccessRow(artifactReadFaultRow{cause: test.cause}, "a", "p", "r")
+		diagnostic, ok := artifactread.From(err)
+		var retry *artifactReadSerializationRetry
+		if !ok || diagnostic.Stage != artifactread.StageRecheckContent || diagnostic.Class != test.class ||
+			diagnostic.SQLState != test.state || diagnostic.Attempt != 1 || diagnostic.RetryExhausted ||
+			!errors.Is(err, errs.ErrUnavailable) || errors.As(err, &retry) || errors.Is(err, test.cause) ||
+			strings.Contains(fmt.Sprint(err, diagnostic), "PRIVATE") {
+			t.Fatal("stream recheck lost classification, changed retry eligibility or retained raw data")
+		}
+	}
+	err := checkDownloadAccessRow(artifactReadFaultRow{cause: pgx.ErrNoRows}, "a", "p", "r")
+	if _, ok := artifactread.From(err); ok || !errors.Is(err, errs.ErrNotFound) {
+		t.Fatal("missing access became a dependency failure")
+	}
+}

@@ -33,7 +33,8 @@ class Operator:
             self.kube += ["--kubeconfig", kubeconfig]
 
     def run(self, argv, data=None, cwd=None):
-        result = subprocess.run(argv, input=data, capture_output=True, cwd=cwd, timeout=90)
+        # Даже обёртка kubectl не должна наследовать ввод оператора при GET.
+        result = subprocess.run(argv, input=data if data is not None else b"", capture_output=True, cwd=cwd, timeout=90)
         require(result.returncode == 0)
         return result.stdout
 
@@ -141,6 +142,31 @@ class Operator:
         raw, summary = self.bytes_info(base64.b64decode(value["data"]["keyring.json"], validate=True))
         return raw, summary, (meta["uid"], meta["resourceVersion"])
 
+    def verified_projection(self, snapshot, identity):
+        # Подтверждение брокера и неизменяемая копия нужны для одной и той же
+        # версии Secret. Сама проверка не воссоздаёт отсутствующий резерв.
+        serving = self.serving()
+        require(serving and serving[2] == identity and snapshot[2] == serving[1])
+        raw, summary, _ = serving
+        backup = self.get("secret", self.name(summary))
+        require(backup and self.validate_backup(backup, snapshot, summary) == raw)
+        self.same(snapshot)
+        return raw, summary
+
+    def rotation(self, raw, summary, snapshot, pins, *, prepare):
+        guard_uid, uid, version = pins
+        require(snapshot[1] and snapshot[1]["metadata"]["uid"] == guard_uid)
+        identity = uid, version
+        current = self.verified_projection(snapshot, identity)
+        if prepare:
+            require(summary["revision"] == current[1]["revision"] + 1)
+            self.backup(raw, summary, snapshot)
+            # За время создания резерва могли смениться guard, проекция или
+            # доступность прежней копии. В таком случае CAS не начинаем.
+            require(self.verified_projection(snapshot, identity) == current)
+        else:
+            require(current == (raw, summary))
+
     def preserve(self):
         snapshot = self.snapshot()
         serving = self.serving()
@@ -155,8 +181,9 @@ class Operator:
             self.validate_backup(backup, snapshot, snapshot[2])
         self.same(snapshot)
 
-    def export(self, directory):
-        snapshot = self.snapshot()
+    def export(self, directory, *, expected=None):
+        # Мастер связывает экспорт с уже подтверждённой оператором ревизией.
+        snapshot = self.same(expected) if expected is not None else self.snapshot()
         if snapshot[2] is None:
             return ""
         value = self.get("secret", self.name(snapshot[2]))
@@ -182,7 +209,8 @@ class Operator:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("preserve", "export", "backup", "validate-restore", "validate-genesis"))
+    parser.add_argument("mode", choices=("preserve", "export", "backup", "validate-restore", "validate-genesis",
+                                         "prepare-rotation", "verify-rotation"))
     parser.add_argument("--context", required=True)
     parser.add_argument("--kubeconfig-file")
     parser.add_argument("--keyring-file")
@@ -198,11 +226,21 @@ def main():
     elif args.mode == "export":
         print(operator.export(args.output_directory))
     else:
+        pins = None
+        if args.mode in ("prepare-rotation", "verify-rotation"):
+            # Привязка к прочитанным объектам обязательна до запуска Go и kubectl.
+            raw_pins = sys.stdin.read(4097)
+            require(len(raw_pins) <= 4096)
+            pins = json.loads(raw_pins)
+            require(isinstance(pins, list) and len(pins) == 3 and
+                    all(isinstance(item, str) and item.isprintable() and item.strip() == item and item for item in pins))
         raw, summary = operator.canonical(args.keyring_file)
         snapshot = operator.snapshot()
         if args.mode == "validate-restore":
             require(snapshot[2] == summary)
             operator.same(snapshot)
+        elif pins is not None:
+            operator.rotation(raw, summary, snapshot, pins, prepare=args.mode == "prepare-rotation")
         else:
             operator.backup(raw, summary, snapshot)
 
@@ -210,6 +248,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (Rejected, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+    except (Rejected, OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.SubprocessError):
         print("Secret draft recovery failed: retained state or material mismatch", file=sys.stderr)
         sys.exit(1)

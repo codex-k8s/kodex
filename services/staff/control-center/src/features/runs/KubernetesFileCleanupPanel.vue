@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
+import { requestConfirmation } from "@/shared/ui/confirmation";
+import { canRepairFileCleanup } from "@/shared/lib/kubernetes-file-input";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import type { KubernetesFileContext } from "./kubernetes-file-input";
 import { useKubernetesFileCleanup } from "./kubernetes-file-cleanup";
@@ -13,6 +15,23 @@ const model = useKubernetesFileCleanup(
   computed(() => ({ ...props.context, sourceRef: props.sourceRef })),
 );
 const { current, problem, busy, uncertain, inactive, canRepair } = model;
+function confirmRepair() {
+  return model.repair((view, signal) =>
+    requestConfirmation(
+      {
+        title: t("kubernetesFile.cleanupTitle"),
+        message: t("kubernetesFile.cleanupConfirm", {
+          source: view.sourceRef,
+          bytes: view.cleanup.outstandingBytes,
+          version: view.cleanup.version,
+        }),
+        confirmLabel: t("kubernetesFile.cleanupRepair"),
+        tone: "danger",
+      },
+      signal,
+    ),
+  );
+}
 </script>
 <template>
   <section
@@ -23,7 +42,7 @@ const { current, problem, busy, uncertain, inactive, canRepair } = model;
     <h5>{{ t("kubernetesFile.cleanupTitle") }}</h5>
     <p>{{ sourceRef }}</p>
     <ProblemNotice v-if="problem" :problem="problem" />
-    <p v-if="uncertain" role="status">
+    <p v-if="uncertain && !busy" role="status">
       {{ t("kubernetesFile.cleanupUncertain") }}
     </p>
     <template v-if="current">
@@ -37,14 +56,11 @@ const { current, problem, busy, uncertain, inactive, canRepair } = model;
         }}
       </p>
       <button
-        v-if="
-          current.cleanupView.repairAvailable === true &&
-          current.cleanupView.cleanup.eligibleExhaustedCount === 1
-        "
+        v-if="canRepairFileCleanup(current.cleanupView)"
         type="button"
         class="button button--ghost"
         :disabled="!canRepair"
-        @click="model.repair"
+        @click="confirmRepair"
       >
         {{ t("kubernetesFile.cleanupRepair") }}
       </button>

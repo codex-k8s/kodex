@@ -5,6 +5,7 @@ interface RenewalLease {
   readonly owner: string;
   readonly token: string;
   readonly leaseExpiresAt: number;
+  readonly outcome?: "renewed" | "limited";
   readonly nextRenewalAt: number;
 }
 
@@ -46,6 +47,11 @@ export class SessionRenewalCoordinator {
         return true;
       },
     );
+  }
+
+  hasSuccessfulRenewal(): boolean {
+    const current = this.read();
+    return current?.outcome === "renewed" && current.nextRenewalAt > this.now();
   }
 
   acquire(): RenewalLeaseResult {
@@ -91,7 +97,10 @@ export class SessionRenewalCoordinator {
     return { acquired: true, retryAfterMs: 0 };
   }
 
-  complete(nextRenewalInMs: number): number {
+  complete(
+    nextRenewalInMs: number,
+    outcome: "renewed" | "limited" = "renewed",
+  ): number {
     const currentTime = this.now();
     // Задержка включает дробный performance.now(); межвкладочный контракт
     // хранит целые миллисекунды. Округление вниз не продлевает серверный срок.
@@ -109,6 +118,7 @@ export class SessionRenewalCoordinator {
         JSON.stringify({
           ...this.lease,
           leaseExpiresAt: currentTime,
+          outcome,
           nextRenewalAt,
         } satisfies RenewalLease),
       );
@@ -117,14 +127,16 @@ export class SessionRenewalCoordinator {
   }
 
   release(): void {
-    const current = this.read();
-    if (
-      this.lease &&
-      current?.owner === this.lease.owner &&
-      current.token === this.lease.token
-    )
-      this.storage.removeItem(sessionRenewalLeaseKey);
+    const lease = this.lease;
     this.lease = undefined;
+    if (!lease) return;
+    try {
+      const current = this.read();
+      if (current?.owner === lease.owner && current.token === lease.token)
+        this.storage.removeItem(sessionRenewalLeaseKey);
+    } catch {
+      // При отказе хранилища аренда истечёт сама. Выход должен продолжиться.
+    }
   }
 
   private read(): RenewalLease | undefined {

@@ -30,6 +30,7 @@ const target = computed(() =>
 );
 const readback = ref<Run>();
 const run = computed(() => {
+  if (!readback.value) return undefined;
   const exact = target.value;
   return exact ? (platform.runs[exact.runRef] ?? readback.value) : undefined;
 });

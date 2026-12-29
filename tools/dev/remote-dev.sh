@@ -327,6 +327,17 @@ teleport_route_arguments=(
   --allowed-ipv6-addresses "$KODEX_REMOTE_PUBLIC_TLS_ALLOWED_IPV6_ADDRESSES"
 )
 
+# На новом хосте CA появится только после настройки службы. До записи на
+# узле проверяем кластер отдельно, затем передаём опись исполнителю маршрута.
+inspect_teleport_route() {
+  local inventory
+  inventory=$(sudo -n env KUBECONFIG="$kubeconfig" \
+    "$repository_root/infra/teleport/bootstrap.sh" --mode inventory \
+      "${teleport_route_arguments[@]}")
+  [[ "$inventory" =~ ^[a-f0-9]{64}$ ]] || fail 'Teleport route inventory is invalid'
+  teleport_route_arguments+=(--preserve-existing --reviewed-route-sha256 "$inventory")
+}
+
 prepare_teleport_credentials() {
   kodex_require_env KODEX_REMOTE_TELEPORT_GITHUB_CLIENT_ID \
     KODEX_REMOTE_TELEPORT_GITHUB_CLIENT_SECRET || exit 1
@@ -433,6 +444,7 @@ cleanup_stale_playwright_processes() {
 }
 
 if [[ "$command_name" == teleport ]]; then
+  inspect_teleport_route
   apply_teleport
   exit 0
 fi
@@ -446,6 +458,7 @@ case "$command_name" in
     id -nG | tr ' ' '\n' | grep -Fxq docker ||
       fail 'current session does not include the docker group; reconnect over SSH'
     docker info >/dev/null 2>&1 || fail 'Docker daemon is unavailable to the operator'
+    inspect_teleport_route
     "$repository_root/dev.sh" up --kubeconfig "$kubeconfig" --context "$context" \
       --state-directory "$state_directory" --cluster-marker "$cluster_marker" \
       --expected-sha "$expected_sha"

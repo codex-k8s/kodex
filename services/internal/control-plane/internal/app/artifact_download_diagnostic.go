@@ -42,16 +42,16 @@ const (
 	artifactReadExhaustedKey = "retry_exhausted"
 )
 
-// logUnexpectedGRPCStreamFailure logs the supplied interceptor method/code and adds only typed
-// closed diagnostic fields for exact DownloadArtifactRevision; raw errors, correlation and request
-// values are not copied.
-// logUnexpectedGRPCStreamFailure записывает переданные interceptor method и code и добавляет
-// только типизированные закрытые diagnostic поля точного DownloadArtifactRevision; raw errors,
-// correlation и request значения не копируются.
+// logUnexpectedGRPCStreamFailure keeps detailed read diagnostics for pinned revisions. Both
+// download methods may report the closed access recheck stages without exposing request data.
+// logUnexpectedGRPCStreamFailure сохраняет диагностику чтения закреплённой ревизии. Для обоих
+// методов скачивания разрешены закрытые этапы повторной проверки доступа без данных запроса.
 func logUnexpectedGRPCStreamFailure(ctx context.Context, method string, code codes.Code, err error) {
 	attributes := []slog.Attr{slog.String("method", method), slog.String("code", code.String())}
-	if method == controlplanev1.PlatformCommandService_DownloadArtifactRevision_FullMethodName {
-		if diagnostic, ok := artifactread.From(err); ok {
+	if diagnostic, ok := artifactread.From(err); ok {
+		recheck := diagnostic.Stage == artifactread.StageRecheckMetadata || diagnostic.Stage == artifactread.StageRecheckContent
+		if method == controlplanev1.PlatformCommandService_DownloadArtifactRevision_FullMethodName ||
+			(method == controlplanev1.PlatformCommandService_DownloadArtifact_FullMethodName && recheck) {
 			attributes = append(attributes,
 				slog.String(artifactReadStageKey, diagnostic.Stage),
 				slog.String(artifactReadClassKey, diagnostic.Class),

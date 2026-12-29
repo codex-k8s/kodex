@@ -77,9 +77,10 @@ test-web-only-release:
 	@timeout 30s python3 -B tools/install/test_bootstrap_upgrade.py
 	@timeout 60s python3 -B tools/install/test_bootstrap_image_upgrade.py
 	@timeout 30s python3 -B tools/install/test_upgrade_delivery.py
+	@timeout 150s bash scripts/tests/deploy-platform-preflight-test.sh
 	@timeout 30s python3 -B tools/install/test_provider_probe_rollout.py
 	@timeout 30s python3 -B tools/install/test_assistant_readback.py
-	# Проверка рендерит два установочных профиля с отдельным лимитом 60 секунд на каждый.
+	# На подготовку манифеста web-only для проверки OIDC отведено 60 секунд.
 	@timeout 150s python3 -B tools/install/test_oidc_authority_profile.py
 	@timeout 30s python3 -B tools/install/test_component_image_profile.py
 	@timeout 30s python3 -B tools/install/test_egress_secret_access.py
@@ -160,13 +161,53 @@ test-portable-backup-views:
 	@cd tools/install && timeout 30s python3 -B -m unittest test_portable_restore_targets.DiagnosticsTest test_portable_restore_targets.ControllerBoundaryTest
 
 test-install-contract:
-	@cd tools/install && timeout 100s python3 -B -m unittest test_provider_catalog_online test_provider_catalog_rollout test_provider_route_review test_model_provider_tls_proof
+	@cd tools/install && timeout 100s python3 -B -m unittest test_provider_catalog_online test_provider_catalog_rollout test_provider_route_review test_model_provider_tls_proof test_local_model_network
 	@timeout 90s python3 -B scripts/tests/rolling-availability-test.py
+	@timeout 60s python3 -B scripts/tests/local-ingress-target-test.py
 	@timeout 30s python3 -B tools/dev/operation_inventory.py
 	@timeout 30s python3 -B -m unittest discover -s tools/dev -p 'test_operation_inventory.py'
 	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_desktop.py'
+	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_kubernetes.py'
+	@timeout 180s python3 -B -m unittest discover -s tools/install -p 'test_portable_keys.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_diagnostics.py'
+	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_session_watch.py'
+	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_image_evidence.py'
+	@timeout 90s node --test tools/diagnostics/watch-session-archive.test.mjs
+	@timeout 90s python3 -B -m unittest discover -s tools/diagnostics -p 'test_read_image_vulnerabilities.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_capacity.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_runtime.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_database.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_local_secret.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_trust_delivery.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_cleanup.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_local_cache.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_node_cache.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_local_transition.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_upgrade_delivery.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_change_delivery.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_ssh.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_teleport.py'
+	@timeout 180s python3 -B -m unittest discover -s tools/install -p 'test_portable_teleport_resume.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_api_access.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_public_edge.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_runner_delivery.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/ssh-compose -p 'test_target.py'
+	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_portable_sandbox.py'
 	@$(MAKE) --no-print-directory test-portable-backup-views
 	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_release_acquisition.py'
+	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_release_discovery.py'
+	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_provider.py'
+	@timeout 45s python3 -B -m unittest discover -s tools/install -p 'test_portable_paired_release.py'
+	@timeout 45s python3 -B -m unittest discover -s tools/install -p 'test_portable_components.py'
+	@timeout 60s python3 -B -m unittest discover -s tools/install -p 'test_portable_release_steps.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_sessions.py'
+	@timeout 60s python3 -B -m unittest discover -s tools/install -p 'test_portable_authority.py'
+	@timeout 420s python3 -B -m unittest discover -s tools/install -p 'test_portable_authority_restore.py'
+	@timeout 60s python3 -B -m unittest discover -s tools/install -p 'test_portable_maintenance.py'
+	@timeout 100s python3 -B -m unittest discover -s tools/install -p 'test_portable_manual_route.py'
+	@timeout 60s python3 -B -m unittest discover -s tools/install -p 'test_portable_drill.py'
+	@timeout 60s python3 -B -m unittest discover -s tools/install -p 'test_portable_backup_run.py'
+	@timeout 60s python3 -B -m unittest discover -s tools/install -p 'test_portable_restore_authority.py'
 	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_portable_availability.py'
 	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_maintenance_channel.py'
 	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_portable_backup.py'
@@ -213,6 +254,10 @@ test-worker-authority-projections:
 	@./scripts/tests/worker-authority-projections-test.sh
 
 # Опциональная интеграционная проверка с уже загруженными точными Docker-образами.
+.PHONY: test-mattermost-upgrade-peer
+test-mattermost-upgrade-peer: check-go-toolchain
+	@timeout --kill-after=20s 480s ./scripts/tests/mattermost-real-peer-test.sh --stored-queue
+
 .PHONY: test-mattermost-real-peer
 test-mattermost-real-peer: check-go-toolchain
 	@timeout --kill-after=20s 360s ./scripts/tests/mattermost-real-peer-test.sh
@@ -329,6 +374,10 @@ test-platform-worker-grant-workloads-contract:
 
 test-local-material-contract-revision:
 	@./scripts/tests/local-material-contract-revision-test.sh
+
+.PHONY: test-scanner-rollout-api
+test-scanner-rollout-api:
+	@timeout --kill-after=25s 270s node scripts/tests/scanner-rollout-api-test.mjs
 
 .PHONY: test-secret-draft-key-recovery-api
 test-secret-draft-key-recovery-api:
@@ -679,6 +728,7 @@ check-proto-codegen: check-proto-toolchain
 .PHONY: test-registry-credential-files
 test-registry-credential-files:
 	@timeout 60s python3 scripts/tests/registry-credential-files-test.py
+	@timeout 120s python3 -B scripts/tests/node-registry-activation-test.py
 
 .PHONY: test-managed-consumer-contract
 test-managed-consumer-contract:
@@ -856,7 +906,7 @@ test-component-api-maintenance:
 .PHONY: test-component-migration-api-restore
 test-component-migration-api-restore:
 	@timeout 30s node --test tools/release/component-migration-archive.test.mjs tools/release/component-migration-adoption.test.mjs
-	@timeout 420s node --test --test-concurrency=2 tools/release/catalog-authority-baseline.test.mjs tools/release/catalog-authority-baseline.native.test.mjs tools/release/component-migration-api-executor.test.mjs tools/release/component-api-source-equivalence.test.mjs tools/release/component-migration-api-terminal.cli.test.mjs tools/release/migration-owner-database.test.mjs tools/release/component-api-maintenance.test.mjs tools/release/component-api-traffic.test.mjs
+	@timeout 420s node --test --test-concurrency=2 tools/release/catalog-authority-baseline.test.mjs tools/release/catalog-authority-baseline.native.test.mjs tools/release/component-migration-api-executor.test.mjs tools/release/component-api-source-equivalence.test.mjs tools/release/component-migration-api-terminal.cli.test.mjs tools/release/component-migration-api-refusal.cli.test.mjs tools/release/migration-owner-database.test.mjs tools/release/component-api-maintenance.test.mjs tools/release/component-api-traffic.test.mjs
 
 .PHONY: test-evicted-pod-metadata-recovery
 test-evicted-pod-metadata-recovery:

@@ -123,6 +123,8 @@ func (server *Server) ObserveProviderModelCatalog(ctx context.Context, request *
 		}
 		for _, model := range result.Models {
 			response.Models = append(response.Models, &cp.ProviderModelCatalogRecord{
+				ContextWindowTokens: model.ContextWindowTokens, MaximumOutputTokens: model.MaximumOutputTokens,
+				InputModalities: model.InputModalities, OutputModalities: model.OutputModalities,
 				Id: model.ID, DefaultReasoningEffort: model.DefaultReasoningEffort, ReasoningEfforts: append([]string(nil), model.ReasoningEfforts...),
 				IsDefault: model.IsDefault, ReasoningQualificationSha256: model.ReasoningQualificationSHA256,
 			})

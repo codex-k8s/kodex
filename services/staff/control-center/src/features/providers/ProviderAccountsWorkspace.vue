@@ -62,6 +62,8 @@ import ProviderAccountConcurrencySettings from "./ProviderAccountConcurrencySett
 import ProviderAccountLifecyclePanel from "./ProviderAccountLifecyclePanel.vue";
 import ProviderLifecycleRecovery from "./ProviderLifecycleRecovery.vue";
 import ProviderModelOffersPanel from "./ProviderModelOffersPanel.vue";
+import LocalProviderDialog from "./LocalProviderDialog.vue";
+import LocalProviderModels from "./LocalProviderModels.vue";
 import ProviderRegistrationDialog from "./ProviderRegistrationDialog.vue";
 import ProviderRouteDecisionDialog from "./ProviderRouteDecisionDialog.vue";
 import ProviderRouteRegistrationsPanel from "./ProviderRouteRegistrationsPanel.vue";
@@ -238,6 +240,7 @@ const canCreate = computed(() =>
   pageAllowsAccountCreation(pageNextActions.value),
 );
 const registrationOpen = ref(false);
+const localRegistrationOpen = ref(false);
 const registrationModel = shallowRef<ModelDiscoveryModel>();
 const registrationOwner = computed(() =>
   tabOwnerKey(
@@ -273,6 +276,39 @@ const {
   cancellingRef: cancellingRegistrationRef,
   cancelProblem: registrationCancelProblem,
 } = routeRegistrations;
+const canAddLocal = computed(
+  () => canPrepareRegistration.value && canDecideRoutes.value,
+);
+const pendingLocal = shallowRef<ProviderRouteRegistration>();
+const localPublication = computed(() => {
+  const request = pendingLocal.value;
+  return request && canAddLocal.value
+    ? submittedRegistrations.value.find(
+        (item) =>
+          item.ref === request.ref &&
+          item.definitionKey === request.definitionKey &&
+          item.registrationSha256 === request.registrationSha256 &&
+          item.version >= request.version,
+      )
+    : undefined;
+});
+watch(localPublication, (item) => {
+  if (!item || !["APPROVED", "APPLYING"].includes(item.state)) {
+    pendingLocal.value = undefined;
+    if (item?.state === "PUBLISHED") verifySubmittedRegistration(item);
+  }
+});
+watch(
+  canAddLocal,
+  (allowed) => {
+    if (allowed) return;
+    if (localRegistrationOpen.value) closeRegistration();
+    pendingLocal.value = undefined;
+    if (selectedDefinition.value?.definition.localHttp) closeCreate();
+    if (authorizationDefinition.value?.localHttp) closeAuthorization();
+  },
+  { flush: "sync" },
+);
 const decisionTarget = shallowRef<{ ref: string; decline: boolean }>();
 const decisionItem = computed(() =>
   canDecideRoutes.value && canPrepareRegistration.value
@@ -290,6 +326,12 @@ function reviewRegistration(item: ProviderRouteRegistration, decline: boolean) {
     decisionTarget.value = { ref: item.ref, decline };
 }
 function acceptDecision(item: ProviderRouteRegistration) {
+  if (
+    item.state === "APPROVED" &&
+    decisionItem.value?.review?.baseUrl?.startsWith("http://") &&
+    canAddLocal.value
+  )
+    pendingLocal.value = item;
   decisionTarget.value = undefined;
   routeRegistrations.accept(item);
   void routeRegistrations.refresh();
@@ -328,7 +370,7 @@ let registrationExport: AbortController | undefined;
 let registrationSubmit: AbortController | undefined;
 let registrationSubmitAttempt: { sha256: string; key: string } | undefined;
 let createGeneration = 0;
-let registrationCreateAttempt: { name: string; key: string } | undefined;
+let registrationCreateAttempt: { input: string; key: string } | undefined;
 watch(
   [registrationOwner, canPrepareRegistration],
   () => {
@@ -358,6 +400,7 @@ function closeRegistration(): void {
   registrationSubmitting.value = false;
   registrationSubmitProblem.value = undefined;
   registrationOpen.value = false;
+  localRegistrationOpen.value = false;
   registrationModel.value = undefined;
 }
 
@@ -407,7 +450,10 @@ async function submitRegistration(
   review = false,
 ): Promise<void> {
   if (
-    !registrationOpen.value ||
+    !(
+      registrationOpen.value ||
+      (localRegistrationOpen.value && canAddLocal.value)
+    ) ||
     !canPrepareRegistration.value ||
     registrationSubmitting.value ||
     registrationExporting.value
@@ -546,12 +592,17 @@ const speechConfigurationMissing = computed(
     hasAuthorizedApiKeyAccount.value &&
     platform.bootstrap?.speechTranscription.reason === "STT_NOT_CONFIGURED",
 );
+function canUseDefinition(item: ProviderDefinition): boolean {
+  if (item.localHttp)
+    return (
+      canAddLocal.value &&
+      /^[a-f0-9]{64}$/u.test(item.registrationSha256 ?? "") &&
+      item.authorizationMethods.includes("API_KEY")
+    );
+  return !props.personal || item.authorizationMethods.includes("API_KEY");
+}
 const availableDefinitions = computed(() =>
-  definitions.value.filter(
-    (item) =>
-      item.available &&
-      (!props.personal || item.authorizationMethods.includes("API_KEY")),
-  ),
+  definitions.value.filter((item) => item.available && canUseDefinition(item)),
 );
 function definitionTitle(key: string, name?: string): string {
   return name && name !== key ? `${name} · ${key}` : key;
@@ -608,12 +659,7 @@ async function searchDefinitions(
   if (!Array.isArray(page.items) || typeof page.nextPageToken !== "string")
     throw new Error("Invalid provider definition catalog");
   return {
-    items: page.items
-      .filter(
-        (item) =>
-          !props.personal || item.authorizationMethods.includes("API_KEY"),
-      )
-      .map(definitionOption),
+    items: page.items.filter(canUseDefinition).map(definitionOption),
     nextPageToken: page.nextPageToken || undefined,
   };
 }
@@ -624,6 +670,27 @@ function chooseDefinition(value: unknown): void {
       ? value
       : "";
 }
+const localCreate = computed(
+  () => selectedDefinition.value?.definition.localHttp === true,
+);
+const localEndpoint = computed(() => {
+  const definition = selectedDefinition.value?.definition;
+  if (!definition?.localHttp) return;
+  return submittedRegistrations.value.find(
+    (item) =>
+      item.state === "PUBLISHED" &&
+      item.definitionKey === definition.key &&
+      item.registrationSha256 === definition.registrationSha256,
+  )?.review?.baseUrl;
+});
+watch(
+  () => createForm.definitionKey,
+  () => {
+    apiKey.value = "";
+  },
+  { flush: "sync" },
+);
+const fetchedAuthorizationDefinition = shallowRef<ProviderDefinition>();
 const authorizationDefinition = computed(
   () =>
     definitions.value.find(
@@ -631,7 +698,44 @@ const authorizationDefinition = computed(
     ) ??
     (chosenDefinition.value?.ref === authorizationAccount.value?.definitionKey
       ? chosenDefinition.value?.definition
+      : undefined) ??
+    (fetchedAuthorizationDefinition.value?.key ===
+    authorizationAccount.value?.definitionKey
+      ? fetchedAuthorizationDefinition.value
       : undefined),
+);
+watch(
+  () => authorizationAccount.value?.definitionKey,
+  async (key, _, onCleanup) => {
+    fetchedAuthorizationDefinition.value = undefined;
+    if (!key || authorizationDefinition.value) return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    try {
+      const item = await loadExactProviderDefinition(key, controller.signal);
+      if (!controller.signal.aborted)
+        fetchedAuthorizationDefinition.value = item;
+    } catch (error) {
+      if (!controller.signal.aborted) localProblem.value = asProblem(error);
+    }
+  },
+);
+const localAuthorization = computed(
+  () => authorizationDefinition.value?.localHttp === true,
+);
+const canEnterKey = computed(
+  () =>
+    !!authorizationDefinition.value &&
+    (!localAuthorization.value || canAddLocal.value) &&
+    !!authorizationAccount.value &&
+    accountAllows(authorizationAccount.value, "CONFIGURE_CREDENTIAL"),
+);
+watch(
+  [localCreate, canEnterKey],
+  () => {
+    apiKey.value = "";
+  },
+  { flush: "sync" },
 );
 const authorizationMethods = computed(() =>
   props.personal
@@ -685,7 +789,7 @@ function openCreate(
   definition?: ProviderDefinition,
   registration?: ProviderRegistrationReference,
 ): void {
-  if (!canCreate.value) return;
+  if (!canCreate.value || (definition && !canUseDefinition(definition))) return;
   if (
     registration &&
     (!definition ||
@@ -718,6 +822,7 @@ function openCreate(
 function closeCreate(): void {
   createGeneration++;
   registrationCreateAttempt = undefined;
+  apiKey.value = "";
   createOpen.value = false;
   lockedRegistration.value = undefined;
 }
@@ -758,8 +863,15 @@ async function openConfiguredDefinition(key: string): Promise<void> {
 async function createAccount(): Promise<void> {
   const published = lockedRegistration.value;
   const definitionKey = published?.definition.key ?? createForm.definitionKey;
-  const name = createForm.name.trim();
+  const definition = selectedDefinition.value?.definition;
+  const local = localCreate.value;
+  const name = local
+    ? (localEndpoint.value ?? definition?.name ?? definitionKey).slice(0, 160)
+    : createForm.name.trim();
   if (
+    !definition ||
+    !canUseDefinition(definition) ||
+    (local && !apiKey.value.trim()) ||
     !definitionKey ||
     !name ||
     !canCreate.value ||
@@ -780,24 +892,39 @@ async function createAccount(): Promise<void> {
     registrationOwner.value === owner;
   localProblem.value = undefined;
   try {
-    if (published && registrationCreateAttempt?.name !== name)
-      registrationCreateAttempt = { name, key: idempotencyKey() };
+    const expectedRegistrationSha256 =
+      published?.reference.sha256 ??
+      (local ? definition.registrationSha256 : undefined);
+    const attempt = JSON.stringify([
+      name,
+      definitionKey,
+      expectedRegistrationSha256,
+    ]);
+    if (
+      expectedRegistrationSha256 &&
+      registrationCreateAttempt?.input !== attempt
+    )
+      registrationCreateAttempt = { input: attempt, key: idempotencyKey() };
     const account = await store.create(
       {
         definitionKey,
         name,
-        ...(published
-          ? { expectedRegistrationSha256: published.reference.sha256 }
-          : {}),
+        ...(expectedRegistrationSha256 ? { expectedRegistrationSha256 } : {}),
       },
-      registrationCreateAttempt?.key,
+      expectedRegistrationSha256 ? registrationCreateAttempt?.key : undefined,
     );
     if (!isCurrent()) return;
-    if (published && account.definitionKey !== definitionKey)
+    if (
+      account.definitionKey !== definitionKey ||
+      (account.personal ?? false) !== props.personal
+    )
       throw new Error("Provider registration account scope changed");
+    const credential = local && canAddLocal.value ? apiKey.value : "";
     if (published) dismissRegistrationPublication();
     closeCreate();
     openAuthorization(account);
+    if (credential && localAuthorization.value && canEnterKey.value)
+      await authorizeKey(account, credential);
   } catch (error) {
     if (!isCurrent()) return;
     const failure = asProblem(error);
@@ -853,6 +980,34 @@ function probeModel(account: ProviderAccount, modelId: string): void {
   void runAuthorizationAction((current) => store.verifyModel(current, modelId));
 }
 
+function canVerifyLocalAccount(): boolean {
+  const account = authorizationAccount.value;
+  return (
+    !!account &&
+    account.state === "AUTHORIZED" &&
+    canAddLocal.value &&
+    localAuthorization.value &&
+    !replacingApiKey.value &&
+    accountAllows(account, "REFRESH_AUTHORIZATION") &&
+    account.verification?.state !== "PENDING" &&
+    !authorizationRecoveryPending.value &&
+    !busyRefs.value.includes(account.ref)
+  );
+}
+
+function refreshLocalModels(): void {
+  if (canVerifyLocalAccount()) void refreshAuthorization();
+}
+
+function verifyLocalModel(modelId: string): void {
+  if (
+    !canVerifyLocalAccount() ||
+    !authorizationDefinition.value?.modelProbeAvailable
+  )
+    return;
+  void runAuthorizationAction((current) => store.verifyModel(current, modelId));
+}
+
 function closeAuthorization(): void {
   apiKey.value = "";
   authorizationAccount.value = undefined;
@@ -895,18 +1050,32 @@ function refreshAuthorization(): Promise<void> {
 
 async function submitApiKey(): Promise<void> {
   const account = authorizationAccount.value;
-  if (
-    !account ||
-    !apiKey.value ||
-    !accountAllows(account, "CONFIGURE_CREDENTIAL")
-  )
-    return;
+  if (!account || !apiKey.value || !canEnterKey.value) return;
   const credential = apiKey.value;
   apiKey.value = "";
+  await authorizeKey(account, credential);
+}
+
+async function authorizeKey(account: ProviderAccount, credential: string) {
   localProblem.value = undefined;
   try {
-    syncAuthorizationAccount(await store.authorizeApiKey(account, credential));
+    const updated = await store.authorizeApiKey(account, credential);
+    if (
+      authorizationAccount.value?.ref !== account.ref ||
+      updated.ref !== account.ref ||
+      updated.definitionKey !== account.definitionKey
+    )
+      return;
+    syncAuthorizationAccount(updated);
     replacingApiKey.value = false;
+    if (
+      localAuthorization.value &&
+      canAddLocal.value &&
+      updated.state === "AUTHORIZED" &&
+      accountAllows(updated, "REFRESH_AUTHORIZATION") &&
+      updated.verification?.state !== "PENDING"
+    )
+      await refreshAuthorization();
   } catch (error) {
     if (authorizationAccount.value?.ref === account.ref)
       localProblem.value = asProblem(error);
@@ -1050,6 +1219,14 @@ onBeforeUnmount(() => {
         @click="openCreate()"
       >
         <Plus :size="17" aria-hidden="true" />{{ $t("providers.create") }}
+      </button>
+      <button
+        v-if="canAddLocal"
+        class="button button--secondary"
+        type="button"
+        @click="localRegistrationOpen = true"
+      >
+        {{ $t("routeReview.local.add") }}
       </button>
       <button
         v-if="canPrepareRegistration"
@@ -1523,6 +1700,38 @@ onBeforeUnmount(() => {
       @refresh="routeRegistrations.refresh"
       @decided="acceptDecision"
     />
+    <LocalProviderDialog
+      v-if="localRegistrationOpen && canAddLocal"
+      :busy="registrationSubmitting"
+      :problem="registrationSubmitProblem"
+      @submit="submitRegistration"
+      @close="closeRegistration"
+    />
+    <ModalDialog
+      v-if="localPublication"
+      :title="$t('routeReview.local.add')"
+      @close="pendingLocal = undefined"
+    >
+      <p role="status">
+        {{
+          $t(`providers.registration.requests.states.${localPublication.state}`)
+        }}
+      </p>
+      <p>{{ $t("routeReview.local.waiting") }}</p>
+      <template #actions>
+        <button type="button" class="button" @click="pendingLocal = undefined">
+          {{ $t("common.close") }}
+        </button>
+        <button
+          type="button"
+          class="button button--secondary"
+          :disabled="registrationListLoading"
+          @click="routeRegistrations.refresh"
+        >
+          {{ $t("providers.registration.requests.refresh") }}
+        </button>
+      </template>
+    </ModalDialog>
     <ProviderRegistrationDialog
       :can-decide="canDecideRoutes"
       v-if="registrationOpen && canPrepareRegistration"
@@ -1579,14 +1788,14 @@ onBeforeUnmount(() => {
 
     <ModalDialog
       v-if="createOpen"
-      :title="$t('providers.create')"
+      :title="$t(localCreate ? 'routeReview.local.add' : 'providers.create')"
       :busy="busyRefs.includes('create')"
       size="md"
       @close="closeCreate"
     >
       <ProblemNotice v-if="localProblem" :problem="localProblem" />
       <div class="provider-form">
-        <label class="field">
+        <label v-if="!localCreate" class="field">
           <span>{{ $t("common.name") }}</span>
           <input
             :id="createNameId"
@@ -1620,6 +1829,29 @@ onBeforeUnmount(() => {
             @update:model-value="chooseDefinition"
           />
         </div>
+        <template v-if="localCreate && canAddLocal">
+          <p v-if="localEndpoint" class="provider-registration-key">
+            {{ localEndpoint }}
+          </p>
+          <p class="safe-warning" role="alert">
+            {{ $t("routeReview.local.warning") }}
+          </p>
+          <label class="field">
+            <span>{{ $t("routeReview.local.apiKey") }}</span>
+            <input
+              v-model="apiKey"
+              type="password"
+              maxlength="16384"
+              autocomplete="off"
+              spellcheck="false"
+              name="local-provider-key"
+              data-dialog-initial-focus
+              :disabled="busyRefs.includes('create')"
+              @keydown.enter.prevent="createAccount"
+            />
+            <small>{{ $t("routeReview.local.safety") }}</small>
+          </label>
+        </template>
       </div>
       <template #actions>
         <button
@@ -1634,13 +1866,15 @@ onBeforeUnmount(() => {
           class="button button--primary"
           type="button"
           :disabled="
-            !createForm.name.trim() ||
+            (localCreate
+              ? !apiKey.trim() || !canAddLocal
+              : !createForm.name.trim()) ||
             !createForm.definitionKey ||
             busyRefs.includes('create')
           "
           @click="createAccount"
         >
-          {{ $t("common.create") }}
+          {{ $t(localCreate ? "routeReview.local.connect" : "common.create") }}
         </button>
       </template>
     </ModalDialog>
@@ -1855,6 +2089,7 @@ onBeforeUnmount(() => {
           <section v-else class="authorization-panel">
             <button
               v-if="
+                !localAuthorization &&
                 accountAllows(authorizationAccount, 'REFRESH_AUTHORIZATION')
               "
               class="button"
@@ -1873,7 +2108,13 @@ onBeforeUnmount(() => {
               "
             >
               <Check :size="24" aria-hidden="true" />
-              <strong>{{ $t("providers.authorized") }}</strong>
+              <strong>{{
+                $t(
+                  localAuthorization
+                    ? "routeReview.local.saved"
+                    : "providers.authorized",
+                )
+              }}</strong>
               <button
                 v-if="
                   accountAllows(authorizationAccount, 'CONFIGURE_CREDENTIAL')
@@ -1886,8 +2127,17 @@ onBeforeUnmount(() => {
               </button>
             </template>
             <form v-else class="provider-form" @submit.prevent="submitApiKey">
-              <label class="field">
-                <span>{{ $t("providers.apiKey") }}</span>
+              <p v-if="localAuthorization" role="alert" class="safe-warning">
+                {{ $t("routeReview.local.warning") }}
+              </p>
+              <label v-if="canEnterKey" class="field">
+                <span>{{
+                  $t(
+                    localAuthorization
+                      ? "routeReview.local.apiKey"
+                      : "providers.apiKey",
+                  )
+                }}</span>
                 <input
                   :id="apiKeyId"
                   v-model="apiKey"
@@ -1898,20 +2148,49 @@ onBeforeUnmount(() => {
                   spellcheck="false"
                   :placeholder="$t('providers.apiKeyPlaceholder')"
                 />
-                <small>{{ $t("providers.apiKeySafety") }}</small>
+                <small>{{
+                  $t(
+                    localAuthorization
+                      ? "routeReview.local.safety"
+                      : "providers.apiKeySafety",
+                  )
+                }}</small>
               </label>
               <button
                 class="button button--primary"
                 type="submit"
                 :disabled="
                   !apiKey ||
-                  busyRefs.includes(authorizationAccount.ref) ||
-                  !accountAllows(authorizationAccount, 'CONFIGURE_CREDENTIAL')
+                  !canEnterKey ||
+                  busyRefs.includes(authorizationAccount.ref)
                 "
               >
-                {{ $t("providers.authorizeApiKey") }}
+                {{
+                  $t(
+                    localAuthorization
+                      ? "routeReview.local.connect"
+                      : "providers.authorizeApiKey",
+                  )
+                }}
               </button>
             </form>
+            <LocalProviderModels
+              v-if="
+                localAuthorization &&
+                canAddLocal &&
+                authorizationAccount.state === 'AUTHORIZED' &&
+                !replacingApiKey
+              "
+              :key="authorizationAccount.ref"
+              :account="authorizationAccount"
+              :checking="
+                authorizationRecoveryPending ||
+                busyRefs.includes(authorizationAccount.ref)
+              "
+              :can-probe="authorizationDefinition?.modelProbeAvailable === true"
+              @refresh="refreshLocalModels"
+              @probe="verifyLocalModel"
+            />
           </section>
           <div
             v-if="authorizationAccount.authorization?.state === 'FAILED'"
@@ -1995,6 +2274,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* Перестроение результата проверки не должно смещать кнопки под указателем. */
+.providers-workspace :deep(.modal__body:has(.local-models)) {
+  overflow-anchor: none;
+}
 .provider-registration-key {
   overflow-wrap: anywhere;
 }

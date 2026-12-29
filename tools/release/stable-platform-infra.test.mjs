@@ -7,7 +7,11 @@ import { applyReverseSpec } from "./stable-reverse-patch.mjs";
 import { fingerprint } from "./stable-inventory.mjs";
 
 const root = new URL("../../", import.meta.url).pathname, image = "registry.local.kodex/kodex/registry-pull-authorizer@sha256:" + "b".repeat(64);
-const parse = (file, expression) => JSON.parse(execFileSync("yq", ["eval-all", "-N", "-o=json", "-I=0", expression, root + file], { encoding: "utf8" }));
+const parse = (file, expression) => {
+  const base = "deploy/k8s/base/image-supply-chain/";
+  const input = file.startsWith(base) ? execFileSync("kustomize", ["build", root + base]) : readFileSync(root + file);
+  return JSON.parse(execFileSync("yq", ["eval-all", "-N", "-o=json", "-I=0", expression, "-"], { input, encoding: "utf8" }));
+};
 function source(p) {
   const file = p.file ?? (p.name === "sso" ? "infra/identity/keycloak.yaml" : "deploy/k8s/base/image-supply-chain/registry.yaml");
   const d = parse(file, `select(.kind == "Deployment" and .metadata.name == "${p.name}")`);

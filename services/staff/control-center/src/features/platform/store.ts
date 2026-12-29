@@ -1,7 +1,7 @@
 import { acceptMaintenanceRead } from "@/shared/api/maintenance-observation";
 import { utf8HeaderValue } from "@/shared/api/artifact-filename";
 import { defineStore } from "pinia";
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, watch, type Ref } from "vue";
 import {
   invalidSearchResult,
   isSearchResult,
@@ -176,6 +176,7 @@ import {
   normalizeProblem,
   unwrap,
 } from "@/shared/api/problem";
+import { SearchCoordinator } from "@/features/search/model";
 import { readWithRetry } from "@/shared/api/read-retry";
 import { saveVersionedResource } from "./save-versioned-resource";
 import {
@@ -204,6 +205,7 @@ import {
 } from "@/shared/lib/snapshot-equality";
 
 export interface RealtimeCatalogSnapshot {
+  artifactGeneration?: number;
   scopeKey: string;
   total?: number;
   nextPageToken?: string;
@@ -345,6 +347,7 @@ export const usePlatformStore = defineStore("platform", () => {
   const conversations = reactive<Record<string, AssistantConversation>>({});
   const assistantConversationNextPageToken = ref<string>();
   const assistantRealtimeScopeKey = ref<string>();
+  let artifactGeneration = 0;
   const realtimeCatalogSnapshots = reactive<
     Record<string, RealtimeCatalogSnapshot>
   >({});
@@ -363,6 +366,9 @@ export const usePlatformStore = defineStore("platform", () => {
   const generation = new Map<QueryKey, number>();
   const runLoading = reactive<Record<string, boolean>>({});
   const runProblems = reactive<Partial<Record<string, AppProblem>>>({});
+  // Отказ действует до успешного чтения графа и истории по точному адресу.
+  // Поздний каталог, сбой сети или снимок другой подписки его не отменяют.
+  const runReadDenials = reactive(new Set<string>());
   const runReadGeneration = new Map<string, number>();
   const runTranscriptGeneration = new Map<string, number>();
   const runTranscriptProblems = reactive<Record<string, AppProblem>>({});
@@ -453,6 +459,10 @@ export const usePlatformStore = defineStore("platform", () => {
     }
   }
 
+  function runNotDenied(run: Run): boolean {
+    return !runReadDenials.has(run.ref) && !runReadDenials.has(run.rootRunRef);
+  }
+
   function reconcileRuns(values: Run[]): void {
     for (const value of values)
       assertRunOwner(value, bootstrap.value?.organizationRef);
@@ -461,6 +471,7 @@ export const usePlatformStore = defineStore("platform", () => {
     // realtime могут держать более старый или не попавший в первые строки Run.
     // Коллекцией RunsPage владеет отдельное хранилище с курсорами.
     for (const value of values) {
+      if (!runNotDenied(value)) continue;
       const current = runs[value.ref];
       if (current && current.version <= value.version)
         mergeProjection(current, { ...value, queueReason: value.queueReason });
@@ -532,7 +543,21 @@ export const usePlatformStore = defineStore("platform", () => {
     );
   }
 
+  async function refreshSupportOverview(projectRef?: string): Promise<void> {
+    if (!bootstrap.value?.supportViewRef) return;
+    overview.value = undefined;
+    await Promise.all([
+      loadProjects(),
+      loadOverview(projectRef),
+      loadRuns(projectRef),
+    ]);
+  }
+
   async function loadOverview(projectRef?: string): Promise<void> {
+    const view = bootstrap.value?.supportViewRef;
+    const currentScope = () =>
+      view === bootstrap.value?.supportViewRef &&
+      (!view || projectRef === selectedProjectRef());
     await query(
       "overview",
       async () =>
@@ -540,26 +565,38 @@ export const usePlatformStore = defineStore("platform", () => {
           await unwrap(
             getOverview({
               query: projectRef ? { projectRef } : {},
-              signal: requestSignal(),
+              // Проверка режима повторяется каждые пять секунд. Не накладываем
+              // на следующий цикл долгие повторы прежнего обзора.
+              signal: requestSignal(undefined, view ? 4000 : undefined),
+              ...(view ? { cache: "no-store" } : {}),
             }),
           )
         ).data,
       (value) => {
+        if (!currentScope()) return;
         for (const run of value.activeRuns)
           assertRunOwner(run, bootstrap.value?.organizationRef);
         for (const gate of value.pendingGates)
           assertGateScope(gate, bootstrap.value?.organizationRef);
-        overview.value = value;
-        upsert(runs, value.activeRuns);
+        const activeRuns = value.activeRuns.filter(runNotDenied);
+        setSnapshotValue(overview, { ...value, activeRuns });
+        upsert(runs, activeRuns);
         upsert(gates, value.pendingGates);
-        upsert(artifacts, value.recentArtifacts);
+        // У просмотра нет подписки, которая могла бы убрать файл из общего
+        // кэша. Обе сводки читают один и тот же снимок недавних файлов.
+        if (!view) upsert(artifacts, value.recentArtifacts);
       },
+      view ? [0] : undefined,
     );
+    if (view && currentScope() && problems.overview) overview.value = undefined;
   }
 
   let searchController: AbortController | undefined;
+  let searchPageSize: number | undefined;
+  const searchRefresh = new SearchCoordinator();
 
   function cancelSearch(): void {
+    searchRefresh.cancel();
     searchController?.abort();
     searchController = undefined;
     generation.set("search", (generation.get("search") ?? 0) + 1);
@@ -573,6 +610,46 @@ export const usePlatformStore = defineStore("platform", () => {
     consumedSearchPageTokens.clear();
     Reflect.deleteProperty(problems, "search");
     Reflect.deleteProperty(problems, "searchMore");
+  }
+
+  // Снимок каталога не подтверждает права на результаты другого запроса.
+  // Сразу скрываем старые страницы. Серию событий обслужит одно новое чтение.
+  function recheckSearch(kind?: PlatformResourceKind): void {
+    const term = activeSearchQuery.value;
+    if (!term) return;
+    if (
+      kind &&
+      kind !== "PROJECT" &&
+      kind !== "MEMBERSHIP" &&
+      kind !== "PLATFORM_MEMBERSHIP"
+    ) {
+      const resource = kind === "INSTRUCTIONS" ? "AGENT" : kind;
+      if (!["ARTIFACT", "AGENT", "WORKFLOW", "RUN"].includes(resource)) return;
+      if (
+        !loading.search &&
+        !loading.searchMore &&
+        !searchNextPageToken.value &&
+        !searchResults.value.some((item) => item.kind === resource)
+      )
+        return;
+    }
+    const scope = selectedProjectRef();
+    const owner = ownerRequestSignal();
+    const pageSize = searchPageSize;
+    cancelSearch();
+    searchRefresh.schedule(term, (query) => {
+      if (!owner.aborted && selectedProjectRef() === scope)
+        void search(query, pageSize);
+    });
+  }
+
+  // Сигнал получают только смонтированные списки текущего просмотра.
+  // Сам по себе он не подтверждает право на отдельный файл.
+  const supportVerification = ref(0);
+  function refreshSupportData(view: string): void {
+    if (!view || bootstrap.value?.supportViewRef !== view) return;
+    supportVerification.value++;
+    recheckSearch();
   }
 
   function searchLimit(value?: number): number {
@@ -608,6 +685,7 @@ export const usePlatformStore = defineStore("platform", () => {
       return;
     }
     activeSearchQuery.value = normalized;
+    searchPageSize = pageSize;
     const controller = new AbortController();
     searchController = controller;
     await query(
@@ -689,6 +767,8 @@ export const usePlatformStore = defineStore("platform", () => {
       (value) => {
         replace(projects, value.items);
         projectCollectionActions.value = value.nextActions;
+        if (bootstrap.value?.supportViewRef)
+          markRealtimeSnapshot("PROJECT", selectedProjectRef());
       },
       [0, 200, 600, 1_500, 3_000, 5_000],
     );
@@ -888,8 +968,69 @@ export const usePlatformStore = defineStore("platform", () => {
         ).data.items,
       (values) => {
         reconcileRuns(values);
+        if (bootstrap.value?.supportViewRef)
+          markRealtimeSnapshot("RUN", projectRef, { runs: values });
       },
     );
+  }
+
+  // Возвращаем ровно проверенный снимок до его слияния с каталогом. При чтении
+  // из решения скрытые в свежем снимке данные не берутся из прежнего графа.
+  async function readRunWorkspace(
+    ref: string,
+    signal: AbortSignal,
+    current: () => boolean = () => true,
+  ) {
+    const readSignal = AbortSignal.any([ownerRequestSignal(), signal]);
+    const active = () => !readSignal.aborted && current();
+    assertOwnerRequest(readSignal);
+    const organizationRef = requireRuntimeOrganizationRef(
+      bootstrap.value?.organizationRef,
+    );
+    const graphReadback = await unwrap(
+      getRunGraph({
+        cache: "no-store",
+        path: { runRef: ref },
+        signal: requestSignal(readSignal),
+      }),
+    );
+    if (!active()) throw new Error(runHistorySupersededMessage);
+    const workspace = graphReadback.data;
+    assertWorkflowGraphEvidence(workspace.graph);
+    assertOwnerRequest(readSignal);
+    if (
+      requireRuntimeOrganizationRef(bootstrap.value?.organizationRef) !==
+      organizationRef
+    )
+      throw new Error("Run request organization changed");
+    assertRunOwner(workspace.run, organizationRef);
+    if (
+      workspace.run.ref !== ref ||
+      workspace.graph.runRef !== workspace.run.rootRunRef
+    )
+      throw new Error("Run workspace identity mismatch");
+    const history = await loadRunEventHistory(
+      ref,
+      workspace.graph.sequence,
+      readSignal,
+      active,
+    );
+    if (!active()) throw new Error(runHistorySupersededMessage);
+    assertOwnerRequest(readSignal);
+    if (
+      requireRuntimeOrganizationRef(bootstrap.value?.organizationRef) !==
+      organizationRef
+    )
+      throw new Error("Run request organization changed");
+
+    return { ...workspace, history, organizationRef };
+  }
+
+  // Возврат строки в список ещё не подтверждает доступ к самому запуску.
+  // Не отменяем точное чтение, уже начатое страницей или другим каталогом.
+  function recheckDeniedRun(ref: string, signal: AbortSignal): void {
+    if (!signal.aborted && runReadDenials.has(ref) && !runLoading[ref])
+      void loadRun(ref, signal);
   }
 
   async function loadRun(ref: string, signal?: AbortSignal): Promise<void> {
@@ -902,46 +1043,14 @@ export const usePlatformStore = defineStore("platform", () => {
     const active = () =>
       !readSignal.aborted && runReadGeneration.get(ref) === current;
     runLoading[ref] = true;
-    Reflect.deleteProperty(runProblems, ref);
+    if (!runReadDenials.has(ref)) Reflect.deleteProperty(runProblems, ref);
     try {
-      const organizationRef = requireRuntimeOrganizationRef(
-        bootstrap.value?.organizationRef,
-      );
-      const graphReadback = await unwrap(
-        getRunGraph({
-          path: { runRef: ref },
-          signal: requestSignal(readSignal),
-        }),
-      );
-      if (!active()) return;
-      const workspace = graphReadback.data;
-      assertWorkflowGraphEvidence(workspace.graph);
-      assertOwnerRequest(ownerSignal);
-      if (
-        requireRuntimeOrganizationRef(bootstrap.value?.organizationRef) !==
-        organizationRef
-      )
-        throw new Error("Run request organization changed");
-      assertRunOwner(workspace.run, organizationRef);
-      if (
-        workspace.run.ref !== ref ||
-        workspace.graph.runRef !== workspace.run.rootRunRef
-      )
-        throw new Error("Run workspace identity mismatch");
-      const history = await loadRunEventHistory(
+      const { history, ...workspace } = await readRunWorkspace(
         ref,
-        workspace.graph.sequence,
         readSignal,
         active,
       );
       if (!active()) return;
-      assertOwnerRequest(ownerSignal);
-      if (
-        requireRuntimeOrganizationRef(bootstrap.value?.organizationRef) !==
-        organizationRef
-      )
-        throw new Error("Run request organization changed");
-
       upsert(runs, [workspace.run]);
       graphs[workspace.graph.runRef] = mergeRunGraph(
         graphs[workspace.graph.runRef],
@@ -950,8 +1059,23 @@ export const usePlatformStore = defineStore("platform", () => {
       const bucket = events[workspace.graph.runRef] ?? {};
       for (const event of history) bucket[event.sequence] = event;
       events[workspace.graph.runRef] = bucket;
+      Reflect.deleteProperty(runProblems, ref);
+      runReadDenials.delete(ref);
     } catch (error) {
-      if (active()) runProblems[ref] = asProblem(error);
+      if (!active()) return;
+      const failure = asProblem(error);
+      runProblems[ref] = failure;
+      if (failure.status === 403 || failure.status === 404) {
+        runReadDenials.add(ref);
+        // Даже при переходе по ссылке на дочерний запуск граф и события
+        // хранятся по корню. Удаляем только известную ветку исполнения.
+        const root = runs[ref]?.rootRunRef ?? ref;
+        clearRunReadinessSnapshot(root);
+        Reflect.deleteProperty(events, root);
+        if (overview.value)
+          overview.value.activeRuns =
+            overview.value.activeRuns.filter(runNotDenied);
+      }
     } finally {
       if (!ownerSignal.aborted && runReadGeneration.get(ref) === current)
         runLoading[ref] = false;
@@ -1081,6 +1205,7 @@ export const usePlatformStore = defineStore("platform", () => {
       if (!active()) throw new Error(runHistorySupersededMessage);
       const response = await unwrap(
         listRunEvents({
+          cache: "no-store",
           path: { runRef: ref },
           query: { afterSequence, limit: 500 },
           signal: requestSignal(ownerSignal),
@@ -1255,6 +1380,34 @@ export const usePlatformStore = defineStore("platform", () => {
       : uploadOrganizationArtifactFile(file, signal);
   }
 
+  // После точного отказа старые ответы списка и параллельного чтения файла
+  // не могут вернуть его в выдачу. Новый запрос снова проверяет права у сервера.
+  const artifactDenials = new Map<string, number>();
+  function forgetArtifact(ref: string): void {
+    artifactDenials.set(ref, (artifactDenials.get(ref) ?? 0) + 1);
+    Reflect.deleteProperty(artifacts, ref);
+    if (overview.value?.recentArtifacts.some((item) => item.ref === ref))
+      overview.value = {
+        ...overview.value,
+        recentArtifacts: overview.value.recentArtifacts.filter(
+          (item) => item.ref !== ref,
+        ),
+      };
+    if (
+      loading.search ||
+      loading.searchMore ||
+      searchResults.value.some(
+        (item) => item.kind === "ARTIFACT" && item.ref === ref,
+      )
+    )
+      cancelSearch();
+    for (const key of ["overview", "artifacts"] as const) {
+      if (!loading[key]) continue;
+      generation.set(key, (generation.get(key) ?? 0) + 1);
+      loading[key] = false;
+    }
+  }
+
   async function readArtifact(
     artifactRef: string,
     parentSignal?: AbortSignal,
@@ -1266,15 +1419,29 @@ export const usePlatformStore = defineStore("platform", () => {
     );
     const signal = requestSignal(parentSignal);
     assertOwnerRequest(ownerSignal);
+    const denial = artifactDenials.get(artifactRef);
     const result = await unwrap(
       getArtifact({
         path: { artifactRef },
         signal,
         cache: "no-store",
       }),
-    );
+    ).catch((error: unknown) => {
+      assertOwnerRequest(ownerSignal);
+      signal.throwIfAborted();
+      if ([401, 403, 404].includes(asProblem(error).status))
+        forgetArtifact(artifactRef);
+      throw error;
+    });
     assertOwnerRequest(ownerSignal);
     signal.throwIfAborted();
+    if (denial !== artifactDenials.get(artifactRef))
+      throw new AppProblem({
+        kind: "not-found",
+        status: 404,
+        code: "NOT_FOUND",
+        retryable: false,
+      });
     if (
       requireRuntimeOrganizationRef(bootstrap.value?.organizationRef) !==
       organizationRef
@@ -2571,6 +2738,7 @@ export const usePlatformStore = defineStore("platform", () => {
     const mergedGraph = mergeRunGraph(graphs[graph.runRef], graph);
     assertOwnerRequest(ownerSignal);
     for (const run of checked) {
+      if (!runNotDenied(run)) continue;
       runReadGeneration.set(run.ref, (runReadGeneration.get(run.ref) ?? 0) + 1);
       runLoading[run.ref] = false;
       runs[run.ref] = run;
@@ -2687,8 +2855,9 @@ export const usePlatformStore = defineStore("platform", () => {
     for (const gate of (value as Overview).pendingGates)
       assertGateScope(gate, bootstrap.value?.organizationRef);
     const incoming = value as Overview;
-    setSnapshotValue(overview, incoming);
-    upsert(runs, incoming.activeRuns);
+    const activeRuns = incoming.activeRuns.filter(runNotDenied);
+    setSnapshotValue(overview, { ...incoming, activeRuns });
+    upsert(runs, activeRuns);
     upsert(gates, incoming.pendingGates);
     upsert(artifacts, incoming.recentArtifacts);
     pendingGateCount.value = incoming.pendingGateCount;
@@ -3194,6 +3363,9 @@ export const usePlatformStore = defineStore("platform", () => {
           snapshot.nextPageToken = projectedPage.nextPageToken || undefined;
       }
     }
+    // Состав за пределами первой страницы может поменяться при том же
+    // количестве файлов. Учитываем и переподключение после отзыва доступа.
+    if (kind === "ARTIFACT") snapshot.artifactGeneration = ++artifactGeneration;
     const key = realtimeCatalogKey(kind, scopeProjectRef);
     if (!sameSnapshotValue(realtimeCatalogSnapshots[key], snapshot))
       realtimeCatalogSnapshots[key] = snapshot;
@@ -3220,6 +3392,7 @@ export const usePlatformStore = defineStore("platform", () => {
     else if (kind === "INTEGRATION_CONNECTION" || kind === "INTEGRATION_GRANT")
       response = snapshotRecord(snapshot.connections, "connections");
     markRealtimeSnapshot(kind, scopeProjectRef, response);
+    recheckSearch(kind);
   }
 
   function realtimeSnapshot(
@@ -3248,6 +3421,7 @@ export const usePlatformStore = defineStore("platform", () => {
   ): void {
     if (scopeProjectRef !== selectedProjectRef())
       throw new Error("Realtime availability project scope changed");
+    recheckSearch();
     const available = new Set(kinds);
     setSnapshotValue(realtimeAvailableKinds, [...available]);
     realtimeAvailabilityKnown.value = true;
@@ -3506,6 +3680,8 @@ export const usePlatformStore = defineStore("platform", () => {
     platformReloadPromise = undefined;
     platformReloadScope = undefined;
     generation.clear();
+    artifactDenials.clear();
+    runReadDenials.clear();
     runReadGeneration.clear();
     runTranscriptGeneration.clear();
     runSnapshotRefs.clear();
@@ -3660,6 +3836,8 @@ export const usePlatformStore = defineStore("platform", () => {
     problems,
     runLoading,
     runProblems,
+    runReadDenials,
+    recheckDeniedRun,
     projectList,
     projectTrashList,
     runList,
@@ -3668,6 +3846,9 @@ export const usePlatformStore = defineStore("platform", () => {
     loadBootstrap,
     applyAuthenticatedBootstrap,
     loadOverview,
+    refreshSupportOverview,
+    refreshSupportData,
+    supportVerification,
     search,
     loadMoreSearch,
     cancelSearch,
@@ -3683,6 +3864,7 @@ export const usePlatformStore = defineStore("platform", () => {
     loadWorkflow,
     loadRuns,
     loadRun,
+    readRunWorkspace,
     loadRunTranscript,
     loadGraphRunMetadata,
     runTranscriptSequence,
@@ -3762,3 +3944,35 @@ export const usePlatformStore = defineStore("platform", () => {
     clearOwnerState,
   };
 });
+
+// В режиме просмотра без WebSocket начальная загрузка и смена области
+// обновляют все списки. При подтверждении режима перечитываем только
+// видимый обзор. Возврат на обзор в той же области требует свежей выдачи.
+export function watchSupportOverview(
+  started: Ref<boolean>,
+  projectRef: Ref<string | undefined>,
+  visible: () => boolean,
+) {
+  const platform = usePlatformStore();
+  return watch(
+    [
+      started,
+      projectRef,
+      () => platform.bootstrap?.supportViewRef,
+      visible,
+      () => platform.supportVerification,
+    ],
+    (
+      [ready, scope, view, shown],
+      [wasReady, previousScope, previousView, wasShown],
+    ) => {
+      if (!ready || !view) return;
+      if (!wasReady || scope !== previousScope || view !== previousView) {
+        void platform.refreshSupportOverview(scope);
+      } else if (shown) {
+        if (!wasShown) platform.overview = undefined;
+        void platform.loadOverview(scope);
+      }
+    },
+  );
+}

@@ -10,7 +10,7 @@ SELECT task.id::text, task.state, task.request_digest, task.claimant_id, task.cl
        account.ref, task.account_version, account.definition_key, credential.ref, credential.revision_number,
        credential.secret_name, credential.secret_uid::text, credential.secret_resource_version, credential.content_sha256,
        task.authorization_method, organization.ref,
-       COALESCE(verification.probe_model_id, ''), COALESCE(verification.probe_configuration_digest, '')
+       COALESCE(verification.probe_model_id, ''), COALESCE(verification.probe_configuration_digest, ''), COALESCE(definition.capabilities->>'configurationDigest', '')
 FROM control_plane.provider_model_catalog_tasks task
 JOIN control_plane.provider_accounts account ON account.id = task.provider_account_id AND account.organization_id = task.organization_id
 JOIN control_plane.organizations organization ON organization.id = task.organization_id
@@ -20,4 +20,4 @@ JOIN control_plane.provider_credential_revisions credential ON credential.id = t
 LEFT JOIN control_plane.provider_model_catalog_observations observation ON observation.task_id = task.id
 LEFT JOIN control_plane.provider_account_verifications verification ON verification.model_catalog_task_id = task.id
 WHERE task.organization_id = $1::uuid AND task.ref = $2
-FOR UPDATE OF account, task;
+FOR UPDATE OF account, task FOR SHARE OF definition;

@@ -35,6 +35,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/securefile"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	sttv1 "github.com/codex-k8s/kodex/libs/go/sttapi/gen/stt/v1"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/authorization"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/credentialmaterializer"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/authorityproof"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
@@ -164,7 +165,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	}
 	emailProjection, err := initializeEmailProjection(startup, repository, config)
 	if err != nil {
-		return startupFailure(stageInitializeEmailProjection, err)
+		return err
 	}
 	integrationEgressProjection := &integrationEgressProjection{repository: repository,
 		baseDigest: config.EmailGatewayPolicyDigest, kubernetesTimeout: config.KubernetesAPITimeout}
@@ -399,11 +400,13 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 				slog.Default().With(errorclass.Cause(err)).ErrorContext(ctx, "unexpected gRPC failure", "method", method, "code", code.String())
 			})),
 			verifiedUnary,
+			authorization.SupportUnary(repository),
 			grpcserver.RejectMalformedUnary,
 		),
 		grpc.ChainStreamInterceptor(
 			grpcserver.StreamErrorBoundary(grpcserver.ErrorObserverFunc(logUnexpectedGRPCStreamFailure)),
 			verifiedStream,
+			authorization.SupportStream(repository),
 			grpcserver.RejectMalformedStream,
 		),
 	)

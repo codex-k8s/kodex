@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportViewRef } from "@/shared/api/support-context";
 import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
 import { measuredListPages } from "@/shared/ui/cursor-list";
 import { GripVertical } from "@lucide/vue";
@@ -55,8 +56,10 @@ import {
   targetChatPath,
   type ChatSection,
 } from "./model";
+import { useRoomLabels } from "@/shared/ui/chat-room-labels";
 import { pinKey, pinnedConversation, useChatPins } from "./pins";
 
+const supportReadOnly = Boolean(supportViewRef());
 const props = defineProps<{
   owner: string;
   projectRef?: string;
@@ -64,6 +67,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ selectProject: [ref: string] }>();
 const { t } = useI18n();
+const roomLabels = useRoomLabels();
 const route = useRoute();
 const sessionLabel = useChatSessionLabel();
 const navigation = ref<HTMLElement>();
@@ -129,7 +133,7 @@ if (!canRead.value) {
 }
 const readOwner = () => (canRead.value ? owner() : "");
 const {
-  page,
+  page: savedPins,
   loading: pinsLoading,
   saving,
   problem: pinsProblem,
@@ -138,10 +142,23 @@ const {
   reorder,
   reload: reloadPins,
 } = useChatPins(readOwner);
+// Скрываем недоступный запуск и его закреплённые сессии без записи в настройки.
+const page = computed(() => {
+  const saved = savedPins.value;
+  if (!saved || !platform.runReadDenials.size) return saved;
+  return {
+    ...saved,
+    items: saved.items.filter(
+      (pin) => !platform.runReadDenials.has(pin.workRef ?? pin.ref),
+    ),
+  };
+});
 const pinned = computed(
   () => new Set<string>(page.value?.items.map(pinKey) ?? []),
 );
-const pinDisabled = computed(() => saving.value || !page.value);
+const pinDisabled = computed(
+  () => supportReadOnly || saving.value || !page.value,
+);
 const pinKeyboardHint = useId();
 const pinList = ref<HTMLElement>();
 
@@ -241,6 +258,9 @@ function ensureProjectWorks(projectRef: string): void {
       owner,
       () => ({ projectRef }),
       () => 20,
+      undefined,
+      platform.runReadDenials,
+      platform.recheckDeniedRun,
     );
     watch(
       () =>
@@ -595,15 +615,21 @@ watch(
 );
 watch(
   [
-    selectedRun,
-    selectedWork,
+    () => {
+      const ref = selectedRun.value;
+      return ref &&
+        !platform.runReadDenials.has(ref) &&
+        !workCatalog.value?.hasLoadedExecution(ref)
+        ? ref
+        : undefined;
+    },
     () => workCatalog.value?.nextPageToken.value,
     () => workCatalog.value?.loading.value,
     () => workCatalog.value?.loadingMore.value,
     () => workCatalog.value?.problem.value,
   ],
-  ([ref, work, cursor, loading, more, problem]) => {
-    if (ref && !work && cursor && !loading && !more && !problem)
+  ([ref, cursor, loading, more, problem]) => {
+    if (ref && cursor && !loading && !more && !problem)
       void workCatalog.value?.loadMore();
   },
   { immediate: true },
@@ -719,6 +745,17 @@ function openPin(pin: ChatPin): void {
       :entry-title="$t('chatNavigation.kodex')"
       :assistant-ref="platform.assistant?.ref"
       :image-url="agentImage(platform.assistant?.ref)"
+    />
+    <ChatNavRow
+      :title="roomLabels.rooms"
+      group-icon="SHARED"
+      heading
+      actionable
+      @open="
+        $router.replace({
+          query: { ...route.query, sharedChat: undefined, chatRoom: 'list' },
+        })
+      "
     />
     <ChatNavRow
       :title="$t('chatShare.inbox')"

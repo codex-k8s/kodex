@@ -212,6 +212,57 @@ def execute(action, fields, approved=None, storage_class=None):
         return result.get("status", "OK")
 
 
+def scrollable_page(root):
+    """Держим низ формы и результаты проверки доступными при небольшой высоте экрана."""
+    import tkinter as tk
+    from tkinter import ttk
+
+    # Каталог копий подменяет всю главную страницу вместе с её полосой прокрутки.
+    main_page = ttk.Frame(root)
+    main_page.pack(fill="both", expand=True)
+    viewport = tk.Canvas(main_page, borderwidth=0, highlightthickness=0, takefocus=False)
+    bar = ttk.Scrollbar(main_page, orient="vertical", command=viewport.yview)
+    viewport.configure(yscrollcommand=bar.set)
+    viewport.pack(side="left", fill="both", expand=True)
+    frame = ttk.Frame(viewport, padding=18)
+    page = viewport.create_window(0, 0, window=frame, anchor="nw")
+
+    def fit(*_):
+        width = frame.winfo_reqwidth()
+        height = frame.winfo_reqheight()
+        limit = root.winfo_screenheight() - 112
+        viewport.configure(width=width, height=min(height, limit), scrollregion=(0, 0, width, height))
+        viewport.itemconfigure(page, width=viewport.winfo_width())
+        if height > viewport.winfo_height():
+            if not bar.winfo_manager():
+                bar.pack(side="right", fill="y", before=viewport)
+        else:
+            bar.pack_forget()
+
+    def scroll(event):
+        if not main_page.winfo_ismapped() or isinstance(event.widget, ttk.Combobox):
+            return
+        up = event.num == 4 or event.delta > 0
+        viewport.yview_scroll(-1 if up else 1, "units")
+
+    def reveal(event):
+        widget = event.widget
+        if not main_page.winfo_ismapped() or widget in (root, viewport, bar) or widget != root.focus_get():
+            return
+        top = widget.winfo_rooty() - viewport.winfo_rooty()
+        bottom = top + (28 if isinstance(widget, ttk.Notebook) else widget.winfo_height())
+        if top < 0 or bottom > viewport.winfo_height():
+            shift = top - 8 if top < 0 else bottom - viewport.winfo_height() + 8
+            viewport.yview_moveto((viewport.canvasy(0) + shift) / max(frame.winfo_height(), 1))
+
+    for signature in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+        root.bind(signature, scroll, add="+")
+    root.bind("<FocusIn>", reveal, add="+")
+    frame.bind("<Configure>", fit)
+    viewport.bind("<Configure>", fit)
+    return main_page, frame, viewport
+
+
 def main():
     import tkinter as tk
     from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -220,8 +271,7 @@ def main():
     root = tk.Tk()
     root.title("Kodex · Установка и восстановление")
     root.minsize(720, 550)
-    frame = ttk.Frame(root, padding=18)
-    frame.pack(fill="both", expand=True)
+    main_page, frame, viewport = scrollable_page(root)
     tabs = ttk.Notebook(frame)
     tabs.pack(fill="x")
     values, buttons = {}, {}
@@ -299,6 +349,50 @@ def main():
     field(target, "render", "Манифест поставки", path=True)
     field(target, "render_sha256", "SHA-256 из ведомости")
     field(target, "resume_stage", "Этап для продолжения", options=RESUME_STAGES)
+    def open_components():
+        if not busy:
+            import portable_components
+            portable_components.ComponentsPanel(root, values["state"].get())
+
+    def open_cleanup():
+        if not busy:
+            import portable_cleanup
+            portable_cleanup.CleanupPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    def open_local_cache():
+        if not busy:
+            import portable_local_cache
+            portable_local_cache.LocalCachePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    def open_node_cache():
+        if not busy:
+            import portable_node_cache
+            portable_node_cache.NodeCachePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    def open_upgrade_delivery():
+        if not busy:
+            import portable_upgrade_delivery
+            portable_upgrade_delivery.UpgradeDeliveryPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    def open_local_transition():
+        if not busy:
+            import portable_local_transition
+            portable_local_transition.LocalTransitionPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    local_tools = ttk.Frame(target)
+    local_tools.grid(row=target.grid_size()[1], column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    for index, (name, callback) in enumerate((("Установка по компонентам…", open_components),
+                                             ("Очистка прежней установки…", open_cleanup),
+                                             ("Локальные кэши…", open_local_cache),
+                                             ("Кэш исполнителей на узлах…", open_node_cache),
+                                             ("Продолжение установки и обновление…", open_upgrade_delivery),
+                                             ("Перенастройка стенда…", open_local_transition))):
+        row, column = divmod(index, 2)
+        local_tools.columnconfigure(column, weight=1)
+        button = ttk.Button(local_tools, text=name, command=callback)
+        button.grid(row=row, column=column, sticky="ew", padx=3, pady=3)
+        controls.append(button)
+
     access = tab("Вход и сеть")
     field(access, "identity", "Вход", options=wizard.IDENTITY)
     field(access, "tls", "HTTPS", options=wizard.TLS)
@@ -313,9 +407,93 @@ def main():
             import portable_deployment_profile
             portable_deployment_profile.show(root)
 
-    profile_editor = ttk.Button(access, text="Профиль развёртывания…", command=open_profile)
-    profile_editor.grid(row=access.grid_size()[1], column=0, columnspan=3, sticky="w", pady=6)
-    controls.append(profile_editor)
+    network_tools = ttk.Frame(access)
+    network_tools.grid(row=access.grid_size()[1], column=0, columnspan=3, sticky="ew", pady=6)
+    profile_editor = ttk.Button(network_tools, text="Профиль развёртывания…", command=open_profile)
+
+    def open_kubernetes():
+        if not busy:
+            import portable_kubernetes
+            portable_kubernetes.MaterialPanel(root)
+
+    kubernetes = ttk.Button(network_tools, text="Файлы Kubernetes…", command=open_kubernetes)
+
+    def open_tunnel():
+        if not busy:
+            import portable_kubernetes_tunnel
+            portable_kubernetes_tunnel.TunnelPanel(root)
+
+    tunnel = ttk.Button(network_tools, text="Туннель Kubernetes…", command=open_tunnel)
+
+    def open_keys():
+        if not busy:
+            import portable_keys
+            portable_keys.KeyPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    keys = ttk.Button(network_tools, text="Ключи установки…", command=open_keys)
+
+    def open_diagnostics():
+        if not busy:
+            import portable_diagnostics
+            portable_diagnostics.DiagnosticsPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    diagnostics = ttk.Button(network_tools, text="Диагностика k3d…", command=open_diagnostics)
+
+    def open_sandbox():
+        if not busy:
+            import portable_sandbox
+            portable_sandbox.SandboxPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    sandbox = ttk.Button(network_tools, text="Изоляция поставщика…", command=open_sandbox)
+
+    def open_capacity():
+        if not busy:
+            import portable_capacity
+            portable_capacity.CapacityPanel(root)
+
+    capacity = ttk.Button(network_tools, text="Ресурсы локального стенда…", command=open_capacity)
+
+    def open_local_secret():
+        if not busy:
+            import portable_local_secret
+            portable_local_secret.LocalSecretPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    local_secret = ttk.Button(network_tools, text="Секреты локального стенда…", command=open_local_secret)
+
+    def open_ssh():
+        if not busy:
+            import portable_ssh
+            portable_ssh.ComposePanel(root)
+
+    ssh = ttk.Button(network_tools, text="Узел SSH Compose…", command=open_ssh)
+
+    def open_api_access():
+        if not busy:
+            import portable_api_access
+            portable_api_access.ApiAccessPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    api_access = ttk.Button(network_tools, text="Доступ к API…", command=open_api_access)
+
+    def open_public_edge():
+        if not busy:
+            import portable_public_edge
+            portable_public_edge.PublicEdgePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    public_edge = ttk.Button(network_tools, text="Публичный вход…", command=open_public_edge)
+
+    def open_teleport():
+        if not busy:
+            import portable_teleport
+            portable_teleport.TeleportPanel(root)
+
+    teleport = ttk.Button(network_tools, text="Доступ Teleport…", command=open_teleport)
+
+    for index, control in enumerate((profile_editor, kubernetes, tunnel, keys, diagnostics, sandbox, capacity, local_secret,
+                                     ssh, api_access, public_edge, teleport)):
+        row, column = divmod(index, 3)
+        network_tools.columnconfigure(column, weight=1)
+        control.grid(row=row, column=column, sticky="ew", padx=3, pady=3)
+        controls.append(control)
 
     publication = tab("Маршруты")
     ttk.Label(publication, text="Публикация одобренных маршрутов", font="TkHeadingFont").grid(
@@ -330,6 +508,24 @@ def main():
         button = ttk.Button(publication,text=label,command=lambda key=action:run(key))
         controls.append(button)
         button.grid(row=2,column=index,padx=3,pady=8,sticky="ew")
+
+    def open_provider():
+        if not busy:
+            import portable_provider
+            portable_provider.ProviderPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    provider = ttk.Button(publication, text="Начальная настройка провайдера…", command=open_provider)
+    controls.append(provider)
+    provider.grid(row=3, column=0, columnspan=3, sticky="ew", padx=3, pady=8)
+
+    def open_manual_route():
+        if not busy:
+            import portable_manual_route
+            portable_manual_route.RoutePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    manual_route = ttk.Button(publication, text="Отдельная публикация маршрута…", command=open_manual_route)
+    controls.append(manual_route)
+    manual_route.grid(row=4, column=0, columnspan=3, sticky="ew", padx=3, pady=8)
 
     readiness = tab("Доступность")
     ttk.Label(readiness, text="Проверка поэтапного обновления", font="TkHeadingFont").grid(
@@ -355,6 +551,25 @@ def main():
         health_buttons[action] = button
         button.grid(row=4+index//2, column=index%2, padx=4, pady=8, sticky="ew")
 
+    def open_session_watch():
+        if not busy:
+            import portable_session_watch
+            portable_session_watch.SessionWatchPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    def open_image_evidence():
+        if not busy:
+            import portable_image_evidence
+            portable_image_evidence.ImageEvidencePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    diagnostic_tools = ttk.LabelFrame(readiness, text="Диагностика k3d-kodex", padding=6)
+    diagnostic_tools.grid(row=readiness.grid_size()[1], column=0, columnspan=2, sticky="ew", pady=6)
+    for index, (label, callback) in enumerate((("Проверить архив сессии…", open_session_watch),
+                                               ("Сверить отчёт сканера…", open_image_evidence))):
+        diagnostic_tools.columnconfigure(index, weight=1)
+        button = ttk.Button(diagnostic_tools, text=label, command=callback)
+        button.grid(row=0, column=index, sticky="ew", padx=4)
+        controls.append(button)
+
     copies = tab("Копия базы")
     ttk.Label(copies, text="Локальная копия Control Plane перед миграцией", font="TkHeadingFont").grid(
         row=0, column=0, columnspan=3, sticky="w", pady=6)
@@ -362,7 +577,9 @@ def main():
         "Для k3d-kodex. На вкладке «Установка» выберите приватный каталог, контекст и kubeconfig. "
         "Нужны pg_restore, минимум 4 ГиБ свободного места и права на запуск pg_dump в Pod базы. "
         "В копию входят конфиденциальные данные. Храните её в защищённом месте. "
-        "Для повторной сверки выберите receipt.json в папке копии."
+        "Для повторной сверки выберите receipt.json в папке копии. "
+        "Перед миграцией проверьте версию службы. Для замены откройте мастер из нового выпуска "
+        "и нажмите «Подключить к Control Center» в прежнем каталоге."
     ), wraplength=610, justify="left").grid(row=1, column=0, columnspan=3, sticky="w", pady=8)
     copy_buttons = {}
     for index,(action,label) in enumerate(backup.ACTIONS.items()):
@@ -384,7 +601,7 @@ def main():
         if not busy:
             environment = next(key for key, label in targets.ENVIRONMENTS.items()
                                if label == values["targets_environment"].get())
-            catalog.open_catalog(root, frame, environment, values)
+            catalog.open_catalog(root, main_page, environment, values)
 
     catalog_button = ttk.Button(recovery, text="Копии в S3…", command=open_backups)
     catalog_button.grid(row=3, column=2)
@@ -408,6 +625,25 @@ def main():
     ttk.Entry(recovery, textvariable=targets_digest, state="readonly", width=58).grid(
         row=8, column=1, columnspan=2, sticky="ew", padx=6, pady=4)
 
+    def open_drill():
+        if not busy:
+            import portable_drill
+            portable_drill.DrillPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    drill = ttk.Button(recovery, text="Проба на отдельном стенде…", command=open_drill)
+    drill.grid(row=9, column=0, columnspan=3, sticky="ew", pady=6)
+    controls.append(drill)
+
+    def open_backup_run():
+        if not busy:
+            import portable_backup_run
+            fields = {key: value.get() for key, value in values.items() if key.startswith("targets_")}
+            portable_backup_run.BackupPanel(root, dict(fields, target=targets_digest.get()))
+
+    run_backup = ttk.Button(recovery, text="Копирование и хранение в S3…", command=open_backup_run)
+    run_backup.grid(row=10, column=0, columnspan=3, sticky="ew", pady=6)
+    controls.append(run_backup)
+
     rpc = tab("Политика RPC")
     field(rpc,"policy_profile","Обновление",options=policy.PROFILES)
     field(rpc,"policy_step","Шаг",options=policy.STEPS)
@@ -426,8 +662,65 @@ def main():
         else:
             button.grid(row=3,column=index,padx=4,pady=8,sticky="ew")
 
+    def open_paired_release():
+        if not busy:
+            import portable_paired_release
+            portable_paired_release.PairedReleasePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    paired_release = ttk.Button(rpc, text="Сверить парное обновление служб…", command=open_paired_release)
+    paired_release.grid(row=5, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    controls.append(paired_release)
+
+    def open_authority():
+        if not busy:
+            import portable_authority
+            portable_authority.AuthorityPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    authority = ttk.Button(rpc, text="Состояние и восстановление доверия…", command=open_authority)
+    authority.grid(row=6, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    controls.append(authority)
+
+    def open_authority_restore():
+        if not busy:
+            import portable_authority_restore
+            portable_authority_restore.RestorePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    authority_restore = ttk.Button(rpc, text="Восстановление БД полномочий…", command=open_authority_restore)
+    authority_restore.grid(row=7, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    controls.append(authority_restore)
+
+    def open_trust_delivery():
+        if not busy:
+            import portable_trust_delivery
+            portable_trust_delivery.TrustDeliveryPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    trust_delivery = ttk.Button(rpc, text="Доставка доверия и издатель очистки…", command=open_trust_delivery)
+    trust_delivery.grid(row=8, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    controls.append(trust_delivery)
+
     release = tab("Выпуск")
+    release_candidate = None
+
+    def forget_candidate(*_):
+        nonlocal release_candidate
+        release_candidate = None
+
+    def select_candidate(candidate):
+        nonlocal release_candidate
+        values["release_tag"].set(candidate[0])
+        release_candidate = candidate
+        status.set("Тег выбран. Проверьте выпуск перед сохранением комплекта.")
+
+    def find_release():
+        if not busy:
+            import portable_release_discovery
+            portable_release_discovery.DiscoveryPanel(root, select_candidate)
+
     field(release, "release_tag", "Точный тег")
+    values["release_tag"].trace_add("write", forget_candidate)
+    find_button = ttk.Button(release, text="Найти выпуск…", command=find_release)
+    find_button.grid(row=0, column=2)
+    controls.append(find_button)
     field(release, "release_output", "Куда сохранить (0700)", path=True)
     field(release, "release_bundle", "Местный комплект (0700)", path=True)
     ttk.Label(release, text=(
@@ -465,6 +758,62 @@ def main():
         ttk.Label(release, text=title).grid(row=row, column=0, sticky="w")
         ttk.Entry(release, textvariable=variable, state="readonly", width=58).grid(
             row=row, column=1, columnspan=2, sticky="ew", padx=6, pady=3)
+
+    def open_release_steps():
+        if not busy:
+            import portable_release_steps
+            portable_release_steps.ReleasePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    release_steps = ttk.Button(release, text="Пошаговое обновление служб…", command=open_release_steps)
+    release_steps.grid(row=12, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    controls.append(release_steps)
+
+    def open_maintenance():
+        if not busy:
+            import portable_maintenance
+            portable_maintenance.MaintenancePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    maintenance = ttk.Button(release, text="Миграции и остановка служб…", command=open_maintenance)
+    maintenance.grid(row=13, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    controls.append(maintenance)
+
+    def open_sessions():
+        if not busy:
+            import portable_sessions
+            portable_sessions.SessionPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    def open_runtime():
+        if not busy:
+            import portable_runtime
+            portable_runtime.RuntimePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    def open_database():
+        if not busy:
+            import portable_database
+            portable_database.DatabasePanel(root)
+
+    def open_change_delivery():
+        if not busy:
+            import portable_change_delivery
+            portable_change_delivery.ChangeDeliveryPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    def open_runner_delivery():
+        if not busy:
+            import portable_runner_delivery
+            portable_runner_delivery.RunnerDeliveryPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    release_tools = ttk.Frame(release)
+    release_tools.grid(row=14, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    for index, (name, callback) in enumerate((("Сеансы и вход…", open_sessions),
+                                             ("Контроллер и очередь…", open_runtime),
+                                             ("Базы данных и права копии…", open_database),
+                                             ("Интерфейс, Telegram и образы…", open_change_delivery),
+                                             ("Исполнители и допуск образов…", open_runner_delivery))):
+        row, column = divmod(index, 2)
+        release_tools.columnconfigure(column, weight=1)
+        button = ttk.Button(release_tools, text=name, command=callback)
+        button.grid(row=row, column=column, sticky="ew", padx=3, pady=3)
+        controls.append(button)
 
     def toggle():
         prepare_button.state(["disabled" if busy or not (release_review and release_review.saved) else "!disabled"])
@@ -565,6 +914,7 @@ def main():
             for field_value in stage_results.values():
                 field_value.set("")
         if action in releases.ACTIONS:
+            fields["release_candidate"] = release_candidate
             if action == "release-save":
                 if not previous_release or previous_release.saved:
                     return
@@ -639,6 +989,8 @@ def main():
             impact = ("Владелец сможет подтвердить увеличение времени устойчивой готовности служб до 10 секунд. "
                       "Нужны чистая копия выпуска и пользовательский сеанс systemd.") if action=="readiness-start" else (
                       "Новые заявки обрабатываться не будут. Дождитесь завершения изменений.")
+            if action == "readiness-start":
+                impact += " При смене выпуска заменим прежнюю службу между заявками. Приложение продолжит работу."
             if not messagebox.askokcancel(copies_service.READINESS[action],
                     f"{impact}\nКонтекст Kubernetes · {fields['context']}\nКаталог · {fields['state']}",default="cancel"):
                 return
@@ -646,6 +998,9 @@ def main():
             impact = ("Владелец установки сможет создавать копии и проверять восстановление из Control Center. "
                       "Нужны чистая копия выпуска и пользовательский сеанс systemd.") if action=="copies-start" else (
                       "Новые заявки обрабатываться не будут. Перед отключением дождитесь конца копирования.")
+            if action == "copies-start":
+                impact += (" При смене выпуска заменим прежнюю службу между заявками. До подтверждения нового "
+                           "запуска не запрашивайте копии и пробы. Архивы останутся в прежнем каталоге.")
             if not messagebox.askokcancel(copies_service.ACTIONS[action],
                     f"{impact}\nКонтекст Kubernetes · {fields['context']}\nКаталог · {fields['state']}",default="cancel"):
                 return
@@ -737,14 +1092,17 @@ def main():
                 result.put((True, value))
             except (wizard.Rejected, wizard.storage_probe.ProbeError) as error:
                 code = str(error)
-                result.put((False, wizard.failure_help(code) or targets.HELP.get(code) or releases.HELP.get(code) or {
+                result.put((False, wizard.failure_help(code) or targets.HELP.get(code) or releases.HELP.get(code) or policy.HELP.get(code) or {
                     "POLICY_PLAN_CHANGED": "Проверьте версию исходников, установку и каталог сохранённого плана.",
                     "POLICY_OUTCOME_UNKNOWN": "Шаг не подтверждён. Сверьте журнал и состояние перед продолжением.",
                     "REHEARSAL_CATALOG_INVALID": "Схема или контрольные данные расходятся с эталоном. Не применяйте миграцию.",
                     "REHEARSAL_FAILED": "Проверка прервана. Проверьте локальный Docker, образ PostgreSQL и память.",
                     "BACKUP_LOCAL_CONTEXT_REQUIRED": "Этот профиль копирует базу локальной установки k3d-kodex.",
                     "BACKUP_NODE_REQUIRED": "Установите Node.js и запустите мастер из сеанса, в котором доступна команда node.",
-                    "BACKUP_SERVICE_UNKNOWN": "Проверьте службу копирования и доступность пользовательского сеанса systemd.",
+                    "BACKUP_SERVICE_UNKNOWN": "Результат не подтверждён. Нажмите «Проверить подключение» и сверьте журнал пользовательской службы systemd.",
+                    "BACKUP_SERVICE_RELEASE": "Откройте мастер из чистой копии целевого выпуска.",
+                    "BACKUP_SERVICE_BUSY": "Есть незавершённая заявка. Сначала сверьте её результат в Control Center.",
+                    "BACKUP_SCHEMA_UNSUPPORTED": "Схема базы не входит в профиль восстановления этого выпуска. Выберите совместимый выпуск.",
                     "BACKUP_TARGET_CHANGED": "Источник копии изменился. Проверьте установку перед повтором.",
                     "BACKUP_DATABASE_NOT_READY": "База данных недоступна. Проверьте состояние PostgreSQL.",
                     "BACKUP_RECEIPT_INVALID": "Не удалось подтвердить источник, права или целостность архива.",
@@ -886,6 +1244,10 @@ def main():
     area = ttk.Frame(frame, padding=(0, 10))
     area.pack(fill="x")
     def select_tab(*_):
+        # Иначе высоту всех вкладок задаёт самая длинная страница выпуска.
+        selected = tabs.nametowidget(tabs.select())
+        tabs.configure(height=selected.winfo_reqheight())
+        viewport.yview_moveto(0)
         if tabs.select() == str(release):
             area.pack_forget()
             show_release(release_review)
@@ -914,7 +1276,6 @@ def main():
             area.pack(fill="x",after=tabs)
             summary.set(reviewed.details() if reviewed else "")
             status.set("Проверьте параметры установки.")
-    tabs.bind("<<NotebookTabChanged>>",select_tab)
     storage = ttk.Combobox(area, state="readonly", width=22)
     ttk.Label(area, text="Класс хранения").grid(row=0, column=3, sticky="w")
     storage.grid(row=1, column=3, sticky="ew")
@@ -932,6 +1293,9 @@ def main():
     for value in values.values():
         value.trace_add("write", change)
     toggle()
+    root.update_idletasks()
+    tabs.bind("<<NotebookTabChanged>>", select_tab)
+    select_tab()
     root.protocol("WM_DELETE_WINDOW", lambda: None if busy else root.destroy())
     root.mainloop()
 

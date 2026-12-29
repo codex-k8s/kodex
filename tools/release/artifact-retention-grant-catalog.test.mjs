@@ -213,4 +213,5 @@ test('CLI отделяет штатные аргументы ART050 от поз�
  assert.match(run(),/STAGING_CONTEXT_REQUIRED/);
  assert.match(run('--artifact-grant-catalog-inputs','/synthetic/candidate'),/PHASE_ARGUMENT_INVALID/);
  assert.match(run('--personal-executor-sha','a'.repeat(40)),/PHASE_ARGUMENT_INVALID/);
+ assert.match(run('--artifact-grant-catalog-recovery-sha','b'.repeat(64)),/PHASE_ARGUMENT_INVALID/);
 });

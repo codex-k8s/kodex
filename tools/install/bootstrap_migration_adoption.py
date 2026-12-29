@@ -27,6 +27,8 @@ def prepare_target(archive, target, prior):
     archived_installation = custody.installation_resource(archive)
     target_installation = custody.installation_resource(target)
     read_render_profile(target)
+    upgrade.require_web_only_target(archive)
+    upgrade.require_web_only_target(target)
     archived = custody.declaration(archived_installation['data'])
     future = custody.declaration(target_installation['data'])
     require(archived == prior['archived_declaration'], 'MIGRATED_ADOPTION_ARCHIVE_CHANGED')
@@ -43,7 +45,7 @@ def prepare_target(archive, target, prior):
     for name in completion.JOBS:
         upgrade.immutable_job(old[name])
         upgrade.immutable_job(new[name])
-        before = upgrade.without_images(upgrade.comparable_predecessor(old[name], new[name]))
+        before = upgrade.without_images(old[name])
         after = upgrade.without_images(new[name])
         if name == upgrade.MIGRATION:
             for job in (before, after):

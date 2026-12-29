@@ -22,6 +22,19 @@ function headers(value: MutationHeaders) {
     "X-CSRF-Token": value["X-CSRF-Token"],
   };
 }
+// Шлюз вычисляет SHA-256 по байтам post.UserId без изменения регистра.
+export function validMattermostUserID(value: string): boolean {
+  return /^[a-zA-Z0-9]{26}$/.test(value);
+}
+export async function mattermostUserDigest(value: string): Promise<string> {
+  if (!validMattermostUserID(value))
+    throw new Error("Invalid Mattermost user ID");
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
 export function validIdentityInput(
   value: InteractionIdentityBindInput,
 ): boolean {

@@ -1,7 +1,15 @@
 <script setup lang="ts">
-import { opaqueRefPattern } from "@/shared/ui/safe-summary";
+import { opaqueRefPattern, workflowRefPattern } from "@/shared/ui/safe-summary";
 import { useServerMessage } from "@/shared/ui/server-message";
 import { computed } from "vue";
+import { useI18n } from "vue-i18n";
+import {
+  internalRunHref,
+  plainRunAddress,
+  redactBrokenRunTargets,
+  redactRejectedRunAddresses,
+  runAddressCandidate,
+} from "./run-links";
 
 import type { InlineToken } from "@/shared/ui/safe-markdown";
 import SafeMarkdownInline from "@/shared/ui/SafeMarkdownInline.vue";
@@ -21,10 +29,12 @@ const props = defineProps<{
   preview?: boolean;
 }>();
 
+const { t } = useI18n();
+
 function safeText(value: string): string {
   if (props.literal) return value;
   // Публичное имя команды совпадает с формой служебной ссылки на запуск.
-  return value.replace(opaqueRefPattern, (ref) =>
+  return redactRejectedRunAddresses(value).replace(opaqueRefPattern, (ref) =>
     ref === "run_workspace_tool" ? ref : "—",
   );
 }
@@ -59,6 +69,9 @@ function executionLocalPath(raw: string): string | undefined {
 
 function safeHref(raw: string): string | undefined {
   const href = raw.trim();
+  if (href.includes("/runs/run_")) return internalRunHref(href);
+  // У версии и заявки процесса нет маршрута для прямого перехода.
+  if (workflowRefPattern.test(href)) return undefined;
   if (
     (href.startsWith("/") && !href.startsWith("//") && !href.includes("\\")) ||
     href.startsWith("#")
@@ -79,57 +92,105 @@ function compactCell(tokens: InlineToken[]): boolean {
   return tokens.reduce((length, token) => length + token.text.length, 0) <= 14;
 }
 
-function parseInline(source: string): InlineToken[] {
-  const tokens: InlineToken[] = [];
-  const pattern =
-    /(!?)\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|`([^`]+)`|\*\*([^*]+)\*\*|(?<![\p{L}\p{N}_])__([^_]+)__(?![\p{L}\p{N}_])|(?<!\*)\*([^*]+)\*(?!\*)|(?<![\p{L}\p{N}_])_([^_]+)_(?![\p{L}\p{N}_])/gu;
-  let cursor = 0;
-  for (const match of source.matchAll(pattern)) {
-    const index = match.index;
-    if (index > cursor)
+function appendText(tokens: InlineToken[], value: string): void {
+  if (props.literal) {
+    tokens.push({ type: "text", text: value });
+    return;
+  }
+  let offset = 0;
+  for (const match of value.matchAll(plainRunAddress)) {
+    const address = match[0].replace(/[.,!?;:…]+$/u, "");
+    const href = internalRunHref(address);
+    if (match.index > offset)
       tokens.push({
         type: "text",
-        text: safeText(source.slice(cursor, index)),
+        text: safeText(value.slice(offset, match.index)),
       });
+    if (href) {
+      const text = t("runs.openSourceRun");
+      tokens.push(
+        props.preview ? { type: "text", text } : { type: "link", text, href },
+      );
+    } else {
+      tokens.push({
+        type: "text",
+        text: /[@?#]/.test(address) ? "—" : safeText(address),
+      });
+    }
+    offset = match.index + address.length;
+  }
+  if (offset < value.length)
+    tokens.push({ type: "text", text: safeText(value.slice(offset)) });
+}
 
-    if (match[2] !== undefined) {
-      if (match[1] === "!") {
-        // Images are deliberately reduced to their alternative text.
-        tokens.push({ type: "text", text: safeText(match[2]) });
+const markup =
+  /(!?)\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|`([^`]+)`|\*\*([^*]+)\*\*|(?<![\p{L}\p{N}_])__([^_]+)__(?![\p{L}\p{N}_])|(?<!\*)\*([^*]+)\*(?!\*)|(?<![\p{L}\p{N}_])_([^_]+)_(?![\p{L}\p{N}_])/u;
+// В base64url есть и дефис, и подчёркивание. Пропускаем адрес или ссылку
+// целиком при поиске разметки, чтобы appendText проверил исходную цель.
+const inlinePattern = new RegExp(
+  `(${plainRunAddress.source}|${opaqueRefPattern.source})|${markup.source}|(${runAddressCandidate.source})`,
+  "gu",
+);
+
+function parseInline(raw: string): InlineToken[] {
+  const source = props.literal ? raw : redactBrokenRunTargets(raw);
+  const tokens: InlineToken[] = [];
+  let cursor = 0;
+  for (const match of source.matchAll(inlinePattern)) {
+    const [
+      ,
+      reference,
+      image,
+      label,
+      address,
+      code,
+      strong,
+      bold,
+      emphasis,
+      italic,
+      candidate,
+    ] = match;
+    if (reference || candidate) continue;
+    const index = match.index;
+    if (index > cursor) appendText(tokens, source.slice(cursor, index));
+
+    if (label !== undefined) {
+      if (image === "!") {
+        // У изображений показываем только альтернативный текст.
+        tokens.push({ type: "text", text: safeText(label) });
       } else {
-        const localPath = executionLocalPath(match[3] ?? "");
+        const localPath = executionLocalPath(address ?? "");
         if (localPath) {
           // Локальный путь не доказывает привязку к опубликованному artifact.
           tokens.push(
-            { type: "text", text: safeText(match[2]) + " " },
+            { type: "text", text: safeText(label) + " " },
             { type: "code", text: safeText(localPath) },
           );
         } else {
-          const href = safeHref(match[3] ?? "");
+          const href = safeHref(address ?? "");
           tokens.push(
             href && !props.preview
-              ? { type: "link", text: safeText(match[2]), href }
-              : { type: "text", text: safeText(match[2]) },
+              ? { type: "link", text: safeText(label), href }
+              : { type: "text", text: safeText(label) },
           );
         }
       }
-    } else if (match[4] !== undefined) {
-      tokens.push({ type: "code", text: safeText(match[4]) });
-    } else if (match[5] !== undefined || match[6] !== undefined) {
+    } else if (code !== undefined) {
+      tokens.push({ type: "code", text: safeText(code) });
+    } else if (strong !== undefined || bold !== undefined) {
       tokens.push({
         type: "strong",
-        text: safeText(match[5] ?? match[6] ?? ""),
+        text: safeText(strong ?? bold ?? ""),
       });
     } else {
       tokens.push({
         type: "emphasis",
-        text: safeText(match[7] ?? match[8] ?? ""),
+        text: safeText(emphasis ?? italic ?? ""),
       });
     }
     cursor = index + match[0].length;
   }
-  if (cursor < source.length)
-    tokens.push({ type: "text", text: safeText(source.slice(cursor)) });
+  if (cursor < source.length) appendText(tokens, source.slice(cursor));
   return tokens.length ? tokens : [{ type: "text", text: safeText(source) }];
 }
 

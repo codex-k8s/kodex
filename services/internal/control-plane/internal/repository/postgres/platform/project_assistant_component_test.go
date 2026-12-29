@@ -97,7 +97,20 @@ func assertProjectAssistantPurgeGraph(t *testing.T, ctx context.Context, pool *p
 	}
 	t.Logf("project purge graph: nodes=%d digest=%s edges=%d digest=%s", nodes, nodeDigest, edges, edgeDigest)
 	switch version {
-	case chatSharesFixtureVersion:
+	case supportViewsFixtureVersion, roomOutputsFixtureVersion, localProvidersFixtureVersion:
+		if nodes != 158 || nodeDigest != "582917772831c9b6edf4cb843c21a186" ||
+			edges != 406 || edgeDigest != "91c807ff5899c14d030a40c8785c7758" ||
+			serverEdges != 381 || serverDigest != "6e7958577656dffb18c6da2d8bde538a" {
+			t.Fatal("support view audit graph differs from its verified catalog")
+		}
+		assertWorkspaceReleaseCatalog(t, ctx, admin, version, true)
+	case chatRoomsFixtureVersion:
+		if nodes != 157 || nodeDigest != "6ed7fadd3b713a065fd999ddf87efeeb" ||
+			edges != 405 || edgeDigest != "cd5a68a731ed50fbe432aaf23e1ed999" {
+			t.Fatal("chat rooms project purge graph differs from its verified catalog")
+		}
+		assertWorkspaceReleaseCatalog(t, ctx, admin, version, true)
+	case chatSharesFixtureVersion, chatOverviewFixtureVersion, privateFilesFixtureVersion:
 		if nodes != 154 || nodeDigest != "ae41e4be227bf48737de3a15a049c61d" ||
 			edges != 400 || edgeDigest != "8593dca0782a988fbe0c89db3ab0c7a5" {
 			t.Fatal("chat sharing project purge graph differs from its verified catalog")

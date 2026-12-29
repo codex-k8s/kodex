@@ -1,6 +1,21 @@
 import { onBeforeUnmount, onMounted, onUpdated, type Ref } from "vue";
 import type { TranscriptBookmark } from "./run-activity";
 
+// Между записью scrollTop и событием scroll могут вырасти вложения.
+// Сравниваем с фактическим смещением после прокрутки, включая округление браузера.
+const endPositions = new WeakMap<HTMLElement, number>();
+
+export function scrollTranscriptToEnd(log: HTMLElement) {
+  log.scrollTop = log.scrollHeight;
+  endPositions.set(log, log.scrollTop);
+}
+
+export function keptTranscriptEnd(log: HTMLElement): boolean {
+  const position = endPositions.get(log);
+  endPositions.delete(log);
+  return position !== undefined && Math.abs(log.scrollTop - position) < 1;
+}
+
 interface ReadingAnchor {
   item: HTMLElement;
   top: number;
@@ -12,7 +27,7 @@ interface ReadingAnchor {
 export function readingAnchor(log: HTMLElement): ReadingAnchor | undefined {
   const box = log.getBoundingClientRect();
   const entries = log.querySelectorAll<HTMLElement>(
-    ".run-activity-item, .run-transcript__tool-group > details > summary, .assistant-message",
+    ".run-activity-item, .run-transcript__tool-group > details > summary, .assistant-message, :scope > [data-message]",
   );
   for (const item of entries) {
     const rect = item.getBoundingClientRect();
@@ -113,7 +128,7 @@ export function useTranscriptScroll(
     const current = new Set<Element>([
       log,
       ...log.querySelectorAll(
-        ".run-activity-list, :scope > .assistant-message",
+        ".run-activity-list, :scope > .assistant-message, :scope > [data-message]",
       ),
     ]);
     for (const node of observed)

@@ -46,6 +46,7 @@ func (repository *Repository) GetBootstrapState(ctx context.Context, principal v
 	if err != nil {
 		return platformrepo.BootstrapState{}, errs.ErrUnavailable
 	}
+	state.SupportViewRef = principal.SupportViewRef
 	state.Bootstrapped = bootstrappedAt != nil
 	state.OnboardingCompleted = onboardingAt != nil
 	state.OrganizationRef = scope.organizationRef
@@ -171,7 +172,16 @@ func (repository *Repository) ListCapabilities(ctx context.Context, principal va
 // проверки провайдера. Ошибки запроса/сканирования отбрасывают результат с Unavailable; конечная
 // ошибка итерации сохраняет накопленный результат и исходную ошибку.
 func (repository *Repository) ListRuntimes(ctx context.Context, principal value.Principal) ([]entity.RuntimeSelection, error) {
-	return readPlatformCatalog(ctx, repository, principal, queryQueriesListruntimesSelectRuntimeProfilesEnabled, func(row rowScanner) (entity.RuntimeSelection, error) {
+	current, err := repository.resolveScope(ctx, principal)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := repository.pool.Query(ctx, queryQueriesListruntimesSelectRuntimeProfilesEnabled, pgx.StrictNamedArgs{"organization_id": current.organizationID, "actor_id": current.actorID})
+	if err != nil {
+		return nil, errs.ErrUnavailable
+	}
+	defer rows.Close()
+	return readCatalogRows(rows, func(row rowScanner) (entity.RuntimeSelection, error) {
 		var item entity.RuntimeSelection
 		if err := row.Scan(&item.Ref, &item.Name, &item.Provider, &item.Model, &item.RuntimeRevision); err != nil {
 			return item, err
@@ -208,8 +218,8 @@ func (repository *Repository) Search(ctx context.Context, principal value.Princi
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	rows, err := tx.Query(ctx, queryQueriesSearchSelectEligibleResources, pgx.StrictNamedArgs{
-		"organization_id": current.organizationID, "query": filter.Query,
-		"project_ref": strings.TrimSpace(filter.ProjectRef),
+		"organization_id": current.organizationID, "actor_id": current.actorID,
+		"query": filter.Query, "project_ref": strings.TrimSpace(filter.ProjectRef),
 	})
 	if err != nil {
 		return nil, 0, "", errs.ErrUnavailable
@@ -479,9 +489,9 @@ func (repository *Repository) ListProjects(ctx context.Context, principal value.
 		}
 	}
 	limit := boundedPage(filter.Page)
-	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	tx, err := repository.beginCatalogSnapshot(ctx, scope)
 	if err != nil {
-		return nil, "", nil, errs.ErrUnavailable
+		return nil, "", nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	rows, err := tx.Query(ctx, queryQueriesListprojectsSelectProjectsOrganizationIdProjectIdSubjectId, pgx.StrictNamedArgs{
@@ -2145,21 +2155,33 @@ func projectChatEvent(event *entity.RunEvent) {
 // requireRunDiagnostics разрешает роль организации в том же снимке, что и диагностические
 // данные. Роль, прочитанная перед началом транзакции, не выдаёт право чтения.
 func requireRunDiagnostics(ctx context.Context, tx pgx.Tx, current scope) error {
+	role, err := snapshotOrganizationRole(ctx, tx, current)
+	if err != nil {
+		return err
+	}
+	if role != "OWNER" && role != "ADMINISTRATOR" {
+		return errs.ErrForbidden
+	}
+	return nil
+}
+
+// snapshotOrganizationRole resolves the role only for the already verified actor and tenant.
+// snapshotOrganizationRole разрешает роль только для уже проверенных субъекта и организации.
+func snapshotOrganizationRole(ctx context.Context, tx pgx.Tx, current scope) (string, error) {
 	var verified scope
 	err := tx.QueryRow(ctx, queryRepositoryResolvescopeSelectMembershipsOrganizationIdSubjectIdActive,
 		current.actorRef, current.organizationRef).Scan(&verified.organizationID, &verified.organizationRef,
 		&verified.actorID, &verified.actorRef, &verified.actorName, &verified.role)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return errs.ErrForbidden
+		return "", errs.ErrForbidden
 	}
 	if err != nil {
-		return errs.ErrUnavailable
+		return "", errs.ErrUnavailable
 	}
-	if verified.organizationID != current.organizationID || verified.actorID != current.actorID ||
-		(verified.role != "OWNER" && verified.role != "ADMINISTRATOR") {
-		return errs.ErrForbidden
+	if verified.organizationID != current.organizationID || verified.actorID != current.actorID {
+		return "", errs.ErrForbidden
 	}
-	return nil
+	return verified.role, nil
 }
 
 // scanGate reads the fixed gate projection and optional actor resolve flag, deriving actions from
@@ -2289,6 +2311,9 @@ func (repository *Repository) listArtifactPage(ctx context.Context, principal va
 			return nil, 0, "", errs.ErrInvalid
 		}
 	}
+	// Отдельный допуск к изменению проверяется в том же снимке для всей страницы.
+	// Участие в беседе само по себе даёт только чтение переданного файла.
+	originalAccess := make(map[string]bool)
 	return authorizedCatalogWithTotal(ctx, repository, scope, "ARTIFACT", filter,
 		func(ctx context.Context, tx pgx.Tx, cursorPosition string, limit int32) ([]entity.Artifact, error) {
 			cursorAt, cursorRef, err := decodeArtifactCursor(cursorPosition)
@@ -2301,7 +2326,7 @@ func (repository *Repository) listArtifactPage(ctx context.Context, principal va
 				"organization_id":   scope.organizationID,
 				"project_ref":       strings.TrimSpace(filter.ProjectRef),
 				"run_ref":           strings.TrimSpace(filter.ResourceRef),
-				"role":              scope.role,
+				"snapshot_role":     scope.role,
 				"actor_id":          scope.actorID,
 				"query":             strings.TrimSpace(filter.Query),
 				"lifecycle_state":   lifecycleState,
@@ -2319,10 +2344,12 @@ func (repository *Repository) listArtifactPage(ctx context.Context, principal va
 			defer rows.Close()
 			var result []entity.Artifact
 			for rows.Next() {
-				item, scanErr := scanArtifact(rows)
+				var original bool
+				item, scanErr := scanArtifactMetadata(rows, &original)
 				if scanErr != nil {
 					return nil, scanErr
 				}
+				originalAccess[item.Ref] = original
 				result = append(result, item)
 			}
 			if rows.Err() != nil {
@@ -2332,7 +2359,9 @@ func (repository *Repository) listArtifactPage(ctx context.Context, principal va
 		}, func(item entity.Artifact) entity.AccessScope {
 			return entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "ARTIFACT", ResourceRef: item.Ref, ProjectRef: item.ProjectRef}
 		}, func(tx pgx.Tx, item *entity.Artifact, allowed func(string) bool) error {
-			item.NextActions = permittedArtifactActions(item.ScanState, item.LifecycleState, allowed)
+			item.NextActions = permittedArtifactActions(item.ScanState, item.LifecycleState, func(permission string) bool {
+				return (roomFileRead(permission) || originalAccess[item.Ref]) && allowed(permission)
+			})
 			return projectArtifactBindingRefs(ctx, tx, scope, item)
 		}, func(ctx context.Context, tx pgx.Tx) (int64, error) {
 			if !includeTotal {
@@ -2343,8 +2372,8 @@ func (repository *Repository) listArtifactPage(ctx context.Context, principal va
 				"project_folder":    filter.ProjectFolder,
 				"authority_project": scope.authorityProjectID, "organization_id": scope.organizationID,
 				"project_ref": filter.ProjectRef, "run_ref": filter.ResourceRef, "actor_id": scope.actorID,
-				"role":  scope.role,
-				"query": filter.Query, "lifecycle_state": lifecycleState, "artifact_type": artifactType,
+				"snapshot_role": scope.role,
+				"query":         filter.Query, "lifecycle_state": lifecycleState, "artifact_type": artifactType,
 				"scan_state": scanState, "source_kind": sourceKind, "source_kinds": sourceKinds,
 			}).Scan(&total)
 			if err != nil {
@@ -2405,15 +2434,25 @@ func decodeArtifactCursor(token string) (*time.Time, string, error) {
 // flag, затем вычисляет исходные действия. NoRows отображает в NotFound, прочие ошибки scan в
 // Unavailable; текущая доступность bindings остаётся отдельной проекцией вызывающего.
 func scanArtifact(row rowScanner) (entity.Artifact, error) {
-	var item entity.Artifact
 	var canManage bool
-	if err := row.Scan(&item.Ref, &item.ProjectRef, &item.RunRef, &item.SessionRef, &item.NodeRef, &item.FileName, &item.FolderPath, &item.MediaType, &item.Digest, &item.ScanState, &item.PreviewState, &item.Source, &item.CurrentRevisionRef, &item.SizeBytes, &item.Revision, &item.Version, &item.LifecycleState, &item.CreatedAt, &item.DeletedAt, &item.PurgeAfter, &item.Bindings, &canManage); err != nil {
+	item, err := scanArtifactMetadata(row, &canManage)
+	if err != nil {
+		return entity.Artifact{}, err
+	}
+	item.NextActions = artifactActions(item.ScanState, item.LifecycleState, canManage)
+	return item, nil
+}
+
+// scanArtifactMetadata reads a file and a query-specific access flag without granting any actions.
+// scanArtifactMetadata читает файл и признак доступа конкретного запроса без назначения действий.
+func scanArtifactMetadata(row rowScanner, accessFlag *bool) (entity.Artifact, error) {
+	var item entity.Artifact
+	if err := row.Scan(&item.Ref, &item.ProjectRef, &item.RunRef, &item.SessionRef, &item.NodeRef, &item.FileName, &item.FolderPath, &item.MediaType, &item.Digest, &item.ScanState, &item.PreviewState, &item.Source, &item.CurrentRevisionRef, &item.SizeBytes, &item.Revision, &item.Version, &item.LifecycleState, &item.CreatedAt, &item.DeletedAt, &item.PurgeAfter, &item.Bindings, accessFlag); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return entity.Artifact{}, errs.ErrNotFound
 		}
 		return entity.Artifact{}, errs.ErrUnavailable
 	}
-	item.NextActions = artifactActions(item.ScanState, item.LifecycleState, canManage)
 	return item, nil
 }
 
@@ -2520,18 +2559,15 @@ func (repository *Repository) ListSchedules(ctx context.Context, principal value
 		})
 }
 
-// GetSchedule resolves actor scope and directly scans the actor-scoped schedule query through the
-// pool. It preserves this single-query read path rather than opening the catalog snapshot or
-// adding a separate context resolver.
-// GetSchedule разрешает область субъекта и непосредственно читает расписание через pool запросом с
-// областью субъекта. Сохраняет путь одиночного запроса, не открывая снимок каталога и не добавляя
-// отдельный context resolver.
+// GetSchedule reads the role, schedule and management hints in one snapshot.
+// GetSchedule читает роль, расписание и подсказки действий в одном снимке.
 func (repository *Repository) GetSchedule(ctx context.Context, principal value.Principal, ref string) (entity.Schedule, error) {
-	scope, err := repository.resolveScope(ctx, principal)
+	scope, tx, err := repository.beginScopedSnapshotRead(ctx, principal)
 	if err != nil {
 		return entity.Schedule{}, err
 	}
-	return scanSchedule(repository.pool.QueryRow(ctx, queryQueriesGetscheduleSelectSchedulesOrganizationIdRef, pgx.StrictNamedArgs{
+	defer func() { _ = tx.Rollback(ctx) }()
+	return scanSchedule(tx.QueryRow(ctx, queryQueriesGetscheduleSelectSchedulesOrganizationIdRef, pgx.StrictNamedArgs{
 		"organization_id": scope.organizationID,
 		"schedule_ref":    ref,
 		"role":            scope.role,
@@ -3351,7 +3387,12 @@ func (repository *Repository) ListAuditEvents(ctx context.Context, principal val
 		return nil, "", err
 	}
 	limit := boundedPage(filter.Page)
-	rows, err := repository.pool.Query(ctx, queryQueriesListauditeventsSelectAuditEventsOrganizationIdRefAction,
+	tx, err := repository.beginCatalogSnapshot(ctx, scope)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	rows, err := tx.Query(ctx, queryQueriesListauditeventsSelectAuditEventsOrganizationIdRefAction,
 		scope.organizationID, filter.ProjectRef, filter.ResourceRef, filter.Action, filter.Outcome, filter.Query,
 		scope.role, scope.actorID, filter.ExcludeTechnical, cursorOccurredAt, cursorRef, limit+1,
 	)

@@ -1,3 +1,4 @@
+import { supportViewRef } from "@/shared/api/support-context";
 import { isRecord } from "@/shared/lib/exact-object";
 import {
   documentRequestSignal,
@@ -1359,8 +1360,36 @@ export const useRealtimeStore = defineStore("realtime", () => {
       state[runRef] = { state: "connecting", attempt: session.attempt };
   }
 
+  // Первый запуск страницы допустим и в фоне. Продление сессии, смена
+  // проекта и возврат документа сбрасывают счётчик попыток, но повторный
+  // билет нужен только после показа вкладки или для явной подписки.
+  let ticketRequested = false;
+
+  function pauseHiddenReconnect(): boolean {
+    if (
+      (!ticketRequested && session.attempt === 0) ||
+      typeof document === "undefined" ||
+      document.visibilityState !== "hidden" ||
+      releaseUpdate ||
+      telegramChannel
+    )
+      return false;
+    clearHiddenTimer();
+    hiddenPaused = true;
+    platformSnapshotReady = false;
+    platformBootstrapCursor = undefined;
+    if (platformWanted) platformState.state = "offline";
+    for (const runRef of activeRuns.keys())
+      state[runRef] = {
+        ...state[runRef],
+        state: "offline",
+        attempt: session.attempt,
+      };
+    return true;
+  }
+
   async function connect(): Promise<void> {
-    if (hiddenPaused) return;
+    if (hiddenPaused || supportViewRef()) return;
     if (hiddenTimer === undefined) updateVisibility();
     if (documentRequestSignal().aborted || session.stopped || !hasConsumers())
       return;
@@ -1380,6 +1409,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
         session.socket.readyState === WebSocket.OPEN)
     )
       return;
+    if (pauseHiddenReconnect()) return;
     if (!navigator.onLine) {
       // Долгая потеря сети не должна блокировать следующее событие online.
       scheduleReconnect(true);
@@ -1399,10 +1429,16 @@ export const useRealtimeStore = defineStore("realtime", () => {
           platformSnapshotReady,
         );
         if (slot) await slot;
-        if (!activeTicketRequest(controller)) return;
+        if (!activeTicketRequest(controller) || pauseHiddenReconnect()) return;
       }
+      const reconnecting = ticketRequested;
+      ticketRequested = true;
       ticket = await requestRealtimeTicket(controller.signal);
-      if (!activeTicketRequest(controller)) return;
+      if (
+        !activeTicketRequest(controller) ||
+        (reconnecting && pauseHiddenReconnect())
+      )
+        return;
     } catch (error) {
       if (controller.signal.aborted) return;
       const problem = asProblem(error);
@@ -1615,6 +1651,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   function closeAll(): void {
+    ticketRequested = false;
     clearHiddenTimer();
     hiddenPaused = false;
     session.stopped = true;
@@ -1650,6 +1687,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     platformBootstrapCursor = undefined;
     disconnect("SESSION_RENEWED");
     session.stopped = false;
+    if (hasConsumers() && pauseHiddenReconnect()) return;
     // Старая подписка закрывается сразу. После общего продления вкладки
     // запрашивают новые билеты и полные снимки в разное время.
     if (

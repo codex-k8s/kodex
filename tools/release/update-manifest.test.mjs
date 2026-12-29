@@ -145,9 +145,10 @@ test("чужой ключ, неоднозначные поля и неподде
 test("оценка версии различает downgrade, прежнюю установку, профиль и смену схемы", () => {
   const candidate = verifyUpdateManifest(fixture());
   assert.equal(assessUpdate(candidate, installed), "SAME_SCHEMA_CANDIDATE");
+  assert.throws(() => assessUpdate({ ...candidate, profile: "web-with-mattermost" }, installed), /UPDATE_MANIFEST_REJECTED/);
   assert.equal(assessUpdate(candidate, { ...installed, tag: "v1.7.0" }), "NO_NEWER_RELEASE");
   assert.equal(assessUpdate(candidate, { ...installed, tag: undefined }), "INSTALLED_VERSION_UNKNOWN");
-  assert.equal(assessUpdate(candidate, { ...installed, profile: "web-with-mattermost" }), "SAME_SCHEMA_CANDIDATE");
+  assert.throws(() => assessUpdate(candidate, { ...installed, profile: "web-with-mattermost" }), /UPDATE_INSTALLATION_PINS_REJECTED/);
   assert.equal(assessUpdate(candidate, { ...installed, schemaHeads: { ...schemaHeads, "control-plane": 20261202000100 } }), "SCHEMA_CHANGE_REQUIRES_PLAN");
 });
 
@@ -246,8 +247,8 @@ function stageFixture(t, channel, candidateTag, input, behavior = "", explicit =
   };
   return {
     output, context, candidate, installedPath, directory,
-    acquire: (changes = {}, useDefaultTrust = false) => spawnSync(process.execPath, [
-      "--import", preload, cli, "acquire",
+    acquire: (changes = {}, useDefaultTrust = false, command = "acquire") => spawnSync(process.execPath, [
+      "--import", preload, cli, command,
       ...Object.entries({ tag: candidateTag, "output-parent": output,
         ...useDefaultTrust ? {} : { "public-key": keyPath, "signer-sha256": input.expectedKeySHA256 }, ...changes })
         .flatMap(([name, value]) => ["--" + name, value]),
@@ -336,7 +337,7 @@ test("выбранный prealpha проходит stage из локальног
   const input = { ...fixture(undefined, { tag: name }), observedTag: name };
   const manifest = verifyUpdateManifest(input);
   assert.equal(assessUpdate(manifest, { ...installed, tag: null }, { explicit: true }), "SAME_SCHEMA_CANDIDATE");
-  assert.equal(assessUpdate(manifest, { ...installed, profile: "web-with-mattermost" }, { explicit: true }), "SAME_SCHEMA_CANDIDATE");
+  assert.throws(() => assessUpdate(manifest, { ...installed, profile: "web-with-mattermost" }, { explicit: true }), /UPDATE_INSTALLATION_PINS_REJECTED/);
   const scenario = stageFixture(t, "rc", name, input, "", true);
   await scenario.record();
   const stagedProcess = scenario.run({ bundle: scenario.directory });
@@ -373,6 +374,32 @@ test("новая установка получает подписанные фа
   assert.equal(changedTag.status, 1);
   assert.equal(changedTag.stderr.trim(), "UPDATE_TAG_CHANGED");
   assert.deepEqual(readdirSync(moved.output), []);
+});
+
+test("проверка и получение отклоняют снятый профиль даже с верной подписью", (t) => {
+  const legacy = { profile: "web-with-mattermost" };
+  const input = fixture(releaseLock(sourceSHA, legacy), legacy);
+  const scenario = stageFixture(t, "rc", tag, input);
+  const report = scenario.scheduled("record");
+  assert.equal(report.status, 1);
+  assert.equal(JSON.parse(report.stdout).status, "CHECK_FAILED");
+  assert.equal(JSON.parse(report.stdout).errorCode, "UPDATE_MANIFEST_REJECTED");
+  assert.equal(scenario.run().status, 1);
+  for (const options of [{}, { bundle: scenario.directory }]) {
+    const untrusted = scenario.acquire(options, true, "review");
+    assert.equal(untrusted.status, 1);
+    assert.equal(untrusted.stderr.trim(), "UPDATE_SIGNATURE_REJECTED");
+    for (const mode of ["review", "acquire"]) {
+      const result = scenario.acquire(options, false, mode);
+      assert.equal(result.status, 1);
+      assert.equal(result.stderr.trim(), "UPDATE_MANIFEST_REJECTED");
+      assert.equal(result.stdout, "");
+    }
+  }
+  assert.deepEqual(readdirSync(scenario.output), []);
+  for (const [key, { name }] of Object.entries(updateAssets)) {
+    assert.deepEqual(readFileSync(join(scenario.directory, name)), input[key]);
+  }
 });
 
 test("передача рендереру отклоняет drift снимка, квитанции и подписи до записи lock", async (t) => {
@@ -556,6 +583,8 @@ test("издатель готовит stable и RC с точными байта�
   rejected(prepare({ tag: "v1.07.0" }), "UPDATE_LOCAL_TAG_REJECTED");
   rejected(prepare({ tag: "v1.8.0" }), "UPDATE_LOCAL_TAG_REJECTED");
   rejected(prepare({}, Buffer.concat([lock, Buffer.from(" ")])), "UPDATE_LOCK_DIGEST_MISMATCH");
+  const retired = releaseLock(commit, { profile: "web-with-mattermost" });
+  rejected(prepare({ "release-lock-sha256": digest(retired) }, retired), "UPDATE_RELEASE_PROFILE_REJECTED");
   const ambiguous = Buffer.from(lock.toString("utf8").replace('"profile":', '"profile": "invalid", "profile":'));
   rejected(prepare({ "release-lock-sha256": digest(ambiguous) }, ambiguous), "UPDATE_RELEASE_LOCK_REJECTED");
   const incomplete = releaseLock(commit, { images: [] });

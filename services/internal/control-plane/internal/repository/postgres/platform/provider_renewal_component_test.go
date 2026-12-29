@@ -11,8 +11,10 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	port "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	serviceplatform "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/providercredentialclient"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -45,10 +47,8 @@ func testProviderCredentialRenewalComponent(t *testing.T, recoverUnknown, cancel
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.ConfigureProviderCredential(ProviderCredentialConfig{SecretName: "runtime-provider-component", SecretUID: "10000000-0000-4000-8000-000000000001", SecretResourceVersion: "1", ContentSHA256: strings.Repeat("a", 64)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := repository.ConfigureRoleImages(syntheticRoleImageComponentConfig()); err != nil {
+	configureComponentModelProvider(t, repository)
+	if err := repository.ConfigureRoleImages(namespacedRoleImageComponentConfig()); err != nil {
 		t.Fatal(err)
 	}
 	if err := repository.Bootstrap(ctx); err != nil {
@@ -57,9 +57,10 @@ func testProviderCredentialRenewalComponent(t *testing.T, recoverUnknown, cancel
 	if err := repository.CheckProviderCredentialRenewalReadiness(ctx); err != nil {
 		t.Fatal("renewal schema readiness", err)
 	}
-	seedObservedCatalogFixture(t, ctx, repository, func(observation *port.ProviderModelCatalogObservation) {
-		observation.Failure, observation.Source, observation.Models = "AUTHORIZATION_REJECTED", "", nil
-	})
+	if err := repository.ConfigureProviderCredential(ProviderCredentialConfig{SecretName: "runtime-provider-component", SecretUID: "10000000-0000-4000-8000-000000000001", SecretResourceVersion: "1", ContentSHA256: strings.Repeat("a", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	seedHistoricalRenewalAccount(t, ctx, repository)
 	encoder := &providercredentialclient.Client{}
 	tasks, err := repository.ClaimProviderCredentialRenewalTasks(ctx, "renewal-component-worker", encoder)
 	if err != nil || len(tasks) != 1 {
@@ -160,5 +161,70 @@ func testProviderCredentialRenewalComponent(t *testing.T, recoverUnknown, cancel
 	}
 	if version != task.AccountVersion+1 || revisions != 2 || audits != 1 {
 		t.Fatal("completion duplicated or lost durable effects")
+	}
+}
+
+// seedHistoricalRenewalAccount recreates a rejected DEVICE_CODE catalog observation in the
+// disposable database. Current bootstrap and catalog workers no longer create this state.
+// No renewal task or renewal authority is seeded.
+// seedHistoricalRenewalAccount воспроизводит в одноразовой БД отказ каталога для DEVICE_CODE.
+// Нынешние инициализация и обработчик каталога больше не создают это состояние.
+// Задачу продления и полномочия на неё тест не создаёт.
+func seedHistoricalRenewalAccount(t *testing.T, ctx context.Context, repository *Repository) {
+	t.Helper()
+	actor, err := repository.resolveProofIdentity(ctx, port.ProofPrincipalInput{
+		CallerWorkload: "control-plane", Operation: port.ProviderCredentialRenewalOperation,
+		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = pgx.BeginFunc(ctx, repository.pool, func(tx pgx.Tx) error {
+		const method = "DEVICE_CODE"
+		if _, err := tx.Exec(ctx, `INSERT INTO control_plane.provider_definitions (stable_key, name, adapter_key)
+			VALUES ('openai-codex', 'Historical provider', 'openai-codex')`); err != nil {
+			return err
+		}
+		var accountID, credentialID string
+		if err := tx.QueryRow(ctx, queryRepositoryBootstrapInsertProviderAccount, "pacc_renewal_component",
+			actor.OrganizationID, actor.ActorID, "openai-codex", "default-openai-codex").Scan(&accountID); err != nil {
+			return err
+		}
+		current := scope{actorID: actor.ActorID, organizationID: actor.OrganizationID}
+		if err := repository.insertProviderAuthorization(ctx, tx, current, accountID, command.ProviderAccountInput{
+			AuthorizationRef: "pauth_renewal_component", AuthorizationMethod: method, AuthorizationState: "AUTHORIZED",
+		}); err != nil {
+			return err
+		}
+		descriptor := repository.providerCredential
+		if err := tx.QueryRow(ctx, queryRepositoryBootstrapInsertProviderCredentialRevision, "pcr_renewal_component",
+			actor.OrganizationID, accountID, descriptor.SecretName, descriptor.SecretUID, descriptor.SecretResourceVersion,
+			descriptor.ContentSHA256).Scan(&credentialID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, queryRepositoryBootstrapActivateProviderCredentialRevision, accountID, credentialID); err != nil {
+			return err
+		}
+		var version int64
+		if err := tx.QueryRow(ctx, `SELECT version FROM control_plane.provider_accounts
+			WHERE id = $1 AND current_credential_revision_id = $2`, accountID, credentialID).Scan(&version); err != nil {
+			return err
+		}
+		var taskID string
+		var expiresAt time.Time
+		if err := tx.QueryRow(ctx, queryModelCatalogCreateTask, "mcattsk_renewal_component", actor.OrganizationID,
+			accountID, version, credentialID, method).Scan(&taskID, &expiresAt); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, queryModelCatalogClaimTask, taskID, "catalog-seed-fixture", 1,
+			"renewal-component-fence", strings.Repeat("c", 64), expiresAt); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, queryModelCatalogComplete, taskID, strings.Repeat("d", 64), "",
+			"AUTHORIZATION_REJECTED", "[]", strings.Repeat("e", 64), time.Now(), "")
+		return err
+	})
+	if err != nil {
+		t.Fatal("seed historical renewal account", err)
 	}
 }

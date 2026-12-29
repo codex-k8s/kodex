@@ -171,12 +171,18 @@ var (
 	// Собственного условия по субъекту или ожидаемой версии нет.
 	//go:embed sql/interaction_approval_update.sql
 	queryInteractionApprovalUpdate string
+	// queryInteractionApprovalPending checks for unresolved or executable approved work
+	// under the connection lock. Historical outcomes do not prevent a health test.
+	// queryInteractionApprovalPending проверяет под блокировкой подключения незакрытые
+	// согласования и исполнимые доставки. История не блокирует проверку доступности.
+	//go:embed sql/interaction_approval_pending.sql
+	queryInteractionApprovalPending string
 	// queryInteractionApprovalInvalidate Revokes open approval-backed deliveries for an exact
-	// organization/connection: claimed effects become UNKNOWN_OUTCOME and other pending states
+	// connection or disabled grant. Claimed effects become UNKNOWN_OUTCOME and other pending states
 	// CANCELLED, with lease cleanup. Returns and locks still-open linked gates so the caller can close
 	// the graph atomically; it never resends.
 	// queryInteractionApprovalInvalidate Отзывает незавершённые доставки с одобрением точного
-	// соединения организации: захваченные становятся UNKNOWN_OUTCOME, прочие ожидающие — CANCELLED,
+	// подключения или отключённого разрешения. Захваченные становятся UNKNOWN_OUTCOME, прочие ожидающие — CANCELLED,
 	// аренды очищаются. Возвращает и блокирует связанные открытые шлюзы для атомарного закрытия графа
 	// вызывающим; повторной отправки нет.
 	//go:embed sql/interaction_approval_invalidate.sql

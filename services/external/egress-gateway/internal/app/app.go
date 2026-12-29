@@ -25,6 +25,10 @@ import (
 	"github.com/codex-k8s/kodex/services/external/egress-gateway/internal/runtimepolicy"
 )
 
+// localModelBrokerAddress is the dedicated broker port isolated by both Kubernetes network policies.
+// localModelBrokerAddress задаёт отдельный порт брокера, изолированный обеими сетевыми политиками Kubernetes.
+const localModelBrokerAddress = ":8089"
+
 // Shutdown constants bound each phase and preserve a termination grace margin.
 // Константы остановки ограничивают каждую фазу и оставляют запас на завершение.
 const (
@@ -219,6 +223,13 @@ func runActive(
 		return err
 	}
 	current.connects = append(current.connects, runtimeServer)
+	if providers.HasLocalModelProviders() {
+		localBroker, err := gateway.NewLocalModelBroker(runContext, localModelBrokerAddress, providers, resolver, &gateway.NetDialer{}, current.state, business, runtimeProxyCA)
+		if err != nil {
+			return err
+		}
+		current.connects = append(current.connects, localBroker)
+	}
 	webReadServer, err := gateway.NewPublicWebReadServer(runContext, ":"+runtimecontract.RuntimeWebReadProxyPort, runtimePolicy, resolver, &gateway.NetDialer{}, current.state, business, runtimeProxyCA)
 	if err != nil {
 		return err
@@ -266,7 +277,7 @@ func runActive(
 	}
 	current.connects = append(current.connects, integrationServer)
 	interactionPolicy := integrationActive.Interaction()
-	interactionReadiness := integrationpolicy.NewReadiness(interactionPolicy, integrationResolver)
+	interactionReadiness := integrationReadiness.Interaction()
 	var interactionServer *gateway.Server
 	if integrationErr != nil {
 		interactionServer, err = gateway.NewReadinessOnly(runContext, config.InteractionConnectAddress, interactionReadiness, business)

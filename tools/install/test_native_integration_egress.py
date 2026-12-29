@@ -32,7 +32,7 @@ def fixture():
 
 
 class Tests(unittest.TestCase):
-    def test_complete_desired_render_of_both_supported_profiles(self):
+    def test_complete_web_only_render(self):
         root = Path(__file__).resolve().parents[2]
         for name in ('web-only',):
             completed = subprocess.run(['kubectl', 'kustomize', str(root/'deploy/k8s/profiles'/name)], check=True, capture_output=True, timeout=30)

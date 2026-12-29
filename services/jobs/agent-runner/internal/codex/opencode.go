@@ -99,7 +99,7 @@ func OpenCodeConfiguration(input model.Input, bridgeURL string) ([]byte, error) 
 	if selected.ImageInput {
 		modelConfig["capabilities"] = map[string]any{"input": []string{"text", "image"}}
 	}
-	providerSettings := map[string]any{"baseURL": provider.BaseURL, "apiKey": "{env:" + openCodeAPIKeyEnvironment + "}"}
+	providerSettings := map[string]any{"baseURL": provider.ProxyBaseURL(), "apiKey": "{env:" + openCodeAPIKeyEnvironment + "}"}
 	if seconds := input.EnvironmentPolicy.Resources.ModelRequestSeconds; seconds != nil {
 		if !input.EnvironmentPolicy.Resources.ValidTimeouts() {
 			return nil, ErrRuntimeProfile
@@ -277,7 +277,7 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 	if effectiveCache.Requested != nil && effectiveCache.Requested.Optimization == "PROVIDER_DEFAULT" && !effectiveCache.Requested.NoReuse && !effectiveCache.Requested.NoStore {
 		mechanism = "PROVIDER_DEFAULT"
 	}
-	transport, err := json.Marshal(map[string]any{"provider_id": input.ModelProvider.ProviderID, "base_url": input.ModelProvider.BaseURL,
+	transport, err := json.Marshal(map[string]any{"provider_id": input.ModelProvider.ProviderID, "base_url": input.ModelProvider.ProxyBaseURL(),
 		"api": api, "route_kind": routeKind, "model_id": input.Model, "inference_cache": map[string]any{"mechanism": mechanism, "no_reuse": effectiveCache.NoReuse, "namespace": namespace}})
 	if err != nil {
 		return Result{}, ErrRuntimeProfile

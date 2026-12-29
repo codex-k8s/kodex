@@ -1,10 +1,12 @@
 """Проверки закрытого выбора локального workload без доступа к кластеру."""
 
 from pathlib import Path
+import base64
 import subprocess
 import json
 import re
 import os
+import tempfile
 import unittest
 
 
@@ -83,20 +85,19 @@ class DeployLocalSelectionTest(unittest.TestCase):
         self.assertNotIn("not implemented", result.stderr)
 
     def test_archive_dns_is_owned_by_controller_without_issuer(self):
-        policy = SCRIPT.parents[2] / "deploy/k8s/base/session-archive/networkpolicy.yaml"
+        # Правило DNS добавляется общим компонентом при сборке манифеста контроллера.
+        rendered = subprocess.run(
+            ["kubectl", "kustomize", str(SCRIPT.parents[2] / "deploy/k8s/base/session-archive")],
+            capture_output=True, text=True, timeout=10,
+            env={"PATH": os.environ["PATH"], "KUBECONFIG": "/dev/null", "KUBECTL_KUBERC": "false", "KUBERC": "off"},
+        )
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
         result = subprocess.run(
-            ["yq", "-o=json", ".", str(policy)],
-            capture_output=True, text=True, timeout=5,
+            ["yq", "-o=json", 'select(.kind == "NetworkPolicy" and .metadata.name == "session-archive-exact-paths")', "-"],
+            input=rendered.stdout, capture_output=True, text=True, timeout=5,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        decoder = json.JSONDecoder()
-        remaining = result.stdout.lstrip()
-        documents = []
-        while remaining:
-            document, end = decoder.raw_decode(remaining)
-            documents.append(document)
-            remaining = remaining[end:].lstrip()
-        controller = next(item for item in documents if item["metadata"]["name"] == "session-archive-exact-paths")
+        controller = json.loads(result.stdout)
         self.assertEqual(controller["spec"]["podSelector"]["matchLabels"], {
             "app.kubernetes.io/name": "session-archive",
             "app.kubernetes.io/component": "archive-controller",
@@ -109,6 +110,112 @@ class DeployLocalSelectionTest(unittest.TestCase):
             }],
             "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
         }])
+
+    def test_seed_secret_requires_confirmed_absence(self):
+        function = re.search(r'(?ms)^ensure_seed_secrets\(\) \{.*?^\}', SCRIPT.read_text()).group(0)
+        command = function + r'''
+namespace=kodex-system
+render="$temporary_directory/render"
+printf 'kind: Secret\nmetadata: {name: synthetic}\n' >"$render"
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+yq(){
+  if [[ "$reply" == render && "$1" == -N ]]; then printf 'synthetic\n'; return 1; fi
+  command yq "$@"
+}
+kubectl(){
+  if [[ "$*" == '-n kodex-system get secret/synthetic'* ]]; then
+    case "$reply" in
+      denied) printf 'private diagnostic\n' >&2; return 1 ;;
+      truncated) printf 'secret/synthetic\n'; return 1 ;;
+      foreign) printf 'secret/foreign\n' ;;
+      present) printf 'secret/synthetic\n' ;;
+      absent) [[ "$*" == *" --ignore-not-found -o name" ]] || return 1 ;;
+      *) exit 91 ;;
+    esac
+    return 0
+  fi
+  [[ "$*" == "create --field-manager=kodex-local-dev -f $temporary_directory/secret-synthetic.yaml" ]] || exit 92
+  printf 'created\n' >>"$temporary_directory/calls"
+}
+ensure_seed_secrets
+'''
+        for reply in ('render', 'denied', 'truncated', 'foreign', 'present', 'absent'):
+            with self.subTest(reply=reply), tempfile.TemporaryDirectory() as directory:
+                result = subprocess.run(['bash', '-euo', 'pipefail', '-c', command],
+                    env=dict(PATH=os.environ['PATH'], temporary_directory=directory, reply=reply),
+                    text=True, capture_output=True, timeout=5)
+                calls = Path(directory) / 'calls'
+                self.assertEqual(calls.exists(), reply == 'absent')
+                self.assertEqual(result.returncode, 0 if reply in ('present', 'absent') else 42, result.stderr)
+                self.assertNotIn('private diagnostic', result.stderr)
+                self.assertNotIn('foreign', result.stderr)
+                if calls.exists():
+                    self.assertEqual(calls.read_text(), 'created\n')
+
+    def test_local_storage_and_archive_stop_on_unverified_secret(self):
+        source = SCRIPT.read_text()
+        functions = source[source.index('ensure_local_object_storage_secret() {'):
+                           source.index('cleanup_legacy_session_archive_worker_resources() {')]
+        command = functions + r'''
+namespace=kodex-system
+runtime_namespace=kodex-runtime
+object_storage_secret_name=kodex-external-s3-local-synthetic
+render="$temporary_directory/render"
+printf 'kind: Secret\n' >"$render"
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+record(){ printf '%s\n' "$1" >>"$temporary_directory/calls"; }
+readback_local_object_storage_secret(){ record read; }
+readback_session_archive_worker_secret(){ record read; }
+openssl(){ record generated; printf '%0*d' "$(($3 * 2))" 0; }
+kubectl(){
+  case "$*" in
+    "-n kodex-system get secrets "*) printf '{"items":[]}\n'; return ;;
+    "-n kodex-system get secret/kodex-external-s3 "*) stage=legacy ;;
+    "-n kodex-system get secret/kodex-external-s3-local-"*) stage=storage ;;
+    "-n kodex-runtime get secret/kodex-external-s3-local-"*) stage=archive ;;
+    "-n kodex-runtime get secrets "*) stage=list ;;
+    "-n kodex-system create secret generic object-storage-candidate "*) cat "$temporary_directory/fixture"; return ;;
+    "create --field-manager=kodex-local-dev "*) record created; return ;;
+    "-n kodex-runtime delete "*) record deleted; return ;;
+    *) exit 91 ;;
+  esac
+  if [[ "$failure" == "$stage" ]]; then
+    printf 'private diagnostic\n' >&2
+    [[ "$stage" != list ]] || printf 'stale\n'
+    return 1
+  fi
+  if [[ "$stage" == list ]]; then return 0; fi
+  if [[ "$stage" == "$missing" || "$missing" == fresh ]]; then
+    [[ " $* " == *' --ignore-not-found '* ]]
+    return
+  fi
+  cat "$temporary_directory/fixture"
+}
+"$function"
+'''
+        storage = 'ensure_local_object_storage_secret'
+        archive = 'ensure_session_archive_worker_secret'
+
+        def key(length):
+            return base64.b64encode(b'a' * length).decode()
+
+        for function, failure, missing, expected in (
+                (storage, '', 'fresh', ['generated', 'generated', 'created', 'read']),
+                (storage, 'legacy', '', []), (storage, 'storage', '', []),
+                (archive, 'archive', '', []), (archive, 'list', '', []),
+                (storage, '', 'storage', ['created', 'read']), (storage, '', '', ['read']),
+                (archive, '', 'archive', ['created', 'read']), (archive, '', '', ['read'])):
+            with self.subTest(function=function, failure=failure, missing=missing), tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / 'fixture').write_text(json.dumps({
+                    'metadata': {'labels': {'app.kubernetes.io/part-of': 'kodex', 'kodex.dev/local-profile': 'hot-reload'}},
+                    'data': {'access-key': key(32), 'secret-key': key(64)}}))
+                result = subprocess.run(['bash', '-euo', 'pipefail', '-c', command],
+                    env=dict(PATH=os.environ['PATH'], temporary_directory=directory, function=function,
+                             failure=failure, missing=missing), text=True, capture_output=True, timeout=5)
+                calls = Path(directory) / 'calls'
+                self.assertEqual(calls.read_text().splitlines() if calls.exists() else [], expected, result.stderr)
+                self.assertEqual(result.returncode, 42 if failure else 0, result.stderr)
+                self.assertNotIn('private diagnostic', result.stderr)
 
     def test_archive_runtime_secret_precedes_controller_activation(self):
         source = SCRIPT.read_text()
@@ -694,7 +801,6 @@ image_admission_policy_owner_coherent=true
 trap cleanup_on_exit EXIT
 ''' + stage
         # Внешние repo entrypoints заменены inert fixtures; cluster/docker не вызываются.
-        import tempfile
         with tempfile.TemporaryDirectory() as directory:
             for name in ('configure-local-node-registry.sh', 'seed-local-image-supply-chain.sh'):
                 path = Path(directory) / name

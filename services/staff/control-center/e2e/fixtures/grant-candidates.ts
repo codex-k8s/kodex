@@ -1,7 +1,9 @@
 import { expect, type Page } from "@playwright/test";
+import { grantCapability, grantOperations } from "./grant-wizard";
 import type { SyntheticSnapshotInstaller } from "./runs-catalog";
 import type {
   IntegrationConnection,
+  IntegrationCapability,
   IntegrationGrantCandidateContext,
   IntegrationGrantCandidatePins,
   IntegrationGrantConnectionCandidatePage,
@@ -10,19 +12,45 @@ import type {
   IntegrationGrantCapabilityCandidatePage,
 } from "../../src/shared/api/generated/openapi/types.gen";
 
+export { grantCapability } from "./grant-wizard";
+
 export async function checkGrantCandidates(
   page: Page,
   projectRef: string,
   installSnapshot?: SyntheticSnapshotInstaller,
   invalidateConnections?: (connections: IntegrationConnection[]) => void,
+  key:
+    | "github.read"
+    | "mattermost.notifications"
+    | "mattermost.result_mirror" = "github.read",
 ): Promise<void> {
+  const mattermost = key !== "github.read";
+  const capability: IntegrationCapability = {
+    key,
+    name: grantOperations[key],
+    description: "Точный ресурс",
+    risk: mattermost ? "WRITE" : "READ",
+    approvalRequired: mattermost,
+    approvalPolicy: mattermost ? "HUMAN_EACH_EFFECT" : "NONE",
+    allowedApprovalPolicies: mattermost ? ["HUMAN_EACH_EFFECT"] : ["NONE"],
+    operation: mattermost ? key : "read",
+    resourceKind: mattermost ? "MATTERMOST_CHANNEL" : "GITHUB_REPOSITORY",
+    inputFields: [],
+  };
+  const scope: Record<string, string> = mattermost
+    ? {
+        base_url: "https://mattermost.fixture.invalid",
+        team_name: "synthetic",
+        channel_name: "deliveries",
+      }
+    : { repository: "synthetic/repo" };
   let connection: IntegrationConnection = {
     ref: "connection_candidates",
     version: 7,
-    definitionKey: "github",
-    definitionVersion: "2.3",
+    definitionKey: mattermost ? "mattermost" : "github",
+    definitionVersion: mattermost ? "2.2.1" : "2.3",
     definitionDigest: "b".repeat(64),
-    name: "Каталог разрешений",
+    name: mattermost ? "Mattermost для проверок" : "Каталог разрешений",
     state: "CONNECTED",
     credentialPolicy: "PROJECT_SHARED",
     credentialsConfigured: true,
@@ -30,25 +58,12 @@ export async function checkGrantCandidates(
     publicConfiguration: {},
     nextActions: ["MANAGE_GRANTS"],
     grants: [],
-    capabilities: [
-      {
-        key: "github.read",
-        name: "Читать репозиторий",
-        description: "Точный ресурс",
-        risk: "READ",
-        approvalRequired: false,
-        approvalPolicy: "NONE",
-        allowedApprovalPolicies: ["NONE"],
-        operation: "read",
-        resourceKind: "GITHUB_REPOSITORY",
-        inputFields: [],
-      },
-    ],
+    capabilities: [capability],
   };
   const pins: IntegrationGrantCandidatePins = {
     contextDigest: "a".repeat(64),
     connectionVersion: 7,
-    definitionVersion: "2.3",
+    definitionVersion: mattermost ? "2.2.1" : "2.3",
     definitionDigest: "b".repeat(64),
   };
   const reads: string[] = [];
@@ -95,8 +110,8 @@ export async function checkGrantCandidates(
             {
               connectionRef: "connection_denied",
               name: "Недоступное подключение",
-              definitionKey: "github",
-              providerName: "GitHub",
+              definitionKey: mattermost ? "mattermost" : "github",
+              providerName: mattermost ? "Mattermost" : "GitHub",
               resourceScope: {},
               grantable: false,
               usable: false,
@@ -106,10 +121,10 @@ export async function checkGrantCandidates(
             {
               connectionRef: connection.ref,
               name: connection.name,
-              definitionKey: "github",
-              providerName: "GitHub",
+              definitionKey: mattermost ? "mattermost" : "github",
+              providerName: mattermost ? "Mattermost" : "GitHub",
               credentialKind: "TOKEN",
-              resourceScope: { repository: "synthetic/repo" },
+              resourceScope: scope,
               grantable: true,
               usable: false,
               reason: "READY",
@@ -143,8 +158,21 @@ export async function checkGrantCandidates(
         const result: IntegrationGrantRecipientCandidatePage = {
           ...base,
           pins: { ...pins, projectVersion: 3 },
-          total: 2,
+          total: mattermost ? 3 : 2,
           items: [
+            ...(mattermost
+              ? [
+                  {
+                    recipientRef: "agent_other",
+                    name: "Получатель разрешения (другой)",
+                    recipientKind: "AGENT" as const,
+                    projectRef,
+                    grantable: true,
+                    reason: "READY" as const,
+                    pins: targetPins,
+                  },
+                ]
+              : []),
             {
               recipientRef: "agent_denied",
               name: "Недоступный получатель",
@@ -169,17 +197,32 @@ export async function checkGrantCandidates(
         return;
       }
       if (kind === "capabilities") {
-        const capability = connection.capabilities[0];
-        if (!capability) throw new Error("Missing capability fixture");
         const finalPins = { ...pins, projectVersion: 3, recipientVersion: 8 };
         const result: IntegrationGrantCapabilityCandidatePage = {
           ...base,
           pins: finalPins,
-          total: 1,
+          total: mattermost ? 2 : 1,
           items: [
+            ...(mattermost
+              ? [
+                  {
+                    capability: {
+                      ...capability,
+                      key: "mattermost.gate_decisions",
+                      name: "Принимать решения Human Gate",
+                      operation: "mattermost.gate_decisions",
+                      risk: "SENSITIVE" as const,
+                    },
+                    resourceScope: scope,
+                    grantable: true,
+                    reason: "READY" as const,
+                    pins: finalPins,
+                  },
+                ]
+              : []),
             {
               capability,
-              resourceScope: { repository: "synthetic/repo" },
+              resourceScope: scope,
               grantable: true,
               reason: "READY",
               pins: finalPins,
@@ -199,10 +242,10 @@ export async function checkGrantCandidates(
       expect(route.request().headers()["idempotency-key"]).toBeTruthy();
       expect(route.request().headers()["x-csrf-token"]).toBeTruthy();
       expect(route.request().postDataJSON()).toEqual({
-        capabilityKey: "github.read",
+        capabilityKey: key,
         agentRef: "agent_candidate",
         enabled: true,
-        approvalPolicy: "NONE",
+        approvalPolicy: capability.approvalPolicy,
       });
       grants++;
       connection = {
@@ -213,14 +256,14 @@ export async function checkGrantCandidates(
             ref: "grant_candidate",
             version: 1,
             targetName: "Получатель разрешения",
-            risk: "READ",
-            approvalPolicy: "NONE",
+            risk: capability.risk,
+            approvalPolicy: capability.approvalPolicy,
             resourceScope: {
-              kind: "GITHUB_REPOSITORY",
-              values: { repository: "synthetic/repo" },
+              kind: capability.resourceKind,
+              values: scope,
               digest: "c".repeat(64),
             },
-            capabilityKey: "github.read",
+            capabilityKey: key,
             agentRef: "agent_candidate",
             enabled: true,
           },
@@ -237,65 +280,56 @@ export async function checkGrantCandidates(
     },
   }));
   await page.goto("/integrations");
-  await page.getByRole("tab", { name: /^Разрешения\s*0$/ }).click();
-  await page
-    .getByRole("button", { name: "Выдать разрешения", exact: true })
-    .click();
-  const wizard = page.getByRole("dialog", { name: "Выдать разрешения" });
-  const next = wizard.getByRole("button", { name: "Далее", exact: true });
-  await wizard
-    .getByRole("button", { name: "Подключение", exact: true })
-    .click();
   await expect(
-    page.getByRole("option", { name: /Недоступное подключение/ }),
-  ).toBeDisabled();
-  await page.getByRole("option", { name: /Каталог разрешений/ }).click();
-  await expect(next).toBeEnabled();
-  await next.click();
-  await wizard.getByRole("button", { name: "Проект", exact: true }).click();
-  await page.getByRole("option", { name: /Проект для разрешения/ }).click();
-  await wizard
-    .getByRole("button", { name: "ИИ-сотрудники", exact: true })
-    .click();
-  await expect(
-    page.getByRole("option", { name: /Недоступный получатель/ }),
-  ).toBeDisabled();
-  await page.getByRole("option", { name: /Получатель разрешения/ }).click();
-  await page.keyboard.press("Escape");
-  await expect(next).toBeEnabled();
-  await next.click();
-  await wizard.getByRole("button", { name: "Операция", exact: true }).click();
-  await page.getByRole("option", { name: /Читать репозиторий/ }).click();
-  await expect(next).toBeEnabled();
-  await next.click();
-  const confirm = wizard.getByRole("button", {
-    name: "Подтвердить",
-    exact: true,
-  });
-  if (invalidateConnections) {
-    // Сервер возвращает тот же выбранный объект вместе с новым подключением.
-    // Мастер должен сохранить подтверждённые параметры и разрешить выдачу.
-    invalidateConnections([
-      structuredClone(connection),
-      {
-        ...structuredClone(connection),
-        ref: "connection_refresh_proof",
-        name: "Обновление каталога",
-      },
-    ]);
+    page.getByRole("tab", { name: /^Разрешения\s*0$/ }),
+  ).toBeVisible();
+  const target = {
+    connectionName: connection.name,
+    connectionRef: connection.ref,
+    projectName: "Проект для разрешения",
+    projectRef,
+    agentName: "Получатель разрешения",
+    agentRef: "agent_candidate",
+    capabilityName: capability.name,
+    approvalPolicy: mattermost ? "HUMAN_EACH_EFFECT" : "NONE",
+  } as const;
+  if (key === "mattermost.notifications") {
+    // Показываем похожие имена, но подставляем другую ссылку на сотрудника.
+    // Мастер должен остановиться до выдачи или согласования действия.
     await expect(
-      page.getByRole("tab", { name: /^Подключения\s*2$/, includeHidden: true }),
-    ).toBeVisible();
-    await expect(wizard).toContainText("Проект для разрешения");
-    await expect(wizard).toContainText("Получатель разрешения");
-    await expect(wizard).toContainText("Читать репозиторий");
-    await expect(confirm).toBeEnabled();
+      grantCapability(page, { ...target, agentRef: "agent_other" }),
+    ).rejects.toThrow("Unexpected grant candidate identity");
     expect(grants).toBe(0);
+    await page.goto("/integrations");
   }
-  await confirm.click();
+  await grantCapability(page, target, {
+    denied: true,
+    beforeConfirm: async (wizard, confirm) => {
+      if (!invalidateConnections) return;
+      // Сервер возвращает тот же выбранный объект вместе с новым подключением.
+      // Мастер должен сохранить подтверждённые параметры и разрешить выдачу.
+      invalidateConnections([
+        structuredClone(connection),
+        {
+          ...structuredClone(connection),
+          ref: "connection_refresh_proof",
+          name: "Обновление каталога",
+        },
+      ]);
+      await expect(
+        page.getByRole("tab", {
+          name: /^Подключения\s*2$/,
+          includeHidden: true,
+        }),
+      ).toBeVisible();
+      await expect(wizard).toContainText("Проект для разрешения");
+      await expect(wizard).toContainText("Получатель разрешения");
+      await expect(wizard).toContainText("Читать репозиторий");
+      await expect(confirm).toBeEnabled();
+      expect(grants).toBe(0);
+    },
+  });
   await expect.poll(() => grants).toBe(1);
-  await expect(wizard.getByText("Выдано", { exact: true })).toBeVisible();
-  await expect(confirm).toHaveCount(0);
   expect(new Set(reads)).toEqual(
     new Set(["connections", "projects", "recipients", "capabilities"]),
   );

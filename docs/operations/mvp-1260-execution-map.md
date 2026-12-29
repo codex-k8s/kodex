@@ -4,8 +4,8 @@ title: Карта выполнения полной MVP-приёмки и две
 type: operation-plan
 status: approved
 owner: developer
-version: 1.1.5
-updated: 2026-09-08
+version: 1.1.6
+updated: 2026-12-28
 ---
 
 # Назначение и границы доказательства
@@ -40,7 +40,7 @@ Issue [#1260](https://github.com/codex-k8s/kodex/issues/1260), итоговая 
 | L:название | `npm run test:e2e -- --project web-only-desktop-chromium` | `e2e/web-only.spec.ts`: названный test служит указателем. Suite serial и зависит от ранее созданных fixtures; одиночный grep не заменяет prerequisites. |
 | R | `npm run test:e2e -- --project web-only-mobile-chromium` | `e2e/responsive.spec.ts`, зависит от полного desktop проекта. |
 | I:название | `npx playwright test --config playwright.integration.config.ts` | `e2e/integration-path.spec.ts`: synthetic установленный adapter и optional GitHub/API-key профили различаются; credentials задаются только по README оснастки. |
-| M | `KODEX_E2E_PROFILE=mattermost npm run test:e2e` | Отдельный optional Mattermost deployment и ограниченная учётная запись. |
+| M | `KODEX_E2E_PROFILE=mattermost npm run test:e2e` | Проверка внешнего Mattermost с ограниченной учётной записью на установке `web-only`. Переменная выбирает набор тестов. |
 | N | `npx playwright test --config e2e/session-renewal.config.ts` | Новый ограниченный реальный session-only сценарий, описан ниже. |
 | BUI | `npx playwright test --config e2e/ui-acceptance.config.ts` | Независимые browser variants чтения/геометрии; opt-in создаёт только два собственных проекта. Полные IDs остаются NOT RUN до остальных вариантов. |
 | RI | `tools/dev/local-role-image-supply-chain-e2e.mjs` из корня | Операторский профиль полного image lifecycle по [плану](mvp-1031-acceptance.md); QA не получает Kubernetes/root credentials. |

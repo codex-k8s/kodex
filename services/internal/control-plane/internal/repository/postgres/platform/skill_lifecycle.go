@@ -8,6 +8,7 @@ import (
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -77,6 +78,9 @@ func (repository *Repository) transitionSkillBundle(ctx context.Context, tx pgx.
 					return commandOutcome{}, errs.ErrConflict
 				}
 				for _, file := range draft.Files {
+					if err := repository.requireAccess(ctx, tx, current, "artifact.bind", entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "ARTIFACT", ResourceRef: file.ArtifactRef}); err != nil {
+						return commandOutcome{}, err
+					}
 					if _, err := repository.readSkillFile(ctx, tx, current, bundle.projectID, file); err != nil {
 						return commandOutcome{}, err
 					}

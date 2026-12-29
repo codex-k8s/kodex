@@ -68,6 +68,12 @@ const routeSection = computed(() => {
     ? (raw as AccessSection)
     : "participants";
 });
+const platformMembershipPage = computed(() =>
+  platform.realtimeSnapshot(
+    "PLATFORM_MEMBERSHIP",
+    projectRef.value || undefined,
+  ),
+);
 const participantSubjects = computed(() =>
   access.subjects.filter((subject) => subject.kind !== "OIDC_GROUP"),
 );
@@ -152,6 +158,15 @@ function editPlatformMember(membership: Membership): void {
   platformDialog.value = true;
 }
 
+async function refreshMembershipAssignments(conflict = false): Promise<void> {
+  await Promise.all([
+    access.loadBindings({ projectRef: projectRef.value || undefined }),
+    conflict || projectRef.value
+      ? access.loadMembershipPresentation(projectRef.value, memberRef.value)
+      : undefined,
+  ]);
+}
+
 async function savePlatformMember(
   operation: () => Promise<Membership>,
   membership?: Membership,
@@ -162,10 +177,11 @@ async function savePlatformMember(
   try {
     await operation();
     platformDialog.value = false;
+    await refreshMembershipAssignments();
   } catch (error) {
     mutationProblem.value = asProblem(error);
     if (mutationProblem.value.kind === "conflict") {
-      await access.loadMembershipPresentation();
+      await refreshMembershipAssignments(true);
       if (membership) {
         selectedPlatformMembership.value = access.platformMemberships.find(
           (item) => item.ref === membership.ref,
@@ -343,13 +359,11 @@ async function saveMembership(
   try {
     await access.saveProjectMembership(projectRef.value, membership, input);
     selectedMembership.value = undefined;
+    await refreshMembershipAssignments();
   } catch (error) {
     mutationProblem.value = asProblem(error);
     if (mutationProblem.value.kind === "conflict") {
-      await access.loadMembershipPresentation(
-        projectRef.value,
-        memberRef.value,
-      );
+      await refreshMembershipAssignments(true);
       selectedMembership.value = access.projectMemberships.find(
         (item) => item.ref === membership.ref,
       );
@@ -390,6 +404,11 @@ async function confirmMutation(): Promise<void> {
       );
     }
     closeConfirmation(true);
+    if (
+      requested.kind === "REVOKE_PLATFORM_MEMBERSHIP" ||
+      requested.kind === "REVOKE_MEMBERSHIP"
+    )
+      await refreshMembershipAssignments();
   } catch (error) {
     mutationProblem.value = asProblem(error);
     if (mutationProblem.value.kind === "conflict") {
@@ -401,7 +420,7 @@ async function confirmMutation(): Promise<void> {
           includeRevoked: true,
         });
       } else if (requested.kind === "REVOKE_PLATFORM_MEMBERSHIP") {
-        await access.loadMembershipPresentation();
+        await refreshMembershipAssignments(true);
         const latest = access.platformMemberships.find(
           (item) => item.ref === requested.membership.ref,
         );
@@ -412,10 +431,7 @@ async function confirmMutation(): Promise<void> {
           };
         else confirmation.value = undefined;
       } else {
-        await access.loadMembershipPresentation(
-          projectRef.value,
-          memberRef.value,
-        );
+        await refreshMembershipAssignments(true);
       }
     }
   } finally {
@@ -500,6 +516,9 @@ async function saveBinding(
 
 watch(routeSection, (section) => {
   if (!applyRealtimeBaseline()) void loadSection(section);
+  // При возврате из «Назначений» выборка могла остаться отфильтрованной.
+  else if (section === "participants")
+    void access.loadBindings({ projectRef: projectRef.value || undefined });
 });
 watch([projectRef, memberRef], ([value, selected]) => {
   if (applyRealtimeBaseline() && !selected) return;
@@ -599,15 +618,37 @@ onMounted(() => {
       :subjects="participantSubjects"
       :groups="access.groups"
       :projects="access.projects"
-      :bindings="access.bindings"
+      :bindings="access.problems.bindings ? [] : access.bindings"
+      :bindings-unavailable="
+        Boolean(
+          access.problems.bindings ||
+          access.loading.bindings ||
+          access.realtimeScopeKey !== projectRef,
+        )
+      "
+      :bindings-next-page-token="access.bindingNextPageToken"
+      @more-bindings="
+        access.loadBindings({ projectRef: projectRef || undefined }, true, 100)
+      "
       :platform-memberships="access.platformMemberships"
       :project-memberships="access.projectMemberships"
       :project-ref="projectRef"
       :platform-memberships-unavailable="
-        Boolean(access.problems.platformMemberships)
+        Boolean(
+          access.problems.platformMemberships ||
+          access.loading.platformMemberships ||
+          !platformMembershipPage,
+        )
+      "
+      :platform-memberships-partial="
+        Boolean(platformMembershipPage?.nextPageToken)
       "
       :project-memberships-unavailable="
-        Boolean(access.problems.projectMemberships)
+        Boolean(
+          access.problems.projectMemberships ||
+          access.loading.projectMemberships ||
+          platform.realtimeSnapshot('MEMBERSHIP', projectRef)?.nextPageToken,
+        )
       "
       :loading="access.loading.subjects"
       :problem="access.problems.subjects"

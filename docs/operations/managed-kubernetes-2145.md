@@ -4,8 +4,8 @@ title: Границы полного управляемого Kubernetes unit
 type: operations
 status: approved
 owner: developer
-version: 1.0.12
-updated: 2026-11-17
+version: 1.0.13
+updated: 2026-12-29
 ---
 
 # Управляемый Kubernetes
@@ -996,7 +996,7 @@ Claim. Неподтверждённый lease остаётся неопреде�
 затем закрывает зависимости независимыми ограниченными contexts. Неподтверждённый
 join либо fatal delivery error не скрывается за `context.Canceled`: процесс
 завершается с ошибкой. Deployment предоставляет 60 секунд на последовательность
-остановки; offline render проверяет оба web-профиля.
+остановки. Это значение проверяется в локально собранных манифестах `web-only`.
 
 `make test-broker-identity-gateway` проверяет общий dispatcher, реальные gRPC bytes,
 adoption Kubernetes consumer, отмену и exit policy на synthetic fixtures. В текущем
@@ -1353,8 +1353,8 @@ Run/Graph/event projections и runtime file catalog входят в ту же г
 
 ## Публикация подтверждённой истории и физическая квота
 
-Оба release profile предоставляют только контейнеру control-plane дисковый
-`emptyDir` размером512Mi по `/work/kubernetes-capture-spool` и передают этот путь
+Профиль `web-only` предоставляет только контейнеру control-plane дисковый
+`emptyDir` размером 512Mi по `/work/kubernetes-capture-spool` и передаёт этот путь
 через `CONTROL_PLANE_KUBERNETES_CAPTURE_SPOOL_ROOT`. Процесс UID10001 создаёт
 собственный подкаталог0700 и безымянные файлы0600; startup проверяет поддержку
 `O_TMPFILE`. Общий `/tmp` и память контейнера для полного transcript не увеличены.

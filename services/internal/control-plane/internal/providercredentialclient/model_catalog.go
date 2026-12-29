@@ -91,7 +91,7 @@ func modelCatalogObservation(task platformrepo.ProviderModelCatalogTask, respons
 			return invalid()
 		}
 		switch reason {
-		case controlplanev1.ModelProbeFailure_MODEL_PROBE_FAILURE_BUDGET, controlplanev1.ModelProbeFailure_MODEL_PROBE_FAILURE_TIMEOUT, controlplanev1.ModelProbeFailure_MODEL_PROBE_FAILURE_INVALID_REPLY:
+		case controlplanev1.ModelProbeFailure_MODEL_PROBE_FAILURE_BUDGET, controlplanev1.ModelProbeFailure_MODEL_PROBE_FAILURE_TIMEOUT, controlplanev1.ModelProbeFailure_MODEL_PROBE_FAILURE_INVALID_REPLY, controlplanev1.ModelProbeFailure_MODEL_PROBE_FAILURE_NETWORK:
 			result.ProbeFailure = strings.TrimPrefix(reason.String(), "MODEL_PROBE_FAILURE_")
 		default:
 			return invalid()
@@ -120,7 +120,8 @@ func modelCatalogObservation(task platformrepo.ProviderModelCatalogTask, respons
 	seen := map[string]bool{}
 	defaults := 0
 	for _, model := range response.GetModels() {
-		if model == nil || !validBoundedSafeText(model.GetId(), 200) || seen[model.GetId()] || len(model.GetReasoningEfforts()) > 16 {
+		if model == nil || !runtimecontract.ValidModelCharacteristics(model.ContextWindowTokens, model.MaximumOutputTokens, model.InputModalities, model.OutputModalities) ||
+			!validBoundedSafeText(model.GetId(), 200) || seen[model.GetId()] || len(model.GetReasoningEfforts()) > 16 {
 			return invalid()
 		}
 		seen[model.GetId()] = true
@@ -147,6 +148,8 @@ func modelCatalogObservation(task platformrepo.ProviderModelCatalogTask, respons
 		}
 		result.Models = append(result.Models, platformrepo.ProviderModelCatalogRecord{
 			ID: model.GetId(), ReasoningEfforts: efforts, DefaultReasoningEffort: model.GetDefaultReasoningEffort(), IsDefault: model.GetIsDefault(),
+			ContextWindowTokens: model.ContextWindowTokens, MaximumOutputTokens: model.MaximumOutputTokens,
+			InputModalities: model.InputModalities, OutputModalities: model.OutputModalities,
 			ReasoningQualificationSHA256: qualification,
 		})
 	}

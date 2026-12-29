@@ -39,10 +39,7 @@ export async function verifyPreviousRelease({
   const { manifest } = previous;
   if (manifest.releaseLockSHA256 !== lockSHA256)
     return { ok: false, reason: "previousPin" };
-  if (
-    manifest.profile !== snapshot.profile ||
-    !matchingSchemas(manifest.schemaHeads, snapshot.schemaHeads)
-  )
+  if (!matchingSchemas(manifest.schemaHeads, snapshot.schemaHeads))
     return { ok: false, reason: "previousSnapshot" };
   if (
     manifest.tag === candidate.manifest.tag &&

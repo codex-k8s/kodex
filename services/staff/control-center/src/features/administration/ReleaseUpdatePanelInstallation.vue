@@ -2,6 +2,7 @@
 import { onBeforeUnmount, ref, useId, useTemplateRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ReleaseUpdateStatus } from "@/shared/api/generated/openapi/types.gen";
+import { releaseVersion } from "@/shared/lib/release-update-tag";
 import ReleaseUpdatePanelHandoff from "./ReleaseUpdatePanelHandoff.vue";
 import ReleaseUpdatePanelComparisonResult from "./ReleaseUpdatePanelComparisonResult.vue";
 import {
@@ -22,6 +23,7 @@ const id = useId();
 const snapshot = useTemplateRef<HTMLInputElement>("snapshot");
 const receipt = useTemplateRef<HTMLInputElement>("receipt");
 const channel = ref<Channel>(props.report?.channel ?? "stable");
+const offline = ref(false);
 const exact = ref(false);
 const staged = ref(false);
 const expectedSHA256 = ref("");
@@ -60,6 +62,7 @@ function reset() {
   resetSelection();
 }
 function resetSelection() {
+  offline.value = false;
   staged.value = false;
   exact.value = false;
   channel.value = props.report?.channel ?? "stable";
@@ -67,6 +70,15 @@ function resetSelection() {
 }
 watch(expectedSHA256, selectionChanged, { flush: "sync" });
 watch([receiptSHA256, lockSHA256], invalidate, { flush: "sync" });
+watch(
+  offline,
+  () => {
+    staged.value = false;
+    exact.value = false;
+    resetStage();
+  },
+  { flush: "sync" },
+);
 watch([staged, exact, channel], resetStage, { flush: "sync" });
 watch(() => props.bundle, resetSelection, { flush: "sync" });
 onBeforeUnmount(invalidate);
@@ -88,6 +100,7 @@ async function inspect() {
     bundle: props.bundle,
     report: props.report,
     channel: channel.value,
+    offline: offline.value,
     exact: exact.value,
     stage:
       props.bundle && staged.value
@@ -139,67 +152,81 @@ async function inspect() {
         t("administration.releaseUpdate.installation.expectedHint")
       }}</small>
       <template v-if="bundle">
-        <label
-          >{{ t("administration.releaseUpdate.installation.channel") }}
-          <select v-model="channel" :disabled="busy || !!report">
-            <option value="stable">
-              {{ t("administration.releaseUpdate.installation.stable") }}
-            </option>
-            <option value="rc">
-              {{ t("administration.releaseUpdate.installation.rc") }}
-            </option>
-          </select>
+        <label v-if="!report" class="choice">
+          <input type="checkbox" v-model="offline" :disabled="busy" />
+          {{ t("administration.releaseUpdate.installation.offline") }}
         </label>
-        <label class="choice"
-          ><input type="checkbox" v-model="exact" :disabled="busy" />{{
-            t("administration.releaseUpdate.installation.exact")
-          }}</label
-        >
-        <small v-if="exact">{{
-          t("administration.releaseUpdate.installation.exactHint")
+        <small v-if="offline">{{
+          t("administration.releaseUpdate.installation.offlineHint")
         }}</small>
-        <label class="choice"
-          ><input type="checkbox" v-model="staged" :disabled="busy" />{{
-            t("administration.releaseUpdate.installation.stage")
-          }}</label
-        >
-        <template v-if="staged">
-          <small :id="id + '-hint'">{{
-            t("administration.releaseUpdate.installation.stageHint")
+        <template v-else>
+          <small v-if="!report && !releaseVersion(bundle.manifest.tag)">{{
+            t("administration.releaseUpdate.installation.manualTagHint")
           }}</small>
           <label
-            >{{ t("administration.releaseUpdate.installation.stageFile") }}
-            <input
-              ref="receipt"
-              type="file"
-              accept=".json"
-              :disabled="busy"
-              :aria-describedby="id + '-hint'"
-              @change="invalidate"
-            />
+            >{{ t("administration.releaseUpdate.installation.channel") }}
+            <select v-model="channel" :disabled="busy || !!report">
+              <option value="stable">
+                {{ t("administration.releaseUpdate.installation.stable") }}
+              </option>
+              <option value="rc">
+                {{ t("administration.releaseUpdate.installation.rc") }}
+              </option>
+            </select>
           </label>
-          <label
-            >{{ t("administration.releaseUpdate.installation.receiptDigest") }}
-            <input
-              v-model="receiptSHA256"
-              type="text"
-              dir="ltr"
-              spellcheck="false"
-              autocomplete="off"
-              :disabled="busy"
-            />
-          </label>
-          <label
-            >{{ t("administration.releaseUpdate.installation.lockDigest") }}
-            <input
-              v-model="lockSHA256"
-              type="text"
-              dir="ltr"
-              spellcheck="false"
-              autocomplete="off"
-              :disabled="busy"
-            />
-          </label>
+          <label class="choice"
+            ><input type="checkbox" v-model="exact" :disabled="busy" />{{
+              t("administration.releaseUpdate.installation.exact")
+            }}</label
+          >
+          <small v-if="exact">{{
+            t("administration.releaseUpdate.installation.exactHint")
+          }}</small>
+          <label class="choice"
+            ><input type="checkbox" v-model="staged" :disabled="busy" />{{
+              t("administration.releaseUpdate.installation.stage")
+            }}</label
+          >
+          <template v-if="staged">
+            <small :id="id + '-hint'">{{
+              t("administration.releaseUpdate.installation.stageHint")
+            }}</small>
+            <label
+              >{{ t("administration.releaseUpdate.installation.stageFile") }}
+              <input
+                ref="receipt"
+                type="file"
+                accept=".json"
+                :disabled="busy"
+                :aria-describedby="id + '-hint'"
+                @change="invalidate"
+              />
+            </label>
+            <label
+              >{{
+                t("administration.releaseUpdate.installation.receiptDigest")
+              }}
+              <input
+                v-model="receiptSHA256"
+                type="text"
+                dir="ltr"
+                spellcheck="false"
+                autocomplete="off"
+                :disabled="busy"
+              />
+            </label>
+            <label
+              >{{ t("administration.releaseUpdate.installation.lockDigest") }}
+              <input
+                v-model="lockSHA256"
+                type="text"
+                dir="ltr"
+                spellcheck="false"
+                autocomplete="off"
+                :disabled="busy"
+              />
+            </label>
+          </template>
         </template>
       </template>
       <div class="actions">

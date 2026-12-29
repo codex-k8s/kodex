@@ -26,10 +26,9 @@ WITH gate_node AS (
          template_data,state,approval_gate_id,connection_version,definition_version,definition_digest,execution_max_attempts)
     SELECT @delivery_ref,run.organization_id,run.project_id,connection.id,@grant_id::uuid,run.id,
         @capability_key,CASE @capability_key WHEN 'mattermost.notifications' THEN 'MATTERMOST_RUN_NOTIFICATION' ELSE 'MATTERMOST_RUN_RESULT' END,
-        jsonb_build_object('title',left(run.title,300),'state',run.state,'result',left(run.result_summary,4000),
-            'runRef',run.ref,'artifactCount',(SELECT count(*) FROM control_plane.artifacts artifact
-                JOIN control_plane.runs artifact_run ON artifact_run.id=artifact.run_id
-                WHERE artifact_run.root_run_id=run.id OR artifact_run.id=run.id)),
+        CASE WHEN @capability_key='mattermost.notifications'
+             THEN jsonb_build_object('title',left(run.title,300),'state',run.state)
+             ELSE jsonb_build_object('title',left(run.title,300),'result',left(run.result_summary,4000)) END,
         'WAITING_APPROVAL',approval.id,connection.version,connection.definition_version,connection.definition_digest,@max_attempts
     FROM approval,control_plane.runs run,control_plane.integration_connections connection
     WHERE run.id=@root_run_id::uuid AND run.organization_id=@organization_id::uuid

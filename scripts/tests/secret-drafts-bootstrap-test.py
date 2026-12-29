@@ -48,8 +48,10 @@ def main():
             if expected is not None:
                 args += ["--expected-revision", str(expected)]
             completed = subprocess.run(args, cwd=ROOT, env=dict(environment, **(extra or {})), capture_output=True, timeout=30)
-            require((completed.returncode == 0) == succeeds, "bootstrap outcome mismatch")
             require(not any(item in completed.stdout + completed.stderr for item in forbidden), "key material escaped bootstrap diagnostics")
+            if succeeds is not None:
+                require((completed.returncode == 0) == succeeds, "bootstrap outcome mismatch")
+            return completed.returncode
 
         run("ensure", first, succeeds=False, extra={"KODEX_DRAFT_FIXTURE_LOST_WRITE": "1"})
         require("keyring" not in state(), "unknown backup write allowed serving effect")
@@ -59,6 +61,12 @@ def main():
         require(state() == initial, "repeated bootstrap changed existing guard or keyring")
         run("ensure", second, succeeds=False)
         require(state() == initial, "bootstrap silently rotated key material")
+        run("rotate", second, 1, succeeds=False, extra={"KODEX_DRAFT_FIXTURE_LOSE_SOURCE_BACKUP": "1"})
+        raced = state()
+        require(raced["guard"] == initial["guard"] and raced["keyring"] == initial["keyring"] and
+                len(raced["backups"]) == 1 and next(iter(raced["backups"])).startswith("draft-key-backup-r2-"),
+                "loss of prior backup during preparation failed to stop CAS")
+        write_state(initial)
         run("rotate", second, 1, succeeds=False, extra={"KODEX_DRAFT_FIXTURE_CONFLICT": "1"})
         require(state()["keyring"] == initial["keyring"] and state()["guard"] == initial["guard"], "failed CAS changed existing keyring or guard")
         run("rotate", second, 1, succeeds=False, extra={"KODEX_DRAFT_FIXTURE_LOST_WRITE": "1"})
@@ -69,6 +77,32 @@ def main():
         old_uses = json.loads(initial["guard"]["data"]["state.json"])["uses"]
         new_uses = json.loads(rotated["guard"]["data"]["state.json"])["uses"]
         require(new_uses[:1] == old_uses, "rotation reset durable encryption count")
+        # Тайм-аут после CAS: в проекции уже вторая версия, брокер подтвердил
+        # лишь первую. Повтор ждёт ACK без повторного replace. Третья запрещена.
+        pending = dict(rotated, guard=initial["guard"])
+        write_state(pending)
+        run("rotate", second, 1, succeeds=False)
+        require(state() == pending, "unacknowledged retry repeated a write")
+        missing = dict(rotated, backups=initial["backups"])
+        write_state(missing)
+        run("rotate", second, 1, succeeds=False)
+        require(state() == missing, "readback recreated a missing backup")
+        corrupt = json.loads(json.dumps(rotated))
+        current = next(v for k, v in corrupt["backups"].items() if k.startswith("draft-key-backup-r2-"))
+        current["data"] = initial["keyring"]["data"]
+        rejected = []
+        for reason, source in (
+            ("unacknowledged projection", pending),
+            ("missing source backup", missing),
+            ("mismatched backup bytes", corrupt),
+        ):
+            write_state(source)
+            if run("rotate", third, 2, succeeds=None) == 0 or state() != source:
+                rejected.append(reason)
+        require(not rejected, "rotation bypassed prerequisites: " + ", ".join(rejected))
+        write_state(rotated)
+        run("rotate", second, 1)
+        require(state() == rotated, "confirmed retry repeated a write")
         run("rotate", third, 1, succeeds=False)
         require(state() == rotated, "stale expected revision changed serving keyring")
         damaged = dict(rotated)

@@ -948,6 +948,12 @@ func TestNativeV2RejectsRevokedTextBeforeModel(t *testing.T) {
 // managedToolFixture checks the real tool identity before responding with the selected outcome.
 // managedToolFixture проверяет привязку вызова перед ответом с выбранным исходом.
 func managedToolFixture(t *testing.T, respond func(*http.Request) json.RawMessage) *httptest.Server {
+	return namedManagedToolFixture(t, "fixture", respond)
+}
+
+// namedManagedToolFixture exposes one named MCP tool and verifies the signed identity on every call.
+// namedManagedToolFixture открывает один именованный инструмент MCP и проверяет подпись каждого вызова.
+func namedManagedToolFixture(t *testing.T, name string, respond func(*http.Request) json.RawMessage) *httptest.Server {
 	t.Helper()
 	mcp := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		var incoming struct {
@@ -968,7 +974,7 @@ func managedToolFixture(t *testing.T, respond func(*http.Request) json.RawMessag
 			response.WriteHeader(http.StatusAccepted)
 			return
 		case "tools/list":
-			reply = json.RawMessage(`{"tools":[{"name":"fixture","description":"Read synthetic data","inputSchema":{"type":"object","properties":{"value":{"type":"integer"}},"required":["value"],"additionalProperties":false}}]}`)
+			reply = json.RawMessage(fmt.Sprintf(`{"tools":[{"name":%q,"description":"Read synthetic data","inputSchema":{"type":"object","properties":{"value":{"type":"integer"}},"required":["value"],"additionalProperties":false}}]}`, name))
 		case "tools/call":
 			clean, ref, err := VerifyManagedToolIdentity(incoming.Params, "kodex", strings.Repeat("b", 64), strings.Repeat("a", 64))
 			if err != nil || len(ref) < 10 || strings.Contains(string(clean), "__kodex_native") {

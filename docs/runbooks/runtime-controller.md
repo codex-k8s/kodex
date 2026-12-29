@@ -4,8 +4,8 @@ title: Диагностика runtime-controller
 type: runbook
 status: approved
 owner: sre
-version: 3.2.1
-updated: 2026-12-18
+version: 3.2.2
+updated: 2026-12-29
 ---
 
 # Диагностика runtime-controller
@@ -132,8 +132,8 @@ Read-only authority и non-root сохраняются. Локальная пр�
 открытия; отсутствие pathname во время передачи является ожидаемым.
 Исчерпание двух transfer slots возвращает503 без частичного body. Нельзя
 обходить отказ увеличением unary message limit или общим writable root.
-Локальное воспроизведение: `make test-runtime-controller-artifact-transfer`;
-он проверяет stream/spool и оба profile renders без обращения к кластеру.
+Команда `make test-runtime-controller-artifact-transfer` проверяет потоковую
+передачу, временное хранилище и манифесты `web-only` без обращения к кластеру.
 
 ## Always-hot assistant
 

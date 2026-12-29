@@ -43,6 +43,23 @@ WHERE e.organization_id = $1::uuid
         WHEN 'OWNER_GATE' THEN control_plane.private_chat_allowed(e.organization_id,$8::uuid,'RUN',resource_gate.root_run_id)
         WHEN 'SESSION' THEN control_plane.private_chat_allowed(e.organization_id,$8::uuid,'SESSION',resource_session.id)
         WHEN 'ARTIFACT' THEN control_plane.private_chat_allowed(e.organization_id,$8::uuid,'ARTIFACT',resource_artifact.id)
+        -- Набор раскрывает автора и ссылку даже без имени файла. Как при GetAttachmentSet,
+        -- до поиска и разбиения на страницы проверяем состояние и каждое вложение.
+        WHEN 'ATTACHMENT_SET' THEN EXISTS (
+            SELECT FROM control_plane.attachment_sets aset
+            WHERE aset.organization_id = e.organization_id AND aset.ref = e.resource_ref
+              AND (aset.created_by = $8::uuid OR aset.state = 'FINALIZED')
+              AND aset.item_count = (
+                  SELECT count(*)
+                  FROM control_plane.attachment_set_items item
+                  JOIN control_plane.catalog_access_targets target
+                    ON target.organization_id = aset.organization_id
+                   AND target.kind = 'ARTIFACT' AND target.id = item.artifact_id
+                  WHERE item.attachment_set_id = aset.id
+                    AND control_plane.catalog_resource_visible(target.organization_id,$8::uuid,'artifact.view',
+                        target.kind,target.id,target.project_id,target.owner_id,target.related_ids,transaction_timestamp())
+              )
+        )
         ELSE true
       END
   AND ($2 = '' OR scope_project.ref = $2)

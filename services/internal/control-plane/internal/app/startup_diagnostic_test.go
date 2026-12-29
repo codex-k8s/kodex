@@ -69,6 +69,11 @@ func TestStartupFixedStageRegistryAndUnknownFallback(t *testing.T) {
 	}{
 		{stageConstructPlatformRepository, "construct platform repository", "unknown"},
 		{stageVerifyOutbox, "verify outbox", "unknown"},
+		{stageReadEmailConfiguration, "read email configuration", "filesystem"},
+		{stageInitializeEmailProjection, "initialize email projection", "unknown"},
+		{stageConstructEmailPublisher, "construct email publisher", "unknown"},
+		{stageConstructMailboxDelivery, "construct mailbox delivery", "unknown"},
+		{stageVerifyEmailAdmission, "verify email publication admission", "unknown"},
 		{stageControlPlaneListenAddressIsInvalid, "control-plane listen address is invalid", "configuration"},
 		{stageParseControlPlaneEnvironment, "parse control-plane environment", "configuration"},
 		{stageParsePostgreSQLCA, "parse PostgreSQL CA", "tls_configuration"},

@@ -68,6 +68,12 @@ func runPostgres(ctx context.Context, command string, output io.Writer, dependen
 	if err != nil {
 		return cliFailure(stageDSNParse, err)
 	}
+	if command == inspectBackupACLCommand || command == repairBackupACLCommand {
+		if config.TLSConfig == nil || config.TLSConfig.RootCAs == nil || config.TLSConfig.InsecureSkipVerify ||
+			config.TLSConfig.ServerName != config.Host || len(config.Fallbacks) != 0 {
+			return cliFailure(stageConfiguration, nil)
+		}
+	}
 	database := dependencies.open(config)
 	defer database.Close()
 	probe, cancel := context.WithTimeout(ctx, postgresPingBudget)
@@ -84,6 +90,12 @@ func runPostgres(ctx context.Context, command string, output io.Writer, dependen
 	}
 	if err := ctx.Err(); err != nil {
 		return cliFailure(stageDatabaseConnect, err)
+	}
+	if command == inspectBackupACLCommand || command == repairBackupACLCommand {
+		if err := reviewedBackupACL(ctx, database, command, os.Getenv("CONTROL_PLANE_EXPECTED_BACKUP_ACL_SHA256"), output); err != nil {
+			return cliFailure(stageMigration, err)
+		}
+		return nil
 	}
 	if command == "check" {
 		if _, err := fmt.Fprintln(output, postgresCheckCompleted); err != nil {
@@ -137,6 +149,9 @@ func openPostgresDatabase(config *pgx.ConnConfig) *sql.DB { return stdlib.OpenDB
 // Status может инициализировать состояние версий Goose и намеренно исключён из connection-only check.
 func applyPostgresMigrations(ctx context.Context, database *sql.DB, command string) error {
 	if !validPostgresCommand(command) || command == "check" {
+		return cliFailure(stageArguments, nil)
+	}
+	if command == inspectBackupACLCommand || command == repairBackupACLCommand {
 		return cliFailure(stageArguments, nil)
 	}
 	if command == workspaceBackupRestoreCommand {

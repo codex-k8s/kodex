@@ -15,7 +15,9 @@ temporary_directory=$(mktemp -d)
 cleanup() { rm -rf -- "$temporary_directory"; }
 trap cleanup EXIT
 
-bash -n "$prepare_host" "$bootstrap_cluster" "$provider_sandbox"
+for source_path in "$prepare_host" "$bootstrap_cluster" "$provider_sandbox"; do
+  bash -n "$source_path"
+done
 
 jq -e '
   .schemaVersion == 1 and
@@ -23,19 +25,13 @@ jq -e '
   (.host.packages | keys | sort) ==
     (["containerd","docker-buildx","docker-compose-v2","docker.io","runc"] | sort) and
   all(.host.packages[]; type == "string" and length > 0) and
-  (.artifacts | length) == 10 and (.charts | length) == 1 and
-  ([.artifacts[].name] | unique | length) == 10 and
-  all(.artifacts[];
-    ((has("sha256") and (.sha256 | test("^[a-f0-9]{64}$"))) or
-     (has("integrity") and (.integrity | test("^sha512-[A-Za-z0-9+/]+={0,2}$")))) and
-    ((has("sha256") and (has("integrity") | not)) or
-     (has("integrity") and (has("sha256") | not)))) and
-  any(.artifacts[];
-    .name == "codex-cli" and .version == "0.160.0" and
-    (.url | endswith("/codex-0.160.0.tgz")) and has("integrity")) and
-  any(.artifacts[];
-    .name == "codex-linux-x64" and .version == "0.160.0-linux-x64" and
-    (.url | endswith("/codex-0.160.0-linux-x64.tgz")) and has("integrity"))
+  ([.artifacts[].name] | sort) ==
+    ["cosign","go","helm","k3s","node","nsc","teleport-client","yq"] and
+  ([.charts[].name] == ["cert-manager"]) and
+  all(.artifacts[]; (.url | startswith("https://"))) and
+  all((.artifacts + .charts)[];
+    (.sha256 | test("^[a-f0-9]{64}$")) and (has("integrity") | not) and
+    (.version | type == "string" and length > 0))
 ' "$lock_file" >/dev/null || fail 'component integrity lock is invalid'
 
 if rg -n 'apt-get[[:space:]]+upgrade' "$prepare_host" >/dev/null; then
@@ -139,19 +135,12 @@ for forbidden_tuning_contract in \
   fi
 done
 
-if rg -n '^[[:space:]]*npm[[:space:]]+install' "$prepare_host" >/dev/null; then
-  fail 'Codex CLI is still installed through npm execution'
+if rg -n '^[[:space:]]*npm[[:space:]]+install|/usr/local/bin/codex|codex-linux-x64|codex-cli' "$prepare_host" >/dev/null; then
+  fail 'retired CLI bootstrap remains'
 fi
-for codex_contract in \
-  'download_integrity_artifact codex-cli' \
-  'download_integrity_artifact codex-linux-x64' \
-  'openssl dgst -sha512 -binary' \
-  'extract_npm_package' \
-  '--no-same-owner --no-same-permissions' \
-  'runuser --user nobody -- env HOME=/tmp /usr/local/bin/codex --version' \
-  'require_locked_version codex-cli'; do
-  rg -Fq -- "$codex_contract" "$prepare_host" ||
-    fail "Codex integrity contract is absent: $codex_contract"
+for component in $(jq -r '.artifacts[].name' "$lock_file"); do
+  rg -Fq "download_artifact $component " "$prepare_host" ||
+    fail "locked artifact download is absent: $component"
 done
 
 for teleport_binary in teleport tctl tsh; do
@@ -256,7 +245,8 @@ if (
   fail 'firewall readback accepted an extra rule'
 fi
 
-source <(sed -n '/^download_integrity_artifact() {$/,/^}$/p' "$prepare_host")
+# Загружаем локальную фикстуру штатной функцией через подмену только транспорта.
+source "$repository_root/tools/install/artifact-download.sh"
 fixture_source="$temporary_directory/package"
 fixture_archive="$temporary_directory/package.tgz"
 fixture_output="$temporary_directory/downloaded.tgz"
@@ -264,13 +254,15 @@ fixture_lock="$temporary_directory/components.lock.json"
 mkdir -p "$fixture_source/package"
 printf '{"name":"fixture","version":"1.0.0"}\n' >"$fixture_source/package/package.json"
 tar -czf "$fixture_archive" -C "$fixture_source" package
-fixture_integrity="sha512-$(openssl dgst -sha512 -binary "$fixture_archive" | base64 -w0)"
+fixture_integrity=$(sha256sum "$fixture_archive" | awk '{print $1}')
 jq -n --arg url "file://$fixture_archive" --arg integrity "$fixture_integrity" '
-  {artifacts:[{name:"fixture",url:$url,integrity:$integrity}]}
+  {artifacts:[{name:"fixture",url:$url,sha256:$integrity}]}
 ' >"$fixture_lock"
 lock_file=$fixture_lock
 curl() {
   local source_file='' output_file=''
+  [[ " $* " == *' --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 15 '* ]] ||
+    fail 'artifact download lost the transient failure retry policy'
   while (($# > 0)); do
     case "$1" in
       file://*) source_file=${1#file://}; shift ;;
@@ -280,12 +272,12 @@ curl() {
   done
   cp -- "$source_file" "$output_file"
 }
-download_integrity_artifact fixture "$fixture_output"
+download_artifact fixture "$fixture_output"
 cmp -s "$fixture_archive" "$fixture_output" || fail 'verified artifact bytes changed'
-jq '.artifacts[0].integrity = "sha512-invalid"' "$fixture_lock" >"$fixture_lock.invalid"
+jq '.artifacts[0].sha256 = ("0" * 64)' "$fixture_lock" >"$fixture_lock.invalid"
 lock_file="$fixture_lock.invalid"
-if (download_integrity_artifact fixture "$fixture_output" >/dev/null 2>&1); then
-  fail 'integrity downloader accepted a mismatched SHA-512'
+if (download_artifact fixture "$fixture_output" >/dev/null 2>&1); then
+  fail 'integrity downloader accepted a mismatched SHA-256'
 fi
 
 printf 'Kodex host hardening contract tests passed\n'

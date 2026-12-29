@@ -1,3 +1,4 @@
+import { serverWorkflowProof, legacyReworkProof, workflowExceptionSchemaProof, workflowExceptionContextProof, workflowUpstreamReworkProof, reviewQAEvidenceProof, workspaceVolumeSSHProof } from './fixtures/immutable-workspace-synthetic.mjs';
 import { createHash } from 'node:crypto';
 import { componentMigrationPublication, componentMigrationTarget, planComponentMigrationHandoff, componentServingInventory, readComponentServingInventory, readComponentServingInventories, readCombinedComponentServingScope } from './portable-component-migration.mjs';
 import { activeDeploymentPods } from './stable-archive-transition.mjs';
@@ -462,59 +463,10 @@ function readableSourceFixture(directory) {
 }
 
 
-// Fixture — metadata-only ответ fake PostgreSQL; native proof отдельно исполняет настоящий SQL.
-function serverWorkflowProof() {
- return {readOnly:'on',database:'control_plane',gooseVersion:20261026001000,tables:2,runtimeRoles:2,runtimeLogins:1,
- tableOwners:true,runtimeRolesUnprivileged:true,runtimeRead:true,runtimeMutationDenied:true,runtimeColumnMutationDenied:true,
- runtimeGrantOptionDenied:true,publicPrivilegesRevoked:true,ownerWrite:true,authorizationFunction:true,contextsEmpty:true,
- bundleTableOwner:'control_plane_owner',bundleNoBodyColumns:true,bundleForeignKeys:13,bundleDeferredForeignKeys:13,bundleGuard:true,
- serverWorkflowProfile:'SERVER_DAG_V1',schemaOwner:true,columns:true,constraints:true,indexes:true,triggers:true,
- functionSources:true,functionMetadata:true,functionACL:true,visibilitySource:true,retentionSource:true,runtimeColumnAccess:true,purgeGraphGuard:true,
- workflowColumns:9,workflowConstraints:6,workflowGuards:6,workflowHelpers:4,purgeNodes:105,purgeEdges:284,purgeBaselineEdges:283,
- purgeNodeFingerprint:'f51a0de25bd942a250997775617eeaee',purgeBaselineEdgeFingerprint:'be6e23d9e894687a69a19e9b5777ab09',purgeEdgeFingerprint:'6bf6ad76d8c7ae66e07f75ecf719fdd6'};
-}
-
-// Metadata-only fake доказывает CLI lifecycle; реальный SQL проверяется отдельной disposable native suite.
-function legacyReworkProof() {
- return {...serverWorkflowProof(),gooseVersion:20261026001100,legacyReworkProfile:'LEGACY_OWNER_REWORK_V1',
-  legacyPurgeSource:true,legacyColumns:true,legacyForeignKeys:true,legacyConstraint:true,legacyIndexes:true,legacyTriggers:true,legacyFunctions:true,legacyColumnAccess:true,
-  purgeEdges:286,purgeEdgeFingerprint:'c'.repeat(32),serverPurgeEdges:284,serverPurgeFingerprint:'6bf6ad76d8c7ae66e07f75ecf719fdd6'};
-}
-
-// Отдельная012 fake проверяет CLI lifecycle; actual schema исполняется в disposable PG.
-function workflowExceptionSchemaProof(version) { return {...legacyReworkProof(),gooseVersion:version}; }
-function workflowExceptionContextProof() {
- return {...workflowExceptionSchemaProof(20261026001200),workflowExceptionContextProfile:'SERVER_EXCEPTION_CONTEXT_V1',
-  workflowContextFunctions:true,workflowContextExactFunctions:true};
-}
-
-// Полный013 fake нужен для CLI; реальные source/ACL/graph проверяются отдельной PostgreSQL suite.
-function workflowUpstreamReworkProof() {
- return {...workflowExceptionContextProof(),gooseVersion:20261026001300,purgeEdges:287,
-  workflowUpstreamReworkProfile:'OWNER_APPROVED_UPSTREAM_V1',upstreamFunctions:true,upstreamExactFunctions:true,
-  upstreamColumns:true,upstreamForeignKey:true,upstreamConstraint:true,upstreamIndex:true,upstreamTriggers:true,upstreamColumnAccess:true};
-}
-
-// Metadata-only fixture проверяет orchestration; реальная SQL schema проверяется native клонами.
-function reviewQAEvidenceProof() {
- return {...workflowUpstreamReworkProof(),readOnly:'on',database:'control_plane',gooseVersion:20261026001400,reviewQAEvidenceProfile:'GITHUB_REVIEW_QA_V1',
-  reviewQAEvidenceSchemaOwner:true,reviewQAEvidenceExactFunctions:true,reviewQAEvidenceFunctionCount:8,reviewQAEvidenceFunctionSources:true,reviewQAEvidenceFunctionMetadata:true,reviewQAEvidenceFunctionACL:true,reviewQAEvidenceRuntimeRolesUnprivileged:true,
-  reviewQAEvidenceTriggers:true,reviewQAEvidencePurgeGuard:true,purgeNodes:105,purgeEdges:287,purgeNodeFingerprint:'f51a0de25bd942a250997775617eeaee',purgeEdgeFingerprint:'d'.repeat(32)};
-}
-
 // Ответ metadata-only fake transport, а не доказательство исполнения PostgreSQL DDL.
 function sshComposeProof() {
  return {...serverWorkflowProof(),gooseVersion:20261027000100,sshComposeProfile:'SSH_COMPOSE_V1',
   sshColumns:true,sshConstraints:true,sshFunctions:true,sshTriggers:true,sshRuntimeColumns:true};
-}
-
-// Combined fixture проверяет только orchestration; реальные metadata исполняются native PostgreSQL suite.
-function workspaceVolumeSSHProof() {
- return {profile:'WORKSPACE_VOLUME_SSH_V1',readOnly:'on',gooseVersion:20261027000100,
-  workspaceCatalog:true,checkpointCatalog:true,volumeCatalog:true,workspacePurgeGuard:true,
-  purgeNodes:109,purgeEdges:303,purgeNodeFingerprint:'a'.repeat(32),purgeEdgeFingerprint:'b'.repeat(32),
-  sshComposeProfile:'SSH_COMPOSE_V1',sshColumns:true,sshConstraints:true,sshFunctions:true,sshTriggers:true,sshRuntimeColumns:true,
-  predecessorProjection:reviewQAEvidenceProof()};
 }
 
 // Настоящий CLI с отдельным kubectl subprocess доказывает порядок intent/CAS/create и запрет повторов.
@@ -674,7 +626,14 @@ if(a.includes('patch')&&a.some(v=>v.startsWith('--patch-file='))){
 }else if(a.includes('patch')){
  const events=fs.readFileSync(journal,'utf8').trim().split('\\n').map(JSON.parse);if(!['STOP_INTENT','RESUME_INTENT'].includes(events.at(-1).type))fail();
  const p=JSON.parse(a[a.indexOf('-p')+1]);if(s.mode==='cas'||p[0].value!==s.deployment.metadata.uid||p[1].value!==s.deployment.metadata.resourceVersion)fail();
- if(p[2].value!==s.deployment.spec.replicas)fail();s.deployment.spec.replicas=p[3].value;s.deployment.metadata.annotations=p[4].value;
+ if(p[2].value!==s.deployment.spec.replicas)fail();s.deployment.spec.replicas=p[3].value;
+ if(p[4].op!=='add')fail();
+ if(p[4].path==='/metadata/annotations')s.deployment.metadata.annotations=p[4].value;
+ else {
+  const tokens=p[4].path.split('/');
+  if(tokens.length!==4||tokens[1]!=='metadata'||tokens[2]!=='annotations'||!s.deployment.metadata.annotations)fail();
+  s.deployment.metadata.annotations[tokens[3].replaceAll('~1','/').replaceAll('~0','~')]=p[4].value;
+ }
  s.deployment.metadata.resourceVersion=String(Number(s.deployment.metadata.resourceVersion)+1);s.deployment.metadata.generation++;
  s.deployment.status={observedGeneration:s.deployment.metadata.generation,...Object.fromEntries(['replicas','updatedReplicas','readyReplicas','availableReplicas'].map(key=>[key,p[3].value]))};
  if(s.mode==='stop-crash'&&p[3].value===0){save();process.kill(process.ppid,'SIGKILL');process.exit(1);}
@@ -770,13 +729,18 @@ test('public immutable CLI lost create ACK recovers readback without a second Jo
   assert.equal(f.read().calls.filter(a=>a.includes('create')).length,2);assert.match(readFileSync(f.evidence,'utf8'),/UNKNOWN/);
 });
 for(const step of ['stop','resume'])test(`public immutable CLI lost ${step} ACK is recovered without repeating PATCH`,t=>{
-  const f=cli(t);pass(f,'plan','PLANNED');pass(f,'check');
+  const f=cli(t), key='kubectl.kubernetes.io/last-applied-configuration';
+  f.edit(s=>{s.deployment.metadata.annotations={...s.deployment.metadata.annotations,[key]:'private-configuration'};});
+  pass(f,'plan','PLANNED');pass(f,'check');
   if(step==='resume'){pass(f,'stop','STOPPED');pass(f,'apply');}
   f.edit(s=>s.mode=step+'-lost-ack');assert.notEqual(f.run(step).status,0);
   pass(f,'inspect');
   pass(f,step,step==='stop'?'STOPPED':'RESUMED');
   if(step==='stop'){pass(f,'apply');pass(f,'resume','RESUMED');}
-  assert.equal(f.read().calls.filter(a=>a.includes('patch')).length,2);
+  const state=f.read();
+  assert.equal(state.calls.filter(a=>a.includes('patch')).length,2);
+  assert.equal(state.deployment.metadata.annotations[key],'private-configuration');
+  assert.doesNotMatch(JSON.stringify(state.calls)+readFileSync(f.evidence,'utf8'),/private-configuration/);
 });
 test('CAS rejection requires inspect before same-plan retry; foreign reservation cannot resume',t=>{
   const f=cli(t);pass(f,'plan','PLANNED');pass(f,'check');f.edit(s=>s.mode='cas');assert.notEqual(f.run('stop').status,0);
@@ -2106,6 +2070,33 @@ test('authority rollout чата исключает доказанно заве�
   const changed=structuredClone(original);
   change(changed);
   assert.throws(()=>serving(changed),/STABLE_FOREIGN_SERVING_POD|COMPONENT_MIGRATION_POD_STATE_UNKNOWN/);
+ }
+});
+
+test('workspace-backup 028 не блокирует resume при сохранённых завершённых Job и Pod',()=>{
+ for(const attempt of [1,2]){
+  const plan=planImmutableControlPlaneMigration(base(),source,()=>({revision}),'fixture',publication(),attempt,'workspace-backup');
+  const {job,pod}=execution(plan);
+  job.metadata.annotations={[immutableMigrationProfile(plan.profile).annotation]:fingerprint(plan)};
+  pod.kind='Pod';
+  Object.assign(pod.metadata,{name:'workspace-backup-pod',labels:job.spec.template.metadata.labels});
+  pod.metadata.ownerReferences[0].name=job.metadata.name;
+  const active=({job,pod})=>activeDeploymentPods(componentServingInventory({items:[job,pod]},'control-plane','deployment'),'deployment');
+  assert.deepEqual(active({job,pod}),[]);
+  for(const change of [
+   ({job,pod})=>{job.metadata.name=pod.metadata.ownerReferences[0].name='control-plane-migrate-20261028000100';},
+   ({job,pod})=>{job.metadata.name=pod.metadata.ownerReferences[0].name='control-plane-migrate-20261028000100-backup-attempt3';},
+   ({job})=>{delete job.metadata.annotations;},
+   ({job})=>{job.metadata.labels['kodex.dev/environment']='production';},
+   ({job})=>{delete job.spec.template.metadata.annotations;},
+   ({pod})=>{pod.spec.containers[0].args=['up'];},
+   ({job})=>{job.status.active=1;},
+   ({pod})=>{pod.status.phase='Running';},
+   ({pod})=>{pod.metadata.ownerReferences[0].uid='foreign';}
+  ]){
+   const copy=structuredClone({job,pod});change(copy);
+   assert.throws(()=>active(copy),/STABLE_FOREIGN_SERVING_POD/);
+  }
  }
 });
 

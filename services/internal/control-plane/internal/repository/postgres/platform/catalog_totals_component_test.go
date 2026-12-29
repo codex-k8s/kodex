@@ -85,8 +85,12 @@ func testRunCatalogTotals(t *testing.T, ctx context.Context, service *platformse
 	hiddenVersion := hidden.Run.Version
 	for i, target := range []string{projectRef, other.Project.Ref, ""} {
 		name := []string{"catalog-access-visible.txt", "catalog-access-hidden.txt", "catalog-access-private.txt"}[i]
+		folder := ""
+		if target != "" {
+			folder = "/projects/" + target + "/files"
+		}
 		if _, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: name}, platformrepo.ArtifactUpload{
-			ProjectRef: target, FileName: name, MediaType: "text/plain", SizeBytes: 4, Reader: strings.NewReader("safe"),
+			ProjectRef: target, FolderPath: folder, FileName: name, MediaType: "text/plain", SizeBytes: 4, Reader: strings.NewReader("safe"),
 		}); err != nil {
 			t.Fatal(err)
 		}

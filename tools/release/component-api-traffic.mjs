@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {portableKubeconfig} from './portable-kubernetes-transport.mjs';
 import {isWorkflowFileProvenanceMigrationProfile,workflowFileProvenanceMigration,workflowFileCancelledCloseAnnotation,workflowFileUnboundRestoreIntent} from './workflow-file-provenance-migration-contract.mjs';
 import {readPersonalIntegrationsPinnedAuthority} from './personal-integrations-executor-source.mjs';
 import {isPersonalIntegrationsMigrationProfile,requirePersonalIntegrationsDeliveryPrerequisite} from './personal-integrations-migration-contract.mjs';
@@ -10,7 +11,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {fingerprint,withPrivatePatchFile} from './scoped-release.mjs';
 import {catalogPolicyTransition,authorityPolicyTransitionConfiguration,authorityPolicyReadbackContract} from './authority-catalog-transition.mjs';
 import {telegramPolicyTransition} from './authority-telegram-transition.mjs';
-import {runtimeInspectionAuthorityTransition,searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition} from './authority-work-chat-transition.mjs';
+import {runtimeInspectionAuthorityTransition,searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,roomsAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition} from './authority-work-chat-transition.mjs';
 import {resolveTelegramExecutorSource} from './telegram-executor-source.mjs';
 import {resolvePersonalIntegrationsExecutorSource,migrationInspectTimeoutMs} from './personal-integrations-executor-source.mjs';
 import {readPrivateJSON} from '../../infra/public-ingress/edge-plan.mjs';
@@ -335,7 +336,8 @@ async function main(args){
   const env=Object.fromEntries(['HOME','PATH','LANG'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
   const run=(command,argv,input,timeout=35000)=>{try{return execFileSync(command,argv,{cwd:root,env,input,encoding:'utf8',timeout,maxBuffer:8<<20,stdio:[input===undefined?'ignore':'pipe','pipe','pipe']});}
     catch{throw Error('COMPONENT_API_TRAFFIC_OPERATION_FAILED_OR_UNKNOWN');}};
-  const kube=(argv,input)=>run('kubectl',['--kubeconfig',options['--kubeconfig'],'--context',options['--context'],'--request-timeout=25s',...argv],input);
+  const transport=portableKubeconfig(options['--kubeconfig'],options['--context']);
+  const kube=(argv,input)=>run('kubectl',['--kubeconfig',transport,'--context',options['--context'],'--request-timeout=25s',...argv],input);
   const get=(kind,n)=>JSON.parse(kube(['-n','kodex-system','get',kind,n,'-o','json']));
   const retained=phase==='plan'?undefined:await readPrivateJSON(resolve(options['--plan']));
   if(retained)validate(retained);
@@ -492,9 +494,10 @@ async function main(args){
     }
     requireValue(['--authority-plan','--authority-evidence','--authority-status-plan','--authority-status-evidence'].every(k=>options[k]),
       'COMPONENT_API_TRAFFIC_AUTHORITY_TERMINAL_REQUIRED');
-    const {readCatalogAuthorityTerminal,readTelegramAuthorityTerminal,readWorkChatAuthorityTerminal,readRuntimeInspectionAuthorityTerminal,readRuntimeWebReadAuthorityTerminal,readSearchAndRouteAuthorityTerminal,readRouteDecisionAuthorityTerminal,readSharingAuthorityTerminal,readAvailabilityAuthorityTerminal,readBackupAuthorityTerminal,readRouteBackupAuthorityTerminal,readSearchServicesAuthorityTerminal,readProviderRouteRegistrationAuthorityTerminal}=await import('./authority-rotation-transition.mjs');
+    const {readCatalogAuthorityTerminal,readTelegramAuthorityTerminal,readWorkChatAuthorityTerminal,readRuntimeInspectionAuthorityTerminal,readRuntimeWebReadAuthorityTerminal,readSearchAndRouteAuthorityTerminal,readRouteDecisionAuthorityTerminal,readRoomsAuthorityTerminal,readSharingAuthorityTerminal,readAvailabilityAuthorityTerminal,readBackupAuthorityTerminal,readRouteBackupAuthorityTerminal,readSearchServicesAuthorityTerminal,readProviderRouteRegistrationAuthorityTerminal}=await import('./authority-rotation-transition.mjs');
     const profile=previous?.plan?.authorityTransition??catalogPolicyTransition;
     const readTerminal=profile===searchAndRouteAuthorityTransition?readSearchAndRouteAuthorityTerminal
+      :profile===roomsAuthorityTransition?readRoomsAuthorityTerminal
       :profile===sharingAuthorityTransition?readSharingAuthorityTerminal
       :profile===availabilityAuthorityTransition?readAvailabilityAuthorityTerminal
       :profile===backupAuthorityTransition?readBackupAuthorityTerminal

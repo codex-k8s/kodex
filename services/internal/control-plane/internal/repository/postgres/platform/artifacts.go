@@ -129,7 +129,7 @@ func (repository *Repository) UploadArtifact(ctx context.Context, principal valu
 	var rootRunID, runRef, sessionRef string
 	if input.RunRef != "" {
 		var id string
-		if err := tx.QueryRow(ctx, queryArtifactsUploadartifactSelectRunsOrganizationIdProjectIdRef, scope.organizationID, projectID, input.RunRef).Scan(&id, &rootRunID, &runRef, &sessionRef); err != nil {
+		if err := tx.QueryRow(ctx, queryArtifactsUploadartifactSelectRunsOrganizationIdProjectIdRef, scope.organizationID, projectID, input.RunRef, scope.actorID).Scan(&id, &rootRunID, &runRef, &sessionRef); err != nil {
 			return entity.Artifact{}, errs.ErrNotFound
 		}
 		runID = id
@@ -141,7 +141,7 @@ func (repository *Repository) UploadArtifact(ctx context.Context, principal valu
 	}
 	receiptRef, _ := newRef("obj")
 	var item entity.Artifact
-	err = tx.QueryRow(ctx, queryArtifactsUploadartifactInsertArtifactsRefProjectIdFileName, ref, scope.organizationID, projectID, runID, fileName, input.MediaType, input.SizeBytes, input.Digest, input.ScanState, receiptRef, input.PreviewState, scope.actorID).Scan(&item.Ref, &item.FileName, &item.MediaType, &item.SizeBytes, &item.Digest, &item.ScanState, &item.PreviewState, &item.Revision, &item.Version, &item.CreatedAt, &item.CurrentRevisionRef)
+	err = tx.QueryRow(ctx, queryArtifactsUploadartifactInsertArtifactsRefProjectIdFileName, ref, scope.organizationID, projectID, runID, fileName, input.MediaType, input.SizeBytes, input.Digest, input.ScanState, receiptRef, input.PreviewState, scope.actorID, input.FolderPath).Scan(&item.Ref, &item.FileName, &item.MediaType, &item.SizeBytes, &item.Digest, &item.ScanState, &item.PreviewState, &item.Revision, &item.Version, &item.CreatedAt, &item.CurrentRevisionRef)
 	if err != nil {
 		return entity.Artifact{}, mapWriteError(err)
 	}
@@ -242,7 +242,7 @@ func (repository *Repository) createProjectFile(ctx context.Context, tx pgx.Tx, 
 	var item entity.Artifact
 	if err := tx.QueryRow(ctx, queryArtifactsUploadartifactInsertArtifactsRefProjectIdFileName,
 		prepared.Ref, current.organizationID, projectID, nil, input.FileName, prepared.MediaType,
-		prepared.SizeBytes, prepared.Digest, prepared.ScanState, receiptRef, prepared.PreviewState, current.actorID,
+		prepared.SizeBytes, prepared.Digest, prepared.ScanState, receiptRef, prepared.PreviewState, current.actorID, "/projects/"+input.ProjectRef+"/files",
 	).Scan(&item.Ref, &item.FileName, &item.MediaType, &item.SizeBytes, &item.Digest, &item.ScanState,
 		&item.PreviewState, &item.Revision, &item.Version, &item.CreatedAt, &item.CurrentRevisionRef); err != nil {
 		return commandOutcome{}, mapWriteError(err)
@@ -250,6 +250,13 @@ func (repository *Repository) createProjectFile(ctx context.Context, tx pgx.Tx, 
 	if _, err := tx.Exec(ctx, queryArtifactsUploadartifactInsertArtifactContentArtifactId,
 		prepared.Ref, prepared.ObjectKey, prepared.ObjectVersion, prepared.ObjectETag,
 		prepared.Digest, prepared.SizeBytes, scanJSON); err != nil {
+		return commandOutcome{}, errs.ErrUnavailable
+	}
+	tag, err := tx.Exec(ctx, queryProjectFileLocation, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "artifact_ref": item.Ref,
+		"folder_path": "/projects/" + input.ProjectRef + "/files",
+	})
+	if err != nil || tag.RowsAffected() != 1 {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
 	item.ProjectRef = input.ProjectRef
@@ -411,7 +418,7 @@ func (repository *Repository) preflightArtifactUpload(
 	if input.RunRef != "" {
 		var runID, rootRunID, runRef, sessionRef string
 		if err := tx.QueryRow(ctx, queryArtifactsUploadartifactSelectRunsOrganizationIdProjectIdRef,
-			scope.organizationID, projectID, input.RunRef).Scan(&runID, &rootRunID, &runRef, &sessionRef); err != nil {
+			scope.organizationID, projectID, input.RunRef, scope.actorID).Scan(&runID, &rootRunID, &runRef, &sessionRef); err != nil {
 			return nil, errs.ErrNotFound
 		}
 	}
@@ -1006,6 +1013,8 @@ func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, 
 		"artifact_ref":      ref,
 		"revision_ref":      revisionRef,
 		"revision_number":   page.FileRevision,
+		"lock_head":         true,
+		"require_preview":   false,
 		"authority_project": scope.authorityProjectID,
 		"subject_id":        scope.actorID,
 	}).Scan(&artifactID, &projectID, &artifactVersion, &scanState, &revisionID, &selectedRevisionRef)
@@ -1061,7 +1070,8 @@ func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, 
 		tx.observeFailure(err)
 		return platformrepo.ArtifactDownload{}, errs.ErrUnavailable
 	}
-	var grantID, storedGrantRef string
+	var storedGrantRef string
+	var consumedAt time.Time
 	tx.stage = artifactread.StageGrantCreate
 	err = tx.QueryRow(ctx, queryArtifactsDownloadartifactInsertDownloadGrant, pgx.StrictNamedArgs{
 		"grant_ref":        grantRef,
@@ -1072,22 +1082,7 @@ func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, 
 		"artifact_version": artifactVersion,
 		"subject_id":       scope.actorID,
 		"purpose":          purpose,
-	}).Scan(&grantID, &storedGrantRef)
-	if err != nil {
-		return platformrepo.ArtifactDownload{}, errs.ErrUnavailable
-	}
-	var consumedAt time.Time
-	tx.stage = artifactread.StageGrantConsume
-	err = tx.QueryRow(ctx, queryArtifactsDownloadartifactConsumeDownloadGrant, pgx.StrictNamedArgs{
-		"grant_id":         grantID,
-		"organization_id":  scope.organizationID,
-		"project_id":       projectID,
-		"artifact_id":      artifactID,
-		"revision_id":      revisionID,
-		"artifact_version": artifactVersion,
-		"subject_id":       scope.actorID,
-		"purpose":          purpose,
-	}).Scan(&consumedAt)
+	}).Scan(&storedGrantRef, &consumedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return platformrepo.ArtifactDownload{}, errs.ErrConflict
 	}
@@ -1168,7 +1163,42 @@ func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, 
 		return platformrepo.ArtifactDownload{}, errs.ErrConflict
 	}
 	keepBody = true
-	return platformrepo.ArtifactDownload{Artifact: item, Reader: body, GrantRef: grantRef}, nil
+	download := platformrepo.ArtifactDownload{Artifact: item, Reader: body, GrantRef: grantRef}
+	if toolPage == nil {
+		// Pin the revision chosen on entry, even if the request initially named only the head.
+		// Закрепляем выбранную при входе ревизию, даже если исходный запрос указывал только голову.
+		args := pgx.StrictNamedArgs{
+			"organization_id": scope.organizationID, "authority_project": scope.authorityProjectID,
+			"subject_id": scope.actorID, "artifact_ref": ref, "revision_ref": selectedRevisionRef,
+			"revision_number": int64(0), "lock_head": false, "require_preview": purpose == "PREVIEW",
+		}
+		download.CheckAccess = func(checkCtx context.Context) error {
+			row := repository.pool.QueryRow(checkCtx, queryArtifactsDownloadartifactSelectArtifactForGrant, args)
+			return checkDownloadAccessRow(row, artifactID, projectID, revisionID)
+		}
+	}
+	return download, nil
+}
+
+// checkDownloadAccessRow checks the original artifact, project, revision and scan state after commit.
+// The check must never restart the transaction that consumed the grant and recorded the audit.
+// checkDownloadAccessRow сверяет исходные файл, проект, ревизию и состояние сканирования после фиксации.
+// Такая проверка не запускает повторно транзакцию погашения разового допуска и записи аудита.
+func checkDownloadAccessRow(row pgx.Row, artifactID, projectID, revisionID string) error {
+	var currentArtifact, currentProject, currentRevision, scan string
+	err := row.Scan(&currentArtifact, &currentProject, nil, &scan, &currentRevision, nil)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errs.ErrNotFound
+	}
+	if err != nil {
+		diagnostic := artifactReadDiagnostic(artifactread.StageRecheckContent, err)
+		diagnostic.Attempt = 1
+		return artifactread.WithFailure(errs.ErrUnavailable, diagnostic)
+	}
+	if currentArtifact != artifactID || currentProject != projectID || currentRevision != revisionID || !artifactpolicy.ContentAdmitted(scan) {
+		return errs.ErrForbidden
+	}
+	return nil
 }
 
 // changeArtifactBinding requires a typed artifact/agent payload and expected version, reads the
@@ -1364,24 +1394,25 @@ func (repository *Repository) GetArtifactImpact(ctx context.Context, principal v
 }
 
 // artifactImpactTx reads version/lifecycle and binding/attachment/runtime/skill counts, validates
-// a21-row runtime lookahead and returns at most20 active run summaries with truncation metadata.
+// a 21-row lookahead and returns at most 20 visible run summaries. Hidden uses still block purge.
 // Skill usage always blocks; DELETE requires ACTIVE while PURGE requires DELETED with no active
 // bindings/runtime. The digest pins the serialized impact view; callers own action validation,
 // authorization and transaction consistency.
 // artifactImpactTx читает version/lifecycle и binding/attachment/runtime/skill counts, проверяет
-// runtime lookahead из21 строки и возвращает не более20 active run summaries с truncation
-// metadata. Skill usage всегда блокирует; DELETE требует ACTIVE, PURGE — DELETED без active
+// выборку из 21 строки и возвращает не более 20 видимых запусков. Скрытые тоже блокируют очистку.
+// Skill usage всегда блокирует; DELETE требует ACTIVE, PURGE — DELETED без active
 // bindings/runtime. Digest фиксирует сериализованный impact view; action validation, authorization
 // и согласованность транзакции принадлежат вызывающим.
 func (repository *Repository) artifactImpactTx(ctx context.Context, tx pgx.Tx, current scope, artifactRef, action string) (entity.ArtifactImpact, string, error) {
 	var artifactID, lifecycleState string
 	var activeRunsJSON []byte
 	var retainedRevisions bool
-	var version, bindingCount, attachmentCount, activeRuntimeCount, skillRevisionCount, activeBindingCount int64
+	var version, bindingCount, attachmentCount, activeRuntimeCount, visibleRunCount, skillRevisionCount, activeBindingCount int64
 	err := tx.QueryRow(ctx, queryArtifactsImpact, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID,
+		"actor_id":        current.actorID,
 		"artifact_ref":    artifactRef,
-	}).Scan(&artifactID, &version, &lifecycleState, &bindingCount, &attachmentCount, &activeRuntimeCount, &activeRunsJSON, &skillRevisionCount, &activeBindingCount, &retainedRevisions)
+	}).Scan(&artifactID, &version, &lifecycleState, &bindingCount, &attachmentCount, &activeRuntimeCount, &visibleRunCount, &activeRunsJSON, &skillRevisionCount, &activeBindingCount, &retainedRevisions)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return entity.ArtifactImpact{}, "", errs.ErrNotFound
 	}
@@ -1390,9 +1421,7 @@ func (repository *Repository) artifactImpactTx(ctx context.Context, tx pgx.Tx, c
 	}
 	activeRuns := make([]entity.ArtifactImpactRun, 0, 21)
 	if json.Unmarshal(activeRunsJSON, &activeRuns) != nil ||
-		len(activeRuns) > 21 || activeRuntimeCount < int64(len(activeRuns)) ||
-		activeRuntimeCount <= 20 && activeRuntimeCount != int64(len(activeRuns)) ||
-		activeRuntimeCount > 20 && len(activeRuns) != 21 {
+		visibleRunCount > activeRuntimeCount || int64(len(activeRuns)) != min(visibleRunCount, 21) {
 		return entity.ArtifactImpact{}, "", errs.ErrUnavailable
 	}
 	activeRunsTruncated := len(activeRuns) > 20
@@ -1433,7 +1462,7 @@ func (repository *Repository) artifactImpactTx(ctx context.Context, tx pgx.Tx, c
 	return entity.ArtifactImpact{
 		ArtifactRef: artifactRef, Action: action, Digest: hex.EncodeToString(digestValue[:]),
 		ArtifactVersion: version, BindingCount: bindingCount, AttachmentCount: attachmentCount,
-		ActiveRuntimeCount: activeRuntimeCount, ActiveRuns: activeRuns, ActiveRunsTruncated: activeRunsTruncated,
+		ActiveRuntimeCount: visibleRunCount, ActiveRuns: activeRuns, ActiveRunsTruncated: activeRunsTruncated,
 		Blockers: blockers, Permitted: len(blockers) == 0,
 	}, lifecycleState, nil
 }

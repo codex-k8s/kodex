@@ -67,7 +67,30 @@ class ImageUpgradeTests(unittest.TestCase):
                         expected[index] = script
                 self.assertEqual(prepared[:-1], expected)
 
-    def test_profile_transition_only_changes_display_labels(self):
+    def test_target_profile_covers_scheduled_jobs_and_unrelated_resources(self):
+        def labeled():
+            return {'metadata': {'labels': {'kodex.dev/profile': 'web-only'}}}
+
+        pod, job, cron, service = (labeled() for _ in range(4))
+        job.update(spec={'template': pod})
+        cron.update(kind='CronJob', spec={'jobTemplate': job})
+        service.update(kind='Service')
+        upgrade.require_web_only_target([cron, service])
+        for parent, key in ((cron, 'spec'), (cron['spec'], 'jobTemplate'), (job['spec'], 'template'),
+                            (pod, 'metadata'), (pod['metadata'], 'labels')):
+            original = parent[key]
+            parent[key] = None
+            with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
+                upgrade.require_web_only_target([cron, service])
+            parent[key] = original
+        for item in (pod, job, cron, service):
+            labels = item['metadata']['labels']
+            labels['kodex.dev/profile'] = 'web-with-mattermost'
+            with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
+                upgrade.require_web_only_target([cron, service])
+            labels['kodex.dev/profile'] = 'web-only'
+
+    def test_rejects_retired_profile_in_both_source_and_target(self):
         label = 'kodex.dev/profile'
         def mark(job, value):
             for obj in (job, job['spec']['template']):
@@ -88,6 +111,28 @@ class ImageUpgradeTests(unittest.TestCase):
                     profile.update(previous_render_sha256=upgrade.sha(before), target_render_sha256=upgrade.sha(after))
                     return completion.desired_jobs(upgrade.prepare(before, after, profile))
 
+                # Совпадение старой и целевой меток само по себе не разрешает
+                # установку снятого с поставки профиля, даже с верными хешами.
+                for job in desired.values():
+                    mark(job, 'web-with-mattermost')
+                with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
+                    plan()
+                for job in desired.values():
+                    mark(job, 'web-only')
+                with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
+                    plan()
+                for job in previous.values():
+                    mark(job, 'web-only')
+                deployment = next(item for item in target if item['kind'] == 'Deployment')
+                for obj in (deployment, deployment['spec']['template']):
+                    labels = obj['metadata']['labels']
+                    del labels[label]
+                    with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
+                        plan()
+                    labels[label] = 'web-with-mattermost'
+                    with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
+                        plan()
+                    labels[label] = 'web-only'
                 first = plan()
                 self.assertEqual(first, plan())
                 for name, job in previous.items():
@@ -97,7 +142,6 @@ class ImageUpgradeTests(unittest.TestCase):
                         self.assertEqual(first[name]['metadata']['labels'][label], 'web-only')
                         self.assertEqual(first[name]['spec']['backoffLimit'], 0)
                 if not same_schema:
-                    # Одна только новая метка не является новой миграцией.
                     job = desired[upgrade.MIGRATION]
                     image = job['spec']['template']['spec']['containers'][0]
                     original = image['image']
@@ -106,12 +150,9 @@ class ImageUpgradeTests(unittest.TestCase):
                         plan()
                     image['image'] = original
                 job = desired[upgrade.PRESERVED[0]]
-                prior = previous[upgrade.PRESERVED[0]]
-                mark(prior, 'web-only')
                 mark(job, 'web-with-mattermost')
-                with self.assertRaisesRegex(Rejected, 'UPGRADE_BOOTSTRAP_EFFECT_CHANGED'):
+                with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
                     plan()
-                mark(prior, 'web-with-mattermost')
                 mark(job, 'web-only')
                 job['spec']['template']['metadata']['labels'][label] = 'web-with-mattermost'
                 with self.assertRaises(Rejected):
@@ -498,10 +539,35 @@ class ImageUpgradeTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
                 upgrade.validate(forward | {'from_schema_heads': forward['from_schema_heads'] | {'control-plane': invalid}})
 
+    def test_room_bundle_matches_all_independent_catalog_measurements(self):
+        directory = Path(__file__).resolve().parents[2] / 'services/internal/control-plane/internal/repository/postgres/platform/testdata'
+        previous = None
+        for name in ('chat_shares', 'chat_overview', 'private_files', 'chat_rooms', 'support_views', 'chat_room_outputs', 'local_model_providers'):
+            with self.subTest(name=name):
+                measured = json.loads((directory / f'{name}_catalog.json').read_bytes())
+                version = measured['version']
+                self.assertEqual(upgrade.EXACT_CATALOG_PROOFS[version], (measured['historyDigest'], {
+                    'plain': measured['catalogDigest'], 'backup': measured['backupCatalogDigest'],
+                }))
+                if previous:
+                    self.assertEqual(upgrade.EXACT_CATALOG_FORWARD[version], (previous,))
+                previous = version
+        self.assertEqual(upgrade.combined_predecessor(previous), upgrade.CHAT_SHARING_IMAGE_SCHEMA)
+        self.assertEqual(previous, upgrade.CURRENT_IMAGE_SCHEMA)
+
     def test_each_schema_requires_its_proved_predecessor(self):
         for target, predecessor, skipped in (
-            (upgrade.CURRENT_IMAGE_SCHEMA, upgrade.PROBE_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
-            (upgrade.CURRENT_IMAGE_SCHEMA, upgrade.PROJECT_FILES_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
+            (upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA, upgrade.CHAT_ROOM_OUTPUTS_SCHEMA, upgrade.SUPPORT_VIEWS_SCHEMA),
+            (upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA, upgrade.CHAT_SHARING_IMAGE_SCHEMA, upgrade.PROBE_IMAGE_SCHEMA),
+            (upgrade.CHAT_ROOM_OUTPUTS_SCHEMA, upgrade.SUPPORT_VIEWS_SCHEMA, upgrade.CHAT_ROOMS_SCHEMA),
+            (upgrade.CHAT_ROOM_OUTPUTS_SCHEMA, upgrade.CHAT_SHARING_IMAGE_SCHEMA, upgrade.PROBE_IMAGE_SCHEMA),
+            (upgrade.SUPPORT_VIEWS_SCHEMA, upgrade.CHAT_ROOMS_SCHEMA, upgrade.PRIVATE_FILES_SCHEMA),
+            (upgrade.SUPPORT_VIEWS_SCHEMA, upgrade.CHAT_SHARING_IMAGE_SCHEMA, upgrade.PROJECT_FILES_IMAGE_SCHEMA),
+            (upgrade.CHAT_ROOMS_SCHEMA, upgrade.PRIVATE_FILES_SCHEMA, upgrade.CHAT_OVERVIEW_SCHEMA),
+            (upgrade.PRIVATE_FILES_SCHEMA, upgrade.CHAT_OVERVIEW_SCHEMA, upgrade.CHAT_SHARING_IMAGE_SCHEMA),
+            (upgrade.CHAT_OVERVIEW_SCHEMA, upgrade.CHAT_SHARING_IMAGE_SCHEMA, upgrade.PROBE_IMAGE_SCHEMA),
+            (upgrade.CHAT_SHARING_IMAGE_SCHEMA, upgrade.PROBE_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
+            (upgrade.CHAT_SHARING_IMAGE_SCHEMA, upgrade.PROJECT_FILES_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
             (upgrade.PROBE_IMAGE_SCHEMA, upgrade.PROJECT_FILES_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
             (upgrade.PROJECT_FILES_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA, upgrade.AVAILABILITY_IMAGE_SCHEMA),
             (upgrade.RUN_VISIBILITY_SCHEMA, upgrade.AVAILABILITY_IMAGE_SCHEMA, upgrade.REHEARSAL_IMAGE_SCHEMA),

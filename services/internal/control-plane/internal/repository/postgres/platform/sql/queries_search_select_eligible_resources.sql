@@ -37,6 +37,7 @@ WITH matches AS (
     FROM control_plane.runs AS run
     JOIN control_plane.projects AS project ON project.id = run.project_id AND project.lifecycle NOT IN ('TRASHED', 'PURGE_PENDING')
     WHERE run.organization_id = @organization_id::uuid
+      AND control_plane.private_chat_allowed(@organization_id::uuid,@actor_id::uuid,'RUN',run.id)
       AND (@project_ref = '' OR project.ref = @project_ref)
       AND (run.title ILIKE '%' || @query || '%' OR run.task ILIKE '%' || @query || '%')
     UNION ALL
@@ -46,6 +47,7 @@ WITH matches AS (
     FROM control_plane.artifacts AS artifact
     JOIN control_plane.projects AS project ON project.id = artifact.project_id AND project.lifecycle NOT IN ('TRASHED', 'PURGE_PENDING')
     WHERE artifact.organization_id = @organization_id::uuid
+      AND control_plane.private_chat_allowed(@organization_id::uuid,@actor_id::uuid,'ARTIFACT',artifact.id)
       AND (@project_ref = '' OR project.ref = @project_ref)
       AND artifact.lifecycle_state = 'ACTIVE'
       AND artifact.file_name ILIKE '%' || @query || '%'

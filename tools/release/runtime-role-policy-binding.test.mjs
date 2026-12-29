@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { planRuntimeRoleBinding, planRuntimeRoleBindingForRunner, runtimeRoleRunner, sameRuntimeRoleBindingPlan } from "./runtime-role-policy-binding.mjs";
+import { inspectRuntimeRoleBinding, planRuntimeRoleBinding, planRuntimeRoleBindingForRunner, runtimeRoleRunner, sameRuntimeRoleBindingPlan } from "./runtime-role-policy-binding.mjs";
 
 const old = "kodex-image-admission-policy-old", active = "kodex-image-admission-policy-new";
 const runner = `pull.kodex.works/kodex/agent-runner@sha256:${"a".repeat(64)}`;
@@ -33,4 +33,20 @@ test("runtime binding принимает exact actual-policy public host, но �
   assert.throws(()=>planRuntimeRoleBindingForRunner(v.controller,invalid,v.policy,v.binding),/EXACT_RUNNER_REFERENCE_REQUIRED/);
  }
  delete v.policy.data.pullRegistryHost;assert.throws(()=>planRuntimeRoleBindingForRunner(v.controller,target,v.policy,v.binding),/POLICY_RUNNER_PULL_REPOSITORY_INVALID/);
+});
+
+test("сверка отличает проверенное исходное состояние, завершение и замену привязки", () => {
+  const { controller, runtime, policy, binding } = values();
+  const live = () => planRuntimeRoleBinding(controller, runtime, policy, binding);
+  const plan = { ...live(), context: "fixture" };
+  const inspect = () => inspectRuntimeRoleBinding(plan, live(), "fixture");
+  assert.equal(inspect().state, "OLD");
+  binding.spec.paramRef.name = active;
+  binding.metadata.resourceVersion = "20";
+  assert.equal(inspect().state, "NEW");
+  binding.spec.changed = true;
+  assert.throws(inspect, /PLAN_PRECONDITION_CHANGED/);
+  delete binding.spec.changed;
+  binding.metadata.uid = "44444444-4444-4444-8444-444444444444";
+  assert.throws(inspect, /PLAN_PRECONDITION_CHANGED/);
 });

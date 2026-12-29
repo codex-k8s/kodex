@@ -48,14 +48,14 @@ type chatShareRecord struct {
 
 // selectChatShares checks the current reader and author within a consistent snapshot.
 // selectChatShares проверяет читателя и автора в согласованном снимке.
-func selectChatShares(ctx context.Context, tx pgx.Tx, current scope, owner bool, ref, project, search, cursor string) ([]chatShareRecord, error) {
+func selectChatShares(ctx context.Context, tx pgx.Tx, current scope, owner, overview bool, ref, project, search, cursor string) ([]chatShareRecord, error) {
 	if current.authorityProjectID != "" {
 		return nil, errs.ErrForbidden
 	}
 	if len(cursor) > 96 || len(ref) > 96 || len(project) > 96 || len([]rune(search)) > 160 {
 		return nil, errs.ErrInvalid
 	}
-	rows, err := tx.Query(ctx, chatShareScope, pgx.StrictNamedArgs{"actor_id": current.actorID, "organization_id": current.organizationID, "session_ref": ref, "owner": owner, "project_ref": project, "search": strings.TrimSpace(search), "cursor": cursor})
+	rows, err := tx.Query(ctx, chatShareScope, pgx.StrictNamedArgs{"actor_id": current.actorID, "organization_id": current.organizationID, "session_ref": ref, "owner": owner, "overview": overview, "project_ref": project, "search": strings.TrimSpace(search), "cursor": cursor})
 	if err != nil {
 		return nil, errs.ErrUnavailable
 	}
@@ -76,16 +76,23 @@ func selectChatShares(ctx context.Context, tx pgx.Tx, current scope, owner bool,
 
 // ListSharedChats pages by immutable session reference after checking live eligibility.
 // ListSharedChats разбивает список по ссылкам сессий после проверки актуальных прав.
-func (repository *Repository) ListSharedChats(ctx context.Context, p value.Principal, search, cursor, projectRef string) (entity.SharedChatPage, error) {
+func (repository *Repository) ListSharedChats(ctx context.Context, p value.Principal, search, cursor, projectRef string, overview bool) (entity.SharedChatPage, error) {
 	var page entity.SharedChatPage
 	ctx, cancel := context.WithTimeout(ctx, catalogQueryTimeout)
 	defer cancel()
-	current, tx, err := repository.beginScopedSnapshotRead(ctx, p)
+	current, tx, err := repository.beginChatRead(ctx, p, overview)
 	if err != nil {
 		return page, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	items, err := selectChatShares(ctx, tx, current, false, "", projectRef, search, cursor)
+	page.CanOverview, err = repository.chatOverviewAllowed(ctx, tx, current)
+	if err != nil {
+		return entity.SharedChatPage{}, err
+	}
+	if overview && !page.CanOverview {
+		return entity.SharedChatPage{}, errs.ErrForbidden
+	}
+	items, err := selectChatShares(ctx, tx, current, false, overview, "", projectRef, search, cursor)
 	if err != nil {
 		return page, err
 	}
@@ -96,29 +103,47 @@ func (repository *Repository) ListSharedChats(ctx context.Context, p value.Princ
 		}
 		page.Items = append(page.Items, item.chat)
 	}
+	if overview {
+		if err := commitChatOverview(ctx, tx, current, nil, "ORGANIZATION", current.organizationRef); err != nil {
+			return entity.SharedChatPage{}, err
+		}
+	}
 	return page, nil
 }
 
 // ReadSharedChat reauthorizes each page and never subscribes the reader to execution events.
 // ReadSharedChat проверяет каждую страницу без подписки на события исполнения.
-func (repository *Repository) ReadSharedChat(ctx context.Context, p value.Principal, ref, cursor string) (entity.SharedChatHistory, error) {
+func (repository *Repository) ReadSharedChat(ctx context.Context, p value.Principal, ref, cursor string, overview bool) (entity.SharedChatHistory, error) {
 	var result entity.SharedChatHistory
 	if ref == "" || len(cursor) > 96 {
 		return result, errs.ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, catalogQueryTimeout)
 	defer cancel()
-	current, tx, err := repository.beginScopedSnapshotRead(ctx, p)
+	current, tx, err := repository.beginChatRead(ctx, p, overview)
 	if err != nil {
 		return result, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	items, err := selectChatShares(ctx, tx, current, false, ref, "", "", "")
+	if overview {
+		allowed, err := repository.chatOverviewAllowed(ctx, tx, current)
+		if err != nil {
+			return result, err
+		}
+		if !allowed {
+			return result, errs.ErrForbidden
+		}
+	}
+	items, err := selectChatShares(ctx, tx, current, false, overview, ref, "", "", "")
 	if err != nil {
 		return result, err
 	}
 	item := items[0]
-	rows, err := tx.Query(ctx, chatShareHistory, pgx.StrictNamedArgs{"organization_id": current.organizationID, "session_id": item.sessionID, "session_ref": ref, "project_id": item.projectID, "author_id": item.authorID, "cursor": cursor})
+	rows, err := tx.Query(ctx, chatShareHistory, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "session_id": item.sessionID, "session_ref": ref,
+		"project_id": item.projectID, "author_id": item.authorID, "cursor": cursor,
+		"agent_visible": item.chat.Agent != "",
+	})
 	if err != nil {
 		return result, errs.ErrUnavailable
 	}
@@ -138,13 +163,18 @@ func (repository *Repository) ReadSharedChat(ctx context.Context, p value.Princi
 		result.NextCursor = messages[29].Ref
 	}
 	result.Items = messages
+	if overview {
+		if err := commitChatOverview(ctx, tx, current, &item.projectID, "SESSION", ref); err != nil {
+			return entity.SharedChatHistory{}, err
+		}
+	}
 	return result, nil
 }
 
 // authorShare resolves members only for the initiating user and hides departed subjects.
 // authorShare возвращает участников только инициатору и исключает ушедших пользователей.
 func authorShare(ctx context.Context, tx pgx.Tx, current scope, ref string) (chatShareRecord, error) {
-	items, err := selectChatShares(ctx, tx, current, true, ref, "", "", "")
+	items, err := selectChatShares(ctx, tx, current, true, false, ref, "", "", "")
 	if err != nil {
 		return chatShareRecord{}, err
 	}

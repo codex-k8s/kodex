@@ -21,6 +21,11 @@ export const installationMessages = {
     release: "Релиз",
     label: "Параметр",
     table: "Профиль и схемы установки",
+    offline: "Сравнить версии без выбора канала",
+    offlineHint:
+      "Сверка соответствует команде verify. Для предварительных выпусков вне RC порядок версий не определён. Квитанция подготовки не проверяется.",
+    manualTagHint:
+      "Чтобы проверить совместимость этого выпуска, выберите «С релиз-кандидатами» и отметьте выбор по точному тегу.",
     stable: "Стабильный",
     rc: "С релиз-кандидатами",
     channel: "Канал",
@@ -91,6 +96,11 @@ export const installationMessages = {
     release: "Release",
     label: "Setting",
     table: "Installation profile and schemas",
+    offline: "Compare versions without selecting a channel",
+    offlineHint:
+      "This matches the verify command. Prereleases other than RCs have no defined version order. The staging receipt is not checked.",
+    manualTagHint:
+      "To check compatibility for this release, select “Including release candidates” and enable exact tag selection.",
     stable: "Stable",
     rc: "Including release candidates",
     channel: "Channel",

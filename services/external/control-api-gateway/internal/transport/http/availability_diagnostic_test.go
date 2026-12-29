@@ -332,3 +332,48 @@ func TestAvailabilityUnsupportedStreamingLeavesHeadersUncommitted(t *testing.T) 
 		t.Fatal("real unavailable response lost after unsupported capability")
 	}
 }
+
+// failedArtifactMetadata models a stream which opens but fails before its first frame.
+// failedArtifactMetadata моделирует поток с отказом после открытия до первого кадра.
+type failedArtifactMetadata struct{ cause error }
+
+// Recv returns the injected error without supplying metadata or content.
+// Recv возвращает заданную ошибку без метаданных и содержимого.
+func (stream failedArtifactMetadata) Recv() (*cp.DownloadArtifactRevisionResponse, error) {
+	return nil, stream.cause
+}
+
+// TestArtifactAvailabilityStages checks that transient failures keep one public response
+// and one bounded log record without echoing either the file locator or the RPC message.
+// TestArtifactAvailabilityStages проверяет единый публичный ответ и одну запись журнала
+// при временном отказе без передачи идентификатора файла и исходного сообщения RPC.
+func TestArtifactAvailabilityStages(t *testing.T) {
+	t.Parallel()
+	fault := status.Error(codes.Unavailable, "private-cause")
+	for _, test := range []struct {
+		stage, class string
+		open, recv   error
+	}{
+		{"artifact_open", "unavailable", fault, nil},
+		{"artifact_metadata", "unavailable", nil, fault},
+		{"artifact_open", "authorization", localAuthorityFailure(t, codes.Canceled), nil},
+		{"artifact_metadata", "authorization", nil, localAuthorityFailure(t, codes.Unavailable)},
+	} {
+		t.Run(test.stage+"/"+test.class, func(t *testing.T) {
+			var logs bytes.Buffer
+			server := &Server{logger: slog.New(slog.NewJSONHandler(&logs, nil))}
+			h := server.localizationMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				writeArtifactDownloadStream(w, failedArtifactMetadata{test.recv}, test.open)
+			}))
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/artifacts/private-ref/revisions/private-rev/content?purpose=PREVIEW", nil))
+			var entry, body map[string]any
+			if w.Code != http.StatusServiceUnavailable || json.Unmarshal(w.Body.Bytes(), &body) != nil || body["code"] != "UNAVAILABLE" || body["retryable"] != true || json.Unmarshal(logs.Bytes(), &entry) != nil || entry["error_stage"] != test.stage || entry["error_class"] != test.class || entry["route"] != "artifacts" || entry["correlation_id"] != body["correlationId"] {
+				t.Fatalf("unexpected artifact diagnostic: status %d, stage %v, class %v, route %v", w.Code, entry["error_stage"], entry["error_class"], entry["route"])
+			}
+			if strings.Contains(logs.String()+w.Body.String(), "private-") {
+				t.Fatal("artifact diagnostic contains private data")
+			}
+		})
+	}
+}

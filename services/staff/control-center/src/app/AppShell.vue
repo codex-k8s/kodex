@@ -50,6 +50,7 @@ import { useAssistantStore } from "@/features/assistant/store";
 import { useAccessStore } from "@/features/access/store";
 import BrandingLogo from "@/features/branding/BrandingLogo.vue";
 import { chatReadThrough } from "@/features/chat-navigation/read-through";
+import ChatRooms from "@/features/chat-rooms/ChatRooms.vue";
 import SharedChats from "@/features/chat-navigation/SharedChats.vue";
 import ChatNavigation from "@/features/chat-navigation/ChatNavigation.vue";
 import { systemChatPath } from "@/features/chat-navigation/model";
@@ -59,7 +60,10 @@ import {
   tabString,
   useTabValue,
 } from "@/shared/lib/tab-state";
-import { usePlatformStore } from "@/features/platform/store";
+import {
+  usePlatformStore,
+  watchSupportOverview,
+} from "@/features/platform/store";
 import { brandingLogoSource } from "@/features/branding/model";
 import OnboardingReturn from "@/features/onboarding/components/OnboardingReturn.vue";
 import { useOnboardingStore } from "@/features/onboarding/store";
@@ -81,6 +85,7 @@ import {
   persistLocale,
   type SupportedLocale,
 } from "@/shared/locale";
+import { useConfirmationScope } from "@/shared/ui/confirmation";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
@@ -191,6 +196,9 @@ const tabOwner = () =>
     platform.bootstrap?.organizationRef,
     platform.bootstrap?.currentUser.ref,
   );
+useConfirmationScope(() =>
+  session.phase === "authenticated" ? tabOwner() : "",
+);
 const readThrough = useTabValue(
   tabOwner,
   () => "",
@@ -799,8 +807,8 @@ function submitSearch(): void {
 }
 
 function openMobileSearch(): void {
+  closeSearch("route");
   mobileSearchOpen.value = true;
-  searchOpen.value = false;
   void nextTick(() => searchInput.value?.focus());
 }
 
@@ -812,6 +820,8 @@ function closeSearch(
 ): void {
   searchOpen.value = false;
   mobileSearchOpen.value = false;
+  searchCoordinator.cancel();
+  platform.cancelSearch();
   if (reason === "programmatic")
     void nextTick(() => searchInput.value?.focus());
 }
@@ -849,7 +859,11 @@ watch(
   projectRef,
   (value, previous) => {
     selectProjectRef(value);
-    if (realtimeStarted.value && value !== previous)
+    if (
+      realtimeStarted.value &&
+      value !== previous &&
+      !platform.bootstrap?.supportViewRef
+    )
       realtime.changeProjectScope();
   },
   { immediate: true },
@@ -933,8 +947,13 @@ onMounted(() => {
 const maintenanceOnly = computed(
   () => route.name === "administration" && platform.administrationViaService,
 );
+watchSupportOverview(
+  realtimeStarted,
+  projectRef,
+  () => route.name === "home" || route.name === "project",
+);
 watch([realtimeStarted, maintenanceOnly], ([started, separate]) => {
-  if (!started) return;
+  if (!started || platform.bootstrap?.supportViewRef) return;
   if (separate) realtime.closePlatform();
   else realtime.openPlatform();
 });
@@ -947,9 +966,8 @@ onBeforeUnmount(() => {
   realtime.closePlatform();
   runtime.clear();
   access.clearOwnerState();
-  // Public route не меняет владельца. Сохраняем единственный актуальный
-  // bootstrap; logout/ошибка сессии по-прежнему закрывают owner state.
-  if (session.phase !== "authenticated") platform.clearOwnerState();
+  // При смене сессии данные очищает наблюдатель в main.ts,
+  // который работает и при уже закрытой оболочке.
 });
 </script>
 
@@ -1107,7 +1125,7 @@ onBeforeUnmount(() => {
           }}</span>
         </RouterLink>
         <RealtimeStatus
-          v-if="!maintenanceOnly"
+          v-if="!maintenanceOnly && !platform.bootstrap?.supportViewRef"
           class="connection-status"
           :state="realtimeState"
           :labels="realtimeLabels"
@@ -1340,10 +1358,23 @@ onBeforeUnmount(() => {
     </div>
 
     <Teleport to="body">
+      <ChatRooms
+        v-if="
+          navigationReady &&
+          platform.bootstrap &&
+          typeof route.query.chatRoom === 'string' &&
+          route.query.chatRoom
+        "
+        :key="tabOwner() + ':' + route.query.chatRoom"
+        :target="route.query.chatRoom"
+        :project-ref="chatProjectRef || undefined"
+        :user-ref="platform.bootstrap.currentUser.ref"
+      />
       <SharedChats
         v-if="
           navigationReady &&
           platform.bootstrap &&
+          !route.query.chatRoom &&
           typeof route.query.sharedChat === 'string' &&
           route.query.sharedChat
         "

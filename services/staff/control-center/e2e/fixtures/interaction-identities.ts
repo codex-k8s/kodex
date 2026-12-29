@@ -25,6 +25,9 @@ export async function checkInteractionIdentities(
     definitionDigest: "a".repeat(64),
     publicConfiguration: {},
   };
+  const mattermostID = "yyi3qwjwr3g8teesika5ost7ea";
+  const digest =
+    "dc7399c40366bdd252e9999e91270b2fda0339a5035c37fa016f679c9eb8a4ae";
   let identity: InteractionIdentity | undefined;
   let creates = 0;
   let revokes = 0;
@@ -77,7 +80,7 @@ export async function checkInteractionIdentities(
       expect(input).toEqual({
         externalTeamRef: "team_synthetic",
         externalChannelRef: "channel_synthetic",
-        externalUserDigest: "b".repeat(64),
+        externalUserDigest: digest,
         subjectRef: "user_synthetic",
       });
       identity = {
@@ -151,9 +154,17 @@ export async function checkInteractionIdentities(
   await form
     .getByLabel("ID канала Mattermost", { exact: true })
     .fill("channel_synthetic");
-  await form
-    .getByLabel("SHA256 ID пользователя Mattermost", { exact: true })
-    .fill("b".repeat(64));
+  const userID = form.getByLabel("ID пользователя Mattermost", { exact: true });
+  const digestField = form.getByLabel("SHA-256 ID пользователя Mattermost", {
+    exact: true,
+  });
+  await digestField.fill("b".repeat(64));
+  await userID.fill("invalid");
+  await expect(digestField).toHaveValue("");
+  await userID.fill(mattermostID);
+  await expect(digestField).toHaveValue(digest);
+  await expect(digestField).not.toBeEditable();
+  expect(creates).toBe(0);
   await form
     .getByRole("button", { name: "Пользователь Kodex", exact: true })
     .click();

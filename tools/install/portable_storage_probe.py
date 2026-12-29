@@ -56,14 +56,16 @@ def source_settings(resource, name, uid, details):
 
 
 class Kubernetes:
-    def __init__(self, config):
+    def __init__(self, config, *, environment):
+        self.environment = environment
         self.connection = ("kubectl", "--kubeconfig", config["kubeconfig"], "--context", config["context"],
                            "--request-timeout=12s")
 
     def call(self, *args, body=None):
         data = json.dumps(body).encode() if body is not None else b""
         try:
-            result = subprocess.run([*self.connection, *args], input=data, capture_output=True, timeout=16, check=False)
+            result = subprocess.run([*self.connection, *args], input=data, capture_output=True, timeout=16, check=False,
+                                    env=self.environment)
         except subprocess.TimeoutExpired:
             raise ProbeError("STORAGE_PROBE_API_TIMEOUT") from None
         require(result.returncode == 0, "STORAGE_PROBE_API_FAILED")

@@ -83,6 +83,9 @@ spec:
               cpu: "2"
               memory: 256Mi
           volumeMounts:
+            - name: model-proxy-ca
+              mountPath: /var/run/secrets/kodex/secret-broker/model-proxy-ca
+              readOnly: true
             - name: draft-keyring
               mountPath: /var/run/secrets/kodex/secret-broker/draft-keyring
               readOnly: true
@@ -113,6 +116,8 @@ spec:
               mountPath: /var/run/secrets/kodex/secret-broker/observability
               readOnly: true
       volumes:
+        - name: model-proxy-ca
+          secret: {secretName: runtime-egress-proxy-ca, defaultMode: 0440, items: [{key: tls.crt, path: ca.crt}]}
         - name: draft-keyring
           secret:
             secretName: secret-broker-draft-keyring

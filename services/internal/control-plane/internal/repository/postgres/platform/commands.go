@@ -123,8 +123,17 @@ func (repository *Repository) Execute(ctx context.Context, input command.Command
 		if json.Unmarshal(storedPayload, &result) != nil {
 			return command.Result{}, errs.ErrConflict
 		}
+		// Квитанция начала чтения не даёт повторного допуска после рестарта контроллера.
+		if call, ok := input.Payload.(command.RunToolCallInput); ok && input.Kind == command.RecordRunToolCall && call.Tool == "get_workflow_catalog" && call.State == "RUNNING" {
+			return command.Result{}, errs.ErrConflict
+		}
 		if err := repository.validateImpactOwnerReceipt(ctx, tx, scope, input, result); err != nil {
 			return command.Result{}, err
+		}
+		if set := result.AttachmentSet; set != nil {
+			if _, _, err := visibleAttachmentSet(ctx, tx, scope, set.Ref); err != nil {
+				return command.Result{}, err
+			}
 		}
 		if err := repository.refreshMemoryReceipt(ctx, tx, scope, &result); err != nil {
 			return command.Result{}, err
@@ -167,6 +176,14 @@ func (repository *Repository) Execute(ctx context.Context, input command.Command
 		outcome, err = repository.applyCommand(ctx, tx, scope, input)
 	}
 	if err != nil {
+		return command.Result{}, err
+	}
+	if set := outcome.result.AttachmentSet; set != nil {
+		if _, _, err := visibleAttachmentSet(ctx, tx, scope, set.Ref); err != nil {
+			return command.Result{}, err
+		}
+	}
+	if err := retireChangedInteractionDeliveries(ctx, tx, scope.organizationID, outcome.result); err != nil {
 		return command.Result{}, err
 	}
 	if err := repository.reconcileWorkflowLaunches(ctx, tx, scope, launchProjects); err != nil {
@@ -784,6 +801,18 @@ func (repository *Repository) changePlatformMembership(ctx context.Context, tx p
 	}
 	var item entity.Membership
 	var membershipID, subjectID string
+	if input.Kind == command.ChangePlatformMembership || input.Kind == command.RemovePlatformMembership {
+		var err error
+		membershipID, subjectID, err = lockVersionedPlatformMembership(ctx, tx, scope.organizationID, payload.MembershipRef, input.Mutation.ExpectedVersion, &item)
+		if err != nil {
+			return commandOutcome{}, err
+		}
+	}
+	if item.Role == "OWNER" || payload.Role == "OWNER" {
+		if err := lockOwnerGrantAuthority(ctx, tx, scope); err != nil {
+			return commandOutcome{}, err
+		}
+	}
 	switch input.Kind {
 	case command.AddPlatformMembership:
 		if payload.UserRef == "" {
@@ -809,21 +838,13 @@ func (repository *Repository) changePlatformMembership(ctx context.Context, tx p
 			return commandOutcome{}, mapWriteError(err)
 		}
 	case command.ChangePlatformMembership:
-		var err error
-		membershipID, subjectID, err = lockVersionedPlatformMembership(ctx, tx, scope.organizationID, payload.MembershipRef, input.Mutation.ExpectedVersion, &item)
-		if err != nil {
-			return commandOutcome{}, err
-		}
-		if scope.role != "OWNER" && item.Role == "OWNER" {
-			return commandOutcome{}, errs.ErrForbidden
-		}
 		if subjectID == scope.actorID && (!payload.Active || payload.Role != item.Role) {
 			return commandOutcome{}, errs.ErrForbidden
 		}
 		if err := repository.protectLastOwner(ctx, tx, scope.organizationID, membershipID, item, payload.Role, payload.Active); err != nil {
 			return commandOutcome{}, err
 		}
-		err = tx.QueryRow(ctx, queryPlatformMembershipUpdate, pgx.StrictNamedArgs{
+		err := tx.QueryRow(ctx, queryPlatformMembershipUpdate, pgx.StrictNamedArgs{
 			"membership_id":    membershipID,
 			"organization_id":  scope.organizationID,
 			"expected_version": *input.Mutation.ExpectedVersion,
@@ -837,18 +858,13 @@ func (repository *Repository) changePlatformMembership(ctx context.Context, tx p
 			return commandOutcome{}, mapWriteError(err)
 		}
 	case command.RemovePlatformMembership:
-		var err error
-		membershipID, subjectID, err = lockVersionedPlatformMembership(ctx, tx, scope.organizationID, payload.MembershipRef, input.Mutation.ExpectedVersion, &item)
-		if err != nil {
-			return commandOutcome{}, err
-		}
-		if (scope.role != "OWNER" && item.Role == "OWNER") || subjectID == scope.actorID {
+		if subjectID == scope.actorID {
 			return commandOutcome{}, errs.ErrForbidden
 		}
 		if err := repository.protectLastOwner(ctx, tx, scope.organizationID, membershipID, item, item.Role, false); err != nil {
 			return commandOutcome{}, err
 		}
-		err = tx.QueryRow(ctx, queryPlatformMembershipDeactivate, pgx.StrictNamedArgs{
+		err := tx.QueryRow(ctx, queryPlatformMembershipDeactivate, pgx.StrictNamedArgs{
 			"membership_id":    membershipID,
 			"organization_id":  scope.organizationID,
 			"expected_version": *input.Mutation.ExpectedVersion,
@@ -966,7 +982,7 @@ func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope 
 	if runtimeKey == "" {
 		runtimeKey = repository.defaultRuntimeProfileKey()
 	}
-	runtime, err := resolveEnabledRuntime(ctx, tx, runtimeKey)
+	runtime, err := resolveEnabledRuntime(ctx, tx, scope.organizationID, scope.actorID, runtimeKey)
 	if err != nil {
 		return commandOutcome{}, err
 	}
@@ -1002,6 +1018,9 @@ func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope 
 		return commandOutcome{}, err
 	}
 	if err := repository.bootstrapAgentRuntime(ctx, tx, scope.organizationID, agentID, projectID, runtime, scope.actorID); err != nil {
+		if errors.Is(err, errs.ErrConflict) {
+			return commandOutcome{}, errs.ErrConflict
+		}
 		return commandOutcome{}, fmt.Errorf("bootstrap agent runtime configuration: %v: %w", err, errs.ErrUnavailable)
 	}
 	instructionRef, _ := newRef("ins")
@@ -1060,9 +1079,9 @@ func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope 
 // resolveEnabledRuntime читает enabled runtime profile selection, возвращая zero/NotFound при
 // отсутствии строки и zero/Unavailable при read failure. Ready помечает лишь этот catalog
 // selection и не является внешним provider probe.
-func resolveEnabledRuntime(ctx context.Context, tx pgx.Tx, ref string) (entity.RuntimeSelection, error) {
+func resolveEnabledRuntime(ctx context.Context, tx pgx.Tx, organizationID, actorID, ref string) (entity.RuntimeSelection, error) {
 	var runtime entity.RuntimeSelection
-	err := tx.QueryRow(ctx, queryCommandsResolveEnabledRuntimeProfile, ref).Scan(&runtime.Ref, &runtime.Name, &runtime.Provider, &runtime.Model, &runtime.RuntimeRevision)
+	err := tx.QueryRow(ctx, queryCommandsResolveEnabledRuntimeProfile, pgx.StrictNamedArgs{"organization_id": organizationID, "actor_id": actorID, "profile_ref": ref}).Scan(&runtime.Ref, &runtime.Name, &runtime.Provider, &runtime.Model, &runtime.RuntimeRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return entity.RuntimeSelection{}, errs.ErrNotFound
 	}
@@ -1417,6 +1436,19 @@ func (repository *Repository) changeAgentBinding(ctx context.Context, tx pgx.Tx,
 		return commandOutcome{}, errs.ErrVersionMismatch
 	}
 	if input.Kind == command.ChangeAgentGrant {
+		if !payload.Enabled {
+			if _, err := tx.Exec(ctx, queryCommandsChangeagentbindingRevokeIntegrationGrant, scope.organizationID, payload.BindingRef, payload.AgentRef); err != nil {
+				return commandOutcome{}, errs.ErrUnavailable
+			}
+		}
+		// После отзыва и перед повторным включением закрываем также старую очередь
+		// отключённого разрешения. Остальные разрешения подключения не меняются.
+		if err := repository.cancelInteractionIntents(ctx, tx, scope, "", payload.BindingRef); err != nil {
+			return commandOutcome{}, err
+		}
+		if err := retireInteractionDeliveries(ctx, tx, scope.organizationID, "", payload.BindingRef); err != nil {
+			return commandOutcome{}, err
+		}
 		if payload.Enabled {
 			if err := repository.requireNoninteractiveAgentGrantCredentials(ctx, tx, scope, projectID, payload.AgentRef, payload.BindingRef); err != nil {
 				return commandOutcome{}, err
@@ -1424,10 +1456,6 @@ func (repository *Repository) changeAgentBinding(ctx context.Context, tx pgx.Tx,
 			tag, err := tx.Exec(ctx, queryCommandsChangeagentbindingEnableIntegrationGrant, scope.organizationID, payload.BindingRef, payload.AgentRef)
 			if err != nil || tag.RowsAffected() != 1 {
 				return commandOutcome{}, errs.ErrNotFound
-			}
-		} else {
-			if _, err := tx.Exec(ctx, queryCommandsChangeagentbindingRevokeIntegrationGrant, scope.organizationID, payload.BindingRef, payload.AgentRef); err != nil {
-				return commandOutcome{}, errs.ErrUnavailable
 			}
 		}
 	} else if input.Kind == command.ChangeAgentCapability {

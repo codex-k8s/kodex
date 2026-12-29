@@ -72,7 +72,7 @@ func modelProbeInput(config runtimecontract.ModelProviderConfiguration, model ru
 		return "", nil, ErrInvalidInput
 	}
 	encoded, err := json.Marshal(input)
-	return config.BaseURL + path, encoded, err
+	return config.ProxyBaseURL() + path, encoded, err
 }
 
 // modelProbeText is the response content read for verification and discarded before returning.
@@ -205,6 +205,9 @@ func requestGatewayModelProbe(ctx context.Context, client modelCatalogHTTPClient
 		if errors.Is(err, context.DeadlineExceeded) {
 			return probeFailure(ctx, "TIMEOUT")
 		}
+		if runtimecontract.IsLocalModelProviderURL(config.BaseURL) {
+			return probeFailure(ctx, "NETWORK")
+		}
 		return catalogFailure(ctx, errors.New("gateway model probe request failed"))
 	}
 	if response == nil || response.Body == nil {
@@ -218,6 +221,14 @@ func requestGatewayModelProbe(ctx context.Context, client modelCatalogHTTPClient
 		return probeFailure(ctx, "TIMEOUT")
 	}
 	if response.StatusCode != http.StatusOK {
+		if runtimecontract.IsLocalModelProviderURL(config.BaseURL) {
+			if response.StatusCode >= 500 {
+				return probeFailure(ctx, "NETWORK")
+			}
+			if response.StatusCode != http.StatusBadRequest && response.StatusCode != http.StatusNotFound {
+				return probeFailure(ctx, "INVALID_REPLY")
+			}
+		}
 		return catalogFailure(ctx, errors.New("gateway model probe is unavailable"))
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, modelProbeMaximumResponseBytes+1))

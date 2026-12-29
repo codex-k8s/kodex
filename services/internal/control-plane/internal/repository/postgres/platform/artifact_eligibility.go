@@ -75,6 +75,20 @@ func projectArtifactResults(ctx context.Context, runner queryRunner, current sco
 			}
 		}
 	}
+	return projectArtifactReferences(ctx, runner, current, references, singles, artifacts)
+}
+
+// projectArtifactReferences checks each distinct file against the effective subject in one snapshot.
+// Callers must discard all output on error, including any partially filtered reference lists.
+// projectArtifactReferences сверяет каждый файл с правами действующего пользователя в одном снимке.
+// При ошибке вызывающий код отбрасывает всю выдачу, включая частично отфильтрованные списки.
+func projectArtifactReferences(ctx context.Context, runner queryRunner, current scope, references []*[]string, singles []*string, artifacts []**entity.Artifact) error {
+	return filterArtifactReferences(ctx, runner, current, references, singles, artifacts, false)
+}
+
+// filterArtifactReferences can restrict projected references to files whose bytes are currently available.
+// filterArtifactReferences позволяет оставлять только ссылки на файлы с действующим доступом к содержимому.
+func filterArtifactReferences(ctx context.Context, runner queryRunner, current scope, references []*[]string, singles []*string, artifacts []**entity.Artifact, requireDownload bool) error {
 	refs := make([]string, 0)
 	for _, values := range references {
 		refs = append(refs, (*values)...)
@@ -101,9 +115,9 @@ func projectArtifactResults(ctx context.Context, runner queryRunner, current sco
 	// reference. Это local lookup projection; immutable content admission и bound-agent visibility
 	// проверяются далее.
 	type eligibleArtifact struct {
-		version int64
-		actions []string
-		folder  string
+		version                    int64
+		actions                    []string
+		folder, run, session, node string
 	}
 	visible := make(map[string]eligibleArtifact, len(refs))
 	// Размер одного запроса ограничен независимо от числа ссылок в истории Run.
@@ -111,7 +125,7 @@ func projectArtifactResults(ctx context.Context, runner queryRunner, current sco
 		rows, err := runner.Query(ctx, queryArtifactEffectiveReferences, pgx.StrictNamedArgs{
 			"organization_id": current.organizationID, "actor_id": current.actorID, "authority_project": current.authorityProjectID,
 			"artifact_refs":   refs[start:min(start+256, len(refs))],
-			"include_actions": len(artifacts) != 0,
+			"include_actions": requireDownload || len(artifacts) != 0,
 		})
 		if err != nil {
 			return errs.ErrUnavailable
@@ -120,12 +134,14 @@ func projectArtifactResults(ctx context.Context, runner queryRunner, current sco
 			var ref, lifecycle, scan string
 			var item eligibleArtifact
 			var permissions []string
-			if err := rows.Scan(&ref, &item.version, &lifecycle, &scan, &permissions, &item.folder); err != nil {
+			if err := rows.Scan(&ref, &item.version, &lifecycle, &scan, &permissions, &item.folder, &item.run, &item.session, &item.node); err != nil {
 				rows.Close()
 				return errs.ErrUnavailable
 			}
 			item.actions = permittedArtifactActions(scan, lifecycle, func(permission string) bool { return contains(permissions, permission) })
-			visible[ref] = item
+			if !requireDownload || contains(item.actions, "DOWNLOAD") {
+				visible[ref] = item
+			}
 		}
 		err = rows.Err()
 		rows.Close()
@@ -157,15 +173,18 @@ func projectArtifactResults(ctx context.Context, runner queryRunner, current sco
 			continue
 		}
 		(*artifact).NextActions = []string{}
-		// Never carry an old result path across a revision change or loss of run access.
-		// При смене версии или отзыве доступа к запуску прежний путь результата не выдаём.
-		if (*artifact).RunRef != "" {
-			(*artifact).FolderPath = ""
+		// Recheck all execution references and the result path against the same snapshot.
+		// Повторно проверяем все ссылки на исполнение и путь результата в одном снимке.
+		file := *artifact
+		if file.RunRef != "" || file.SessionRef != "" || file.NodeRef != "" {
+			file.FolderPath = ""
 		}
-		if (*artifact).Version == item.version {
-			(*artifact).NextActions = slices.Clone(item.actions)
-			if (*artifact).RunRef != "" {
-				(*artifact).FolderPath = item.folder
+		file.RunRef, file.SessionRef, file.NodeRef = "", "", ""
+		if file.Version == item.version {
+			file.NextActions = slices.Clone(item.actions)
+			if item.run != "" {
+				file.RunRef, file.SessionRef, file.NodeRef = item.run, item.session, item.node
+				file.FolderPath = item.folder
 			}
 		}
 		if err := projectArtifactRevisionEligibility(ctx, runner, current, *artifact); err != nil {

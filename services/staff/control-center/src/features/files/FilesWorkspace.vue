@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { sameSnapshotValue } from "@/shared/lib/snapshot-equality";
+import { supportViewRef } from "@/shared/api/support-context";
 import {
   readPreviewText,
   type PreviewText,
@@ -22,6 +24,7 @@ import {
   nextTick,
   onBeforeUnmount,
   onMounted,
+  onServerPrefetch,
   ref,
   shallowRef,
   useId,
@@ -85,6 +88,12 @@ import {
   type FileTab,
   type UploadQueueItem,
 } from "@/features/files/model";
+import {
+  onSupportFilesResume,
+  onSupportFilesVerified,
+  readVisiblePages,
+  useArtifactCatalogRevision,
+} from "./artifact-catalog-revision";
 import { usePlatformStore } from "@/features/platform/store";
 import type {
   Artifact,
@@ -92,15 +101,18 @@ import type {
   ArtifactImpact,
 } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
+import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import {
+  type AsyncEntityLoadRequest,
   useAsyncEntityCollection,
   useCursorInfiniteScroll,
 } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 
+const supportReadOnly = Boolean(supportViewRef());
 const props = defineProps<{
   projectRef: string;
   mode: FileCollectionMode;
@@ -238,61 +250,78 @@ const sourceOptions = computed(() =>
   artifactSourcesForTab(collectionTab.value),
 );
 
-const collection = useAsyncEntityCollection(
-  async (request) => {
-    const cacheCompatible =
-      !props.folder && !trashMode.value && !request.query.trim();
-    const page = await loadArtifactPage(
-      props.projectRef,
-      request,
-      cacheCompatible
-        ? { lifecycleState: "ACTIVE", allSources: true }
-        : {
-            projectFolder: props.folder,
-            lifecycleState: trashMode.value ? "DELETED" : "ACTIVE",
-            ...(trashMode.value && source.value === "ALL"
-              ? { allSources: true as const }
-              : {
-                  sourceKinds: artifactSourceKinds(
-                    collectionTab.value,
-                    source.value,
-                  ),
-                }),
-            ...(kind.value === "ALL" ? {} : { type: kind.value }),
-            ...(scanState.value === "ALL"
-              ? {}
-              : { scanState: scanState.value }),
-          },
-    );
-    return cacheCompatible
-      ? {
-          items: page.items.filter((item) =>
-            matchesArtifactFilters(item.artifact, {
-              kind: kind.value,
-              scanState: scanState.value,
-              source: source.value,
-              tab: collectionTab.value,
-            }),
-          ),
-          nextCursor: page.nextCursor,
-        }
-      : page;
-  },
-  { debounceMs: 500, immediate: false, pageSize },
-);
+async function readPage(request: AsyncEntityLoadRequest) {
+  const cacheCompatible =
+    !supportReadOnly &&
+    !props.folder &&
+    !trashMode.value &&
+    !request.query.trim();
+  const page = await loadArtifactPage(
+    props.projectRef,
+    request,
+    cacheCompatible
+      ? { lifecycleState: "ACTIVE", allSources: true }
+      : {
+          projectFolder: props.folder,
+          lifecycleState: trashMode.value ? "DELETED" : "ACTIVE",
+          ...(trashMode.value && source.value === "ALL"
+            ? { allSources: true as const }
+            : {
+                sourceKinds: artifactSourceKinds(
+                  collectionTab.value,
+                  source.value,
+                ),
+              }),
+          ...(kind.value === "ALL" ? {} : { type: kind.value }),
+          ...(scanState.value === "ALL" ? {} : { scanState: scanState.value }),
+        },
+  );
+  return cacheCompatible
+    ? {
+        items: page.items.filter((item) =>
+          matchesArtifactFilters(item.artifact, {
+            kind: kind.value,
+            scanState: scanState.value,
+            source: source.value,
+            tab: collectionTab.value,
+          }),
+        ),
+        nextCursor: page.nextCursor,
+      }
+    : page;
+}
+const collection = useAsyncEntityCollection(readPage, {
+  debounceMs: 500,
+  immediate: false,
+  pageSize,
+});
 const {
   error: loadError,
   hasMore,
   initialLoading,
-  items,
+  items: catalogItems,
   loadMore,
   loadingMore,
   query,
-  total,
+  total: catalogTotal,
   refresh: resetCollection,
   refreshPreservingItems: refresh,
   applySnapshot,
 } = collection;
+
+// Старая запись могла сохраниться с момента, когда доступ ещё был у пользователя.
+// До чтения прямой ссылки скрываем и карточку, и совпадающую строку списка.
+const unverified = ref(new Set<string>());
+const items = computed(() =>
+  unverified.value.size
+    ? catalogItems.value.filter((item) => !unverified.value.has(item.id))
+    : catalogItems.value,
+);
+const total = computed(() =>
+  items.value.length === catalogItems.value.length
+    ? catalogTotal.value
+    : undefined,
+);
 
 function artifactListItem(artifact: Artifact): ArtifactListItem {
   return {
@@ -304,7 +333,8 @@ function artifactListItem(artifact: Artifact): ArtifactListItem {
 }
 
 function applyRealtimeSnapshot(): boolean {
-  if (props.folder || trashMode.value || query.value.trim()) return false;
+  if (supportReadOnly || props.folder || trashMode.value || query.value.trim())
+    return false;
   const snapshot = platform.realtimeSnapshot("ARTIFACT", props.projectRef);
   if (!snapshot) return false;
   applySnapshot({
@@ -325,17 +355,9 @@ function applyRealtimeSnapshot(): boolean {
   return true;
 }
 
-const artifactRealtimeRevision = computed(() => {
-  const snapshot = platform.realtimeSnapshot("ARTIFACT", props.projectRef);
-  return [
-    snapshot?.scopeKey ?? "",
-    snapshot?.nextPageToken ?? "",
-    ...Object.values(platform.artifacts)
-      .filter((artifact) => artifact.projectRef === props.projectRef)
-      .sort((left, right) => left.ref.localeCompare(right.ref))
-      .map((artifact) => `${artifact.ref}:${String(artifact.version)}`),
-  ].join("|");
-});
+const artifactRealtimeRevision = useArtifactCatalogRevision(
+  () => props.projectRef,
+);
 watch(
   () => items.value.length,
   (count) => {
@@ -347,6 +369,7 @@ watch(
 const project = computed(() => platform.projects[props.projectRef]);
 const canUpload = computed(
   () =>
+    !supportReadOnly &&
     project.value?.nextActions.includes("UPLOAD_ARTIFACT") &&
     (!props.folder || writable.value),
 );
@@ -418,23 +441,165 @@ function persistList() {
   saved.value = params.toString();
 }
 
+const verifiedFile = shallowRef<Artifact>();
 const selectedArtifact = computed(() => {
+  if (unverified.value.has(selectedRef.value)) return undefined;
   const artifact =
-    platform.artifacts[selectedRef.value] ??
+    (supportReadOnly
+      ? verifiedFile.value
+      : platform.artifacts[selectedRef.value]) ??
     loadedArtifacts.value.find((item) => item.ref === selectedRef.value);
   return artifact?.projectRef === props.projectRef &&
     artifact.lifecycleState === (trashMode.value ? "DELETED" : "ACTIVE")
     ? artifact
     : undefined;
 });
+let exactRead: Promise<void> | undefined;
+const supportResume = ref(0);
+let supportCatalogRequest: AbortController | undefined;
+let supportFileRequest: AbortController | undefined;
+function cancelSupportFileRead() {
+  supportFileRequest?.abort();
+  supportFileRequest = undefined;
+  verifiedFile.value = undefined;
+}
+
+async function verifySupportFile() {
+  const value = selectedRef.value;
+  if (!value || supportFileRequest || unverified.value.has(value)) return;
+  const request = new AbortController();
+  supportFileRequest = request;
+  try {
+    const artifact = await platform.readArtifact(
+      value,
+      request.signal,
+      props.projectRef,
+    );
+    if (request.signal.aborted) return;
+    checkFile(artifact, value);
+    // Сохраняем ссылку, чтобы история версий не вернулась к первой странице.
+    verifiedFile.value = sameSnapshotValue(selectedArtifact.value, artifact)
+      ? selectedArtifact.value
+      : artifact;
+    if (
+      previewArtifact.value?.ref === value &&
+      artifactContentKey(artifact) !== artifactContentKey(previewArtifact.value)
+    )
+      closePreview();
+  } catch (error) {
+    if (request.signal.aborted) return;
+    // Отказ точного чтения важнее даже запоздавшего ответа списка.
+    unverified.value.add(value);
+    if (previewArtifact.value?.ref === value) closePreview();
+    selectedRef.value = "";
+    operationProblem.value = asProblem(error);
+  } finally {
+    if (supportFileRequest === request) supportFileRequest = undefined;
+  }
+}
+
+async function verifySupportCatalog() {
+  if (
+    supportCatalogRequest ||
+    initialLoading.value ||
+    loadingMore.value ||
+    !catalogItems.value.length
+  )
+    return;
+  const request = new AbortController();
+  supportCatalogRequest = request;
+  try {
+    const page = await readVisiblePages(
+      catalogItems.value.length,
+      request.signal,
+      (cursor, size) =>
+        readPage({
+          query: query.value,
+          cursor,
+          pageSize: size,
+          signal: request.signal,
+        }),
+    );
+    if (request.signal.aborted) return;
+    if (
+      catalogTotal.value !== page.total ||
+      collection.nextCursor.value !== (page.nextCursor ?? null) ||
+      !sameSnapshotValue(catalogItems.value, page.items)
+    )
+      applySnapshot(page);
+  } catch (error) {
+    if (request.signal.aborted) return;
+    collection.cancel(true);
+    loadError.value = error;
+  } finally {
+    if (supportCatalogRequest === request) supportCatalogRequest = undefined;
+  }
+}
+
+function cancelSupportCatalogRead() {
+  supportCatalogRequest?.abort();
+  supportCatalogRequest = undefined;
+}
+if (supportReadOnly) {
+  watch(
+    [
+      initialLoading,
+      loadingMore,
+      catalogItems,
+      () => props.projectRef,
+      () => props.folder,
+    ],
+    cancelSupportCatalogRead,
+    { flush: "sync" },
+  );
+  watch(
+    [selectedRef, () => props.projectRef, () => props.mode, supportResume],
+    () => {
+      cancelSupportFileRead();
+      if (
+        previewArtifact.value &&
+        previewArtifact.value.ref !== selectedRef.value
+      )
+        closePreview();
+    },
+    { flush: "sync" },
+  );
+  onSupportFilesVerified(() => {
+    void verifySupportFile();
+    void verifySupportCatalog();
+    refreshFolders(true);
+  });
+  onSupportFilesResume(() => {
+    closePreview();
+    resetCollection();
+    supportResume.value++;
+    refreshFolders();
+  });
+  onBeforeUnmount(() => {
+    cancelSupportFileRead();
+    cancelSupportCatalogRead();
+  });
+}
+function checkFile(artifact: Artifact, value: string) {
+  if (
+    artifact.ref !== value ||
+    artifact.projectRef !== props.projectRef ||
+    artifact.lifecycleState !== (trashMode.value ? "DELETED" : "ACTIVE")
+  )
+    throw new Error("Artifact deep-link eligibility mismatch");
+}
+onServerPrefetch(async () => {
+  await exactRead;
+});
 watch(
-  () => props.initialArtifactRef,
-  (value, _previous, onCleanup) => {
+  [() => props.initialArtifactRef, supportResume],
+  ([value], _previous, onCleanup) => {
     selectedRef.value = value ?? "";
     if (!value) return;
+    unverified.value.add(value);
     const controller = new AbortController();
     onCleanup(() => controller.abort());
-    void (async () => {
+    exactRead = (async () => {
       try {
         const artifact = await platform.readArtifact(
           value,
@@ -442,12 +607,9 @@ watch(
           props.projectRef,
         );
         if (controller.signal.aborted || selectedRef.value !== value) return;
-        if (
-          artifact.ref !== value ||
-          artifact.projectRef !== props.projectRef ||
-          artifact.lifecycleState !== (trashMode.value ? "DELETED" : "ACTIVE")
-        )
-          throw new Error("Artifact deep-link eligibility mismatch");
+        checkFile(artifact, value);
+        if (supportReadOnly) verifiedFile.value = artifact;
+        unverified.value.delete(value);
         if (props.folder) {
           const path = projectDirectory(props.projectRef, artifact.folderPath)
             ? artifact.folderPath
@@ -456,12 +618,13 @@ watch(
         }
       } catch (error) {
         if (controller.signal.aborted || selectedRef.value !== value) return;
+        if (previewArtifact.value?.ref === value) closePreview();
         selectedRef.value = "";
         operationProblem.value = asProblem(error);
       }
     })();
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 // Переход из структуры проекта должен приводить к карточке даже за длинным
 // списком. Обновления из realtime не перехватывают фокус повторно.
@@ -567,7 +730,9 @@ const custom = computed(() =>
         delete: "Move to trash",
         deleteDescription:
           "The file will stop being available to new runs and can be restored for 30 days.",
-        dropFiles: "Drop files to upload",
+        dropFiles: props.folder
+          ? "Drop files to share with the project"
+          : "Drop files to upload privately",
         emptyTrash: "Empty trash",
         failed: "Upload failed",
         grid: "Grid",
@@ -607,7 +772,7 @@ const custom = computed(() =>
         selected: "Selected",
         sequentialHint:
           "Files are processed one by one. A failure does not roll back successful operations and is reported separately.",
-        uploadMore: "Upload",
+        uploadMore: props.folder ? "Upload to project" : "Upload privately",
         uploading: "Uploading",
         uploadQueue: "Upload queue",
         viewFilter: "Collection",
@@ -682,7 +847,9 @@ const custom = computed(() =>
         delete: "В корзину",
         deleteDescription:
           "Файл перестанет выдаваться новым запускам, но его можно будет восстановить в течение 30 дней.",
-        dropFiles: "Перетащите файлы для загрузки",
+        dropFiles: props.folder
+          ? "Перетащите файлы в общую папку проекта"
+          : "Перетащите файлы для личной загрузки",
         emptyTrash: "Очистить корзину",
         failed: "Не удалось загрузить",
         grid: "Сетка",
@@ -722,7 +889,7 @@ const custom = computed(() =>
         selected: "Выбрано",
         sequentialHint:
           "Файлы обрабатываются последовательно. Ошибка одного файла не отменяет успешные операции и показывается отдельно.",
-        uploadMore: "Загрузить",
+        uploadMore: props.folder ? "Загрузить в проект" : "Загрузить для себя",
         uploading: "Загружается",
         uploadQueue: "Очередь загрузки",
         viewFilter: "Раздел",
@@ -779,7 +946,11 @@ const custom = computed(() =>
 watch(
   filteredArtifacts,
   (artifacts) => {
-    if (selectedRef.value && selectedRef.value === props.initialArtifactRef)
+    if (
+      selectedRef.value &&
+      (selectedRef.value === props.initialArtifactRef ||
+        (supportReadOnly && selectedRef.value === previewArtifact.value?.ref))
+    )
       return;
     if (initialLoading.value && artifacts.length === 0) return;
     if (!artifacts.some((artifact) => artifact.ref === selectedRef.value))
@@ -799,8 +970,10 @@ watch(query, (value) => {
   if (!value.trim()) applyRealtimeSnapshot();
 });
 watch(artifactRealtimeRevision, () => {
-  if (props.folder) refresh();
-  else applyRealtimeSnapshot();
+  if (supportReadOnly) return;
+  // Результаты поиска и папки имеют собственную выдачу. Старые строки
+  // и предпросмотр нужно убрать до повторного чтения с текущими правами.
+  if (!applyRealtimeSnapshot()) resetCollection();
 });
 watch(
   () => props.mode,
@@ -819,7 +992,7 @@ const infiniteScrollContext = computed(() =>
     scanState.value,
     source.value,
     query.value,
-    artifactRealtimeRevision.value,
+    supportReadOnly ? "" : artifactRealtimeRevision.value,
   ]),
 );
 useCursorInfiniteScroll({
@@ -929,9 +1102,7 @@ async function uploadQueueItem(item: UploadQueueItem): Promise<void> {
   });
   try {
     const artifact = await uploadArtifactItem(props.projectRef, item.file, {
-      ...(props.folder && props.folder !== filesPath.value
-        ? { folderPath: props.folder }
-        : {}),
+      ...(props.folder ? { folderPath: props.folder } : {}),
       signal: controller.signal,
       onProgress: (progress) => {
         const queued = uploadQueue.value.find(
@@ -1032,18 +1203,99 @@ function clearFinishedUploads(): void {
   );
 }
 
+// Для уже отправленной команды решение принимает сервер. При смене видимости
+// отменяем подготовку и скрываем имена, в том числе в запоздалых квитанциях.
+let lifecycleRead: AbortController | undefined;
+let visibilityGeneration = 0;
+function clearLifecycle() {
+  visibilityGeneration++;
+  lifecycleRead?.abort();
+  lifecycleDialog.value = undefined;
+  bulkDialog.value = undefined;
+  bulkReceipts.value = [];
+}
+watch(
+  [
+    artifactRealtimeRevision,
+    () => props.projectRef,
+    () => props.mode,
+    () => props.folder,
+    query,
+    collectionTab,
+    kind,
+    scanState,
+    source,
+  ],
+  clearLifecycle,
+  { flush: "sync" },
+);
+// При ручном обновлении страницы списка может не быть события.
+watch(
+  items,
+  (current, previous) => {
+    if (
+      !lifecycleRead &&
+      !lifecycleDialog.value &&
+      !bulkDialog.value &&
+      !bulkReceipts.value.length
+    )
+      return;
+    const versions = new Map(
+      current.map(({ artifact }) => [artifact.ref, artifact.version]),
+    );
+    if (
+      previous.some(
+        ({ artifact }) => versions.get(artifact.ref) !== artifact.version,
+      )
+    )
+      clearLifecycle();
+  },
+  { flush: "sync" },
+);
+
+function hideDeniedFile(artifact: Artifact, problem: AppProblem): boolean {
+  if (![401, 403, 404].includes(problem.status)) return false;
+  clearLifecycle();
+  unverified.value.add(artifact.ref);
+  if (previewArtifact.value?.ref === artifact.ref) closePreview();
+  operationProblem.value = problem;
+  return true;
+}
+
+async function prepareLifecycle(
+  prepare: (signal: AbortSignal) => Promise<void>,
+) {
+  if (disposed || supportReadOnly || contentBusy.value) return;
+  const request = new AbortController();
+  lifecycleRead = request;
+  contentBusy.value = true;
+  operationProblem.value = undefined;
+  validationMessage.value = "";
+  try {
+    await prepare(request.signal);
+  } catch (error) {
+    if (!request.signal.aborted) operationProblem.value = asProblem(error);
+  } finally {
+    lifecycleRead = undefined;
+    contentBusy.value = false;
+  }
+}
 async function resolveLifecycleState(
   artifact: Artifact,
   action: ArtifactLifecycleAction,
+  signal: AbortSignal,
 ): Promise<ArtifactLifecycleState> {
   if (action === "RESTORE") return artifactLifecycleState(artifact, action);
   try {
     return artifactLifecycleState(
       artifact,
       action,
-      await loadArtifactImpact(artifact, action),
+      await loadArtifactImpact(artifact, action, signal),
     );
-  } catch {
+  } catch (error) {
+    signal.throwIfAborted();
+    const problem = asProblem(error);
+    if (hideDeniedFile(artifact, problem)) throw problem;
     return artifactLifecycleState(artifact, action);
   }
 }
@@ -1056,17 +1308,11 @@ async function openLifecycleDialog(
     validationMessage.value = custom.value.actionUnavailable;
     return;
   }
-  contentBusy.value = true;
-  validationMessage.value = "";
-  try {
-    lifecycleDialog.value = {
-      action,
-      artifact,
-      state: await resolveLifecycleState(artifact, action),
-    };
-  } finally {
-    contentBusy.value = false;
-  }
+  await prepareLifecycle(async (signal) => {
+    const state = await resolveLifecycleState(artifact, action, signal);
+    signal.throwIfAborted();
+    lifecycleDialog.value = { action, artifact, state };
+  });
 }
 
 function lifecycleBlockLabel(
@@ -1095,26 +1341,24 @@ function toggleAllVisible(): void {
   selectedRefs.value = [...refs];
 }
 
-async function resolveBulkLifecycle(
+async function prepareBulk(
   artifacts: readonly Artifact[],
-  action: Extract<ArtifactTrashBulkAction, "DELETE" | "RESTORE" | "PURGE">,
-): Promise<
-  | {
-      available: true;
-      artifacts: Artifact[];
-      impacts: Record<string, ArtifactImpact>;
-    }
-  | { available: false; artifact: Artifact; state: ArtifactLifecycleState }
-> {
-  const permitted: Artifact[] = [];
+  action: ArtifactTrashBulkAction,
+  signal: AbortSignal,
+): Promise<void> {
+  const command = action === "EMPTY" ? "PURGE" : action;
   const impacts: Record<string, ArtifactImpact> = {};
   for (const artifact of artifacts) {
-    const state = await resolveLifecycleState(artifact, action);
-    if (!state.available) return { artifact, available: false, state };
-    permitted.push(artifact);
+    const state = await resolveLifecycleState(artifact, command, signal);
+    signal.throwIfAborted();
+    if (!state.available) {
+      lifecycleDialog.value = { action: command, artifact, state };
+      return;
+    }
     if (state.impact) impacts[artifact.ref] = state.impact;
   }
-  return { artifacts: permitted, available: true, impacts };
+  bulkReceipts.value = [];
+  bulkDialog.value = { action, artifacts: [...artifacts], impacts };
 }
 
 async function openSelectedBulk(
@@ -1124,30 +1368,10 @@ async function openSelectedBulk(
     artifactLifecycleAnnounced(artifact, action),
   );
   if (artifacts.length === 0) return;
-  contentBusy.value = true;
-  try {
-    const result = await resolveBulkLifecycle(artifacts, action);
-    if (!result.available) {
-      lifecycleDialog.value = {
-        action,
-        artifact: result.artifact,
-        state: result.state,
-      };
-      return;
-    }
-    bulkReceipts.value = [];
-    bulkDialog.value = {
-      action,
-      artifacts: result.artifacts,
-      impacts: result.impacts,
-    };
-  } finally {
-    contentBusy.value = false;
-  }
+  await prepareLifecycle((signal) => prepareBulk(artifacts, action, signal));
 }
 
-async function loadEntireTrash(): Promise<Artifact[]> {
-  const controller = new AbortController();
+async function loadEntireTrash(signal: AbortSignal): Promise<Artifact[]> {
   const artifacts: Artifact[] = [];
   const seenCursors = new Set<string>();
   let cursor: string | undefined;
@@ -1157,12 +1381,13 @@ async function loadEntireTrash(): Promise<Artifact[]> {
     if (cursor) seenCursors.add(cursor);
     const page = await loadArtifactPage(
       props.projectRef,
-      { cursor, query: "", signal: controller.signal },
+      { cursor, query: "", signal },
       {
         allSources: true,
         lifecycleState: "DELETED",
       },
     );
+    signal.throwIfAborted();
     artifacts.push(...page.items.map((item) => item.artifact));
     cursor = page.nextCursor ?? undefined;
   } while (cursor);
@@ -1170,60 +1395,68 @@ async function loadEntireTrash(): Promise<Artifact[]> {
 }
 
 async function openEmptyTrash(): Promise<void> {
-  contentBusy.value = true;
-  operationProblem.value = undefined;
-  try {
-    const artifacts = (await loadEntireTrash()).filter((artifact) =>
+  await prepareLifecycle(async (signal) => {
+    const trash = await loadEntireTrash(signal);
+    signal.throwIfAborted();
+    const artifacts = trash.filter((artifact) =>
       artifactLifecycleAnnounced(artifact, "PURGE"),
     );
-    if (artifacts.length > 0) {
-      const result = await resolveBulkLifecycle(artifacts, "PURGE");
-      if (!result.available) {
-        lifecycleDialog.value = {
-          action: "PURGE",
-          artifact: result.artifact,
-          state: result.state,
-        };
-        return;
-      }
-      bulkReceipts.value = [];
-      bulkDialog.value = {
-        action: "EMPTY",
-        artifacts: result.artifacts,
-        impacts: result.impacts,
-      };
-    } else validationMessage.value = custom.value.actionUnavailable;
-  } catch (error) {
-    operationProblem.value = asProblem(error);
-  } finally {
-    contentBusy.value = false;
+    if (artifacts.length) await prepareBulk(artifacts, "EMPTY", signal);
+    else validationMessage.value = custom.value.actionUnavailable;
+  });
+}
+
+async function applyLifecycle(
+  artifact: Artifact,
+  action: ArtifactTrashBulkAction,
+  impact: ArtifactImpact | undefined,
+  generation: number,
+) {
+  let updated: Artifact | undefined;
+  if (action === "RESTORE") updated = await restoreArtifactItem(artifact);
+  else {
+    if (!impact) throw new Error("Artifact impact is unavailable");
+    if (action === "DELETE")
+      updated = await deleteArtifactItem(artifact, impact);
+    else await purgeArtifactItem(artifact, impact);
   }
+  if (generation !== visibilityGeneration) return;
+  if (updated) replaceArtifact(updated);
+  else collection.remove(artifact.ref);
 }
 
 async function confirmBulkOperation(): Promise<void> {
   const operation = bulkDialog.value;
-  if (!operation) return;
+  if (!operation || contentBusy.value) return;
+  const generation = visibilityGeneration;
+  const owner = ownerRequestSignal();
+  const project = props.projectRef;
+  bulkDialog.value = undefined;
   contentBusy.value = true;
   operationProblem.value = undefined;
   try {
-    bulkReceipts.value = await mutateArtifactsSequentially(
+    const receipts = await mutateArtifactsSequentially(
       operation.artifacts,
       async (artifact) => {
-        const impact = operation.impacts[artifact.ref];
-        if (operation.action === "DELETE") {
-          if (!impact) throw new Error("Artifact delete impact is unavailable");
-          replaceArtifact(await deleteArtifactItem(artifact, impact));
-        } else if (operation.action === "RESTORE")
-          replaceArtifact(await restoreArtifactItem(artifact));
-        else {
-          if (!impact) throw new Error("Artifact purge impact is unavailable");
-          await purgeArtifactItem(artifact, impact);
-          collection.remove(artifact.ref);
-        }
+        // Каждая команда отправляется отдельно. Следующая не наследует
+        // сеанс пользователя, вошедшего во время предыдущего запроса.
+        owner.throwIfAborted();
+        if (disposed || project !== props.projectRef)
+          throw new Error("Artifact operation scope changed");
+        await applyLifecycle(
+          artifact,
+          operation.action,
+          operation.impacts[artifact.ref],
+          generation,
+        );
       },
     );
-    bulkDialog.value = undefined;
-    selectedRefs.value = bulkReceipts.value
+    if (generation !== visibilityGeneration || owner.aborted) return;
+    for (const receipt of receipts)
+      if (receipt.problem) hideDeniedFile(receipt.artifact, receipt.problem);
+    if (generation !== visibilityGeneration) return;
+    bulkReceipts.value = receipts;
+    selectedRefs.value = receipts
       .filter((receipt) => receipt.status === "FAILED")
       .map((receipt) => receipt.artifact.ref);
     selectedRef.value = "";
@@ -1234,33 +1467,30 @@ async function confirmBulkOperation(): Promise<void> {
 
 async function confirmLifecycleOperation(): Promise<void> {
   const operation = lifecycleDialog.value;
-  if (!operation?.state.available) {
+  if (contentBusy.value || !operation) return;
+  if (!operation.state.available) {
     validationMessage.value = custom.value.actionUnavailable;
     lifecycleDialog.value = undefined;
     return;
   }
+  const generation = visibilityGeneration;
   contentBusy.value = true;
   operationProblem.value = undefined;
   validationMessage.value = "";
   try {
-    if (operation.action === "DELETE") {
-      if (!operation.state.impact)
-        throw new Error("Artifact delete impact is unavailable");
-      replaceArtifact(
-        await deleteArtifactItem(operation.artifact, operation.state.impact),
-      );
-    } else if (operation.action === "RESTORE")
-      replaceArtifact(await restoreArtifactItem(operation.artifact));
-    else {
-      if (!operation.state.impact)
-        throw new Error("Artifact purge impact is unavailable");
-      await purgeArtifactItem(operation.artifact, operation.state.impact);
-      collection.remove(operation.artifact.ref);
-    }
+    await applyLifecycle(
+      operation.artifact,
+      operation.action,
+      operation.state.impact,
+      generation,
+    );
     selectedRef.value = "";
     lifecycleDialog.value = undefined;
   } catch (error) {
-    operationProblem.value = asProblem(error);
+    if (generation !== visibilityGeneration) return;
+    const problem = asProblem(error);
+    if (!hideDeniedFile(operation.artifact, problem))
+      operationProblem.value = problem;
   } finally {
     contentBusy.value = false;
   }
@@ -1302,9 +1532,14 @@ watch(
       props.projectRef,
       props.mode,
       artifactContentKey(file),
-      artifactContentKey(platform.artifacts[file.ref]),
       artifactContentKey(
-        loadedArtifacts.value.find((item) => item.ref === file.ref),
+        supportReadOnly ? undefined : platform.artifacts[file.ref],
+      ),
+      artifactContentKey(
+        // Новая строка могла сдвинуть файл за край страницы. В режиме
+        // просмотра его доступность отдельно подтверждает точное чтение.
+        catalogItems.value.find((item) => item.id === file.ref)?.artifact ??
+          (supportReadOnly ? file : undefined),
       ),
     ]);
   },
@@ -1365,7 +1600,8 @@ async function openPreview(artifact: Artifact): Promise<void> {
   } catch (error) {
     if (request.signal.aborted) return;
     operationProblem.value = asProblem(error);
-    previewUnavailable.value = true;
+    if ([401, 403, 404].includes(operationProblem.value.status)) closePreview();
+    else previewUnavailable.value = true;
   } finally {
     if (previewRequest === request) contentBusy.value = false;
   }
@@ -1411,6 +1647,7 @@ onMounted(() => {
   if (!applyRealtimeSnapshot()) refresh();
 });
 onBeforeUnmount(() => {
+  clearLifecycle();
   if (props.folder) persistList();
   disposed = true;
   for (const controller of uploadControllers.values()) controller.abort();
@@ -1571,7 +1808,7 @@ onBeforeUnmount(() => {
     <ProblemNotice
       v-if="folderFailure"
       :problem="folderFailure"
-      @retry="refreshFolders"
+      @retry="refreshFolders()"
     />
     <Teleport to="body"
       ><ModalDialog
@@ -1686,7 +1923,7 @@ onBeforeUnmount(() => {
     </section>
 
     <section
-      v-if="trashMode || selectedArtifacts.length > 0"
+      v-if="!supportReadOnly && (trashMode || selectedArtifacts.length > 0)"
       :class="trashMode ? 'trash-toolbar' : 'selection-toolbar'"
     >
       <div>
@@ -1863,12 +2100,13 @@ onBeforeUnmount(() => {
               :key="artifact.ref"
               class="file-collection-item"
               :class="{
-                'file-collection-item--selectable': true,
+                'file-collection-item--selectable': !supportReadOnly,
               }"
               role="listitem"
               :data-artifact-ref="artifact.ref"
             >
               <label
+                v-if="!supportReadOnly"
                 class="file-collection-item__select"
                 :aria-label="`${custom.selected}: ${artifact.fileName}`"
               >
@@ -1961,6 +2199,7 @@ onBeforeUnmount(() => {
                   <Download :size="16" aria-hidden="true" />
                 </button>
                 <button
+                  v-if="!supportReadOnly"
                   class="icon-button"
                   :class="{
                     'file-collection-item__lifecycle--danger': !trashMode,
@@ -1995,7 +2234,7 @@ onBeforeUnmount(() => {
                   <Trash2 v-else :size="16" aria-hidden="true" />
                 </button>
                 <button
-                  v-if="trashMode"
+                  v-if="!supportReadOnly && trashMode"
                   class="icon-button file-collection-item__lifecycle--danger"
                   type="button"
                   :disabled="
@@ -2125,6 +2364,7 @@ onBeforeUnmount(() => {
             {{ $t("common.download") }}
           </button>
           <button
+            v-if="!supportReadOnly"
             class="button file-details__lifecycle"
             :class="trashMode ? '' : 'button--danger'"
             type="button"
@@ -2155,7 +2395,7 @@ onBeforeUnmount(() => {
             {{ trashMode ? custom.restore : custom.delete }}
           </button>
           <button
-            v-if="trashMode"
+            v-if="!supportReadOnly && trashMode"
             class="button button--danger file-details__lifecycle"
             type="button"
             :disabled="
@@ -2181,6 +2421,7 @@ onBeforeUnmount(() => {
       :document-body="previewDocument"
       :labels="custom.preview"
       :delete-label="trashMode ? custom.restore : custom.delete"
+      :no-lifecycle="supportReadOnly"
       :lifecycle-action="trashMode ? 'RESTORE' : 'DELETE'"
       :lifecycle-available="
         !lifecycleBlockLabel(previewArtifact, trashMode ? 'RESTORE' : 'DELETE')

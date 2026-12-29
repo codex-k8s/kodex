@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"time"
 
@@ -18,6 +19,14 @@ import (
 // сохраняемого namespace, затем удаляет runtime перед system с UID и resource version
 // preconditions и проверяет сохранённые identities после каждой цели.
 func (k *Kubernetes) Reset(ctx context.Context) error {
+	return k.ResetReviewed(ctx, "", nil)
+}
+
+// ResetReviewed renders only namespace identities and target versions for review or checks
+// their approved digest before the first deletion. Preview never issues a write.
+// ResetReviewed показывает только идентификаторы пространств имён и версии целей либо проверяет
+// их согласованный отпечаток перед первым удалением. Предпросмотр всегда выполняется без записи.
+func (k *Kubernetes) ResetReviewed(ctx context.Context, expected string, preview io.Writer) error {
 	system, err := k.Client.CoreV1().Namespaces().Get(ctx, "kodex-system", metav1.GetOptions{})
 	if err != nil {
 		return ErrGuard
@@ -46,9 +55,16 @@ func (k *Kubernetes) Reset(ctx context.Context) error {
 	if err != nil || list.Continue != "" {
 		return ErrGuard
 	}
+	pins := map[string]string{}
 	preserved := map[string]string{}
 	for _, n := range list.Items {
-		if n.Name != "kodex-system" && n.Name != "kodex-runtime" {
+		if n.UID == "" || n.ResourceVersion == "" || pins[n.Name] != "" {
+			return ErrGuard
+		}
+		if n.Name == "kodex-system" || n.Name == "kodex-runtime" {
+			pins[n.Name] = string(n.UID) + ":" + n.ResourceVersion
+		} else {
+			pins[n.Name] = string(n.UID)
 			preserved[n.Name] = string(n.UID)
 		}
 	}
@@ -57,6 +73,21 @@ func (k *Kubernetes) Reset(ctx context.Context) error {
 		targets = append(targets, runtime.ObjectMeta)
 	}
 	targets = append(targets, system.ObjectMeta)
+	if preserved["identity"] != string(identity.UID) ||
+		(runtime == nil && pins["kodex-runtime"] != "") {
+		return ErrGuard
+	}
+	for _, target := range targets {
+		if pins[target.Name] != string(target.UID)+":"+target.ResourceVersion {
+			return ErrGuard
+		}
+	}
+	if preview != nil {
+		return json.NewEncoder(preview).Encode(pins)
+	}
+	if expected != "" && expected != Digest(pins) {
+		return ErrGuard
+	}
 	for _, target := range targets {
 		body, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": map[string]string{"uid": string(target.UID), "resourceVersion": target.ResourceVersion}})
 		r, err := http.NewRequestWithContext(ctx, http.MethodDelete, k.Endpoint+"/api/v1/namespaces/"+target.Name, bytes.NewReader(body))

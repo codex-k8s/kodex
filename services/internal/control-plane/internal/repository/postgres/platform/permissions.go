@@ -46,6 +46,15 @@ func (repository *Repository) authorizeCommand(ctx context.Context, tx pgx.Tx, c
 	}
 	if payload, ok := input.Payload.(command.ProviderAccountInput); ok {
 		if input.Kind == command.CreateProviderAccount {
+			if profile := repository.configuredModelProvider(payload.DefinitionKey); profile != nil && runtimecontract.IsLocalModelProviderURL(profile.BaseURL) {
+				if input.Principal.CallerWorkload != "control-api-gateway" || input.Principal.Permission != "platform.command.provider-accounts.create" ||
+					payload.Personal || current.authorityProjectID != "" || payload.ExpectedRegistrationSHA256 == "" {
+					return errs.ErrForbidden
+				}
+				if err := repository.requireRouteDecision(ctx, tx, current); err != nil {
+					return err
+				}
+			}
 			if payload.Personal {
 				if input.Principal.CallerWorkload != "control-api-gateway" || current.authorityProjectID != "" || current.role == "SYSTEM" {
 					return errs.ErrForbidden
@@ -293,7 +302,7 @@ func (repository *Repository) authorizeCommand(ctx context.Context, tx pgx.Tx, c
 		if !ok {
 			return errs.ErrInvalid
 		}
-		human, err := repository.resolveInteractionIdentity(ctx, tx, current, payload)
+		human, err := repository.resolveInteractionIdentity(ctx, tx, current, payload, input.Mutation.ExpectedVersion)
 		if err != nil {
 			return err
 		}
@@ -651,9 +660,11 @@ func (repository *Repository) commandAccessTarget(ctx context.Context, tx pgx.Tx
 	case command.AttachmentSetDraftInput:
 		projectRef := payload.ProjectRef
 		if input.Kind != command.CreateAttachmentSetDraft {
-			if err := tx.QueryRow(ctx, queryAttachmentSetsProjectByRef, current.organizationID, payload.AttachmentSetRef).Scan(&projectRef); err != nil {
-				return "", resolvedAccessTarget{}, errs.ErrNotFound
+			set, _, err := visibleAttachmentSet(ctx, tx, current, payload.AttachmentSetRef)
+			if err != nil {
+				return "", resolvedAccessTarget{}, err
 			}
+			projectRef = set.ProjectRef
 		}
 		if projectRef == "" {
 			return "organization.view", organization, nil

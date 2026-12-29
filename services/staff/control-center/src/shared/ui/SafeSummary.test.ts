@@ -29,6 +29,38 @@ describe("safeSummary", () => {
     expect(result.text).toBe("Процесс: «Проверка». Источник.");
   });
 
+  it("скрывает отклонённый адрес до маскирования ссылок в сводке", () => {
+    const url = "/runs/run_source123?token=PRIVATE_VALUE";
+    const text = safeSummary(
+      "См. [" + url + "](" + url + "), затем `" + url + "`.",
+    ).text;
+    expect(text).toBe("См. —, затем —.");
+  });
+
+  it("скрывает параметры после присваивания и в адресе без схемы", () => {
+    const url = "//example.invalid/runs/run_source123?token=PRIVATE";
+    expect(
+      safeSummary("См. url=https:" + url + ", затем " + url + ".").text,
+    ).toBe("См. url=—, затем —.");
+  });
+
+  it("не обрывает скрытие адреса на скобках параметров", () => {
+    const url = "/runs/run_source123?token[]=(part)PRIVATE_VALUE";
+    expect(safeSummary("[Отчёт](" + url + ")").text).toBe("Отчёт");
+    expect(safeSummary("См. " + url + ", затем url=" + url + ".").text).toBe(
+      "См. —, затем url=—.",
+    );
+  });
+
+  it("удаляет ссылки процесса до сокращения, оставляя артикул", () => {
+    const result = safeSummary(
+      "Итог, ref `wlaunch_Py2bQF9gZTdAQ0TUKP3Bb8N_` (wfv_9Dw3bS7-1Mc_mUvrYPiVjOP-). wfv_00123456",
+      20,
+    );
+    expect(result.text).toBe("Итог. wfv_00123456");
+    expect(result.truncated).toBe(false);
+  });
+
   it("ограничивает длинное описание целым словом", () => {
     const result = safeSummary("один два три четыре", 14);
 

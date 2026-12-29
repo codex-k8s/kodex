@@ -23,10 +23,10 @@ import (
 // keep artifact read authority separate from output writes.
 // testReadonlyArtifactClaim выполняет варианты выбранного контекста только для чтения и отозванной
 // загрузки для разделения полномочий чтения артефакта и записи результата.
-func testReadonlyArtifactClaim(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner, worker, reader value.Principal, projectRef, agentRef, setRef, artifactRef string) {
+func testReadonlyArtifactClaim(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner, worker, reader value.Principal, projectRef, agentRef, ownerSetRef, artifactRef string) {
 	t.Helper()
 	for _, write := range []bool{false, true} {
-		testArtifactReadWriteBoundary(t, ctx, repository, service, owner, worker, reader, projectRef, agentRef, setRef, artifactRef, write)
+		testArtifactReadWriteBoundary(t, ctx, repository, service, owner, worker, reader, projectRef, agentRef, ownerSetRef, artifactRef, write)
 	}
 }
 
@@ -36,7 +36,7 @@ func testReadonlyArtifactClaim(t *testing.T, ctx context.Context, repository *Re
 // testArtifactReadWriteBoundary проверяет текущий opt-in агента и права actor при захвате, чтении
 // и записи, повторяет после восстановления opt-in и отклоняет результат после отзыва загрузки,
 // затем скрывает доступность файлов без удаления постороннего доступа редактора.
-func testArtifactReadWriteBoundary(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner, worker, reader value.Principal, projectRef, agentRef, setRef, artifactRef string, write bool) {
+func testArtifactReadWriteBoundary(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner, worker, reader value.Principal, projectRef, agentRef, ownerSetRef, artifactRef string, write bool) {
 	t.Helper()
 	prefix := "readonly-context-"
 	actorID := "20000000-0000-4000-8000-000000006419"
@@ -79,10 +79,33 @@ func testArtifactReadWriteBoundary(t *testing.T, ctx context.Context, repository
 		uploadBinding = bound.AccessBinding
 	}
 	actor := resolvedTestPrincipal(t, ctx, repository, identity, "control-api-gateway")
+	// Общий файл доступен обоим участникам, но запускать можно только со своим набором.
+	input := command.LaunchRunInput{
+		ProjectRef: projectRef, Title: "Read selected context", Task: "Read the selected immutable context.",
+		Target: entity.RunTarget{Type: "AGENT", Ref: agentRef}, AttachmentSetRef: ownerSetRef,
+	}
+	foreign, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: actor,
+		Mutation: value.Mutation{IdempotencyKey: prefix + "foreign-set"}, Payload: input})
+	if !errors.Is(err, errs.ErrConflict) || foreign.Run != nil {
+		t.Fatalf("launch with another actor's attachment set must conflict: %v", err)
+	}
+	// Подготовка личного набора требует artifact.bind. Снимаем это право до запуска
+	// читателя, чтобы оно не повлияло на проверку возможностей исполнителя.
+	var selection *entity.AccessBinding
+	if !write {
+		selection = previewAuthorityGrant(t, ctx, service, owner, prefix+"selection", subjects[0].Ref,
+			[]string{"artifact.bind"}, entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "ARTIFACT", ResourceRef: artifactRef, ProjectRef: projectRef})
+	}
+	input.AttachmentSetRef = finalizedAttachmentSetRef(t, ctx, service, actor, projectRef, "RUN_INPUT", prefix+"selected", artifactRef)
+	if !write {
+		if _, err := service.Execute(ctx, command.Command{Kind: command.RevokeAccessBinding, Principal: owner,
+			Mutation: value.Mutation{IdempotencyKey: prefix + "selection-revoke", ExpectedVersion: &selection.Version},
+			Payload:  command.AccessBindingInput{BindingRef: selection.Ref}}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	launch, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: actor,
-		Mutation: value.Mutation{IdempotencyKey: prefix + "launch"}, Payload: command.LaunchRunInput{
-			ProjectRef: projectRef, Title: "Read selected context", Task: "Read the selected immutable context.",
-			Target: entity.RunTarget{Type: "AGENT", Ref: agentRef}, AttachmentSetRef: setRef}})
+		Mutation: value.Mutation{IdempotencyKey: prefix + "launch"}, Payload: input})
 	if err != nil || launch.Run == nil {
 		t.Fatalf("launch readonly context: %v", err)
 	}

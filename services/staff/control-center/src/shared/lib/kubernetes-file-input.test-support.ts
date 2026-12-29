@@ -26,3 +26,36 @@ export function fileInputFixture(): KubernetesFileInputView {
     hardDeadline: "2026-11-17T00:10:00Z",
   };
 }
+
+// Один и тот же переход версии проверяют клиент командной строки и Control Center.
+export function cleanupFixture(accepted = false) {
+  const { sourceRef, invocationRef } = fileInputFixture();
+  return {
+    projection: "CLEANUP_ONLY" as const,
+    cleanupView: {
+      sourceRef,
+      invocationRef,
+      repairAvailable: true,
+      cleanup: {
+        version: accepted ? 4 : 3,
+        repairGeneration: accepted ? 1 : 0,
+        outstandingCount: 1,
+        outstandingBytes: 2048,
+        exhaustedCount: accepted ? 0 : 1,
+        eligibleExhaustedCount: accepted ? 0 : 1,
+      },
+    },
+    ...(accepted
+      ? {
+          cleanupReceipt: {
+            sourceRef,
+            version: 4,
+            repairGeneration: 1,
+            repairedCount: 1,
+            remainingExhaustedCount: 0,
+            acceptedAt: "2026-11-17T00:15:00Z",
+          },
+        }
+      : {}),
+  };
+}

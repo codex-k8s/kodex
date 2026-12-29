@@ -704,8 +704,14 @@ for resolver_contract in \
   rg -Fq "$resolver_contract" "$repository_root/tools/install/prepare-host.sh" ||
     fail "bare-metal k3s resolver contract is absent: $resolver_contract"
 done
+# Обе точки установки должны использовать один загрузчик с повторами.
+bash -n "$repository_root/tools/install/artifact-download.sh"
+rg -Fxq 'source "$script_directory/artifact-download.sh"' "$repository_root/tools/install/prepare-host.sh" ||
+  fail 'bare-metal installer does not use the shared downloader'
+rg -Fxq 'source "$script_directory/../install/artifact-download.sh"' "$repository_root/tools/dev/install-user-material-tools.sh" ||
+  fail 'user tools installer does not use the shared downloader'
 rg -Fq -- '--retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 15' \
-  "$repository_root/tools/install/prepare-host.sh" ||
+  "$repository_root/tools/install/artifact-download.sh" ||
   fail 'bare-metal artifact downloads do not tolerate transient network failures'
 
 identity_inputs="$temporary_directory/identity-inputs"

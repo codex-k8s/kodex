@@ -28,6 +28,7 @@ const problem = shallowRef<AppProblem>();
 const consent = ref(false);
 const reason = ref<DeclineReason | "">("");
 const review = computed(() => props.item.review);
+const local = computed(() => review.value?.baseUrl?.startsWith("http://"));
 const now = ref(Date.now());
 const expired = computed(() =>
   Boolean(
@@ -105,7 +106,13 @@ async function submit() {
     <div class="route-review">
       <strong>{{ item.providerId }}</strong>
       <p role="status">
-        {{ t(`routeReview.steps.${review?.step ?? "WAITING"}`) }}
+        {{
+          t(
+            local && review?.step === "CHECKING"
+              ? "routeReview.local.checking"
+              : `routeReview.steps.${review?.step ?? "WAITING"}`,
+          )
+        }}
       </p>
       <p v-if="review?.reasonCode">
         {{ t(`routeReview.reasons.${review.reasonCode}`) }}
@@ -114,7 +121,12 @@ async function submit() {
         <dt>{{ t("routeReview.endpoint") }}</dt>
         <dd>{{ review.baseUrl }} · {{ review.protocol }}</dd>
         <dt>{{ t("routeReview.models") }}</dt>
-        <dd>{{ review.modelIds?.join(", ") }}</dd>
+        <dd>
+          {{
+            review.modelIds?.join(", ") ||
+            t("routeReview.local.afterConnection")
+          }}
+        </dd>
         <template v-if="review.addresses?.length">
           <dt>{{ t("routeReview.network") }}</dt>
           <dd>{{ review.addresses.join(", ") }}</dd>
@@ -130,6 +142,9 @@ async function submit() {
         </select></label
       >
       <template v-else>
+        <p v-if="local" class="safe-warning">
+          {{ t("routeReview.local.warning") }}
+        </p>
         <p class="muted">{{ t("routeReview.notice") }}</p>
         <p v-if="expired" role="alert">{{ t("routeReview.expired") }}</p>
         <template v-if="plan && review?.expiresAt">

@@ -217,6 +217,13 @@ export function parseKubernetesFileCleanupStatus(
   return value as KubernetesStagingCleanupStatus;
 }
 // Closure-only metadata остаётся доступной без artifact.view; здесь невозможно представить provenance или bytes.
+// Разрешение на повтор относится ровно к одному исчерпанному объекту.
+export function canRepairFileCleanup(view: KubernetesFileCleanupView): boolean {
+  return (
+    view.repairAvailable === true && view.cleanup.eligibleExhaustedCount === 1
+  );
+}
+
 export function parseKubernetesFileCleanupView(
   value: unknown,
   invocationRef: string,

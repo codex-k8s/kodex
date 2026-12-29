@@ -49,7 +49,7 @@ func canonicalModelCatalogObservation(task platformrepo.ProviderModelCatalogTask
 	if task.AuthorizationMethod != "API_KEY" || observation.AccountRef != task.AccountRef || observation.CredentialRef != task.CredentialRef || observation.ObservedAt.IsZero() || len(observation.Models) > 128 {
 		return observation, "", "", errs.ErrInvalid
 	}
-	if observation.ProbeFailure != "" && (task.ProbeModelID == "" || observation.Failure != "UNVERIFIED_SOURCE" || !slices.Contains([]string{"BUDGET", "TIMEOUT", "INVALID_REPLY"}, observation.ProbeFailure)) {
+	if observation.ProbeFailure != "" && (task.ProbeModelID == "" || observation.Failure != "UNVERIFIED_SOURCE" || !slices.Contains([]string{"BUDGET", "TIMEOUT", "INVALID_REPLY", "NETWORK"}, observation.ProbeFailure)) {
 		return observation, "", "", errs.ErrInvalid
 	}
 	if observation.Failure == "NONE" {
@@ -69,7 +69,8 @@ func canonicalModelCatalogObservation(task platformrepo.ProviderModelCatalogTask
 	defaults := 0
 	for index := range observation.Models {
 		model := &observation.Models[index]
-		if !validModel(model.ID) || len(model.ReasoningEfforts) > 16 || index > 0 && observation.Models[index-1].ID == model.ID {
+		if !runtimecontract.ValidModelCharacteristics(model.ContextWindowTokens, model.MaximumOutputTokens, model.InputModalities, model.OutputModalities) ||
+			!validModel(model.ID) || len(model.ReasoningEfforts) > 16 || index > 0 && observation.Models[index-1].ID == model.ID {
 			return observation, "", "", errs.ErrInvalid
 		}
 		if model.IsDefault {
@@ -78,6 +79,10 @@ func canonicalModelCatalogObservation(task platformrepo.ProviderModelCatalogTask
 				return observation, "", "", errs.ErrInvalid
 			}
 		}
+		model.InputModalities = slices.Clone(model.InputModalities)
+		model.OutputModalities = slices.Clone(model.OutputModalities)
+		slices.Sort(model.InputModalities)
+		slices.Sort(model.OutputModalities)
 		model.ReasoningEfforts = slices.Clone(model.ReasoningEfforts)
 		if model.ReasoningEfforts == nil {
 			model.ReasoningEfforts = []string{}
@@ -130,10 +135,11 @@ func (repository *Repository) CompleteProviderModelCatalogTask(ctx context.Conte
 	var now time.Time
 	var eligible bool
 	var stored platformrepo.ProviderModelCatalogTask
+	var activeDigest string
 	err = tx.QueryRow(ctx, queryModelCatalogLockCompletion, task.OrganizationID, task.Ref).Scan(&id, &state, &requestDigest, &claimant, &generation, &fence, &expires, &eligible, &savedRequest, &savedReceipt, &now,
 		&stored.AccountRef, &stored.AccountVersion, &stored.ProviderDefinitionKey, &stored.CredentialRef, &stored.CredentialRevision,
 		&stored.Credential.SecretName, &stored.Credential.SecretUID, &stored.Credential.SecretResourceVersion, &stored.Credential.ContentSHA256, &stored.AuthorizationMethod, &organizationRef,
-		&stored.ProbeModelID, &stored.ProbeConfigurationDigest)
+		&stored.ProbeModelID, &stored.ProbeConfigurationDigest, &activeDigest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errs.ErrNotFound
 	}
@@ -170,7 +176,26 @@ func (repository *Repository) CompleteProviderModelCatalogTask(ctx context.Conte
 			return errs.ErrConflict
 		}
 	}
-	result, err := tx.Exec(ctx, queryModelCatalogComplete, id, receiptDigest, observation.Source, observation.Failure, asJSON(observation.Models), contentDigest, observation.ObservedAt)
+	localDigest := ""
+	if runtimecontract.IsLocalModelProviderURL(config.BaseURL) {
+		digest, digestErr := config.Digest()
+		if digestErr != nil || digest != activeDigest {
+			return errs.ErrConflict
+		}
+		localDigest = digest
+		models := make([]runtimecontract.ModelProviderModel, 0, len(observation.Models))
+		for _, record := range observation.Models {
+			model, found := config.Model(record.ID)
+			if !found {
+				return errs.ErrConflict
+			}
+			models = append(models, model)
+		}
+		if err := registerModelProfiles(ctx, tx, *config, digest, models); err != nil {
+			return err
+		}
+	}
+	result, err := tx.Exec(ctx, queryModelCatalogComplete, id, receiptDigest, observation.Source, observation.Failure, asJSON(observation.Models), contentDigest, observation.ObservedAt, localDigest)
 	if err != nil {
 		return errs.ErrUnavailable
 	}

@@ -17,6 +17,7 @@ afterEach(() => vi.unstubAllGlobals());
 // template страницы: проверка не заменяет production-разметку тестовым HTML.
 async function renderGate(
   intent?: OwnerGate["integrationIntent"],
+  contextSummary = "Обычный вопрос",
 ): Promise<string> {
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
@@ -95,7 +96,7 @@ async function renderGate(
     runRef: run.ref,
     nodeRef: "nod_preview",
     title: "Проверить действие",
-    contextSummary: "Обычный вопрос",
+    contextSummary,
     consequencesSummary: "Будет выполнено согласованное действие",
     requestedBy: { ref: "agt_preview", displayName: "QA" },
     state: "OPEN",
@@ -178,6 +179,7 @@ it("до согласования показывает точные поля и 
     },
   });
   expect(html).toContain('role="dialog"');
+  expect(html).not.toContain("Показать полный результат");
   for (const value of [
     "CREATE",
     "Точное содержимое QA",
@@ -196,4 +198,12 @@ it("обычный Gate сохраняет исходный вопрос без 
   const html = await renderGate();
   expect(html).toContain("Обычный вопрос");
   expect(html).not.toContain("decision-integration-intent");
+});
+
+it("предлагает раскрыть обрезанный результат также в окне решения на графе запуска", async () => {
+  const html = await renderGate(undefined, "я".repeat(999) + "…");
+  expect(html).toContain(
+    "Предпросмотр до 1 000 символов. Текст может быть сокращён.",
+  );
+  expect(html).toContain("Показать полный результат");
 });

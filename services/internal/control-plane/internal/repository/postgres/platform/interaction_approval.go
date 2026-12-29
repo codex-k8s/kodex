@@ -182,19 +182,19 @@ func (repository *Repository) resolveInteractionDeliveryGate(ctx context.Context
 		projectID: projectID, projectRef: projectRef, resourceKind: "OWNER_GATE", resourceRef: payload.GateRef, summary: "i18n:OWNER_GATE_RESOLVED"}, true, nil
 }
 
-// cancelInteractionIntents invalidates connection delivery intents in SQL, turning claimed effects
+// cancelInteractionIntents invalidates deliveries for one connection or disabled grant, turning claimed effects
 // UNKNOWN_OUTCOME and other eligible intents CANCELLED with leases cleared. It then cancels each
 // still-open approval gate/node and pending notices and emits resolution events without changing
 // core run state. Partial work requires outer rollback on error; it does not assert that an
 // external effect was undone.
-// cancelInteractionIntents инвалидирует connection delivery intents в SQL, переводя claimed
+// cancelInteractionIntents закрывает доставки подключения или отключённого разрешения, переводя claimed
 // effects в UNKNOWN_OUTCOME, прочие допустимые intents — в CANCELLED с очисткой leases. Затем
 // отменяет каждый ещё открытый approval gate/node и pending notices и пишет resolution events без
 // изменения core run state. При ошибке частичная работа требует outer rollback; отмена не
 // доказывает откат внешнего эффекта.
-func (repository *Repository) cancelInteractionIntents(ctx context.Context, tx pgx.Tx, current scope, connectionRef string) error {
+func (repository *Repository) cancelInteractionIntents(ctx context.Context, tx pgx.Tx, current scope, connectionRef, grantRef string) error {
 	rows, err := tx.Query(ctx, queryInteractionApprovalInvalidate, pgx.StrictNamedArgs{
-		"organization_id": current.organizationID, "connection_ref": connectionRef,
+		"organization_id": current.organizationID, "connection_ref": connectionRef, "grant_ref": grantRef,
 	})
 	if err != nil {
 		return errs.ErrUnavailable

@@ -17,6 +17,7 @@ import {
   verifyReleaseBundle,
   type BundleCheck,
 } from "./release-bundle";
+import ReleaseTagPicker from "./ReleaseTagPicker.vue";
 import ReleaseUpdatePanelInstallation from "./ReleaseUpdatePanelInstallation.vue";
 import ReleaseUpdatePanelEvidence from "./ReleaseUpdatePanelEvidence.vue";
 
@@ -49,6 +50,11 @@ function reset() {
   source.value = "";
   if (files.value) files.value.value = "";
   invalidate();
+}
+function useTag(tag: string) {
+  if (busy.value || lifetime.value?.aborted || candidate.value) return;
+  reset();
+  manualTag.value = tag;
 }
 function snapshotChanged(present: boolean) {
   snapshotSelected.value = present;
@@ -138,11 +144,17 @@ async function check() {
     <summary>{{ t("administration.releaseUpdate.bundle.title") }}</summary>
     <div class="bundle-fields">
       <p>{{ t("administration.releaseUpdate.bundle.intro") }}</p>
+      <small>{{ t("administration.releaseUpdate.bundle.search") }}</small>
       <p v-if="candidate">
         {{ t("administration.releaseUpdate.bundle.reportTag") }}
         <code dir="ltr">{{ candidate.tag }}</code>
       </p>
       <template v-else>
+        <ReleaseTagPicker
+          :key="snapshotRevision"
+          :disabled="busy"
+          @select="useTag"
+        />
         <p :id="id + '-tag'">
           {{ t("administration.releaseUpdate.bundle.noReport") }}
         </p>

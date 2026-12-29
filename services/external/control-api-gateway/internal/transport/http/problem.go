@@ -38,6 +38,12 @@ const (
 // writeRPCProblem maps gRPC status into closed HTTP status/code/retryability values without exposing upstream text. Typed local-authority cancellation becomes retryable unavailable; bare cancellation remains a request timeout.
 // writeRPCProblem отображает gRPC status в закрытые HTTP status/code/retryability без раскрытия внешнего текста. Типизированная отмена локального запроса полномочий становится повторяемой недоступностью; обычная отмена остаётся timeout запроса.
 func writeRPCProblem(writer http.ResponseWriter, err error) {
+	writeRPCProblemAt(writer, err, "upstream_rpc")
+}
+
+// writeRPCProblemAt records the bounded phase only for a transient outage, keeping the public response independent of the diagnostic.
+// writeRPCProblemAt сохраняет этап из закрытого набора только при временной недоступности, не меняя публичный ответ.
+func writeRPCProblemAt(writer http.ResponseWriter, err error, stage string) {
 	if writePersonalCredentialPreflightProblem(writer, err) {
 		return
 	}
@@ -50,6 +56,9 @@ func writeRPCProblem(writer http.ResponseWriter, err error) {
 		statusCode, name = http.StatusUnauthorized, "UNAUTHENTICATED"
 	case codes.PermissionDenied:
 		statusCode, name = http.StatusForbidden, "PERMISSION_DENIED"
+		if rpcErrorHasClosedReason(err, "SUPPORT_VIEW_CHANGED") {
+			writer.Header().Set("X-Kodex-Support-Ended", "1")
+		}
 		if rpcErrorHasReason(err, freshAuthenticationRequiredReason) {
 			name = freshAuthenticationRequiredReason
 		}
@@ -109,7 +118,12 @@ func writeRPCProblem(writer http.ResponseWriter, err error) {
 		statusCode, name, retryable = http.StatusGatewayTimeout, "DEADLINE_EXCEEDED", true
 	}
 	if statusCode == http.StatusServiceUnavailable {
-		problemresponse.MarkFailure(writer, availability.Fixed("upstream_rpc", "unavailable", err))
+		class := "unavailable"
+		var local *authorityclient.LocalAuthorityError
+		if errors.As(err, &local) {
+			class = "authorization"
+		}
+		problemresponse.MarkFailure(writer, availability.Fixed(stage, class, err))
 	}
 	writeLocalProblem(writer, statusCode, name, retryable)
 }

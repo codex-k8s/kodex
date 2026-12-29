@@ -109,7 +109,7 @@ def execute(action, fields, review):
     wizard.private_directory(base)
     config = dict(context=fields['context'], kubeconfig=fields['kubeconfig'])
     wizard.require(config['context'] == 'k3d-kodex' and base.resolve() == base, 'BACKUP_LOCAL_CONTEXT_REQUIRED')
-    with wizard.lock_directory(base), wizard.sealed_connection(config) as (pinned, connection):
+    with wizard.lock_directory(base), wizard.sealed_connection(config, static=True) as (pinned, connection):
         state = rollout.State(config['context'], pinned['kubeconfig'])
         binding, proposed = plan(state, connection, base)
         if action == 'backup-plan':

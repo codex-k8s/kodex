@@ -5,9 +5,18 @@ from pathlib import Path
 import subprocess
 
 import maintenance_backup as worker
+import portable_rehearsal as rehearsal
 import portable_wizard as wizard
 import provider_catalog_request as database
 
+
+# Старый выпуск не продлевает предложение пробы для ещё неизвестной ему схемы.
+# Точный каталог и история восстановленной копии по-прежнему проверяются в trial.
+SUPPORTED = tuple(sorted(rehearsal.RESTORED))
+SCHEMA_GUARD = (
+    '(SELECT max(version_id) FROM public.goose_db_version WHERE is_applied) IN ('
+    + ','.join(map(str, SUPPORTED)) + ')'
+)
 
 # Источник определён установленным исполнителем. Подмена каталога не переносит на него старую заявку.
 OFFER = """
@@ -190,7 +199,7 @@ def cycle(state, fields, target, binding):
 
     def run_sql(template, **arguments):
         statement = template.format(
-            guard=database.postgres_guard(binding), target=database.sql_text(target), **arguments
+            guard=database.postgres_guard(binding) + ' AND ' + SCHEMA_GUARD, target=database.sql_text(target), **arguments
         )
         return database.execute(state, binding, statement)
 

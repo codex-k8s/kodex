@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { BASELINE_SCRIPT_SHA256, CANDIDATE_SCRIPT_SHA256, SOURCE_ROOT, candidateConfigMap, digest, fingerprint, refresh, validateOptions, verifyReadback, verifySourceProof } from './refresh-image-admission-diagnostics.mjs';
 
-const candidate = readFileSync(new URL('../../deploy/k8s/base/image-supply-chain/image-admission.sh', import.meta.url), 'utf8');
+// Историческая операция #1797 закреплена за содержимым ConfigMap из b5f6fcde8.
+const candidate = readFileSync(new URL('./fixtures/image-admission-1797/image-admission.sh.txt', import.meta.url), 'utf8');
 const baseline = candidate.replace('  # Bridge печатает только закрытый gRPC code, без remote error или claim.\n  # Сбой callback должен оставаться наблюдаемым, пока durable receipt не получен.\n', '').replace('image-admission-bridge fail || return 1', 'image-admission-bridge fail 2>/dev/null || return 1');
 const id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 function fixture(mode = 'apply') {

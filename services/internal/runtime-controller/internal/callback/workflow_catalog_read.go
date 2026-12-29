@@ -38,10 +38,20 @@ func workflowCatalogReadTool() map[string]any {
 	publication["maximum_bytes"] = map[string]any{"type": "integer", "minimum": 4, "maximum": maximumAssistantConfigurationPageBytes}
 	publication["configuration_sha256"] = map[string]any{"type": "string", "pattern": "^[a-f0-9]{64}$"}
 	required := []string{"workflow_ref", "published_ref", "spec_digest", "workflow_version"}
-	discovery := objectSchema(nil, map[string]any{"query": stringSchema(0, 200), "page_token": stringSchema(0, 512)})
-	full := objectSchema([]string{"publication_read"}, map[string]any{"publication_read": objectSchema(required, publication)})
-	active := objectSchema([]string{"active_runs_read"}, map[string]any{"active_runs_read": objectSchema(required, pins), "page_token": stringSchema(0, 512)})
-	return map[string]any{"name": "get_workflow_catalog", "description": "Discover published project Workflows with query/page_token; follow next_page_token to EOF. Then use exactly one selector: publication_read with discovered workflow_ref/published_ref/spec_digest/workflow_version reads the full published configuration, steps/instructions/DAG/capabilities/defaults/result schema in UTF-8 pages; continue offset_bytes=next_offset_bytes with unchanged configuration_sha256 and pins until eof=true. active_runs_read with those pins lists actor-visible nonterminal roots of that Workflow; follow next_page_token. Project/actor come from the server. Active-run discovery is advisory, not a uniqueness guarantee. Never guess refs/schema or repeat an accepted launch; launch_workflow revalidates authority and exact pins.", "inputSchema": map[string]any{"type": "object", "oneOf": []any{discovery, full, active}}}
+	query, token := stringSchema(0, 200), stringSchema(0, 512)
+	readPublication, readActive := objectSchema(required, publication), objectSchema(required, pins)
+	// Some model adapters only infer argument types from top-level properties.
+	// Некоторые адаптеры определяют типы аргументов только по полям верхнего уровня.
+	input := objectSchema(nil, map[string]any{
+		"query": query, "page_token": token,
+		"publication_read": readPublication, "active_runs_read": readActive,
+	})
+	input["oneOf"] = []any{
+		objectSchema(nil, map[string]any{"query": query, "page_token": token}),
+		objectSchema([]string{"publication_read"}, map[string]any{"publication_read": readPublication}),
+		objectSchema([]string{"active_runs_read"}, map[string]any{"active_runs_read": readActive, "page_token": token}),
+	}
+	return map[string]any{"name": "get_workflow_catalog", "description": "Discover published project Workflows with query/page_token; follow next_page_token to EOF. Then use exactly one selector as a nested JSON object, never a JSON-encoded string: publication_read with discovered workflow_ref/published_ref/spec_digest/workflow_version reads the full published configuration, steps/instructions/DAG/capabilities/defaults/result schema in UTF-8 pages; continue offset_bytes=next_offset_bytes with unchanged configuration_sha256 and pins until eof=true. active_runs_read with those pins lists actor-visible nonterminal roots of that Workflow; follow next_page_token. Project/actor come from the server. Active-run discovery is advisory, not a uniqueness guarantee. Never guess refs/schema or repeat an accepted launch; launch_workflow revalidates authority and exact pins.", "inputSchema": input}
 }
 
 // workflowCatalogReadPins validates syntactic workflow/publication refs, lowercase

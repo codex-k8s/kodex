@@ -122,7 +122,7 @@ function validRegistrationProviderId(value: string): boolean {
 }
 const routeVersionPattern =
   /^[0-9]+\.[0-9]+\.[0-9]+(?:[._+-][A-Za-z0-9._+-]+)?$/u;
-const modelIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u;
+export const modelIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u;
 // Синхронно с validRuntimeWebReadHostname в libs/go/runtimecontract/web_read.go.
 const reservedDnsSuffixes = new Set([
   "local",
@@ -171,6 +171,97 @@ function validRegistrationBaseUrl(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+// DNS разрешает и закрепляет только платформа при проверке плана публикации.
+function privateIPv4(host: string): boolean {
+  const octets = host.split(".");
+  if (
+    octets.length !== 4 ||
+    !octets.every(
+      (part) => /^(?:0|[1-9][0-9]{0,2})$/u.test(part) && Number(part) <= 255,
+    )
+  )
+    return false;
+  const [first, second] = octets.map(Number);
+  return (
+    first === 10 ||
+    (first === 172 && Number(second) >= 16 && Number(second) <= 31) ||
+    (first === 192 && second === 168)
+  );
+}
+
+export function validLocalProviderPin(baseUrl: string, cidr: string): boolean {
+  const host = new URL(baseUrl).hostname;
+  const ip = cidr.slice(0, -3);
+  return (
+    cidr.endsWith("/32") &&
+    privateIPv4(ip) &&
+    (!privateIPv4(host) || host === ip)
+  );
+}
+
+function localHost(host: string): boolean {
+  if (/^[0-9.]+$/u.test(host)) return privateIPv4(host);
+  const labels = host.split(".");
+  return (
+    host.length <= 253 &&
+    labels.length > 1 &&
+    labels.every(
+      (label) => label.length <= 63 && dnsLabelPattern.test(label),
+    ) &&
+    /^[a-z]/u.test(labels.at(-1) ?? "") &&
+    ![
+      "localhost",
+      "svc",
+      "cluster.local",
+      "arpa",
+      "onion",
+      "invalid",
+      "localhost.localdomain",
+      "metadata.google.internal",
+    ].some((suffix) => host === suffix || host.endsWith(`.${suffix}`))
+  );
+}
+
+export function localHttpBaseUrl(input: string): string | undefined {
+  const value = input.trim();
+  if (value.length > 512) return;
+  const match =
+    /^http:\/\/([a-z0-9.-]+):([1-9][0-9]{0,4})(?:\/[a-zA-Z0-9_~-][a-zA-Z0-9._~-]*)*\/?$/u.exec(
+      value,
+    );
+  if (!match?.[1] || !localHost(match[1]) || Number(match[2]) > 65535) return;
+  // Браузер может переосмыслить нестандартную запись IPv4.
+  try {
+    if (new URL(value).hostname !== match[1]) return;
+  } catch {
+    return;
+  }
+  return value.endsWith("/") ? value.slice(0, -1) : value;
+}
+
+export function localRegistrationUrl(input: string): string | undefined {
+  return localHttpBaseUrl(input)?.replace(/\/models$/u, "");
+}
+
+export async function localHttpRegistration(
+  input: string,
+  protocol: string,
+): Promise<ProviderRegistration> {
+  const baseUrl = localRegistrationUrl(input);
+  const api = providerRegistrationApis.find((value) => value === protocol);
+  if (!baseUrl || !api) throw new Error("Invalid local provider route");
+  const fingerprint = await registrationDigest([baseUrl, api]);
+  return {
+    schema: providerRegistrationSchema,
+    provider_id: `local-${fingerprint.slice(0, 24)}`,
+    base_url: baseUrl,
+    api,
+    route_kind: "DIRECT",
+    ...(api === "CHAT_COMPLETIONS" ? { probe_mode: "MAX_TOKENS" } : {}),
+    models: [],
+  };
 }
 
 function registrationTokenCount(value: number | string): number | undefined {
@@ -367,20 +458,26 @@ export function decodeProviderRegistrationReference(
   return { providerId: value.providerId, sha256: value.sha256 };
 }
 
-export async function providerRegistrationReference(
-  registration: ProviderRegistration,
-): Promise<ProviderRegistrationReference> {
+async function registrationDigest(
+  value: ProviderRegistration | string[],
+): Promise<string> {
   const digest = new Uint8Array(
     await crypto.subtle.digest(
       "SHA-256",
-      new TextEncoder().encode(JSON.stringify(registration)),
+      new TextEncoder().encode(JSON.stringify(value)),
     ),
   );
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join(
+    "",
+  );
+}
+
+export async function providerRegistrationReference(
+  registration: ProviderRegistration,
+): Promise<ProviderRegistrationReference> {
   return {
     providerId: registration.provider_id,
-    sha256: Array.from(digest, (byte) =>
-      byte.toString(16).padStart(2, "0"),
-    ).join(""),
+    sha256: await registrationDigest(registration),
   };
 }
 

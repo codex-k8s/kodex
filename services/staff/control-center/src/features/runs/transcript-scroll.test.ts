@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 import {
+  keptTranscriptEnd,
+  scrollTranscriptToEnd,
   readingAnchor,
   restoreAnchor,
   restoreTranscriptBookmark,
@@ -128,4 +130,30 @@ it("не перебивает новую прокрутку и не возвра
   expect(restoreAnchor(log, anchor)).toBe(false);
   expect(log.scrollTop).toBe(90);
   expect(restoreAnchor(fixture().log, anchor)).toBe(false);
+});
+
+it("отличает рост галереи до события scroll от прокрутки читателем", () => {
+  let top = 0;
+  let height = 2399;
+  const log = {
+    get scrollHeight() {
+      return height;
+    },
+    get scrollTop() {
+      return top;
+    },
+    set scrollTop(value: number) {
+      top = Math.min(value, height - 342);
+    },
+  } as HTMLElement;
+  scrollTranscriptToEnd(log);
+  expect(top).toBe(2057);
+  height = 2555;
+  expect(keptTranscriptEnd(log)).toBe(true);
+  expect(keptTranscriptEnd(log)).toBe(false);
+  scrollTranscriptToEnd(log);
+  expect(top).toBe(2213);
+  log.scrollTop -= 140;
+  expect(keptTranscriptEnd(log)).toBe(false);
+  expect(top).toBe(2073);
 });

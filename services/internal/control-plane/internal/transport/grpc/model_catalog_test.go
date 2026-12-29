@@ -83,3 +83,30 @@ func TestProviderDefinitionRegistrationBindsExactActiveProfile(t *testing.T) {
 		t.Fatal("another definition exposed the registration fingerprint")
 	}
 }
+
+// TestProviderDefinitionLocalPolicy distinguishes observed model characteristics from conservative execution limits.
+// TestProviderDefinitionLocalPolicy отделяет наблюдаемые характеристики модели от консервативных лимитов исполнения.
+func TestProviderDefinitionLocalPolicy(t *testing.T) {
+	profile := runtimecontract.ModelProviderConfiguration{
+		Schema: runtimecontract.ModelProviderConfigurationSchema, ManagedBy: "git",
+		SourceRevision: strings.Repeat("c", 40), Engine: "opencode", EngineVersion: runtimecontract.OpenCodeVersion,
+		ToolMode: "managed_mcp", ProviderID: "lan-http", BaseURL: "http://192.168.10.50:8080/api/v1",
+		API: runtimecontract.ModelAPIChatCompletions, RouteKind: "DIRECT", ProbeMode: "MAX_TOKENS",
+		AddressCIDRs: []string{"192.168.10.50/32"}, Models: []runtimecontract.ModelProviderModel{},
+	}
+	contextTokens := int32(65536)
+	item := entity.ProviderDefinition{Key: profile.DefinitionKey(), ModelProvider: &profile, Available: true,
+		Models: []entity.ModelCapability{
+			{ID: "model-a", ProviderDefinitionKey: profile.DefinitionKey(), Available: true, ContextWindowTokens: &contextTokens, InputModalities: []string{"text"}},
+			{ID: "model-b", ProviderDefinitionKey: profile.DefinitionKey()},
+		}}
+	result := castProviderDefinition(item)
+	if !result.LocalHttp || !result.ModelProbeAvailable || result.RegistrationSha256 == "" || len(result.RuntimePolicies) != 1 || len(profile.Models) != 0 {
+		t.Fatal("wrong published local configuration")
+	}
+	observed, policy := result.Models[0], result.RuntimePolicies[0]
+	if observed.GetContextWindowTokens() != contextTokens || observed.MaximumOutputTokens != nil || len(observed.InputModalities) != 1 ||
+		policy.ModelId != observed.Id || policy.ContextWindowTokens != 8192 || policy.MaximumOutputTokens != 1024 || !policy.Eligible {
+		t.Fatal("local capabilities and execution policy were conflated")
+	}
+}

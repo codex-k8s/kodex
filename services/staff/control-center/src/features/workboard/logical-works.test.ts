@@ -1,4 +1,4 @@
-import { effectScope, nextTick, ref, watch } from "vue";
+import { effectScope, nextTick, reactive, ref, watch } from "vue";
 import { AppProblem } from "@/shared/api/problem";
 import { describe, expect, it, vi } from "vitest";
 import type { LogicalWork } from "@/shared/api/generated/openapi/types.gen";
@@ -39,6 +39,71 @@ function fixture(ref: string, projectRef = "project_fixture"): LogicalWork {
 }
 
 describe("каталог логических работ", () => {
+  it.each(["run_root", "run_root_continued", "run_child"])(
+    "после возврата строки требует точное чтение, игнорирует запоздалый ответ и повторы — %s",
+    async (target) => {
+      vi.useFakeTimers();
+      const scope = effectScope();
+      const work = fixture("run_root");
+      work.sessions = work.sessions.map((session) => ({
+        ...session,
+        runRef: "run_child",
+      }));
+      const denied = reactive(new Set<string>());
+      const read = vi
+        .fn<typeof loadLogicalWorkPage>()
+        .mockResolvedValue({ items: [work], total: 1 });
+      const verify = vi.fn();
+      try {
+        const catalog = scope.run(() =>
+          useLogicalWorks(
+            () => "owner",
+            () => ({}),
+            () => 10,
+            read,
+            denied,
+            verify,
+          ),
+        );
+        if (!catalog) throw new Error("Не удалось создать каталог работ");
+        // Отказ получен уже после отправки запроса первой страницы.
+        denied.add(target);
+        await nextTick();
+        expect(catalog.ready.value).toBe(true);
+        expect(verify).not.toHaveBeenCalled();
+        expect(catalog.items.value).toEqual([]);
+        expect(catalog.total.value).toBe(0);
+        await catalog.reload();
+        expect(verify).toHaveBeenCalledTimes(1);
+        expect(verify).toHaveBeenCalledWith(target, expect.any(AbortSignal));
+        expect(catalog.items.value).toEqual([]);
+        // Уведомления не должны запускать повтор для неизменной страницы.
+        catalog.invalidate();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(verify).toHaveBeenCalledTimes(1);
+        read.mockResolvedValueOnce({ items: [], total: 0 });
+        await catalog.reload();
+        catalog.invalidate();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(verify).toHaveBeenCalledTimes(2);
+        expect(catalog.items.value).toEqual([]);
+        const signal = verify.mock.calls[1]?.[1] as AbortSignal;
+        catalog.invalidate();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(verify).toHaveBeenCalledTimes(2);
+        expect(signal.aborted).toBe(false);
+        denied.delete(target);
+        expect(catalog.items.value).toEqual([work]);
+        expect(catalog.total.value).toBe(1);
+        scope.stop();
+        expect(signal.aborted).toBe(true);
+      } finally {
+        scope.stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it.each(["видима", "скрыта", "другой владелец", "отказ", "закрыта"])(
     "после 429 повторяет чтение один раз в той же области — %s",
     async (mode) => {

@@ -83,6 +83,77 @@ class OnlinePublicationTests(unittest.TestCase):
             self.assertEqual(deployment['spec']['replicas'], 1)
         return result['step']
 
+    def local_route(self):
+        candidate = rollout.exact_json(self.plan['catalog']['data']['provider.json'])
+        provider = candidate['providers'][-1]
+        provider.pop('route_version')
+        provider.update(base_url='http://192.168.10.50:8080/api/v1', address_cidrs=['192.168.10.50/32'],
+                        route_kind='DIRECT', probe_mode='MAX_TOKENS', models=[])
+        self.plan['registrationSha256'] = self.owner.item['registrationSha256'] = rollout.registration(provider)[1]
+        base = self.state.configmaps[self.plan['basePolicy']['name']]
+        self.plan['catalog'], self.plan['deployments'] = rollout.desired_rollout(
+            self.state.deployments, base, candidate, self.path.parent
+        )
+
+    def test_local_network_blocks_publication_and_recovers_without_duplicate_writes(self):
+        self.local_route()
+        commands = self.state.call
+        policies = []
+
+        def call(args, value=None):
+            if args[:2] == ['get', 'servicecidrs.networking.k8s.io']:
+                return b'10.43.0.0/16'
+            if args[:2] == ['get', 'nodes']:
+                return b'10.42.0.0/24' if 'podCIDRs' in args[-1] else b'192.168.10.49 worker-a'
+            if args[:3] == ['-n', rollout.NAMESPACE, 'get'] and args[3].startswith('networkpolicy.networking.k8s.io/'):
+                return rollout.compact(policies[0]) if policies else b''
+            if isinstance(value, dict) and value.get('kind') == 'NetworkPolicy':
+                policies.append(value)
+                raise Rejected('UNKNOWN_RESULT')
+            return commands(args, value)
+
+        self.state.call = call
+        self.network.side_effect = Rejected('PROVIDER_DNS_FAILED')
+        with self.assertRaisesRegex(Rejected, 'DNS_FAILED'):
+            self.apply()
+        self.assertEqual(self.steps[-1], ('RECOVERY_REQUIRED', 'DNS_FAILED'))
+        self.assertFalse(policies)
+        self.network.side_effect = None
+        with self.assertRaisesRegex(Rejected, 'UNKNOWN_RESULT'):
+            self.apply()
+        self.assertEqual(self.steps[-1], ('RECOVERY_REQUIRED', 'COMPONENT_UNAVAILABLE'))
+        self.assertFalse(self.path.exists())
+        self.assertFalse(self.state.actions)
+
+        for step in online.STEPS.values():
+            self.assertEqual(self.apply(), step)
+            self.assertEqual(self.apply(), 'OBSERVED')
+        before = self.path.read_bytes()
+        port = policies[0]['spec']['egress'][0]['ports'][0]
+        port['port'] = 8081
+        with self.assertRaisesRegex(Rejected, 'LOCAL_NETWORK_DRIFT'):
+            self.apply()
+        self.assertEqual(self.steps[-1], ('RECOVERY_REQUIRED', 'TARGET_CHANGED'))
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(self.owner.actions)
+        port['port'] = 8080
+        self.assertEqual(self.apply(), 'PUBLISHED')
+        self.assertEqual(self.owner.actions, ['publish'])
+        self.assertEqual(self.state.actions, list(online.STEPS))
+        self.assertEqual(len(policies), 1)
+
+    def test_local_request_change_prevents_policy_write(self):
+        self.local_route()
+        with (
+            patch.object(rollout, 'request_for_plan', return_value={}),
+            patch.object(online.lan, 'ensure_policy') as policy,
+        ):
+            with self.assertRaisesRegex(Rejected, 'PREIMAGE_DRIFT'):
+                self.apply()
+        self.assertEqual(self.steps[-1], ('RECOVERY_REQUIRED', 'TARGET_CHANGED'))
+        policy.assert_not_called()
+        self.assertFalse(self.state.actions)
+
     def test_partial_broker_outage_blocks_cutover_then_recovers(self):
         for expected in ('CATALOG', 'OBSERVED', 'EGRESS', 'OBSERVED', 'BROKER'):
             self.assertEqual(self.apply(), expected)

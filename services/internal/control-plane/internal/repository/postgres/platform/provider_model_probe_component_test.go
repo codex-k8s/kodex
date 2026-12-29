@@ -37,7 +37,7 @@ func storePreviousProviderCatalogFixture(t *testing.T, ctx context.Context, repo
 		t.Fatal(err)
 	}
 	if _, err := repository.pool.Exec(ctx, queryModelCatalogComplete, taskID, strings.Repeat("a", 64),
-		source, "NONE", asJSON(models), strings.Repeat("b", 64), time.Now()); err != nil {
+		source, "NONE", asJSON(models), strings.Repeat("b", 64), time.Now(), ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -381,7 +381,7 @@ func TestProviderModelCatalogExpiryComponent(t *testing.T) {
 					insertion = strings.Replace(insertion, "interval '15 minutes'", "interval '12 seconds'", 1)
 					expiry = observed.Add(12 * time.Second)
 				}
-				if _, err := pool.Exec(ctx, insertion, id, strings.Repeat("a", 64), source, "NONE", asJSON([]platformrepo.ProviderModelCatalogRecord{{ID: "gpt-5"}}), strings.Repeat("b", 64), observed); err != nil {
+				if _, err := pool.Exec(ctx, insertion, id, strings.Repeat("a", 64), source, "NONE", asJSON([]platformrepo.ProviderModelCatalogRecord{{ID: "gpt-5"}}), strings.Repeat("b", 64), observed, ""); err != nil {
 					t.Fatal(err)
 				}
 				if source == "MODEL_PROBE" {

@@ -113,7 +113,7 @@ func (k *Kubernetes) Metadata(ctx context.Context, name string) (*metav1.Partial
 func namespace(m metav1.ObjectMeta, name string) (Namespace, error) {
 	p := m.Labels["kodex.dev/profile"]
 	if m.Name != name || m.UID == "" || m.CreationTimestamp.IsZero() || m.DeletionTimestamp != nil ||
-		m.Labels["app.kubernetes.io/part-of"] != "kodex" || m.Labels["kodex.dev/local-profile"] != "hot-reload" || (p != "web-only" && p != "web-with-mattermost") {
+		m.Labels["app.kubernetes.io/part-of"] != "kodex" || m.Labels["kodex.dev/local-profile"] != "hot-reload" || p != "web-only" {
 		return Namespace{}, ErrGuard
 	}
 	return Namespace{Name: name, UID: string(m.UID), Created: m.CreationTimestamp.Time, Profile: p}, nil
@@ -428,4 +428,30 @@ func (k *Kubernetes) Absent(ctx context.Context, d Descriptor) (bool, error) {
 	}
 	_, absent, err := k.Metadata(ctx, d.Name)
 	return absent, err
+}
+
+// VerifyDeletion checks the original namespace identities, Secret absence and the actual
+// broker rollout without modifying the cluster or relying solely on the stored receipt.
+// VerifyDeletion проверяет исходные пространства имён, отсутствие Secret и готовность прежнего
+// брокера без записи в кластер и без доверия к одной только локальной квитанции.
+func (k *Kubernetes) VerifyDeletion(ctx context.Context, p Plan) error {
+	if p.State != "DELETE_UNKNOWN" && p.State != "DELETED" && p.State != "COMPLETE" {
+		return ErrGuard
+	}
+	absent, err := k.Absent(ctx, p.Snapshot.Secret)
+	if err != nil || !absent || noReferences(ctx, k, p.Snapshot.Secret) != nil {
+		return ErrGuard
+	}
+	d, err := k.Client.AppsV1().Deployments("kodex-system").Get(ctx, "secret-broker", metav1.GetOptions{})
+	if err != nil {
+		return ErrGuard
+	}
+	actual, err := writer(d)
+	expected := p.Snapshot.Writer
+	if err != nil || actual.UID != expected.UID || actual.SpecDigest != expected.SpecDigest ||
+		actual.Replicas != expected.Replicas || d.Status.ObservedGeneration != d.Generation ||
+		d.Status.AvailableReplicas != expected.Replicas || d.Status.UpdatedReplicas != expected.Replicas {
+		return ErrGuard
+	}
+	return nil
 }

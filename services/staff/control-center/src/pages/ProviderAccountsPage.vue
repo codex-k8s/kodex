@@ -68,7 +68,14 @@ const returnTo = computed(() => {
     >
       <template
         v-if="!personal"
-        #model-catalog="{ enabled, pending, missing, connect, prepareEnabled, prepare }"
+        #model-catalog="{
+          enabled,
+          pending,
+          missing,
+          connect,
+          prepareEnabled,
+          prepare,
+        }"
       >
         <ModelDiscoveryCatalog
           :connect-enabled="enabled"

@@ -62,7 +62,7 @@ func testFileBindingTargets(t *testing.T, ctx context.Context, repository *Repos
 	testRunAttachmentTargets(t, ctx, service, owner, project.Ref, a.Ref, b.Ref)
 	changeAgent(a.Ref, "file-target-a-disable", command.SetAgentEnabled, false)
 	const content = "File target fixture"
-	artifact, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: "file-target-upload"}, platformrepo.ArtifactUpload{ProjectRef: project.Ref, FileName: "file-target.txt", MediaType: "text/plain", SizeBytes: int64(len(content)), Reader: strings.NewReader(content)})
+	artifact, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: "file-target-upload"}, platformrepo.ArtifactUpload{ProjectRef: project.Ref, FolderPath: "/projects/" + project.Ref + "/files", FileName: "file-target.txt", MediaType: "text/plain", SizeBytes: int64(len(content)), Reader: strings.NewReader(content)})
 	if err != nil {
 		t.Fatal(err)
 	}

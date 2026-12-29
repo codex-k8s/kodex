@@ -81,7 +81,7 @@ func (repository *Repository) promptPreviewKnowledgeTx(ctx context.Context, tx p
 	if !capabilityEnabled(snapshot.AgentCapabilities, runtimecontract.ArtifactCapability) {
 		return refreshPromptFileScopes(snapshot)
 	}
-	rows, err := tx.Query(ctx, queryPromptPreviewKnowledge, pgx.StrictNamedArgs{"organization_id": current.organizationID, "agent_ref": snapshot.ContextPin.AgentRef})
+	rows, err := tx.Query(ctx, queryPromptPreviewKnowledge, pgx.StrictNamedArgs{"actor_id": current.actorID, "organization_id": current.organizationID, "agent_ref": snapshot.ContextPin.AgentRef})
 	if err != nil {
 		return errs.ErrUnavailable
 	}

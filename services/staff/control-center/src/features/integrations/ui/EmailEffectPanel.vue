@@ -85,7 +85,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clear();
   clearInterval(clock);
-  session.finishEmailConfirmation();
+  void session.finishEmailConfirmation();
 });
 async function authenticate(): Promise<void> {
   if (!binding.value || !view.value || busy.value) return;
@@ -121,7 +121,7 @@ async function load(): Promise<void> {
       view.value = value;
       if (value.decision) {
         forgetEmailAttempt(value.receipt.ref, window.sessionStorage);
-        session.finishEmailConfirmation();
+        void session.finishEmailConfirmation();
       }
     }
   } catch (error) {
@@ -170,7 +170,10 @@ async function reconcile(): Promise<void> {
       active.signal,
       key,
     );
-    if (current === generation) {
+    if (current !== generation) return;
+    consumed = false;
+    const sameOwner = await session.finishEmailConfirmation(decision);
+    if (sameOwner && current === generation) {
       view.value = { receipt: snapshot.receipt, decision };
       note.value = "";
       outcome.value = "";
@@ -184,7 +187,7 @@ async function reconcile(): Promise<void> {
     if (current === generation && !active.signal.aborted)
       problem.value = asProblem(error);
   } finally {
-    if (consumed) session.finishEmailConfirmation();
+    if (consumed) void session.finishEmailConfirmation();
     if (current === generation) busy.value = false;
   }
 }

@@ -4,8 +4,8 @@ title: Базовые проверки CI
 type: guide
 status: approved
 owner: architect
-version: 1.0.0
-updated: 2026-08-23
+version: 1.0.1
+updated: 2026-12-28
 ---
 
 # Базовые проверки CI
@@ -20,7 +20,7 @@ updated: 2026-08-23
 - Go build/unit и disposable PostgreSQL component tests;
 - frontend lint/typecheck/unit/build;
 - Proto/OpenAPI/AsyncAPI validation и воспроизводимый codegen;
-- web-only и optional-Mattermost Kubernetes render;
+- рендер единственного профиля Kubernetes `web-only` со штатным `interaction-gateway`;
 - Playwright contract/list check и browser E2E в разрешённой disposable среде;
 - применимые security, secret, dependency, SBOM и vulnerability проверки.
 

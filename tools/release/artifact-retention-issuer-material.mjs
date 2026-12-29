@@ -1,3 +1,4 @@
+import {portableKubeconfig} from './portable-kubernetes-transport.mjs';
 import {createECDH, createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {lstatSync, readFileSync, readdirSync, realpathSync} from 'node:fs';
@@ -394,9 +395,10 @@ function main(args) {
   const kubeconfig = catalogKubeconfig(opts['--kubeconfig']);
   const context = opts['--context'];
   requireValue(/^[a-zA-Z0-9_.:@/-]{1,160}$/.test(context), 'ARTIFACT_RETENTION_ISSUER_PLAN_ARGUMENT_REJECTED');
+  const transport=portableKubeconfig(kubeconfig,context);
   const kube = (argv, input) => {
     try {
-      return execFileSync('kubectl', ['--kubeconfig', kubeconfig, '--context', context, '--request-timeout=10s', ...argv], {
+      return execFileSync('kubectl', ['--kubeconfig', transport, '--context', context, '--request-timeout=10s', ...argv], {
         input, encoding: 'utf8', timeout: 12000, maxBuffer: 1 << 20, stdio: ['pipe', 'pipe', 'pipe'],
       });
     } catch {

@@ -46,6 +46,10 @@ recovery_arguments=(--context "$expected_context")
 [[ -z "$kubeconfig_file" ]] || recovery_arguments+=(--kubeconfig-file "$kubeconfig_file")
 recovery() { python3 "$repository_root/tools/install/draft-key-recovery.py" "$1" \
   "${recovery_arguments[@]}" --keyring-file "$keyring_file"; }
+rotation() {
+  jq -c --arg guard "$guard_uid" '[$guard, .metadata.uid, .metadata.resourceVersion]' \
+    "$temporary_directory/current.json" | recovery "$1"
+}
 keyring_check() { (cd "$broker_root" && go run ./cmd/secret-draft-keys check --input-file "$1"); }
 # Нормализуем только сериализацию проверенного private keyring, не key identity.
 (cd "$broker_root" && go run ./cmd/secret-draft-keys copy --input-file "$keyring_file" \
@@ -79,6 +83,7 @@ jq -e '
   .metadata.labels["kodex.dev/purpose"] == "secret-draft-key-guard" and (.data | keys) == ["state.json"] and
   (.data["state.json"] | fromjson | .v == 1 and (.uses | type == "array"))
 ' "$temporary_directory/guard.json" >/dev/null 2>&1 || fail 'key guard identity or state is invalid'
+guard_uid=$(jq -er '.metadata.uid' "$temporary_directory/guard.json")
 
 current_read_number=0
 read_current() {
@@ -126,14 +131,16 @@ if ! cmp -s "$keyring_file" "$temporary_directory/current-keyring.json"; then
     ($new.keys | length) == ($old.keys | length) + 1 and
     $new.current != $old.current
   ' >/dev/null 2>&1 || fail 'rotation must retain every previous read key'
-  recovery backup || fail 'retained key backup is unavailable'
+  rotation prepare-rotation || fail 'rotation requires an acknowledged projection and verified key backups'
   jq --rawfile keyring "$keyring_file" '.data = {"keyring.json":($keyring | @base64)}' "$temporary_directory/current.json" >"$temporary_directory/replace.json"
   # metadata.resourceVersion — обязательный CAS; force/apply здесь запрещены.
   kube replace -f "$temporary_directory/replace.json" >/dev/null 2>&1 || fail 'keyring rotation outcome requires exact readback'
 elif [[ "$mode" == rotate ]]; then
   [[ "$candidate_revision" == "$((expected_revision + 1))" ]] || fail 'rotation retry does not match expected revision'
 fi
-recovery backup || fail 'retained key backup readback failed'
+if [[ "$mode" != rotate ]]; then
+  recovery backup || fail 'retained key backup readback failed'
+fi
 kube -n kodex-system get secret secret-broker-draft-keyring -o json >"$temporary_directory/current.json" 2>/dev/null || fail 'keyring final readback failed'
 read_current
 cmp -s "$keyring_file" "$temporary_directory/current-keyring.json" || fail 'keyring final bytes do not match candidate'
@@ -148,5 +155,6 @@ if [[ "$mode" == rotate ]]; then
     ((SECONDS < deadline)) || fail 'broker has not acknowledged rotated keyring'
     sleep 1
   done
+  rotation verify-rotation || fail 'rotated keyring or retained backup readback failed'
 fi
 printf 'Secret draft keyring %s and exact readback completed\n' "$mode"

@@ -200,13 +200,7 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 		return err
 	}
 	defer client.Close()
-	runtime := turnRuntime{prepare: func(ctx context.Context, input model.Input, client *callback.Client) (preparedTurn, string, error) {
-		prepared, code, err := prepareRuntimeTurn(ctx, input, client, logger)
-		if code == "RUNTIME_MCP_UNAVAILABLE" && err != nil {
-			logMCPStartupFailure(ctx, logger, err)
-		}
-		return prepared, code, err
-	}, execute: func(ctx context.Context, input model.Input, prompt []byte, proxy turnMCPProxy, activity func(runtimecontract.RuntimeActivity) error) (codex.Result, error) {
+	runtime := turnRuntime{prepare: prepareRuntimeTurn, execute: func(ctx context.Context, input model.Input, prompt []byte, proxy turnMCPProxy, activity func(runtimecontract.RuntimeActivity) error) (codex.Result, error) {
 		return codex.ExecuteViaBroker(ctx, input, prompt, proxy.SocketPath(), proxy.LocalBearerToken(), activity, deliveryOwner{client, proxy})
 	}, checkWorkspace: checkWorkspaceProcess,
 		workspaceFailure: recordWorkspaceQuiescenceFailure, logger: logger}
@@ -279,7 +273,7 @@ type preparedTurn struct {
 // turnRuntime injects preparation, broker execution, workspace probing, failure recording and logging. Tests substitute these seams without spawning an actual provider.
 // turnRuntime передаёт подготовку, broker, workspace probe, запись отказа и logging. Тесты заменяют эти зависимости без настоящего провайдера.
 type turnRuntime struct {
-	prepare          func(context.Context, model.Input, *callback.Client) (preparedTurn, string, error)
+	prepare          func(context.Context, model.Input, *callback.Client, *slog.Logger) (preparedTurn, string, error)
 	execute          func(context.Context, model.Input, []byte, turnMCPProxy, func(runtimecontract.RuntimeActivity) error) (codex.Result, error)
 	checkWorkspace   func(context.Context) error
 	workspaceFailure func(error) error
@@ -331,7 +325,7 @@ func prepareRuntimeTurn(ctx context.Context, input model.Input, client *callback
 // runTurn prepares once, reports readiness/progress, builds the prompt and executes the broker once while validating and delivering typed activity. It preserves measured usage on execution/deadline/activity failures and independently closes the proxy; a nil return means callback delivery succeeded, not necessarily that the model task succeeded.
 // runTurn один раз готовит ход, сообщает readiness/progress, строит prompt и однократно выполняет broker с проверкой и доставкой typed activity. Сохраняет измеренный расход при execution/deadline/activity failures и независимо закрывает прокси; nil означает успешную доставку callback, не обязательно успех задачи модели.
 func runTurn(ctx context.Context, input model.Input, client *callback.Client, workingPathReady func(), runtime turnRuntime) error {
-	runtime.logger = turnLogger(runtime.logger, input)
+	runtime.logger = model.TurnLogger(runtime.logger, input)
 	client = client.WithLogger(runtime.logger)
 	if record := runtime.workspaceFailure; record != nil {
 		runtime.workspaceFailure = func(cause error) error {
@@ -344,8 +338,11 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 	}
 	start := time.Now()
 	runtime.logger.InfoContext(ctx, "runtime turn preparation started")
-	prepared, code, err := runtime.prepare(ctx, input, client)
+	prepared, code, err := runtime.prepare(ctx, input, client, runtime.logger)
 	if err != nil {
+		if code == "RUNTIME_MCP_UNAVAILABLE" {
+			logMCPStartupFailure(ctx, runtime.logger, err)
+		}
 		runtime.logger.With(errorclass.Cause(err)).WarnContext(ctx, "runtime turn preparation failed", "preparation_stage", preparationStage(err), "duration_ms", time.Since(start).Milliseconds(), "failure_class", safeFailureCode(code), "completion_expected", code != "")
 		if code == "" {
 			return err
@@ -410,7 +407,11 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 		activityFailed = activityFailed || err != nil
 		return err
 	})
-	runtime.logger.InfoContext(ctx, "runtime provider execution finished", "duration_ms", time.Since(start).Milliseconds(), "execution_error", executionErr != nil, "activity_failed", activityFailed, "provider_succeeded", result.Outcome == "SUCCEEDED", "timed_out", model.TurnTimedOut(ctx, input))
+	executionLogger := runtime.logger
+	if result.Outcome != "SUCCEEDED" && result.FailureCode != "" {
+		executionLogger = executionLogger.With("provider_failure_code", providerCompletionFailureCode(result.Outcome, result.FailureCode, result.ProviderDiagnostic(input)))
+	}
+	executionLogger.InfoContext(ctx, "runtime provider execution finished", "duration_ms", time.Since(start).Milliseconds(), "execution_error", executionErr != nil, runtimeExecutionActivityFailedKey, activityFailed, "provider_succeeded", result.Outcome == "SUCCEEDED", "timed_out", model.TurnTimedOut(ctx, input))
 	if executionErr != nil {
 		logRuntimeExecutionFailure(ctx, runtime.logger, executionErr, activityFailed)
 	}

@@ -31,7 +31,10 @@ def run(args, value=None, env=None, cwd=None, timeout=30):
 
 
 def kube(container, args, value=None):
-    return run(["docker", "exec", "-i", container, "kubectl", *args], value)
+    # При обычном GET docker exec -i забирал входные данные вызывающей
+    # программы, хотя самому kubectl они нужны только при чтении из stdin.
+    interactive = ["-i"] if value is not None else []
+    return run(["docker", "exec", *interactive, container, "kubectl", *args], value)
 
 
 def get(container, kind, name, namespace=RETAINED):
@@ -141,7 +144,16 @@ def main():
         def invoke(args, success=True, extra=None):
             result = run(args, cwd=ROOT, env=dict(env, **(extra or {})), timeout=45)
             require(not any(k in result.stdout + result.stderr for k in forbidden), "key escaped diagnostics")
-            require((result.returncode == 0) == success, "recovery operation outcome mismatch: " + args[2])
+            if (result.returncode == 0) != success:
+                # В журнал попадает только этап, без вывода команды и API.
+                phases = {b"rotation requires an acknowledged projection": "source",
+                          b"rotation outcome requires exact readback": "CAS",
+                          b"broker has not acknowledged": "acknowledgement",
+                          b"rotated keyring or retained backup readback failed": "verification"}
+                phase = next((name for token, name in phases.items() if token in result.stderr), "other")
+                raise AssertionError(f"recovery operation outcome mismatch: {args[2]} expected={success} phase={phase}")
+            if extra and extra.get("DRAFT_API_RACE"):
+                require(b"rotation outcome requires exact readback" in result.stderr, "rotation did not reach CAS")
             return result.stdout
 
         def bootstrap(mode, key, success=True, extra=None):
@@ -160,8 +172,15 @@ def main():
 
         try:
             require(run(["docker", "image", "inspect", image]).returncode == 0, "fixture image absent")
+            # В изоляции loopback проверен образ rancher/k3s:v1.35.5-k3s1.
+            # Не оставляем базу API, синтетические Secret и журналы в слое
+            # контейнера или в автоматически создаваемых томах образа K3s.
             result = run(["docker", "run", "-d", "--pull=never", "--network=none", "--name", name,
-                          "--tmpfs", "/run", "--entrypoint", "/bin/k3s", image, "server", "--disable-agent",
+                          "--cpus=1", "--memory=1400m", "--memory-swap=1400m", "--read-only", "--log-driver=none",
+                          "--tmpfs", "/run", "--tmpfs", "/tmp", "--tmpfs", "/etc/rancher",
+                          "--tmpfs", "/var/lib/rancher/k3s:exec", "--tmpfs", "/var/lib/cni",
+                          "--tmpfs", "/var/lib/kubelet", "--tmpfs", "/var/log",
+                          "--entrypoint", "/bin/k3s", image, "server", "--disable-agent",
                           "--disable=traefik,servicelb,metrics-server,coredns,local-storage",
                           "--disable-helm-controller", "--disable-network-policy", "--flannel-backend=none",
                           "--node-ip=127.0.0.1", "--bind-address=127.0.0.1", "--advertise-address=127.0.0.1"])
@@ -197,6 +216,9 @@ def main():
                 require(kube(name, ["-n", RETAINED, "patch", "secret", backup_name, "--type=merge", "-p", json.dumps(patch)]).returncode == 0,
                         "fixture backup metadata mutation failed")
                 recovery("preserve", success=False)
+                bootstrap("rotate", second, success=False)
+                require(get(name, "secret", KEYRING, "kodex-system") == original and get(name, "configmap", GUARD) == guard,
+                        "invalid source backup allowed a key rotation")
                 restore = {"metadata": {"labels": backup["metadata"]["labels"], "annotations": backup["metadata"]["annotations"]}}
                 require(kube(name, ["-n", RETAINED, "patch", "secret", backup_name, "--type=merge", "-p", json.dumps(restore)]).returncode == 0,
                         "fixture backup metadata restoration failed")

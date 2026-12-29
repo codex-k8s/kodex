@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset GH_TOKEN GITHUB_TOKEN KODEX_GITHUB_OWNER_PAT KODEX_GITHUB_ARC_TOKEN
+unset -v "${!GIT_@}"
+export GH_HOST=github.com
 
 fail() {
   printf 'Kodex release orchestration failed: %s\n' "$*" >&2
@@ -7,13 +10,14 @@ fail() {
 }
 
 usage() {
-  printf 'Usage: %s --context <exact-context> --owner-pat-file <path> --workflow-sha-file <path> [--profile web-only] [--public-tls-mode deferred|enabled]\n' \
+  printf 'Usage: %s --context <exact-context> --owner-pat-file <path> --workflow-sha-file <path> [--expected-workflow-sha <sha>] [--profile web-only] [--public-tls-mode deferred|enabled]\n' \
     "$0" >&2
 }
 
 context=""
 owner_pat_file=""
 workflow_sha_file=""
+expected_workflow_sha=""
 profile=web-only
 public_tls_mode=enabled
 model_provider_configuration=""
@@ -22,6 +26,9 @@ while (($# > 0)); do
   case "$1" in
     --context) context="${2:-}"; shift 2 ;;
     --owner-pat-file) owner_pat_file="${2:-}"; shift 2 ;;
+    --expected-workflow-sha)
+      [[ -z "$expected_workflow_sha" && "${2:-}" =~ ^[a-f0-9]{40}$ ]] || fail 'invalid workflow SHA'
+      expected_workflow_sha=$2; shift 2 ;;
     --workflow-sha-file) workflow_sha_file="${2:-}"; shift 2 ;;
     --model-provider-configuration) model_provider_configuration="${2:-}"; shift 2 ;;
     --model-provider-default-model) model_provider_default_model="${2:-}"; shift 2 ;;
@@ -51,26 +58,37 @@ done
 
 repository=codex-k8s/kodex
 repository_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-source_sha=$(git -C "$repository_root" rev-parse HEAD)
-[[ "$source_sha" =~ ^[a-f0-9]{40}$ ]] || fail 'source SHA is invalid'
-[[ -z "$(git -C "$repository_root" status --porcelain --untracked-files=no)" ]] ||
-  fail 'tracked worktree changes are forbidden for a release'
-export GH_TOKEN
+# shellcheck source=tools/install/load-env.sh
+source "$repository_root/tools/install/load-env.sh"
+source_sha=$(kodex_workflow_revision "$repository_root" "$expected_workflow_sha") ||
+  fail 'workflow checkout mismatch'
+[[ -z "$expected_workflow_sha" || "$source_sha" == "$(<"$workflow_sha_file")" ]] ||
+  fail 'workflow SHA file differs from the expected revision'
+
+verify_release_revision() {
+  kodex_workflow_revision "$repository_root" "$source_sha" >/dev/null &&
+    [[ "$source_sha" == "$(<"$workflow_sha_file")" ]] || fail 'workflow checkout mismatch'
+}
 GH_TOKEN=$(<"$owner_pat_file")
+kodex_workflow_main "$source_sha" || fail 'GitHub main revision unavailable or changed'
 temporary_directory=$(mktemp -d)
 trap 'rm -rf -- "$temporary_directory"' EXIT
 
-owner_actor_id=$(gh api user --jq '.id | tostring')
+owner_actor_id=$(GH_TOKEN="$GH_TOKEN" gh api user --jq '.id | tostring')
 [[ "$owner_actor_id" =~ ^[1-9][0-9]*$ ]] || fail 'owner actor identity is invalid'
-workflow_sha_temporary=$(mktemp "$(dirname -- "$workflow_sha_file")/.workflow-sha.XXXXXX")
-printf '%s' "$source_sha" >"$workflow_sha_temporary"
-chmod 0600 "$workflow_sha_temporary"
-mv -- "$workflow_sha_temporary" "$workflow_sha_file"
+if [[ -z "$expected_workflow_sha" ]]; then
+  workflow_sha_temporary=$(mktemp "$(dirname -- "$workflow_sha_file")/.workflow-sha.XXXXXX")
+  printf '%s' "$source_sha" >"$workflow_sha_temporary"
+  chmod 0600 "$workflow_sha_temporary"
+  mv -- "$workflow_sha_temporary" "$workflow_sha_file"
+fi
 owner_actor_id_file="$temporary_directory/owner-actor-id"
 printf '%s' "$owner_actor_id" >"$owner_actor_id_file"
 chmod 0600 "$owner_actor_id_file"
 for policy_mode in apply readback; do
-  "$repository_root/infra/github/bootstrap-actions-policy.sh" \
+  verify_release_revision
+  kodex_workflow_main "$source_sha" || fail 'GitHub main revision unavailable or changed'
+  GH_TOKEN="$GH_TOKEN" "$repository_root/infra/github/bootstrap-actions-policy.sh" \
     --mode "$policy_mode" --workflow-sha-file "$workflow_sha_file" \
     --build-owner-actor-id-file "$owner_actor_id_file" \
     --deploy-owner-actor-id-file "$owner_actor_id_file"
@@ -78,7 +96,9 @@ done
 
 authorize_runner_gate() {
   local namespace=$1 expected_job=$2 expected_workflow=$3 gate_json resource_version
-  local hook_sha mounted_sha pod deadline patch current_data
+  local hook_sha mounted_sha pod deadline patch current_data pods observed
+  verify_release_revision
+  kodex_workflow_main "$source_sha" || fail 'GitHub main revision unavailable or changed'
   gate_json=$(kubectl --context "$context" -n "$namespace" \
     get configmap kodex-runner-owner-gate -o json)
   resource_version=$(jq -er '.metadata.resourceVersion | select(test("^[1-9][0-9]*$"))' \
@@ -117,26 +137,28 @@ authorize_runner_gate() {
     fail "runner owner gate readback mismatch: $namespace"
 
   deadline=$((SECONDS + 180))
+  pods=$(kubectl --context "$context" -n "$namespace" get pods -o json | jq -er '
+    .items | select(type == "array") |
+    map(select(any(.spec.volumes[]?; .configMap.name == "kodex-runner-owner-gate")) | .metadata.name) |
+    select(all(.[]; type == "string" and length > 0)) | join("\n")
+  ') || fail "runner owner gate pod list is unavailable: $namespace"
   while IFS= read -r pod; do
+    [[ -n "$pod" ]] || continue
     mounted_sha=""
-    while ((SECONDS < deadline)); do
-      if ! kubectl --context "$context" -n "$namespace" get pod "$pod" >/dev/null 2>&1; then
+    while true; do
+      observed=$(kubectl --context "$context" -n "$namespace" get pod "$pod" --ignore-not-found -o name) ||
+        fail "runner owner gate pod lookup failed: $namespace/$pod"
+      [[ -n "$observed" ]] || break
+      [[ "$observed" == "pod/$pod" ]] || fail "runner owner gate pod mismatch: $namespace/$pod"
+      ((SECONDS < deadline)) || fail "runner owner gate projection did not refresh: $namespace/$pod"
+      if mounted_sha=$(kubectl --context "$context" -n "$namespace" exec "$pod" -c runner -- \
+        cat /var/run/kodex-owner-gate/expected-workflow-sha 2>/dev/null) &&
+        [[ "$mounted_sha" == "$source_sha" ]]; then
         break
       fi
-      mounted_sha=$(kubectl --context "$context" -n "$namespace" exec "$pod" -c runner -- \
-        cat /var/run/kodex-owner-gate/expected-workflow-sha 2>/dev/null || true)
-      [[ "$mounted_sha" == "$source_sha" ]] && break
       sleep 2
     done
-    if kubectl --context "$context" -n "$namespace" get pod "$pod" >/dev/null 2>&1 &&
-      [[ "$mounted_sha" != "$source_sha" ]]; then
-      fail "runner owner gate projection did not refresh: $namespace/$pod"
-    fi
-  done < <(kubectl --context "$context" -n "$namespace" get pods -o json | jq -r '
-    .items[] |
-    select(any(.spec.volumes[]?; .configMap.name == "kodex-runner-owner-gate")) |
-    .metadata.name
-  ')
+  done <<<"$pods"
 }
 
 authorize_runner_gate kodex-ci build \
@@ -147,7 +169,7 @@ authorize_runner_gate kodex-ci-deploy render \
 find_run() {
   local workflow=$1 title=$2 started_at=$3 deadline=$((SECONDS + 180)) run_id
   while ((SECONDS < deadline)); do
-    run_id=$(gh run list --repo "$repository" --workflow "$workflow" \
+    run_id=$(GH_TOKEN="$GH_TOKEN" gh run list --repo "$repository" --workflow "$workflow" \
       --event workflow_dispatch --limit 30 \
       --json databaseId,displayTitle,headSha,createdAt | jq -r \
       --arg title "$title" --arg sha "$source_sha" --arg started_at "$started_at" '
@@ -164,13 +186,15 @@ find_run() {
 }
 
 build_title="Build Kodex $source_sha"
+verify_release_revision
+kodex_workflow_main "$source_sha" || fail 'GitHub main revision unavailable or changed'
 build_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-gh workflow run build-release.yml --repo "$repository" --ref main \
+GH_TOKEN="$GH_TOKEN" gh workflow run build-release.yml --repo "$repository" --ref main \
   -f "source_sha=$source_sha"
 build_run_id=$(find_run build-release.yml "$build_title" "$build_started_at")
-gh run watch "$build_run_id" --repo "$repository" --exit-status --interval 10 ||
+GH_TOKEN="$GH_TOKEN" gh run watch "$build_run_id" --repo "$repository" --exit-status --interval 10 ||
   fail "release build failed: $build_run_id"
-gh run download "$build_run_id" --repo "$repository" \
+GH_TOKEN="$GH_TOKEN" gh run download "$build_run_id" --repo "$repository" \
   --name "release-lock-$source_sha" --dir "$temporary_directory/release-lock"
 release_lock="$temporary_directory/release-lock/release-lock.json"
 release_lock_sha_file="$temporary_directory/release-lock/release-lock.sha256"
@@ -181,14 +205,16 @@ release_lock_sha256=$(<"$release_lock_sha_file")
   fail 'release lock digest mismatch'
 
 render_title="Render Kodex $source_sha from $build_run_id"
+verify_release_revision
+kodex_workflow_main "$source_sha" || fail 'GitHub main revision unavailable or changed'
 render_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-gh workflow run deploy-production.yml --repo "$repository" --ref main \
+GH_TOKEN="$GH_TOKEN" gh workflow run deploy-production.yml --repo "$repository" --ref main \
   -f "source_sha=$source_sha" -f "build_run_id=$build_run_id" \
   -f "release_lock_sha256=$release_lock_sha256"
 render_run_id=$(find_run deploy-production.yml "$render_title" "$render_started_at")
-gh run watch "$render_run_id" --repo "$repository" --exit-status --interval 10 ||
+GH_TOKEN="$GH_TOKEN" gh run watch "$render_run_id" --repo "$repository" --exit-status --interval 10 ||
   fail "release render failed: $render_run_id"
-gh run download "$render_run_id" --repo "$repository" \
+GH_TOKEN="$GH_TOKEN" gh run download "$render_run_id" --repo "$repository" \
   --name "$profile-render-$source_sha" --dir "$temporary_directory/render"
 render_file="$temporary_directory/render/release.yaml"
 render_sha_file="$temporary_directory/render/release.sha256"
@@ -206,6 +232,7 @@ elif [[ -n "$model_provider_default_model" ]]; then
   fail 'model provider default requires configuration'
 fi
 
+verify_release_revision
 if [[ "$public_tls_mode" == deferred ]]; then
   "$repository_root/tools/install/deploy-platform.sh" --context "$context" \
     --mode defer-public-tls --render "$render_file" --public-tls-mode deferred
@@ -214,6 +241,7 @@ fi
   --mode prepare-preflight --render "$render_file" --public-tls-mode "$public_tls_mode"
 "$repository_root/tools/install/deploy-platform.sh" --context "$context" \
   --mode preflight --render "$render_file" --public-tls-mode "$public_tls_mode"
+verify_release_revision
 "$repository_root/tools/install/deploy-platform.sh" --context "$context" \
   --mode apply --render "$render_file" --public-tls-mode "$public_tls_mode"
 "$repository_root/tools/install/deploy-platform.sh" --context "$context" \

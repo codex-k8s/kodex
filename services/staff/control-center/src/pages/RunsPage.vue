@@ -95,6 +95,9 @@ const {
     query: debouncedQuery.value,
   }),
   () => 30,
+  undefined,
+  platform.runReadDenials,
+  platform.recheckDeniedRun,
 );
 const queueHints = computed(() =>
   realtime.platformState.state === "live"

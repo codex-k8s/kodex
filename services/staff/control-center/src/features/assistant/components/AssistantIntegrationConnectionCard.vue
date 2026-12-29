@@ -27,6 +27,7 @@ const target = computed(() =>
 );
 const readback = ref<IntegrationConnection>();
 const connection = computed(() => {
+  if (!readback.value) return undefined;
   const exact = target.value;
   return exact
     ? (platform.connections[exact.connectionRef] ?? readback.value)

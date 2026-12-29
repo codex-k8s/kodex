@@ -175,10 +175,13 @@ def arm_socket_deadline(owned_socket, deadline):
     return timer
 
 
-def upload(args):
+def upload(args, *, before_send=None):
     """Передаёт private bytes ровно одним POST прямо broker; response содержит лишь safe view."""
     view, permit, endpoint, origin, context, deadline = admission_input(args.admission_file)
     material = b"" if args.command == "observe" else read_private(args.kubeconfig, MAXIMUM_MATERIAL)
+    # Мастер связывает подтверждение с фактически отправляемыми байтами и допуском.
+    if before_send is not None:
+        before_send(view, permit, endpoint, material)
     connection = http.client.HTTPConnection(origin.hostname, origin.port or 443, timeout=30)
     connection.sock = dial(endpoint, origin, context, deadline)
     timer = arm_socket_deadline(connection.sock, deadline)
@@ -193,7 +196,7 @@ def upload(args):
         result = decode_json(raw)
         if not view_valid(result) or any(result[key] != view[key] for key in ("setupRef", "connectionRef", "identityRef", "identityRevision", "targetRef")):
             raise OutcomeUnknown()
-        print(json.dumps(result, ensure_ascii=True, separators=(",", ":")))
+        return result
     except Exception as error:
         raise OutcomeUnknown() from error
     finally:
@@ -233,7 +236,7 @@ def main(argv=None):
             raw = read_private(args.kubeconfig, MAXIMUM_MATERIAL)
             print(json.dumps({"contentSHA256": hashlib.sha256(raw).hexdigest(), "contentBytes": len(raw)}, separators=(",", ":")))
         else:
-            upload(args)
+            print(json.dumps(upload(args), ensure_ascii=True, separators=(",", ":")))
         return 0
     except OutcomeUnknown:
         print("Setup result unavailable; reconcile through the owner metadata API. Do not recreate material.", file=sys.stderr)

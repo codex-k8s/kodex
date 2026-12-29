@@ -52,8 +52,14 @@ func (body proxyIdleResponseBody) Read(value []byte) (int, error) {
 	timer := time.AfterFunc(body.timeout, func() { body.cancel(context.DeadlineExceeded) })
 	n, err := body.ReadCloser.Read(value)
 	timer.Stop()
-	if err != nil && context.Cause(body.ctx) == context.DeadlineExceeded {
-		return n, context.DeadlineExceeded
+	// A cancelled peer can finish its HTTP body with EOF while cancellation is propagating.
+	// Do not turn that EOF into a successful final chunk for the caller.
+	// При отмене соединения сервер может успеть завершить чтение тела HTTP через EOF.
+	// В таком случае не подтверждаем клиенту завершение потока последним блоком.
+	if err != nil {
+		if cause := context.Cause(body.ctx); cause == context.DeadlineExceeded || cause == context.Canceled {
+			return n, cause
+		}
 	}
 	return n, err
 }

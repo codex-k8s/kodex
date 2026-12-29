@@ -1,20 +1,23 @@
 ---
 id: UNIT-INTERACTION-GATEWAY-001
-title: Необязательный interaction gateway Kodex
+title: Шлюз внешних каналов Kodex
 type: unit-readme
 status: approved
 owner: platform
-version: 1.2.0
-updated: 2026-09-05
+version: 1.2.1
+updated: 2026-12-28
 ---
 
 # interaction-gateway
 
-`interaction-gateway` — необязательный interaction adapter. Он обслуживает
-18 независимо выдаваемых Mattermost capabilities: 16 типизированных MCP
-операций чтения, поиска, файлов, reactions и сообщений, а также две системные
-подписки `mattermost.inbound` и `mattermost.gate_decisions`. Системные подписки
-не становятся вызываемыми агентом tools.
+`interaction-gateway` входит в поставку `web-only` и обслуживает внешние каналы,
+включая Telegram и Mattermost. Подключения настраиваются отдельно в разделе
+«Интеграции». Готовность шлюза от них не зависит.
+
+Для Mattermost можно независимо выдать 18 разрешений. Из них 16 открывают
+типизированные операции MCP для чтения, поиска, работы с файлами, реакциями
+и сообщениями. Ещё два управляют системными подписками `mattermost.inbound`
+и `mattermost.gate_decisions`. Агент не может вызывать подписки как инструменты.
 
 Метаданные подключений, grants, delivery attempts, inbound receipts, Runs и
 Human Gates принадлежат `control-plane`. Идентификаторы Mattermost используются

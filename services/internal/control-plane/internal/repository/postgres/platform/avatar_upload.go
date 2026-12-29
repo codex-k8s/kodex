@@ -345,7 +345,7 @@ func (repository *Repository) finalizeAgentAvatarUpload(
 	var artifact entity.Artifact
 	err = tx.QueryRow(ctx, queryArtifactsUploadartifactInsertArtifactsRefProjectIdFileName,
 		artifactRef, current.organizationID, projectID, "", fileName, mediaType, sizeBytes, digest,
-		"CLEAN", receiptRef, "AVAILABLE", current.actorID).Scan(
+		"CLEAN", receiptRef, "AVAILABLE", current.actorID, "").Scan(
 		&artifact.Ref, &artifact.FileName, &artifact.MediaType, &artifact.SizeBytes, &artifact.Digest,
 		&artifact.ScanState, &artifact.PreviewState, &artifact.Revision, &artifact.Version, &artifact.CreatedAt, &artifact.CurrentRevisionRef)
 	if err != nil {

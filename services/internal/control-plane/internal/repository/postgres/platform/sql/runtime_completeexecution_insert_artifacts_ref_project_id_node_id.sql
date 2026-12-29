@@ -7,7 +7,8 @@ LEFT JOIN control_plane.artifacts previous
   ON previous.organization_id=$2::uuid
  AND previous.project_id IS NOT DISTINCT FROM NULLIF($3,'')::uuid
  AND previous.file_name=$6
- AND (NULLIF($3,'') IS NOT NULL OR previous.created_by=run.initiated_by)
+ AND previous.created_by=run.initiated_by
+ AND previous.run_id=run.id AND previous.source='AGENT_RESULT'
 WHERE run.id=$4::uuid
   AND run.organization_id=$2::uuid
 GROUP BY run.initiated_by

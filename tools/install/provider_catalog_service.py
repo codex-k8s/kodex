@@ -1,6 +1,7 @@
 """Локальное управление обработчиком проверенных маршрутов, без удалённого запуска команд."""
 
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -36,6 +37,42 @@ def command(args):
         raise wizard.Rejected('ROUTE_SERVICE_UNAVAILABLE') from None
 
 
+INVOCATION = re.compile('[0-9a-f]{32}')
+
+
+def unit_invocation(unit, run, error):
+    """Идентификатор меняется при каждом старте, даже для одного имени и выпуска."""
+    result = run(['systemctl', '--user', 'show', '--property=LoadState',
+                      '--property=ActiveState', '--property=InvocationID', unit])
+    wizard.require(result.returncode in (0, 4), error)
+    values = {}
+    wizard.require(result.stdout.isascii(), error)
+    for line in result.stdout.decode('ascii').splitlines():
+        key, sep, value = line.partition('=')
+        wizard.require(sep and key in ('ActiveState', 'LoadState', 'InvocationID') and key not in values, error)
+        values[key] = value
+    if values.get('LoadState') == 'not-found' and values.get('ActiveState') == 'inactive':
+        return None
+    token = values.get('InvocationID', '')
+    wizard.require(result.returncode == 0 and values.get('LoadState') == 'loaded' and values.get('ActiveState') == 'active'
+                   and INVOCATION.fullmatch(token) and token != '0' * 32, error)
+    return token
+
+
+def checked_release(run, error):
+    import provider_catalog_rollout as rollout
+
+    result = run(['git', '-C', str(wizard.ROOT), 'rev-parse', 'HEAD'])
+    wizard.require(result.returncode == 0, error)
+    wizard.require(result.stdout.isascii(), error)
+    source = result.stdout.decode('ascii').strip()
+    try:
+        rollout.source_identity(source)
+    except (rollout.Rejected, OSError, subprocess.SubprocessError):
+        raise wizard.Rejected(error) from None
+    return source
+
+
 def service(action, fields):
     wizard.require(action in ACTIONS, 'UNKNOWN_OPERATION')
     base = wizard.path_of(fields['state'])
@@ -50,18 +87,21 @@ def service(action, fields):
         wizard.require(result.returncode == 0, 'ROUTE_SERVICE_STOP_UNKNOWN')
         return 'Обработчик остановлен. Журнал и принятые решения сохранены.'
     if action == 'routes-status':
-        status = command([*control, 'is-active', unit])
-        if (
-            status.returncode == 3 and status.stdout.strip() in (b'inactive', b'failed')
-        ) or status.returncode == 4:
+        error = 'ROUTE_SERVICE_UNAVAILABLE'
+        token = unit_invocation(unit, command, error)
+        if token is None:
             return 'Обработчик не запущен.'
-        wizard.require(status.returncode == 0 and status.stdout.strip() == b'active', 'ROUTE_SERVICE_UNAVAILABLE')
         wizard.private_directory(folder)
         if not (folder / 'status.json').exists():
             return 'Ожидание первой проверки.'
         record = wizard.read_json(folder / 'status.json')
-        if not 0 <= time.time() - record['updated'] < 300:
-            return 'Процесс работает, свежего подтверждения нет. Проверьте соединение и права.'
+        source = checked_release(command, 'ROUTE_TARGET_UNAVAILABLE')
+        wizard.require(unit_invocation(unit, command, error) == token, error)
+        if not (isinstance(record, dict) and record.get('invocation') == token and record.get('source') == source
+                and type(record.get('updated')) is int and 0 <= time.time() - record['updated'] < 300
+                and isinstance(record.get('step'), str)):
+            return ('Процесс работает, свежего подтверждения нет. Проверьте соединение и права. '
+                    'После обновления остановите обработчик и включите публикацию из текущего выпуска.')
         return HELP.get(record['step'], 'Выполняется поэтапное обновление каталога.')
     import provider_catalog_rollout as rollout
     from deployment_profile import Rejected
@@ -70,9 +110,8 @@ def service(action, fields):
     config = dict(context=context, kubeconfig=fields['kubeconfig'])
     folder.mkdir(mode=0o700, exist_ok=True)
     wizard.private_directory(folder)
-    source = command(['git', '-C', str(wizard.ROOT), 'rev-parse', 'HEAD']).stdout.decode().strip()
+    source = checked_release(command, 'ROUTE_TARGET_UNAVAILABLE')
     try:
-        rollout.source_identity(source)
         with wizard.sealed_connection(config) as (pinned, _):
             state = rollout.State(context, pinned['kubeconfig'])
             identity = {'context': context, **rollout.target(state)}

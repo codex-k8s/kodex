@@ -9,7 +9,7 @@ import re
 import stat
 import subprocess
 import yaml
-from deployment_profile import require, Rejected
+from deployment_profile import INSTALL_TARGET_PROFILE_REJECTED, require, require_web_only_target, Rejected
 from portable_state import key, seal, verify_resource, verify_schemas
 
 JOBS = ('email-bridge-migration', 'internal-rpc-authority-migrate', 'control-plane-migrate',
@@ -40,7 +40,7 @@ def unique_object(pairs):
 
 
 def private_bytes(path, maximum=4 << 20):
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(descriptor, 'rb') as stream:
         info = os.fstat(stream.fileno())
         require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1 and
@@ -257,6 +257,15 @@ def from_arguments(args):
     return load(*selected, args.allow_reconciled_bootstrap_completion)
 
 
+def read_render(path):
+    """Проверяем профиль до обращения к кластеру и считаем хеш тех же байтов."""
+    raw = private_bytes(path, 16 << 20)
+    resources = [item for item in yaml.safe_load_all(raw) if item is not None]
+    require(len(resources) <= 10000, 'RESOURCE_COUNT_REJECTED')
+    require_web_only_target(resources, rejection=INSTALL_TARGET_PROFILE_REJECTED)
+    return digest(raw), resources
+
+
 def main():
     from portable_state import State
     parser = argparse.ArgumentParser(description=__doc__)
@@ -270,21 +279,23 @@ def main():
     parser.add_argument('--verification-source-sha')
     parser.add_argument('--verification-archive-sha256')
     args = parser.parse_args()
-    raw = private_bytes(args.render, 16 << 20);resources = list(filter(None, yaml.safe_load_all(raw)))
-    require(len(resources) <= 10000, 'RESOURCE_COUNT_REJECTED')
-    state = State(args.context);state.discover(resources)
+    render_sha, resources = read_render(args.render)
     if args.mode == 'capture':
         require(not any((args.inventory, args.inventory_render, args.namespace_inventory, args.verification, args.verification_source_sha, args.verification_archive_sha256)), 'CAPTURE_RECONCILIATION_INPUT_REJECTED')
-        receipt = capture(state, resources)
     else:
         require(all((args.inventory, args.inventory_render, args.namespace_inventory, args.verification)) and
                 hex_value(args.verification_source_sha, 40) and hex_value(args.verification_archive_sha256), 'EXPLICIT_RECONCILIATION_EVIDENCE_REQUIRED')
         inventory = pinned_json(args.inventory, args.inventory_sha256)
-        previous_raw = private_bytes(args.inventory_render, 16 << 20)
+        previous = read_render(args.inventory_render)
         namespaces = pinned_json(args.namespace_inventory, args.namespace_inventory_sha256)
         verification = pinned_json(args.verification, args.verification_sha256, 65536)
         evidence = {k: getattr(args, k) for k in ('inventory_sha256', 'namespace_inventory_sha256', 'verification_sha256', 'verification_source_sha', 'verification_archive_sha256')}
-        receipt = reconcile(state, resources, digest(raw), inventory, (digest(previous_raw), list(filter(None, yaml.safe_load_all(previous_raw)))), namespaces, verification, evidence)
+    state = State(args.context)
+    state.discover(resources)
+    if args.mode == 'capture':
+        receipt = capture(state, resources)
+    else:
+        receipt = reconcile(state, resources, render_sha, inventory, previous, namespaces, verification, evidence)
     raw = (json.dumps(receipt, indent=2)+'\n').encode()
     descriptor = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, 'wb') as stream: stream.write(raw)

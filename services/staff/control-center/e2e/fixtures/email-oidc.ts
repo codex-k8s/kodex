@@ -6,6 +6,9 @@ export async function installEmailOidc(
   page: Page,
   receipt: EmailEffectReceipt,
 ) {
+  // ConsumeElevation меняет идентификатор браузера и CSRF. Сроки
+  // семейства и выданного провайдером доступа при этом сохраняются.
+  const { absoluteExpiresAt, accessExpiresAt } = syntheticBrowserSession();
   let elevated = false;
   let confirmations = 0;
   let version = 1;
@@ -61,15 +64,25 @@ export async function installEmailOidc(
     elevated = true;
     generation = "22222222-2222-4222-8222-222222222222";
     await route.fulfill({
-      json: syntheticBrowserSession({ generation, version }),
+      json: syntheticBrowserSession({
+        generation,
+        version,
+        absoluteExpiresAt,
+        accessExpiresAt,
+      }),
       headers: { ...cookieHeaders(csrf, "synthetic-elevated"), ETag: '"1"' },
     });
   });
-  await page.route("**/api/v1/session", async (route) => {
+  await page.context().route("**/api/v1/session", async (route) => {
     expect(["GET", "PUT"]).toContain(route.request().method());
     if (route.request().method() === "PUT") version++;
     await route.fulfill({
-      json: syntheticBrowserSession({ generation, version }),
+      json: syntheticBrowserSession({
+        generation,
+        version,
+        absoluteExpiresAt,
+        accessExpiresAt,
+      }),
     });
   });
   return {

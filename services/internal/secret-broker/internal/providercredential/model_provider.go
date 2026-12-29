@@ -2,11 +2,13 @@ package providercredential
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"time"
 
@@ -68,9 +70,23 @@ func (service *Service) MaterializeGatewayAPIKey(ctx context.Context, attemptRef
 // newGatewayCatalogHTTPClient сохраняет managed TLS proxy и ограничивает CONNECT configured gateway.
 func newGatewayCatalogHTTPClient(config runtimecontract.ModelProviderConfiguration) *http.Client {
 	client := newModelCatalogHTTPClient()
-	target, _ := url.Parse(config.BaseURL)
+	target, _ := url.Parse(config.ProxyBaseURL())
+	proxyURL := providerEgressProxyURL
+	if runtimecontract.IsLocalModelProviderURL(config.BaseURL) {
+		proxyURL = "http://egress-gateway.kodex-system.svc.cluster.local:8089"
+		proxy, _ := url.Parse(proxyURL)
+		transport := client.Transport.(*http.Transport)
+		transport.Proxy = http.ProxyURL(proxy)
+		// Trust only the proxy CA. A missing mount leaves an empty pool and TLS fails before sending the key.
+		// Доверяем только CA шлюза. Без него TLS завершается с ошибкой до отправки ключа.
+		roots := x509.NewCertPool()
+		if pem, err := os.ReadFile("/var/run/secrets/kodex/secret-broker/model-proxy-ca/ca.crt"); err == nil {
+			roots.AppendCertsFromPEM(pem)
+		}
+		transport.TLSClientConfig.RootCAs = roots
+	}
 	client.Transport.(*http.Transport).OnProxyConnectResponse = func(_ context.Context, proxy *url.URL, request *http.Request, response *http.Response) error {
-		if proxy == nil || proxy.String() != providerEgressProxyURL || request == nil || request.Method != http.MethodConnect || request.Host != target.Hostname()+":443" || response == nil || response.StatusCode != http.StatusOK {
+		if proxy == nil || proxy.String() != proxyURL || request == nil || request.Method != http.MethodConnect || request.Host != target.Hostname()+":443" || response == nil || response.StatusCode != http.StatusOK {
 			return errors.New("gateway catalog CONNECT boundary is invalid")
 		}
 		return nil
@@ -96,7 +112,7 @@ func (service *Service) observeGatewayCatalog(ctx context.Context, definitionKey
 		return catalogFailure(ctx, errModelCatalogUnverified)
 	}
 	defer clear(key)
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, config.BaseURL+"/models", nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, config.ProxyBaseURL()+"/models", nil)
 	if err != nil {
 		return catalogFailure(ctx, errModelCatalogUnverified)
 	}
@@ -125,6 +141,13 @@ func (service *Service) observeGatewayCatalog(ctx context.Context, definitionKey
 	defer clear(body)
 	if err != nil || len(body) > maximumModelCatalogBytes {
 		return catalogFailure(ctx, errModelCatalogUnverified)
+	}
+	if runtimecontract.IsLocalModelProviderURL(config.BaseURL) {
+		models, ok := localCatalogModels(body, key)
+		if !ok {
+			return catalogFailure(ctx, errModelCatalogUnverified)
+		}
+		return ModelCatalog{ObservedAt: time.Now().UTC(), Source: CatalogRemoteAPI, Failure: CatalogFailureNone, Models: models}, nil
 	}
 	ids, ok := approvedCatalogIDs(body, config.Models)
 	if !ok {

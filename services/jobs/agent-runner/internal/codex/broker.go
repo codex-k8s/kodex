@@ -557,7 +557,7 @@ func serveBrokerRequest(ctx context.Context, connection net.Conn, proofObserver 
 	if _, err := hex.DecodeString(request.MCPProxyToken); err != nil {
 		return writeProviderBrokerFailureAtStage(frames, providerStageMCPBinding, errors.New("provider broker MCP capability is invalid"))
 	}
-	bridge, err := startProviderMCPBridge(ctx, request.MCPSocket, request.MCPProxyToken, request.Input, frames.activity)
+	bridge, err := startProviderMCPBridge(ctx, request.MCPSocket, request.MCPProxyToken, request.Input, slog.New(slog.NewJSONHandler(os.Stderr, nil)), frames.activity)
 	if err != nil {
 		return writeProviderBrokerFailureAtStage(frames, providerStageMCPBridge, err)
 	}
@@ -659,7 +659,7 @@ type providerMCPBridge struct {
 // MCP-методы с bearer-проверкой и привязанные к каталогу file GET. Proxy ходит только в этот UDS,
 // удаляет входящие cookie/forwarding заголовки и ограничивает context/запись файлового ответа.
 // Авторизация остаётся у upstream; одна проверка длины токена здесь не доказывает его подлинность.
-func startProviderMCPBridge(ctx context.Context, socketPath, localToken string, input model.Input, observations ...func(runtimecontract.RuntimeActivity) error) (*providerMCPBridge, error) {
+func startProviderMCPBridge(ctx context.Context, socketPath, localToken string, input model.Input, logger *slog.Logger, observations ...func(runtimecontract.RuntimeActivity) error) (*providerMCPBridge, error) {
 	if len(observations) > 1 || os.Geteuid() != 10002 || socketPath != "/run/kodex/provider/mcp-authority.sock" || len(localToken) != 64 {
 		return nil, errors.New("provider MCP bridge binding is invalid")
 	}
@@ -670,6 +670,7 @@ func startProviderMCPBridge(ctx context.Context, socketPath, localToken string, 
 	transport := &http.Transport{DisableCompression: true, MaxResponseHeaderBytes: 16 << 10, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
 	}}
+	toolLogger := model.TurnLogger(logger, input)
 	target, _ := url.Parse("http://kodex-mcp-authority/mcp")
 	reverse := &httputil.ReverseProxy{Transport: transport, ErrorLog: log.New(io.Discard, "", 0), ModifyResponse: restoreNativeMCPResponse,
 		Director: func(request *http.Request) {
@@ -704,11 +705,14 @@ func startProviderMCPBridge(ctx context.Context, socketPath, localToken string, 
 		}
 		// Только подтверждённый вызов инструмента имеет привязку nativeMCPResponse.
 		// Сроки инициализации, чтения каталога и доступа к документам остаются отдельными.
-		if _, tool := request.Context().Value(nativeMCPResponseKey{}).(nativeMCPResponse); tool && input.EnvironmentPolicy.Resources.ToolSeconds != nil {
-			limit := runtimecontract.ShorterTimeout(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds*time.Second, input.EnvironmentPolicy.Resources.ToolSeconds)
-			call, cancel := context.WithTimeout(request.Context(), limit)
-			defer cancel()
-			request = request.WithContext(call)
+		if binding, tool := request.Context().Value(nativeMCPResponseKey{}).(nativeMCPResponse); tool {
+			defer binding.diagnostic.log(request.Context(), toolLogger, time.Now())
+			if input.EnvironmentPolicy.Resources.ToolSeconds != nil {
+				limit := runtimecontract.ShorterTimeout(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds*time.Second, input.EnvironmentPolicy.Resources.ToolSeconds)
+				call, cancel := context.WithTimeout(request.Context(), limit)
+				defer cancel()
+				request = request.WithContext(call)
+			}
 		}
 		if request.URL.Path == "/workspace/mcp" && runtimecontract.RuntimeWorkspaceToolsAvailable(input) &&
 			request.Method == http.MethodPost && request.URL.RawQuery == "" && subtle.ConstantTimeCompare([]byte(request.Header.Get("Authorization")), []byte("Bearer "+localToken)) == 1 {

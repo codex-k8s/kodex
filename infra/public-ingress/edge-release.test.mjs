@@ -143,6 +143,9 @@ test("synthetic apply/readback/rollback preserves foreign resources and uses UID
     const readback = run("readback", "readback.jsonl", ["--journal", journal]); assert.equal(readback.status, 0, readback.output);
     const rollback = run("rollback", "rollback.jsonl", ["--journal", journal, ...confirmation]);
     assert.equal(rollback.status, 0, rollback.output);
+    const absence = run("rollback-readback", "absence.jsonl", ["--journal", journal]);
+    assert.equal(absence.status, 0, absence.output);
+    assert.equal(JSON.parse(absence.output).phase, "EDGE_REMOVED");
     state = JSON.parse(await readFile(join(directory, "fixture.json"), "utf8"));
     assert.deepEqual(state.existing, fixture.existing); assert.deepEqual(state.objects, {}); assert.deepEqual(state.enabled, []);
     assert.equal(state.deletes.length, 6);

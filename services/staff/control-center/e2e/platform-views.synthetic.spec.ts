@@ -2116,3 +2116,84 @@ test("обычная вкладка после остановки шлюза с�
   await expect(page.locator(".auth-gate")).toHaveCount(0);
   expect(unexpected).toEqual([]);
 });
+
+test("выход в соседней вкладке отменяет запоздалое восстановление после сбоя шлюза", async ({
+  page,
+  context,
+}) => {
+  await page.clock.install();
+  await installViews(page, false);
+  let failed = true;
+  let closed = false;
+  let reads = 0;
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const protectedReads: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (
+      [
+        "/api/v1/session/ticket",
+        "/api/v1/projects",
+        "/api/v1/overview",
+      ].includes(path)
+    )
+      protectedReads.push(path);
+  });
+  await page.route("**/api/v1/bootstrap", async (route) => {
+    if (failed) return route.fulfill({ status: 502, body: "Bad Gateway" });
+    reads++;
+    if (closed) return route.fulfill({ status: 401, body: "Unauthorized" });
+    await delayed;
+    return route.fulfill({ json: bootstrap, headers: { ETag: '"1"' } });
+  });
+  await page.goto("/projects");
+  const gate = page.locator(".auth-gate");
+  await expect(gate).toContainText("15 секунд", { timeout: 10000 });
+  const other = await context.newPage();
+  await other.route("**/exit", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<!doctype html><title>Exit</title>",
+    }),
+  );
+  await other.goto("/exit");
+  await page.bringToFront();
+  failed = false;
+  const session = page.waitForResponse("**/api/v1/session");
+  await page.clock.fastForward(16000);
+  expect((await session).status()).toBe(200);
+  await expect.poll(() => reads).toBe(1);
+  // Соседняя вкладка сообщает о завершении DELETE через общее хранилище.
+  // Ответ на прежнее чтение доставляется строго после этого события.
+  await page.evaluate(() => {
+    window.addEventListener("storage", (event) => {
+      if (event.key === "kodex.session.logout" && event.newValue)
+        document.body.dataset.sawLogout = "yes";
+    });
+  });
+  closed = true;
+  await other.evaluate(() => {
+    const key = "kodex.session.logout";
+    localStorage.setItem(key, String(Date.now()));
+    localStorage.removeItem(key);
+  });
+  await expect(page.locator("body")).toHaveAttribute("data-saw-logout", "yes");
+  const previous = page.waitForResponse("**/api/v1/bootstrap");
+  release();
+  expect((await previous).status()).toBe(200);
+  await expect
+    .poll(async () => {
+      await page.clock.fastForward(16000);
+      return protectedReads.length
+        ? "authenticated"
+        : reads > 1
+          ? "rechecked"
+          : "waiting";
+    })
+    .toBe("rechecked");
+  await expect(gate).toBeVisible();
+  expect(protectedReads).toEqual([]);
+});

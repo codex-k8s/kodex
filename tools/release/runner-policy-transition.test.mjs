@@ -5,8 +5,8 @@ import { fingerprint } from "./scoped-release.mjs";
 import { policyBase, policyDigest, preparePolicy, requireIdle, planBuildKitSpec, prepareBuildKitUpgrade, requireBuildKitDeployment, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue } from "./runner-policy-model.mjs";
 import { planToolsMetadata } from "./policy-tools-metadata.mjs";
 import { bootstrapDigests } from "./runner-policy-model.mjs";
-import { rolloutBudget, planReaderRecovery, requireCompatibleReaderBeforeMaintenance, requireDrainedInventory, samePlan } from "./runner-policy-transition.mjs";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync, copyFileSync, symlinkSync } from "node:fs";
+import { inspectPolicyPhase, rolloutBudget, planReaderRecovery, requireCompatibleReaderBeforeMaintenance, requireDrainedInventory, samePlan } from "./runner-policy-transition.mjs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync, copyFileSync, symlinkSync, readdirSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -422,7 +422,7 @@ function contractFixture(directory, objects, f) {
   mkdirSync(release, { recursive: true });
   const cli = join(release, "runner-policy-transition.mjs");
   copyFileSync(new URL("./runner-policy-transition.mjs", import.meta.url), cli);
-  for (const name of ["migration-owner-database.mjs", "portable-runner-target.mjs", "scoped-release.mjs",
+  for (const name of ["migration-owner-database.mjs", "portable-runner-target.mjs", "scoped-release.mjs", "portable-kubernetes-transport.mjs",
     "runner-policy-model.mjs", "role-base-source.py", "runner-policy-readback.sql"]) {
     symlinkSync(new URL("./" + name, import.meta.url), join(release, name));
   }
@@ -565,7 +565,10 @@ if(args[0]==='get') {
   fs.writeFileSync(process.env.FIXTURE_STATE,JSON.stringify(state));
 } else if(args[0]==='patch') {
   const value=find(args[1],args[2]); if(!value)process.exit(5);
-  for(const op of JSON.parse(args[args.indexOf('-p')+1])) {
+  if(args.at(-2)!=='--patch-file'||args.includes('-p'))process.exit(94);
+  const path=args.at(-1),file=fs.lstatSync(path),dir=fs.lstatSync(require('node:path').dirname(path));
+  if(!file.isFile()||file.nlink!==1||(file.mode&0o777)!==0o600||!dir.isDirectory()||(dir.mode&0o777)!==0o700)process.exit(95);
+  for(const op of JSON.parse(fs.readFileSync(path))) {
     const parts=op.path.split('/').slice(1), last=parts.pop();let target=value;
     for(const p of parts)target=target[p];
     if(op.op==='test'){if(JSON.stringify(target[last])!==JSON.stringify(op.value))process.exit(6);}else target[last]=op.value;
@@ -574,7 +577,7 @@ if(args[0]==='get') {
   if(value.kind==='Deployment'){value.metadata.generation++;value.status={observedGeneration:value.metadata.generation,replicas:value.spec.replicas,updatedReplicas:value.spec.replicas,readyReplicas:value.spec.replicas,availableReplicas:value.spec.replicas};}
   fs.writeFileSync(process.env.FIXTURE_STATE,JSON.stringify(state));
   fs.appendFileSync(process.env.FIXTURE_CALLS,JSON.stringify({kind:value.kind,name:value.metadata.name})+'\\n');
-  if(process.env.FIXTURE_LOST_ACK==='true')process.exit(7);
+  if(process.env.FIXTURE_LOST_ACK==='true'){process.stderr.write('private-kubectl-diagnostic');process.exit(7);}
 } else if(args[0]!=='rollout')process.exit(8);
 `, { mode: 0o700 });
     writeFileSync(join(bin, "sudo"), `#!/usr/bin/env node
@@ -584,7 +587,7 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
 `,{mode:0o755});
     const cli = fixture?.cli ?? fileURLToPath(new URL("./runner-policy-transition.mjs", import.meta.url));
     const kubeconfig=join(directory,"kubeconfig");writeFileSync(kubeconfig,"synthetic config",{mode:0o600});
-    const environment = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FIXTURE_STATE: statePath, FIXTURE_CALLS: callsPath, FIXTURE_KUBECONFIG:kubeconfig };
+    const environment = { ...process.env, TMPDIR: directory, PATH: `${bin}:${process.env.PATH}`, FIXTURE_STATE: statePath, FIXTURE_CALLS: callsPath, FIXTURE_KUBECONFIG:kubeconfig };
     const bootstrapBefore = { ...bootstrapDigests(f.policy.data), owner:"9".repeat(64), generation:4, recipeVersion:8,
       version:12, created:true,transaction:"5".repeat(64) };
     const priorProjects = [{...bootstrapDigests(f.policy.data),owner:"1".repeat(64),project:"2".repeat(64),generation:2,
@@ -747,6 +750,11 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
     const result = spawnSync(process.execPath, [cli, "apply", ...common,"--kubeconfig",kubeconfig, "--plan", plan, "--evidence", evidence, "--confirm", confirmation, ...portableArgs, ...(issuerOnly?["--k3s-sudo"]:[])], { env: { ...environment, FIXTURE_LOST_ACK: "true" }, encoding: "utf8" });
     assert.equal(result.status, 1);
     assert.equal(JSON.parse(readFileSync(evidence, "utf8").trim().split("\n").at(-1)).status, "UNKNOWN");
+    assert.doesNotMatch(result.stdout + result.stderr + readFileSync(evidence, "utf8"), /private-kubectl-diagnostic/);
+    assert.deepEqual(readdirSync(directory).filter(name => name.startsWith("kodex-cp-mailbox-patch-")), []);
+    const observed = join(directory, "lost-observed.json");
+    run(["inspect", ...common, "--plan", plan, "--output", observed]);
+    assert.equal(JSON.parse(readFileSync(observed)).verified.id, JSON.parse(readFileSync(plan)).id);
     assert.equal(readFileSync(callsPath, "utf8").trim().split("\n").length, before + 1);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
@@ -848,5 +856,69 @@ test("Ожидание последовательного прогрева Build
   }
   for (const value of ["", "29", "3601", "60s", "030", "1e2", "+30", "60 ", "60.0"]) {
     assert.throws(() => rolloutBudget("kodex-buildkit", value), /INVALID_ROLLOUT_TIMEOUT/);
+  }
+});
+
+test("сверка потерянного ответа проверяет состав фазы, поды и нетронутые ресурсы без новой записи", () => {
+  const bundle = prepared(), controller = deployment("image-admission-controller");
+  const uid = controller.metadata.uid, after = fingerprint(controller.spec);
+  const scope = { context: "fixture", kubeconfig: "/fixture", clusterUID: "cluster", namespaceUID: "system" };
+  const saved = { ...scope, version: 1, id: uid, phase: "reader", bundleSHA256: fingerprint(bundle),
+    guards: { controller: { uid, spec: "before" }, builder: { uid, spec: "unchanged" } },
+    operations: [{ type: "patch", uid, kind: controller.kind, name: controller.metadata.name, field: "spec", afterSHA256: after }] };
+  const guards = structuredClone(saved.guards);
+  guards.controller.spec = after;
+  const inspect = (plan, live, observed) => inspectPolicyPhase(plan, scope, bundle, observed, { controller: live },
+    () => assert.fail("Проверка этой фазы не требует запроса произвольного объекта"));
+  assert.equal(inspect(saved, controller, guards).planSHA256, fingerprint(saved));
+  for (const change of [
+    p => p.clusterUID = "other", p => p.bundleSHA256 = "stale", p => p.phase = "resources",
+    p => p.operations.push(p.operations[0]), p => p.operations[0].name = "foreign",
+    (_, item) => item.metadata.uid = "other", (_, item) => item.status.readyReplicas = 0,
+    (_, item) => item.spec.replicas++, (_, item) => item.status.terminatingReplicas = 1,
+    (_, item, snapshot) => snapshot.builder.spec = "drift",
+  ]) {
+    const args = structuredClone([saved, controller, guards]);
+    change(...args);
+    assert.throws(() => inspect(...args), /RUNNER_POLICY_PHASE_READBACK_MISMATCH|Проверка этой фазы/);
+  }
+});
+
+test("Переходы политики и образа исполнителя не перечитывают исходный путь между запросами", t => {
+  const directory = mkdtempSync(join(tmpdir(), "runner-connection-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const original = join(directory, "selected"), snapshot = join(directory, "snapshot");
+  const raw = JSON.stringify({ "current-context": "fixture",
+    contexts: [{ name: "fixture", context: { cluster: "c", user: "u" } }],
+    clusters: [{ name: "c", cluster: { server: "https://synthetic.invalid" } }],
+    users: [{ name: "u", user: { token: "private-sentinel" } }] });
+  writeFileSync(snapshot, raw, { mode: 0o600 });
+  const calls = join(directory, "calls");
+  writeFileSync(join(directory, "kubectl"), `#!/bin/sh
+[ "$1" = --kubeconfig ] || exit 1
+if [ "$6" = config ] && [ "$7" = view ]; then
+  /bin/cat "$2"
+  exit
+fi
+printf '%s\\n' "$2" >> "$CALLS"
+if [ "$2" != "$KUBECONFIG" ] || ! /usr/bin/cmp -s "$2" "$ORIGINAL"; then exit 1; fi
+printf changed > "$ORIGINAL"
+printf '%s' '{"metadata":{"uid":"fixture"},"spec":{"template":{"spec":{"containers":[{"name":"image-admission-controller","env":[{"name":"IMAGE_ADMISSION_CONTROLLER_POLICY_CONFIG_MAP","value":"synthetic"}]}]}}}}'
+`, { mode: 0o700 });
+  const env = { PATH: directory, KUBECONFIG: snapshot, CALLS: calls, ORIGINAL: original,
+    KODEX_PORTABLE_CONNECTION_SHA256: createHash("sha256").update(raw).digest("hex") };
+  for (const cli of ["runner-policy-transition.mjs", "default-runner-transition.mjs"]) {
+    writeFileSync(original, raw, { mode: 0o600 });
+    writeFileSync(calls, "", { mode: 0o600 });
+    const run = () => spawnSync(process.execPath, [fileURLToPath(new URL(cli, import.meta.url)), "inspect",
+      "--context", "fixture", "--kubeconfig", original], { env, encoding: "utf8", timeout: 10000 });
+    const result = run();
+    assert.equal(result.status, 1);
+    assert.doesNotMatch(result.stderr + result.stdout, /private-sentinel/);
+    assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), [snapshot, snapshot]);
+    const rejected = run();
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /^PORTABLE_KUBERNETES_CONNECTION_REJECTED/);
+    assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), [snapshot, snapshot]);
   }
 });

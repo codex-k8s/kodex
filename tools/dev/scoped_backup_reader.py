@@ -161,13 +161,24 @@ def reader_readback(kube, plan, expected, receipt):
                   metadata.get("namespace") == drill.SOURCE_NAMESPACE and
                   all(metadata.get("labels", {}).get(k) == v for k, v in plan["labels"].items()),
                   "BACKUP_READER_JOB_IDENTITY_CHANGED")
-    drill.require(job.get("status", {}).get("succeeded") == 1 and not job.get("status", {}).get("failed"),
+    status = job.get("status", {})
+    drill.require(status.get("succeeded") == 1 and not any(status.get(k) for k in ("active", "failed", "terminating")),
                   "BACKUP_READER_JOB_NOT_SUCCEEDED")
+    # У одноразового ремонта нет параллельных заданий или повторов. Для
+    # незаданных полей принимаем также обычные значения API после создания.
+    policy = job["spec"]
+    drill.require(all(policy.get(k) == expected_job["spec"][k] for k in
+                      ("backoffLimit", "activeDeadlineSeconds", "ttlSecondsAfterFinished")) and
+                  policy.get("completions", 1) == 1 and policy.get("parallelism", 1) == 1 and
+                  policy.get("completionMode", "NonIndexed") == "NonIndexed" and policy.get("suspend", False) is False,
+                  "BACKUP_READER_JOB_SPEC_CHANGED")
     actual_script = kube.run(["-n", drill.SOURCE_NAMESPACE, "get", "configmap", name,
                              "-o", "jsonpath={.data.reconcile\\.sh}"])
     drill.require(hashlib.sha256(actual_script).hexdigest() == plan["scriptSHA256"], "BACKUP_READER_SCRIPT_CHANGED")
     spec = job["spec"]["template"]["spec"]
     wanted = expected_job["spec"]["template"]["spec"]
+    drill.require(spec.get("restartPolicy") == wanted["restartPolicy"] and
+                  spec.get("enableServiceLinks") is wanted["enableServiceLinks"], "BACKUP_READER_JOB_SPEC_CHANGED")
     drill.require(spec.get("automountServiceAccountToken") is False and
                   spec.get("serviceAccountName") == "backup-controller" and
                   not spec.get("hostNetwork", False) and not spec.get("hostPID", False) and

@@ -214,18 +214,78 @@ func TestBootstrapScopeAndRevocation(t *testing.T) {
 	}
 }
 
-// TestBootstrapWithPendingSignal starts independent reads immediately when a signal raced subscription. It must not consume the signal or use it as an authorization or cursor hint.
-// TestBootstrapWithPendingSignal начинает раздельные чтения сразу, если при подписке поступил сигнал. Он остаётся в очереди и не служит подтверждением доступа или позиции.
+// TestBootstrapWithPendingSignal rechecks each tab independently and leaves the pending wake
+// queued for ordinary delivery. Even a future wake cannot advance either cursor.
+// TestBootstrapWithPendingSignal независимо сверяет каждую вкладку и сохраняет сигнал в очереди.
+// Даже сигнал из будущего не продвигает ни один курсор.
 func TestBootstrapWithPendingSignal(t *testing.T) {
 	owner := &bootstrapOwner{current: 8, organization: "org_fixture01"}
-	m, frames := bootstrapSession(t, owner)
-	signal := queuedCatalogWake("RUN", 8)
-	m.enqueuePlatformSignal(signal)
-	kinds, err := m.sendPlatformBootstrap()
-	if err != nil || len(kinds) != 5 || len(frames.frames) != len(kinds) || m.platformCursor != 7 ||
-		len(m.platformSignals) != 1 || <-m.platformSignals != signal ||
-		!slices.Equal(owner.reads, []string{"project", "overview", "agent", "overview", "workflow", "runs", "gates", "overview", "artifacts", "overview"}) {
-		t.Fatalf("queued signal changed initial reads, cursor or available kinds: %v, %v, %v", owner.reads, kinds, err)
+	for tab := 1; tab <= 9; tab++ {
+		m, frames := bootstrapSession(t, owner)
+		signal := queuedCatalogWake("RUN", 42)
+		m.enqueuePlatformSignal(signal)
+		owner.reads = nil
+		kinds, err := m.sendPlatformBootstrap()
+		if err != nil || len(kinds) != 5 || len(frames.frames) != len(kinds) || m.platformCursor != 7 || len(owner.scopes) != tab ||
+			len(m.platformSignals) != 1 || <-m.platformSignals != signal ||
+			!slices.Equal(owner.reads, []string{"cursor", "project", "agent", "workflow", "runs", "gates", "artifacts", "overview", "cursor"}) {
+			t.Fatalf("unexpected reads, cursor or available kinds: %v, %v, %v", owner.reads, kinds, err)
+		}
+		for _, value := range platformWakeRaceFrames(frames) {
+			frame := value.(generated.PlatformSnapshotEnvelope)
+			if frame.Cursor != 7 || frame.Snapshot.Overview != nil && frame.Snapshot.Overview.Overview.AgentCount != tab {
+				t.Fatal("cross-tab data or unconfirmed cursor exposed")
+			}
+		}
+	}
+}
+
+// TestBootstrapQueuedSignalOwnerFence exercises revocation, cursor rollback, owner replacement
+// and unavailable readback while a signal is waiting, before any prepared frame can be sent.
+// TestBootstrapQueuedSignalOwnerFence проверяет отзыв доступа, откат позиции, смену организации
+// и недоступную сверку при ожидающем сигнале до выдачи подготовленных кадров.
+func TestBootstrapQueuedSignalOwnerFence(t *testing.T) {
+	for _, scenario := range []string{"revoked", "rollback", "wrong-owner", "unavailable"} {
+		t.Run(scenario, func(t *testing.T) {
+			owner := &bootstrapOwner{current: 8, organization: "org_fixture01"}
+			m, frames := bootstrapSession(t, owner)
+			m.enqueuePlatformSignal(queuedCatalogWake("RUN", 8))
+			checks := 0
+			owner.fail = func(value any) error {
+				switch out := value.(type) {
+				case *cp.GetPlatformEventCursorResponse:
+					checks++
+					if checks == 2 {
+						switch scenario {
+						case "revoked":
+							out.CurrentSequence++
+						case "rollback":
+							out.CurrentSequence--
+						case "wrong-owner":
+							out.OrganizationRef = "org_other001"
+						case "unavailable":
+							return status.Error(codes.Unavailable, "cursor read failed")
+						}
+					}
+				case *cp.ListRunsResponse:
+					if checks == 2 {
+						return status.Error(codes.PermissionDenied, "run access revoked")
+					}
+				}
+				return nil
+			}
+			kinds, err := m.sendPlatformBootstrap()
+			if checks != 2 || len(m.platformSignals) != 1 || m.platformCursor != 7 {
+				t.Fatal("owner checks or wake lost")
+			}
+			if scenario == "revoked" {
+				if err != nil || len(kinds) != 4 || slices.Contains(kinds, "RUN") {
+					t.Fatal("revoked run escaped fallback")
+				}
+			} else if err == nil || len(frames.frames) != 0 {
+				t.Fatal("unconfirmed owner data was exposed")
+			}
+		})
 	}
 }
 

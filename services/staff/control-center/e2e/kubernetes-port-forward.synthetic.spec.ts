@@ -242,9 +242,7 @@ for (const mode of [
         name: "TCP-соединения разрешённого туннеля",
       }),
     ).toBeVisible();
-    await expect(
-      panel.getByText(/Браузер не открывает локальный TCP listener/),
-    ).toBeVisible();
+    await expect(panel.getByText(/«Туннель Kubernetes»/)).toBeVisible();
     const open = panel.getByRole("button", {
       name: "Открыть соединение",
       exact: true,

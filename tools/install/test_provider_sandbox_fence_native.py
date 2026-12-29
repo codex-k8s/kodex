@@ -191,14 +191,26 @@ class Native(unittest.TestCase):
         self.sql("INSERT INTO control_plane.runtime_leases VALUES ('CLAIMED');")
         self.assertEqual(self.sql('SELECT count(*) FROM control_plane.runtime_leases;').stdout.strip(),b'1')
 
-    def test_active_and_unknown_lease_or_running_run_are_rejected(self):
-        for table,state in [('runtime_leases','CLAIMED'),('runtime_leases','UNKNOWN'),('runs','RUNNING'),('run_nodes','RUNNING')]:
-            with self.subTest(table=table,state=state):
-                self.setUp();self.sql("INSERT INTO control_plane."+table+" VALUES ('"+state+"');")
-                with self.assertRaises(Rejected):
-                    with Fence(self.command):self.fail('active fixture admitted')
-        self.setUp()
-        with Fence(self.command)as fence:fence.ping()
+    def test_only_terminal_execution_graph_admits_profile_change(self):
+        for reconcile in (False, True):
+            for table, states in (
+                ('runs', ('WAITING_HUMAN', 'QUEUED', 'RUNNING', 'CANCELLING')),
+                ('run_nodes', ('PLANNED', 'QUEUED', 'RUNNING', 'WAITING')),
+                ('runtime_leases', ('CLAIMED',)),
+            ):
+                for state in (*states, 'UNKNOWN', None):
+                    with self.subTest(reconcile=reconcile, table=table, state=state):
+                        value = 'NULL' if state is None else f"'{state}'"
+                        self.sql(f"TRUNCATE control_plane.{table}; INSERT INTO control_plane.{table}(state) VALUES ({value});")
+                        with self.assertRaisesRegex(Rejected, 'ACTIVE_RUNTIME_REJECTED'):
+                            with Fence(self.command, reconcile=reconcile):
+                                self.fail('active fixture admitted')
+                self.sql(f"TRUNCATE control_plane.{table};")
+            self.sql("""INSERT INTO control_plane.runs(state) VALUES ('SUCCEEDED'), ('FAILED'), ('CANCELLED');
+                INSERT INTO control_plane.run_nodes(state) VALUES ('SUCCEEDED'), ('FAILED'), ('CANCELLED'), ('SKIPPED');
+                INSERT INTO control_plane.runtime_leases(state) VALUES ('COMPLETED'), ('CANCELLED'), ('EXPIRED');""")
+            with Fence(self.command, reconcile=reconcile) as fence:
+                fence.ping()
 
     def test_idle_session_is_renewed_and_hard_budget_does_not_start_new_write(self):
         with patch.object(Fence,'HEARTBEAT_SECONDS',.02),Fence(self.command)as fence:

@@ -1,6 +1,7 @@
 """Герметичные отрицательные проверки exact initializer CEL transition."""
 
 import copy
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -22,6 +23,10 @@ def source():
 
 
 class InitializerTransitionTest(unittest.TestCase):
+    def test_owner_readback_matches_reviewed_query(self):
+        query = (transition.ROOT / transition.QUERY_PATH).read_bytes()
+        self.assertEqual(hashlib.sha256(query).hexdigest(), transition.QUERY_SHA)
+
     def test_only_two_exact_rules_change_and_other_spec_is_preserved(self):
         previous = source()
         result = transition.initializer_spec(previous)
@@ -76,6 +81,10 @@ class InitializerTransitionTest(unittest.TestCase):
             path = Path(directory) / "plan.json"
             transition.private_write(path, {"synthetic": True})
             self.assertEqual(transition.private_read(path), {"synthetic": True})
+            with self.assertRaises(transition.Failure):
+                transition.private_read(path, "0" * 64)
+            reviewed = transition.hashlib.sha256(Path(path).read_bytes()).hexdigest()
+            self.assertEqual(transition.private_read(path, reviewed), {"synthetic": True})
             with self.assertRaises(FileExistsError): transition.private_write(path, {})
             os.chmod(path, 0o644)
             with self.assertRaises(transition.Failure): transition.private_read(path)

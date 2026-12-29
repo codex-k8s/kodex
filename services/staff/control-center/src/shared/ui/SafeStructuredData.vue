@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { redactRejectedRunAddresses } from "./run-links";
+import { opaqueRefPattern } from "./safe-summary";
 import { useServerMessage } from "@/shared/ui/server-message";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
@@ -17,8 +19,6 @@ const props = withDefaults(
 );
 
 const translator = useI18n();
-const opaqueRefPattern =
-  /^(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -46,7 +46,8 @@ function fieldLabel(key: string): string {
   if (normalized === "result" || normalized === "outcome")
     return translator.t("common.result");
 
-  const words = key
+  const words = redactRejectedRunAddresses(key)
+    .replace(opaqueRefPattern, "—")
     .replace(/([a-z\d])([A-Z])/g, "$1 $2")
     .replace(/[_-]+/g, " ")
     .trim();
@@ -101,7 +102,9 @@ function scalarText(value: unknown): string {
     return translator.t(value ? "common.yes" : "common.no");
   if (typeof value !== "string" && typeof value !== "number") return "—";
   const text = String(value);
-  return opaqueRefPattern.test(text) ? "—" : serverMessage(text);
+  return serverMessage(
+    redactRejectedRunAddresses(text).replace(opaqueRefPattern, "—"),
+  );
 }
 
 const entries = computed(() =>

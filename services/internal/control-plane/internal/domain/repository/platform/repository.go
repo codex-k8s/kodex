@@ -32,6 +32,7 @@ type WorkMessageInput struct {
 // помощника и доступность транскрипции; это не principal и не доказательство
 // новой bootstrap-транзакции.
 type BootstrapState struct {
+	SupportViewRef                    string
 	SpeechTranscription               entity.SpeechTranscriptionAvailability
 	Bootstrapped, OnboardingCompleted bool
 	OrganizationRef                   string
@@ -154,6 +155,9 @@ type ArtifactDownload struct {
 	Artifact entity.Artifact
 	Reader   io.ReadCloser
 	GrantRef string
+	// CheckAccess revalidates the pinned browser download without consuming another grant.
+	// CheckAccess сверяет допуск к закреплённому файлу браузера без погашения нового разрешения.
+	CheckAccess func(context.Context) error
 }
 
 // DeliveryArtifactTransfer carries an open immutable revision and a fresh authorization check for completion.
@@ -626,11 +630,15 @@ type Repository interface {
 	// организации и исполнителя до доменного использования; права строить личность из browser payload не
 	// даёт.
 	ResolvePrincipal(context.Context, value.Principal) (value.Principal, error)
-	// GetBootstrapState reads installation/onboarding and actor/role/assistant views for the resolved
-	// principal, without running bootstrap itself.
-	// GetBootstrapState читает установку, onboarding, исполнителя, роль и помощника для разрешённого
-	// principal, не выполняя bootstrap.
+	// GetBranding returns the organization's current name and logo with an edit hint
+	// derived from the member's effective permissions.
+	// GetBranding возвращает текущее название и логотип организации и сообщает,
+	// позволяют ли действующие права участника изменить оформление.
 	GetBranding(context.Context, value.Principal) (entity.Branding, error)
+	// GetBootstrapState reads installation progress, the caller's role and assistant
+	// and the available setup actions without advancing the installation.
+	// GetBootstrapState возвращает этап установки, роль и помощника пользователя
+	// и доступные действия по настройке без изменения состояния установки.
 	GetBootstrapState(context.Context, value.Principal) (BootstrapState, error)
 	// GetPlatformEventCursor returns the resolved organization reference and current platform sequence for
 	// realtime initialization, not an event publication or a tenant selector from payload.
@@ -677,6 +685,10 @@ type Repository interface {
 	// ListVFSNodes возвращает страницы и количества записей логической файловой системы под principal и
 	// фильтром без неограниченного обхода каталогов хоста.
 	ListVFSNodes(context.Context, value.Principal, query.Filter) ([]entity.VFSNode, int64, string, error)
+	// GetVFSUploadTarget returns an optional upload hint for the selected project and path.
+	// The upload must check access again before writing.
+	// GetVFSUploadTarget возвращает подсказку, если в выбранную папку проекта можно
+	// загружать файлы. Перед записью требуется повторная проверка доступа.
 	GetVFSUploadTarget(context.Context, value.Principal, string, string) (*entity.VFSUploadTarget, error)
 	// SearchVFS searches the eligible logical file projection with total/cursor metadata; matching a path
 	// does not bypass file lifecycle or content-read checks.
@@ -877,6 +889,10 @@ type Repository interface {
 	// ListProviderDefinitions возвращает страницы доступного principal каталога провайдеров и готовности,
 	// не credentials аккаунтов или результат успешной внешней проверки.
 	ListProviderDefinitions(context.Context, value.Principal, query.Filter) ([]entity.ProviderDefinition, string, error)
+	// ListProviderRouteRegistrations lists recent route requests for authorized account
+	// managers and reports separately whether the caller can decide them.
+	// ListProviderRouteRegistrations показывает недавние заявки на маршруты тем, кто
+	// управляет аккаунтами провайдеров, и отдельно сообщает о праве принимать решения.
 	ListProviderRouteRegistrations(context.Context, value.Principal) (entity.ProviderRoutePage, error)
 	// ListModelCapabilities resolves the model catalog for exact provider-definition/account selectors and
 	// filter, preserving catalog revision/digest/status rather than inventing supported models.
@@ -968,18 +984,46 @@ type Repository interface {
 	ListLogicalWorks(context.Context, value.Principal, query.Filter) ([]entity.LogicalWork, int64, string, error)
 	// ListChatPins returns a versioned, access-filtered personal collection.
 	// ListChatPins возвращает версионную персональную коллекцию с текущей проверкой доступа.
+	// ListChatRooms Lists accessible rooms and eligible members for a selected project.
+	// ListChatRooms Возвращает доступные беседы и участников выбранного проекта.
+	ListChatRooms(context.Context, value.Principal, string, string) (entity.ChatRoomPage, error)
+	// CreateChatRoom Creates a project conversation with its author as a member.
+	// CreateChatRoom Создаёт беседу проекта с обязательным участием автора.
+	CreateChatRoom(context.Context, value.Principal, value.Mutation, string, string, []string, []string) (entity.ChatRoom, error)
+	// ReadChatRoom Reads one window after checking room membership.
+	// ReadChatRoom Возвращает страницу сообщений после проверки состава беседы.
+	ReadChatRoom(context.Context, value.Principal, string, string) (entity.ChatRoomHistory, error)
+	// ReplaceChatRoomMembers Replaces the audience at an exact version.
+	// ReplaceChatRoomMembers Заменяет состав беседы по версии.
+	ReplaceChatRoomMembers(context.Context, value.Principal, value.Mutation, string, []string, []string) (entity.ChatRoom, error)
+	// SendChatRoomMessage Saves a message and dispatches explicitly addressed agents once.
+	// SendChatRoomMessage Сохраняет сообщение и однократно запускает адресованных сотрудников.
+	SendChatRoomMessage(context.Context, value.Principal, value.Mutation, string, string, string, []string, string) (entity.ChatRoomReceipt, error)
+	// GetSupportView Checks the active support session and its remaining lifetime.
+	// GetSupportView Проверяет действующий режим просмотра и срок действия.
+	GetSupportView(context.Context, value.Principal) (entity.SupportView, error)
+	// StartSupportView Starts audited read-only access after fresh authentication.
+	// StartSupportView Открывает просмотр с аудитом после повторной аутентификации.
+	StartSupportView(context.Context, value.Principal, value.Mutation, string, string) (entity.SupportView, error)
+	// StopSupportView Ends the current support session without acting as its subject.
+	// StopSupportView Закрывает просмотр от имени исходной учётной записи.
+	StopSupportView(context.Context, value.Principal, value.Mutation, string) (entity.SupportView, error)
 	// ListSharedChats Returns only personal chats currently shared with the actor.
 	// ListSharedChats Возвращает только личные чаты, доступные читателю.
-	ListSharedChats(context.Context, value.Principal, string, string, string) (entity.SharedChatPage, error)
+	ListSharedChats(context.Context, value.Principal, string, string, string, bool) (entity.SharedChatPage, error)
 	// ReadSharedChat Reads a page of conversation text without granting execution access.
 	// ReadSharedChat Читает страницу переписки без прав на исполнение.
-	ReadSharedChat(context.Context, value.Principal, string, string) (entity.SharedChatHistory, error)
+	ReadSharedChat(context.Context, value.Principal, string, string, bool) (entity.SharedChatHistory, error)
 	// GetChatShare Reads the audience of the author's personal chat.
 	// GetChatShare Показывает автору аудиторию личного чата.
 	GetChatShare(context.Context, value.Principal, string) (entity.ChatShare, error)
 	// ReplaceChatShare Replaces an author's audience at the expected version.
 	// ReplaceChatShare Заменяет аудиторию автора по ожидаемой версии.
 	ReplaceChatShare(context.Context, value.Principal, string, value.Mutation, string, []string) (entity.ChatShare, error)
+	// ListChatPins returns the caller's collection version and the pins still accessible
+	// to that caller in their saved order.
+	// ListChatPins возвращает версию набора закреплений пользователя и по-прежнему
+	// доступные ему записи в сохранённом порядке.
 	ListChatPins(context.Context, value.Principal) (entity.ChatPinPage, error)
 	// ReplaceChatPins stores an ordered collection at the expected version for its current subject.
 	// ReplaceChatPins сохраняет порядок закреплений при ожидаемой версии текущего субъекта.

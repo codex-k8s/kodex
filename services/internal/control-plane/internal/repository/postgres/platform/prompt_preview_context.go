@@ -294,7 +294,7 @@ func (repository *Repository) promptPreviewAttachmentsTx(ctx context.Context, tx
 		purpose = "SESSION_TURN"
 	}
 	var set sealedAttachmentSet
-	if err := tx.QueryRow(ctx, queryAttachmentSetsResolveFinalized, pgx.StrictNamedArgs{"organization_id": current.organizationID,
+	if err := tx.QueryRow(ctx, queryAttachmentSetsResolveFinalized, pgx.StrictNamedArgs{"actor_id": current.actorID, "organization_id": current.organizationID,
 		"project_id": projectID, "attachment_set_ref": ref, "purpose": purpose}).Scan(&set.ID, &set.Ref, &set.ManifestDigest, &set.Purpose, &set.ItemCount, &set.TotalSizeBytes, &set.MaxSizeBytes); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.ErrNotFound

@@ -13,8 +13,10 @@ WHERE ar.organization_id=@organization_id::uuid
        JOIN control_plane.project_file_folders f ON f.id=l.folder_id AND f.project_id=ar.project_id
        WHERE l.artifact_id=ar.id),'/projects/'||@project_ref||'/files')=@project_folder)
   AND (@run_ref='' OR ar.run_id=(
-      SELECT run.id FROM control_plane.runs run
-      WHERE run.organization_id=@organization_id::uuid AND run.ref=@run_ref))
+      SELECT target.id FROM control_plane.catalog_access_targets target
+      WHERE target.organization_id=@organization_id::uuid AND target.kind='RUN' AND target.ref=@run_ref
+        AND control_plane.catalog_resource_visible(target.organization_id,@actor_id::uuid,'run.view','RUN',
+            target.id,target.project_id,target.owner_id,target.related_ids,transaction_timestamp(),false)))
   AND (@query='' OR strpos(lower(ar.file_name),lower(@query)) > 0)
   AND ar.lifecycle_state=@lifecycle_state
   AND (@scan_state='' OR ar.scan_state=@scan_state)
@@ -36,7 +38,7 @@ WHERE ar.organization_id=@organization_id::uuid
     ))
   )
   AND (@authority_project = '' OR ar.project_id = NULLIF(@authority_project,'')::uuid)
-  AND ((@role IN ('OWNER','ADMINISTRATOR') AND control_plane.private_chat_allowed(ar.organization_id,@actor_id::uuid,'ARTIFACT',ar.id))
+  AND ((@snapshot_role IN ('OWNER','ADMINISTRATOR') AND control_plane.private_chat_allowed(ar.organization_id,@actor_id::uuid,'ARTIFACT',ar.id))
        OR EXISTS (SELECT 1 FROM control_plane.catalog_access_targets target
       WHERE target.organization_id=ar.organization_id AND target.kind='ARTIFACT' AND target.id=ar.id
         AND control_plane.catalog_resource_visible(ar.organization_id, @actor_id::uuid, 'artifact.view', target.kind,

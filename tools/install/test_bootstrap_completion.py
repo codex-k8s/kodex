@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+import yaml
 import bootstrap_completion as completion
 import portable_state
 from deployment_profile import Rejected
@@ -90,6 +91,51 @@ class Tests(unittest.TestCase):
         report={'preflight_exit':0,'candidate_render_sha256':'1'*64,'source_sha':'e'*40,'source_archive_sha256':'f'*64,
             'readback':{'status':'WORKLOAD_BOOTSTRAP_RESUME_PREFLIGHT_PASSED','deployments':2,'migrations':'VERIFIED_NOT_REPEATED','authorityHistory':'PRESERVED_NOT_REPLAYED'}}
         return inventory,namespaces,evidence,report
+
+    def test_cli_validates_current_and_archived_profiles_before_cluster_access(self):
+        for mode, outdated in (('capture', None), ('reconcile', None), ('capture', 'render'),
+                               ('reconcile', 'render'), ('reconcile', 'inventory-render')):
+            with self.subTest(mode=mode, outdated=outdated), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                resources = test_authority_registry.web_only_fixture()
+                jobs = [obj for obj in resources if obj['kind'] == 'Job']
+                state = State(jobs)
+                state.discover = Mock()
+                output = root / 'receipt'
+                argv = ['bootstrap_completion.py', mode, '--context', state.context, '--output', str(output)]
+                hashes = {}
+                for name in (['render'] if mode == 'capture' else ['render', 'inventory-render']):
+                    snapshot = copy.deepcopy(resources)
+                    if name == outdated:
+                        deployment = next(obj for obj in snapshot if obj['kind'] == 'Deployment')
+                        deployment['spec']['template']['metadata']['labels']['kodex.dev/profile'] = 'web-with-mattermost'
+                    path = root / name
+                    path.write_text(yaml.safe_dump_all(snapshot))
+                    path.chmod(0o600)
+                    hashes[name] = completion.digest(path.read_bytes())
+                    argv.extend(['--' + name, str(path)])
+                if mode == 'reconcile':
+                    inventory, namespaces, evidence, report = self.historical(jobs, state)
+                    inventory['renderSHA256'] = hashes['inventory-render']
+                    report['candidate_render_sha256'] = hashes['render']
+                    for name, value in (('inventory', inventory), ('namespace-inventory', namespaces),
+                                        ('verification', report)):
+                        sha = write(root / name, value)
+                        argv.extend(['--' + name, str(root / name), '--' + name + '-sha256', sha])
+                    argv.extend(['--verification-source-sha', evidence['verification_source_sha'],
+                                 '--verification-archive-sha256', evidence['verification_archive_sha256']])
+                with patch('sys.argv', argv), patch('builtins.print'), patch.object(completion, 'verify_schemas'), \
+                        patch.object(portable_state, 'State', return_value=state) as create_state:
+                    if outdated:
+                        with self.assertRaisesRegex(Rejected, 'INSTALL_TARGET_PROFILE_REJECTED'):
+                            completion.main()
+                        create_state.assert_not_called()
+                        self.assertFalse(output.exists())
+                    else:
+                        completion.main()
+                        state.discover.assert_called_once_with(resources)
+                        origin = 'LIVE_CAPTURE' if mode == 'capture' else 'RECONCILED_VERIFIED_PREFLIGHT'
+                        self.assertEqual(json.loads(output.read_text())['origin'], origin)
 
     def test_reconciliation_is_explicit_and_preserves_missing_jobs_without_fabricating_status(self):
         resources,state=fixture();inventory,namespaces,evidence,report=self.historical(resources,state)

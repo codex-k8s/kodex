@@ -214,6 +214,14 @@ function messages() {
     assistant: { open: "Открыть Kodex" },
     errors: problemMessages.ru,
     serverMessages: {
+      INTERACTION_DELIVERY_FAILED:
+        serverTokenTranslations.INTERACTION_DELIVERY_FAILED[0],
+      INTERACTION_DELIVERY_RETRYING:
+        serverTokenTranslations.INTERACTION_DELIVERY_RETRYING[0],
+      INTERACTION_DELIVERY_OUTCOME_UNKNOWN:
+        serverTokenTranslations.INTERACTION_DELIVERY_OUTCOME_UNKNOWN[0],
+      INTERACTION_DELIVERY_RECONCILIATION_REQUIRED:
+        serverTokenTranslations.INTERACTION_DELIVERY_RECONCILIATION_REQUIRED[0],
       RUNTIME_SAVING_WORKSPACE:
         serverTokenTranslations.RUNTIME_SAVING_WORKSPACE[0],
       RUNTIME_RESTORING_WORKSPACE:
@@ -267,6 +275,7 @@ function messages() {
       focusCurrentWork: "Текущая работа",
       artifacts: "Результаты и файлы",
       incidents: "Диагностика",
+      coreUnaffected: "Запуск завершён успешно.",
       noIncidents: "Активных инцидентов нет",
       cancel: "Отменить",
       retry: "Повторить",
@@ -396,6 +405,13 @@ describe("RunPage runtime presentation", () => {
       const pinia = createPinia();
       const platform = usePlatformStore(pinia);
       platform.runs[value.ref] = candidate;
+      platform.graphs[value.ref] = {
+        runRef: value.ref,
+        revision: candidate.graphRevision,
+        sequence: candidate.lastEventSequence,
+        nodes: [],
+        edges: [],
+      };
       const router = createRouter({
         history: createMemoryHistory(),
         routes: [{ path: "/runs/:runRef", component: RunPage }],
@@ -609,6 +625,40 @@ describe("RunPage runtime presentation", () => {
       nextActions: [],
       incidents: [],
     };
+    const failedDelivery = {
+      ref: "idl_pending",
+      runRef,
+      category: "OPTIONAL_INTERACTION_DELIVERY",
+      severity: "WARNING",
+      state: "RECOVERING",
+      safeSummary: "i18n:INTERACTION_DELIVERY_FAILED",
+      safeNextStep: "i18n:INTERACTION_DELIVERY_RETRYING",
+      coreAffected: false,
+      createdAt: currentRun.createdAt,
+    } as const;
+    currentRun.incidents = [
+      failedDelivery,
+      {
+        ...failedDelivery,
+        ref: "idl_recovered",
+        state: "RESOLVED",
+        safeNextStep: "Уже доставлено",
+      },
+      {
+        ...failedDelivery,
+        ref: "idl_other",
+        runRef: "run_other",
+        safeNextStep: "Другой запуск",
+      },
+      {
+        ...failedDelivery,
+        ref: "idl_uncertain",
+        state: "OPEN",
+        severity: "ERROR",
+        safeSummary: "i18n:INTERACTION_DELIVERY_OUTCOME_UNKNOWN",
+        safeNextStep: "i18n:INTERACTION_DELIVERY_RECONCILIATION_REQUIRED",
+      },
+    ];
     platform.runs[runRef] = currentRun;
     platform.graphs[runRef] = {
       runRef,
@@ -682,6 +732,14 @@ describe("RunPage runtime presentation", () => {
 
     expect(html).toContain("Завершён");
     expect(html).toContain("status-badge--success");
+    expect(html).toContain("Не удалось доставить сообщение");
+    expect(html).toContain("Повторная попытка доставки");
+    expect(html).toContain("Исход доставки неизвестен");
+    expect(html).toContain("Требуется сверить исход доставки");
+    expect(html).not.toContain("Запуск завершён успешно.");
+    expect(html).not.toContain("i18n:INTERACTION_");
+    expect(html).not.toContain("Уже доставлено");
+    expect(html).not.toContain("Другой запуск");
     expect(html).toContain("Требует внимания");
     expect(html).toContain("Аналитик");
     expect(html).toContain("История событий временно недоступна");
@@ -709,6 +767,7 @@ describe("RunPage runtime presentation", () => {
 
     const graphWithoutEvents = platform.graphs[runRef];
     graphWithoutEvents.sequence = 0;
+    delete currentRun.safeErrorCode;
     const noEventsApp = createSSRApp(RunPage);
     noEventsApp.use(pinia);
     noEventsApp.use(router);
@@ -722,6 +781,8 @@ describe("RunPage runtime presentation", () => {
     const noEventsHtml = await renderToString(noEventsApp);
     expect(noEventsHtml).toContain("История запуска завершена");
     expect(noEventsHtml).not.toContain("· #");
+    expect(noEventsHtml).toContain("Запуск завершён успешно.");
+    currentRun.incidents = [{ ...failedDelivery, state: "RESOLVED" }];
 
     currentRun.state = "RUNNING";
     const realtime = useRealtimeStore(pinia);

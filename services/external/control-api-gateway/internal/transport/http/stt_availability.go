@@ -39,6 +39,11 @@ func (server *Server) writeBootstrapState(w http.ResponseWriter, r *http.Request
 		writeLocalProblem(w, http.StatusBadGateway, "INTERNAL", false)
 		return
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	if state.GetSupportViewRef() != "" && !supportViewReference.MatchString(state.GetSupportViewRef()) {
+		writeLocalProblem(w, http.StatusBadGateway, "INTERNAL", false)
+		return
+	}
 	value, err := messageMap(state)
 	if err != nil {
 		writeLocalProblem(w, http.StatusBadGateway, "INTERNAL", false)

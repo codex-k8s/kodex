@@ -738,8 +738,7 @@ describe("полный owner run snapshot", () => {
     });
 });
 
-it("сохраняет историю независимого повтора только при подтверждённой цепочке передачи", () => {
-  setActivePinia(createPinia());
+function delegationRetryFixture() {
   const { graph, runs } = fixture(),
     root = requiredFixture(runs[0]),
     prior = requiredFixture(runs[1]);
@@ -791,6 +790,12 @@ it("сохраняет историю независимого повтора т
   link("CONTINUES", a.ref, b.ref);
   link("DELEGATED_TO", b.ref, y.ref);
   link("RETRY_OF", x.ref, y.ref);
+  return { graph, runs, root, prior, fresh, a, b, x, y, link };
+}
+
+it("сохраняет историю независимого повтора только при подтверждённой цепочке передачи", () => {
+  setActivePinia(createPinia());
+  const { graph, runs, root } = delegationRetryFixture();
   const store = usePlatformStore();
   store.applyRunReadinessSnapshot(graph, runs);
   expect(store.hasRunReadinessSnapshot(root.ref, graph.sequence)).toBe(true);
@@ -799,6 +804,81 @@ it("сохраняет историю независимого повтора т
       store.applyRunReadinessSnapshot(
         { ...graph, edges: graph.edges.filter((item) => item !== edge) },
         runs,
+      ),
+    ).toThrow();
+  }
+});
+
+it("показывает доработку успешного этапа только с закрытым решением и точными связями координатора", () => {
+  setActivePinia(createPinia());
+  const { graph, runs, root, prior, fresh, a, b, x, y, link } =
+    delegationRetryFixture();
+  root.target = { ...root.target, type: "WORKFLOW", ref: "wfl_fixture1" };
+  prior.state = "SUCCEEDED";
+  x.state = "SUCCEEDED";
+  y.attempt = 2;
+  a.state = "SUCCEEDED";
+  b.state = "CANCELLED";
+  b.parentNodeRef = a.ref;
+  a.childRunRefs = [prior.ref];
+  b.childRunRefs = [fresh.ref];
+  const gate = {
+    ...x,
+    ref: "nod_approval1",
+    type: "HUMAN_GATE" as const,
+    parentNodeRef: x.ref,
+  };
+  delete gate.agentRef;
+  graph.nodes.push(gate);
+  link("WAITING_FOR", x.ref, gate.ref);
+  link("CALLBACK_TO", y.ref, b.ref);
+  const store = usePlatformStore();
+  store.applyRunReadinessSnapshot(graph, runs);
+  expect(store.hasRunReadinessSnapshot(root.ref, graph.sequence)).toBe(true);
+  for (const edge of graph.edges) {
+    expect(() =>
+      store.applyRunReadinessSnapshot(
+        { ...graph, edges: graph.edges.filter((e) => e !== edge) },
+        runs,
+      ),
+    ).toThrow();
+    expect(() =>
+      store.applyRunReadinessSnapshot(
+        {
+          ...graph,
+          edges: [...graph.edges, { ...edge, ref: "edg_duplicate" }],
+        },
+        runs,
+      ),
+    ).toThrow();
+  }
+  for (const change of [
+    { ...gate, runRef: fresh.ref },
+    { ...gate, state: "WAITING" as const },
+    { ...b, agentRef: "agt_foreign1" },
+    { ...b, childRunRefs: [] },
+    { ...y, attempt: y.attempt + 1 },
+    { ...x, state: "FAILED" as const },
+  ]) {
+    expect(() =>
+      store.applyRunReadinessSnapshot(
+        {
+          ...graph,
+          nodes: graph.nodes.map((n) => (n.ref === change.ref ? change : n)),
+        },
+        runs,
+      ),
+    ).toThrow();
+  }
+  for (const swap of [
+    { ...fresh, projectRef: "prj_foreign1" },
+    { ...fresh, retryOfRunRef: "run_foreign1" },
+    { ...prior, state: "FAILED" as const },
+  ]) {
+    expect(() =>
+      store.applyRunReadinessSnapshot(
+        graph,
+        runs.map((run) => (run.ref === swap.ref ? swap : run)),
       ),
     ).toThrow();
   }

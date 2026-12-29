@@ -1,3 +1,5 @@
+import { setSupportContext } from "@/shared/api/support-context";
+import { createDeferred } from "@/test-utils/create-deferred";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 import { createPinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +13,7 @@ import {
 import { createI18n } from "vue-i18n";
 import { createMemoryHistory, createRouter } from "vue-router";
 import type {
+  Artifact,
   BootstrapState,
   Run,
   RunGraph,
@@ -20,6 +23,7 @@ import { selectProjectRef } from "@/shared/project-context";
 
 const api = vi.hoisted(() => ({
   listRuns: vi.fn(),
+  getArtifact: vi.fn(),
   getRunGraph: vi.fn(),
   listRunEvents: vi.fn(),
   listOwnerGates: vi.fn(),
@@ -126,13 +130,17 @@ beforeEach(() => {
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
   selectProjectRef(undefined);
+  setSupportContext("");
   vi.unstubAllGlobals();
 });
 
-async function mount() {
+async function mount(view?: string) {
   const pinia = createPinia();
   const platform = usePlatformStore(pinia);
-  platform.bootstrap = bootstrap;
+  if (view) setSupportContext(view);
+  platform.bootstrap = view
+    ? { ...bootstrap, supportViewRef: view }
+    : bootstrap;
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -143,6 +151,7 @@ async function mount() {
   await router.push(path);
   await router.isReady();
   let state!: {
+    artifactList: ComputedRef<Artifact[]>;
     run: ComputedRef<Run | undefined>;
     graph: ComputedRef<RunGraph | undefined>;
     hasAuthoritativeSnapshot: ComputedRef<boolean>;
@@ -188,6 +197,80 @@ async function mount() {
 }
 
 describe("Восстановление точного Run route", () => {
+  it("перепроверяет права на файлы при неизменном запуске и дожидается долгого чтения", async () => {
+    const view = "view_current";
+    const snapshot = workspace();
+    snapshot.run.artifactRefs = ["art_private", "art_shared"];
+    api.getRunGraph.mockResolvedValue({
+      data: snapshot,
+      response: new Response(null, { status: 200 }),
+    });
+    const file = (ref: string, allowed = true) => ({
+      data: {
+        ref,
+        projectRef,
+        runRef,
+        version: 1,
+        currentRevisionRef: "rev_" + ref,
+        digest: "same",
+        nextActions: allowed ? ["DOWNLOAD"] : [],
+      },
+      response: new Response(null, { status: 200 }),
+    });
+    let mode = "initial";
+    const slow = createDeferred<ReturnType<typeof file>>();
+    api.getArtifact.mockImplementation(
+      ({ path }: { path: { artifactRef: string } }) => {
+        const ref = path.artifactRef;
+        if (ref === "art_shared") return file(ref);
+        if (mode === "slow") return slow.promise;
+        if (mode === "deny")
+          return {
+            error: { status: 404, code: "NOT_FOUND", retryable: false },
+            response: new Response(null, { status: 404 }),
+          };
+        return file(ref, mode !== "preview");
+      },
+    );
+    const { platform, state, unmount } = await mount(view);
+    await vi.waitFor(() => expect(state.artifactList.value).toHaveLength(2));
+    vi.stubGlobal("document", { hidden: false, removeEventListener: vi.fn() });
+    platform.refreshSupportData("view_previous");
+    await nextTick();
+    expect(api.getArtifact).toHaveBeenCalledTimes(2);
+    mode = "preview";
+    platform.refreshSupportData(view);
+    await vi.waitFor(() =>
+      expect(
+        state.artifactList.value.find((a) => a.ref === "art_private")
+          ?.nextActions,
+      ).toEqual([]),
+    );
+    mode = "slow";
+    platform.refreshSupportData(view);
+    await vi.waitFor(() => expect(api.getArtifact).toHaveBeenCalledTimes(6));
+    platform.refreshSupportData(view);
+    await nextTick();
+    expect(api.getArtifact).toHaveBeenCalledTimes(6);
+    mode = "deny";
+    slow.resolve(file("art_private", false));
+    await vi.waitFor(() =>
+      expect(state.artifactList.value.map((a) => a.ref)).toEqual([
+        "art_shared",
+      ]),
+    );
+    expect(api.getArtifact).toHaveBeenCalledTimes(8);
+    mode = "allow";
+    platform.refreshSupportData(view);
+    await vi.waitFor(() => expect(state.artifactList.value).toHaveLength(2));
+    expect(api.getRunGraph).toHaveBeenCalledTimes(1);
+    expect(api.getArtifact).toHaveBeenCalledTimes(10);
+    unmount();
+    platform.refreshSupportData(view);
+    await nextTick();
+    expect(api.getArtifact).toHaveBeenCalledTimes(10);
+  });
+
   it.each(["success", "denied", "error", "owner", "project"])(
     "сохраняет открытый чат до ответа по точному маршруту и сбрасывает при потере доступа — %s",
     async (outcome) => {
@@ -337,6 +420,152 @@ describe("Восстановление точного Run route", () => {
     await vi.waitFor(() => expect(state.run.value?.version).toBe(3));
     expect(state.graph.value?.revision).toBe(3);
     expect(router.currentRoute.value.fullPath).toBe(path);
+  });
+
+  it.each([403, 404])(
+    "после HTTP %s прежний граф и поздняя строка каталога не открывают запуск",
+    async (status) => {
+      const { platform, state } = await mount();
+      api.getRunGraph.mockResolvedValueOnce({
+        error: {
+          status,
+          code: status === 403 ? "FORBIDDEN" : "NOT_FOUND",
+          retryable: false,
+        },
+        response: new Response(null, { status }),
+      });
+      await platform.loadRun(runRef);
+      await nextTick();
+      expect(state.fatalLoadProblem.value?.status).toBe(status);
+      expect(state.graph.value).toBeUndefined();
+      expect(state.run.value).toBeUndefined();
+      expect(streams.closeRun).toHaveBeenCalledWith(runRef);
+      api.listRuns.mockResolvedValueOnce({
+        data: { items: [workspace().run], total: 1 },
+        response: new Response(null, { status: 200 }),
+      });
+      await platform.loadRuns(projectRef);
+      expect(platform.problems.runs).toBeUndefined();
+      expect(platform.runs[runRef]).toBeUndefined();
+      // Запоздалое обновление другой подписки также не подтверждает маршрут.
+      platform.runs[runRef] = workspace().run;
+      platform.applyRunSnapshot(workspace().graph);
+      expect(state.run.value).toBeUndefined();
+      api.getRunGraph.mockResolvedValueOnce({
+        error: { status: 503, code: "UNAVAILABLE", retryable: true },
+        response: new Response(null, { status: 503 }),
+      });
+      await platform.loadRun(runRef);
+      expect(state.fatalLoadProblem.value?.status).toBe(503);
+      expect(state.run.value).toBeUndefined();
+      const reload = platform.loadRun(runRef);
+      expect(state.run.value).toBeUndefined();
+      await reload;
+      expect(state.hasAuthoritativeSnapshot.value).toBe(true);
+      expect(state.run.value?.ref).toBe(runRef);
+    },
+  );
+
+  it.each([403, 404])(
+    "после HTTP %s сверка каталога возвращает подписку на открытой странице без перехода",
+    async (status) => {
+      const { platform, state, router, path } = await mount();
+      expect(streams.openRun).toHaveBeenCalledTimes(1);
+      api.getRunGraph.mockResolvedValueOnce({
+        error: {
+          status,
+          code: status === 403 ? "FORBIDDEN" : "NOT_FOUND",
+          retryable: false,
+        },
+        response: new Response(null, { status }),
+      });
+      await platform.loadRun(runRef);
+      await nextTick();
+      expect(streams.closeRun).toHaveBeenCalledExactlyOnceWith(runRef);
+      expect(state.hasAuthoritativeSnapshot.value).toBe(false);
+      const controller = new AbortController();
+      api.getRunGraph.mockResolvedValueOnce({
+        data: workspace(2),
+        response: new Response(null, { status: 200 }),
+      });
+      platform.recheckDeniedRun(runRef, controller.signal);
+      expect(streams.openRun).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(state.graph.value?.revision).toBe(2));
+      await nextTick();
+      expect(state.run.value?.version).toBe(2);
+      expect(streams.openRun.mock.calls).toEqual([[runRef], [runRef]]);
+      expect(streams.closeRun).toHaveBeenCalledTimes(1);
+      expect(router.currentRoute.value.fullPath).toBe(path);
+    },
+  );
+
+  it("сверка каталога после ухода со страницы не возвращает её подписку", async () => {
+    const { platform, unmount } = await mount();
+    api.getRunGraph.mockResolvedValueOnce({
+      error: { status: 403, code: "FORBIDDEN", retryable: false },
+      response: new Response(null, { status: 403 }),
+    });
+    await platform.loadRun(runRef);
+    await nextTick();
+    const response = createDeferred<{
+      data: RunWorkspace;
+      response: Response;
+    }>();
+    api.getRunGraph.mockReturnValueOnce(response.promise);
+    platform.recheckDeniedRun(runRef, new AbortController().signal);
+    unmount();
+    response.resolve({
+      data: workspace(2),
+      response: new Response(null, { status: 200 }),
+    });
+    await vi.waitFor(() =>
+      expect(platform.runReadDenials.has(runRef)).toBe(false),
+    );
+    await nextTick();
+    expect(streams.openRun).toHaveBeenCalledExactlyOnceWith(runRef);
+    expect(streams.closeRun).toHaveBeenCalledExactlyOnceWith(runRef);
+  });
+
+  it("при отказе дочернему запуску удаляет только его корневую историю", async () => {
+    const { platform, state } = await mount();
+    const rootRef = "run_other_root";
+    const childRef = "run_other_child";
+    platform.runs[rootRef] = {
+      ...workspace().run,
+      ref: rootRef,
+      rootRunRef: rootRef,
+    };
+    platform.runs[childRef] = {
+      ...workspace().run,
+      ref: childRef,
+      rootRunRef: rootRef,
+    };
+    platform.graphs[rootRef] = { ...workspace().graph, runRef: rootRef };
+    platform.events[rootRef] = {};
+    api.getRunGraph.mockResolvedValueOnce({
+      error: { status: 404, code: "NOT_FOUND", retryable: false },
+      response: new Response(null, { status: 404 }),
+    });
+    await platform.loadRun(childRef);
+    expect(platform.events[rootRef]).toBeUndefined();
+    expect(platform.graphs[rootRef]).toBeUndefined();
+    expect(platform.runs[childRef]).toBeUndefined();
+    expect(platform.events[runRef]).toBeDefined();
+    expect(state.hasAuthoritativeSnapshot.value).toBe(true);
+    expect(state.run.value?.ref).toBe(runRef);
+  });
+
+  it("ошибка 503 оставляет действующий снимок и подписку", async () => {
+    const { platform, state } = await mount();
+    api.getRunGraph.mockResolvedValueOnce({
+      error: { status: 503, code: "UNAVAILABLE", retryable: true },
+      response: new Response(null, { status: 503 }),
+    });
+    await platform.loadRun(runRef);
+    expect(platform.runProblems[runRef]?.status).toBe(503);
+    expect(state.hasAuthoritativeSnapshot.value).toBe(true);
+    expect(state.run.value?.ref).toBe(runRef);
+    expect(streams.closeRun).not.toHaveBeenCalled();
   });
 
   it.each([403, 404])(

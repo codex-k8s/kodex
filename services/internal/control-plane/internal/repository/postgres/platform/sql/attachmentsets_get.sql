@@ -13,4 +13,16 @@ SELECT attachment_set.id::text, attachment_set.ref, attachment_set.family_ref,
 FROM control_plane.attachment_sets attachment_set
 LEFT JOIN control_plane.projects project ON project.id = attachment_set.project_id
 WHERE attachment_set.organization_id = $1::uuid
-  AND attachment_set.ref = $2;
+  AND attachment_set.ref = $2
+  AND (attachment_set.created_by = $3::uuid OR attachment_set.state = 'FINALIZED')
+  AND NOT EXISTS (
+      SELECT FROM control_plane.attachment_set_items item
+      WHERE item.attachment_set_id = attachment_set.id
+        AND NOT EXISTS (
+            SELECT FROM control_plane.catalog_access_targets target
+            WHERE target.organization_id = attachment_set.organization_id
+              AND target.kind = 'ARTIFACT' AND target.id = item.artifact_id
+              AND control_plane.catalog_resource_visible(target.organization_id,$3::uuid,'artifact.view',
+                  target.kind,target.id,target.project_id,target.owner_id,target.related_ids,transaction_timestamp())
+        )
+  );

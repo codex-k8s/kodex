@@ -1,5 +1,6 @@
 import { createDeferred } from "@/test-utils/create-deferred";
 import { createPinia, setActivePinia } from "pinia";
+import { nextTick, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -136,7 +137,10 @@ vi.mock("@/shared/api/client", () => ({
     parent ?? new AbortController().signal,
 }));
 
-import { usePlatformStore } from "@/features/platform/store";
+import {
+  usePlatformStore,
+  watchSupportOverview,
+} from "@/features/platform/store";
 
 function project(ref: string, version = 1): Project {
   return {
@@ -497,13 +501,20 @@ describe("platform store", () => {
         incidents: [],
         observedAt: "2026-12-05T00:00:00Z",
       };
-      const late = deferred<{ data: AdministrationState; response: Response }>();
+      const late = deferred<{
+        data: AdministrationState;
+        response: Response;
+      }>();
       store.administration = previous;
       store.administrationViaService = separate;
       getAdministrationMock
         .mockReturnValueOnce(late.promise)
         .mockResolvedValueOnce({
-          error: { status: 403, code: "ACCESS_DENIED", correlationId: "forbidden" },
+          error: {
+            status: 403,
+            code: "ACCESS_DENIED",
+            correlationId: "forbidden",
+          },
           response: new Response(null, { status: 403 }),
         });
       const loading = store.loadAdministration();
@@ -513,7 +524,10 @@ describe("platform store", () => {
       expect(store.administration).toBeUndefined();
       expect(store.administrationViaService).toBe(false);
       expect(store.problems.administration?.kind).toBe("forbidden");
-      late.resolve({ data: previous, response: new Response(null, { status: 200 }) });
+      late.resolve({
+        data: previous,
+        response: new Response(null, { status: 200 }),
+      });
       await loading;
       expect(store.administration).toBeUndefined();
       vi.unstubAllGlobals();
@@ -724,6 +738,26 @@ describe("platform store", () => {
     expect(store.pendingGateCount).toBeUndefined();
   });
 
+  it("обновляет выдачу файлов даже при прежнем размере и курсоре после переподключения", () => {
+    const store = usePlatformStore();
+    const scope = "prj_warehouse";
+    selectProjectRef(scope);
+    const page = { total: 102, page: { nextPageToken: "unchanged" } };
+    store.markRealtimeSnapshot("ARTIFACT", scope, page);
+    const first = store.realtimeSnapshot("ARTIFACT", scope);
+    store.markRealtimeSnapshot("ARTIFACT", scope, page);
+    const second = store.realtimeSnapshot("ARTIFACT", scope);
+    expect(second?.artifactGeneration).toBeGreaterThan(
+      first?.artifactGeneration ?? 0,
+    );
+    store.applyRealtimeAvailability([], scope);
+    expect(store.realtimeSnapshot("ARTIFACT", scope)).toBeUndefined();
+    store.markRealtimeSnapshot("ARTIFACT", scope, page);
+    expect(
+      store.realtimeSnapshot("ARTIFACT", scope)?.artifactGeneration,
+    ).toBeGreaterThan(second?.artifactGeneration ?? 0);
+  });
+
   it("unavailable помощника очищает page cache и rejoin scope", () => {
     const store = usePlatformStore();
     selectProjectRef(undefined);
@@ -783,6 +817,115 @@ describe("platform store", () => {
     expect(store.runs).toEqual({});
     expect(store.overview).toBeUndefined();
   });
+  it("при подтверждении режима обновляет только открытый обзор текущего пользователя и проекта", async () => {
+    const store = usePlatformStore();
+    if (!store.bootstrap) throw new Error("Missing session fixture");
+    const ready = ref(false);
+    const projectRef = ref<string>();
+    const visible = ref(true);
+    const full = vi.spyOn(store, "refreshSupportOverview").mockResolvedValue();
+    const update = vi.spyOn(store, "loadOverview").mockResolvedValue();
+    const stop = watchSupportOverview(ready, projectRef, () => visible.value);
+    try {
+      ready.value = true;
+      await nextTick();
+      expect(full).not.toHaveBeenCalled();
+      store.bootstrap.supportViewRef = "view_active";
+      await nextTick();
+      expect(full).toHaveBeenCalledWith(undefined);
+      store.refreshSupportData("view_previous");
+      await nextTick();
+      expect(update).not.toHaveBeenCalled();
+      store.refreshSupportData("view_active");
+      await nextTick();
+      expect(update).toHaveBeenCalledWith(undefined);
+      visible.value = false;
+      await nextTick();
+      store.refreshSupportData("view_active");
+      await nextTick();
+      expect(update).toHaveBeenCalledTimes(1);
+      projectRef.value = "project_synthetic";
+      await nextTick();
+      expect(full).toHaveBeenLastCalledWith(projectRef.value);
+      visible.value = true;
+      await nextTick();
+      expect(update).toHaveBeenLastCalledWith(projectRef.value);
+      store.refreshSupportData("view_active");
+      await nextTick();
+      expect(update).toHaveBeenCalledTimes(3);
+      expect(full).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it.each([undefined, "project_synthetic"])(
+    "проверяет недавние файлы режима просмотра в области %s отдельно от кэша и отклоняет поздний ответ",
+    async (scope) => {
+      const store = usePlatformStore();
+      if (!store.bootstrap) throw new Error("Missing session fixture");
+      store.bootstrap.supportViewRef = "view_active";
+      selectProjectRef(scope);
+      const previous = artifact("art_private", "project_synthetic");
+      const shared = artifact("art_shared", "project_synthetic");
+      const response = (recentArtifacts: Artifact[]) => ({
+        data: { activeRuns: [], pendingGates: [], recentArtifacts },
+        response: new Response(null, { status: 200 }),
+      });
+      const late = deferred<ReturnType<typeof response>>();
+      getOverviewMock
+        .mockResolvedValueOnce(response([previous, shared]))
+        .mockReturnValueOnce(late.promise)
+        .mockResolvedValueOnce(response([shared]));
+      await store.loadOverview(scope);
+      const old = store.loadOverview(scope);
+      expect(store.overview?.recentArtifacts).toEqual([previous, shared]);
+      await store.loadOverview(scope);
+      late.resolve(response([previous, shared]));
+      await old;
+      expect(store.overview?.recentArtifacts).toEqual([shared]);
+      expect(store.artifacts[previous.ref]).toBeUndefined();
+      expect(getOverviewMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          query: scope ? { projectRef: scope } : {},
+          cache: "no-store",
+        }),
+      );
+      getOverviewMock.mockResolvedValueOnce({
+        error: { status: 403, code: "FORBIDDEN", retryable: false },
+        response: new Response(null, { status: 403 }),
+      });
+      await store.loadOverview(scope);
+      expect(store.problems.overview).toBeDefined();
+      expect(store.overview).toBeUndefined();
+    },
+  );
+
+  it.each(["view", "project"])(
+    "не применяет задержанный обзор при смене %s без следующего запроса",
+    async (change) => {
+      const store = usePlatformStore();
+      if (!store.bootstrap) throw new Error("Missing session fixture");
+      store.bootstrap.supportViewRef = "view_active";
+      const late = deferred<unknown>();
+      getOverviewMock.mockReturnValueOnce(late.promise);
+      const old = store.loadOverview();
+      if (change === "project") selectProjectRef("project_new");
+      else store.bootstrap.supportViewRef = "view_new";
+      late.resolve({
+        data: {
+          activeRuns: [],
+          pendingGates: [],
+          recentArtifacts: [artifact("art_private")],
+        },
+        response: new Response(null, { status: 200 }),
+      });
+      await old;
+      expect(store.overview).toBeUndefined();
+      expect(store.artifacts).toEqual({});
+    },
+  );
+
   it("не читает artifact без bootstrap и не кеширует чужой exact ref", async () => {
     const store = usePlatformStore();
     store.bootstrap = undefined;
@@ -799,6 +942,63 @@ describe("platform store", () => {
     );
     expect(store.artifacts).toEqual({});
   });
+  it.each([403, 404])(
+    "после отказа %i удаляет файл из каталога, обзора и поиска и отбрасывает запоздалый ответ",
+    async (status) => {
+      const store = usePlatformStore();
+      const previous = artifact("art_private", "project_synthetic");
+      const shared = artifact("art_shared", "project_synthetic");
+      store.artifacts[previous.ref] = previous;
+      store.artifacts[shared.ref] = shared;
+      store.overview = {
+        recentArtifacts: [previous, shared],
+        projectCount: 1,
+        agentCount: 0,
+        activeRunCount: 0,
+        pendingGateCount: 0,
+        activeRuns: [],
+        pendingGates: [],
+      };
+      store.searchResults = [
+        { ...searchResult(previous.ref), kind: "ARTIFACT" },
+      ];
+      store.searchTotal = 1;
+      const success = {
+        data: previous,
+        error: undefined,
+        request: new Request("https://kodex.test/api/v1/artifacts/art_private"),
+        response: new Response(null, { status: 200 }),
+      };
+      const pending = deferred<typeof success>();
+      getArtifactMock
+        .mockReturnValueOnce(pending.promise)
+        .mockResolvedValueOnce({
+          data: undefined,
+          error: {
+            type: "about:blank",
+            title: "Unavailable",
+            code: status === 404 ? "NOT_FOUND" : "FORBIDDEN",
+            status,
+            correlationId: "file-removed",
+            retryable: false,
+          },
+          response: new Response(null, { status }),
+        });
+      const old = store.readArtifact(previous.ref);
+      await expect(store.readArtifact(previous.ref)).rejects.toMatchObject({
+        status,
+      });
+      pending.resolve(success);
+      await expect(old).rejects.toMatchObject({ status: 404 });
+      expect(store.artifacts).toEqual({ [shared.ref]: shared });
+      expect(store.overview.recentArtifacts).toEqual([shared]);
+      expect(store.searchResults).toEqual([]);
+      expect(store.searchTotal).toBe(0);
+      getArtifactMock.mockResolvedValueOnce(success);
+      await expect(store.readArtifact(previous.ref)).resolves.toEqual(previous);
+    },
+  );
+
   it("не кеширует поздний artifact после смены owner lifetime", async () => {
     const store = usePlatformStore();
     store.bootstrap = { organizationRef: "org_synthetic" } as BootstrapState;
@@ -1089,6 +1289,141 @@ describe("platform store", () => {
       "project_new",
     ]);
     expect(store.loading.search).toBe(false);
+  });
+
+  it.each(["first", "more"])(
+    "после отзыва файла отбрасывает поздний ответ %s и одним запросом перепроверяет весь поиск",
+    async (page) => {
+      vi.useFakeTimers();
+      const store = usePlatformStore();
+      const old = deferred<ReturnType<typeof searchResponse>>();
+      const hidden = {
+        ...searchResult("art_private"),
+        kind: "ARTIFACT" as const,
+      };
+      const allowed = searchResult("project_allowed");
+      if (page === "more") {
+        searchPlatformMock.mockResolvedValueOnce(
+          searchResponse([hidden], "next", 2),
+        );
+        await store.search("отчёт", 7);
+      }
+      searchPlatformMock
+        .mockReturnValueOnce(old.promise)
+        .mockResolvedValueOnce(searchResponse([allowed]));
+      const request =
+        page === "first" ? store.search("отчёт", 7) : store.loadMoreSearch(9);
+      const before = searchPlatformMock.mock.calls.length;
+      for (let i = 0; i < 4; i++)
+        store.applyPlatformSnapshot("ARTIFACT", undefined, {
+          catalog: { artifacts: [], total: 120 },
+        });
+      expect(store.searchResults).toEqual([]);
+      expect(store.searchNextPageToken).toBeUndefined();
+      expect(store.searchTotal).toBe(0);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(searchPlatformMock).toHaveBeenCalledTimes(before + 1);
+      expect(searchPlatformMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ query: { query: "отчёт", limit: 7 } }),
+      );
+      old.resolve(
+        searchResponse(
+          [page === "first" ? hidden : searchResult("project_late")],
+          undefined,
+          2,
+        ),
+      );
+      await request;
+      expect(store.searchResults).toEqual([allowed]);
+      expect(store.searchTotal).toBe(1);
+      expect(store.problems.searchMore).toBeUndefined();
+    },
+  );
+
+  it("не прерывает поиск по другим видам и очищает выдачу при утрате подписок", async () => {
+    vi.useFakeTimers();
+    const store = usePlatformStore();
+    const agent = { ...searchResult("agent_allowed"), kind: "AGENT" as const };
+    searchPlatformMock
+      .mockResolvedValueOnce(searchResponse([agent]))
+      .mockResolvedValueOnce(searchResponse([]));
+    await store.search("сотрудник");
+    store.applyPlatformSnapshot("ARTIFACT", undefined, {
+      catalog: { artifacts: [] },
+    });
+    expect(store.searchResults).toEqual([agent]);
+    store.applyRealtimeAvailability([], undefined);
+    expect(store.searchResults).toEqual([]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(store.searchResults).toEqual([]);
+    expect(searchPlatformMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["scope", "close", "owner"])(
+    "не повторяет поиск после смены контекста %s",
+    async (mode) => {
+      vi.useFakeTimers();
+      const store = usePlatformStore();
+      searchPlatformMock.mockResolvedValueOnce(
+        searchResponse([searchResult("project_private")]),
+      );
+      await store.search("материалы");
+      store.applyPlatformSnapshot("PROJECT", undefined, {
+        catalog: { projects: [] },
+      });
+      if (mode === "scope") selectProjectRef("project_new");
+      if (mode === "close") store.cancelSearch();
+      if (mode === "owner") resetOwnerRequests();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(searchPlatformMock).toHaveBeenCalledOnce();
+      expect(store.searchResults).toEqual([]);
+    },
+  );
+
+  it.each([
+    { kind: "AGENT", catalog: { agents: [] } },
+    { kind: "WORKFLOW", catalog: { workflows: [] } },
+    { kind: "RUN", catalog: { runs: [], gates: [], gatesPage: {} } },
+  ] as const)(
+    "перепроверяет выдачу $kind после обновления ресурса",
+    async ({ kind, catalog }) => {
+      vi.useFakeTimers();
+      const store = usePlatformStore();
+      searchPlatformMock
+        .mockResolvedValueOnce(
+          searchResponse([{ ...searchResult("private_resource"), kind }]),
+        )
+        .mockResolvedValueOnce(searchResponse([]));
+      await store.search("объект");
+      store.applyPlatformSnapshot(kind, undefined, { catalog });
+      expect(store.searchResults).toEqual([]);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(searchPlatformMock).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("при просмотре участника перепроверяет только незакрытый поиск текущего режима", async () => {
+    vi.useFakeTimers();
+    const store = usePlatformStore();
+    if (!store.bootstrap) throw new Error("Missing session fixture");
+    store.bootstrap.supportViewRef = "view_active";
+    const run = { ...searchResult("run_private"), kind: "RUN" as const };
+    searchPlatformMock
+      .mockResolvedValueOnce(searchResponse([run]))
+      .mockResolvedValueOnce(searchResponse([]));
+    await store.search("проверка");
+    store.refreshSupportData("view_previous");
+    expect(store.supportVerification).toBe(0);
+    expect(store.searchResults).toEqual([run]);
+    store.refreshSupportData("view_active");
+    expect(store.supportVerification).toBe(1);
+    expect(store.searchResults).toEqual([]);
+    await vi.advanceTimersByTimeAsync(500);
+    store.cancelSearch();
+    store.refreshSupportData("view_active");
+    expect(store.supportVerification).toBe(2);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(searchPlatformMock).toHaveBeenCalledTimes(2);
   });
 
   it("дозагружает глобальный поиск по cursor с новым измеренным размером", async () => {
@@ -1822,6 +2157,33 @@ describe("platform store", () => {
       expect(store.hasRunReadinessSnapshot(value.run.ref, 2)).toBe(true);
     },
   );
+
+  it("читает результат по свежему графу и всем страницам без изменения каталога и возврата кеша при отказе", async () => {
+    const store = usePlatformStore(),
+      workspace = transcriptWorkspace(2);
+    store.events[workspace.run.ref] = { 3: runEvent(3) };
+    getRunGraphMock
+      .mockResolvedValueOnce({ data: workspace, response: new Response() })
+      .mockRejectedValueOnce(new Error("Forbidden"));
+    for (const sequence of [1, 2])
+      listRunEventsMock.mockResolvedValueOnce({
+        data: {
+          items: [runEvent(sequence)],
+          currentSequence: 2,
+          complete: sequence === 2,
+        },
+        response: new Response(),
+      });
+    const signal = new AbortController().signal;
+    const value = await store.readRunWorkspace(workspace.run.ref, signal);
+    expect(value.history.map((event) => event.sequence)).toEqual([1, 2]);
+    expect(Object.keys(store.events[workspace.run.ref] ?? {})).toEqual(["3"]);
+    expect(store.graphs[workspace.run.ref]).toBeUndefined();
+    await expect(
+      store.readRunWorkspace(workspace.run.ref, signal),
+    ).rejects.toThrow();
+    expect(listRunEventsMock).toHaveBeenCalledTimes(2);
+  });
 
   it.each(["gap", "foreign-event", "foreign-delta", "early-complete"])(
     "не публикует частичную/чужую историю: %s",

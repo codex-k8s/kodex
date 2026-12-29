@@ -3,7 +3,10 @@ export const kubernetesFileMessages = {
     title: "Источник копирования",
     description:
       "Владелец берёт файл из каталога исходного хода. Ключи Kubernetes и содержимое файла не передаются в этот интерфейс.",
-    refresh: "Обновить источник",
+    refresh: "Обновить список",
+    refreshOne: "Проверить этот источник",
+    cleanupConfirm:
+      "Возобновить удаление временной копии {source} (версия {version}, осталось {bytes} байт)? Исходный файл сохранится. Повторной передачи в Kubernetes не будет.",
     empty: "Подготовленный источник пока не обнаружен.",
     progress:
       "INPUT ACK: {acknowledged} из {total} байт; подготовлено к передаче: {staged}.",
@@ -48,7 +51,10 @@ export const kubernetesFileMessages = {
     title: "Copy source",
     description:
       "The owner selects the file from the original turn's catalog. Kubernetes credentials and file content are not sent to this interface.",
-    refresh: "Refresh source",
+    refresh: "Refresh list",
+    refreshOne: "Check this source",
+    cleanupConfirm:
+      "Resume removal of the temporary copy {source} (version {version}, {bytes} bytes remaining)? The original file will be kept. No data will be resent to Kubernetes.",
     empty: "No prepared source has been discovered yet.",
     progress: "INPUT ACK: {acknowledged} of {total} bytes; staged: {staged}.",
     eof: "All bytes and EOF were accepted by the INPUT transport. This does not confirm remote execution.",

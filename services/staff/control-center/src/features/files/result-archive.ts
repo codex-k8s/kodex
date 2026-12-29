@@ -78,10 +78,26 @@ async function* walk(
   if (names.size !== total) throw new Error("Incomplete result directory");
 }
 
-export async function resultArchive(
-  folder: ResultFolder,
-  signal: AbortSignal,
-): Promise<Blob> {
+// Храним только сведения, необходимые для сверки при нажатии «Скачать».
+// За время сборки доступ к уже прочитанному файлу мог измениться.
+function identity(node: VfsNode, name: string) {
+  return JSON.stringify([name, node.revisionRef, node.digest, node.sizeBytes]);
+}
+
+function archiveCheck(folder: ResultFolder, files: Map<string, string>) {
+  return async (signal: AbortSignal) => {
+    const remaining = new Map(files);
+    for await (const { node, name } of walk(folder, signal)) {
+      if (remaining.get(node.entityRef) !== identity(node, name))
+        throw new Error("Result archive changed");
+      remaining.delete(node.entityRef);
+    }
+    signal.throwIfAborted();
+    if (remaining.size) throw new Error("Incomplete result archive");
+  };
+}
+
+export async function resultArchive(folder: ResultFolder, signal: AbortSignal) {
   if (
     !validSegment(folder.name) ||
     /[. ]$|:/.test(folder.name) ||
@@ -91,7 +107,7 @@ export async function resultArchive(
     throw new Error("Invalid result directory");
   const parts: Blob[] = [];
   let bytes = 0;
-  const files = new Set<string>();
+  const files = new Map<string, string>();
   const stream = { finished: false };
   const zip = new Zip((error, data, final) => {
     if (error) throw error;
@@ -103,7 +119,7 @@ export async function resultArchive(
   try {
     for await (const { node, name } of walk(folder, signal)) {
       if (files.has(node.entityRef)) throw new Error("Repeated result file");
-      files.add(node.entityRef);
+      files.set(node.entityRef, identity(node, name));
       if (files.size >= 65535 || node.sizeBytes + bytes >= 0xffffffff)
         throw new Error("ZIP64 required");
       const { data } = await unwrap(
@@ -148,7 +164,10 @@ export async function resultArchive(
     signal.throwIfAborted();
     if (!stream.finished || !files.size)
       throw new Error("Incomplete result archive");
-    return new Blob(parts, { type: "application/zip" });
+    return {
+      body: new Blob(parts, { type: "application/zip" }),
+      verify: archiveCheck({ ...folder }, files),
+    };
   } finally {
     zip.terminate();
   }

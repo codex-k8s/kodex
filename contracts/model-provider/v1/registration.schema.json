@@ -16,7 +16,7 @@
     "route_version": { "type": "string", "maxLength": 64, "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([._+-][A-Za-z0-9._+-]+)?$" },
     "models": {
       "type": "array",
-      "minItems": 1,
+      "minItems": 0,
       "maxItems": 128,
       "items": {
         "type": "object",
@@ -50,6 +50,11 @@
   "if": { "properties": { "route_kind": { "enum": ["LITELLM", "VLLM"] } } },
   "then": { "required": ["route_version"] },
   "allOf": [
+    {
+      "if": { "properties": { "base_url": { "pattern": "^http://" } } },
+      "then": { "required": ["route_kind", "api"], "properties": { "route_kind": { "const": "DIRECT" }, "models": { "maxItems": 0 } } },
+      "else": { "properties": { "models": { "minItems": 1 } } }
+    },
     {
       "if": { "properties": { "probe_mode": { "enum": ["MAX_TOKENS", "MAX_COMPLETION_TOKENS"] } }, "required": ["probe_mode"] },
       "then": { "properties": { "api": { "const": "CHAT_COMPLETIONS" }, "route_kind": { "const": "DIRECT" } } }

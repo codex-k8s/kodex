@@ -34,6 +34,15 @@ func (repository *Repository) requireAccessUntil(ctx context.Context, tx pgx.Tx,
 		return time.Time{}, errs.ErrInvalid
 	}
 	if resolved.scope.ResourceKind == "ARTIFACT" && resolved.resourceID != "" {
+		if !roomFileRead(permission) {
+			original, err := originalFileAccess(ctx, tx, current.organizationID, current.actorID, resolved)
+			if err != nil {
+				return time.Time{}, err
+			}
+			if !original {
+				return time.Time{}, errs.ErrNotFound
+			}
+		}
 		allowed, err := kubernetesCaptureArtifactAccess(ctx, tx, current, permission, resolved.resourceID)
 		if err != nil {
 			return time.Time{}, err

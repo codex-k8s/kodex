@@ -436,6 +436,17 @@ func (repository *Repository) ListAccessBindings(ctx context.Context, principal 
 	return readAccessRowsPage(ctx, tx, rows, boundedPage(filter.Page), scanAccessBinding, func(item entity.AccessBinding) string { return item.Ref })
 }
 
+// limitRoomFileDecision prevents role explanations and simulations from advertising
+// mutations when the subject only has a read-only room attachment.
+// limitRoomFileDecision исключает изменение файла из объяснения прав и симуляции роли,
+// когда субъект имеет доступ только к вложению беседы.
+func limitRoomFileDecision(original bool, subjectKind string, decision *entity.EffectiveAccessDecision) {
+	if !original && !roomFileRead(decision.PermissionKey) {
+		decision.Allowed = false
+		decision.Explanation = []entity.AccessExplanationStep{{Code: "PERMISSION_NOT_APPLICABLE", SourceKind: subjectKind}}
+	}
+}
+
 // QueryEffectiveAccess evaluates one active tenant subject against an owner-resolved visible
 // target in a repeatable-read snapshot. Inspecting another subject requires access.manage;
 // organization image permissions additionally require organization ownership/admin and management
@@ -474,6 +485,10 @@ func (repository *Repository) QueryEffectiveAccess(ctx context.Context, principa
 	if err := requirePrivateChatAccess(ctx, tx, current.organizationID, subject.id, resolvedTarget); err != nil {
 		return entity.EffectiveAccess{}, err
 	}
+	original, err := originalFileAccess(ctx, tx, current.organizationID, subject.id, resolvedTarget)
+	if err != nil {
+		return entity.EffectiveAccess{}, err
+	}
 	if evaluatedAt.IsZero() {
 		evaluatedAt = time.Now().UTC()
 	}
@@ -502,6 +517,7 @@ func (repository *Repository) QueryEffectiveAccess(ctx context.Context, principa
 				decision.Explanation = []entity.AccessExplanationStep{{Code: "ORGANIZATION_OWNER_REQUIRED"}}
 			}
 		}
+		limitRoomFileDecision(original, subject.Kind, &decision)
 		// Ответ сохраняет проверенный public scope; внутренний locator нужен только evaluator.
 		decision.Target = target
 		result.Decisions = append(result.Decisions, decision)
@@ -541,6 +557,10 @@ func (repository *Repository) SimulateAccess(ctx context.Context, principal valu
 	if err := requirePrivateChatAccess(ctx, tx, current.organizationID, subject.id, resolvedTarget); err != nil {
 		return entity.AccessSimulation{}, err
 	}
+	original, err := originalFileAccess(ctx, tx, current.organizationID, subject.id, resolvedTarget)
+	if err != nil {
+		return entity.AccessSimulation{}, err
+	}
 	input.Role.Name = "simulation"
 	if err := access.ValidateRole(input.Role); err != nil || input.Binding.SubjectRef != subject.Ref || input.Binding.SubjectKind != subject.Kind {
 		return entity.AccessSimulation{}, errs.ErrInvalid
@@ -563,6 +583,8 @@ func (repository *Repository) SimulateAccess(ctx context.Context, principal valu
 		RoleVersion: roleVersion, Scope: input.Binding.Scope, Conditions: input.Binding.Conditions,
 	})
 	simulated := access.Evaluate(subject.AccessSubject, input.PermissionKey, resolvedTarget.scope, resolvedTarget.ownerSubjectRef, bindings, now)
+	limitRoomFileDecision(original, subject.Kind, &currentDecision)
+	limitRoomFileDecision(original, subject.Kind, &simulated)
 	currentDecision.Target, simulated.Target = input.Target, input.Target
 	if err := tx.Commit(ctx); err != nil {
 		return entity.AccessSimulation{}, errs.ErrConflict
@@ -722,6 +744,16 @@ func (repository *Repository) resolveAccessQueryTarget(ctx context.Context, tx p
 // заданной организации. Отсутствующий ресурс и противоречивый проектный адресат отклоняются; связи
 // приходят из SQL, а не входных данных.
 func (repository *Repository) resolveAccessTarget(ctx context.Context, tx pgx.Tx, organizationID string, requested entity.AccessScope) (resolvedAccessTarget, error) {
+	if requested.ResourceKind == "RUN" {
+		targets, err := resolveRunTargets(ctx, tx, organizationID, []entity.AccessScope{requested})
+		if err != nil {
+			return resolvedAccessTarget{}, err
+		}
+		if targets[0].scope.Kind == "" {
+			return resolvedAccessTarget{}, errs.ErrNotFound
+		}
+		return targets[0], nil
+	}
 	args, err := accessTargetArgs(organizationID, requested)
 	if err != nil {
 		return resolvedAccessTarget{}, err
@@ -753,7 +785,18 @@ func scanAccessTarget(row pgx.Row, requested entity.AccessScope) (resolvedAccess
 	if errors.Is(err, pgx.ErrNoRows) {
 		return resolvedAccessTarget{}, errs.ErrNotFound
 	}
-	if err != nil || json.Unmarshal(related, &result.scope.RelatedResourceRefs) != nil {
+	if err != nil {
+		return resolvedAccessTarget{}, errs.ErrUnavailable
+	}
+	return bindAccessTarget(result, related, requested)
+}
+
+// bindAccessTarget checks project membership before assigning the requested identity to a row
+// matched by its exact tenant and resource reference. It does not evaluate permissions.
+// bindAccessTarget проверяет проект до назначения запрошенной идентичности строке, найденной
+// по точной паре организации и ресурса. Оценка прав выполняется отдельно.
+func bindAccessTarget(result resolvedAccessTarget, related []byte, requested entity.AccessScope) (resolvedAccessTarget, error) {
+	if json.Unmarshal(related, &result.scope.RelatedResourceRefs) != nil {
 		return resolvedAccessTarget{}, errs.ErrUnavailable
 	}
 	if requested.ProjectRef != "" && requested.ProjectRef != result.scope.ProjectRef {
@@ -1068,7 +1111,7 @@ func (repository *Repository) bootstrapAccess(ctx context.Context, tx pgx.Tx, or
 		all = append(all, definition.Key)
 		// Approval must be delegated explicitly on fresh installations as well as upgrades.
 		// Решения по маршрутам требуют явного делегирования и при установке, и при обновлении.
-		if definition.Key != routeApprovalPermission {
+		if !requiresOwnerGrant(definition.Key) {
 			administrators = append(administrators, definition.Key)
 		}
 	}
@@ -1217,14 +1260,9 @@ func (repository *Repository) changeAccessBinding(ctx context.Context, tx pgx.Tx
 	} else if payload.BindingRef != "" {
 		return commandOutcome{}, errs.ErrInvalid
 	}
-	roleVersionID, roleVersion, err := repository.resolveAccessRoleVersion(ctx, tx, current.organizationID, payload.RoleVersionRef)
+	roleVersionID, roleVersion, err := repository.resolveAssignableRoleVersion(ctx, tx, current, payload.RoleVersionRef)
 	if err != nil {
 		return commandOutcome{}, err
-	}
-	// A role editor cannot delegate the dedicated installation decision to themselves or a group.
-	// Редактор ролей не может выдать отдельное право решения по установке себе или группе.
-	if slices.Contains(roleVersion.PermissionKeys, routeApprovalPermission) && current.role != "OWNER" {
-		return commandOutcome{}, errs.ErrForbidden
 	}
 	if err := access.ValidateBinding(payload, roleVersion, time.Now().UTC()); err != nil {
 		return commandOutcome{}, errs.ErrInvalid
@@ -1274,23 +1312,48 @@ func (repository *Repository) changeAccessBinding(ctx context.Context, tx pgx.Tx
 	return accessBindingOutcome(binding), nil
 }
 
-// resolveAccessRoleVersion loads an immutable tenant role revision and its creator by public
-// version ref, returning the internal version ID separately for persistence. Missing rows remain
-// distinct from driver failures.
-// resolveAccessRoleVersion загружает неизменяемую ревизию роли организации и создателя по
-// публичному ref версии, отдельно возвращая внутренний ID для записи. Отсутствие строки
-// различается с ошибкой драйвера.
-func (repository *Repository) resolveAccessRoleVersion(ctx context.Context, tx pgx.Tx, organizationID, ref string) (string, entity.AccessRoleVersion, error) {
+// lockOwnerGrantAuthority closes the gap between scope lookup and a privileged write.
+// Never wait for an issuer lock while holding another owner's membership lock.
+// lockOwnerGrantAuthority закрывает окно между определением роли и привилегированной записью.
+// При уже взятой блокировке другого владельца нельзя ждать блокировки инициатора.
+func lockOwnerGrantAuthority(ctx context.Context, tx pgx.Tx, current scope) error {
+	if current.role != "OWNER" {
+		return errs.ErrForbidden
+	}
+	var allowed bool
+	err := tx.QueryRow(ctx, queryAccessLockOwnerGrant, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "actor_id": current.actorID,
+	}).Scan(&allowed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errs.ErrForbidden
+	}
+	if err != nil || !allowed {
+		return errs.ErrUnavailable
+	}
+	return nil
+}
+
+// resolveAssignableRoleVersion verifies the exact tenant revision before a grant.
+// Historical system owner versions remain privileged even without newer permission keys.
+// resolveAssignableRoleVersion проверяет точную версию роли организации перед выдачей.
+// Старые версии системной роли владельца сохраняют особый статус даже без новых ключей прав.
+func (repository *Repository) resolveAssignableRoleVersion(ctx context.Context, tx pgx.Tx, current scope, ref string) (string, entity.AccessRoleVersion, error) {
 	var id string
+	var ownerRole bool
 	var item entity.AccessRoleVersion
 	var creator entity.User
-	if err := tx.QueryRow(ctx, queryAccessResolveRoleVersion, pgx.NamedArgs{"organization_id": organizationID, "role_version_ref": ref}).Scan(
+	if err := tx.QueryRow(ctx, queryAccessResolveRoleVersion, pgx.NamedArgs{"organization_id": current.organizationID, "role_version_ref": ref}).Scan(
 		&id, &item.Ref, &item.RoleRef, &item.Revision, &item.Name, &item.Description, &item.PermissionKeys,
-		&item.AllowedScopes, &item.ChangeComment, &item.CreatedAt, &creator.Ref, &creator.DisplayName, &creator.EmailMasked,
+		&item.AllowedScopes, &item.ChangeComment, &item.CreatedAt, &creator.Ref, &creator.DisplayName, &creator.EmailMasked, &ownerRole,
 	); errors.Is(err, pgx.ErrNoRows) {
 		return "", entity.AccessRoleVersion{}, errs.ErrNotFound
 	} else if err != nil {
 		return "", entity.AccessRoleVersion{}, errs.ErrUnavailable
+	}
+	if ownerRole || slices.ContainsFunc(item.PermissionKeys, requiresOwnerGrant) {
+		if err := lockOwnerGrantAuthority(ctx, tx, current); err != nil {
+			return "", entity.AccessRoleVersion{}, err
+		}
 	}
 	item.CreatedBy = creator
 	return id, item, nil

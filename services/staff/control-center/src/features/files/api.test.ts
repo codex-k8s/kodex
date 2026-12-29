@@ -1,3 +1,4 @@
+import { setSupportContext } from "@/shared/api/support-context";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
@@ -277,6 +278,24 @@ describe("loadArtifactPage", () => {
       ).rejects.toThrow("Invalid artifact catalog total");
     },
   );
+
+  it("запрещает потоковую загрузку до создания XHR в режиме просмотра", async () => {
+    setSupportContext("view_fixture");
+    const xhr = vi.fn();
+    vi.stubGlobal("XMLHttpRequest", xhr);
+    try {
+      await expect(
+        uploadArtifactItem("project_sales", new File(["x"], "файл.txt"), {
+          signal: new AbortController().signal,
+          onProgress: vi.fn(),
+        }),
+      ).rejects.toMatchObject({ status: 403, code: "SUPPORT_VIEW_DENIED" });
+      expect(xhr).not.toHaveBeenCalled();
+    } finally {
+      setSupportContext("");
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("передаёт upload progress и mutation headers в потоковый HTTP request", async () => {
     vi.stubGlobal("XMLHttpRequest", FakeXMLHttpRequest);

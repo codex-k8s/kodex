@@ -60,6 +60,9 @@ service PlatformQueryService {
   rpc ListWorkflows(ListWorkflowsRequest) returns (ListWorkflowsResponse);
   rpc GetWorkflow(GetWorkflowRequest) returns (GetWorkflowResponse);
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
+  rpc ListChatRooms(ListChatRoomsRequest) returns (ListChatRoomsResponse);
+  rpc ReadChatRoom(ReadChatRoomRequest) returns (ReadChatRoomResponse);
+  rpc GetSupportView(GetSupportViewRequest) returns (GetSupportViewResponse);
   rpc ListSharedChats(ListSharedChatsRequest) returns (ListSharedChatsResponse);
   rpc ReadSharedChat(ReadSharedChatRequest) returns (ReadSharedChatResponse);
   rpc GetChatShare(GetChatShareRequest) returns (GetChatShareResponse);
@@ -145,6 +148,11 @@ service PlatformQueryService {
 }
 
 service PlatformCommandService {
+  rpc CreateChatRoom(CreateChatRoomRequest) returns (CreateChatRoomResponse);
+  rpc ReplaceChatRoomMembers(ReplaceChatRoomMembersRequest) returns (ReplaceChatRoomMembersResponse);
+  rpc SendChatRoomMessage(SendChatRoomMessageRequest) returns (SendChatRoomMessageResponse);
+  rpc StartSupportView(StartSupportViewRequest) returns (StartSupportViewResponse);
+  rpc StopSupportView(StopSupportViewRequest) returns (StopSupportViewResponse);
   rpc ReplaceChatShare(ReplaceChatShareRequest) returns (ReplaceChatShareResponse);
   rpc ReplaceChatPins(ReplaceChatPinsRequest) returns (ReplaceChatPinsResponse);
   rpc SendWorkMessage(SendWorkMessageRequest) returns (SendWorkMessageResponse);
@@ -2264,6 +2272,8 @@ message BootstrapState {
   PlatformRole platform_role = 7;
   SpeechTranscriptionAvailability speech_transcription = 8;
   string organization_ref = 9;
+  // Ссылка активного просмотра этой сессии, только для сверки состояния клиента.
+  string support_view_ref = 10;
 }
 
 message SpeechTranscriptionAvailability {
@@ -3127,6 +3137,119 @@ message LogicalWorkSession {
   bool paused = 7;
   google.protobuf.Timestamp last_message_at = 8;
 }
+message ChatRoomMember {
+  string ref = 1;
+  string name = 2;
+}
+message ChatRoom {
+  string ref = 1;
+  string project_ref = 2;
+  string title = 3;
+  int32 version = 4;
+  bool can_manage = 5;
+  repeated ChatRoomMember users = 6;
+  repeated ChatRoomMember agents = 7;
+  repeated string launchable_agent_refs = 8;
+}
+message ChatRoomPage {
+  repeated ChatRoom items = 1;
+  string next_cursor = 2;
+  repeated ChatRoomMember users = 3;
+}
+message ChatRoomMessage {
+  string ref = 1;
+  string author_ref = 2;
+  string author_name = 3;
+  bool from_agent = 4;
+  string text = 5;
+  string occurred_at = 6;
+  string reply_ref = 7;
+  repeated string mentions = 8;
+  repeated string artifacts = 9;
+  string state = 10;
+  map<string, string> artifact_revision_refs = 11;
+}
+message ChatRoomHistory {
+  ChatRoom room = 1;
+  repeated ChatRoomMessage items = 2;
+  string next_cursor = 3;
+}
+message ChatRoomReceipt {
+  string ref = 1;
+}
+message SupportView {
+  string ref = 1;
+  string subject_ref = 2;
+  string subject_name = 3;
+  string expires_at = 4;
+  string state = 5;
+  bool can_start = 6;
+}
+message ListChatRoomsRequest {
+  string project_ref = 1;
+  string cursor = 2;
+}
+message ListChatRoomsResponse {
+  ChatRoomPage data = 1;
+}
+message CreateChatRoomRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string title = 3;
+  repeated string users = 4;
+  repeated string agents = 5;
+}
+message CreateChatRoomResponse {
+  ChatRoom data = 1;
+}
+message ReadChatRoomRequest {
+  string room_ref = 1;
+  string cursor = 2;
+}
+message ReadChatRoomResponse {
+  ChatRoomHistory data = 1;
+}
+message ReplaceChatRoomMembersRequest {
+  MutationContext mutation = 1;
+  string room_ref = 2;
+  repeated string users = 3;
+  repeated string agents = 4;
+}
+message ReplaceChatRoomMembersResponse {
+  ChatRoom data = 1;
+}
+message SendChatRoomMessageRequest {
+  MutationContext mutation = 1;
+  string room_ref = 2;
+  string text = 3;
+  string reply_ref = 4;
+  repeated string mentions = 5;
+  string attachment_set_ref = 6;
+}
+message SendChatRoomMessageResponse {
+  ChatRoomReceipt data = 1;
+}
+message GetSupportViewRequest {
+}
+message GetSupportViewResponse {
+  SupportView data = 1;
+}
+message StartSupportViewRequest {
+  MutationContext mutation = 1;
+  string subject_ref = 2;
+  string reason = 3;
+}
+message StartSupportViewResponse {
+  SupportView data = 1;
+}
+message StopSupportViewRequest {
+  MutationContext mutation = 1;
+  string view_ref = 2;
+}
+message StopSupportViewResponse {
+  SupportView data = 1;
+}
+
 message ChatAudienceMember {
   string ref = 1;
   string name = 2;
@@ -3155,6 +3278,7 @@ message SharedChatMessage {
 message SharedChatPage {
   repeated SharedChat items = 1;
   string next_cursor = 2;
+  bool can_overview = 3;
 }
 message SharedChatHistory {
   SharedChat chat = 1;
@@ -3165,11 +3289,13 @@ message ListSharedChatsRequest {
   string search = 1;
   string cursor = 2;
   string project_ref = 3;
+  bool overview = 4;
 }
 message ListSharedChatsResponse { SharedChatPage page = 1; }
 message ReadSharedChatRequest {
   string session_ref = 1;
   string cursor = 2;
+  bool overview = 3;
 }
 message ReadSharedChatResponse { SharedChatHistory history = 1; }
 message GetChatShareRequest { string session_ref = 1; }
@@ -7190,6 +7316,8 @@ message ProviderDefinition {
   bool model_probe_available = 15;
   // SHA-256 исходных параметров заявки для активного установленного профиля.
   string registration_sha256 = 16;
+  // Маршрут передаёт ключ и запросы локальному серверу открытым текстом.
+  bool local_http = 17;
 }
 message ListProviderDefinitionsRequest {
   PageRequest page = 1;
@@ -7208,6 +7336,11 @@ message ModelCapability {
   bool available = 5;
   repeated string eligible_provider_account_refs = 6;
   repeated string readiness_blockers = 7;
+  // Заявленные провайдером характеристики не меняют полномочия и ограничения исполнения.
+  optional int32 context_window_tokens = 8;
+  optional int32 maximum_output_tokens = 9;
+  repeated string input_modalities = 10;
+  repeated string output_modalities = 11;
 }
 
 message ListModelCapabilitiesRequest {
@@ -9319,6 +9452,11 @@ message ProviderModelCatalogRecord {
   bool is_default = 4;
   // Дайджест установочного дескриптора, по которому брокер квалифицировал явную модельную policy.
   string reasoning_qualification_sha256 = 5;
+  // Заявленные провайдером характеристики не меняют полномочия и ограничения исполнения.
+  optional int32 context_window_tokens = 6;
+  optional int32 maximum_output_tokens = 7;
+  repeated string input_modalities = 8;
+  repeated string output_modalities = 9;
 }
 
 // Все поля сверяются с active owner task в proof issuance до credential read.
@@ -9406,6 +9544,7 @@ enum ModelProbeFailure {
   MODEL_PROBE_FAILURE_BUDGET = 1;
   MODEL_PROBE_FAILURE_TIMEOUT = 2;
   MODEL_PROBE_FAILURE_INVALID_REPLY = 3;
+  MODEL_PROBE_FAILURE_NETWORK = 4;
 }
 
 message ObserveProviderModelCatalogResponse {

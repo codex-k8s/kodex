@@ -43,9 +43,12 @@ class BackupTest(unittest.TestCase):
             backup_receipt=str(self.path),
         )
         self.review = backup.Review('stamp', 'test', True)
-        stack.enter_context(
-            patch.object(wizard, 'sealed_connection', side_effect=lambda cfg: contextlib.nullcontext((cfg, {})))
-        )
+
+        def sealed(config, *, static):
+            self.assertTrue(static)
+            return contextlib.nullcontext((config, {}))
+
+        stack.enter_context(patch.object(wizard, 'sealed_connection', side_effect=sealed))
         stack.enter_context(patch.object(backup, 'plan', return_value=(self.binding, self.review)))
         self.command = stack.enter_context(
             patch.object(
@@ -170,6 +173,7 @@ class BackupTest(unittest.TestCase):
         versions = [
             20261218000200, 20261222000100, 20261222000200, 20261222000300,
             20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100, 20261224000100, 20261224000200,
+            20261228000100, 20261228000200, 20261228000250, 20261228000300, 20261228000400, 20261229000100,
         ]
         old, private, *_, predecessor, new = versions
         for changes in [

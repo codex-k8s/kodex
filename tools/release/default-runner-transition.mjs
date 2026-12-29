@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 
+import { portableKubeconfig } from "./portable-kubernetes-transport.mjs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, writeFileSync, writeSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { portableRunnerTarget } from "./portable-runner-target.mjs";
-import { fingerprint } from "./scoped-release.mjs";
+import { fingerprint, withPrivatePatchFile } from "./scoped-release.mjs";
 import { runnerPullReference, policyEnvironmentValue, contractAnnotation, pinRuntimeContract, policyDigest, requireStaging } from "./runner-policy-model.mjs";
 
 const namespace = "kodex-system";
@@ -136,6 +137,30 @@ export function verifyContractWindow(bundle, policy, gateway, get, target) {
   return hash;
 }
 
+// Совпадение ссылки на образ не подтверждает UID, остальную спецификацию или завершающий проход Control Plane.
+export function inspectDefaultRunner(saved, deployments, sourcePolicies = [], target) {
+  requireValue(saved.kind === "DEFAULT_RUNNER_TRANSITION" && saved.operations.length === 2 &&
+    deployments.length === 2 && new Set(deployments.map(item => item.metadata.name)).size === 2, "DEFAULT_RUNNER_TARGETS_INVALID");
+  return deployments.map(deployment => {
+    const expected = saved.operations.find(item => item.name === deployment.metadata.name);
+    requireValue(expected && expected.afterReference === saved.nextReference, "DEFAULT_RUNNER_TARGETS_INVALID");
+    const app = application(deployment, target);
+    const reference = app.env?.find(entry => entry.name === expected.key)?.valueFrom?.configMapKeyRef;
+    const source = sourcePolicies.find(item => item.metadata.name === reference?.name);
+    const current = policyEnvironmentValue(app, expected.key, source);
+    const name = expected.name, uid = deployment.metadata.uid, specSHA256 = fingerprint(deployment.spec);
+    const final = !expected.changed ? expected.beforeSpecSHA256 :
+      name === "control-plane" ? expected.stabilizedAfterSpecSHA256 : expected.afterSpecSHA256;
+    let status = "DRIFT";
+    if (uid === expected.uid) {
+      if (specSHA256 === final && current === expected.afterReference) status = "NEW";
+      else if (expected.changed && specSHA256 === expected.beforeSpecSHA256 && current === expected.beforeReference &&
+        (!reference || expected.sourcePolicySHA256 === fingerprint(source.data))) status = "OLD";
+    }
+    return { name, uid, specSHA256, status };
+  });
+}
+
 function main(args) {
   const command=args.shift(),options={};requireValue(["plan","apply","inspect"].includes(command),"INVALID_COMMAND");
   while(args.length){const key=args.shift();requireValue(/^--[a-z-]+$/.test(key??"")&&args.length&&!Object.hasOwn(options,key),"INVALID_ARGUMENTS");options[key]=args.shift();}
@@ -143,7 +168,8 @@ function main(args) {
   requireValue(typeof kubeconfig==="string"&&kubeconfig.startsWith("/")&&!/[\r\n\0]/.test(kubeconfig)&&
     lstatSync(kubeconfig).isFile()&&!lstatSync(kubeconfig).isSymbolicLink()&&realpathSync(kubeconfig)===kubeconfig,"EXACT_KUBECONFIG_REQUIRED");
   const context=options["--context"];requireValue(/^[A-Za-z0-9_.:@/-]{1,160}$/.test(context??"")&&!/prod/i.test(context),"STAGING_CONTEXT_REQUIRED");
-  const kube=(argv,input)=>execFileSync("kubectl",["--kubeconfig",kubeconfig,"--context",context,"--request-timeout=30s",...argv],{input,encoding:"utf8",timeout:335000,maxBuffer:8<<20,stdio:[input?"pipe":"ignore","pipe","pipe"]});
+  const transport=portableKubeconfig(kubeconfig,context);
+  const kube=(argv,input)=>execFileSync("kubectl",["--kubeconfig",transport,"--context",context,"--request-timeout=30s",...argv],{input,encoding:"utf8",timeout:335000,maxBuffer:8<<20,stdio:[input?"pipe":"ignore","pipe","pipe"]});
   const get=(name)=>JSON.parse(kube(["-n",namespace,"get","deployment",name,"-o","json"]));
   const admissionController=get("image-admission-controller"), admissionApp=admissionController.spec.template.spec.containers.filter((item)=>item.name==="image-admission-controller");
   const policyEntries=admissionApp[0]?.env?.filter((item)=>item.name==="IMAGE_ADMISSION_CONTROLLER_POLICY_CONFIG_MAP")??[];
@@ -209,12 +235,50 @@ function main(args) {
   }
   if(command==="inspect"){
     requireValue(!options["--confirm"]&&Object.keys(options).length===4+extra,"INSPECT_ARGUMENTS_INVALID");
-    const states=deployments().map((deployment)=>{const expected=saved.operations.find((item)=>item.name===deployment.metadata.name),app=application(deployment,portableTarget), source=sourcePolicies().find(item=>item.metadata.name===app.env?.find(entry=>entry.name===expected.key)?.valueFrom?.configMapKeyRef?.name),current=policyEnvironmentValue(app,expected.key,source);return{name:expected.name,status:current===expected.afterReference?"NEW":current===expected.beforeReference?"OLD":"DRIFT"};});
-    writeFileSync(options["--evidence"],`${JSON.stringify({at:new Date().toISOString(),status:"INSPECTED",states})}\n`,{flag:"wx",mode:0o600});process.stdout.write(`${JSON.stringify({status:"INSPECTED",states})}\n`);return;
+    const states = inspectDefaultRunner(saved, deployments(), sourcePolicies(), portableTarget);
+    writeFileSync(options["--evidence"],`${JSON.stringify({at:new Date().toISOString(),status:"INSPECTED",id:saved.id,states})}\n`,{flag:"wx",mode:0o600});process.stdout.write(`${JSON.stringify({status:"INSPECTED",id:saved.id,states})}\n`);return;
   }
   requireValue(Object.keys(options).length===5+extra,"APPLY_ARGUMENTS_INVALID");const current=planDefaultRunner(deployments(),saved.nextReference,saved.id,activePolicy,portableTarget,sourcePolicies(),runtimeSandboxAligned);requireValue(fingerprint(current.operations)===fingerprint(saved.operations),"PLAN_PRECONDITION_CHANGED");
   const fd=openSync(options["--evidence"],"wx",0o600),journal=(value)=>{writeSync(fd,`${JSON.stringify({at:new Date().toISOString(),id:saved.id,...value})}\n`);fsyncSync(fd);};
-  try{for(const operation of saved.operations.filter(item=>item.changed)){journal({status:"INTENT",target:operation.name});kube(["-n",namespace,"patch","deployment",operation.name,"--type=json","-p",JSON.stringify(operation.patch)]);kube(["-n",namespace,"rollout","status",`deployment/${operation.name}`,"--timeout=300s"]);let after=get(operation.name);requireValue(after.metadata.uid===operation.uid&&fingerprint(after.spec)===operation.afterSpecSHA256,"TARGET_READBACK_MISMATCH");journal({status:"APPLIED",target:operation.name});if(operation.name==="control-plane"){journal({status:"STABILIZATION_INTENT",target:operation.name});const stabilizationPatch=[{op:"test",path:"/metadata/uid",value:operation.uid},{op:"test",path:"/metadata/resourceVersion",value:after.metadata.resourceVersion},{op:"replace",path:"/spec",value:operation.stabilizedAfter}];kube(["-n",namespace,"patch","deployment",operation.name,"--type=json","-p",JSON.stringify(stabilizationPatch)]);kube(["-n",namespace,"rollout","status",`deployment/${operation.name}`,"--timeout=300s"]);after=get(operation.name);requireValue(after.metadata.uid===operation.uid&&fingerprint(after.spec)===operation.stabilizedAfterSpecSHA256,"STABILIZATION_READBACK_MISMATCH");journal({status:"STABILIZED",target:operation.name});}}journal({status:"PASS",nextReference:saved.nextReference});process.stdout.write(`${JSON.stringify({status:"PASS",id:saved.id})}\n`);}catch{journal({status:"UNKNOWN",code:"DEFAULT_RUNNER_TRANSITION_FAILED"});throw new Error("DEFAULT_RUNNER_TRANSITION_FAILED");}finally{closeSync(fd);}
+  try {
+    applyDefaultRunner(saved, kube, get, journal);
+    process.stdout.write(`${JSON.stringify({status:"PASS",id:saved.id})}\n`);
+  } finally { closeSync(fd); }
+}
+
+export function applyDefaultRunner(saved, kube, get, journal) {
+  const patch = (name, operations) => withPrivatePatchFile(operations,
+    path => kube(["-n",namespace,"patch","deployment",name,"--type=json","--patch-file",path]));
+  const wait = name => kube(["-n",namespace,"rollout","status",`deployment/${name}`,"--timeout=300s"]);
+  try {
+    for (const operation of saved.operations.filter(item => item.changed)) {
+      const { name, uid } = operation;
+      journal({status:"INTENT",target:name});
+      patch(name,operation.patch);
+      wait(name);
+      const after = get(name);
+      requireValue(after.metadata.uid === uid && fingerprint(after.spec) === operation.afterSpecSHA256,
+        "TARGET_READBACK_MISMATCH");
+      journal({status:"APPLIED",target:name});
+      if (name === "control-plane") {
+        journal({status:"STABILIZATION_INTENT",target:name});
+        patch(name, [
+          {op:"test",path:"/metadata/uid",value:uid},
+          {op:"test",path:"/metadata/resourceVersion",value:after.metadata.resourceVersion},
+          {op:"replace",path:"/spec",value:operation.stabilizedAfter},
+        ]);
+        wait(name);
+        const stable = get(name);
+        requireValue(stable.metadata.uid === uid && fingerprint(stable.spec) === operation.stabilizedAfterSpecSHA256,
+          "STABILIZATION_READBACK_MISMATCH");
+        journal({status:"STABILIZED",target:name});
+      }
+    }
+    journal({status:"PASS",nextReference:saved.nextReference});
+  } catch {
+    journal({status:"UNKNOWN",code:"DEFAULT_RUNNER_TRANSITION_FAILED"});
+    throw new Error("DEFAULT_RUNNER_TRANSITION_FAILED");
+  }
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){try{main(process.argv.slice(2));}catch(error){process.stderr.write(`${/^[A-Z_]+$/.test(error.message)?error.message:"DEFAULT_RUNNER_TRANSITION_FAILED"}\n`);process.exitCode=1;}}

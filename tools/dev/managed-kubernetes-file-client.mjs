@@ -1,6 +1,7 @@
 import { createOwnerRuntimeSessionClient } from "./owner-session-client.mjs";
 import { boundedResponseBody } from "./runtime-workspace-acceptance.mjs";
 import {
+  canRepairFileCleanup,
   parseKubernetesFileSourceReadback,
   parseKubernetesFileCleanupList,
   parseKubernetesFileCleanupReadback,
@@ -98,7 +99,10 @@ export function createKubernetesFileOwnerClient(options) {
       )
         throw Error(metadataFailure);
       const current = await read(invocationRef, sourceRef, signal, true);
-      if (current.cleanupView.repairAvailable !== true)
+      if (
+        !canRepairFileCleanup(current.cleanupView) ||
+        current.cleanupView.cleanup.version !== version
+      )
         throw Error(metadataFailure);
       let raw;
       try {

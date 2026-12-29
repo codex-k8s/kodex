@@ -16,11 +16,13 @@ kube_context=""
 target_namespace=""
 policy_name=""
 pod_selector=""
+reviewed_render=""
 while (($#)); do
   case "$1" in
     --context) kube_context="${2:-}"; shift 2 ;;
     --namespace) target_namespace="${2:-}"; shift 2 ;;
     --policy) policy_name="${2:-}"; shift 2 ;;
+    --reviewed-render-sha256) reviewed_render="${2:-}"; shift 2 ;;
     --pod-selector) pod_selector="${2:-}"; shift 2 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -38,7 +40,23 @@ if [[ -z "$selector_key" || -z "$selector_value" || "$selector_key" == "$selecto
   exit 2
 fi
 
-actual_context="$(kubectl config current-context)"
+# kubectl может вернуть фрагменты запроса, адреса или закрытые сведения
+# поставщика входа. На ошибке показываем только этап и код возврата.
+api_request() {
+  local stage="$1" result rc
+  shift
+  if result="$(kubectl "$@" 2>/dev/null)"; then
+    if [[ -n "$result" ]]; then
+      printf '%s\n' "$result"
+    fi
+  else
+    rc=$?
+    printf 'Kubernetes API egress request failed at %s (exit %d)\n' "$stage" "$rc" >&2
+    return "$rc"
+  fi
+}
+
+actual_context="$(api_request context config current-context)"
 if [[ "$actual_context" != "$kube_context" ]]; then
   printf '%s\n' 'kube context does not match the requested exact context' >&2
   exit 1
@@ -46,9 +64,9 @@ fi
 
 discover() {
   local service_json slices_json
-  service_json="$(kubectl --context "$kube_context" get service kubernetes -n default -o json)"
-  slices_json="$(kubectl --context "$kube_context" get endpointslice -n default \
-    -l kubernetes.io/service-name=kubernetes -o json)"
+  service_json="$(api_request service --context "$kube_context" get service kubernetes -n default -o json)" || return
+  slices_json="$(api_request endpoints --context "$kube_context" get endpointslice -n default \
+    -l kubernetes.io/service-name=kubernetes -o json)" || return
   jq -n --argjson service "$service_json" --argjson slices "$slices_json" '
     ($service.spec.clusterIP // "") as $service_ip |
     ([ $service.spec.ports[] | select(.protocol == "TCP") | .port ] | unique) as $service_ports |
@@ -66,7 +84,7 @@ discover() {
 
 render() {
   local discovery
-  discovery="$(discover)"
+  discovery="$(discover)" || return
   jq -n \
     --arg namespace "$target_namespace" \
     --arg policy "$policy_name" \
@@ -103,15 +121,15 @@ case "$command_name" in
     rendered_dir="$(mktemp -d)"
     trap 'rm -rf -- "$rendered_dir"' EXIT
     render >"$rendered_dir/networkpolicy.yaml"
-    kubectl --context "$kube_context" apply --server-side --dry-run=server -f "$rendered_dir/networkpolicy.yaml" >/dev/null
+    api_request validate --context "$kube_context" apply --server-side --dry-run=server -f "$rendered_dir/networkpolicy.yaml" >/dev/null
     printf '%s\n' 'Kubernetes API egress policy passed server-side validation'
     ;;
   readback)
     rendered_dir="$(mktemp -d)"
     trap 'rm -rf -- "$rendered_dir"' EXIT
     render >"$rendered_dir/networkpolicy.yaml"
-    kubectl --context "$kube_context" diff -f "$rendered_dir/networkpolicy.yaml" >/dev/null
-    kubectl --context "$kube_context" get networkpolicy "$policy_name" -n "$target_namespace" -o name
+    api_request diff --context "$kube_context" diff -f "$rendered_dir/networkpolicy.yaml" >/dev/null
+    api_request readback --context "$kube_context" get networkpolicy "$policy_name" -n "$target_namespace" -o name
     ;;
   apply)
     if [[ "${KODEX_OWNER_APPROVED:-}" != "true" ]]; then
@@ -121,8 +139,12 @@ case "$command_name" in
     rendered_dir="$(mktemp -d)"
     trap 'rm -rf -- "$rendered_dir"' EXIT
     render >"$rendered_dir/networkpolicy.yaml"
-    kubectl --context "$kube_context" apply --server-side --field-manager=kodex-kubernetes-api-egress -f "$rendered_dir/networkpolicy.yaml"
-    kubectl --context "$kube_context" diff -f "$rendered_dir/networkpolicy.yaml" >/dev/null
+    if [[ -n "$reviewed_render" && "$(sha256sum "$rendered_dir/networkpolicy.yaml" | cut -d' ' -f1)" != "$reviewed_render" ]]; then
+      printf '%s\n' 'reviewed API egress render changed' >&2
+      exit 1
+    fi
+    api_request apply --context "$kube_context" apply --server-side --field-manager=kodex-kubernetes-api-egress -f "$rendered_dir/networkpolicy.yaml"
+    api_request diff --context "$kube_context" diff -f "$rendered_dir/networkpolicy.yaml" >/dev/null
     ;;
   *)
     usage >&2

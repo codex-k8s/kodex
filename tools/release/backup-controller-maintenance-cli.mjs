@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {portableKubeconfig,portableInspection,checkInspectionError,unsupportedInspection} from './portable-kubernetes-transport.mjs';
 import {isWorkflowFileProvenanceMigrationProfile,workflowFileProvenanceMigration,validWorkflowFileProvenanceComposedPostcondition,validWorkflowFileProvenancePredecessorCatalog,
  workflowFileAbortIntent,workflowFileAbortAck} from './workflow-file-provenance-migration-contract.mjs';
 import {artifactGrantCatalogReceipt} from './artifact-retention-grant-catalog.mjs';
@@ -326,7 +327,8 @@ async function main(args){
  const suppliedInspect=Object.fromEntries([...telegramInspectFlags,telegramRepairFlag,telegramRepairExecutorFlag,telegramObservabilityRepairFlag,telegramEgressRevisionRepairFlag].filter(key=>Object.hasOwn(options,key)).map(key=>{ensure(typeof options[key]==='string'&&options[key].length>0&&!/[\r\n\0]/.test(options[key]),'BACKUP_MAINTENANCE_INSPECT_INPUT_INVALID');return [key,key===telegramRepairExecutorFlag?options[key]:resolve(options[key])];}));
  const env=Object.fromEntries(['HOME','PATH','LANG'].filter(key=>process.env[key]).map(key=>[key,process.env[key]]));
  const run=(cmd,argv,input,timeout=35000)=>{try{return execFileSync(cmd,argv,{cwd:root,env,input,encoding:'utf8',timeout,maxBuffer:4<<20,stdio:['pipe','pipe','pipe']});}catch{throw Error('BACKUP_MAINTENANCE_OPERATION_FAILED_OR_UNKNOWN');}};
- const kube=(argv,input)=>run('kubectl',['--kubeconfig',options['--kubeconfig'],'--context',options['--context'],'--request-timeout=25s',...argv],input);
+ const transport=portableKubeconfig(options['--kubeconfig'],options['--context']);
+ const kube=(argv,input)=>run('kubectl',['--kubeconfig',transport,'--context',options['--context'],'--request-timeout=25s',...argv],input);
  const get=(kind,resource)=>JSON.parse(kube(['-n',namespace,'get',kind,resource,'-o','json']));
  const sourceSHA=run('git',['rev-parse','HEAD']).trim();ensure(run('git',['status','--porcelain','--untracked-files=normal']).trim()==='','BACKUP_MAINTENANCE_CLEAN_SOURCE_REQUIRED');
  const freshObserved=()=>({context:options['--context'],clusterUID:JSON.parse(kube(['get','namespace','kube-system','-o','json'])).metadata.uid,
@@ -437,8 +439,10 @@ async function main(args){
     migrationPlanPath:resolve(options['--migration-plan']),migrationEvidencePath:resolve(options['--migration-evidence']),references:inspectReferences,
     ...(inspection?{executorSHA:inspection.executorRevision,inspectionSource:inspection.executorSource}:personal&&plan.executorSHA?{executorSHA:plan.executorSHA}:{})});
    let result;
-   try { result=JSON.parse(execFileSync(process.execPath,inspectArgs,{cwd:root,env,encoding:'utf8',timeout:migrationInspectTimeoutMs(configuration.profile),maxBuffer:4<<20,stdio:['ignore','pipe','pipe']})); }
+   const child=portableInspection(inspectArgs,env,migration);
+   try { result=JSON.parse(execFileSync(process.execPath,child.args,{cwd:root,env:child.env,encoding:'utf8',timeout:migrationInspectTimeoutMs(configuration.profile),maxBuffer:4<<20,stdio:['ignore','pipe','pipe']})); }
    catch(error){
+    checkInspectionError(error,child.env);
     try { ensure(error.status===1,'BACKUP_MAINTENANCE_INSPECT_UNKNOWN');result=JSON.parse(String(error.stdout??''));ensure(result.status==='FAIL','BACKUP_MAINTENANCE_INSPECT_UNKNOWN'); }
     catch{throw Error('BACKUP_MAINTENANCE_INSPECT_UNKNOWN');}
    }
@@ -458,4 +462,4 @@ async function main(args){
    ...(boundaryEvents.some(event=>event.type==='BACKUP_MIGRATION_BOUND')?{boundMigrationPlanSHA256:boundaryEvents.find(event=>event.type==='BACKUP_MIGRATION_BOUND').migrationPlanSHA256}:{})}));
  }finally{migrationJournal?.close();journal?.close();stopJournal?.close();}
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main(process.argv.slice(2)).catch(error=>{console.error(JSON.stringify({status:'FAIL_OR_UNKNOWN',code:/^[A-Z_]+$/.test(error.message??'')?error.message:'BACKUP_MAINTENANCE_FAILED'}));process.exitCode=1;});
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main(process.argv.slice(2)).catch(error=>{if(error?.message===unsupportedInspection)console.log(unsupportedInspection);console.error(JSON.stringify({status:'FAIL_OR_UNKNOWN',code:/^[A-Z_]+$/.test(error.message??'')?error.message:'BACKUP_MAINTENANCE_FAILED'}));process.exitCode=1;});

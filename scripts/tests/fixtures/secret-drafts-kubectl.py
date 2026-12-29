@@ -60,6 +60,11 @@ elif args and args[0] in ("create", "replace"):
             sys.exit(1)
         incoming["metadata"].update(uid="fixture-backup-" + name, resourceVersion="1")
         state.setdefault("backups", {})[name] = incoming
+        if os.environ.get("KODEX_DRAFT_FIXTURE_LOSE_SOURCE_BACKUP") == "1":
+            # Между созданием резерва кандидата и заменой проекции пропала
+            # только копия подтверждённой первой версии.
+            previous = next(key for key in state["backups"] if key.startswith("draft-key-backup-r1-"))
+            del state["backups"][previous]
         save()
         sys.exit(1 if os.environ.get("KODEX_DRAFT_FIXTURE_LOST_WRITE") == "1" else 0)
     key = "guard" if incoming["kind"] == "ConfigMap" else "keyring"

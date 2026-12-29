@@ -57,6 +57,14 @@ const { items, cleanupItems, problem, busy, inactive } = model;
           <p v-if="item.normalizedSHA256">{{ item.normalizedSHA256 }}</p>
           <p>{{ item.sourceRef }}</p>
         </details>
+        <button
+          type="button"
+          class="button button--ghost"
+          :disabled="busy || inactive"
+          @click="model.refresh(item.sourceRef)"
+        >
+          {{ t("kubernetesFile.refreshOne") }}
+        </button>
       </li>
     </ul>
     <KubernetesFileCleanupPanel

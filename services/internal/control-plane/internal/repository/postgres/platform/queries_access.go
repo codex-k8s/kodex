@@ -59,6 +59,10 @@ var (
 	// queryAccessListRoleVersions выдаёт исторические версии роли организации страницами по убыванию номера с данными создателя, а не только активную версию.
 	//go:embed sql/access_list_role_versions.sql
 	queryAccessListRoleVersions string
+	// queryAccessLockOwnerGrant locks the issuer and one live direct owner binding until commit.
+	// queryAccessLockOwnerGrant блокирует инициатора и одно действующее прямое назначение владельца до фиксации.
+	//go:embed sql/access_lock_owner_grant.sql
+	queryAccessLockOwnerGrant string
 	// queryAccessResolveRoleVersion resolves one tenant role-version descriptor by ref with role and creator metadata; it does not require the role to be ACTIVE.
 	// queryAccessResolveRoleVersion разрешает один описатель версии роли организации по ссылке с данными роли и создателя; ACTIVE состояние роли не требует.
 	//go:embed sql/access_resolve_role_version.sql

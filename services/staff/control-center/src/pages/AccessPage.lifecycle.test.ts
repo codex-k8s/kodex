@@ -220,5 +220,6 @@ describe("AccessPage lifecycle confirmations", () => {
     expect(revoke).not.toHaveBeenCalled();
     await setup.confirmMutation();
     expect(revoke).toHaveBeenCalledWith(member);
+    expect(access.loadBindings).toHaveBeenCalledWith({ projectRef: undefined });
   });
 });

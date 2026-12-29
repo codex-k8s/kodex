@@ -173,16 +173,18 @@ for (const width of [1440, 390])
     const f = await fixture(page);
     expect(await page.locator('input[type="file"]').count()).toBe(0);
     await expect(
+      page.getByText(/«Файлы Kubernetes» и выберите Kubeconfig/),
+    ).toBeVisible();
+    await expect(
       page.getByText(
         "python3 -I -B tools/dev/managed-kubernetes-identity.py inspect --kubeconfig <private-export-file>",
         { exact: true },
       ),
     ).toBeVisible();
     await expect(
-      page.getByText(
-        "Каноническое имя context этого подключения: operator-context",
-        { exact: true },
-      ),
+      page.getByText("Контекст из Control Center — operator-context", {
+        exact: true,
+      }),
     ).toBeVisible();
     await expect(
       page.getByText(
@@ -194,7 +196,9 @@ for (const width of [1440, 390])
       .getByRole("button", { name: "Подготовить загрузку", exact: true })
       .click();
     const downloadEvent = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Скачать допуск для CLI" }).click();
+    await page
+      .getByRole("button", { name: "Скачать допуск для мастера или CLI" })
+      .click();
     const download = await downloadEvent;
     expect(JSON.parse(await readFile(await download.path(), "utf8"))).toEqual(
       admission,
@@ -219,7 +223,7 @@ for (const width of [1440, 390])
       page.getByText("Требуется проверка подключения", { exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Скачать допуск для CLI" }),
+      page.getByRole("button", { name: "Скачать допуск для мастера или CLI" }),
     ).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "Обновить подключение для проверки" }),
@@ -257,7 +261,7 @@ test("Kubernetes unknown Begin: original-key Get, no second Begin/permit recover
     page.getByText("Ожидает локальной загрузки", { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Скачать допуск для CLI" }),
+    page.getByRole("button", { name: "Скачать допуск для мастера или CLI" }),
   ).toHaveCount(0);
   await page
     .getByRole("button", { name: "Отменить настройку", exact: true })

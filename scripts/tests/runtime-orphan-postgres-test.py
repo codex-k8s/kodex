@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Фактическая мигрированная CP schema и изолированная SQL reference matrix."""
 import json
-import os
+import re
+import secrets
 from pathlib import Path
 import subprocess
 import tempfile
 import time
 
 root = Path(__file__).resolve().parents[2]
-name = f"kodex-orphan-pg-{os.getpid()}"
+label = "kodex.dev/orphan-postgres-fixture"
 image = "docker.io/library/postgres:18.3-alpine3.23@sha256:54451ecb8ab38c24c3ec123f2fd501303a3a1856a5c66e98cecf2460d5e1e9d7"
 sql = (root / "services/internal/control-plane/internal/maintenance/runtimeorphan/orphan_references.sql").read_text()
 uid = "11111111-1111-4111-8111-111111111111"
@@ -20,9 +21,22 @@ def run(args, data=None, timeout=30, cwd=None):
     return subprocess.run(args, input=data, text=True, capture_output=True, timeout=timeout, cwd=cwd)
 
 
-def psql(database, text, user="postgres", variables=()):
-    return run(["docker", "exec", "-i", name, "psql", "-X", "-qAt", "-U", user,
-                "-d", database, "-v", "ON_ERROR_STOP=1", *variables], text)
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def identify(cidfile, owner, image_id):
+    """Сверяем полный ID, локальный образ, метку запуска и отключённую сеть."""
+    container = cidfile.read_text(encoding="ascii").strip()
+    require(re.fullmatch("[0-9a-f]{64}", container), "invalid fixture container ID")
+    result = run(["docker", "container", "inspect", container])
+    require(result.returncode == 0, "fixture container inspection failed")
+    record, = json.loads(result.stdout)
+    require(record["Id"] == container and record["Image"] == image_id and
+            record["Config"]["Labels"].get(label) == owner and
+            record["HostConfig"]["NetworkMode"] == "none", "fixture ownership mismatch")
+    return container, [v["Name"] for v in record["Mounts"] if v["Type"] == "volume"]
 
 
 columns = {
@@ -41,27 +55,34 @@ columns = {
     "runtime_secret_draft_impact_items": ["snapshot"],
 }
 
-with tempfile.TemporaryDirectory() as tmp:
-    binary = Path(tmp) / "cli"
-    assert run(["go", "build", "-o", str(binary), "./cmd/cli"], timeout=120,
-               cwd=root / "services/internal/control-plane").returncode == 0
-    binary.chmod(0o555)
-    dsn = Path(tmp) / "fixture-dsn"
-    dsn.write_text("postgresql://control_plane_migrator@127.0.0.1/control_plane?sslmode=disable")
-    volumes = []
+
+def exercise(binary, dsn):
+    def psql(database, text, user="postgres", variables=()):
+        return run(["docker", "exec", "-i", container, "psql", "-X", "-qAt", "-U", user,
+                    "-d", database, "-v", "ON_ERROR_STOP=1", *variables], text)
+
+    local = run(["docker", "image", "inspect", "--format", "{{.Id}}", image])
+    image_id = local.stdout.strip()
+    require(local.returncode == 0 and re.fullmatch("sha256:[0-9a-f]{64}", image_id),
+            "pinned PostgreSQL image unavailable")
+    cidfile = binary.parent / "container.id"
+    owner = secrets.token_hex(16)
     try:
-        assert run(["docker", "run", "-d", "--pull=never", "--network=none", "--name", name,
-                    "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "--mount", f"type=bind,src={binary},dst=/fixture-cli,readonly",
-                    "--mount", f"type=bind,src={dsn},dst=/fixture-dsn,readonly", image]).returncode == 0
-        volumes = [v["Name"] for v in json.loads(run(["docker", "inspect", name]).stdout)[0]["Mounts"] if v["Type"] == "volume"]
+        started = run(["docker", "run", "-d", "--pull=never", "--network=none",
+                       "--cidfile", str(cidfile), "--label", f"{label}={owner}",
+                       "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "--mount", f"type=bind,src={binary},dst=/fixture-cli,readonly",
+                       "--mount", f"type=bind,src={dsn},dst=/fixture-dsn,readonly", image])
+        require(started.returncode == 0, "fixture container did not start")
+        container, _ = identify(cidfile, owner, image_id)
+        require(started.stdout.strip() == container, "fixture container ID mismatch")
         deadline = time.monotonic() + 30
         # Временный initdb server слушает только Unix socket; ждём финальный TCP listener.
-        while run(["docker", "exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]).returncode:
+        while run(["docker", "exec", container, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]).returncode:
             assert time.monotonic() < deadline
             time.sleep(1)
         bootstrap = (root / "deploy/k8s/base/platform-state/postgresql/10-bootstrap.sql").read_text()
         assert psql("postgres", bootstrap).returncode == 0
-        assert run(["docker", "exec", "-e", "CONTROL_PLANE_POSTGRES_ADMIN_DSN_FILE=/fixture-dsn", name,
+        assert run(["docker", "exec", "-e", "CONTROL_PLANE_POSTGRES_ADMIN_DSN_FILE=/fixture-dsn", container,
                     "/fixture-cli", "up"], timeout=90).returncode == 0, "canonical migration failed"
         actual = psql("control_plane", sql, variables=pins)
         assert actual.returncode == 0 and actual.stdout.strip() == "f", "actual owner schema query failed"
@@ -90,5 +111,22 @@ with tempfile.TemporaryDirectory() as tmp:
         assert psql("orphan_reference_fixture", sql, user="orphan_narrow", variables=pins).returncode != 0
         print("Runtime orphan PostgreSQL passed: canonical migrated schema, every historical/direct/cross-purpose group, global-reader refusal")
     finally:
-        assert run(["docker", "rm", "-fv", name]).returncode == 0
-        assert all(run(["docker", "volume", "inspect", v]).returncode != 0 for v in volumes)
+        # После отказа запуска или потери ответа допустима только проверенная принадлежность по ID.
+        if cidfile.exists():
+            container, volumes = identify(cidfile, owner, image_id)
+            require(run(["docker", "rm", "-fv", container]).returncode == 0, "fixture removal failed")
+            for volume in volumes:
+                result = run(["docker", "volume", "inspect", volume])
+                require(result.returncode != 0 and "no such volume" in result.stderr.lower(), "volume removal unconfirmed")
+
+
+if __name__ == "__main__":
+    require(__debug__, "fixture requires Python assertions")
+    with tempfile.TemporaryDirectory() as tmp:
+        binary = Path(tmp) / "cli"
+        assert run(["go", "build", "-o", str(binary), "./cmd/cli"], timeout=120,
+                   cwd=root / "services/internal/control-plane").returncode == 0
+        binary.chmod(0o555)
+        dsn = Path(tmp) / "fixture-dsn"
+        dsn.write_text("postgresql://control_plane_migrator@127.0.0.1/control_plane?sslmode=disable")
+        exercise(binary, dsn)

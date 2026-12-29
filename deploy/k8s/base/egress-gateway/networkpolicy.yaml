@@ -58,6 +58,16 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
+              kubernetes.io/metadata.name: kodex-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: secret-broker
+              app.kubernetes.io/component: secret-broker
+      ports:
+        - {protocol: TCP, port: 8089}
+    - from:
+        - namespaceSelector:
+            matchLabels:
               kubernetes.io/metadata.name: kodex-runtime
           podSelector:
             matchLabels:

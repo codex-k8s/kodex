@@ -4,6 +4,7 @@ from contextlib import nullcontext, redirect_stderr, redirect_stdout
 import copy
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -50,7 +51,7 @@ class WizardTest(unittest.TestCase):
         wizard.write_json(path, {
             "apiVersion": "v1", "kind": "Config", "current-context": current,
             "clusters": [{"name": "synthetic", "cluster": {"server": "https://127.0.0.1:9"}}],
-            "users": [{"name": "synthetic", "user": {}}],
+            "users": [{"name": "synthetic", "user": {"token": "synthetic"}}],
             "contexts": [{"name": name, "context": {"cluster": "synthetic", "user": "synthetic"}} for name in names],
         })
 
@@ -119,6 +120,30 @@ class WizardTest(unittest.TestCase):
                     self.assertTrue(summary["images"])
                     self.assertTrue(summary["storage"]["usesDefaultClass"])
         self.assertFalse((self.state / "preimage").exists())
+
+    def test_rejects_retired_render_before_reading_cluster(self):
+        # Профиль меняется при согласованном дайджесте. Любая попытка доступа
+        # к кластеру фиксируется заглушкой, в том числе при прямом apply.
+        resources = self.profiled_resources("bundled", "managed")
+        for item in resources:
+            labels = item["metadata"].get("labels", {})
+            if "kodex.dev/profile" in labels:
+                labels["kodex.dev/profile"] = "web-with-mattermost"
+        marker = self.state / "access"
+        stub = self.state / "kubectl"
+        stub.write_text('#!/bin/sh\n: >"$HOME/access"\nexit 1\n')
+        stub.chmod(0o700)
+        raw = yaml.dump_all(resources, Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper)).encode()
+        Path(self.config["render"]).write_bytes(raw)
+        for mode in ("preflight-install", "apply", "preflight", "readback"):
+            with self.subTest(mode=mode):
+                result = subprocess.run([wizard.ROOT / "install.sh", "--portable-release", "--mode", mode,
+                                         "--context", "fixture", "--render", self.config["render"],
+                                         "--render-sha256", wizard.checksum(raw)], timeout=90, capture_output=True,
+                                        env={"HOME": str(self.state), "PATH": str(self.state) + os.pathsep + os.environ["PATH"]})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(marker.exists())
+                self.assertIn(b"INSTALL_TARGET_PROFILE_REJECTED", result.stderr)
 
     def test_desktop_and_cli_plan_the_same_release(self):
         config = self.stage_render("bundled", "managed")
@@ -374,15 +399,15 @@ class WizardTest(unittest.TestCase):
             "storageclass.kubernetes.io/is-default-class": "true"}}}
         with patch.object(wizard, "kubectl", return_value={"items": [storage_class]}):
             mode = STORAGE | {"usesDefaultClass": True}
-            self.assertEqual(wizard.check_storage(self.config, mode)["defaultStorageClass"], "fixture")
+            self.assertEqual(wizard.read_storage_classes(self.config, mode)["defaultStorageClass"], "fixture")
             with self.assertRaisesRegex(wizard.Rejected, "STORAGE_CLASS_MISSING"):
-                wizard.check_storage(self.config, mode | {"classes": ["absent"]})
+                wizard.read_storage_classes(self.config, mode | {"classes": ["absent"]})
         other = copy.deepcopy(storage_class)
         other["metadata"]["name"] = "other"
         other["metadata"]["uid"] = CLUSTER
         other["metadata"]["creationTimestamp"] = "2026-01-02T00:00:00Z"
         with patch.object(wizard, "kubectl", return_value={"items": [storage_class, other]}):
-            self.assertEqual(wizard.check_storage(self.config, mode)["defaultStorageClass"], "other")
+            self.assertEqual(wizard.read_storage_classes(self.config, mode)["defaultStorageClass"], "other")
 
     def test_storage_details_cover_only_pinned_explicit_and_default_classes(self):
         def storage_class(name, uid, **details):
@@ -398,7 +423,7 @@ class WizardTest(unittest.TestCase):
                                      reclaimPolicy="Retain", volumeBindingMode="WaitForFirstConsumer")
         unused = storage_class("unrelated", "unused")
         with patch.object(wizard, "kubectl", return_value={"items": [immediate, wait_for_pod, unused]}) as read:
-            actual = wizard.check_storage(self.config, {
+            actual = wizard.read_storage_classes(self.config, {
                 "classes": ["fast"], "usesDefaultClass": True, "usesStaticVolumes": False,
             })
         read.assert_called_once_with(self.config, "get", "storageclasses", "-o", "json")
@@ -445,6 +470,103 @@ class WizardTest(unittest.TestCase):
             for resource in resources:
                 with self.subTest(claim=claim, kind=resource["kind"]):
                     self.assertEqual(summarize_resources([resource])["storage"], expected)
+
+    def test_installation_rejects_external_auth_before_cluster_read_or_installer(self):
+        path = Path(self.config["kubeconfig"])
+        self.stage_contexts(path, "fixture", "fixture")
+        view = wizard.read_json(path)
+        key = "STATIC_KUBECONFIG_REQUIRED"
+        self.assertIn("встроенным токеном", wizard.failure_help(key))
+        self.saved_preflight()
+        cases = [
+            ("user", "exec", {"apiVersion": "client.authentication.k8s.io/v1", "command": "external",
+                              "interactiveMode": "Never"}),
+            ("user", "tokenFile", str(self.state / "unused")),
+            ("user", "auth-provider", {"name": "external"}),
+            ("user", "as", "other"),
+            ("cluster", "proxy-url", "https://proxy.invalid"),
+        ]
+        for section, field, value in cases:
+            modified = copy.deepcopy(view)
+            modified[section+"s"][0][section][field] = value
+            wizard.write_json(path, modified, replace=True)
+            with self.subTest(field=field), patch.object(wizard, "kubectl") as read, \
+                 patch.object(wizard, "invoke_installer") as install:
+                for call, args in (
+                    (wizard.target_state, (self.config,)),
+                    (wizard.check_storage, (self.config, STORAGE | {"usesDefaultClass": True}, TARGET)),
+                    (wizard.check_node_storage, (self.config, TARGET)),
+                    (wizard.probe_storage, (self.config, self.state)),
+                ):
+                    with self.assertRaisesRegex(wizard.Rejected, key):
+                        call(*args)
+                with self.assertRaisesRegex(wizard.Rejected, key):
+                    wizard.installer(self.config, "apply", self.state, target=TARGET)
+                read.assert_not_called()
+                install.assert_not_called()
+
+    def test_static_installation_uses_minimal_environment_including_storage_probe(self):
+        path = Path(self.config["kubeconfig"])
+        self.stage_contexts(path, "fixture", "fixture")
+        source = wizard.read_json(path)
+        source["users"][0]["user"] = {"client-certificate-data": "Y2VydA==", "client-key-data": "a2V5"}
+        wizard.write_json(path, source, replace=True)
+        with patch.dict(os.environ, KUBERC="/unused", KUBECTL_KUBERC="true", KUBECONFIG="/other",
+                        HTTPS_PROXY="https://unused.invalid", KUBERNETES_MASTER="https://unused.invalid"):
+            with patch.object(wizard, "namespace_uid", side_effect=[CLUSTER, None]):
+                self.assertEqual(wizard.target_state(self.config)["clusterUID"], CLUSTER)
+            with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=b"")) as run:
+                wizard.kubectl_bytes(self.config, "config", "view")
+                probe = wizard.storage_probe.Kubernetes(self.config, environment=wizard.connection_environment(str(path)))
+                probe.get("Pod", "fixture")
+                self.assertEqual(run.call_count, 2)
+            with patch.object(subprocess, "Popen") as start, redirect_stderr(io.StringIO()):
+                start.return_value.__enter__.return_value.wait.return_value = 0
+                wizard.invoke_installer(self.config, "readback", self.state, target=TARGET)
+                start.assert_called_once()
+            for invocation in [*run.call_args_list, start.call_args]:
+                env = invocation.kwargs["env"]
+                self.assertEqual(env["KUBERC"], "off")
+                self.assertEqual(env["KUBECTL_KUBERC"], "false")
+                self.assertEqual(env["KUBECONFIG"], str(path))
+                self.assertFalse({"HTTPS_PROXY", "KUBERNETES_MASTER"} & env.keys())
+
+    def test_storage_classes_follow_only_verified_snapshot_after_source_change(self):
+        path = Path(self.config["kubeconfig"])
+        self.stage_contexts(path, "fixture", "fixture")
+        with wizard.sealed_connection(self.config) as (pinned, fingerprints):
+            flattened = Path(pinned["kubeconfig"]).read_bytes()
+        target = TARGET | fingerprints
+        expected = STORAGE | {"usesDefaultClass": True}
+        calls = []
+
+        def observe(snapshot, *args):
+            pinned = Path(snapshot["kubeconfig"])
+            self.assertNotEqual(pinned, path)
+            self.assertEqual(pinned.read_bytes(), flattened)
+            calls.append(pinned)
+            if args == ("get", "namespace", "kube-system", "--ignore-not-found", "-o", "json"):
+                # Исходный файл меняется между сверкой UID и чтением хранилища.
+                path.write_bytes(path.read_bytes() + b"\n")
+                return dict(kind="Namespace", metadata=dict(name="kube-system", uid=CLUSTER))
+            self.assertEqual(args, ("get", "storageclasses", "-o", "json"))
+            return {"items": []}
+
+        with patch.object(wizard, "kubectl", side_effect=observe):
+            with self.assertRaisesRegex(wizard.Rejected, "TARGET_CHANGED_DURING_PREFLIGHT"):
+                wizard.check_storage(self.config, expected, target | {"clusterUID": NAMESPACE})
+            self.assertEqual(len(calls), 1)
+            path.write_bytes(path.read_bytes()[:-1])
+            wizard.check_storage(self.config, expected, target)
+            self.assertEqual(len(calls), 3)
+            self.assertEqual(calls[1], calls[2])
+            self.assertTrue(all(not path.exists() for path in calls))
+            with self.assertRaisesRegex(wizard.Rejected, "CONNECTION_MATERIAL_CHANGED"):
+                wizard.check_storage(self.config, expected, target)
+            self.saved_preflight(target=target)
+            with self.assertRaisesRegex(wizard.Rejected, "STORAGE_PROBE_TARGET_CHANGED"):
+                wizard.probe_storage(self.config, self.state)
+            self.assertEqual(len(calls), 3)
 
     def test_node_storage_observes_only_verified_target_and_counts_unknown(self):
         pinned = self.config | {"kubeconfig": str(self.state / "pinned")}
@@ -707,6 +829,49 @@ class WizardTest(unittest.TestCase):
             self.assertEqual([c.args[1] for c in install.call_args_list].count("workload-resume"), 1)
         self.assertEqual(wizard.checksum(self.previous.read_bytes()), self.config["render_sha256"])
 
+    def test_composed_profile_binds_inventory_reloads_from_intent_and_never_reapplies(self):
+        import portable_upgrade_delivery as delivery
+
+        self.saved_workloads()
+        fields = dict(directory=str(self.state), context=self.config["context"], kubeconfig=self.config["kubeconfig"],
+                      mirrors="", step=delivery.STEPS["resume"])
+        fields.update((key, choices[0]) for key, (_, choices) in delivery.POLICY.items())
+        fields.update(api="Исправить", egress="Исправить")
+        started = False
+
+        def native(config, mode, directory, **pins):
+            nonlocal started
+            if mode == "readback":
+                if not started:
+                    raise wizard.Rejected("READBACK_FAILED")
+                intent = wizard.read_json(self.state / wizard.WORKLOAD_ATTEMPT / "intent.json")
+                self.assertEqual(config["render_sha256"], intent["renderSHA256"])
+                self.assertTrue(intent["profile"]["api"] and intent["profile"]["egress"])
+                return
+            argv = wizard.installation_command(config, mode, directory, **pins)
+            self.assertIn("--repair-kubernetes-api-endpoints", argv)
+            self.assertIn("--repair-egress-secret-access", argv)
+            if mode == "workload-resume-plan":
+                return self.proof
+            self.assertEqual(mode, "workload-resume")
+            self.assertEqual(argv[argv.index("--expected-resume-inventory-sha256") + 1], self.proof["inventorySHA256"])
+            started = True
+            raise wizard.Rejected("WORKLOAD_RESUME_FAILED")
+
+        with patch.object(wizard, "installer", side_effect=native) as install:
+            review = delivery.execute("review", fields)
+            with self.assertRaises(wizard.Rejected):
+                delivery.execute("apply", fields | {"api": "Сохранить"}, review)
+            self.assertFalse(wizard.workload_started(self.state))
+            with self.assertRaisesRegex(wizard.Rejected, "WORKLOAD_RESUME_FAILED"):
+                delivery.execute("apply", fields, review)
+            with self.assertRaisesRegex(wizard.Rejected, "WORKLOAD_READBACK_REQUIRED"):
+                delivery.execute("apply", fields, review)
+            self.assertIn("зарегистрирована", delivery.execute("receipt", fields))
+            inspect = fields | {"step": delivery.STEPS["inspect"], "api": "Сохранить", "egress": "Сохранить"}
+            self.assertIn("подтверждён", delivery.execute("apply", inspect, delivery.execute("review", inspect)))
+            self.assertEqual([call.args[1] for call in install.call_args_list].count("workload-resume"), 1)
+
     def test_workload_no_repeat_after_unknown_outcome_or_interrupted_intent(self):
         self.saved_workloads()
         with patch.object(wizard, "installer", side_effect=[
@@ -868,6 +1033,13 @@ class WizardTest(unittest.TestCase):
         node_storage.assert_called_once_with(self.config | {"tls_ipv4": "192.0.2.17"}, TARGET)
         self.assertEqual([call.args[1] for call in installer.call_args_list], ["preflight-install"])
 
+    def test_kubernetes_read_failure_covers_cluster_and_external_proxy(self):
+        code = "KUBERNETES_READ_FAILED"
+        message = wizard.failure_help(code)
+        self.assertEqual(message, native_preflight.DEPENDENCY_FAILURE_HELP[code])
+        self.assertIn("права оператора на чтение ресурсов выбранного кластера", message)
+        self.assertIn("При проверке внешнего прокси", message)
+
     def test_native_preflight_exports_only_known_dependency_failure_codes(self):
         config = self.stage_render("external", "external")
         command = ["portable_preflight.py", "--render", config["render"], "--sha256",
@@ -893,8 +1065,10 @@ class WizardTest(unittest.TestCase):
             self.assertNotIn(marker, terminal.getvalue())
 
     def test_live_invocation_uses_private_snapshots_and_rejects_credential_drift(self):
-        resolved = {"current-context": "fixture", "contexts": [{"name": "fixture"}],
-                    "clusters": [{"cluster": {"server": "https://cluster.example.invalid"}}]}
+        resolved = {"current-context": "fixture",
+                    "contexts": [{"name": "fixture", "context": {"cluster": "fixture", "user": "fixture"}}],
+                    "clusters": [{"name": "fixture", "cluster": {"server": "https://cluster.example.invalid"}}],
+                    "users": [{"name": "fixture", "user": {"token": "synthetic"}}]}
         raw = json.dumps(resolved).encode()
         kubeconfig = Path(self.config["kubeconfig"])
         kubeconfig.touch(mode=0o600)

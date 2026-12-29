@@ -19,21 +19,22 @@ render="$temporary/render.yaml"
 
 [[ "$("$resolver" '' "$render")" == web-only ]] || fail 'fresh default differs'
 if "$resolver" web-with-mattermost "$render" >/dev/null 2>&1; then fail 'retired profile accepted'; fi
-for profile in web-only; do
-  PROFILE="$profile" yq -n '
-    {"apiVersion":"v1","kind":"ConfigMap",
-     "metadata":{"name":"kodex-dev-source-provenance","namespace":"kodex-system"},
-     "data":{"deploymentProfile":strenv(PROFILE)}}
-  ' >"$render"
-  [[ "$("$resolver" '' "$render")" == "$profile" ]] || fail 'stored profile is not reused'
-  [[ "$("$resolver" "$profile" "$render")" == "$profile" ]] || fail 'explicit stored profile differs'
-  if "$resolver" web-with-mattermost "$render" >/dev/null 2>&1; then
-    fail 'profile changed without explicit reset'
+yq -n '
+  {"apiVersion":"v1","kind":"ConfigMap",
+   "metadata":{"name":"kodex-dev-source-provenance","namespace":"kodex-system"},
+   "data":{"deploymentProfile":"web-only"}}
+' >"$render"
+[[ "$("$resolver" '' "$render")" == web-only ]] || fail 'stored profile is not reused'
+[[ "$("$resolver" web-only "$render")" == web-only ]] || fail 'explicit stored profile differs'
+if "$resolver" web-with-mattermost "$render" >/dev/null 2>&1; then
+  fail 'retired profile accepted for an existing installation'
+fi
+yq '.data.deploymentProfile = "web-with-mattermost"' "$render" >"$temporary/retired.yaml"
+for requested in '' web-only; do
+  if "$resolver" "$requested" "$temporary/retired.yaml" >/dev/null 2>&1; then
+    fail 'retired stored profile was accepted'
   fi
 done
-yq '.data.deploymentProfile = "web-with-mattermost"' "$render" >"$temporary/retired.yaml"
-[[ "$("$resolver" '' "$temporary/retired.yaml")" == web-only ]] || fail 'stored profile migration failed'
-[[ "$("$resolver" web-only "$temporary/retired.yaml")" == web-only ]] || fail 'profile migration retry failed'
 for mutation in '.data.deploymentProfile = "unknown"' '.data.deploymentProfile = null' '.kind = "Secret"'; do
   yq "$mutation" "$render" >"$temporary/bad.yaml"
   if "$resolver" '' "$temporary/bad.yaml" >/dev/null 2>&1; then

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportViewRef } from "@/shared/api/support-context";
 import { computed, ref, onBeforeUnmount, onMounted, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -17,11 +18,16 @@ import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 
+const supportReadOnly = Boolean(supportViewRef());
 const props = defineProps<{ target: string; projectRef?: string }>();
 const router = useRouter();
 const route = useRoute();
 const { locale } = useI18n();
 const search = ref("");
+const canOverview = ref(false);
+// Режим открывается только явным действием в этом окне, без сохранения в URL.
+const overview = ref(false);
+const overviewRevoked = ref(false);
 const list = ref<SharedChat[]>([]);
 const chat = ref<SharedChat>();
 const messages = ref<SharedChatMessage[]>([]);
@@ -30,7 +36,12 @@ const busy = ref(false);
 const problem = ref<AppProblem>();
 const directory = computed(() => props.target === "list");
 const context = computed(() =>
-  JSON.stringify([props.target, props.projectRef, search.value]),
+  JSON.stringify([
+    props.target,
+    props.projectRef,
+    search.value,
+    overview.value,
+  ]),
 );
 const denied = computed(
   () =>
@@ -43,6 +54,7 @@ const date = computed(
       timeStyle: "short",
     }),
 );
+let away = false;
 let controller: AbortController | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 function navigate(target?: string) {
@@ -61,13 +73,16 @@ function invalidate() {
   clear();
 }
 async function load(more = false) {
-  if (busy.value || (more && !cursor.value)) return;
+  if (away || document.hidden || busy.value || (more && !cursor.value)) return;
   clearTimeout(timer);
   const active = new AbortController();
   controller = active;
   busy.value = true;
   const signal = requestSignal(active.signal);
-  const query = { cursor: more ? cursor.value : undefined };
+  const query = {
+    overview: overview.value || undefined,
+    cursor: more ? cursor.value : undefined,
+  };
   try {
     if (directory.value) {
       const { data } = await unwrap(
@@ -81,6 +96,8 @@ async function load(more = false) {
         }),
       );
       if (active.signal.aborted) return;
+      canOverview.value = !supportReadOnly && data.canOverview;
+      if (canOverview.value) overviewRevoked.value = false;
       if (
         !more &&
         data.items.every(
@@ -96,6 +113,7 @@ async function load(more = false) {
           const response = await unwrap(
             listSharedChats({
               query: {
+                ...query,
                 cursor: next,
                 search: search.value.trim() || undefined,
                 projectRef: props.projectRef,
@@ -119,6 +137,12 @@ async function load(more = false) {
         readSharedChat({ path: { sessionRef: props.target }, query, signal }),
       );
       if (active.signal.aborted) return;
+      // После отзыва agent.view подпись скрыта и на ранее загруженных страницах.
+      if (!data.chat.agent && chat.value?.agent) {
+        messages.value = messages.value.map((message) =>
+          message.fromUser ? message : { ...message, actor: "" },
+        );
+      }
       chat.value = data.chat;
       if (more) {
         messages.value.push(...data.items);
@@ -148,6 +172,12 @@ async function load(more = false) {
     if (!active.signal.aborted) {
       clear();
       problem.value = asProblem(error);
+      if (directory.value && denied.value) {
+        canOverview.value = false;
+        // Изменение режима сбрасывает курсор и отдельно запрашивает обычную выдачу.
+        overviewRevoked.value = overview.value;
+        overview.value = false;
+      }
     }
   } finally {
     if (!active.signal.aborted) {
@@ -158,10 +188,20 @@ async function load(more = false) {
   }
 }
 watch(
+  () => props.projectRef,
+  () => {
+    canOverview.value = false;
+    overviewRevoked.value = false;
+    overview.value = false;
+  },
+  { flush: "sync" },
+);
+watch(
   context,
   () => {
     invalidate();
     problem.value = undefined;
+    if (away) return;
     timer = setTimeout(
       () => void load(),
       search.value && directory.value ? 250 : 0,
@@ -173,19 +213,51 @@ function refresh() {
   if (document.hidden) invalidate();
   else void load();
 }
-onMounted(() => document.addEventListener("visibilitychange", refresh));
+function leave() {
+  // При возврате из кеша страницы обзор требует нового явного включения.
+  away = true;
+  invalidate();
+  canOverview.value = false;
+  overviewRevoked.value = false;
+  overview.value = false;
+  search.value = "";
+}
+function restore() {
+  if (!away) return;
+  away = false;
+  refresh();
+}
+onMounted(() => {
+  document.addEventListener("visibilitychange", refresh);
+  window.addEventListener("pagehide", leave);
+  window.addEventListener("pageshow", restore);
+});
 onBeforeUnmount(() => {
   invalidate();
+  window.removeEventListener("pagehide", leave);
+  window.removeEventListener("pageshow", restore);
   document.removeEventListener("visibilitychange", refresh);
 });
 </script>
 <template>
   <ModalDialog
-    :title="chat?.title || $t('chatShare.inbox')"
+    :title="
+      chat ? chat.title || $t('chatShare.untitled') : $t('chatShare.inbox')
+    "
     size="lg"
     @close="navigate()"
   >
     <div class="shared">
+      <label v-if="directory && (canOverview || overview)" class="overview">
+        <input v-model="overview" type="checkbox" />
+        {{ $t("chatShare.overview") }}
+      </label>
+      <p v-if="overview" role="status" class="muted">
+        {{ $t("chatShare.overviewHint") }}
+      </p>
+      <p v-else-if="directory && overviewRevoked" role="status" class="muted">
+        {{ $t("chatShare.overviewRevoked") }}
+      </p>
       <template v-if="directory">
         <input
           v-model="search"
@@ -201,15 +273,17 @@ onBeforeUnmount(() => {
           class="entry"
           @click="navigate(item.sessionRef)"
         >
-          <strong>{{ item.title }}</strong>
+          <strong>{{ item.title || $t("chatShare.untitled") }}</strong>
           <span
-            >{{ item.projectName }} · {{ item.author }} · {{ item.agent }}</span
+            >{{ item.projectName }} · {{ item.author }} ·
+            {{ item.agent || $t("nav.agent") }}</span
           >
         </button>
       </template>
       <template v-else-if="chat">
         <strong
-          >{{ chat.projectName }} · {{ chat.author }} · {{ chat.agent }}</strong
+          >{{ chat.projectName }} · {{ chat.author }} ·
+          {{ chat.agent || $t("nav.agent") }}</strong
         >
         <p class="muted">{{ $t("chatShare.readOnly") }}</p>
         <article
@@ -218,7 +292,8 @@ onBeforeUnmount(() => {
           :class="{ user: m.fromUser }"
         >
           <strong>{{
-            m.actor || (m.fromUser ? chat.author : chat.agent)
+            m.actor ||
+            (m.fromUser ? chat.author : chat.agent || $t("nav.agent"))
           }}</strong>
           <time :datetime="m.occurredAt">{{
             date.format(new Date(m.occurredAt))
@@ -261,6 +336,13 @@ onBeforeUnmount(() => {
   </ModalDialog>
 </template>
 <style scoped>
+.overview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  cursor: pointer;
+}
 .shared {
   display: grid;
   gap: 12px;

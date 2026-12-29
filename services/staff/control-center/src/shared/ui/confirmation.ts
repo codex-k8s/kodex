@@ -1,4 +1,4 @@
-import { reactive, readonly } from "vue";
+import { onScopeDispose, reactive, readonly, watch } from "vue";
 
 export type ConfirmationTone = "primary" | "danger";
 
@@ -62,4 +62,11 @@ export function resolveConfirmation(confirmed: boolean): void {
   const settle = settlePending;
   settlePending = undefined;
   settle?.(confirmed);
+}
+
+// Хост диалогов общий с экраном входа и переживает размонтирование рабочей области.
+export function useConfirmationScope(owner: () => string): void {
+  const close = () => resolveConfirmation(false);
+  watch(owner, close, { flush: "sync" });
+  onScopeDispose(close);
 }

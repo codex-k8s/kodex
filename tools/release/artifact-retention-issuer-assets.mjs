@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {portableKubeconfig} from './portable-kubernetes-transport.mjs';
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
@@ -443,7 +444,8 @@ export async function mainIssuerAssets(args) {
   while(args.length){const flag=args.shift();ensure([...flags[phase],'--context','--kubeconfig'].includes(flag)&&!Object.hasOwn(options,flag)&&args[0]&&!args[0].startsWith('--'),'ARGUMENT_REJECTED');options[flag]=args.shift();}
   ensure(options['--context']&&options['--kubeconfig']&&options['--evidence'],'ARGUMENT_REJECTED');
   const config=catalogKubeconfig(options['--kubeconfig']);
-  const kube=(command,input)=>{try{return execFileSync('kubectl',['--context',options['--context'],'--kubeconfig',config,'--request-timeout=20s',...command],
+  const transport=portableKubeconfig(config,options['--context']);
+  const kube=(command,input)=>{try{return execFileSync('kubectl',['--context',options['--context'],'--kubeconfig',transport,'--request-timeout=20s',...command],
     {input,encoding:'utf8',timeout:30000,maxBuffer:16<<20,stdio:['pipe','pipe','pipe'],env:{PATH:process.env.PATH,HOME:process.env.HOME,LANG:'C.UTF-8'}});}catch{throw Error('ISSUER_ASSETS_TARGET_OPERATION_UNCONFIRMED');}};
   if(phase==='plan'){
     ensure(flags.plan.every(flag=>options[flag]),'ARGUMENT_REJECTED');

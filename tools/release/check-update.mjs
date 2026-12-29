@@ -128,6 +128,11 @@ function verifyRelease(values, source, files) {
   return manifest;
 }
 
+// Перед выпуском подписываем только единый профиль установки.
+function requireReleaseTarget(manifest) {
+  if (manifest.profile !== "web-only") throw new Error("UPDATE_RELEASE_PROFILE_REJECTED");
+}
+
 function check(values, source, files, installation) {
   const manifest = verifyRelease(values, source, files);
   const installed = installation ?? readInstallation(values.installed).snapshot;
@@ -251,6 +256,7 @@ function prepareRelease(values) {
     schema: updateManifestSchema, repository: updateRepository, tag, sourceSHA,
     profile: lock.profile, schemaHeads: lock.schema_heads, releaseLockSHA256,
   };
+  requireReleaseTarget(manifest);
   assertUpdateInstallation(manifest);
   validateReleaseLock(releaseLock, manifest);
   validateSourceSchemaHeads(manifest);
@@ -499,7 +505,7 @@ function verifyStagedRelease(values) {
 }
 
 function main([command, ...args]) {
-  if (command === "acquire") {
+  if (command === "acquire" || command === "review") {
     return acquireRelease(verificationOptions(["tag", "output-parent"], args, ["bundle"]));
   }
   if (command === "prepare") {

@@ -43,7 +43,7 @@ const scenarios = [
 ] as const;
 
 for (const { audience, label, width } of scenarios) {
-  test(`Mattermost настраивает, проверяет и отключает подписку «${label}»`, async ({
+  test(`Mattermost настраивает, отключает и повторно проверяет подписку «${label}»`, async ({
     page,
     context,
   }) => {
@@ -62,6 +62,7 @@ for (const { audience, label, width } of scenarios) {
     let subscription: MattermostSubscription | undefined;
     let checkingReads = 0;
     let checkingHistoryReads = 0;
+    const receipts: InteractionDeliveryView[] = [];
     const testDelivery: InteractionDeliveryView = {
       ref: "idl_mattermost_fixture",
       version: 2,
@@ -119,7 +120,7 @@ for (const { audience, label, width } of scenarios) {
           json: {
             audience,
             provider,
-            items: delivered ? [testDelivery] : [],
+            items: delivered ? receipts : receipts.slice(1),
           },
         });
       }
@@ -146,14 +147,18 @@ for (const { audience, label, width } of scenarios) {
         keys.add(key);
         const input = request.postDataJSON() as MattermostSubscriptionInput;
         actions.push(input.action);
+        expect(request.headers()["if-match"]).toBe(
+          subscription
+            ? JSON.stringify(String(subscription.version))
+            : undefined,
+        );
         if (input.action === "SAVE") {
-          expect(request.headers()["if-match"]).toBeUndefined();
           expect(input).toEqual(expectedSave);
           subscription = {
             ref: "mnt_mattermost_fixture",
             projectRef: project.ref,
             connectionRef: connection.ref,
-            version: 1,
+            version: (subscription?.version ?? 0) + 1,
             state: "CHECK_REQUIRED",
             eventTypes: ["FINISHED", "HUMAN_GATE"],
             personal,
@@ -164,13 +169,21 @@ for (const { audience, label, width } of scenarios) {
           if (!subscription)
             throw new Error("Synthetic subscription is missing");
           expect(input).toEqual({ action: input.action });
-          expect(request.headers()["if-match"]).toBe('"1"');
+          if (input.action === "TEST") {
+            expect(subscription.enabled).toBe(true);
+            checkingReads = 0;
+            checkingHistoryReads = 0;
+            receipts.unshift({
+              ...testDelivery,
+              ref: `idl_mattermost_${String(subscription.version)}`,
+            });
+          }
           subscription =
             input.action === "TEST"
               ? { ...subscription, state: "CHECKING" }
               : {
                   ...subscription,
-                  version: 2,
+                  version: subscription.version + 1,
                   state: "DISABLED",
                   enabled: false,
                 };
@@ -241,7 +254,42 @@ for (const { audience, label, width } of scenarios) {
     await expect(
       page.getByRole("row").filter({ hasText: label }),
     ).toContainText("Отключено");
-    expect(actions).toEqual(["SAVE", "TEST", "DISABLE"]);
+    await page.reload();
+    const row = page.getByRole("row").filter({ hasText: label });
+    await expect(row).toContainText("Отключено");
+    await row.getByRole("button", { name: "Настройка канала" }).click();
+    const editor = page.getByRole("dialog", { name: "Настройка канала" });
+    const check = editor.getByRole("button", {
+      name: "Отправить тестовое сообщение",
+    });
+    const enable = editor.getByRole("button", {
+      name: "Сохранить",
+      exact: true,
+    });
+    await expect(editor.getByText("Отключено", { exact: true })).toBeVisible();
+    await expect(check).toHaveCount(0);
+    if (personal) {
+      const field = editor.getByRole("textbox", {
+        name: "ID пользователя Mattermost",
+      });
+      await expect(field).toHaveValue("");
+      await expect(enable).toBeDisabled();
+      await field.fill(recipientUserId);
+    }
+    await enable.click();
+    await expect(
+      editor.getByText("Требуется проверка назначения"),
+    ).toBeVisible();
+    expect(actions).toEqual(["SAVE", "TEST", "DISABLE", "SAVE"]);
+    await check.click();
+    await expect(check).toBeDisabled();
+    await expect(editor.getByText("Подключено", { exact: true })).toBeVisible();
+    await expect(
+      editor
+        .locator(".mattermost-notifications__history")
+        .getByText("Тестовое сообщение", { exact: true }),
+    ).toHaveCount(2);
+    expect(actions).toEqual(["SAVE", "TEST", "DISABLE", "SAVE", "TEST"]);
     expect(failures).toEqual([]);
   });
 }

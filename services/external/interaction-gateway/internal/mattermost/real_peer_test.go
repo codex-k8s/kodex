@@ -27,14 +27,24 @@ import (
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/credentialfs"
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
+	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/usertext"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// TestLocalMattermostPeer exercises the production adapter against an isolated Mattermost server,
-// using a synthetic owner admission and exact REST readback for both notification audiences.
-// TestLocalMattermostPeer проверяет штатный адаптер с изолированным Mattermost, синтетическим
-// допуском владельца и точным REST-чтением результата для обеих аудиторий уведомлений.
+// TestLocalMattermostPeer verifies provider-side TLS, real delivery readback and separate
+// inbound and gate subscriptions against a disposable server with synthetic owner admission.
+// TestLocalMattermostPeer проверяет TLS, чтение реальных доставок и раздельные подписки
+// на сообщения и решения у одноразового сервера с тестовым допуском владельца.
 func TestLocalMattermostPeer(t *testing.T) {
+	RunLocalMattermostPeer(t, nil)
+}
+
+// RunLocalMattermostPeer creates an ephemeral channel and exercises either the adapter scenarios
+// or a stored delivery. The optional callback sees only the adapter and public correlations.
+// RunLocalMattermostPeer создаёт одноразовый канал для проверки адаптера или сохранённого
+// задания. Обработчик получает только адаптер и координаты без содержимого реквизитов.
+func RunLocalMattermostPeer(t *testing.T, queue func(*Adapter, map[string]string)) {
+	t.Setenv("SSL_CERT_FILE", "/fixture/server.crt")
 	const hostname = "mattermost.fixture.test"
 	const base = "https://" + hostname + ":8443"
 	cert, err := os.ReadFile("/fixture/server.crt")
@@ -108,6 +118,10 @@ func TestLocalMattermostPeer(t *testing.T) {
 		}
 		return "LocalQa@1" + hex.EncodeToString(randomness[:])
 	}
+	// oid decodes only the identifiers needed to set up the test team and channel.
+	// The bot response identifies its account through user_id.
+	// oid извлекает только идентификаторы для подготовки тестовой команды и канала.
+	// В ответе о создании бота его учётную запись определяет поле user_id.
 	type oid struct {
 		ID     string `json:"id"`
 		UserID string `json:"user_id"`
@@ -172,7 +186,10 @@ func TestLocalMattermostPeer(t *testing.T) {
 	if err != nil {
 		t.Fatal("fixture proxy URL")
 	}
+	adapter.proxy = proxyURL
+	verified := make(chan string, 64)
 	var providerWrites, tls13Writes atomic.Int64
+	var loseCreatedResponse atomic.Bool
 	adapter.newTransport = func(endpoint *url.URL) http.RoundTripper {
 		transport := adapter.defaultTransport(endpoint).(*http.Transport)
 		transport.Proxy = http.ProxyURL(proxyURL)
@@ -183,11 +200,55 @@ func TestLocalMattermostPeer(t *testing.T) {
 				providerWrites.Add(1)
 			}
 			response, err := transport.RoundTrip(request)
+			if request.Method == http.MethodGet && strings.HasPrefix(request.URL.Path, "/api/v4/posts/") && err == nil && response.StatusCode == http.StatusOK {
+				select {
+				case verified <- strings.TrimPrefix(request.URL.Path, "/api/v4/posts/"):
+				default:
+					response.Body.Close()
+					return nil, errUnavailable
+				}
+			}
 			if write && err == nil && response.TLS != nil && response.TLS.Version == tls.VersionTLS13 {
 				tls13Writes.Add(1)
+				// Скрываем только первый ответ о созданном посте. Сам запрос и
+				// запись в Mattermost проходят по штатному защищённому пути.
+				if request.URL.Path == "/api/v4/posts" && response.StatusCode == http.StatusCreated && loseCreatedResponse.CompareAndSwap(true, false) {
+					response.Body.Close()
+					return nil, io.ErrUnexpectedEOF
+				}
 			}
 			return response, err
 		})
+	}
+	credential := &cp.IntegrationCredentialRevision{Ref: "credential-fixture", Revision: 1, SecretRef: credentialSecretPrefix + "peer-token", SecretUid: "00000000-0000-4000-8000-000000000001", SecretResourceVersion: "1", ContentSha256: hex.EncodeToString(tokenDigest[:])}
+	if queue != nil {
+		adapter.text, err = usertext.New()
+		if err != nil {
+			t.Fatal("load message catalogs")
+		}
+		adapter.timeout = 4 * time.Second
+		var root oid
+		call("POST", "/posts", map[string]string{"channel_id": channel.ID, "message": "Prepare report"}, adminToken, 201, &root)
+		loseCreatedResponse.Store(true)
+		queue(adapter, map[string]string{"team": team.ID, "channel": channel.ID, "root": root.ID, "author": digest(admin.ID), "credential": credential.ContentSha256})
+		var thread struct {
+			Posts map[string]peerPost `json:"posts"`
+		}
+		call("GET", "/posts/"+root.ID+"/thread", nil, access.Token, http.StatusOK, &thread)
+		if loseCreatedResponse.Load() || providerWrites.Load() != 1 || tls13Writes.Load() != 1 || len(thread.Posts) != 2 {
+			t.Fatal("expected one persisted TLS acknowledgement after HTTP 201 loss")
+		}
+		if thread.Posts[root.ID].User != admin.ID || thread.Posts[root.ID].Channel != channel.ID {
+			t.Fatal("original task missing from thread")
+		}
+		for id, post := range thread.Posts {
+			if id != root.ID && (id == "" || post.ID != id || post.User != bot.UserID || post.Channel != channel.ID || post.Root != root.ID ||
+				post.Message != adapter.text.Localize("en", "MATTERMOST_RUN_ACCEPTED", nil) && post.Message != adapter.text.Localize("ru", "MATTERMOST_RUN_ACCEPTED", nil)) {
+				t.Fatal("persisted acknowledgement differs from the accepted task")
+			}
+		}
+		t.Log("One inherited acknowledgement persisted in its original thread after lost HTTP 201 and replay")
+		return
 	}
 	for _, audience := range []string{"project", "direct"} {
 		t.Run(audience, func(t *testing.T) {
@@ -195,7 +256,7 @@ func TestLocalMattermostPeer(t *testing.T) {
 			claim.BaseUrl, claim.TeamName, claim.ChannelName = "https://"+hostname, "delivery-fixture", "notification-fixture"
 			claim.CapabilityKey, claim.SourceCapabilityKey, claim.ApprovalGateRef, claim.ApprovalGateVersion = integrationpackage.MattermostNotificationKey, "", "", 0
 			claim.Lease = &cp.WorkLease{Ref: "lease_fixture", Fence: "fence_fixture", Generation: 1}
-			claim.CredentialDescriptor = &cp.IntegrationCredentialRevision{Ref: "credential-fixture", Revision: 1, SecretRef: credentialSecretPrefix + "peer-token", SecretUid: "00000000-0000-4000-8000-000000000001", SecretResourceVersion: "1", ContentSha256: hex.EncodeToString(tokenDigest[:])}
+			claim.CredentialDescriptor = credential
 			snap := integrationpackage.MattermostNotificationSnapshot{SubscriptionRef: "mns_fixture", SubscriptionVersion: 1, ScopeDigest: strings.Repeat("c", 64), EventType: "TEST", ProjectRef: "prj_fixture", PublicOrigin: "https://control.example.test", ExpiresAt: time.Now().UTC().Add(time.Hour)}
 			if audience == "direct" {
 				snap.RecipientUserID, snap.BindingTeamID, snap.BindingChannelID = recipient.ID, team.ID, channel.ID
@@ -286,7 +347,71 @@ func TestLocalMattermostPeer(t *testing.T) {
 				t.Fatal("duplicate delivery, missing exact provider post or missing adapter TLS 1.3 evidence")
 			}
 			t.Log("Exact post persisted once and all adapter writes negotiated TLS 1.3")
+			t.Run("lost_response", func(t *testing.T) {
+				// После проверки назначения отправляем отдельное событие запуска
+				// в установленный канал. Допуск владельца остаётся одноразовым.
+				snap.EventType, snap.RunRef = "FINISHED", "run_lost_"+audience
+				snap.BotUserID, snap.TeamID, snap.ChannelID = bot.UserID, team.ID, received.GetChannelId()
+				digest, err = integrationpackage.MattermostNotificationDigest(snap)
+				if err != nil {
+					t.Fatal("invalid finished notification pin")
+				}
+				pin := claim.MattermostNotification
+				pin.EventType, pin.RunRef, pin.InputDigest = snap.EventType, snap.RunRef, digest
+				pin.BotUserId, pin.TeamId, pin.ChannelId = snap.BotUserID, snap.TeamID, snap.ChannelID
+				claim.DeliveryRef, claim.Lease.Ref = "delivery_lost_"+audience, "lease_lost_"+audience
+				calls = 0
+				writesBefore, tls13Before := providerWrites.Load(), tls13Writes.Load()
+				loseCreatedResponse.Store(true)
+				defer loseCreatedResponse.Store(false)
+				receipt, sendErr := adapter.DeliverNotification(t.Context(), claim, begin)
+				success, code := Outcome(sendErr)
+				if loseCreatedResponse.Load() || calls != 1 || receipt != nil || success || code != "INTERACTION_UNAVAILABLE" || ConfirmedNoEffect(sendErr) {
+					t.Fatal("lost response did not produce an uncertain outcome without a receipt")
+				}
+				if replay, replayErr := adapter.DeliverNotification(t.Context(), claim, begin); !errors.Is(replayErr, ErrNotificationNotAdmitted) || replay != nil || calls != 2 {
+					t.Fatal("repeated admission was not rejected after response loss")
+				}
+				var history struct {
+					Posts map[string]peerPost `json:"posts"`
+				}
+				call("GET", "/channels/"+snap.ChannelID+"/posts", nil, access.Token, http.StatusOK, &history)
+				want := "Work finished.\n\n[Open in Kodex](https://control.example.test/projects/prj_fixture/runs/" + snap.RunRef + "?chat=1)"
+				count := 0
+				for id, post := range history.Posts {
+					if post.Message == want && post.User == bot.UserID && post.Channel == snap.ChannelID && post.Root == "" && id != "" && post.ID == id {
+						count++
+					}
+				}
+				if count != 1 || providerWrites.Load() != writesBefore+1 || tls13Writes.Load() != tls13Before+1 {
+					t.Fatal("response loss produced a duplicate or missing provider post")
+				}
+				t.Log("Lost HTTP 201, uncertain outcome, replay denied, one TLS 1.3 write and one persisted post verified")
+			})
 		})
+	}
+	peer := peerChannel{adapter: adapter, credential: credential, base: "https://" + hostname, channel: channel.ID, team: team.ID, bot: bot.UserID, author: admin.ID, verified: verified}
+	peer.post = func(message, root string) string {
+		var post oid
+		call("POST", "/posts", map[string]string{"channel_id": channel.ID, "message": message, "root_id": root}, adminToken, 201, &post)
+		return post.ID
+	}
+	peer.read = func(id string) peerPost {
+		var post peerPost
+		call("GET", "/posts/"+id, nil, access.Token, 200, &post)
+		return post
+	}
+	otherPassword := password()
+	call("POST", "/users", map[string]string{"email": "other@example.test", "username": "fixture-other", "password": otherPassword}, adminToken, 201, nil)
+	other := call("POST", "/users/login", map[string]string{"login_id": "fixture-other", "password": otherPassword}, "", 200, nil).Get("Token")
+	if other == "" {
+		t.Fatal("missing participant session")
+	}
+	call("POST", "/posts", map[string]string{"channel_id": channel.ID, "message": "no channel membership"}, other, http.StatusForbidden, nil)
+	writes, protected := providerWrites.Load(), tls13Writes.Load()
+	peer.exercise(t)
+	if providerWrites.Load()-writes != 3 || tls13Writes.Load()-protected != 3 {
+		t.Fatal("unexpected effect count or unprotected request")
 	}
 }
 

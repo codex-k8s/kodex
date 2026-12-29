@@ -1,3 +1,4 @@
+import { supportMessages } from "@/features/session/support-messages";
 import { releaseBundleMessages } from "@/features/administration/release-bundle-messages";
 import { handoffMessages } from "@/features/administration/ReleaseUpdatePanelHandoffMessages";
 import { installationMessages } from "@/features/administration/ReleaseUpdatePanelMessages";
@@ -43,6 +44,7 @@ import { serverMessagesFor } from "@/shared/ui/server-message-catalog";
 import { additionalPermissionMessages } from "@/shared/ui/permission-message-catalog";
 
 const ru = {
+  supportView: supportMessages.ru,
   kubernetesStreamInput: kubernetesStreamInputMessages.ru,
   kubernetesTool: kubernetesToolMessages.ru,
   kubernetesFile: kubernetesFileMessages.ru,
@@ -763,7 +765,14 @@ const ru = {
     revoke: "Отозвать привязку",
     team: "ID команды Mattermost",
     channel: "ID канала Mattermost",
-    digest: "SHA256 ID пользователя Mattermost",
+    userID: "ID пользователя Mattermost",
+    userHint:
+      "Введите ID из 26 букв и цифр. Браузер рассчитает SHA-256 и отправит только хеш. Если хеш уже есть, оставьте ID пустым и вставьте хеш ниже.",
+    hashFailed:
+      "Не удалось рассчитать SHA-256. Откройте страницу по HTTPS или очистите ID и вставьте готовый хеш.",
+    disabledHelp:
+      "Если исход отправки подтверждения неизвестен, проверьте ветку в Mattermost. Подождите 45 секунд после отключения перед изменением или удалением подключения. Подтверждение могло дойти и повторно не отправится. Неизвестный исход отправки запроса решения по-прежнему блокирует эти действия.",
+    digest: "SHA-256 ID пользователя Mattermost",
     subject: "Пользователь Kodex",
     inactiveUser: "Пользователь неактивен",
     staleVersion: "Другая версия подключения",
@@ -1630,7 +1639,8 @@ const ru = {
     settingsConflict:
       "Проект изменился. Скопируйте нужные правки и откройте настройки заново.",
     emptyTitle: "Создайте первый Проект",
-    noneAvailable: "Нет доступных проектов. Попросите администратора добавить вас в проект.",
+    noneAvailable:
+      "Нет доступных проектов. Попросите администратора добавить вас в проект.",
     noMatches: "По вашему запросу проекты не найдены.",
     emptyText:
       "Интеграции подключать не обязательно — начать можно с инструкций и задачи.",
@@ -1699,7 +1709,8 @@ const ru = {
     },
   },
   project: {
-    unavailable: "Не удалось открыть проект. Проверьте подключение и доступ к проекту или выберите другой проект из списка.",
+    unavailable:
+      "Не удалось открыть проект. Проверьте подключение и доступ к проекту или выберите другой проект из списка.",
     subtitle: "Работа, сотрудники и процессы этого Проекта",
     agents: "Сотрудники",
     workflows: "Процессы",
@@ -1753,6 +1764,12 @@ const ru = {
   chatShare: {
     manage: "Поделиться чатом",
     inbox: "Доступные мне",
+    untitled: "Чат без названия",
+    overview: "Показать все чужие чаты с сотрудниками",
+    overviewRevoked:
+      "Доступ к обзору отозван. В списке остались только чаты, которыми с вами поделились.",
+    overviewHint:
+      "Просмотр только для чтения. Доступны тексты бесед в разрешённых проектах. Просмотры записываются в журнал аудита.",
     search: "Найти чат, проект, автора или сотрудника",
     current: "Сейчас — {mode}",
     hint: "Читатели увидят текст прошлых и новых сообщений. Вложения, вызовы инструментов и управление чатом останутся закрыты.",
@@ -1762,6 +1779,8 @@ const ru = {
     future:
       "Сейчас получателей — {count}. Чат увидят и те, кому откроют доступ к проекту позже.",
     selected: "Выбрано — {count}.",
+    noReaders:
+      "В проекте пока нет участников, которым можно открыть доступ к чату.",
     copy: "Скопировать ссылку",
     copied: "Ссылка скопирована. Она работает только для выбранных читателей.",
     manual: "Скопируйте ссылку из поля ниже.",
@@ -3010,6 +3029,7 @@ const ru = {
     chatDirectPrompt: "Напишите сообщение…",
     chatNoMatches: "Совпадений нет",
     copyReply: "Скопировать ответ в Markdown",
+    openSourceRun: "Открыть исходный запуск",
     replyCopied: "Ответ скопирован",
     replyCopyFailed: "Не удалось скопировать ответ",
     tokenStatistics: "Статистика токенов",
@@ -3120,6 +3140,21 @@ const ru = {
     fileReadEmpty: "Прочитан пустой файл.",
     fileReadEnd: "Достигнут конец файла.",
     fileReadMore: "В файле остались данные.",
+    workflowCatalogFailure: {
+      blocked: "Повтор этого запроса остановлен до следующего хода.",
+      WORKFLOW_CATALOG_ACCESS_UNAVAILABLE:
+        "Доступ к каталогу не подтверждён. Проверьте права сотрудника и доступ к проекту.",
+      WORKFLOW_CATALOG_PIN_CONFLICT:
+        "Версию публикации подтвердить не удалось. Проверьте исходный запуск в истории. Выбор новой версии требует подтверждения.",
+      WORKFLOW_CATALOG_INPUT_INVALID:
+        "Запрос к каталогу составлен неверно. Проверьте поля и исправьте запрос перед повтором.",
+      WORKFLOW_CATALOG_REQUEST_REJECTED:
+        "Каталог отклонил запрос. Проверьте параметры чтения и указатель страницы.",
+      WORKFLOW_CATALOG_READ_UNAVAILABLE:
+        "Чтение каталога прервалось. Проверьте доступность сервиса перед новым ходом.",
+      TOOL_UNAVAILABLE:
+        "Ответ каталога не подтверждён. Проверьте историю исходного запуска и не запускайте процесс повторно.",
+    },
     fileReadReceipt: "Технические сведения о чтении",
     fileReadShow: "Показать фрагмент",
     fileReadHide: "Скрыть фрагмент",
@@ -3259,7 +3294,7 @@ const ru = {
     artifacts: "Результаты и файлы",
     incidents: "Диагностика",
     noIncidents: "Активных инцидентов этого запуска нет.",
-    coreUnaffected: "Основной результат и файлы доступны.",
+    coreUnaffected: "Запуск завершён успешно.",
     cancel: "Отменить запуск",
     retry: "Повторить попытку",
     delegateDiagnostics: "Передать на диагностику",
@@ -3543,6 +3578,7 @@ const ru = {
     previewReady: "Предпросмотр готов к безопасной загрузке.",
     resultCard: {
       folder: "Папка",
+      saveNow: "Сохранить сейчас",
       readyDownload: "Файл готов к скачиванию",
       cancelDownload: "Отменить скачивание «{name}»",
       archive: "Скачать папку «{name}» в ZIP",
@@ -4287,6 +4323,17 @@ const ru = {
     stale: "Это решение уже принял другой участник",
     openRun: "Открыть запуск",
     openNode: "Открыть точный узел запуска",
+    showResult: "Показать полный результат",
+    hideResult: "Свернуть результат",
+    resultPreview: "Предпросмотр результата",
+    shortenedResult:
+      "Предпросмотр до 1 000 символов. Текст может быть сокращён.",
+    resultSource: "Исходный текст Markdown",
+    resultUnavailable:
+      "Полный результат недоступен. Проверьте доступ к запуску или повторите попытку.",
+    resultAttempt:
+      "{name} · ход {turn} · попытка {attempt} · редакция {revision}",
+    openResultNode: "Открыть узел исполнителя",
     outcome: "Принятое решение",
     changesConsequence:
       "Gate перейдёт в CHANGES_REQUESTED. Следующий переход Run не представлен текущей проекцией.",
@@ -4403,10 +4450,15 @@ const ru = {
       editPlatformRole: "Изменить роль",
       removeFromOrganization: "Удалить из организации",
       noPlatformRole: "Не назначена",
+      groupRole: "Через группу «{name}»",
+      membershipActive: "Членство в организации активно",
+      membershipInactive: "Членство в организации приостановлено",
+      noMembership: "Нет членства в организации",
+      assignmentsIncomplete: "Назначения загружены не полностью",
+      account: "Учётная запись",
       organizationWide: "Область организации",
       noProjectAccess: "Проектных назначений не найдено",
-      presentationUnavailable:
-        "Недоступно: сервер не вернул membership presentation",
+      presentationUnavailable: "Данные о членстве недоступны",
       permissionCount: "Полномочий: {count}",
       scopedBindingCount: "Узких назначений: {count}",
       bindingCount: "Активных назначений: {count}",
@@ -6548,6 +6600,7 @@ const ru = {
 
 const en = {
   ...ru,
+  supportView: supportMessages.en,
   kubernetesStreamInput: kubernetesStreamInputMessages.en,
   kubernetesTool: kubernetesToolMessages.en,
   kubernetesFile: kubernetesFileMessages.en,
@@ -7691,7 +7744,14 @@ const en = {
     revoke: "Revoke binding",
     team: "Mattermost team ID",
     channel: "Mattermost channel ID",
-    digest: "SHA256 of Mattermost user ID",
+    userID: "Mattermost user ID",
+    userHint:
+      "Enter the 26-character alphanumeric ID. Your browser computes SHA-256 and sends only the hash. If you have the hash, leave the ID blank and paste the hash below.",
+    hashFailed:
+      "Could not compute SHA-256. Open this page over HTTPS or clear the ID and paste its hash.",
+    disabledHelp:
+      "If an acknowledgement has an unknown outcome, check the thread in Mattermost. Wait 45 seconds after disabling the connection before editing or deleting it. The acknowledgement may have arrived and will not be resent. An unresolved decision request delivery still blocks these actions.",
+    digest: "SHA-256 of Mattermost user ID",
     subject: "Kodex user",
     inactiveUser: "User is inactive",
     staleVersion: "Different connection version",
@@ -8294,7 +8354,8 @@ const en = {
     settingsConflict:
       "The project changed. Copy any edits you want to keep and reopen settings.",
     emptyTitle: "Create your first Project",
-    noneAvailable: "No projects are available. Ask an administrator to add you to a project.",
+    noneAvailable:
+      "No projects are available. Ask an administrator to add you to a project.",
     noMatches: "No projects match your search.",
     emptyText:
       "Integrations are optional — start with instructions and a task.",
@@ -8362,7 +8423,8 @@ const en = {
     },
   },
   project: {
-    unavailable: "Could not open this project. Check your connection and project access, or choose another project from the list.",
+    unavailable:
+      "Could not open this project. Check your connection and project access, or choose another project from the list.",
     subtitle: "Work, employees and processes in this Project",
     agents: "Employees",
     workflows: "Processes",
@@ -8415,6 +8477,12 @@ const en = {
   chatShare: {
     manage: "Share chat",
     inbox: "Shared with me",
+    untitled: "Untitled chat",
+    overview: "Show all other users’ chats with agents",
+    overviewRevoked:
+      "Overview access was revoked. Only chats shared with you are listed.",
+    overviewHint:
+      "Read-only access to conversations in permitted projects. Views are recorded in the audit log.",
     search: "Find a chat, project, author or agent",
     current: "Current access — {mode}",
     hint: "Readers can see previous and future messages. Attachments, tool calls and chat controls remain private.",
@@ -8424,6 +8492,7 @@ const en = {
     future:
       "Current recipients — {count}. People who get project access later will also see the conversation.",
     selected: "Selected — {count}.",
+    noReaders: "No project members are eligible to read this chat yet.",
     copy: "Copy link",
     copied: "Link copied. Only authorized readers can open it.",
     manual: "Copy the link from the field below.",
@@ -9515,6 +9584,7 @@ const en = {
     chatDirectPrompt: "Write a message…",
     chatNoMatches: "No matches",
     copyReply: "Copy reply as Markdown",
+    openSourceRun: "Open original run",
     replyCopied: "Reply copied",
     replyCopyFailed: "Could not copy reply",
     tokenStatistics: "Token statistics",
@@ -9628,6 +9698,21 @@ const en = {
     fileReadEmpty: "Read an empty file.",
     fileReadEnd: "Reached the end of the file.",
     fileReadMore: "More data remains in the file.",
+    workflowCatalogFailure: {
+      blocked: "Further attempts with this request are blocked for this turn.",
+      WORKFLOW_CATALOG_ACCESS_UNAVAILABLE:
+        "Catalog access could not be confirmed. Check agent permissions and project access.",
+      WORKFLOW_CATALOG_PIN_CONFLICT:
+        "The publication version could not be confirmed. Check the original run in the history. Confirm any new version explicitly.",
+      WORKFLOW_CATALOG_INPUT_INVALID:
+        "Invalid catalog request. Check the fields and correct the request before retrying.",
+      WORKFLOW_CATALOG_REQUEST_REJECTED:
+        "The catalog rejected the request. Check the read parameters and page cursor.",
+      WORKFLOW_CATALOG_READ_UNAVAILABLE:
+        "The catalog read was interrupted. Check service availability before a new turn.",
+      TOOL_UNAVAILABLE:
+        "The catalog response could not be verified. Check the original run in the history and avoid launching it again.",
+    },
     fileReadReceipt: "Technical read details",
     fileReadShow: "Show excerpt",
     fileReadHide: "Hide excerpt",
@@ -9772,7 +9857,7 @@ const en = {
     artifacts: "Results and files",
     incidents: "Diagnostics",
     noIncidents: "This run has no active incidents.",
-    coreUnaffected: "The core result and files remain available.",
+    coreUnaffected: "The run completed successfully.",
     cancel: "Cancel run",
     retry: "Retry attempt",
     delegateDiagnostics: "Delegate diagnostics",
@@ -10052,6 +10137,7 @@ const en = {
     previewReady: "Preview is ready for secure loading.",
     resultCard: {
       folder: "Folder",
+      saveNow: "Save now",
       readyDownload: "File ready to download",
       cancelDownload: "Cancel download of “{name}”",
       archive: "Download “{name}” as ZIP",
@@ -10791,6 +10877,17 @@ const en = {
     stale: "Another member has already resolved this decision",
     openRun: "Open run",
     openNode: "Open the exact run node",
+    showResult: "Show full result",
+    hideResult: "Collapse result",
+    resultPreview: "Result preview",
+    shortenedResult:
+      "Preview limited to 1,000 characters. The text may be truncated.",
+    resultSource: "Markdown source",
+    resultUnavailable:
+      "The full result is unavailable. Check your run access or retry.",
+    resultAttempt:
+      "{name} · turn {turn} · attempt {attempt} · revision {revision}",
+    openResultNode: "Open the agent node",
     outcome: "Recorded decision",
     changesConsequence:
       "Gate will change to CHANGES_REQUESTED. The current projection does not provide the next Run transition.",
@@ -10906,10 +11003,15 @@ const en = {
       editPlatformRole: "Edit role",
       removeFromOrganization: "Remove from organization",
       noPlatformRole: "Not assigned",
+      groupRole: "Via group “{name}”",
+      membershipActive: "Active organization membership",
+      membershipInactive: "Inactive organization membership",
+      noMembership: "No organization membership",
+      assignmentsIncomplete: "Assignments are incomplete",
+      account: "Account",
       organizationWide: "Organization scope",
       noProjectAccess: "No project assignments found",
-      presentationUnavailable:
-        "Unavailable: the server did not return membership presentation",
+      presentationUnavailable: "Membership data unavailable",
       permissionCount: "Permissions: {count}",
       scopedBindingCount: "Narrow assignments: {count}",
       bindingCount: "Active assignments: {count}",

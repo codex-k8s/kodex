@@ -68,6 +68,9 @@ elif ((github_app_argument_count == 3)); then
 fi
 
 [[ -n "$expected_context" ]] || fail "exact Kubernetes context is required"
+# shellcheck source=../../tools/install/load-env.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../tools/install/load-env.sh"
+kodex_helm_target "$expected_context"
 case "$mode" in preflight|apply|readback) ;; *) fail "mode must be preflight, apply or readback" ;; esac
 [[ "$registry_namespace" =~ ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$ ]] ||
   fail "exact registry namespace is required"
@@ -365,6 +368,10 @@ if [[ "$mode" == preflight ]]; then
 fi
 
 if [[ "$mode" == apply ]]; then
+  kodex_helm_require_ready kodex-arc-build "$build_namespace"
+  kodex_helm_require_ready kodex-build "$build_namespace"
+  kodex_helm_require_ready kodex-arc-deploy "$deploy_namespace"
+  kodex_helm_require_ready kodex-deploy "$deploy_namespace"
   kubectl --context "$expected_context" apply -f "$rendered_namespace_rbac" >/dev/null
   kubectl --context "$expected_context" apply -f "$rendered_network_policy" >/dev/null
   kubectl --context "$expected_context" apply -f "$build_owner_gate" >/dev/null

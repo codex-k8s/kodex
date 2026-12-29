@@ -18,6 +18,8 @@ import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 import {
   createInteractionIdentity,
+  mattermostUserDigest,
+  validMattermostUserID,
   readInteractionIdentities,
   removeInteractionIdentity,
   validIdentityInput,
@@ -51,6 +53,38 @@ const input = reactive({
   externalUserDigest: "",
   subjectRef: "",
 });
+// Исходный ID живёт только в модальном окне и никогда не входит в объект запроса.
+const mattermostID = ref("");
+const digestFailed = ref(false);
+const invalidID = computed(
+  () => !!mattermostID.value && !validMattermostUserID(mattermostID.value),
+);
+watch(
+  mattermostID,
+  async (id, _, invalidate) => {
+    input.externalUserDigest = "";
+    digestFailed.value = false;
+    if (!validMattermostUserID(id)) return;
+    const task = new AbortController();
+    invalidate(() => {
+      task.abort();
+    });
+    try {
+      const digest = await mattermostUserDigest(id);
+      if (!task.signal.aborted) input.externalUserDigest = digest;
+    } catch {
+      if (!task.signal.aborted) digestFailed.value = true;
+    }
+  },
+  { flush: "sync" },
+);
+watch(
+  createOpen,
+  (open) => {
+    if (!open) mattermostID.value = "";
+  },
+  { flush: "sync" },
+);
 const valid = computed(() => validIdentityInput(input));
 let controller: AbortController | undefined;
 let generation = 0;
@@ -151,7 +185,7 @@ async function create(): Promise<void> {
   } catch (error) {
     if (current === generation) mutationProblem.value = asProblem(error);
   } finally {
-    busy.value = false;
+    if (current === generation) busy.value = false;
   }
 }
 async function revoke(): Promise<void> {
@@ -169,12 +203,15 @@ async function revoke(): Promise<void> {
   } catch (error) {
     if (current === generation) mutationProblem.value = asProblem(error);
   } finally {
-    busy.value = false;
+    if (current === generation) busy.value = false;
   }
 }
 watch(
   [() => props.connection.ref, () => props.connection.version],
   () => {
+    controller?.abort();
+    generation += 1;
+    busy.value = false;
     items.value = [];
     cursor.value = "";
     loaded.value = false;
@@ -216,6 +253,9 @@ onBeforeUnmount(() => {
       :problem="problem"
       :on-retry="cursor ? undefined : () => load()"
     />
+    <p v-if="connection.state === 'DISABLED'" class="identity-note">
+      {{ t("identity.disabledHelp") }}
+    </p>
     <p v-if="loading" role="status">{{ t("common.loading") }}</p>
     <p v-else-if="loaded && !items.length">{{ t("common.empty") }}</p>
     <div ref="list" class="identity-list">
@@ -293,12 +333,32 @@ onBeforeUnmount(() => {
           :disabled="busy"
       /></label>
       <label
+        >{{ t("identity.userID") }}
+        <input
+          v-model.trim="mattermostID"
+          :id="`${fieldPrefix}-user-id`"
+          :aria-describedby="`${fieldPrefix}-user-hint`"
+          :aria-invalid="invalidID"
+          :disabled="busy"
+          autocomplete="off"
+          spellcheck="false"
+          autocapitalize="off"
+        />
+      </label>
+      <p class="identity-note" :id="`${fieldPrefix}-user-hint`">
+        {{ t("identity.userHint") }}
+      </p>
+      <p v-if="digestFailed" role="alert" class="identity-stale">
+        {{ t("identity.hashFailed") }}
+      </p>
+      <label
         >{{ t("identity.digest")
         }}<input
           v-model="input.externalUserDigest"
           :id="`${fieldPrefix}-digest`"
           :name="`${fieldPrefix}-digest`"
           maxlength="64"
+          :readonly="!!mattermostID"
           :disabled="busy"
           autocomplete="off"
           spellcheck="false"
@@ -396,6 +456,15 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 12px;
   min-width: 0;
+}
+.identity-form input {
+  min-width: 0;
+  width: 100%;
+}
+.identity-note {
+  margin: 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
 }
 .identity-stale {
   color: var(--danger);

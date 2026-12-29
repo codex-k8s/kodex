@@ -97,7 +97,7 @@ class Snapshot:
                  else 'Только манифест. Содержимое и квитанция ещё не проверены.')
         return (f'{state} Копия от {self.finished}.\n'
                 f'Базы данных · {self.databases}    Объекты · {self.objects}    Объём · {self.size:,} байт\n'
-                f'Манифест · {self.digest}\nВыпуск копии · {self.release}')
+                f'Манифест · {self.digest}\nSHA-256 версии манифеста · {self.pin}\nВыпуск копии · {self.release}')
 
 
 @dataclass(frozen=True)

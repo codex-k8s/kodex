@@ -295,3 +295,190 @@ class MaintenanceBackupTest(unittest.TestCase):
         self.assertNotIn('backup-trial', self.steps)
         self.assertEqual('UNCONFIRMED', request.step)
         self.assertEqual(self.perform(observe=True), worker.Evidence('a' * 64, 9, False))
+
+
+class MaintenanceServiceUpgradeTest(unittest.TestCase):
+    def setUp(self):
+        from contextlib import ExitStack, nullcontext
+        import maintenance_backup_service as service
+
+        self.service = service
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        self.fields = dict(context='k3d-kodex', state=self.stack.enter_context(tempfile.TemporaryDirectory()),
+                           kubeconfig='/private/fixture')
+        self.folder, self.config = service.target(self.fields)
+        self.source = 'b' * 40
+        self.token = 'a' * 32
+        self.identity = 'c' * 64
+        self.legacy_target = self.identity
+        self.schema = service.upgrade.CURRENT_IMAGE_SCHEMA
+        self.receipt = dict(ready=True, updated=100, invocation=self.token, source=self.source,
+                            target=self.identity, schema=self.schema)
+        self.backend = dict(backend=dict(system='1234', database=9), statefulSetUID='synthetic')
+        self.validation = self.stack.enter_context(patch.object(service.rollout, 'source_identity'))
+        self.stack.enter_context(patch.object(service, 'command', side_effect=self.command))
+        self.stack.enter_context(patch.object(service, 'backup_node', return_value='/synthetic/node'))
+        self.stack.enter_context(patch.object(service, 'time'))
+        service.time.time.return_value = 110
+        self.stack.enter_context(patch.object(wizard, 'sealed_connection',
+                                              side_effect=lambda config: nullcontext((config, 'connection'))))
+        self.stack.enter_context(patch.object(service.rollout, 'State'))
+        self.stack.enter_context(patch.object(service.rollout, 'postgres_binding', return_value=self.backend))
+        self.stack.enter_context(patch.object(worker, 'offer', return_value=self.identity))
+        self.stack.enter_context(patch.object(service.availability, 'target', return_value=self.identity))
+        self.query = self.stack.enter_context(patch.object(service.database, 'execute', return_value={
+            'matches': True, 'step': 'SUCCEEDED', 'schema': self.schema,
+        }))
+        self.actions = []
+        self.lost = False
+
+    def command(self, args):
+        from types import SimpleNamespace
+        value = ''
+        if args[0] == 'git':
+            value = self.source
+        elif args[:4] == ['systemctl', '--user', 'show', '--property=ExecStart']:
+            value = 'ExecStart={ argv[]=python fixture.py --target ' + self.legacy_target + ' ; }'
+        elif args[:3] == ['systemctl', '--user', 'show']:
+            if self.token:
+                value = 'ActiveState=active\nLoadState=loaded\nInvocationID=' + self.token
+            else:
+                value = 'ActiveState=inactive\nLoadState=not-found'
+        elif args[:3] == ['systemctl', '--user', 'stop']:
+            self.actions.append('stop')
+            self.token = None
+            if self.lost:
+                raise wizard.Rejected('BACKUP_SERVICE_UNKNOWN')
+        elif args[0] == 'systemd-run':
+            self.assertIsNone(self.token)
+            self.assertEqual(args[args.index('--source-sha') + 1], self.source)
+            self.assertEqual(args[args.index('--target') + 1], self.identity)
+            self.assertIn('--user', args)
+            self.actions.append('start')
+            self.token = 'e' * 32
+        else:
+            self.fail('unexpected external command')
+        return SimpleNamespace(returncode=0, stdout=value.encode())
+
+    def write(self, record):
+        wizard.write_json(self.folder / 'status.json', record, replace=True)
+
+    def test_legacy_replacement_cannot_reuse_old_heartbeat(self):
+        self.write(dict(ready=True, updated=100))
+        self.assertIn('Версия', self.service.service('copies-status', self.fields))
+        self.service.service('copies-start', self.fields)
+        self.assertEqual(self.actions, ['stop', 'start'])
+        self.assertNotIn('Подключено', self.service.service('copies-status', self.fields))
+        with self.assertRaisesRegex(wizard.Rejected, 'BACKUP_SERVICE_UNKNOWN'):
+            self.service.service('copies-start', self.fields)
+        self.write(self.receipt | dict(invocation=self.token))
+        self.assertIn('Подключено', self.service.service('copies-status', self.fields))
+        self.service.service('copies-start', self.fields)
+        self.assertEqual(self.actions, ['stop', 'start'])
+
+    def test_stale_disabled_or_mismatched_unit_is_never_ready(self):
+        for drift in (dict(updated=-200), dict(updated=111), dict(source='d'*40),
+                      dict(invocation='f'*32), dict(ready=False), dict(schema=1)):
+            self.write(self.receipt | drift)
+            self.assertNotIn('Подключено', self.service.service('copies-status', self.fields))
+        self.token = None
+        self.write(self.receipt)
+        self.assertIn('выключен', self.service.service('copies-status', self.fields))
+        self.assertFalse(self.actions)
+
+    def test_drift_busy_request_and_unsupported_schema_leave_service_untouched(self):
+        self.write(self.receipt | dict(source='d'*40))
+        for drift in (dict(matches=False), dict(step='REQUESTED'), dict(step='UNCONFIRMED'),
+                      dict(step='CREATING'), dict(step='TESTING'), dict(schema=self.schema+1)):
+            with self.subTest(drift=drift), patch.dict(self.query.return_value, drift):
+                with self.assertRaises(wizard.Rejected):
+                    self.service.service('copies-start', self.fields)
+        self.write(self.receipt | dict(target='e'*64))
+        with self.assertRaisesRegex(wizard.Rejected, 'BACKUP_TARGET_CHANGED'):
+            self.service.service('copies-start', self.fields)
+        self.assertFalse(self.actions)
+
+    def test_wrong_legacy_unit_and_wrong_active_target_refused(self):
+        self.write(dict(ready=True, updated=100))
+        self.legacy_target = 'e' * 64
+        with self.assertRaisesRegex(wizard.Rejected, 'BACKUP_TARGET_CHANGED'):
+            self.service.service('copies-start', self.fields)
+        self.write(self.receipt | dict(target=self.legacy_target))
+        with self.assertRaisesRegex(wizard.Rejected, 'BACKUP_TARGET_CHANGED'):
+            self.service.service('copies-status', self.fields)
+        self.assertFalse(self.actions)
+
+    def test_handoff_respects_both_worker_generations(self):
+        self.write(dict(ready=True, updated=100))
+        for lock in (worker.worker_guard(self.folder / 'fixture'), self.service.control_guard(self.folder)):
+            with lock:
+                for action in ('copies-stop', 'copies-start'):
+                    with self.assertRaisesRegex(wizard.Rejected, 'WORK_DIRECTORY_IN_USE'):
+                        self.service.service(action, self.fields)
+        self.write(self.receipt)
+        with self.service.control_guard(self.folder), self.assertRaisesRegex(wizard.Rejected, 'WORK_DIRECTORY_IN_USE'):
+            self.service.service('copies-status', self.fields)
+        self.assertFalse(self.actions)
+        self.service.service('copies-stop', self.fields)
+        self.assertEqual(self.actions, ['stop'])
+
+    def test_no_start_after_lost_stop_or_concurrent_restart(self):
+        self.write(self.receipt | dict(source='d'*40))
+        with patch.object(self.service, 'invocation', side_effect=[self.token, 'd'*32]):
+            with self.assertRaisesRegex(wizard.Rejected, 'BACKUP_SERVICE_UNKNOWN'):
+                self.service.service('copies-start', self.fields)
+        self.assertFalse(self.actions)
+        self.lost = True
+        with self.assertRaisesRegex(wizard.Rejected, 'BACKUP_SERVICE_UNKNOWN'):
+            self.service.service('copies-start', self.fields)
+        self.assertEqual(self.actions, ['stop'])
+        self.assertIn('выключен', self.service.service('copies-status', self.fields))
+
+    def test_availability_replacement_has_its_own_queue_and_lock(self):
+        self.folder, self.config = self.service.target(self.fields, prepare=True)
+        self.write(self.receipt | dict(source='d'*40))
+        with wizard.lock_directory(self.folder), self.assertRaisesRegex(wizard.Rejected, 'WORK_DIRECTORY_IN_USE'):
+            self.service.service('readiness-start', self.fields)
+        self.service.service('readiness-start', self.fields)
+        self.assertIn('control_plane.installation_availability', self.query.call_args.args[2])
+        self.assertEqual(self.actions, ['stop', 'start'])
+
+    def test_worker_keeps_previous_receipt_during_status_check(self):
+        from types import SimpleNamespace
+        service = self.service
+        args = SimpleNamespace(state_directory=str(self.folder), availability=False, source_sha=self.source,
+                               target=self.identity, node='/synthetic/node', kubeconfig=self.fields['kubeconfig'])
+        self.write(self.receipt)
+        service.time.sleep.side_effect = StopIteration()
+        with patch.object(service.os, 'umask'), patch.object(service.os, 'environ', {'INVOCATION_ID':self.token}), \
+                service.control_guard(self.folder), patch.object(service.queue, 'cycle') as cycle:
+            with self.assertRaises(StopIteration):
+                service.serve(args)
+        cycle.assert_not_called()
+        service.time.sleep.assert_called_once_with(1)
+        self.assertEqual(wizard.read_json(self.folder / 'status.json'), self.receipt)
+
+    def test_worker_stops_offering_on_source_drift(self):
+        from types import SimpleNamespace
+        service = self.service
+        args = SimpleNamespace(state_directory=str(self.folder), availability=False, source_sha=self.source,
+                               target=self.identity, node='/synthetic/node', kubeconfig=self.fields['kubeconfig'])
+        service.time.sleep.side_effect = [None, StopIteration()]
+        self.validation.side_effect = [None, None, wizard.Rejected('BACKUP_SERVICE_RELEASE')]
+        with patch.object(service.os, 'umask'), patch.object(service.os, 'environ', {'INVOCATION_ID':self.token}), \
+                patch.object(service.os, 'access', return_value=True), patch.object(service.queue, 'cycle') as cycle:
+            with self.assertRaises(StopIteration):
+                service.serve(args)
+        cycle.assert_called_once()
+        self.assertEqual(wizard.read_json(self.folder / 'status.json'), self.receipt | dict(ready=False, updated=110))
+
+    def test_offer_is_fenced_to_the_rehearsal_profile(self):
+        queue = self.service.queue
+        self.query.return_value = {'step':'READY'}
+        self.assertEqual(queue.cycle(None, self.config, self.identity, self.backend), 'READY')
+        statement = self.query.call_args.args[2]
+        self.assertIn('public.goose_db_version WHERE is_applied', statement)
+        self.assertIn(queue.SCHEMA_GUARD, statement)
+        self.assertEqual(max(queue.SUPPORTED), self.schema)
+        self.assertNotIn(str(self.schema+1), statement)

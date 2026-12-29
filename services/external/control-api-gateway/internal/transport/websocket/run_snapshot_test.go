@@ -313,6 +313,27 @@ func TestAssistantRetrySnapshotAnchors(t *testing.T) {
 // TestIndependentRetrySnapshot требует точное продолжение родителя, одиночного ребра повтора недостаточно.
 func TestIndependentRetrySnapshot(t *testing.T) {
 	t.Parallel()
+	f := delegationRetrySnapshot()
+	fresh := f.Runs[2]
+	if previous, valid := snapshotRetryPredecessors(f.Graph, f.Runs); !valid || len(previous) != 0 {
+		t.Fatal("valid same-root retry rejected or granted cross-root visibility")
+	}
+	for i := range f.Graph.Edges {
+		graph := proto.Clone(f.Graph).(*cp.RunGraph)
+		graph.Edges = append(graph.Edges[:i], graph.Edges[i+1:]...)
+		if _, valid := snapshotRetryPredecessors(graph, f.Runs); valid {
+			t.Fatalf("missing edge %d accepted", i)
+		}
+	}
+	fresh.ProjectRef = "prj_foreign1"
+	if _, valid := snapshotRetryPredecessors(f.Graph, f.Runs); valid {
+		t.Fatal("foreign retry accepted")
+	}
+}
+
+// delegationRetrySnapshot builds two linked executions and an explicit coordinator continuation.
+// delegationRetrySnapshot задаёт две связанные попытки и явное продолжение координатора.
+func delegationRetrySnapshot() *cp.GetRunGraphResponse {
 	f := completeRunSnapshotFixture()
 	root, prior := f.Run, f.Runs[1]
 	prior.Source, prior.State, prior.Attempt = cp.RunSource_RUN_SOURCE_AGENT_DELEGATION, cp.RunState_RUN_STATE_FAILED, 1
@@ -332,18 +353,64 @@ func TestIndependentRetrySnapshot(t *testing.T) {
 		return &cp.RunEdge{RunRef: root.Ref, Type: kind, SourceNodeRef: from.Ref, TargetNodeRef: to.Ref, Ref: "edg_" + from.Ref + to.Ref}
 	}
 	f.Graph.Edges = []*cp.RunEdge{link(a, x, cp.RunEdgeType_RUN_EDGE_TYPE_DELEGATED_TO), link(x, a, cp.RunEdgeType_RUN_EDGE_TYPE_CALLBACK_TO), link(a, b, cp.RunEdgeType_RUN_EDGE_TYPE_CONTINUES), link(b, y, cp.RunEdgeType_RUN_EDGE_TYPE_DELEGATED_TO), link(x, y, cp.RunEdgeType_RUN_EDGE_TYPE_RETRY_OF)}
-	if previous, valid := snapshotRetryPredecessors(f.Graph, f.Runs); !valid || len(previous) != 0 {
-		t.Fatal("valid same-root retry rejected or granted cross-root visibility")
-	}
-	for i := range f.Graph.Edges {
-		graph := proto.Clone(f.Graph).(*cp.RunGraph)
-		graph.Edges = append(graph.Edges[:i], graph.Edges[i+1:]...)
-		if _, valid := snapshotRetryPredecessors(graph, f.Runs); valid {
-			t.Fatalf("missing edge %d accepted", i)
+	return f
+}
+
+// TestWorkflowReworkSnapshot checks a completed gate and the precise owner-projected child chain,
+// including a cancelled coordinator continuation. No edge can grant visibility outside the root.
+// TestWorkflowReworkSnapshot проверяет закрытое решение и точную цепь дочерних запусков из
+// проекции владельца, включая отменённое продолжение координатора. Рёбра не расширяют область корня.
+func TestWorkflowReworkSnapshot(t *testing.T) {
+	t.Parallel()
+	f := delegationRetrySnapshot()
+	root, prior, fresh := f.Run, f.Runs[1], f.Runs[2]
+	root.Target = &cp.RunTarget{Target: &cp.RunTarget_WorkflowRef{WorkflowRef: "wfl_fixture1"}}
+	root.State = cp.RunState_RUN_STATE_RUNNING
+	prior.State = cp.RunState_RUN_STATE_SUCCEEDED
+	a, b, x, y := f.Graph.Nodes[0], f.Graph.Nodes[1], f.Graph.Nodes[2], f.Graph.Nodes[3]
+	a.Attempt, b.Attempt, x.Attempt, y.Attempt = 1, 2, 1, 2
+	a.State, b.State, x.State, y.State = cp.RunNodeState_RUN_NODE_STATE_SUCCEEDED, cp.RunNodeState_RUN_NODE_STATE_CANCELLED, cp.RunNodeState_RUN_NODE_STATE_SUCCEEDED, cp.RunNodeState_RUN_NODE_STATE_RUNNING
+	a.ChildRunRefs, b.ChildRunRefs = []string{prior.Ref}, []string{fresh.Ref}
+	b.ParentNodeRef = a.Ref
+	gate := &cp.RunNode{Ref: "nod_approval1", RunRef: prior.Ref, Type: cp.RunNodeType_RUN_NODE_TYPE_HUMAN_GATE, State: cp.RunNodeState_RUN_NODE_STATE_SUCCEEDED, ParentNodeRef: x.Ref, Attempt: 1}
+	f.Graph.Nodes = append(f.Graph.Nodes, gate)
+	f.Graph.Edges = append(f.Graph.Edges,
+		&cp.RunEdge{Ref: "edg_wait001", RunRef: root.Ref, Type: cp.RunEdgeType_RUN_EDGE_TYPE_WAITING_FOR, SourceNodeRef: x.Ref, TargetNodeRef: gate.Ref},
+		&cp.RunEdge{Ref: "edg_reply001", RunRef: root.Ref, Type: cp.RunEdgeType_RUN_EDGE_TYPE_CALLBACK_TO, SourceNodeRef: y.Ref, TargetNodeRef: b.Ref})
+	check := func(input *cp.GetRunGraphResponse, want bool) {
+		t.Helper()
+		_, err := projectCompleteRunSnapshot(input, &runSubscription{rootRef: root.Ref}, nil)
+		if (err == nil) != want {
+			t.Fatalf("workflow rework accepted=%v want=%v err=%v", err == nil, want, err)
 		}
 	}
-	fresh.ProjectRef = "prj_foreign1"
-	if _, valid := snapshotRetryPredecessors(f.Graph, f.Runs); valid {
-		t.Fatal("foreign retry accepted")
+	check(f, true)
+	for i := range f.Graph.Edges {
+		missing := proto.Clone(f).(*cp.GetRunGraphResponse)
+		missing.Graph.Edges = append(missing.Graph.Edges[:i], missing.Graph.Edges[i+1:]...)
+		check(missing, false)
+		duplicate := proto.Clone(f).(*cp.GetRunGraphResponse)
+		link := proto.Clone(f.Graph.Edges[i]).(*cp.RunEdge)
+		link.Ref = "edg_duplicate"
+		duplicate.Graph.Edges = append(duplicate.Graph.Edges, link)
+		check(duplicate, false)
+	}
+	for name, mutate := range map[string]func(*cp.GetRunGraphResponse){
+		"wrong project":      func(v *cp.GetRunGraphResponse) { v.Runs[2].ProjectRef = "prj_foreign1" },
+		"wrong decision":     func(v *cp.GetRunGraphResponse) { v.Graph.Nodes[4].RunRef = fresh.Ref },
+		"pending decision":   func(v *cp.GetRunGraphResponse) { v.Graph.Nodes[4].State = cp.RunNodeState_RUN_NODE_STATE_WAITING },
+		"failed predecessor": func(v *cp.GetRunGraphResponse) { v.Runs[1].State = cp.RunState_RUN_STATE_FAILED },
+		"wrong coordinator":  func(v *cp.GetRunGraphResponse) { v.Graph.Nodes[1].AgentRef = "agt_foreign1" },
+		"skipped attempt":    func(v *cp.GetRunGraphResponse) { v.Graph.Nodes[3].Attempt++ },
+		"missing child":      func(v *cp.GetRunGraphResponse) { v.Graph.Nodes[1].ChildRunRefs = nil },
+		"missing retry pin":  func(v *cp.GetRunGraphResponse) { v.Runs[2].RetryOfRunRef = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := proto.Clone(f).(*cp.GetRunGraphResponse)
+			mutate(v)
+			if _, err := projectCompleteRunSnapshot(v, &runSubscription{rootRef: root.Ref}, nil); err == nil {
+				t.Fatal("invalid workflow rework accepted")
+			}
+		})
 	}
 }

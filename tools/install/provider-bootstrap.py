@@ -73,7 +73,7 @@ def auth_valid(raw):
 
 def read_private_auth(path):
     file = Path(path)
-    fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         mode = os.fstat(fd)
         require(file.is_absolute() and stat.S_ISREG(mode.st_mode) and mode.st_uid == os.getuid()
@@ -157,8 +157,9 @@ def seed_manifest(epoch, raw):
 
 
 class Operator:
-    def __init__(self, context, bootstrap_account_key=""):
+    def __init__(self, context, bootstrap_account_key="", *, check_metadata=None):
         self.context = context
+        self.check_metadata = check_metadata
         self.bootstrap_account_key = bootstrap_account_key
 
     def call(self, argv, payload=None):
@@ -216,9 +217,12 @@ class Operator:
         require(re.fullmatch(r"[a-f0-9-]{36}", epoch))
         return epoch
 
-    def seed(self, auth_file):
+    def seed(self, auth_file, *, expected_epoch=None):
         epoch = self.namespace_epoch()
+        require(expected_epoch is None or expected_epoch == epoch)
         if self.owner_state() == "CURRENT":
+            # Подтверждённое создание не даёт разрешения на восстановление.
+            require(expected_epoch is None)
             # Существующий current важнее input и случайно уцелевшей ConfigMap.
             self.reconcile(self.bootstrap_account_key)
             return
@@ -253,6 +257,8 @@ class Operator:
     def write_metadata(self, pins, annotations=None):
         annotations = {"kodex.dev/provider-account-key": self.bootstrap_account_key, **(annotations or {})}
         existing = self.get("configmap", META, "kodex-system", absent=True)
+        if self.check_metadata is not None:
+            self.check_metadata(existing)
         if existing and existing.get("data") == pins and all(
                 existing["metadata"].get("annotations", {}).get(key) == value for key, value in annotations.items()):
             return
@@ -266,8 +272,9 @@ class Operator:
         self.call([verb, "--field-manager=" + MANAGER, "-f", "-"], json.dumps(obj).encode())
         require(self.get("configmap", META, "kodex-system")["data"] == pins)
 
-    def reconcile(self, key, auth_file=None, preserve_current=False):
+    def reconcile(self, key, auth_file=None, preserve_current=False, *, expected=None):
         before = self.snapshot(key)
+        require(expected is None or before == expected)
         pins = before["credential"]
         if preserve_current and pins:
             auth_file = None

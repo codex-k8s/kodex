@@ -29,6 +29,10 @@ type ProviderModelCatalogTask struct {
 // ProviderModelCatalogRecord is the serialized model entry with its identifier, supported reasoning efforts, default effort and default-model flag. The data shape alone neither verifies provider provenance nor authorizes a model run.
 // ProviderModelCatalogRecord — сериализуемая запись модели с идентификатором, поддерживаемыми степенями рассуждения, степенью по умолчанию и признаком основной модели. Сама форма данных не проверяет происхождение от провайдера и не разрешает запуск модели.
 type ProviderModelCatalogRecord struct {
+	ContextWindowTokens          *int32   `json:"contextWindowTokens,omitempty"`
+	MaximumOutputTokens          *int32   `json:"maximumOutputTokens,omitempty"`
+	InputModalities              []string `json:"inputModalities,omitempty"`
+	OutputModalities             []string `json:"outputModalities,omitempty"`
 	ID                           string   `json:"id"`
 	DefaultReasoningEffort       string   `json:"defaultReasoningEffort"`
 	ReasoningEfforts             []string `json:"reasoningEfforts"`

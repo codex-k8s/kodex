@@ -4,8 +4,8 @@ title: Проверка fresh web-only MVP перед демонстрацией
 type: qa-checklist
 status: approved
 owner: qa
-version: 1.3.0
-updated: 2026-08-28
+version: 1.3.1
+updated: 2026-12-28
 ---
 
 # Проверка fresh web-only MVP перед демонстрацией
@@ -33,8 +33,8 @@ TLS-сертификата и финальный trusted E2E после отде
 - Browser E2E запускается только после отдельного допуска владельца на
   синтетических данных fresh-установки. `--ignore-certificate-errors`, `-k`,
   `skipTLSVerify`, подмена Origin/CSRF и перехват HTTP/WebSocket запрещены.
-- Необязательный Mattermost-профиль не входит в web-only MVP и получает
-  `NOT RUN`, а не ложный PASS.
+- Установка `web-only` готова без подключений Mattermost. Если внешний
+  канал не подключали, укажите для проверки обмена `NOT RUN`.
 
 ## 2. Паспорт прогона
 
@@ -440,8 +440,9 @@ limit. До этого запрещены повторные issuance/reissuance
       `________`; evidence: `________________`.
 - [ ] `FLOW-09` Core runs остаются `SUCCEEDED` без integration connections;
       результат: `________`; evidence: `________________`.
-- [ ] `FLOW-10` Mattermost profile не запускался для web-only MVP; результат:
-      `NOT RUN`; причина/evidence: `optional profile outside Issue #846`.
+- [ ] `FLOW-10` Обмен с Mattermost проверен отдельно через «Интеграции»
+      на той же установке `web-only`. Результат `________`, подтверждение
+      или причина пропуска `________________`.
 - [ ] `FLOW-11` Два новых прямых запуска создают отдельные Session на двух
       разрешённых `AIProviderAccount` и оба завершаются. Авторитетный readback
       однозначно связывает каждую Session ровно с одной учётной записью, не

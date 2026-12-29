@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { onSupportFilesVerified } from "@/features/files/artifact-catalog-revision";
+import { supportViewRef } from "@/shared/api/support-context";
 import {
   chatReadThrough,
   trackReadMessages,
@@ -31,6 +33,7 @@ import {
   nextTick,
   onBeforeUnmount,
   onMounted,
+  reactive,
   ref,
   shallowRef,
   useId,
@@ -152,12 +155,16 @@ import type {
 import PageFrame from "@/shared/ui/PageFrame.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import { hasStageResult } from "@/features/workboard/stage-result";
+import DecisionStageResult from "@/features/workboard/components/DecisionStageResult.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import {
   runtimeQueueMessage,
   runtimeStartupMessage,
 } from "@/shared/ui/runtime-queue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
+const observedView = supportViewRef();
+const supportReadOnly = Boolean(observedView);
 const verifiedBundleManifests = ref<Record<string, number>>({});
 function requiresBundleManifest(gate: OwnerGate): boolean {
   return (
@@ -200,18 +207,26 @@ const routeProjectRef = computed(() =>
 // Сохраняем разметку открытого чата только на время повторного чтения. Этот
 // снимок не подтверждает доступ и не участвует в проверке готовности маршрута.
 const rejoiningChat = shallowRef<Run>();
-const run = computed(() => platform.runs[runRef.value] ?? rejoiningChat.value);
+// После отказа точного чтения поздний снимок общего каталога не должен
+// возвращать заголовок, действия и историю закрытого запуска.
+const runDenied = computed(() => platform.runReadDenials.has(runRef.value));
+const catalogRun = computed(
+  () => platform.runs[runRef.value] ?? rejoiningChat.value,
+);
+const graph = computed(() => {
+  if (runDenied.value) return undefined;
+  return (
+    platform.graphs[catalogRun.value?.rootRunRef ?? runRef.value] ??
+    platform.graphs[runRef.value]
+  );
+});
+const run = computed(() => (graph.value ? catalogRun.value : undefined));
 const runDisplayTitle = computed(() => {
   const current = run.value;
   if (!current) return translator.t("runs.title");
   const key = runDefaultTaskTitleKey(current);
   return key ? translator.t(key) : current.title;
 });
-const graph = computed(
-  () =>
-    platform.graphs[run.value?.rootRunRef ?? runRef.value] ??
-    platform.graphs[runRef.value],
-);
 const streamState = computed(
   () => realtime.state[graph.value?.runRef ?? runRef.value],
 );
@@ -365,9 +380,12 @@ const openGateList = computed(() =>
       hasValidGateScope(gate, platform.bootstrap?.organizationRef),
   ),
 );
+const hydratedArtifacts = reactive(new WeakSet<Artifact>());
 const artifactList = computed(() =>
-  Object.values(platform.artifacts).filter((artifact) =>
-    artifactRefs.value.has(artifact.ref),
+  Object.values(platform.artifacts).filter(
+    (artifact) =>
+      artifactRefs.value.has(artifact.ref) &&
+      (!supportReadOnly || hydratedArtifacts.has(artifact)),
   ),
 );
 const artifactRefs = computed(
@@ -378,7 +396,7 @@ const artifactRefs = computed(
         : [],
     ),
 );
-const hydratedArtifacts = new WeakSet<Artifact>();
+let supportRecheckPending = false;
 let artifactController: AbortController | undefined;
 let artifactHydrationKey: string | undefined;
 let artifactHydrationPromise: Promise<void> | undefined;
@@ -625,6 +643,7 @@ const broadcastSessionLimitExceeded = computed(
     participants.value.length > broadcastSessionLimit,
 );
 const defaultRecipientScope = computed(() => {
+  if (supportReadOnly) return "";
   if (
     !activityVisible.value ||
     unresolvedGraphTarget.value ||
@@ -719,6 +738,20 @@ const chatHeader = computed(() =>
       )
     : undefined,
 );
+const deliveryNotices = computed(() => {
+  const current = run.value;
+  if (
+    !current ||
+    (fullChat.value && chatHeader.value?.execution?.run.ref !== current.ref)
+  )
+    return [];
+  return incidentList.value.filter(
+    (item) =>
+      item.category === "OPTIONAL_INTERACTION_DELIVERY" &&
+      item.runRef === current.rootRunRef &&
+      (item.state === "OPEN" || item.state === "RECOVERING"),
+  );
+});
 const actionRun = computed(() =>
   fullChat.value
     ? logicalChatProblem.value
@@ -1208,6 +1241,7 @@ const canDeliverWithoutTerminalPreflight = computed(
       canSendCoordinatorFollowUp.value),
 );
 const attachmentTargetKey = computed(() => {
+  if (supportReadOnly) return "";
   const work = logicalChat.value?.work;
   const terminal = terminalFollowUpTarget.value;
   return (canDeliverWithoutTerminalPreflight.value || terminal) &&
@@ -1291,6 +1325,7 @@ const canDeliverWorkMessage = computed(
       )),
 );
 const continuationNotificationProject = computed(() => {
+  if (supportReadOnly) return undefined;
   const target = activityTarget.value;
   return activityVisible.value &&
     !canDeliverWorkMessage.value &&
@@ -1859,6 +1894,7 @@ async function copyBlockedDraft() {
   }
 }
 const historyOnly = computed(() => {
+  if (supportReadOnly) return true;
   const reason = continuationNotice.value?.message;
   if (
     !canChooseRecipients.value &&
@@ -2039,6 +2075,7 @@ function clarifyMessage(message: WorkMessage): void {
 }
 async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
   if (
+    supportReadOnly ||
     checkingRecipientSelection.value ||
     !activityVisible.value ||
     unresolvedGraphTarget.value ||
@@ -2405,11 +2442,23 @@ async function hydrateSnapshotArtifacts(
   const reading = hydrateRunArtifacts(
     refs,
     async (artifactRef) => {
-      const artifact = await platform.readArtifact(
-        artifactRef,
-        controller.signal,
-        snapshot.projectRef,
-      );
+      let artifact: Artifact;
+      try {
+        artifact = await platform.readArtifact(
+          artifactRef,
+          controller.signal,
+          snapshot.projectRef,
+        );
+      } catch (error) {
+        if (!supportReadOnly || controller.signal.aborted) throw error;
+        // Отказ для одного результата не отменяет проверку остальных.
+        const cached = platform.artifacts[artifactRef];
+        if (cached) hydratedArtifacts.delete(cached);
+        const failure = asProblem(error);
+        if (![403, 404].includes(failure.status))
+          artifactProblem.value = failure;
+        return;
+      }
       const stored = platform.artifacts[artifactRef];
       if (
         stored?.version === artifact.version &&
@@ -2432,9 +2481,34 @@ async function hydrateSnapshotArtifacts(
     if (artifactHydrationPromise === reading) {
       artifactHydrationPromise = undefined;
       artifactHydrationKey = undefined;
+      if (supportRecheckPending) {
+        supportRecheckPending = false;
+        if (!controller.signal.aborted) recheckSupportFiles();
+      }
     }
   }
 }
+
+// При долгой передаче сохраняем максимум одну следующую проверку.
+// Изменение доступа к файлу не обязано менять версию запуска.
+function recheckSupportFiles(): void {
+  if (
+    !run.value ||
+    !graph.value ||
+    document.hidden ||
+    observedView !== supportViewRef() ||
+    observedView !== platform.bootstrap?.supportViewRef
+  )
+    return;
+  if (artifactHydrationPromise) {
+    supportRecheckPending = true;
+    return;
+  }
+  void hydrateSnapshotArtifacts(run.value, graph.value).catch(() => {
+    // Ошибка уже показана в карточке запуска.
+  });
+}
+onSupportFilesVerified(recheckSupportFiles);
 
 async function refreshAuthoritativeState(ref: string): Promise<void> {
   if (!platform.bootstrap) await platform.loadBootstrap();
@@ -2784,9 +2858,25 @@ async function downloadArtifact(artifact: Artifact): Promise<void> {
     downloadBusyRef.value = "";
   }
 }
+// Каталог может вернуть право на уже открытый запуск без смены маршрута.
+// Возобновляем подписку только после точного чтения графа и истории.
+watch([runRef, runDenied], ([ref, denied], [previousRef]) => {
+  if (ref !== previousRef) return;
+  if (denied) {
+    if (openedStreamRef.value) realtime.closeRun(openedStreamRef.value);
+    openedStreamRef.value = undefined;
+  } else if (
+    hasAuthoritativeSnapshot.value &&
+    platform.bootstrap?.organizationRef
+  ) {
+    openCurrentStream();
+  }
+});
 function openCurrentStream(): void {
-  if (openedStreamRef.value) realtime.closeRun(openedStreamRef.value);
+  if (runDenied.value) return;
   const ref = run.value?.rootRunRef ?? runRef.value;
+  if (openedStreamRef.value === ref) return;
+  if (openedStreamRef.value) realtime.closeRun(openedStreamRef.value);
   realtime.openRun(ref);
   openedStreamRef.value = ref;
 }
@@ -2832,14 +2922,7 @@ watch(
     const ownerScope = ownerRequestSignal();
     void load(ref).then(() => {
       if (ownerScope.aborted || !mutationCurrent(generation, ref)) return;
-      if (retryingRef && openedStreamRef.value === retryingRef) {
-        const status = platform.runProblems[ref]?.status;
-        if (status === 403 || status === 404) {
-          realtime.closeRun(retryingRef);
-          openedStreamRef.value = undefined;
-        }
-        return;
-      }
+      if (retryingRef && openedStreamRef.value === retryingRef) return;
       if (hasAuthoritativeSnapshot.value) openCurrentStream();
     });
   },
@@ -2852,6 +2935,7 @@ watch(refreshKey, (next) => {
 watch(
   () =>
     `${run.value?.ref ?? ""}:${[...artifactRefs.value].join(",")}:${
+      !supportReadOnly &&
       [...artifactRefs.value].some((ref) => !platform.artifacts[ref])
         ? "missing"
         : "ready"
@@ -2879,6 +2963,7 @@ watch(runRef, async (next, previous) => {
   refreshScheduler.cancel();
   if (openedStreamRef.value) realtime.closeRun(openedStreamRef.value);
   else realtime.closeRun(previous);
+  openedStreamRef.value = undefined;
   lastRefreshKey = undefined;
   activityOpen.value = false;
   activityNodeRef.value = undefined;
@@ -2890,8 +2975,9 @@ watch(runRef, async (next, previous) => {
   turnAttachmentState.value = emptyTurnAttachments;
   gateAttachmentStates.value = {};
   comments.value = {};
+  const generation = mutationGeneration;
   await load(next);
-  if (runRef.value === next) openCurrentStream();
+  if (mutationCurrent(generation, next)) openCurrentStream();
 });
 watch(
   [sessionGraph, requestedNodeRef, fullChat],
@@ -2961,8 +3047,9 @@ watch(
 
 onMounted(async () => {
   const initialRef = runRef.value;
+  const generation = mutationGeneration;
   await load(initialRef);
-  if (runRef.value === initialRef) openCurrentStream();
+  if (mutationCurrent(generation, initialRef)) openCurrentStream();
 });
 onBeforeUnmount(() => {
   cancelAttachmentCheck();
@@ -3012,6 +3099,7 @@ onBeforeUnmount(() => {
       <template v-if="fullChat && run">
         <ChatShareButton
           v-if="
+            !supportReadOnly &&
             run.source === 'CONTROL_CENTER' &&
             run.projectRef &&
             run.target.type === 'AGENT' &&
@@ -3087,6 +3175,7 @@ onBeforeUnmount(() => {
       <RouterLink
         v-if="
           fullChat &&
+          !supportReadOnly &&
           !writerBlocked &&
           continuationNotice?.action === 'START_NEW' &&
           startAgain
@@ -3098,11 +3187,14 @@ onBeforeUnmount(() => {
       >
         <Plus :size="18" aria-hidden="true" />
       </RouterLink>
-      <span v-if="run && !fullChat" class="run-connection" role="status">{{
-        $t(streamStatusKey)
-      }}</span>
+      <span
+        v-if="!supportReadOnly && run && !fullChat"
+        class="run-connection"
+        role="status"
+        >{{ $t(streamStatusKey) }}</span
+      >
       <button
-        v-if="actionRun?.nextActions.includes('CANCEL')"
+        v-if="!supportReadOnly && actionRun?.nextActions.includes('CANCEL')"
         :class="
           fullChat ? 'icon-button run-chat-cancel' : 'button button--danger'
         "
@@ -3116,6 +3208,7 @@ onBeforeUnmount(() => {
         <template v-else>{{ $t("runs.cancel") }}</template></button
       ><button
         v-if="
+          !supportReadOnly &&
           actionRun?.state === 'FAILED' &&
           actionRun.target.type !== 'SYSTEM_ASSISTANT' &&
           failedDiagnosticNodes.length > 0
@@ -3132,7 +3225,11 @@ onBeforeUnmount(() => {
           $t("runs.delegateDiagnostics")
         }}</template></button
       ><button
-        v-if="actionRun?.nextActions.includes('RETRY') && !retryBlocked"
+        v-if="
+          !supportReadOnly &&
+          actionRun?.nextActions.includes('RETRY') &&
+          !retryBlocked
+        "
         :class="fullChat ? 'icon-button' : 'button button--primary'"
         :aria-label="$t('runs.retry')"
         :title="$t('runs.retry')"
@@ -3154,6 +3251,23 @@ onBeforeUnmount(() => {
     >
       <div v-if="run && sessionGraph" class="run-page-body">
         <div class="run-notices" aria-live="polite">
+          <div
+            v-if="deliveryNotices.length"
+            class="offline-banner delivery-notices"
+            role="status"
+          >
+            <div
+              v-for="incident in deliveryNotices"
+              :key="incident.ref"
+              class="incident-row"
+            >
+              <strong>{{ serverMessage(incident.safeSummary) }}</strong>
+              <span>{{ serverMessage(incident.safeNextStep) }}</span>
+            </div>
+            <span v-if="resultOutcomeState === 'OUTCOME_SUCCEEDED'">{{
+              $t("runs.coreUnaffected")
+            }}</span>
+          </div>
           <div
             v-if="
               fullChat &&
@@ -3197,7 +3311,7 @@ onBeforeUnmount(() => {
           />
           <ProblemNotice v-if="problem" :problem="problem" compact />
           <p
-            v-if="!fullChat && retryStorageUnavailable"
+            v-if="!supportReadOnly && !fullChat && retryStorageUnavailable"
             class="offline-banner"
             role="status"
           >
@@ -3273,7 +3387,11 @@ onBeforeUnmount(() => {
           @close="gateDialogOpen = false"
         >
           <div class="gate-dialog">
-            <article v-for="gate in openGateList" :key="gate.ref">
+            <article
+              v-for="gate in openGateList"
+              :key="gate.ref"
+              :data-gate-ref="gate.ref"
+            >
               <div class="gate-question">
                 <p class="eyebrow">{{ $t("decisions.question") }}</p>
                 <h2>{{ gateDisplayTitle(gate) }}</h2>
@@ -3303,6 +3421,12 @@ onBeforeUnmount(() => {
                 <p v-if="gate.integrationIntent">
                   {{ gateDisplayQuestion(gate) }}
                 </p>
+                <DecisionStageResult
+                  v-else-if="hasStageResult(gate)"
+                  :key="[gate.ref, gate.version].join(':')"
+                  :gate="gate"
+                  :read="platform.readRunWorkspace"
+                />
                 <SafeMarkdown v-else :content="gate.contextSummary" />
                 <KubernetesChildGatePanel :gate="gate" />
                 <IntegrationIntentPreview
@@ -3311,6 +3435,7 @@ onBeforeUnmount(() => {
                 />
                 <IntegrationApprovalConsentFields
                   v-if="
+                    !supportReadOnly &&
                     gate.integrationIntent &&
                     gate.nextActions.includes('RESOLVE_GATE')
                   "
@@ -3331,7 +3456,9 @@ onBeforeUnmount(() => {
                 @verified="setBundleVerified(gate, $event)"
               />
               <div
-                v-if="gate.nextActions.includes('RESOLVE_GATE')"
+                v-if="
+                  !supportReadOnly && gate.nextActions.includes('RESOLVE_GATE')
+                "
                 class="gate-response"
               >
                 <label class="field"
@@ -3467,6 +3594,7 @@ onBeforeUnmount(() => {
             <template #composer>
               <SessionArchiveStatus
                 v-if="
+                  !supportReadOnly &&
                   chatDebug &&
                   logicalChat &&
                   !logicalChatProblem &&
@@ -3515,7 +3643,7 @@ onBeforeUnmount(() => {
                 @retry="workMessages.refresh"
               />
               <p
-                v-if="broadcastSessionLimitExceeded"
+                v-if="!supportReadOnly && broadcastSessionLimitExceeded"
                 class="run-chat-delivery-notice"
                 role="status"
               >
@@ -3527,7 +3655,7 @@ onBeforeUnmount(() => {
                 }}
               </p>
               <div
-                v-else-if="continuationNotice"
+                v-else-if="!supportReadOnly && continuationNotice"
                 class="run-chat-actions run-chat-actions--notice"
                 :class="{ 'run-chat-actions--history': historyOnly }"
               >
@@ -4321,6 +4449,18 @@ onBeforeUnmount(() => {
 .run-notices > * {
   pointer-events: auto;
 }
+.delivery-notices {
+  display: grid;
+  gap: 4px;
+  max-height: 20dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.incident-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
 .run-empty-state {
   display: grid;
   min-height: 420px;
@@ -4510,11 +4650,6 @@ onBeforeUnmount(() => {
 .run-page-body :deep(.modal--full .modal__body) {
   display: flex;
   overflow: hidden;
-}
-.run-page-body :deep(.modal--full .modal__footer:empty),
-.run-page-body :deep(.modal--xl .modal__footer:empty),
-.run-page-body :deep(.modal--lg .modal__footer:empty) {
-  display: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .run-toolbar-action--attention {

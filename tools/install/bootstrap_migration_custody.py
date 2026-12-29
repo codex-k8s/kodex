@@ -172,6 +172,7 @@ def load_original(previous_receipt_path, previous_receipt_sha256, previous_rende
     raw = completion.private_bytes(previous_render_path, 8 << 20)
     require(completion.digest(raw) == previous_render_sha256, 'MIGRATION_CUSTODY_ARCHIVED_RENDER_CHANGED')
     resources = upgrade.decode_render(raw)
+    upgrade.require_web_only_target(resources)
     archived = installation_resource(resources)
     completion.desired_jobs(resources)
     return previous, resources, archived

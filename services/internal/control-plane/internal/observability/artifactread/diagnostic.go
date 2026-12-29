@@ -37,12 +37,9 @@ const (
 	// StageGrantRef identifies generation of the reference for the content-read grant, never its actual token value.
 	// StageGrantRef обозначает создание ссылки разрешения чтения содержимого без значения самого токена.
 	StageGrantRef = "GRANT_REF"
-	// StageGrantCreate identifies creation of the owner-issued content grant within the read path.
-	// StageGrantCreate обозначает создание выдаваемого владельцем разрешения на содержимое внутри пути чтения.
+	// StageGrantCreate covers atomic issue and consumption of the pinned grant.
+	// StageGrantCreate охватывает одновременную выдачу и погашение допуска на ревизию.
 	StageGrantCreate = "GRANT_CREATE"
-	// StageGrantConsume identifies consumption of the exact content-read grant, independently of storage retrieval.
-	// StageGrantConsume обозначает использование точного разрешения на чтение содержимого отдельно от получения данных хранилища.
-	StageGrantConsume = "GRANT_CONSUME"
 	// StageContent identifies processing of the content receipt before retrieving storage bytes.
 	// StageContent обозначает обработку квитанции содержимого до получения байтов хранилища.
 	StageContent = "CONTENT_RECEIPT"
@@ -61,6 +58,12 @@ const (
 	// StageRetry identifies exhaustion of the bounded artifact-read retry path rather than an additional resource action.
 	// StageRetry обозначает исчерпание ограниченных повторов чтения артефакта, а не дополнительное действие с ресурсом.
 	StageRetry = "RETRY_BUDGET"
+	// StageRecheckMetadata identifies a post-commit access check before any download metadata was sent.
+	// StageRecheckMetadata обозначает проверку доступа после фиксации допуска до отправки метаданных.
+	StageRecheckMetadata = "RECHECK_METADATA"
+	// StageRecheckContent identifies a post-commit access check before releasing a content chunk.
+	// StageRecheckContent обозначает проверку доступа после фиксации допуска перед отправкой части файла.
+	StageRecheckContent = "RECHECK_CONTENT"
 
 	// ClassUnknown is the normalized fallback when no supported failure class is available.
 	// ClassUnknown обозначает нормализованный запасной класс при отсутствии поддержанной категории отказа.
@@ -161,8 +164,8 @@ func From(err error) (Diagnostic, bool) {
 func normalize(value Diagnostic) Diagnostic {
 	switch value.Stage {
 	case StageScope, StageBegin, StageSelect, StageMetadata, StageEligibility,
-		StageRevision, StageGrantRef, StageGrantCreate, StageGrantConsume, StageContent,
-		StageStorage, StageAuditRef, StageAudit, StageCommit, StageRetry:
+		StageRevision, StageGrantRef, StageGrantCreate, StageContent,
+		StageStorage, StageAuditRef, StageAudit, StageCommit, StageRetry, StageRecheckMetadata, StageRecheckContent:
 	default:
 		value.Stage = StageUnknown
 	}

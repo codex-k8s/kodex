@@ -219,3 +219,35 @@ func TestPickerScopes(t *testing.T) {
 		t.Fatal("missing exact offer", err)
 	}
 }
+
+// TestLocalModelDiscovery exposes only visible available IDs, retaining optional limits and rejecting an outdated cursor.
+// TestLocalModelDiscovery выдаёт только видимые доступные модели, сохраняет необязательные лимиты и отклоняет старый курсор.
+func TestLocalModelDiscovery(t *testing.T) {
+	profile := runtimecontract.ModelProviderConfiguration{
+		Schema: runtimecontract.ModelProviderConfigurationSchema, ManagedBy: "git",
+		SourceRevision: strings.Repeat("c", 40), Engine: "opencode", EngineVersion: runtimecontract.OpenCodeVersion,
+		ToolMode: "managed_mcp", ProviderID: "lan-http", BaseURL: "http://192.168.10.50:8080/api/v1",
+		API: runtimecontract.ModelAPIChatCompletions, RouteKind: "DIRECT", ProbeMode: "MAX_TOKENS",
+		AddressCIDRs: []string{"192.168.10.50/32"}, Models: []runtimecontract.ModelProviderModel{},
+	}
+	contextTokens := int32(65536)
+	key := profile.DefinitionKey()
+	providers := []entity.ProviderDefinition{{Key: key, ModelProvider: &profile, Available: true,
+		Models: []entity.ModelCapability{
+			{ID: "lan-model", ProviderDefinitionKey: key, Available: true, ContextWindowTokens: &contextTokens, InputModalities: []string{"text"}},
+			{ID: "manual-model", ProviderDefinitionKey: key, Available: true},
+			{ID: "unavailable-model", ProviderDefinitionKey: key},
+		}}}
+	page, err := Search("", key, "", 1, providers)
+	if err != nil || len(page.Items) != 1 || page.Total != 2 || page.NextPageToken == "" {
+		t.Fatalf("missing local model page: %v", err)
+	}
+	first := page.Items[0]
+	if first.ModelID != "lan-model" || first.ContextTokens != 65536 || !first.ContextKnown || first.OutputKnown || first.Account != "AVAILABLE" || first.ConfiguredDefinitionKey != key || first.Tested != "NOT_RUN" {
+		t.Fatal("wrong local characteristics")
+	}
+	providers[0].Models = providers[0].Models[1:]
+	if _, err := Search("", key, page.NextPageToken, 1, providers); err == nil {
+		t.Fatal("stale cursor survived local catalog change")
+	}
+}

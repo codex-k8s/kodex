@@ -159,7 +159,7 @@ func (repository *Repository) listAssistantConfigurationCatalogOnce(ctx context.
 	case "ASSISTANTS":
 		rows, err = tx.Query(ctx, queryAssistantConfigurationCatalogAssistants, pgx.StrictNamedArgs{"organization_id": current.organizationID, "actor_id": current.actorID, "authority_project": current.authorityProjectID, "source_scope": sourceScope, "source_ref": sourceRef, "query": input.Query, "offset": input.Offset})
 	case "RUNTIME_PROFILES":
-		rows, err = tx.Query(ctx, queryAssistantConfigurationCatalogProfiles, pgx.StrictNamedArgs{"query": input.Query, "offset": input.Offset})
+		rows, err = tx.Query(ctx, queryAssistantConfigurationCatalogProfiles, pgx.StrictNamedArgs{"organization_id": current.organizationID, "actor_id": current.actorID, "query": input.Query, "offset": input.Offset})
 	case "PROVIDER_ACCOUNTS", "MODELS":
 		profileRef := input.RuntimeProfileRef
 		if profileRef == "" {
@@ -170,7 +170,7 @@ func (repository *Repository) listAssistantConfigurationCatalogOnce(ctx context.
 			profileRef = view.Configuration.RuntimeProfileRef
 		}
 		var provider string
-		if err := tx.QueryRow(ctx, queryAssistantConfigurationCatalogProfile, pgx.StrictNamedArgs{"profile_ref": profileRef}).Scan(&provider); errors.Is(err, pgx.ErrNoRows) {
+		if err := tx.QueryRow(ctx, queryAssistantConfigurationCatalogProfile, pgx.StrictNamedArgs{"organization_id": current.organizationID, "actor_id": current.actorID, "profile_ref": profileRef}).Scan(&provider); errors.Is(err, pgx.ErrNoRows) {
 			return result, errs.ErrNotFound
 		} else if err != nil {
 			return result, errs.ErrUnavailable
@@ -188,7 +188,7 @@ func (repository *Repository) listAssistantConfigurationCatalogOnce(ctx context.
 		} else if err != nil {
 			return result, errs.ErrUnavailable
 		}
-		catalog, catalogErr := readModelCatalogTx(ctx, tx, current, provider, accountRef)
+		catalog, catalogErr := readModelCatalogForViewerTx(ctx, tx, current, provider, accountRef, &current.actorID)
 		if catalogErr != nil {
 			return result, catalogErr
 		}

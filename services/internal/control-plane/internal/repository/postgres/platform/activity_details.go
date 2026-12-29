@@ -94,8 +94,21 @@ func validActivityDetails(input command.RunToolCallInput) bool {
 // toolNotification исключает поля с изменяемыми правами из рассылки. WebSocket перечитывает
 // ListRunEvents с действующими полномочиями текущего пользователя.
 func toolNotification(call *entity.RunToolCall) entity.RunToolCall {
+	notification := publicToolFields(call)
+	if fileReadHasReceipt(call) {
+		restrictFileActivity(&notification)
+	}
+	return notification
+}
+
+// publicToolFields copies a call without initiator-only extensions. File receipts still
+// require viewer-specific authorization before being exposed to other readers.
+// publicToolFields копирует вызов без расширений инициатора. Квитанции чтения требуют
+// проверки прав конкретного читателя до выдачи другим пользователям.
+func publicToolFields(call *entity.RunToolCall) entity.RunToolCall {
 	notification := *call
 	notification.SafeParameters = maps.Clone(call.SafeParameters)
+	delete(notification.SafeParameters, catalogRequestKey)
 	delete(notification.SafeParameters, runtimecontract.UserActivityKey)
 	delete(notification.SafeParameters, "searchActivity")
 	delete(notification.SafeParameters, "workspaceActivity")
@@ -107,6 +120,9 @@ func toolNotification(call *entity.RunToolCall) entity.RunToolCall {
 // restrictActivityDetails работает после run.view до разделения обычной и отладочной проекций.
 // В том же снимке для каждого сотрудника на странице разрешается один набор действующих прав.
 func (repository *Repository) restrictActivityDetails(ctx context.Context, tx pgx.Tx, current scope, projectRef string, initiator bool, events []entity.RunEvent) error {
+	if err := projectFileActivity(ctx, tx, current, initiator, events); err != nil {
+		return err
+	}
 	grants := map[string][]runtimecontract.RunnerIntegrationGrant{}
 	var search searchActivityPage
 	var workspaceChecked, workspaceAllowed bool
@@ -117,10 +133,11 @@ func (repository *Repository) restrictActivityDetails(ctx context.Context, tx pg
 			continue
 		}
 		params := tool.SafeParameters
+		delete(params, catalogRequestKey)
 		_, hadDetails := params[runtimecontract.UserActivityKey]
 		if !initiator {
-			*tool = toolNotification(tool)
-			if hadDetails {
+			*tool = publicToolFields(tool)
+			if hadDetails && !fileReadHasReceipt(tool) {
 				tool.SafeParameters["activityRestricted"] = true
 			}
 			continue

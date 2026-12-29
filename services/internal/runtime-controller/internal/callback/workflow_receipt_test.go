@@ -129,7 +129,7 @@ func TestWorkflowCatalogReceiptRejectsForgedResultBeforeTerminalWrite(t *testing
 		t.Fatal("fixture decode")
 	}
 	for _, result := range []any{nil, value.wire, decoded, reconstructed, workflowCatalogToolResult{wire: value.wire}, string(wire)} {
-		if err := server.recordToolCall(t.Context(), input, "get_workflow_catalog", args, result, nil, json.RawMessage(`"forged"`), time.Millisecond); err == nil {
+		if _, err := server.recordToolCall(t.Context(), input, "get_workflow_catalog", args, result, nil, json.RawMessage(`"forged"`), time.Millisecond); err == nil {
 			t.Fatal("forged JSON acquired proof")
 		}
 	}
@@ -209,7 +209,7 @@ func TestWorkflowCatalogReceiptBindingAndMalformedClosedFailures(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			server, input, client, args, value := actualWorkflowReceipt(t, workflowModePublication)
 			mutate(&input, args, &value)
-			if err := server.recordToolCall(t.Context(), input, "get_workflow_catalog", args, value, nil, json.RawMessage(`"invalid"`), time.Millisecond); err == nil || len(client.activities) != 0 {
+			if _, err := server.recordToolCall(t.Context(), input, "get_workflow_catalog", args, value, nil, json.RawMessage(`"invalid"`), time.Millisecond); err == nil || len(client.activities) != 0 {
 				t.Fatal("bad proof wrote success")
 			}
 		})
@@ -256,6 +256,7 @@ func TestWorkflowCatalogReceiptNativePhasesAndUTF8EOF(t *testing.T) {
 					want = cp.RunToolCallState_RUN_TOOL_CALL_STATE_SUCCEEDED
 				}
 				expected := workflowCatalogSafeParameters(args)
+				expected["catalogRequestMAC"], _ = workflowCatalogRequestMAC(input, args)
 				encoded, _ := json.Marshal(expected)
 				var normalized map[string]any
 				_ = json.Unmarshal(encoded, &normalized)
@@ -307,10 +308,14 @@ func TestWorkflowCatalogReceiptInvalidInputAndHandlerFailureRemainFailed(t *test
 		params, _ := json.Marshal(map[string]any{"name": "get_workflow_catalog", "arguments": args})
 		recorder := httptest.NewRecorder()
 		server.callTool(recorder, httptest.NewRequest("POST", "/mcp", nil), mcpRequest{ID: json.RawMessage(`"failure"`), Params: params}, input)
-		if len(client.activities) != 2 || client.activities[0].State != cp.RunToolCallState_RUN_TOOL_CALL_STATE_RUNNING || client.activities[1].State != cp.RunToolCallState_RUN_TOOL_CALL_STATE_FAILED || client.activities[1].SafeResult != "TOOL_UNAVAILABLE" {
+		want := toolProjectionUnavailable
+		if invalidInput {
+			want = workflowCatalogInputInvalidCode
+		}
+		if len(client.activities) != 2 || client.activities[0].State != cp.RunToolCallState_RUN_TOOL_CALL_STATE_RUNNING || client.activities[1].State != cp.RunToolCallState_RUN_TOOL_CALL_STATE_FAILED || client.activities[1].SafeResult != want {
 			t.Fatal("failed handler acquired success metadata")
 		}
-		if invalidInput && len(client.activities[1].SafeParameters.AsMap()) != 0 {
+		if invalidInput && len(client.activities[1].SafeParameters.AsMap()) != 1 {
 			t.Fatal("invalid input was advertised as validated mode")
 		}
 		if safeToolCallResult("get_workflow_catalog", value, errors.New("PRIVATE_ERROR_CANARY")) != "TOOL_UNAVAILABLE" {

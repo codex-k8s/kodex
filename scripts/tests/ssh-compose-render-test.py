@@ -21,7 +21,7 @@ def run(arguments, root):
 
 
 def main():
-    """Материализует оба профиля и проверяет exact SSH egress и CP-only signing projection."""
+    """Проверяет в web-only точные адреса SSH и доступ к ключу подписи только у Control Plane."""
     root = Path(__file__).resolve().parents[2]
     components = json.loads((root / "tools/release/images.json").read_text())["images"]
     with tempfile.TemporaryDirectory(prefix="kodex-ssh-render-") as temporary:
@@ -86,7 +86,7 @@ def main():
             print("SSH Compose environment boundary passed:", profile, flush=True)
         if failures:
             raise RuntimeError("full environment render failed despite SSH boundary checks: " + " | ".join(failures))
-        print("SSH Compose full environment render passed for both profiles")
+        print("SSH Compose full environment render passed for web-only")
 
 
 if __name__ == "__main__":

@@ -10,8 +10,11 @@ import { AppProblem } from "@/shared/api/problem";
 
 const fetchAccessSubjects = vi.hoisted(() => vi.fn());
 const fetchAccessBindings = vi.hoisted(() => vi.fn());
+const removeAccessBinding = vi.hoisted(() => vi.fn());
 const fetchPlatformMemberships = vi.hoisted(() => vi.fn());
 const fetchProjectMemberships = vi.hoisted(() => vi.fn());
+const updatePlatformMembership = vi.hoisted(() => vi.fn());
+const revokePlatformMembership = vi.hoisted(() => vi.fn());
 const updateProjectMembership = vi.hoisted(() => vi.fn());
 const revokeProjectMembership = vi.hoisted(() => vi.fn());
 const fetchAccessRoles = vi.hoisted(() => vi.fn());
@@ -24,8 +27,11 @@ vi.mock("@/features/access/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/features/access/api")>()),
   fetchAccessSubjects,
   fetchAccessBindings,
+  removeAccessBinding,
   fetchPlatformMemberships,
   fetchProjectMemberships,
+  updatePlatformMembership,
+  revokePlatformMembership,
   updateProjectMembership,
   revokeProjectMembership,
   fetchAccessRoles,
@@ -108,7 +114,10 @@ describe("access store", () => {
     setActivePinia(createPinia());
     fetchAccessSubjects.mockReset();
     fetchAccessBindings.mockReset();
+    removeAccessBinding.mockReset();
     fetchPlatformMemberships.mockReset();
+    updatePlatformMembership.mockReset();
+    revokePlatformMembership.mockReset();
     fetchProjectMemberships.mockReset();
     fetchAccessRoles.mockReset();
     fetchAccessRoleVersions.mockReset();
@@ -160,6 +169,124 @@ describe("access store", () => {
 
     expect(store.subjects.map((item) => item.ref)).toEqual(["subject_new"]);
     expect(store.loading.subjects).toBe(false);
+  });
+
+  it.each([false, true])(
+    "после нового снимка отбрасывает запоздалый список ролей и участников (догрузка %s)",
+    async (append) => {
+      const store = useAccessStore();
+      const direct: AccessBinding = {
+        ...accessBinding("owner"),
+        scope: { kind: "ORGANIZATION" },
+      };
+      const throughGroup: AccessBinding = {
+        ...direct,
+        ref: "independent",
+        subject: { ...subject("group"), kind: "OIDC_GROUP" },
+      };
+      const delayed = deferred<{
+        items: AccessBinding[];
+        nextPageToken: string;
+      }>();
+      const users = deferred<{ items: ReturnType<typeof subject>[] }>();
+      fetchAccessBindings.mockReturnValueOnce(delayed.promise);
+      fetchAccessSubjects.mockReturnValueOnce(users.promise);
+      store.bindingNextPageToken = "old";
+      store.subjectNextPageToken = "old";
+      const previous = store.loadBindings({}, append);
+      const previousUsers = store.loadSubjects("", undefined, append);
+      const disabled = { ...direct.subject, active: false };
+      store.applySnapshot({
+        permissions: [],
+        subjects: [disabled],
+        groups: [],
+        roles: [],
+        bindings: [throughGroup],
+        projectMemberships: [],
+        bindingNextPageToken: "fresh",
+        subjectNextPageToken: "fresh",
+      });
+      delayed.resolve({ items: [direct], nextPageToken: "old-more" });
+      users.resolve({ items: [subject(direct.subject.ref)] });
+      await Promise.all([previous, previousUsers]);
+      expect(store.bindings).toEqual([throughGroup]);
+      expect(store.bindingNextPageToken).toBe("fresh");
+      expect(store.subjects).toEqual([disabled]);
+      expect(store.subjectNextPageToken).toBe("fresh");
+      fetchAccessBindings.mockResolvedValueOnce({
+        items: [accessBinding("more")],
+      });
+      await store.loadBindings({}, true);
+      expect(fetchAccessBindings).toHaveBeenLastCalledWith({
+        pageToken: "fresh",
+        pageSize: 20,
+      });
+      expect(store.bindings).toEqual([throughGroup, accessBinding("more")]);
+    },
+  );
+
+  it("повторяет незавершённый поиск после нового снимка с первой страницы", async () => {
+    const store = useAccessStore();
+    const delayed = deferred<{ items: ReturnType<typeof subject>[] }>();
+    store.subjectNextPageToken = "old";
+    fetchAccessSubjects
+      .mockReturnValueOnce(delayed.promise)
+      .mockResolvedValueOnce({ items: [subject("fresh")] });
+    const previous = store.loadSubjects("пользователь", "USER", true, 50);
+    store.applySnapshot({
+      permissions: [],
+      subjects: [subject("other")],
+      groups: [],
+      roles: [],
+      bindings: [],
+      projectMemberships: [],
+    });
+    delayed.resolve({ items: [subject("obsolete")] });
+    await previous;
+    expect(fetchAccessSubjects).toHaveBeenCalledTimes(2);
+    expect(fetchAccessSubjects).toHaveBeenLastCalledWith({
+      query: "пользователь",
+      kind: "USER",
+      pageSize: 50,
+      pageToken: undefined,
+    });
+    expect(store.subjects).toEqual([subject("fresh")]);
+    expect(store.loading.subjects).toBe(false);
+  });
+
+  it("не возвращает прямую роль из старого чтения после квитанции отзыва", async () => {
+    const store = useAccessStore();
+    const direct = accessBinding("owner");
+    const revoked = { ...direct, version: 2, state: "REVOKED" };
+    const delayed = deferred<{ items: AccessBinding[] }>();
+    fetchAccessBindings.mockReturnValueOnce(delayed.promise);
+    const previous = store.loadBindings();
+    removeAccessBinding.mockResolvedValueOnce(revoked);
+    await store.revokeBinding(direct);
+    delayed.resolve({ items: [direct] });
+    await previous;
+    expect(store.bindings).toEqual([revoked]);
+    expect(store.loading.bindings).toBe(false);
+  });
+
+  it("не начинает чтение прежнего проекта после смены области во время запроса членства", async () => {
+    const store = useAccessStore();
+    const delayed = deferred<{ items: Membership[]; nextActions: [] }>();
+    fetchPlatformMemberships.mockReturnValueOnce(delayed.promise);
+    const previous = store.loadMembershipPresentation("old");
+    store.applySnapshot({
+      permissions: [],
+      subjects: [],
+      groups: [],
+      roles: [],
+      bindings: [],
+      projectMemberships: [],
+      scopeProjectRef: "new",
+    });
+    delayed.resolve({ items: [], nextActions: [] });
+    await previous;
+    expect(fetchProjectMemberships).not.toHaveBeenCalled();
+    expect(store.realtimeScopeKey).toBe("new");
   });
 
   it("сохраняет forbidden как явное состояние сценария", async () => {
@@ -258,6 +385,79 @@ describe("access store", () => {
       "subject_selected",
     );
     expect(store.projectMemberships).toEqual([first, selected]);
+  });
+
+  it("не возвращает старую платформенную роль после восстановления и повторного отзыва членства", async () => {
+    const store = useAccessStore();
+    const member: Membership = {
+      ref: "membership_platform",
+      version: 1,
+      active: false,
+      user: subject("subject_sales"),
+      platformRole: "MEMBER",
+      permissions: [],
+      nextActions: ["EDIT"],
+    };
+    const restored = { ...member, version: 2, active: true };
+    const suspended = { ...member, version: 3 };
+    const assignment: AccessBinding = {
+      ...accessBinding(member.ref),
+      version: 2,
+      managementKind: "PLATFORM_MEMBERSHIP",
+      scope: { kind: "ORGANIZATION" },
+    };
+    const direct = accessBinding("direct");
+    const project = {
+      ...accessBinding("project"),
+      managementKind: "PROJECT_MEMBERSHIP" as const,
+    };
+    const shared = {
+      projects: [],
+      integrations: [],
+      platformMemberships: [restored],
+      platformMembershipActions: [],
+    };
+    const snapshot = {
+      permissions: [],
+      groups: [],
+      subjects: [assignment.subject],
+      roles: [],
+      projectMemberships: [],
+      bindings: [assignment, direct, project],
+    };
+    store.platformMemberships = [member];
+    store.bindings = [direct];
+    updatePlatformMembership.mockResolvedValueOnce(restored);
+    await store.updatePlatformMembership(member, {
+      platformRole: "MEMBER",
+      active: true,
+    });
+    fetchAccessBindings.mockResolvedValueOnce({ items: snapshot.bindings });
+    await store.loadBindings();
+    expect(store.bindings).toEqual(snapshot.bindings);
+    const stale = deferred<{ items: AccessBinding[] }>();
+    fetchAccessBindings.mockReturnValueOnce(stale.promise);
+    const late = store.loadBindings();
+    revokePlatformMembership.mockResolvedValueOnce(suspended);
+    await store.revokePlatformMembership(restored);
+    expect(store.bindings).toEqual([direct]);
+    stale.resolve({ items: snapshot.bindings });
+    await late;
+    store.applySharedSnapshot(shared);
+    store.applySnapshot(snapshot);
+    expect(store.platformMemberships).toEqual([suspended]);
+    expect(store.bindings).toEqual([direct]);
+    fetchAccessBindings.mockRejectedValueOnce(
+      new AppProblem({
+        kind: "forbidden",
+        status: 403,
+        code: "FORBIDDEN",
+        retryable: false,
+      }),
+    );
+    await store.loadBindings();
+    expect(store.problems.bindings?.kind).toBe("forbidden");
+    expect(store.bindings).toEqual([direct]);
   });
 
   it("после изменения и отзыва членства сохраняет серверную версию в read model", async () => {

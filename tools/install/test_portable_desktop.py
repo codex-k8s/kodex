@@ -1,5 +1,6 @@
 """Операторский мастер до запуска Control Center использует проверки существующей поставки."""
 
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -7,9 +8,18 @@ from unittest.mock import patch
 
 import portable_desktop as desktop
 import portable_wizard as wizard
+from test_portable_gui import NetworkTools
 
 
 class DesktopTest(unittest.TestCase):
+    def test_base_desktop_without_kubernetes_panel(self):
+        import subprocess
+        import sys
+        # Панель передачи ключей не входит в изолированное окружение каталога резервных копий.
+        subprocess.run([sys.executable, "-B", "-c",
+                        "import sys; sys.modules['portable_kubernetes'] = None; import portable_desktop"],
+                       cwd=Path(__file__).parent, check=True, timeout=15)
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -210,17 +220,36 @@ class DesktopTest(unittest.TestCase):
 
         folder = self.state / ('provider-routes-' + wizard.checksum(b'fixture')[:16])
         folder.mkdir(mode=0o700)
-        response = subprocess.CompletedProcess([], 0, stdout=b'active\n')
-        with patch.object(routes, 'command', return_value=response) as control, patch.object(routes.time, 'time', return_value=500):
+        token = 'a' * 32
+        source = 'b' * 40
+        response = subprocess.CompletedProcess([], 0, stdout=(
+            'LoadState=loaded\nActiveState=active\nInvocationID=' + token + '\n').encode())
+        def reply(args):
+            if args[0] == 'git':
+                return subprocess.CompletedProcess(args, 0, stdout=source.encode())
+            return response
+
+        with patch.object(routes, 'command', side_effect=reply) as control, patch.object(
+            routes.time, 'time', return_value=500
+        ), patch('provider_catalog_rollout.source_identity', return_value=source):
             self.assertIn('первой проверки', routes.service('routes-status', self.fields))
             status = folder / 'status.json'
-            wizard.write_json(status, dict(step='PUBLISHED', updated=100))
-            self.assertIn('свежего подтверждения нет', routes.service('routes-status', self.fields))
-            wizard.write_json(status, dict(step='PUBLISHED', updated=499), replace=True)
+            record = dict(step='PUBLISHED', updated=499, invocation=token, source=source)
+            wizard.write_json(status, record)
             self.assertEqual(routes.service('routes-status', self.fields), routes.HELP['PUBLISHED'])
-            wizard.write_json(status, dict(step='PRIVATE', updated=499), replace=True)
+            for change in (dict(updated=100), dict(updated=501), dict(updated=True), dict(invocation='c'*32),
+                           dict(source='c'*40), dict(invocation=None), dict(updated='PRIVATE')):
+                wizard.write_json(status, record | change, replace=True)
+                self.assertIn('свежего подтверждения нет', routes.service('routes-status', self.fields))
+            wizard.write_json(status, record | dict(step='PRIVATE'), replace=True)
             self.assertNotIn('PRIVATE', routes.service('routes-status', self.fields))
-            self.assertEqual(control.call_args.args[0], ['systemctl', '--user', 'is-active', routes.unit_name(folder, 'fixture')])
+            self.assertIn('--property=InvocationID', control.call_args.args[0])
+            self.assertEqual(control.call_args.args[0][-1], routes.unit_name(folder, 'fixture'))
+            wizard.write_json(status, record, replace=True)
+            changed = subprocess.CompletedProcess([], 0, stdout=response.stdout.replace(token.encode(), b'c'*32))
+            with patch.object(routes, 'command', side_effect=[response, reply(['git']), changed]):
+                with self.assertRaisesRegex(wizard.Rejected, 'ROUTE_SERVICE_UNAVAILABLE'):
+                    routes.service('routes-status', self.fields)
             status.chmod(0o644)
             with self.assertRaises(wizard.Rejected):
                 routes.service('routes-status', self.fields)
@@ -240,9 +269,31 @@ class DesktopTest(unittest.TestCase):
 
 
 class RestoreTargetsDesktopTest(unittest.TestCase):
-    def run_hidden(self, loop):
-        import os
+    @unittest.skipUnless(os.environ.get("DISPLAY"), "Xvfb required")
+    def test_equivalence_restores_umask(self):
+        previous = os.umask(0o077)
+        self.addCleanup(os.umask, previous)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for mask, failure in ((0o022, False), (0o077, False), (0o027, True)):
+                with self.subTest(mask=oct(mask), failure=failure):
+                    def exercise(*_):
+                        private = root / str(mask)
+                        private.touch()
+                        self.assertEqual(private.stat().st_mode & 0o777, 0o600)
+                        if failure:
+                            raise RuntimeError("Synthetic GUI failure")
 
+                    os.umask(mask)
+                    if failure:
+                        with self.assertRaisesRegex(RuntimeError, "Synthetic GUI failure"):
+                            NetworkTools.in_desktop(self, exercise)
+                    else:
+                        NetworkTools.in_desktop(self, exercise)
+                    self.assertEqual(os.umask(0o077), mask)
+                    self.assertEqual(root.stat().st_mode & 0o777, 0o700)
+
+    def run_hidden(self, loop):
         try:
             import tkinter as tk
             from tkinter import filedialog, messagebox, ttk
@@ -276,6 +327,44 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
         with patch.object(tk.Tk, '__init__', hidden), patch.object(
                 tk.Tk, 'mainloop', lambda root: loop(root, children, ttk, filedialog, messagebox)):
             desktop.main()
+
+    def test_notebook_reserves_each_page_height_including_initial_tab(self):
+        def loop(root, children, ttk, filedialog, messagebox):
+            tabs = next(item for item in children(root) if isinstance(item, ttk.Notebook))
+            root.update()
+            for page in tabs.winfo_children():
+                tabs.select(page)
+                root.update()
+                self.assertGreater(page.winfo_reqheight(), 1)
+                self.assertEqual(int(tabs.cget("height")), page.winfo_reqheight(), tabs.tab(page, "text"))
+
+        self.run_hidden(loop)
+
+    def test_operator_diagnostics_use_current_target_and_only_the_selected_panel(self):
+        def loop(root, children, ttk, filedialog, messagebox):
+            tabs = next(item for item in children(root) if isinstance(item, ttk.Notebook))
+            pages = {tabs.tab(item, "text"): item for item in tabs.winfo_children()}
+            entries = {item.grid_info()["row"]: item for item in pages["Установка"].winfo_children()
+                       if isinstance(item, ttk.Entry)}
+            for row, value in ((3, "k3d-kodex"), (4, "/private/config")):
+                entries[row].delete(0, "end")
+                entries[row].insert(0, value)
+            page = pages["Доступность"]
+            tabs.select(page)
+            root.update()
+            buttons = {item.cget("text"): item for item in children(page) if isinstance(item, ttk.Button)}
+            with patch("portable_session_watch.SessionWatchPanel") as archive, patch(
+                    "portable_image_evidence.ImageEvidencePanel") as scanner:
+                buttons["Проверить архив сессии…"].invoke()
+                archive.assert_called_once_with(root, "k3d-kodex", "/private/config")
+                scanner.assert_not_called()
+                entries[3].delete(0, "end")
+                entries[3].insert(0, "unrelated")
+                buttons["Сверить отчёт сканера…"].invoke()
+                scanner.assert_called_once_with(root, "unrelated", "/private/config")
+                archive.assert_called_once()
+
+        self.run_hidden(loop)
 
     def test_local_deployment_editor_validates_before_comparison(self):
         import time
@@ -472,9 +561,9 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
             with patch.object(messagebox, "showinfo") as popup:
                 click(steps)
                 message = popup.call_args.kwargs["detail"]
-                self.assertIn("Число промежуточных выпусков — 13", popup.call_args.args[1])
+                self.assertIn("Число промежуточных выпусков — 14", popup.call_args.args[1])
                 self.assertIn("Не включайте обслуживание", popup.call_args.args[1])
-                for text in ("20261214000100", "20261224000200", "Переходов по каталогу · 14",
+                for text in ("20261214000100", "20261229000100", "Переходов по каталогу · 15",
                              "125 → 127", "127 → 128", "128 → 129", "129 → 130", "Пробное восстановление"):
                     self.assertIn(text, message)
             for row in (5, 6, 7):

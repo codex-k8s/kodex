@@ -1,5 +1,5 @@
 import { createPinia } from "pinia";
-import { createApp } from "vue";
+import { createApp, watch } from "vue";
 
 import App from "@/App.vue";
 import { i18n } from "@/app/i18n";
@@ -41,12 +41,19 @@ async function bootstrap(): Promise<void> {
   app.use(i18n);
   const session = useSessionStore(pinia);
   installSessionGuard(router, session);
-  setUnauthorizedHandler(() => {
-    session.invalidate();
-    useRealtimeStore(pinia).closeAll();
-    useAccessStore(pinia).clearOwnerState();
-    usePlatformStore(pinia).clearOwnerState();
-  });
+  // Оболочка могла закрыться ещё до отзыва доступа, например при
+  // недоступности проверки режима просмотра от имени участника.
+  watch(
+    () => session.phase,
+    (phase, previous) => {
+      if (phase !== "unauthenticated" && previous !== "authenticated") return;
+      useRealtimeStore(pinia).closeAll();
+      useAccessStore(pinia).clearOwnerState();
+      usePlatformStore(pinia).clearOwnerState();
+    },
+    { flush: "sync" },
+  );
+  setUnauthorizedHandler(() => session.invalidate());
   app.use(router);
   app.mount("#app");
   if ("serviceWorker" in navigator && import.meta.env.PROD) {

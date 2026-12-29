@@ -7288,7 +7288,7 @@ func testDirectRunLifecycle(t *testing.T, ctx context.Context, repository *Repos
 		t.Fatalf("create lifecycle agent: result=%#v err=%v", agent.Agent, err)
 	}
 	uploaded, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: "artifact-upload-1"}, platformrepo.ArtifactUpload{
-		ProjectRef: project.Project.Ref, FileName: "support-policy.md", MediaType: "application/octet-stream",
+		ProjectRef: project.Project.Ref, FolderPath: "/projects/" + project.Project.Ref + "/files", FileName: "support-policy.md", MediaType: "application/octet-stream",
 		SizeBytes: int64(len("# Support policy\n")), Reader: strings.NewReader("# Support policy\n"),
 	})
 	if err != nil || uploaded.ScanState != "CLEAN" || uploaded.MediaType != "text/markdown" || uploaded.Revision != 1 || uploaded.Source != "CONTROL_CENTER" {
@@ -7410,7 +7410,7 @@ func testDirectRunLifecycle(t *testing.T, ctx context.Context, repository *Repos
 		t.Fatalf("agent workspace source projection: total=%d err=%v", workspaceTotal, err)
 	}
 	secondRevision, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: "artifact-upload-2"}, platformrepo.ArtifactUpload{
-		ProjectRef: project.Project.Ref, FileName: "support-policy.md", MediaType: "text/markdown",
+		ProjectRef: project.Project.Ref, FolderPath: "/projects/" + project.Project.Ref + "/files", FileName: "support-policy.md", MediaType: "text/markdown",
 		SizeBytes: int64(len("# Updated policy\n")), Reader: strings.NewReader("# Updated policy\n"),
 	})
 	if err != nil || secondRevision.Revision != 2 {

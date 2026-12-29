@@ -513,19 +513,15 @@ function validDelegationRetry(
     !root ||
     !a ||
     !b ||
-    a.ref === b.ref ||
     root.ref !== graph.runRef ||
     root.rootRunRef !== graph.runRef ||
     edge.runRef !== root.ref ||
-    root.target.type !== "AGENT" ||
-    a.agentRef !== root.target.ref ||
-    b.agentRef !== a.agentRef ||
-    a.runRef !== root.ref ||
+    !b.agentRef ||
     b.runRef !== root.ref ||
     !previous.agentRef ||
     previous.agentRef !== next.agentRef ||
-    previous.state !== "FAILED" ||
-    prior.state !== "FAILED" ||
+    !Number.isSafeInteger(prior.attempt) ||
+    !Number.isSafeInteger(fresh.attempt) ||
     prior.attempt < 1 ||
     fresh.attempt !== prior.attempt + 1 ||
     fresh.retryOfRunRef !== prior.ref ||
@@ -545,6 +541,23 @@ function validDelegationRetry(
     )
       return false;
   }
+  if (root.target.type === "WORKFLOW") {
+    return (
+      prior.state === "SUCCEEDED" &&
+      previous.state === "SUCCEEDED" &&
+      validWorkflowReworkLinks(graph, nodes, previous, next, b)
+    );
+  }
+  if (
+    root.target.type !== "AGENT" ||
+    a.ref === b.ref ||
+    a.agentRef !== root.target.ref ||
+    b.agentRef !== a.agentRef ||
+    a.runRef !== root.ref ||
+    previous.state !== "FAILED" ||
+    prior.state !== "FAILED"
+  )
+    return false;
   const unique = (type: RunEdge["type"], from: RunNode, to: RunNode) =>
     graph.edges.filter(
       (item) =>
@@ -559,4 +572,102 @@ function validDelegationRetry(
     unique("CONTINUES", a, b) &&
     unique("DELEGATED_TO", b, next)
   );
+}
+
+// Решение, версию процесса и этап уже сверил Control Plane. Для показа проверяем
+// завершённое ожидание и те же видимые связи, что и при проекции в шлюзе.
+function validWorkflowReworkLinks(
+  graph: RunGraph,
+  nodes: ReadonlyMap<string, RunNode>,
+  previous: RunNode,
+  next: RunNode,
+  coordinator: RunNode,
+): boolean {
+  if (
+    !Number.isSafeInteger(previous.attempt) ||
+    previous.attempt < 1 ||
+    next.attempt !== previous.attempt + 1 ||
+    previous.workflowResults?.length ||
+    next.workflowResults?.length
+  )
+    return false;
+  const incoming = new Map<string, RunEdge | null>(),
+    outgoing = new Map<string, RunEdge | null>();
+  let gates = 0;
+  for (const edge of graph.edges) {
+    const from = edge.sourceNodeRef,
+      to = edge.targetNodeRef;
+    if (edge.type === "WAITING_FOR" && from === previous.ref) {
+      const gate = nodes.get(to);
+      if (
+        edge.runRef !== graph.runRef ||
+        gate?.type !== "HUMAN_GATE" ||
+        gate.state !== "SUCCEEDED" ||
+        gate.runRef !== previous.runRef ||
+        gate.parentNodeRef !== from
+      )
+        return false;
+      gates++;
+    } else if (
+      edge.type === "CONTINUES" &&
+      nodes.get(from)?.runRef === nodes.get(to)?.runRef
+    ) {
+      incoming.set(to, incoming.has(to) ? null : edge);
+      outgoing.set(from, outgoing.has(from) ? null : edge);
+    }
+  }
+  if (gates !== 1) return false;
+  function trace(node: RunNode, stop?: string): RunNode | undefined {
+    for (let depth = 0; depth < nodes.size; depth++) {
+      if (node.ref === stop) return node;
+      const edge = incoming.get(node.ref);
+      if (edge === undefined && stop === undefined) return node;
+      const parent = nodes.get(node.parentNodeRef ?? "");
+      if (
+        !edge ||
+        edge.runRef !== graph.runRef ||
+        !parent ||
+        edge.sourceNodeRef !== parent.ref ||
+        outgoing.get(parent.ref) !== edge ||
+        parent.type !== "AGENT_EXECUTION" ||
+        parent.state !== "SUCCEEDED" ||
+        parent.runRef !== node.runRef ||
+        parent.agentRef !== node.agentRef ||
+        !Number.isSafeInteger(parent.attempt) ||
+        parent.attempt < 1 ||
+        node.attempt !== parent.attempt + 1
+      )
+        return;
+      node = parent;
+    }
+    return;
+  }
+  const first = trace(previous);
+  const parent = nodes.get(first?.parentNodeRef ?? "");
+  if (
+    !first ||
+    !parent ||
+    parent.runRef !== graph.runRef ||
+    parent.agentRef !== coordinator.agentRef ||
+    !trace(coordinator, parent.ref)
+  )
+    return false;
+  function paired(agent: RunNode, child: RunNode) {
+    const sends = graph.edges.filter(
+      (e) => e.type === "DELEGATED_TO" && e.targetNodeRef === child.ref,
+    );
+    const callbacks = graph.edges.filter(
+      (e) => e.type === "CALLBACK_TO" && e.sourceNodeRef === child.ref,
+    );
+    return (
+      agent.childRunRefs.filter((ref) => ref === child.runRef).length === 1 &&
+      sends.length === 1 &&
+      sends[0]?.runRef === graph.runRef &&
+      sends[0].sourceNodeRef === agent.ref &&
+      callbacks.length === 1 &&
+      callbacks[0]?.runRef === graph.runRef &&
+      callbacks[0].targetNodeRef === agent.ref
+    );
+  }
+  return paired(parent, first) && paired(coordinator, next);
 }

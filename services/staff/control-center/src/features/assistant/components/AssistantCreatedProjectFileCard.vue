@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref } from "vue";
 
 import { assistantCreatedProjectFileTarget } from "@/features/assistant/model";
+import { watchAssistantReadback } from "@/features/assistant/readback-lifecycle";
 import { requestSignal } from "@/shared/api/client";
 import { getArtifact } from "@/shared/api/generated/openapi/sdk.gen";
 import type {
@@ -18,48 +19,27 @@ const target = computed(() =>
 const artifact = ref<Artifact>();
 const loading = ref(false);
 const problem = ref(false);
-let refresh: (() => Promise<void>) | undefined;
-
-watch(
-  target,
-  (value, _previous, onCleanup) => {
+const refresh = watchAssistantReadback(target, {
+  loading,
+  problem,
+  reset: () => {
     artifact.value = undefined;
-    problem.value = false;
-    if (!value) return;
-    const controller = new AbortController();
-    onCleanup(() => {
-      controller.abort();
-      refresh = undefined;
-    });
-    refresh = async () => {
-      loading.value = true;
-      try {
-        const next = (
-          await unwrap(
-            getArtifact({
-              path: { artifactRef: value.artifactRef },
-              signal: requestSignal(controller.signal),
-            }),
-          )
-        ).data;
-        if (controller.signal.aborted) return;
-        if (
-          next.ref !== value.artifactRef ||
-          next.projectRef !== value.projectRef
-        )
-          throw new Error("Assistant file readback mismatch");
-        artifact.value = next;
-        problem.value = false;
-      } catch {
-        if (!controller.signal.aborted) problem.value = true;
-      } finally {
-        if (!controller.signal.aborted) loading.value = false;
-      }
-    };
-    void refresh();
   },
-  { immediate: true },
-);
+  read: async (value, signal) =>
+    (
+      await unwrap(
+        getArtifact({
+          path: { artifactRef: value.artifactRef },
+          signal: requestSignal(signal),
+        }),
+      )
+    ).data,
+  apply: (value, next) => {
+    if (next.ref !== value.artifactRef || next.projectRef !== value.projectRef)
+      throw new Error("Assistant file readback mismatch");
+    artifact.value = next;
+  },
+});
 </script>
 
 <template>
@@ -83,7 +63,7 @@ watch(
         class="button"
         type="button"
         :disabled="loading"
-        @click="refresh?.()"
+        @click="refresh()"
       >
         {{ $t("common.refresh") }}
       </button>

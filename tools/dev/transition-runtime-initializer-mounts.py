@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 NAME = "runtime-role-pod-exact-secret-projection"
 POLICY_PATH = "deploy/k8s/base/runtime-controller/runtime-materialization-admission.yaml"
 QUERY_PATH = "tools/dev/supply-chain-owner-readback.sql"
-QUERY_SHA = "9c147119d49fbf24279ef52affecd9fcd3a9bdc113665bc804a7cb80c6e36ec4"
+QUERY_SHA = "7d1980b090466424662b6c524fb43ecb79be70748274b9f1f787b209503e3663"
 SHARED = "runtime environment volumes must have exact shared driver and executor mounts"
 NEW_SHARED = "runtime environment volumes must have exact shared initializer driver and executor mounts"
 AUTHORITY = "managed role Pod authority mount boundary is invalid"
@@ -153,12 +153,16 @@ def guards():
         "configUID": config["metadata"]["uid"], "configSHA256": fingerprint(config["data"]), "controllerUID": controller["metadata"]["uid"], "controllerSpecSHA256": fingerprint(controller["spec"]), "promotedArtifactCount": owner["promotedArtifactCount"], "promotedPinsSHA256": owner["promotedPinsSHA256"]}
 
 
-def private_read(path):
+def private_read(path, expected=None):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
         require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_mode & 0o777 == 0o600 and info.st_nlink == 1 and 0 < info.st_size < 2 << 20, "PRIVATE_INPUT_REQUIRED")
-        return json.load(os.fdopen(fd, "r", closefd=False))
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            raw = stream.read(2 << 20)
+        require(len(raw) == info.st_size and (expected is None or hashlib.sha256(raw).hexdigest() == expected),
+                "PLAN_BYTES_CHANGED")
+        return json.loads(raw)
     finally:
         os.close(fd)
 
@@ -184,7 +188,18 @@ def main():
     parser.add_argument("--plan", required=True)
     parser.add_argument("--evidence")
     parser.add_argument("--confirm")
+    parser.add_argument("--reviewed-plan-sha256")
+    parser.add_argument("--sealed-kubeconfig")
     args = parser.parse_args()
+    if args.sealed_kubeconfig:
+        connection = private_read(args.sealed_kubeconfig)
+        require(connection["current-context"] == "k3d-kodex" and len(connection["clusters"]) == 1 and
+                re.fullmatch(r"https://127\.0\.0\.1:[0-9]{1,5}", connection["clusters"][0]["cluster"]["server"]) and
+                not connection["clusters"][0]["cluster"].get("insecure-skip-tls-verify") and
+                all("exec" not in row["user"] and "auth-provider" not in row["user"] for row in connection["users"]),
+                "SEALED_LOCAL_CONNECTION_REQUIRED")
+        ENV["KUBECONFIG"] = args.sealed_kubeconfig
+        require(args.command == "plan" or args.reviewed_plan_sha256, "REVIEWED_PLAN_REQUIRED")
     require(all(re.fullmatch(r"[a-f0-9]{40}", x) for x in (args.source_revision, args.previous_revision)), "EXACT_REVISION_REQUIRED")
     require(run("git", ["rev-parse", "HEAD"]).decode().strip() == args.source_revision and run("git", ["status", "--porcelain"]).strip() == b"", "CLEAN_SOURCE_REQUIRED")
     run("git", ["merge-base", "--is-ancestor", args.previous_revision, args.source_revision])
@@ -198,9 +213,9 @@ def main():
         compiled(current)
         private_write(args.plan, {"version": 1, "kind": "LOCAL_INITIALIZER_MOUNTS", "sourceRevision": args.source_revision, "previousRevision": args.previous_revision, "policyUID": current["metadata"]["uid"], "resourceVersion": current["metadata"]["resourceVersion"], "beforeSHA256": fingerprint(canonical(before)), "afterSHA256": fingerprint(canonical(after)), "guards": current_guards})
         return {"status": "PLANNED", "sourceRevision": args.source_revision, "guards": current_guards}
-    plan = private_read(args.plan)
+    plan = private_read(args.plan, args.reviewed_plan_sha256)
     require(set(plan) == {"version", "kind", "sourceRevision", "previousRevision", "policyUID", "resourceVersion", "beforeSHA256", "afterSHA256", "guards"} and plan["version"] == 1 and plan["kind"] == "LOCAL_INITIALIZER_MOUNTS", "CLOSED_PLAN_REQUIRED")
-    require(plan["sourceRevision"] == args.source_revision and plan["previousRevision"] == args.previous_revision and plan["policyUID"] == current["metadata"]["uid"] and plan["guards"] == current_guards and plan["afterSHA256"] == fingerprint(canonical(after)), "PLAN_PINS_CHANGED")
+    require(plan["sourceRevision"] == args.source_revision and plan["previousRevision"] == args.previous_revision and plan["policyUID"] == current["metadata"]["uid"] and plan["guards"] == current_guards and plan["beforeSHA256"] == fingerprint(canonical(before)) and plan["afterSHA256"] == fingerprint(canonical(after)), "PLAN_PINS_CHANGED")
     if args.command == "apply":
         require(args.confirm == "APPLY-LOCAL-INITIALIZER-MOUNTS" and args.evidence and current["metadata"]["resourceVersion"] == plan["resourceVersion"] and fingerprint(canonical(current["spec"])) == plan["beforeSHA256"], "EXACT_APPLY_REQUIRED")
         patch = [{"op": "test", "path": "/metadata/uid", "value": plan["policyUID"]}, {"op": "test", "path": "/metadata/resourceVersion", "value": plan["resourceVersion"]}]

@@ -24,7 +24,9 @@ import AsyncState from "@/shared/ui/AsyncState.vue";
 import PageFrame from "@/shared/ui/PageFrame.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
+import { useServerMessage } from "@/shared/ui/server-message";
 
+const serverMessage = useServerMessage();
 const platform = usePlatformStore();
 const realtime = useRealtimeStore();
 const observedReleaseUpdate = ref<ReleaseUpdateStatus | null>();
@@ -257,10 +259,10 @@ watch(
                 <tbody>
                   <tr v-for="incident in state.incidents" :key="incident.ref">
                     <td :data-label="$t('common.description')">
-                      <strong>{{ incident.safeSummary }}</strong>
+                      <strong>{{ serverMessage(incident.safeSummary) }}</strong>
                     </td>
                     <td :data-label="$t('administration.nextStep')">
-                      {{ incident.safeNextStep }}
+                      {{ serverMessage(incident.safeNextStep) }}
                     </td>
                     <td :data-label="$t('common.status')">
                       <StatusBadge :state="incident.state" />

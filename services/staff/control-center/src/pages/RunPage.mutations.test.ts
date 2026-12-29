@@ -112,21 +112,41 @@ async function page(
     organizationRef: "org_synthetic",
     currentUser: { ref: "usr_synthetic", displayName: "Owner" },
   } as NonNullable<typeof platform.bootstrap>;
-  const run = {
+  const run: Run = {
     ref: "run_one",
     rootRunRef: "run_one",
     projectRef: "project_one",
     sessionRef: "session_one",
     version: 1,
+    artifactRefs: [],
     target: {
       type: "AGENT",
       ref: "agent_one",
       displayName: "Agent",
       version: 1,
     },
+    title: "Приёмка",
+    titleSource: "USER_EDITED",
+    activitySummary: "",
+    source: "CONTROL_CENTER",
+    initiator: { ref: "usr_synthetic", displayName: "Owner" },
+    attempt: 1,
+    graphRevision: 1,
+    lastEventSequence: 0,
+    gateRefs: [],
+    createdAt: "2026-10-06T00:00:00Z",
+    usage: {
+      totalTokens: 0,
+      inputTokens: 0,
+      cachedInputTokens: 0,
+      cacheWriteInputTokens: 0,
+      outputTokens: 0,
+      reasoningOutputTokens: 0,
+      modelContextWindow: 0,
+    },
     state: runState,
     nextActions: ["ADD_TURN"],
-  } as Run;
+  };
   platform.projects.project_one = {
     ref: "project_one",
     nextActions: ["OPEN", "CREATE_RUN"],
@@ -137,6 +157,14 @@ async function page(
     nextActions: ["OPEN", "LAUNCH"],
   } as (typeof platform.agents)[string];
   platform.runs[run.ref] = run;
+  // Для действий нужен снимок точного маршрута, одной строки каталога недостаточно.
+  platform.graphs[run.ref] = {
+    runRef: run.ref,
+    revision: 1,
+    sequence: 0,
+    nodes: [],
+    edges: [],
+  };
   readLogicalChat.mockReset().mockResolvedValue({
     work: {
       rootRunRef: run.ref,
@@ -260,7 +288,9 @@ it.each([true, false])(
             executionRootRefs: [run.ref],
             sessions: [],
           },
-          executions: [{ run, graph: { nodes: [] }, events: [] }],
+          executions: [
+            { run, graph: { runRef: run.ref, nodes: [] }, events: [] },
+          ],
         });
       },
     });

@@ -7,6 +7,7 @@ import (
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/providerfinancewire"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/modelcatalog"
 	scheduleservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/schedule"
@@ -111,10 +112,11 @@ func castProviderDefinition(value entity.ProviderDefinition) *controlplanev1.Pro
 		ReadinessBlockers: value.ReadinessBlockers,
 	}
 	if profile := value.ModelProvider; profile != nil {
+		result.LocalHttp = runtimecontract.IsLocalModelProviderURL(profile.BaseURL)
 		result.ManagedBy = profile.ManagedBy
 		result.SourceRevision = profile.SourceRevision
 		result.EngineVersion = profile.EngineVersion
-		result.RuntimePolicies = castModelExecutionPolicies(*profile)
+		result.RuntimePolicies = castModelExecutionPolicies(*profile, value.Models)
 		result.ModelProbeAvailable = value.Available && profile.DefinitionKey() == value.Key && profile.ModelProbeLimitField() != ""
 		if value.Available && profile.DefinitionKey() == value.Key {
 			result.RegistrationSha256 = modelcatalog.RegistrationSHA256(*profile)
@@ -175,6 +177,8 @@ func castModelCapability(value entity.ModelCapability) *controlplanev1.ModelCapa
 	return &controlplanev1.ModelCapability{Id: value.ID, ProviderDefinitionKey: value.ProviderDefinitionKey,
 		ReasoningEfforts: value.ReasoningEfforts, DefaultReasoningEffort: value.DefaultReasoningEffort,
 		Available: value.Available, EligibleProviderAccountRefs: value.EligibleProviderAccountRefs,
+		ContextWindowTokens: value.ContextWindowTokens, MaximumOutputTokens: value.MaximumOutputTokens,
+		InputModalities: value.InputModalities, OutputModalities: value.OutputModalities,
 		ReadinessBlockers: value.ReadinessBlockers}
 }
 

@@ -163,6 +163,9 @@ func (repository *Repository) ClaimInteractionDeliveries(ctx context.Context, pr
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := retireInteractionDeliveries(ctx, tx, scope.organizationID, "", ""); err != nil {
+		return nil, err
+	}
 	rows, err := tx.Query(ctx, queryInteractionClaimDeliveries, pgx.StrictNamedArgs{
 		"organization_id":   scope.organizationID,
 		"workload_instance": workloadInstance,
@@ -385,7 +388,7 @@ func (repository *Repository) acceptInteractionMessage(ctx context.Context, tx p
 	if err := validateInteractionSourceInput(definition, capabilityKey, payload.GateRef, payload.Decision); err != nil {
 		return commandOutcome{}, err
 	}
-	human, err := repository.resolveInteractionIdentity(ctx, tx, scope, payload)
+	human, err := repository.resolveInteractionIdentity(ctx, tx, scope, payload, input.Mutation.ExpectedVersion)
 	if err != nil {
 		return commandOutcome{}, err
 	}
@@ -447,8 +450,14 @@ func (repository *Repository) acceptInteractionGateDecision(ctx context.Context,
 	if err != nil {
 		return commandOutcome{}, true, errs.ErrUnavailable
 	}
-	if payload.Decision != "" && (payload.GateRef != gateRef || payload.RunRef != runRef || payload.ExpectedGateVersion != gateVersion) {
-		return commandOutcome{}, true, errs.ErrVersionMismatch
+	if payload.Decision != "" {
+		// В исходном сообщении бота остаётся версия открытого вопроса. После
+		// закрытия ответ на неё может получить STALE, но не изменить решение.
+		expected := payload.ExpectedGateVersion
+		if payload.GateRef != gateRef || payload.RunRef != runRef || expected < 1 ||
+			expected > gateVersion || (gateState == "OPEN" && expected != gateVersion) {
+			return commandOutcome{}, true, errs.ErrVersionMismatch
+		}
 	}
 	if err := repository.requireAccess(ctx, tx, scope, "gate.resolve", entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "OWNER_GATE", ResourceRef: gateRef}); err != nil {
 		return commandOutcome{}, true, err
@@ -553,6 +562,7 @@ func (repository *Repository) acceptInteractionInbound(ctx context.Context, tx p
 	}
 	nested := input
 	nested.Kind = command.LaunchRun
+	nested.Mutation.ExpectedVersion = nil
 	nested.Payload = command.LaunchRunInput{
 		ProjectRef: selected.projectRef,
 		Title:      "i18n:MATTERMOST_INBOUND_RUN",

@@ -190,6 +190,32 @@ class ScopedBackupReader(unittest.TestCase):
         with self.assertRaisesRegex(drill.Rejected, "SPEC_CHANGED"):
             reader.reader_readback(self.kube, self.plan, self.digest, receipt)
 
+    def test_only_one_bounded_attempt_can_confirm_repair(self):
+        """Допустимы стандартные значения API, но не повторы и снятие ограничений исполнения."""
+        receipt = reader.reader_apply(self.kube, self.plan, self.digest, self.output)
+        job = self.kube.resources[("job", "qa-reader-" + RUN)]
+        job["status"] = {"succeeded": 1}
+        job["spec"].update(completions=1, parallelism=1, suspend=False, completionMode="NonIndexed")
+        self.assertEqual(reader.reader_readback(self.kube, self.plan, self.digest, receipt)["state"],
+                         "READER_AUTHENTICATION_VERIFIED")
+        for field, value in (("backoffLimit", 1), ("parallelism", 2), ("completions", 2),
+                             ("activeDeadlineSeconds", 500), ("ttlSecondsAfterFinished", 1),
+                             ("completionMode", "Indexed"), ("suspend", True),
+                             ("restartPolicy", "OnFailure"), ("enableServiceLinks", True)):
+            with self.subTest(field=field):
+                scope = job["spec"] if field in job["spec"] else job["spec"]["template"]["spec"]
+                original = scope[field]
+                scope[field] = value
+                with self.assertRaisesRegex(drill.Rejected, "JOB_SPEC_CHANGED"):
+                    reader.reader_readback(self.kube, self.plan, self.digest, receipt)
+                scope[field] = original
+        for field in ("active", "terminating", "failed"):
+            with self.subTest(field=field):
+                job["status"][field] = 1
+                with self.assertRaisesRegex(drill.Rejected, "JOB_NOT_SUCCEEDED"):
+                    reader.reader_readback(self.kube, self.plan, self.digest, receipt)
+                del job["status"][field]
+
     def test_job_body_replacement_between_metadata_and_full_read_is_rejected(self):
         """Предварительный metadata read не разрешает иной UID в последующем полном ответе API."""
         receipt = reader.reader_apply(self.kube, self.plan, self.digest, self.output)

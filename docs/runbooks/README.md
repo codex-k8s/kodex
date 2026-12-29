@@ -4,8 +4,8 @@ title: Runbooks Kodex
 type: runbook-index
 status: approved
 owner: sre
-version: 2.1.0
-updated: 2026-09-04
+version: 2.1.1
+updated: 2026-12-28
 ---
 
 # Runbooks Kodex
@@ -20,7 +20,7 @@ updated: 2026-09-04
 - `role-image-builder.md` и `image-supply-chain.md` — build/admission/promotion;
 - `integration-gateway.md` — managed typed MCP integrations;
 - `local-integration-fixture.md` — local-only CRUD, approval и retry fixture;
-- `interaction-gateway.md` — optional Mattermost adapter;
+- `interaction-gateway.md` — работа общего шлюза и проверка подключения Mattermost;
 - `automation-scheduler.md` — schedule occurrence worker;
 - `artifact-retention.md` — 30-day trash retention и exact object version purge;
 - `session-archive.md` — snapshot/restore session JSONL, guarded PVC cleanup и GC;

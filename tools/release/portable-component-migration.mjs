@@ -320,6 +320,10 @@ export function componentServingInventory(list, name, deploymentUID, {workChatAu
       (workChatMigration || job.metadata.name === 'control-plane-migrate' || /^control-plane-(?:migrate-|migration-check-)[0-9]{14}(?:-[a-z0-9-]+)?$/.test(job.metadata.name)) &&
       spec?.serviceAccountName === 'control-plane-migrator' && main?.name === 'migrate' &&
       main.args?.length === 1 && (['up','check'].includes(main.args[0]) ||
+        main.args[0] === 'up-workspace-backup-compatible' && labels['kodex.dev/environment']==='staging' &&
+        ['control-plane-migrate-20261028000100-backup','control-plane-migrate-20261028000100-backup-attempt2'].includes(job.metadata.name) &&
+        sha(job.metadata.annotations?.['kodex.dev/cp-workspace-backup-migration-plan']) &&
+        revision(job.spec.template.metadata?.annotations?.['kodex.dev/source-revision']) ||
         main.args[0] === 'up-github-repository-scope-backup-compatible' &&
         ['control-plane-migrate-20261114120000','control-plane-migrate-20261114120000-attempt2'].includes(job.metadata.name) ||
         ['up-sentry-observability','up-sentry-observability-backup-maintenance'].includes(main.args[0]) &&

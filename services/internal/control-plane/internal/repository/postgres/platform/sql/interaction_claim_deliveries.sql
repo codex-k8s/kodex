@@ -39,11 +39,18 @@ WITH expired AS (
           (approval.organization_id=d.organization_id AND approval.state='APPROVED'
            AND d.connection_version=c.version AND d.definition_version=c.definition_version
            AND d.definition_digest=c.definition_digest))
-      AND (d.acceptance_receipt_id IS NULL OR EXISTS (
+      AND (d.capability_key<>'mattermost.acknowledgements' OR EXISTS (
           SELECT 1 FROM control_plane.interaction_message_receipts receipt
           JOIN control_plane.interaction_identities identity ON identity.id=receipt.identity_id
-          JOIN control_plane.subjects subject ON subject.id=receipt.subject_id
-          WHERE receipt.id=d.acceptance_receipt_id AND identity.state='ACTIVE' AND subject.active
+          JOIN control_plane.subjects subject ON subject.id=receipt.subject_id AND subject.organization_id=c.organization_id
+          JOIN control_plane.memberships membership ON membership.subject_id=subject.id
+            AND membership.organization_id=subject.organization_id AND membership.project_id IS NULL AND membership.active
+          WHERE receipt.id=d.acceptance_receipt_id AND receipt.organization_id=c.organization_id AND receipt.connection_id=c.id
+            AND receipt.grant_id=g.id AND receipt.project_id=d.project_id AND receipt.root_run_id=d.root_run_id
+            AND receipt.external_user_digest=identity.external_user_digest AND receipt.external_root_post_ref=d.target_root_post_ref
+            AND receipt.external_team_ref=d.external_team_ref AND receipt.external_channel_ref=d.external_channel_ref
+            AND identity.organization_id=c.organization_id AND identity.subject_id=subject.id
+            AND identity.state='ACTIVE' AND subject.active AND subject.kind='USER'
             AND identity.connection_id=c.id AND identity.connection_version=c.version
             AND identity.external_team_ref=d.external_team_ref AND identity.external_channel_ref=d.external_channel_ref
       ))
@@ -78,7 +85,14 @@ SELECT
     project.language,
     claimed.capability_key,
     claimed.message_key,
-    claimed.template_data,
+    -- В очереди до обновления могли сохраниться заголовок и ещё не согласованный результат.
+    CASE WHEN claimed.capability_key='mattermost.gate_decisions'
+         THEN jsonb_build_object('title', 'Control Center', 'context', gate.ref, 'gateRef', gate.ref)
+         WHEN claimed.capability_key='mattermost.notifications'
+         THEN jsonb_build_object('title',claimed.template_data->'title','state',claimed.template_data->'state')
+         WHEN claimed.capability_key='mattermost.result_mirror'
+         THEN jsonb_build_object('title',claimed.template_data->'title','result',claimed.template_data->'result')
+         ELSE claimed.template_data END,
     claimed.lease_ref,
     claimed.fence,
     claimed.generation,

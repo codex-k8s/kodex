@@ -77,7 +77,7 @@ func Describe(err error) (string, string) {
 // Stage сводит каждое незарегистрированное значение к unknown, исключая идентификаторы из полей логов.
 func Stage(value string) string {
 	switch value {
-	case "auth_revocation_read", "auth_family_read", "auth_oidc_verify", "session_renewal", "ticket_family_read", "ticket_ledger_read", "ticket_ledger_cas", "ticket_capacity", "ticket_cas_exhausted", "upstream_rpc", "gateway_stopping":
+	case "auth_revocation_read", "auth_family_read", "auth_oidc_verify", "session_renewal", "ticket_family_read", "ticket_ledger_read", "ticket_ledger_cas", "ticket_capacity", "ticket_cas_exhausted", "upstream_rpc", "artifact_open", "artifact_metadata", "gateway_stopping":
 		return value
 	default:
 		return "unknown"

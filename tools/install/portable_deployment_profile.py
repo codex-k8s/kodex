@@ -48,7 +48,7 @@ def compare(before, after):
 
 
 def prepare(fields):
-    """Не запускает внешние команды и не применяет полученное описание."""
+    """Готовит локальные ресурсы, включая kustomize канала, без обращения к кластеру."""
     import yaml
     settings = profile.parse_profile(fields['profile'].encode())
     raw = wizard.read_file(wizard.path_of(fields['input']), LIMIT)
@@ -130,6 +130,7 @@ def show(parent):
         try:
             settings = profile.parse_profile(wizard.read_file(wizard.path_of(path), 32768))
         except (OSError, ValueError, TypeError, RecursionError, wizard.Rejected):
+            invalidate()
             status.set('Не удалось открыть профиль. Проверьте путь, формат и поля JSON.')
             return
         editor.delete('1.0', 'end')
@@ -184,8 +185,12 @@ def show(parent):
                 reply = (None, message, '')
             except ImportError:
                 reply = (None, 'Для сравнения установите зависимости мастера с PyYAML.', '')
-            except Exception:
-                reply = (None, 'Проверьте версию и поля JSON, имя хоста, исходный YAML и ведомость выпуска.', '')
+            except Exception as error:
+                message = 'Проверьте версию и поля JSON, имя хоста, исходный YAML и ведомость выпуска.'
+                if isinstance(error, profile.Rejected) and str(error) == profile.INSTALL_TARGET_PROFILE_REJECTED:
+                    message = ('Для новой установки нужны ведомость и ресурсы web-only. '
+                               'Каждый ресурс должен быть отдельным документом YAML.')
+                reply = (None, message, '')
             result.put(reply)
 
         def finish():

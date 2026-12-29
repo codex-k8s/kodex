@@ -31,6 +31,9 @@ done
 
 case "$mode" in preflight|apply|readback) ;; *) fail 'mode is invalid' ;; esac
 [[ -n "$context" ]] || fail 'exact Kubernetes context is required'
+# shellcheck source=load-env.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/load-env.sh"
+kodex_helm_target "$context"
 [[ "$acme_email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] ||
   fail 'ACME email is invalid'
 [[ "$ingress_class" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] ||
@@ -63,6 +66,7 @@ if [[ "$mode" == preflight ]]; then
 fi
 
 if [[ "$mode" == apply ]]; then
+  kodex_helm_require_ready cert-manager cert-manager
   kubectl create namespace cert-manager --dry-run=client -o yaml |
     kubectl apply --server-side --field-manager=kodex-install -f - >/dev/null
   helm upgrade --install cert-manager "$archive" --namespace cert-manager \
@@ -81,9 +85,18 @@ for deployment in cert-manager cert-manager-cainjector cert-manager-webhook; do
     fail "cert-manager deployment is unavailable: $deployment"
 done
 for attempt in $(seq 1 60); do
-  if kubectl get clusterissuer letsencrypt-production -o json 2>/dev/null | jq -e '
-    any(.status.conditions[]?; .type == "Ready" and .status == "True")
-  ' >/dev/null; then
+  if kubectl get clusterissuer letsencrypt-production -o json 2>/dev/null |
+    jq -e --arg email "$acme_email" --arg server "$acme_server" --arg ingress "$ingress_class" '
+      .metadata.generation as $generation |
+      .apiVersion == "cert-manager.io/v1" and .kind == "ClusterIssuer" and
+      .metadata.name == "letsencrypt-production" and .metadata.deletionTimestamp == null and
+      ($generation | type == "number" and . > 0) and
+      (.spec.acme | .email == $email and .server == $server and
+        .privateKeySecretRef.name == "letsencrypt-production-account-key" and
+        (.solvers | length) == 1 and .solvers[0].http01.ingress.class == $ingress) and
+      ([.status.conditions[]? | select(.type == "Ready")] |
+        length == 1 and .[0].status == "True" and .[0].observedGeneration == $generation)
+    ' >/dev/null; then
     break
   fi
   ((attempt < 60)) || fail 'ACME ClusterIssuer is not ready'

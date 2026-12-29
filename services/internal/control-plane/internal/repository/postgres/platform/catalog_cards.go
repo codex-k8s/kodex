@@ -193,6 +193,23 @@ func projectAgentCards(ctx context.Context, runner queryRunner, current scope, i
 	if rows.Err() != nil {
 		return errs.ErrUnavailable
 	}
+	rows.Close()
+	knowledge := make([]*[]string, 0, len(items))
+	avatars := make([]*string, 0, len(items))
+	for _, agent := range items {
+		knowledge = append(knowledge, &agent.KnowledgeArtifactRefs)
+		avatars = append(avatars, &agent.Avatar.ArtifactRef)
+	}
+	if err := projectArtifactReferences(ctx, runner, current, knowledge, avatars, nil); err != nil {
+		return err
+	}
+	for _, agent := range items {
+		if agent.Avatar.ArtifactRef == "" && agent.Avatar.Source == "ARTIFACT" {
+			agent.AvatarURL = ""
+			agent.Avatar.ArtifactRevision = 0
+			setAgentAvatarReadback(agent)
+		}
+	}
 	return nil
 }
 

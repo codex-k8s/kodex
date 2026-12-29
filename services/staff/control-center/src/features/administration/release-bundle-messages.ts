@@ -1,6 +1,15 @@
 export const releaseBundleMessages = {
   ru: {
     title: "Проверить файлы релиза",
+    search:
+      "Для поиска в Git откройте «Выпуск» → «Найти выпуск» в мастере на узле установки. Выбор тега здесь не подтверждает подпись релиза.",
+    pick: "Выбрать старший тег из файла",
+    tagsFile: "Список тегов (массив JSON до 1 МиБ)",
+    tagsChannel: "Канал для списка тегов",
+    tagsApply: "Подставить тег",
+    tagsInvalid:
+      "Проверьте размер и формат списка. Повтор подходящего тега недопустим.",
+    tagsEmpty: "Для выбранного канала нет подходящих тегов.",
     intro:
       "Браузер сверит подпись издателя Kodex и состав набора на этом устройстве. Файлы останутся здесь. Установка не запустится.",
     reportTag: "Тег из отчёта",
@@ -54,6 +63,15 @@ export const releaseBundleMessages = {
   },
   en: {
     title: "Verify release files",
+    search:
+      "For Git discovery, open Release → Find release in the installer on the installation host. Selecting a tag here does not verify the release signature.",
+    pick: "Select the latest tag from a file",
+    tagsFile: "Tag list (JSON array, up to 1 MiB)",
+    tagsChannel: "Channel for tag selection",
+    tagsApply: "Use tag",
+    tagsInvalid:
+      "Check the file size and list format. Matching tags must be unique.",
+    tagsEmpty: "No tags match the selected channel.",
     intro:
       "The browser checks the Kodex publisher signature and the contents of the bundle on this device. The files stay here. No installation will start.",
     reportTag: "Tag from the report",

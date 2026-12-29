@@ -50,6 +50,31 @@ export function describeApplicationProcess(raw) {
   return { pid: Number(match[1]), startTicks: Number(match[2]), executable: match[3] };
 }
 
+// Для сверки после перезапуска нужен тот же процесс, что и при выдаче доказательства.
+export function handoffProcesses(pods, get, kubectl) {
+  return pods.map((pod) => {
+    const actual = get("pod", pod.name);
+    requireValue(actual.metadata.uid === pod.uid, "POD_CHANGED");
+    const process = kubectl(["exec", pod.name, "--container", target, "--", "sh", "-c",
+      'set -eu; found=""; for status in /proc/[0-9]*/status; do name=$(sed -n "s/^Name:[[:space:]]*//p" "$status"); parent=$(sed -n "s/^PPid:[[:space:]]*//p" "$status"); if [ "$name" = main ] && [ "$parent" = 1 ]; then test -z "$found"; found=${status%/status}; fi; done; test -n "$found"; pid=${found##*/}; start=$(awk "{print \\$22}" "$found/stat"); executable=$(readlink "$found/exe"); printf "%s %s %s\\n" "$pid" "$start" "$executable"']);
+    const after = get("pod", pod.name);
+    requireValue(after.metadata.uid === pod.uid &&
+      fingerprint(describePodProcesses(actual)) === fingerprint(describePodProcesses(after)), "POD_CHANGED");
+    return { ...describePodProcesses(after), applicationProcess: describeApplicationProcess(process) };
+  });
+}
+
+// Время чтения и периодические продления не входят в согласованный оператором состав.
+export function handoffReview(state, toolSourceSHA) {
+  verifyIdleSnapshot(state);
+  const processes = [...state.podDetails].sort((a,b) => a.uid.localeCompare(b.uid));
+  const planSHA256 = fingerprint({ ...bindings(state), processes, toolSourceSHA,
+    leaderUID: state.leaderUID, generation: floor(state), writers: state.writers });
+  return { status: "PLANNED", planSHA256, clusterUID: state.clusterUID, namespaceUID: state.namespaceUID,
+    uid: state.uid, leaderUID: state.leaderUID, generation: floor(state),
+    pods: processes.map(p => ({uid: p.uid, startTicks: p.applicationProcess.startTicks})) };
+}
+
 export function verifyLeaderHandoff(proof, current, now = Date.now()) {
   requireValue(proof.version === 1 && proof.profile === "RUNTIME_LEADER_HANDOFF" && proof.status === "PASS" &&
     uuid.test(proof.id) && /^[a-f0-9]{40}$/.test(proof.toolSourceSHA), "HANDOFF_PROOF_REQUIRED");
@@ -95,11 +120,14 @@ async function main(args) {
   const options = {};
   while (args.length) {
     const key = args.shift();
-    requireValue(["--context", "--evidence", "--output", "--confirm"].includes(key) && !Object.hasOwn(options, key) && args.length, "INVALID_ARGUMENTS");
+    requireValue(["--context", "--evidence", "--output", "--confirm", "--reviewed-plan-sha256", "--inspect", "--readback"].includes(key) && !Object.hasOwn(options, key) && args.length, "INVALID_ARGUMENTS");
     options[key] = args.shift();
   }
-  requireValue(options["--context"] && options["--evidence"] && options["--output"] &&
-    options["--confirm"] === "OBSERVE-IDLE-RUNTIME-LEADER-HANDOFF", "IDLE_HANDOFF_CONFIRMATION_REQUIRED");
+  const reading = options["--inspect"] || options["--readback"];
+  requireValue(options["--context"] && (reading ? Object.keys(options).length === 2 &&
+    (options["--inspect"] === "plan" || options["--readback"]) :
+    options["--evidence"] && options["--output"] && options["--confirm"] === "OBSERVE-IDLE-RUNTIME-LEADER-HANDOFF"),
+    "IDLE_HANDOFF_CONFIRMATION_REQUIRED");
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: "pipe", timeout: 10_000 }).trim();
   const toolSourceSHA = git("rev-parse", "HEAD");
@@ -110,8 +138,8 @@ async function main(args) {
   });
   const get = (kind, name) => JSON.parse(kubectl(["get", kind, name, "-o", "json"]));
   const directory = mkdtempSync(join(tmpdir(), "kodex-leader-handoff-"));
-  const fd = openSync(options["--evidence"], "wx", 0o600);
-  const output = openSync(options["--output"], "wx", 0o600);
+  const fd = reading ? null : openSync(options["--evidence"], "wx", 0o600);
+  const output = reading ? null : openSync(options["--output"], "wx", 0o600);
   const id = randomUUID();
   const record = (value) => { writeSync(fd, `${JSON.stringify({ at: new Date().toISOString(), id, ...value })}\n`); fsyncSync(fd); };
   const inspect = () => {
@@ -124,19 +152,14 @@ async function main(args) {
     state.leaderUID = get("lease", "runtime-controller-leader").spec.holderIdentity;
     state.activeJobs = JSON.parse(kubectl(["--namespace", "kodex-runtime", "get", "jobs", "-o", "json"])).items
       .filter((job) => !job.status?.conditions?.some((item) => ["Complete", "Failed"].includes(item.type) && item.status === "True")).length;
-    state.podDetails = state.pods.map((pod) => {
-      const actual = get("pod", pod.name);
-      requireValue(actual.metadata.uid === pod.uid, "POD_CHANGED");
-      const process = kubectl(["exec", pod.name, "--container", target, "--", "sh", "-c",
-        'set -eu; found=""; for status in /proc/[0-9]*/status; do name=$(sed -n "s/^Name:[[:space:]]*//p" "$status"); parent=$(sed -n "s/^PPid:[[:space:]]*//p" "$status"); if [ "$name" = main ] && [ "$parent" = 1 ]; then test -z "$found"; found=${status%/status}; fi; done; test -n "$found"; pid=${found##*/}; start=$(awk "{print \\$22}" "$found/stat"); executable=$(readlink "$found/exe"); printf "%s %s %s\\n" "$pid" "$start" "$executable"']);
-      return { ...describePodProcesses(actual), applicationProcess: describeApplicationProcess(process) };
-    });
+    state.podDetails = handoffProcesses(state.pods, get, kubectl);
     verifyIdleSnapshot(state); return state;
   };
   const handoff = async (initial, expected) => {
     const leader = initial.pods.find((pod) => pod.uid === initial.leaderUID);
     const unchanged = inspect();
-    requireValue(fingerprint(bindings(initial)) === fingerprint(bindings(unchanged)) && unchanged.leaderUID === initial.leaderUID, "HANDOFF_PRECONDITION_CHANGED");
+    requireValue(handoffReview(initial, toolSourceSHA).planSHA256 === handoffReview(unchanged, toolSourceSHA).planSHA256,
+      "HANDOFF_PRECONDITION_CHANGED");
     record({ status: "SIGNAL_INTENT", podUID: leader.uid, expectedLeaderUID: expected });
     const observeProcess = () => describeApplicationProcess(kubectl(["exec", leader.name, "--container", target, "--", "sh", "-c",
       'set -eu; [ "$POD_UID" = "$1" ]; [ "$(readlink /proc/1/exe)" = "/go/tools/air" ]; found=""; for status in /proc/[0-9]*/status; do name=$(sed -n "s/^Name:[[:space:]]*//p" "$status"); parent=$(sed -n "s/^PPid:[[:space:]]*//p" "$status"); if [ "$name" = main ] && [ "$parent" = 1 ]; then test -z "$found"; found=${status%/status}; fi; done; test -n "$found"; pid=${found##*/}; start=$(awk "{print \\$22}" "$found/stat"); executable=$(readlink "$found/exe"); printf "%s %s %s\\n" "$pid" "$start" "$executable"', "kodex-handoff", leader.uid]));
@@ -154,6 +177,8 @@ async function main(args) {
     };
     const deadline = Date.now() + 240_000;
     const process = observeProcess();
+    requireValue(fingerprint(process) === fingerprint(initial.podDetails.find(p => p.uid === leader.uid).applicationProcess),
+      "HANDOFF_PRECONDITION_CHANGED");
     signal(process, "PAUSE");
     let paused = true;
     try {
@@ -189,7 +214,23 @@ async function main(args) {
     throw new Error("HANDOFF_READBACK_TIMEOUT");
   };
   try {
-    const before = inspect(); record({ status: "PREFLIGHT", toolSourceSHA, snapshot: before });
+    const before = inspect();
+    const reviewed = handoffReview(before, toolSourceSHA);
+    if (options["--inspect"]) {
+      process.stdout.write(JSON.stringify(reviewed) + "\n");
+      return;
+    }
+    if (options["--readback"]) {
+      const proof = JSON.parse(readFileSync(options["--readback"], "utf8"));
+      verifyLeaderHandoff(proof, before);
+      requireValue(proof.toolSourceSHA === toolSourceSHA, "HANDOFF_TOOL_CHANGED");
+      process.stdout.write(JSON.stringify({ ...handoffReview(proof.before, toolSourceSHA), status: "PASS",
+        proofSHA256: fingerprint(proof), id: proof.id }) + "\n");
+      return;
+    }
+    if (options["--reviewed-plan-sha256"])
+      requireValue(reviewed.planSHA256 === options["--reviewed-plan-sha256"], "HANDOFF_PRECONDITION_CHANGED");
+    record({ status: "PREFLIGHT", toolSourceSHA, snapshot: before });
     const second = before.pods.find((pod) => pod.uid !== before.leaderUID).uid;
     const middle = await handoff(before, second);
     const after = await handoff(middle, before.leaderUID);
@@ -199,10 +240,11 @@ async function main(args) {
     record({ status: "PASS", proofSHA256: fingerprint(proof) });
     process.stdout.write(`${JSON.stringify({ status: "PASS", id, profile: proof.profile })}\n`);
   } catch {
+    if (reading) throw new Error("HANDOFF_READ_FAILED");
     record({ status: "FAIL", code: "HANDOFF_REQUIRES_AUTHORITATIVE_READBACK" });
     writeSync(output, `${JSON.stringify({ status: "FAIL", id })}\n`); fsyncSync(output);
     throw new Error("HANDOFF_FAILED");
-  } finally { closeSync(output); closeSync(fd); rmSync(directory, { recursive: true, force: true }); }
+  } finally { if (!reading) { closeSync(output); closeSync(fd); } rmSync(directory, { recursive: true, force: true }); }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

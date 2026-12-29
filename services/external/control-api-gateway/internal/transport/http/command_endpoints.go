@@ -1000,12 +1000,12 @@ func writeArtifactDownloadStream[T artifactDownloadFrame](w http.ResponseWriter,
 	Recv() (T, error)
 }, err error) {
 	if err != nil {
-		writeRPCProblem(w, err)
+		writeRPCProblemAt(w, err, "artifact_open")
 		return
 	}
 	metadata, err := stream.Recv()
 	if err != nil {
-		writeRPCProblem(w, err)
+		writeRPCProblemAt(w, err, "artifact_metadata")
 		return
 	}
 	if len(metadata.GetData()) != 0 || metadata.GetSizeBytes() < 0 || metadata.GetSizeBytes() > maximumArtifactBytes {

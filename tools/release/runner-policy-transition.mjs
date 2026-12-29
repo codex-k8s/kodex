@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { portableKubeconfig } from "./portable-kubernetes-transport.mjs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { openSync, closeSync, writeSync, fsyncSync, readFileSync, lstatSync, realpathSync } from "node:fs";
@@ -6,7 +7,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { migrationOwnerDatabase, validateMigrationDatabaseIdentity } from "./migration-owner-database.mjs";
 import { portableRunnerTarget } from "./portable-runner-target.mjs";
-import { fingerprint } from "./scoped-release.mjs";
+import { fingerprint, withPrivatePatchFile } from "./scoped-release.mjs";
 import { bootstrapDigests, contractAnnotation, publishedState, verifyPublishedState } from "./runner-policy-model.mjs";
 import { namespace, applyIssuerAdmissionTransition, preparePolicy, pinRuntimeContract, requireIdle, requireStaging, buildKitDeploymentName, builderRuntimeConfigName, planBuildKitSpec, prepareBuildKitUpgrade, requireBuildKitDeployment, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue, toolsDigestAnnotation } from "./runner-policy-model.mjs";
 
@@ -43,6 +44,66 @@ export function samePlan(saved, current) {
   requireValue(saved.version === 1 && ["context", "kubeconfig", "clusterUID", "namespaceUID", "bundleSHA256", "phase", "readerImage", "portableTargetSHA256"]
     .every((key) => saved[key] === current[key]) && fingerprint(saved.operations) === fingerprint(current.operations) &&
     fingerprint(saved.guards) === fingerprint(current.guards), "PLAN_PRECONDITION_CHANGED");
+}
+
+// Для сверки потерянного ответа читаем только ресурсы проверенного комплекта и закрытого набора фазы.
+// Имена из сохранённого плана не попадают в аргументы kubectl.
+export function inspectPolicyPhase(saved, scope, bundle, guards, resources, get) {
+  const mismatch = "RUNNER_POLICY_PHASE_READBACK_MISMATCH";
+  requireValue(saved.version === 1 && phases.includes(saved.phase) && /^[a-f0-9-]{36}$/.test(saved.id) &&
+    ["context", "kubeconfig", "clusterUID", "namespaceUID", "portableTargetSHA256"].every(key => saved[key] === scope[key]) &&
+    saved.bundleSHA256 === fingerprint(bundle) && Array.isArray(saved.operations) && saved.operations.length <= 8, mismatch);
+  const fields = {
+    maintenance: ["gateway"], reader: ["controller"], schema: ["crd"], admission: ["admission"], resources: [],
+    binding: ["role", "binding"], "control-plane": ["cp"], "role-image-builder": ["buildkit", "builder"],
+    controller: ["controller"], resume: ["role", "controller"], open: ["gateway"],
+  };
+  const expected = structuredClone(saved.guards);
+  if (saved.phase === "resources") {
+    for (const resource of bundle.resources) {
+      const current = get(resource.kind, resource.metadata.name);
+      requireValue(!current.metadata.deletionTimestamp && current.metadata.labels?.["kodex.dev/owner-intent"] === "true" &&
+        fingerprint(content(current)) === fingerprint(content(resource)), mismatch);
+    }
+  }
+  const seen = new Set();
+  for (const operation of saved.operations) {
+    if (operation.type === "create") {
+      requireValue(saved.phase === "resources" && bundle.resources.some(item => fingerprint(item) === fingerprint(operation.resource)),
+        mismatch);
+      continue;
+    }
+    const key = fields[saved.phase].find(name => resources[name]?.metadata.name === operation.name &&
+      resources[name].kind === operation.kind);
+    const item = resources[key];
+    requireValue(operation.type === "patch" && key && !seen.has(key) && item.metadata.uid === operation.uid &&
+      !item.metadata.deletionTimestamp && operation.field === (key === "role" ? "rules" : "spec") &&
+      fingerprint(item[operation.field]) === operation.afterSHA256, mismatch);
+    seen.add(key);
+    if (key !== "crd") expected[key][operation.field] = operation.afterSHA256;
+    if (key === "gateway") {
+      const marker = "kodex.dev/runner-policy-maintenance";
+      const annotations = operation.patch.find(entry => entry.path === "/metadata/annotations")?.value;
+      requireValue(annotations && annotations[marker] === item.metadata.annotations?.[marker], mismatch);
+      // Deployment сам обновляет служебную аннотацию ревизии в ходе раскатки.
+      const stable = value => Object.fromEntries(Object.entries(value ?? {}).filter(([k]) => k !== "deployment.kubernetes.io/revision"));
+      requireValue(fingerprint(stable(annotations)) === fingerprint(stable(item.metadata.annotations)), mismatch);
+      expected.gateway.annotations = guards.gateway.annotations;
+    }
+    if (item.kind === "Deployment") {
+      const count = item.spec.replicas;
+      requireValue(Number.isSafeInteger(count) && count >= 0 && item.status?.observedGeneration >= item.metadata.generation &&
+        ["replicas", "updatedReplicas", "availableReplicas", "readyReplicas"].every(field => (item.status[field] ?? 0) === count) &&
+        !(item.status.terminatingReplicas ?? 0), mismatch);
+    }
+  }
+  if (saved.phase === "control-plane" && bundle.previous.publications) {
+    // Фактические публикации проверяются отдельно через verifyPublishedState на сохранённой исходной линии.
+    for (const key of ["promotedArtifactCount", "promotedPinsSHA256", "promotedRecordsSHA256", "publicationSHA256"])
+      expected[key] = guards[key];
+  }
+  requireValue(fingerprint(expected) === fingerprint(guards), mismatch);
+  return { id: saved.id, phase: saved.phase, operations: saved.operations.length, planSHA256: fingerprint(saved) };
 }
 
 export function requireDrainedInventory(phase, activeJobs, workspaces) {
@@ -130,8 +191,11 @@ function main(args) {
     requireValue(["apply", "recovery-apply"].includes(command), "ROLLOUT_TIMEOUT_REQUIRES_APPLY");
     rolloutBudget(buildKitDeploymentName, rolloutTimeout);
   }
-  const kubectl = (args, input, timeout = 310_000) => execFileSync(options["--k3s-sudo"] ? "sudo" : "kubectl", [...(options["--k3s-sudo"] ? ["-n", "k3s", "kubectl"] : []), "--kubeconfig", kubeconfig, "--context", context, "--namespace", namespace, ...args],
+  const transport = portableKubeconfig(kubeconfig, context);
+  const kubectl = (args, input, timeout = 310_000) => execFileSync(options["--k3s-sudo"] ? "sudo" : "kubectl", [...(options["--k3s-sudo"] ? ["-n", "k3s", "kubectl"] : []), "--kubeconfig", transport, "--context", context, "--namespace", namespace, ...args],
     { encoding: "utf8", input, timeout, maxBuffer: 16 << 20, stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] });
+  const patchResource = (kind, name, operations) => withPrivatePatchFile(operations,
+    path => kubectl(["patch", kind, name, "--type=json", "--patch-file", path]));
   const waitForDeployment = name => {
     const budget = rolloutBudget(name, rolloutTimeout);
     kubectl(["rollout", "status", `deployment/${name}`, budget.flag], undefined, budget.processMs);
@@ -176,10 +240,10 @@ function main(args) {
     const journal = (entry) => { writeSync(fd, `${JSON.stringify({ at: new Date().toISOString(), failedPlanID: saved.failedPlanID, ...entry })}\n`); fsyncSync(fd); };
     try {
       journal({ status: "INTENT", name: "image-admission-controller", incident: saved.incident });
-      kubectl(["patch", "Deployment", "image-admission-controller", "--type=json", "-p", JSON.stringify([
+      patchResource("Deployment", "image-admission-controller", [
         { op: "test", path: "/metadata/uid", value: saved.uid }, { op: "test", path: "/metadata/resourceVersion", value: saved.resourceVersion },
         { op: "test", path: "/spec", value: saved.before }, { op: "replace", path: "/spec", value: saved.after },
-      ])]);
+      ]);
       const readback = get("deployment", "image-admission-controller");
       requireValue(readback.metadata.uid === saved.uid && fingerprint(readback.spec) === fingerprint(saved.after), "READER_RECOVERY_PATCH_UNCONFIRMED");
       waitForDeployment("image-admission-controller");
@@ -307,7 +371,18 @@ function main(args) {
     promotedRecordsSHA256: database.promotedRecordsSHA256, publicationSHA256: fingerprint(initialPublications) };
   if (command === "inspect") {
     requireValue(options["--output"] && !options["--confirm"], "INSPECTION_OUTPUT_REQUIRED");
-    record(options["--output"], { at: new Date().toISOString(), clusterUID, namespaceUID, guards, database,
+    let verified;
+    if (options["--plan"]) {
+      const saved = privateRead(options["--plan"]);
+      const targets = { cp, builder, buildkit, controller, binding, role, admission, gateway };
+      if (saved.phase === "schema") targets.crd = get("customresourcedefinition", "imageadmissionpolicyparameters.supplychain.kodex.dev");
+      requireIdle(database);
+      if (withContract) verifyPublishedState(database, bundle.previous.publications, nextPolicy,
+        ["control-plane", "role-image-builder", "controller", "resume", "open"].includes(saved.phase));
+      verified = inspectPolicyPhase(saved, { context, kubeconfig, clusterUID, namespaceUID, ...targetPin },
+        bundle, guards, targets, get);
+    }
+    record(options["--output"], { at: new Date().toISOString(), clusterUID, namespaceUID, guards, database, verified,
       activeAdmissionJobs: activeJobs.length, admissionWorkspaces: pvcs.length, policyName: env(controller, "IMAGE_ADMISSION_CONTROLLER_POLICY_CONFIG_MAP") });
     process.stdout.write(`${JSON.stringify({ status: "INSPECTED", activeAdmissionJobs: activeJobs.length, admissionWorkspaces: pvcs.length })}\n`);
     return;
@@ -442,7 +517,7 @@ function main(args) {
         kubectl(["create", "-f", "-"], JSON.stringify(operation.resource));
         requireValue(fingerprint(content(get(operation.resource.kind, operation.resource.metadata.name))) === fingerprint(content(operation.resource)), "CREATE_READBACK_MISMATCH");
       } else {
-        kubectl(["patch", operation.kind, operation.name, "--type=json", "-p", JSON.stringify(operation.patch)]);
+        patchResource(operation.kind, operation.name, operation.patch);
         const readback = get(operation.kind, operation.name);
         requireValue(readback.metadata.uid === operation.uid && fingerprint(readback[operation.field]) === operation.afterSHA256, "PATCH_READBACK_MISMATCH");
         if (operation.kind === "Deployment") waitForDeployment(operation.name);

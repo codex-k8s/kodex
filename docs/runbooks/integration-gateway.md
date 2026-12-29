@@ -4,8 +4,8 @@ title: Диагностика integration-gateway
 type: runbook
 status: approved
 owner: sre
-version: 3.3.0
-updated: 2026-08-29
+version: 3.3.1
+updated: 2026-12-28
 ---
 
 # Диагностика integration-gateway
@@ -96,7 +96,7 @@ render. Пока этого не сделано, операция test обяз�
 | Confluence | space, bounded page search/read | draft create, OCC update | Cloud REST v2; update требует exact expected version |
 | Email | bridge health | text message send | HTTPS bridge обязан поддерживать native idempotency key |
 | Synthetic | journal read | journal write | только disposable local E2E |
-| Mattermost | interaction capabilities | interaction effects | выполняет optional `interaction-gateway` |
+| Mattermost | interaction capabilities | interaction effects | выполняет штатный `interaction-gateway` |
 
 Для Jira и Confluence при BASIC auth `username` обязателен и credential value
 содержит API token. При BEARER `username` не используется. GitLab принимает

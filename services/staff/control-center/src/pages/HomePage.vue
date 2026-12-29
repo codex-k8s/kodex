@@ -35,17 +35,26 @@ const artifactCatalogTotal = ref<number>();
 const projectsReady = computed(() =>
   Boolean(platform.realtimeSnapshot("PROJECT")),
 );
-const overviewReady = projectsReady;
+const viewingMember = computed(() =>
+  Boolean(platform.bootstrap?.supportViewRef),
+);
+const overviewReady = computed(() =>
+  viewingMember.value ? Boolean(platform.overview) : projectsReady.value,
+);
 const runsReady = computed(() => Boolean(platform.realtimeSnapshot("RUN")));
-const providerReady = computed(() =>
-  Boolean(platform.realtimeSnapshot("PROVIDER_ACCOUNT")),
+const providerReady = computed(
+  () =>
+    viewingMember.value ||
+    Boolean(platform.realtimeSnapshot("PROVIDER_ACCOUNT")),
 );
 const runsSettled = runsReady;
 const visibleProjects = computed(() => platform.projectList);
-const canLaunch = computed(() =>
-  visibleProjects.value.some((project) =>
-    project.nextActions.includes("CREATE_RUN"),
-  ),
+const canLaunch = computed(
+  () =>
+    !viewingMember.value &&
+    visibleProjects.value.some((project) =>
+      project.nextActions.includes("CREATE_RUN"),
+    ),
 );
 watch(canLaunch, (allowed) => {
   if (!allowed) projectAction.value = false;
@@ -84,10 +93,14 @@ const refreshing = computed(
 );
 const platformLive = computed(() => realtime.platformState.state === "live");
 const attentionProblem = computed(() =>
-  realtime.platformState.state === "offline" &&
-  realtime.platformState.attempt > 0
-    ? normalizeProblem({ status: 503, code: "UNAVAILABLE", retryable: true })
-    : undefined,
+  viewingMember.value
+    ? (platform.problems.overview ??
+      platform.problems.projects ??
+      platform.problems.runs)
+    : realtime.platformState.state === "offline" &&
+        realtime.platformState.attempt > 0
+      ? normalizeProblem({ status: 503, code: "UNAVAILABLE", retryable: true })
+      : undefined,
 );
 const showSessions = computed(() => sessionCatalogTotal.value !== 0);
 const showResults = computed(() => artifactCatalogTotal.value !== 0);
@@ -113,7 +126,8 @@ async function loadActionProjects(
 }
 
 function retryRealtime(): void {
-  realtime.refreshSession();
+  if (viewingMember.value) void platform.refreshSupportOverview();
+  else realtime.refreshSession();
 }
 
 function projectActionPath(projectRef: string): string {
@@ -193,7 +207,10 @@ function chooseActionProject(value: unknown): void {
           class="home-project-section"
           :title="$t('home.projects')"
           :count="platform.overview?.projectCount"
-          :loading="!projectsReady"
+          :problem="viewingMember ? platform.problems.projects : undefined"
+          :loading="
+            !projectsReady && !(viewingMember && platform.problems.projects)
+          "
           :refreshing="refreshing"
           :ready="projectsReady"
           :empty="visibleProjects.length === 0"

@@ -1,3 +1,4 @@
+import { scopeSupportRequest, supportEndedEvent } from "./support-context";
 // Время жизни документа отдельно от серверной сессии и owner generation.
 export const documentRequestsSuspended = "kodex:document-requests-suspended";
 export const documentRequestsResumed = "kodex:document-requests-resumed";
@@ -228,6 +229,14 @@ function responseWithLifetime(
 // проверяем scope именно здесь: уже закрытый документ не вызывает native fetch.
 export const documentFetch: typeof fetch = (input, init) => {
   const request = new Request(input, init);
+  if (!scopeSupportRequest(request)) {
+    return Promise.resolve(
+      Response.json(
+        { code: "SUPPORT_VIEW_DENIED", status: 403, retryable: false },
+        { status: 403 },
+      ),
+    );
+  }
   const linked = linkedRequestSignal([
     request.signal,
     ...(input instanceof Request
@@ -247,8 +256,16 @@ export const documentFetch: typeof fetch = (input, init) => {
   }
   try {
     return globalThis.fetch(request, { signal }).then(
-      (response) =>
-        responseWithLifetime(response, signal, linked.cancel, linked.dispose),
+      (response) => {
+        if (response.headers.get("X-Kodex-Support-Ended") === "1")
+          window.dispatchEvent(new Event(supportEndedEvent));
+        return responseWithLifetime(
+          response,
+          signal,
+          linked.cancel,
+          linked.dispose,
+        );
+      },
       (error: unknown) => {
         linked.dispose();
         throw error;

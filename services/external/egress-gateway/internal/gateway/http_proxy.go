@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/textproto"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -274,11 +275,28 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 		return
 	}
 	websocket := hasWebSocketUpgrade(request.Header)
-	modelPOST := access.WebRead == nil && !websocket && request.Method == http.MethodPost && request.URL.RawPath == "" &&
-		access.ProviderAllowsRequest(target.Hostname, request.URL.Path, request.Method)
+	local := localModelEndpoint(access.ModelProvider)
+	modelPOST := server.authenticated && access.WebRead == nil && !websocket && request.Method == http.MethodPost && request.URL.RawPath == "" &&
+		(local != nil || access.ProviderAllowsRequest(target.Hostname, request.URL.Path, request.Method))
 	upstream := upstreamRequest(request, target)
-	upstreamContext, cancelUpstream := context.WithCancelCause(server.context)
+	if local != nil {
+		prepareLocalModelRequest(upstream, local)
+	}
+	parent := server.context
+	if modelPOST {
+		parent = server.modelBodies
+	}
+	upstreamContext, cancelUpstream := context.WithCancelCause(parent)
 	defer cancelUpstream(nil)
+	var stopAdmissionCancel func() bool
+	if modelPOST {
+		// Stop the request on lifecycle cancellation until the provider accepts it.
+		// До подтверждения запроса провайдером отмена процесса прерывает запрос.
+		stopAdmissionCancel = context.AfterFunc(server.context, func() {
+			cancelUpstream(context.Cause(server.context))
+		})
+		defer stopAdmissionCancel()
+	}
 	if access.WebRead != nil {
 		// The inner CONNECT remains TLS/443 even for a signed HTTP origin. Rebuild
 		// the request headers here so no proxy, provider or client metadata reaches it.
@@ -316,11 +334,15 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 	}
 	transport := server.proxyTransportForAccess(target, limits, access)
 	// RFC 6455 Upgrade требует HTTP/1.1, а не HTTP/2 extended CONNECT.
-	transport.ForceAttemptHTTP2 = !websocket
+	transport.ForceAttemptHTTP2 = !websocket && local == nil
+	transport.DisableKeepAlives = local != nil
 	defer transport.CloseIdleConnections()
 	if websocket {
 		upstream.Header.Set("Connection", "Upgrade")
 		upstream.Header.Set("Upgrade", "websocket")
+	}
+	if server.draining.Load() || server.context.Err() != nil {
+		return
 	}
 	response, roundTripErr := transport.RoundTrip(upstream)
 	if roundTripErr != nil {
@@ -337,11 +359,26 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 		return
 	}
 	if modelPOST {
+		if response.StatusCode >= 200 && response.StatusCode < 300 && server.context.Err() == nil {
+			stopAdmissionCancel()
+		}
 		server.metrics.ModelPOSTHTTPError(response.StatusCode)
 	}
 	responsesDiagnostic.upstream(response.StatusCode, nil, false)
 	if route != "" {
 		log.Printf(runtimeProxyProviderDiscoveryLog, route, "UPSTREAM", "RESPONSE", providerDiscoveryStatusClass(response.StatusCode), "NONE")
+	}
+	if local != nil && (response.StatusCode < 200 || response.StatusCode >= 300 && response.StatusCode < 400 || response.StatusCode >= 600) {
+		if modelPOST {
+			server.metrics.ModelPOST("proxy_protocol", providerDiscoveryStatusClass(response.StatusCode))
+		}
+		_ = response.Body.Close()
+		writeProxyError(connection, http.StatusBadGateway, limits)
+		server.metrics.Connection("rejected", "proxy", "policy")
+		return
+	}
+	if local != nil {
+		sanitizeLocalModelResponse(response)
 	}
 	if response.StatusCode == http.StatusSwitchingProtocols {
 		if !websocket || !validWebSocketResponse(response, request) {
@@ -463,6 +500,9 @@ func proxyRequestAllowed(request *http.Request, target connect.Target, access ru
 	if request == nil || request.Method == http.MethodConnect || request.URL == nil || request.URL.IsAbs() || request.RequestURI == "" {
 		return false
 	}
+	if endpoint := localModelEndpoint(access.ModelProvider); endpoint != nil {
+		return access.WebRead == nil && localModelRequestAllowed(request, target, access, endpoint)
+	}
 	if access.WebRead != nil {
 		return exactWebReadRequestAllowed(request, target, *access.WebRead)
 	}
@@ -557,7 +597,20 @@ func (server *Server) proxyTransport(target connect.Target, limits policy.Limits
 func (server *Server) proxyTransportForAccess(target connect.Target, limits policy.Limits, access runtimecontract.RuntimeProxyAccess) *http.Transport {
 	return &http.Transport{
 		Proxy: nil,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
+			if endpoint := localModelEndpoint(access.ModelProvider); endpoint != nil {
+				route := access.ModelProvider
+				port, err := strconv.ParseUint(endpoint.Port(), 10, 16)
+				if err != nil || !access.ProviderAccess || access.WebRead != nil || route.Validate() != nil ||
+					target.Port != 443 || target.Hostname != route.ProxyHostname() || address != endpoint.Host {
+					return nil, proxyUpstreamDialFailure
+				}
+				connection, err := server.dialPinnedPort(ctx, route.AddressCIDRs, uint16(port), duration(limits.DialTimeoutMilliseconds))
+				if err != nil {
+					return nil, proxyUpstreamDialFailure
+				}
+				return connection, nil
+			}
 			if access.ModelProvider != nil {
 				if !access.ProviderAccess || !access.ModelProvider.AllowsHost(target.Hostname) || target.Port != 443 {
 					return nil, proxyUpstreamDialFailure

@@ -72,6 +72,9 @@ while (($# > 0)); do
 done
 
 [[ -n "$context" ]] || fail 'exact context is required'
+# shellcheck source=../../tools/install/load-env.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../tools/install/load-env.sh"
+kodex_helm_target "$context"
 case "$monitoring_scope" in cluster|kodex) ;; *) fail 'monitoring scope is invalid' ;; esac
 if [[ -n "$kubeconfig" ]]; then
   [[ "$kubeconfig" == /* && -f "$kubeconfig" ]] || fail 'absolute kubeconfig is required'
@@ -187,18 +190,15 @@ download_chart() {
 }
 
 recover_interrupted_helm_release() {
-  local release=$1 namespace=$2 status_json status rollback_revision
-  if ! status_json=$(helm status "$release" --namespace "$namespace" -o json 2>/dev/null); then
-    return 0
-  fi
-  status=$(jq -er '.info.status' <<<"$status_json") ||
-    fail "Helm release status is unreadable: $release"
+  local release=$1 namespace=$2 phase=${3:-recover} status rollback_revision
+  status=$(kodex_helm_status "$release" "$namespace") || fail "Helm release history is unreadable: $release"
   case "$status" in
     pending-upgrade|pending-rollback)
       [[ "$release" != kodex-monitoring || "$monitoring_scope" != kodex ]] ||
         fail 'scoped monitoring requires explicit compatible recovery, not Helm history rollback'
       [[ "$release" != oauth2-control-center ]] ||
         fail 'proxy session backend requires explicit compatible recovery, not Helm history rollback'
+      [[ "$phase" != inspect ]] || return 0
       rollback_revision=$(helm history "$release" --namespace "$namespace" --max 20 -o json |
         jq -er '
           [.[] | select(.status == "deployed" or .status == "superseded")] |
@@ -207,9 +207,8 @@ recover_interrupted_helm_release() {
       helm rollback "$release" "$rollback_revision" --namespace "$namespace" \
         --wait --timeout 10m >/dev/null || fail "Helm rollback failed: $release"
       ;;
-    pending-install|pending-uninstall)
-      fail "Helm release requires explicit recovery: $release ($status)"
-      ;;
+    absent|deployed|failed|uninstalled) ;;
+    *) fail "Helm release requires explicit recovery: $release" ;;
   esac
 }
 
@@ -452,6 +451,18 @@ PY
   fi
 fi
 
+# Сверяем всю выбранную группу до изменения пространств, маршрутов и сертификатов.
+if [[ ( "$mode" == apply-monitoring || "$mode" == reconcile ) && "$include_grafana" == true ]]; then
+  recover_interrupted_helm_release kodex-monitoring observability inspect
+fi
+if [[ "$mode" == apply-surfaces || "$mode" == reconcile ]]; then
+  if [[ "$include_headlamp" == true ]]; then
+    recover_interrupted_helm_release kodex-headlamp platform-admin inspect
+  fi
+  for binding in "${secret_bindings[@]}"; do
+    recover_interrupted_helm_release "oauth2-${binding%%:*}" "${binding#*:}" inspect
+  done
+fi
 if [[ "$include_grafana" == true && "$mode" != readback ]]; then
   observability_namespace="$temporary_directory/observability-namespace.yaml"
   yq 'select(.metadata.name == "observability")' "$script_directory/namespaces.yaml" \
@@ -520,27 +531,23 @@ if [[ "$mode" == readback || "$mode" == reconcile ]]; then
         ["--allowed-group=kodex-admins", "--allowed-group=kodex-owners",
           "--allowed-group=kodex-monitoring", "--allowed-group=kodex-developers"] as $groups |
         any(.spec.template.spec.containers[];
-          . as $container |
           .name == "oauth2-proxy" and
-          (.args | index("--oidc-groups-claim=groups")) != null and
-          (.args | index($issuer_whitelist)) != null and
-          (.args | index($surface_whitelist)) != null and
-          all($groups[]; . as $group | ($container.args | index($group)) != null) and
-          all($container.args[]; startswith("--allowed-role=") | not)) and
+          ([.args[] | select(test("^--(allowed-group|allowed-role|oidc-groups-claim|whitelist-domain)(=|$)"))] | sort)
+            == (($groups + ["--oidc-groups-claim=groups",$issuer_whitelist,$surface_whitelist]) | sort)) and
         .spec.template.spec.hostAliases == [{ip:$oidc_ip, hostnames:[$oidc_host]}]
       ' >/dev/null || fail "OAuth2 Proxy group gate mismatch: $deployment"
     elif [[ "$deployment" == oauth2-control-center ]]; then
       kubectl -n "$namespace" get deployment "$deployment" -o json | jq -e \
         --arg role "--allowed-role=$role" --arg oidc_host "$oidc_host" --arg oidc_ip "$oidc_connect_ip" '
         any(.spec.template.spec.containers[]; .name == "oauth2-proxy" and
-          ([.args[] | select(startswith("--allowed-role="))] | sort) == (["--allowed-role=kodex-login",$role] | sort) and
-          all(.args[]; startswith("--allowed-group=") | not)) and
+          ([.args[] | select(test("^--allowed-(role|group)(=|$)"))] | sort) == (["--allowed-role=kodex-login",$role] | sort)) and
         .spec.template.spec.hostAliases == [{ip:$oidc_ip, hostnames:[$oidc_host]}]
       ' >/dev/null || fail "Control Center OAuth2 Proxy role gate mismatch: $deployment"
     else
       kubectl -n "$namespace" get deployment "$deployment" -o json | jq -e \
         --arg role "--allowed-role=$role" --arg oidc_host "$oidc_host" --arg oidc_ip "$oidc_connect_ip" '
-        any(.spec.template.spec.containers[]; .name == "oauth2-proxy" and (.args | index($role)) != null) and
+        any(.spec.template.spec.containers[]; .name == "oauth2-proxy" and
+          [.args[] | select(test("^--allowed-(role|group)(=|$)"))] == [$role]) and
         .spec.template.spec.hostAliases == [{ip:$oidc_ip, hostnames:[$oidc_host]}]
       ' >/dev/null || fail "OAuth2 Proxy role gate mismatch: $deployment"
     fi
@@ -612,10 +619,12 @@ if [[ "$mode" == readback || "$mode" == reconcile ]]; then
       }]
     ' >/dev/null || fail 'Headlamp cluster-admin binding mismatch'
   else
-    ! kubectl -n platform-admin get deployment kodex-headlamp >/dev/null 2>&1 ||
-      fail 'excluded Headlamp deployment is still installed'
-    ! kubectl get clusterrolebinding kodex-headlamp-admin >/dev/null 2>&1 ||
-      fail 'excluded Headlamp cluster-admin binding is still installed'
+    excluded=$(kubectl -n platform-admin get deployment kodex-headlamp --ignore-not-found -o name) ||
+      fail 'cannot verify absence of excluded Headlamp deployment'
+    [[ -z "$excluded" ]] || fail 'excluded Headlamp deployment is still installed'
+    excluded=$(kubectl get clusterrolebinding kodex-headlamp-admin --ignore-not-found -o name) ||
+      fail 'cannot verify absence of excluded Headlamp cluster-admin binding'
+    [[ -z "$excluded" ]] || fail 'excluded Headlamp cluster-admin binding is still installed'
   fi
   if [[ "$include_grafana" == true ]]; then
     kubectl -n observability rollout status statefulset/kodex-monitoring-grafana --timeout=3m >/dev/null || fail 'Grafana rollout failed'

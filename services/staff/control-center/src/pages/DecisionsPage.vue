@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { supportViewRef } from "@/shared/api/support-context";
+import { hasStageResult } from "@/features/workboard/stage-result";
+import DecisionStageResult from "@/features/workboard/components/DecisionStageResult.vue";
 import KubernetesChildGatePanel from "@/features/workboard/components/KubernetesChildGatePanel.vue";
 import { validKubernetesChildGate } from "@/features/workboard/kubernetes-child-gate";
 import { useServerMessage } from "@/shared/ui/server-message";
@@ -81,6 +84,7 @@ import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 
+const supportReadOnly = Boolean(supportViewRef());
 const verifiedBundleManifests = ref<Record<string, number>>({});
 function requiresBundleManifest(gate: OwnerGate): boolean {
   return (
@@ -352,6 +356,7 @@ const selected = computed(() => {
 });
 const canAttachFiles = computed(
   () =>
+    !supportReadOnly &&
     !!selected.value?.canResolve &&
     canAttachGateFiles(selected.value.gate, gateProjects.projects.value),
 );
@@ -1119,7 +1124,7 @@ const serverMessage = useServerMessage();
               }}
             </p>
             <div
-              v-if="selected.canResolve"
+              v-if="!supportReadOnly && selected.canResolve"
               class="decision-actions decision-actions--quick"
             >
               <button
@@ -1144,7 +1149,11 @@ const serverMessage = useServerMessage();
               </button>
             </div>
             <p
-              v-if="selected.canResolve && !selectedApprovalAllowed"
+              v-if="
+                !supportReadOnly &&
+                selected.canResolve &&
+                !selectedApprovalAllowed
+              "
               class="decision-validation"
               role="status"
             >
@@ -1258,7 +1267,13 @@ const serverMessage = useServerMessage();
 
           <section class="decision-copy">
             <h3>{{ $t("decisions.fullQuestion") }}</h3>
-            <p>
+            <DecisionStageResult
+              v-if="hasStageResult(selected.gate)"
+              :key="`${selected.gate.ref}:${selected.gate.version}`"
+              :gate="selected.gate"
+              :read="platform.readRunWorkspace"
+            />
+            <p v-else>
               {{ decisionQuestion(selected) }}
             </p>
             <template v-if="selectedRecovery?.analysis.trim()">
@@ -1344,7 +1359,7 @@ const serverMessage = useServerMessage();
           </section>
 
           <div
-            v-if="selected.canResolve"
+            v-if="!supportReadOnly && selected.canResolve"
             ref="decisionResponse"
             class="decision-response"
           >

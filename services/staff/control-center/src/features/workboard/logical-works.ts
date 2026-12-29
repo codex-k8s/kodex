@@ -1,4 +1,4 @@
-import { onScopeDispose, ref, shallowRef, watch } from "vue";
+import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { listRuns } from "@/shared/api/generated/openapi/sdk.gen";
 import type { LogicalWork } from "@/shared/api/generated/openapi/types.gen";
 import { requestSignal } from "@/shared/api/client";
@@ -81,11 +81,21 @@ function invalidLogicalWorkPage(): AppProblem {
   });
 }
 
+function workRunRefs(work: LogicalWork): string[] {
+  return [
+    work.rootRunRef,
+    ...work.executionRootRefs,
+    ...work.sessions.map((session) => session.runRef),
+  ];
+}
+
 export function useLogicalWorks(
   owner: () => string,
   scope: () => LogicalWorkScope,
   pageSize: () => number,
   read = loadLogicalWorkPage,
+  denied?: ReadonlySet<string>,
+  recheck?: (ref: string, signal: AbortSignal) => void,
 ) {
   const items = shallowRef<LogicalWork[]>([]);
   const total = ref<number>();
@@ -95,6 +105,9 @@ export function useLogicalWorks(
   const problem = shallowRef<AppProblem>();
   const ready = ref(false);
   let currentRequest: AbortController | undefined;
+  // Сверка запуска относится к владельцу и фильтрам каталога.
+  // Смена курсора и фоновое обновление списка не прерывают чтение графа.
+  let checks: AbortController | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let deferred = false;
   let deferredWindow = 0;
@@ -104,6 +117,8 @@ export function useLogicalWorks(
     deferred = false;
     deferredWindow = 0;
     currentRequest?.abort();
+    checks?.abort();
+    checks = undefined;
     clearTimeout(refreshTimer);
     refreshTimer = undefined;
     items.value = [];
@@ -124,7 +139,11 @@ export function useLogicalWorks(
     invalidate();
   }
 
-  async function load(more: boolean, keepWindow = false): Promise<void> {
+  async function load(
+    more: boolean,
+    keepWindow = false,
+    explicit = false,
+  ): Promise<void> {
     const requestOwner = owner();
     if (
       !requestOwner ||
@@ -142,6 +161,14 @@ export function useLogicalWorks(
     currentRequest?.abort();
     const request = new AbortController();
     currentRequest = request;
+    // Только список, запрошенный после отказа, может стать поводом для
+    // сверки. Фоновые обновления одной и той же строки её не повторяют.
+    const candidates = new Set(denied);
+    if (candidates.size && !explicit) {
+      for (const work of items.value) {
+        for (const ref of workRunRefs(work)) candidates.delete(ref);
+      }
+    }
     const selection = scope();
     const token = more ? nextPageToken.value : undefined;
     const selectionKey = JSON.stringify(selection);
@@ -225,6 +252,16 @@ export function useLogicalWorks(
       cursorPageSize = cursor ? size : undefined;
       nextPageToken.value = cursor;
       ready.value = true;
+      if (candidates.size && recheck) {
+        for (const work of merged) {
+          for (const ref of workRunRefs(work)) {
+            if (candidates.delete(ref) && denied?.has(ref)) {
+              checks ??= new AbortController();
+              recheck(ref, checks.signal);
+            }
+          }
+        }
+      }
     } catch (error) {
       if (!active()) return;
       const issue = asProblem(error);
@@ -292,17 +329,35 @@ export function useLogicalWorks(
     if (typeof document !== "undefined")
       document.removeEventListener("visibilitychange", resume);
     currentRequest?.abort();
+    checks?.abort();
+    checks = undefined;
     clearTimeout(refreshTimer);
   });
+  // Отказ точного чтения перекрывает уже выданную страницу. Размер исходной
+  // страницы и курсор сохраняются, чтобы фильтрация не ломала пагинацию.
+  const visible = computed(() =>
+    denied?.size
+      ? items.value.filter(
+          (work) => !workRunRefs(work).some((ref) => denied.has(ref)),
+        )
+      : items.value,
+  );
   return {
-    items,
-    total,
+    // Скрытая работа уже найдена. Повторный поиск по курсору не даст ей новых прав.
+    hasLoadedExecution: (ref: string) =>
+      items.value.some((work) => work.executionRootRefs.includes(ref)),
+    items: visible,
+    total: computed(() =>
+      total.value === undefined
+        ? undefined
+        : total.value - (items.value.length - visible.value.length),
+    ),
     nextPageToken,
     loading,
     loadingMore,
     problem,
     ready,
-    reload: () => load(false, true),
+    reload: () => load(false, true, true),
     loadMore: () => load(true),
     invalidate,
   };

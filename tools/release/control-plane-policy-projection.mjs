@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {portableKubeconfig} from './portable-kubernetes-transport.mjs';
 import {readTelegramStagedPolicyMigration,telegramStagedPolicyProtocol} from './telegram-cp-policy.mjs';
 import {readTelegramAuthorityDelivered} from './authority-rotation-transition.mjs';
 import {resolveTelegramExecutorSource} from './telegram-executor-source.mjs';
@@ -12,7 +13,7 @@ import { inspectSource } from "./application-source.mjs";
 import { validateRotationPolicy } from "./authority-rotation-transition.mjs";
 import { readAuthorityPolicyEnvironment, renderAuthorityPolicyEnvironment, verifyAuthorityPolicyEnvironmentReadback } from "./authority-policy-environment.mjs";
 import { telegramPolicyTransition } from './authority-telegram-transition.mjs';
-import { runtimeInspectionAuthorityTransition, searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition, runtimeWebReadAuthorityTransition, usesImmutableCatalogProjection, workChatAuthorityTransition } from './authority-work-chat-transition.mjs';
+import { runtimeInspectionAuthorityTransition, searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,roomsAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition, runtimeWebReadAuthorityTransition, usesImmutableCatalogProjection, workChatAuthorityTransition } from './authority-work-chat-transition.mjs';
 import { catalogPolicyTransition, validateCatalogPolicy, isPortableAuthorityTransition, validateAuthorityPolicy, readAuthorityPrivateJSON, readCatalogTarget, catalogKubeconfig, verifyCatalogTransition, readCatalogMaintenance, verifyCatalogAdmission, openCatalogProjectionJournal, validateCatalogProjectionEvents, readAuthorityPrivateText, parseAuthorityPrivateJSON, writeAuthorityPrivatePlan } from './authority-catalog-transition.mjs';
 
 const namespace="kodex-system";
@@ -28,6 +29,7 @@ const immutableProjectionIssues={
   [providerRouteRegistrationAuthorityTransition]:'2512',
   [searchAndRouteAuthorityTransition]:'2532',
   [routeDecisionAuthorityTransition]:'2530',
+  [roomsAuthorityTransition]:'2576',
   [sharingAuthorityTransition]:'2544',
   [availabilityAuthorityTransition]:'2531',
   [backupAuthorityTransition]:'2531',
@@ -198,6 +200,7 @@ export function main(argv=process.argv.slice(2),io={}){
 
   requireValue(["plan","apply","observe",...(catalog?['resume']:[])].includes(command)&&typeof options["--context"]==="string"&&/^[A-Za-z0-9_.:@/-]{1,160}$/.test(options["--context"])&&(catalog||!/prod/i.test(options["--context"])),"STAGING_CONTEXT_REQUIRED");
   const kubeconfig=catalog?catalogKubeconfig(options['--kubeconfig']):options['--kubeconfig'];
+  const transport=portableKubeconfig(kubeconfig,options['--context']);
   const executorSource=resolve(fileURLToPath(new URL("../..",import.meta.url)));
   const selected=options['--application-source']!==undefined||options['--application-revision']!==undefined;
   requireValue(!options['--telegram-port-repair-executor-sha']||selected&&options['--telegram-port-repair-plan']||options['--telegram-port-repair-executor-sha']===saved?.sourceCompatibility?.repairExecutor?.executorRevision,'TELEGRAM_EXECUTOR_SOURCE_REJECTED');
@@ -207,7 +210,7 @@ export function main(argv=process.argv.slice(2),io={}){
   const sourceCompatibility=selected||saved?.sourceCompatibility?resolveTelegramExecutorSource(executorSource,
     saved?.sourceCompatibility?{saved:saved.sourceCompatibility}:{source:options['--application-source'],revision:options['--application-revision'],repairPlanPath:options['--telegram-port-repair-plan'],repairExecutorRevision:options['--telegram-port-repair-executor-sha']}):undefined;
   const source=sourceCompatibility?.source??executorSource,revision=sourceCompatibility?.revision??(io.inspectSource??inspectSource)(source).revision;
-  const kube=(args,input)=>{try{return (io.execFileSync??execFileSync)(options["--k3s-sudo"]?"sudo":"kubectl",[...(options["--k3s-sudo"]?["-n","k3s","kubectl"]:[]),...(kubeconfig?['--kubeconfig',kubeconfig]:[]),"--context",options["--context"],"--request-timeout=30s",...args],{input,encoding:"utf8",stdio:["pipe","pipe","pipe"],timeout:35000,maxBuffer:8<<20});}catch{throw new Error("KUBERNETES_OPERATION_FAILED_READBACK_REQUIRED");}};
+  const kube=(args,input)=>{try{return (io.execFileSync??execFileSync)(options["--k3s-sudo"]?"sudo":"kubectl",[...(options["--k3s-sudo"]?["-n","k3s","kubectl"]:[]),...(transport?['--kubeconfig',transport]:[]),"--context",options["--context"],"--request-timeout=30s",...args],{input,encoding:"utf8",stdio:["pipe","pipe","pipe"],timeout:35000,maxBuffer:8<<20});}catch{throw new Error("KUBERNETES_OPERATION_FAILED_READBACK_REQUIRED");}};
   const get=(kind,name)=>JSON.parse(kube(["-n",namespace,"get",kind,name,"-o","json"]));
   const ns=get("namespace",namespace);
   if(catalog)return catalogProjectionMain(command,options,{source,revision,kubeconfig,kube,get,ns,saved,sourceCompatibility});
@@ -324,6 +327,7 @@ async function catalogProjectionMain(command,options,{source,revision,kubeconfig
     process.stdout.write(JSON.stringify({status:'APPLIED',target:'control-plane',policySHA256:plan.renderedPolicySHA256})+'\n');return;
   }
   const confirmation=transitionProfile===searchAndRouteAuthorityTransition?'APPLY-SEARCH-AND-ROUTES-PROJECTION'
+      :transitionProfile===roomsAuthorityTransition?'APPLY-ROOMS-PROJECTION'
       :transitionProfile===sharingAuthorityTransition?'APPLY-SHARING-PROJECTION'
       :transitionProfile===availabilityAuthorityTransition?'APPLY-AVAILABILITY-PROJECTION'
       :transitionProfile===backupAuthorityTransition?'APPLY-BACKUP-PROJECTION'

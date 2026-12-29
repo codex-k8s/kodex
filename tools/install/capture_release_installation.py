@@ -22,15 +22,12 @@ from verified_installed_release import (
     NAMESPACE, WORKLOADS, load_verified_release, read_installation_identity,
 )
 
-PROFILES = {"web-only", "web-with-mattermost"}
-
 
 def read_workloads(state):
     """Сверяет готовые компоненты и закрепляет их версии до чтения схем."""
     rows = json.loads(state.call(["-n", NAMESPACE, "get", "deployments", *WORKLOADS, "-o", "json"]))
     require(isinstance(rows, dict) and rows.get("kind") == "List" and isinstance(rows.get("items"), list) and
             len(rows["items"]) == len(WORKLOADS), "RELEASE_SNAPSHOT_WORKLOAD_SET_REJECTED")
-    profiles = set()
     observed = {}
     for resource in rows["items"]:
         metadata = resource["metadata"]
@@ -46,11 +43,9 @@ def read_workloads(state):
         profile = metadata.get("labels", {}).get("kodex.dev/profile")
         template_profile = resource["spec"]["template"]["metadata"].get("labels", {}).get("kodex.dev/profile")
         require(resource["spec"].get("replicas", 1) > 0 and
-                profile in PROFILES and template_profile == profile, "RELEASE_SNAPSHOT_PROFILE_REJECTED")
-        profiles.add(profile)
+                profile == template_profile == "web-only", "RELEASE_SNAPSHOT_PROFILE_REJECTED")
         observed[name] = (metadata["uid"], version)
-    require(len(profiles) == 1, "RELEASE_SNAPSHOT_PROFILE_MISMATCH")
-    return profiles.pop(), observed
+    return "web-only", observed
 
 
 def capture(state, expected, release=None, completion=None):

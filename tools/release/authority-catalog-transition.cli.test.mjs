@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {telegramPublisherRuntimeObservability} from './telegram-runtime-observability.mjs';
 import {authorityOwnerPostgresObjects} from './fixtures/authority-owner-postgres-synthetic.mjs';
 import {catalogAuthorityBaselineSQL} from './catalog-authority-baseline.mjs';
@@ -5,7 +6,7 @@ import producerMetadata from './fixtures/telegram-producer-metadata.cjs';
 import {telegramIntroductionResources} from './telegram-introduction-inventory.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mkdtempSync,writeFileSync,readFileSync,rmSync,mkdirSync,copyFileSync} from 'node:fs';
+import {chmodSync,mkdtempSync,writeFileSync,readFileSync,rmSync,mkdirSync,copyFileSync} from 'node:fs';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join,dirname} from 'node:path';
@@ -16,7 +17,7 @@ import {fingerprint} from './scoped-release.mjs';
 import {telegramCreateSourceFixture} from './fixtures/telegram-introduction-synthetic.mjs';
 import {planTelegramResourceCreate,telegramResourceCreateStep,telegramResourceCreateHeader} from './telegram-resource-create.mjs';
 import {telegramPolicyTransition,telegramPolicySource,telegramRegistrySource} from './authority-telegram-transition.mjs';
-import {searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatPolicySource,workChatRegistrySource} from './authority-work-chat-transition.mjs';
+import {searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,roomsAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatPolicySource,workChatRegistrySource} from './authority-work-chat-transition.mjs';
 import {renderAuthorityPolicyEnvironment} from './authority-policy-environment.mjs';
 import {catalogPolicyTransition,readCatalogTarget,authorityPolicyReadbackContract} from './authority-catalog-transition.mjs';
 import {fixture,uid,prepareAdmission} from './fixtures/authority-catalog-synthetic.mjs';
@@ -168,6 +169,17 @@ function cliFixture(t,{revision='a'.repeat(40),syntheticSource=false,authorityTr
     execFileSync('git',['init','--quiet',source]);
     execFileSync('git',['-C',source,'remote','add','origin','https://github.com/codex-k8s/kodex.git']);
     execFileSync('git',['-C',source,'add','.']);
+    // Публичные файлы в тестовой копии получают права чистой выгрузки Git,
+    // даже если у локального автора закрытая маска. Исходники и журналы не трогаем.
+    const entries=execFileSync('git',['-C',source,'ls-files','--stage','-z'],{encoding:'utf8'});
+    const directories=new Set([source]);
+    for(const entry of entries.split('\0').filter(Boolean)){
+      const [,mode,relative]=/^(100644|100755) [a-f0-9]{40} 0\t(.+)$/.exec(entry);
+      const file=join(source,relative);
+      chmodSync(file,mode==='100755'?0o755:0o644);
+      for(let dir=dirname(file);!directories.has(dir);dir=dirname(dir))directories.add(dir);
+    }
+    for(const dir of directories)chmodSync(dir,0o755);
     execFileSync('git',['-C',source,'-c','user.name=Synthetic fixture','-c','user.email=fixture@example.invalid','commit','--quiet','-m','Изолированная fixture106']);
     revision=execFileSync('git',['-C',source,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
   }
@@ -196,6 +208,47 @@ test('public portable status planner pins context/kubeconfig and uses only bound
   assert.equal(f.calls.filter(args=>args[0]==='create'&&args.includes('--dry-run=server')).length,1);
   assert.equal(f.calls.filter(args=>['patch','replace','delete'].includes(args[0])).length,0);
   assert.equal(f.calls.filter(args=>args[0]==='config').length,0);
+});
+
+test('Смена исходного подключения не перенаправляет ротацию и блокирует следующий шаг проекции',async t=>{
+  const f=cliFixture(t,{authorityTransition:searchAndRouteAuthorityTransition}),context=f.profile.context;
+  const snapshot=join(f.directory,'snapshot');
+  const raw=JSON.stringify({'current-context':context,contexts:[{name:context,context:{cluster:'c',user:'u'}}],
+    clusters:[{name:'c',cluster:{server:'https://synthetic.invalid'}}],users:[{name:'u',user:{token:'fixture'}}]});
+  for(const path of [snapshot,f.kubeconfig])writeFileSync(path,raw,{mode:0o600});
+  writeFileSync(join(f.directory,'kubectl'),`#!/bin/sh
+[ "$1" = --kubeconfig ] && [ "$6" = config ] && [ "$7" = view ] || exit 1
+/bin/cat "$2"
+`,{mode:0o700});
+  const env={PATH:f.directory+':'+process.env.PATH,KUBECONFIG:snapshot,
+    KODEX_PORTABLE_CONNECTION_SHA256:createHash('sha256').update(raw).digest('hex')};
+  const previous=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));
+  t.after(()=>{
+    for(const [key,value] of Object.entries(previous)){
+      if(value===undefined)delete process.env[key];else process.env[key]=value;
+    }
+  });
+  Object.assign(process.env,env);
+  let count=0;
+  const run=(command,args,input)=>{
+    if(command!=='kubectl')return f.io.run(command,args,input);
+    assert.deepEqual(args.slice(0,2),['--kubeconfig',snapshot]);
+    if(!count++)writeFileSync(f.kubeconfig,'changed');
+    assert.equal(readFileSync(snapshot,'utf8'),raw);
+    return f.io.run(command,['--kubeconfig',f.kubeconfig,...args.slice(2)],input);
+  };
+  const io={...f.io,run,execFileSync:(program,args,options)=>run(program,args,options?.input)};
+  await rotationMain(f.args(),io);
+  const plan=readFileSync(f.output,'utf8');
+  assert.equal(JSON.parse(plan).kubeconfig,f.kubeconfig);
+  assert.ok(!plan.includes(snapshot)&&count>1);
+  const before=count;
+  const args=['plan','--policy-transition',f.authorityTransition,'--context',context,'--kubeconfig',f.kubeconfig,
+    '--portable-target',f.profilePath,'--output',join(f.directory,'project.json')];
+  assert.throws(()=>projectionMain(args,io),/PORTABLE_KUBERNETES_CONNECTION_REJECTED/);
+  await assert.rejects(rotationMain(f.args(),io),/PORTABLE_KUBERNETES_CONNECTION_REJECTED/);
+  assert.equal(count,before);
+  assert.deepEqual(f.effects,[]);
 });
 
 test('default Kubernetes rotation transport trims scalar prerequisites and preserves API isolation',async t=>{
@@ -247,7 +300,7 @@ test('work chat planner reads only its pinned OIDC dependency and rejects a repl
   assert.equal(f.effects.length,0);
 });
 
-const catalogTransitionProfiles=[catalogPolicyTransition,telegramPolicyTransition,workChatAuthorityTransition,runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,providerRouteRegistrationAuthorityTransition,searchServicesAuthorityTransition,routeDecisionAuthorityTransition,searchAndRouteAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition];
+const catalogTransitionProfiles=[catalogPolicyTransition,telegramPolicyTransition,workChatAuthorityTransition,runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,providerRouteRegistrationAuthorityTransition,searchServicesAuthorityTransition,routeDecisionAuthorityTransition,searchAndRouteAuthorityTransition,roomsAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition];
 for(const authorityTransition of catalogTransitionProfiles)test(`public rotation ${authorityTransition} keeps registry/publisher/Job single across three lost ACKs and allows readers behind isolation`,async t=>{
   const f=cliFixture(t,{authorityTransition}),telegram=authorityTransition===telegramPolicyTransition,workChat=usesImmutableCatalogProjection(authorityTransition),
     introductionFlags=telegram?await prepareTelegramIntroduction(f):[],admission=prepareAdmission(f),args=f.args();args[args.indexOf('--action')+1]='rotate';args.push(...admission.flags,...introductionFlags);
@@ -255,6 +308,7 @@ for(const authorityTransition of catalogTransitionProfiles)test(`public rotation
   const plan=JSON.parse(readFileSync(f.output,'utf8')),evidence=join(f.directory,'authority.jsonl');
   f.losses.add('registry');f.losses.add('publisher');f.losses.add('job');
   const confirmation=authorityTransition===searchAndRouteAuthorityTransition?'APPLY-SEARCH-AND-ROUTES-AUTHORITY'
+      :authorityTransition===roomsAuthorityTransition?'APPLY-ROOMS-AUTHORITY'
       :authorityTransition===sharingAuthorityTransition?'APPLY-SHARING-AUTHORITY'
       :authorityTransition===availabilityAuthorityTransition?'APPLY-AVAILABILITY-AUTHORITY'
       :authorityTransition===backupAuthorityTransition?'APPLY-BACKUP-AUTHORITY'
@@ -268,7 +322,8 @@ for(const authorityTransition of catalogTransitionProfiles)test(`public rotation
   const apply=['apply','--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',f.output,'--evidence',evidence,'--confirm',confirmation];
   await rotationMain(apply,f.io);
   assert.equal(JSON.parse(f.registry.data['authority-policy.json']).policy_revision,
-    authorityTransition===sharingAuthorityTransition?130
+    authorityTransition===roomsAuthorityTransition?131
+    :authorityTransition===sharingAuthorityTransition?130
     :authorityTransition===availabilityAuthorityTransition?129
     :[backupAuthorityTransition,routeBackupAuthorityTransition].includes(authorityTransition)?128
     :[routeDecisionAuthorityTransition,searchAndRouteAuthorityTransition].includes(authorityTransition)?127
@@ -296,6 +351,7 @@ for(const authorityTransition of catalogTransitionProfiles)test(`public CP proje
   f.losses.add('projection');f.losses.add('pointer');
   const flags=['--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',output,'--evidence',evidence];
   const confirmation=authorityTransition===searchAndRouteAuthorityTransition?'APPLY-SEARCH-AND-ROUTES-PROJECTION'
+      :authorityTransition===roomsAuthorityTransition?'APPLY-ROOMS-PROJECTION'
       :authorityTransition===sharingAuthorityTransition?'APPLY-SHARING-PROJECTION'
       :authorityTransition===availabilityAuthorityTransition?'APPLY-AVAILABILITY-PROJECTION'
       :authorityTransition===backupAuthorityTransition?'APPLY-BACKUP-PROJECTION'
@@ -318,6 +374,7 @@ for(const authorityTransition of catalogTransitionProfiles)test(`public CP proje
     assert.equal(plan.predecessor.uid,oldProjection.metadata.uid);
     assert.equal(plan.projection.metadata.labels['kodex.dev/policy-projection-issue'],
       authorityTransition===searchAndRouteAuthorityTransition?'2532'
+      :authorityTransition===roomsAuthorityTransition?'2576'
       :authorityTransition===sharingAuthorityTransition?'2544'
       :[availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition].includes(authorityTransition)?'2531'
       :authorityTransition===routeDecisionAuthorityTransition?'2530'

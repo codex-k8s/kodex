@@ -290,6 +290,11 @@ func (repository *Repository) recordRunToolCall(ctx context.Context, tx pgx.Tx, 
 			return commandOutcome{}, errs.ErrConflict
 		}
 	}
+	if payload.Tool == "get_workflow_catalog" {
+		if err := checkCatalogAttempt(ctx, tx, scope, lease, &payload, previous); err != nil {
+			return commandOutcome{}, err
+		}
+	}
 	auditRef, err := newRef("aud")
 	if err != nil {
 		return commandOutcome{}, err

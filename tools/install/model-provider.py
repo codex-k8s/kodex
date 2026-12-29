@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import ipaddress
+import local_model_network as lan
 import json
 import os
 from pathlib import Path
@@ -46,7 +47,9 @@ def unique_object(pairs):
 
 
 def configuration(path):
-    with Path(path).open("rb") as source:
+    # Проекция ConfigMap может быть ссылкой. Тип проверяем по открытому
+    # дескриптору и не ждём отправителя при ошибочном выборе канала.
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as source:
         if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
             raise ValueError()
         raw = source.read(CONFIGURATION_MAX_BYTES + 1)
@@ -186,6 +189,8 @@ def validate_public_registration_route(payload, provider_id):
 
 def provider_hostname(base_url):
     """Проверяет каноническое имя и путь до разрешения адресов и проверки каталога."""
+    if base_url.startswith("http://"):
+        return lan.local_host(base_url)
     endpoint = urlsplit(base_url)
     if (endpoint.scheme != 'https' or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment
             or endpoint.port not in (None, 443) or endpoint.netloc not in (endpoint.hostname, endpoint.hostname + ':443')
@@ -207,13 +212,16 @@ def provider_hostname(base_url):
 def validate_provider(value):
     if len(json.dumps(value, separators=(',', ':'), ensure_ascii=False).encode()) > 32768:
         raise ValueError()
-    provider_hostname(value['base_url'])
+    host = provider_hostname(value['base_url'])
+    local = value['base_url'].startswith('http://')
     pins = value['address_cidrs']
     if len(set(pins)) != len(pins):
         raise ValueError()
     for pin in pins:
         network = ipaddress.ip_network(pin, strict=True)
         address = network.network_address
+        if local and (not lan.private(address) or (not host.strip('.0123456789') and host != str(address))):
+            raise ValueError()
         if (str(network) != pin or network.prefixlen != network.max_prefixlen or address.is_loopback or address.is_link_local
                 or address.is_multicast or address.is_unspecified or getattr(address, 'ipv4_mapped', None)):
             raise ValueError()
@@ -397,7 +405,7 @@ def render(config, path, default_model, *, preserve_catalog_volume_mode=False):
 
 def prepare_auth(config, input_path, output_path):
     path = Path(input_path)
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
         if not path.is_absolute() or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid() or info.st_mode & 0o077:
@@ -411,7 +419,7 @@ def prepare_auth(config, input_path, output_path):
         if not target.is_absolute() or not stat.S_ISDIR(parent.st_mode) or parent.st_mode & 0o077 or parent.st_uid != os.getuid():
             raise ValueError()
         if target.exists():
-            existing = os.open(target, os.O_RDONLY | os.O_NOFOLLOW)
+            existing = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             try:
                 info = os.fstat(existing)
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size > 32768:

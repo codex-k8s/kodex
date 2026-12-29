@@ -8,7 +8,6 @@ import {
   createProjectFolder,
   changeArtifactBinding,
   deleteArtifact,
-  downloadArtifactRevision,
   getArtifactImpact,
   listArtifacts,
   purgeArtifact,
@@ -25,7 +24,8 @@ import {
   mutateWithRetry,
   type MutationHeaders,
 } from "@/shared/api/mutation";
-import { asProblem, unwrap, type AppProblem } from "@/shared/api/problem";
+import { supportViewRef } from "@/shared/api/support-context";
+import { asProblem, unwrap, AppProblem } from "@/shared/api/problem";
 import { readWithRetry } from "@/shared/api/read-retry";
 import { runtimeConfig } from "@/shared/config/runtime";
 import { currentLocale } from "@/shared/locale";
@@ -35,30 +35,7 @@ import type {
   AsyncEntityPickerItem,
 } from "@/shared/ui/async-entity-picker";
 
-export async function readArtifactPreview(
-  artifact: Pick<Artifact, "ref" | "currentRevisionRef">,
-  signal: AbortSignal,
-): Promise<Blob> {
-  const { data } = await readWithRetry(
-    () =>
-      unwrap(
-        downloadArtifactRevision({
-          path: {
-            artifactRef: artifact.ref,
-            revisionRef: artifact.currentRevisionRef,
-          },
-          query: { purpose: "PREVIEW" },
-          parseAs: "blob",
-          signal: requestSignal(signal),
-        }),
-      ),
-    undefined,
-    signal,
-  );
-  signal.throwIfAborted();
-  if (!(data instanceof Blob)) throw new Error("Missing artifact preview");
-  return data;
-}
+export { readArtifactPreview } from "@/shared/api/artifact-preview";
 
 export async function bindArtifactToVfsFolder(
   artifact: Pick<Artifact, "ref" | "version">,
@@ -177,6 +154,18 @@ function uploadArtifactRequest(
   return new Promise((resolve, reject) => {
     if (request.signal.aborted) {
       reject(new DOMException("Artifact upload was cancelled", "AbortError"));
+      return;
+    }
+    // Потоковый XHR обходит общий fetch, поэтому проверяем режим до отправки файла.
+    if (supportViewRef()) {
+      reject(
+        new AppProblem({
+          status: 403,
+          code: "SUPPORT_VIEW_DENIED",
+          kind: "forbidden",
+          retryable: false,
+        }),
+      );
       return;
     }
     const xhr = new XMLHttpRequest();

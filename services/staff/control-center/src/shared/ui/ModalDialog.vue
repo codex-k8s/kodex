@@ -101,6 +101,7 @@ onBeforeUnmount(() => {
       @keydown="handleKeydown"
     >
       <header class="modal__header">
+        <slot name="before-title" />
         <h2 :id="titleId" :title="title">{{ title }}</h2>
         <button
           class="icon-button"
@@ -152,6 +153,9 @@ onBeforeUnmount(() => {
 }
 .modal__footer {
   overflow-wrap: anywhere;
+}
+.modal__footer:empty {
+  display: none;
 }
 .modal__footer > :slotted(*) {
   max-width: 100%;

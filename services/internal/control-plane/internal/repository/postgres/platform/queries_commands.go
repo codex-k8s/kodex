@@ -135,8 +135,8 @@ var (
 	// queryCommandsCreateagentInsertInstructionVersionsRefAgentIdState содержит начальную instruction version 1 в PUBLISHED с заданными content, digest, creator и publication time; digest проверяет вызывающий код.
 	//go:embed sql/commands_createagent_insert_instruction_versions_ref_agent_id_state.sql
 	queryCommandsCreateagentInsertInstructionVersionsRefAgentIdState string
-	// queryCommandsResolveEnabledRuntimeProfile embeds stable-key lookup restricted to enabled runtime profiles, returning provider/model/revision metadata rather than live model availability.
-	// queryCommandsResolveEnabledRuntimeProfile содержит stable-key поиск только enabled runtime profiles с provider/model/revision metadata, не проверку live model availability.
+	// queryCommandsResolveEnabledRuntimeProfile resolves a profile visible in this organization, including current local account evidence.
+	// queryCommandsResolveEnabledRuntimeProfile ищет профиль организации с учётом текущих наблюдений локальных моделей.
 	//go:embed sql/commands_resolve_enabled_runtime_profile.sql
 	queryCommandsResolveEnabledRuntimeProfile string
 	// queryCommandsMustprojectidSelectProjectsOrganizationIdRefLifecycle embeds exact tenant/ref ACTIVE-project resolution with FOR KEY SHARE; permission checks and version fencing remain outside this lookup.

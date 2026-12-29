@@ -96,8 +96,8 @@ test("Допуск к настройке личной почты требует 
 });
 test("control-plane policy preserves exact bindings and excludes STT continuation",() => {
   const policy=buildServicePolicy(source,classification);
-  assert.equal(source.policy_revision,130);
-  assert.equal(policy.bindings.length,566);
+  assert.equal(source.policy_revision,131);
+  assert.equal(policy.bindings.length,574);
   for (const [operation, method, caller] of [
     ["platform.runtime.ssh-compose.claim", "/controlplane.v1.RuntimeWorkService/ClaimSSHComposeInvocations", "integration-gateway"],
     ["platform.runtime.ssh-compose.renew", "/controlplane.v1.RuntimeWorkService/RenewSSHComposeInvocation", "integration-gateway"],
@@ -121,7 +121,7 @@ test("control-plane policy preserves exact bindings and excludes STT continuatio
     assert.equal(bindings[0].actor_mode,"SERVICE_OWNER_RESOLVED");
     assert.equal(bindings[0].project_required,false);
   }
-  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,408);
+  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,416);
   assert.equal(policy.bindings.filter(b=>b.actor_mode==="SERVICE_OWNER_RESOLVED").length,158);
   for (const binding of policy.bindings.filter(b=>b.full_method.includes(".ManagedSSH"))) {
     assert.match(binding.operation_id,/^platform\.(integrations|runtime)\.ssh\./);
@@ -225,6 +225,14 @@ test("Оформление, готовность служб и копия баз
   for (const [operation, method] of [
     ["platform.query.branding.get", "/controlplane.v1.PlatformQueryService/GetBranding"],
     ["platform.command.branding.update", "/controlplane.v1.PlatformCommandService/UpdateBranding"],
+    ["platform.command.chat-room.members.replace", "/controlplane.v1.PlatformCommandService/ReplaceChatRoomMembers"],
+    ["platform.command.chat-room.message.send", "/controlplane.v1.PlatformCommandService/SendChatRoomMessage"],
+    ["platform.command.chat-rooms.create", "/controlplane.v1.PlatformCommandService/CreateChatRoom"],
+    ["platform.command.support-view.start", "/controlplane.v1.PlatformCommandService/StartSupportView"],
+    ["platform.command.support-view.stop", "/controlplane.v1.PlatformCommandService/StopSupportView"],
+    ["platform.query.chat-room.read", "/controlplane.v1.PlatformQueryService/ReadChatRoom"],
+    ["platform.query.chat-rooms.list", "/controlplane.v1.PlatformQueryService/ListChatRooms"],
+    ["platform.query.support-view.get", "/controlplane.v1.PlatformQueryService/GetSupportView"],
     ["platform.query.shared-chats.list", "/controlplane.v1.PlatformQueryService/ListSharedChats"],
     ["platform.query.shared-chat.read", "/controlplane.v1.PlatformQueryService/ReadSharedChat"],
     ["platform.query.chat-share.get", "/controlplane.v1.PlatformQueryService/GetChatShare"],

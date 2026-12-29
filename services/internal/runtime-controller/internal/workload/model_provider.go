@@ -19,7 +19,7 @@ func runtimeModelProvider(value *controlplanev1.RuntimeModelProviderConfiguratio
 	config := &runtimecontract.ModelProviderConfiguration{Schema: value.GetSchema(), ManagedBy: value.GetManagedBy(),
 		SourceRevision: value.GetSourceRevision(), Engine: value.GetEngine(), EngineVersion: value.GetEngineVersion(),
 		ToolMode: value.GetToolMode(), ProviderID: value.GetProviderId(), BaseURL: value.GetBaseUrl(), API: value.GetApi(), RouteKind: value.GetRouteKind(), RouteVersion: value.GetRouteVersion(), ProbeMode: value.GetProbeMode(),
-		AddressCIDRs: append([]string(nil), value.GetAddressCidrs()...)}
+		Models: make([]runtimecontract.ModelProviderModel, 0, len(value.GetModels())), AddressCIDRs: append([]string(nil), value.GetAddressCidrs()...)}
 	for _, model := range value.GetModels() {
 		if model == nil || len(model.ProtoReflect().GetUnknown()) != 0 || model.GetContextWindowTokens() < 1 ||
 			model.GetContextWindowTokens() > 2_000_000 || model.GetMaximumOutputTokens() < 1 ||

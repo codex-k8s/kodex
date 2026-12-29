@@ -5,6 +5,7 @@ import (
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 )
 
 // castSnapshotModelProvider closes malformed owner snapshots instead of omitting configured transport pins.
@@ -62,9 +63,18 @@ func castModelContextPolicy(value *runtimecontract.ModelContextPolicy) *controlp
 
 // castModelExecutionPolicies exposes the same policy resolver consumed before inference, without endpoints, credentials or namespaces.
 // castModelExecutionPolicies раскрывает тот же policy resolver, что применяется до inference, без endpoints, credentials или namespaces.
-func castModelExecutionPolicies(value runtimecontract.ModelProviderConfiguration) []*controlplanev1.ModelExecutionPolicy {
-	result := make([]*controlplanev1.ModelExecutionPolicy, 0, len(value.Models))
-	for _, model := range value.Models {
+func castModelExecutionPolicies(value runtimecontract.ModelProviderConfiguration, observed []entity.ModelCapability) []*controlplanev1.ModelExecutionPolicy {
+	models := value.Models
+	if runtimecontract.IsLocalModelProviderURL(value.BaseURL) {
+		models = make([]runtimecontract.ModelProviderModel, 0, len(observed))
+		for _, item := range observed {
+			if model, ok := value.Model(item.ID); ok && item.Available && item.ProviderDefinitionKey == value.DefinitionKey() {
+				models = append(models, model)
+			}
+		}
+	}
+	result := make([]*controlplanev1.ModelExecutionPolicy, 0, len(models))
+	for _, model := range models {
 		effective, err := value.ResolveModelCache(model.ID)
 		context := model.EffectiveContextPolicy()
 		result = append(result, &controlplanev1.ModelExecutionPolicy{ModelId: model.ID, ContextWindowTokens: int64(model.ContextWindowTokens), MaximumOutputTokens: int64(model.MaximumOutputTokens), Context: castModelContextPolicy(&context), Eligible: err == nil, Cache: &controlplanev1.ModelCacheResolution{Requested: castModelCachePolicy(effective.Requested), Mechanism: effective.Mechanism, ReuseScope: effective.ReuseScope, Status: effective.Status, Reason: effective.Reason, NoReuse: effective.NoReuse, NoStore: effective.NoStore, ProxyResponseCache: effective.ProxyResponseCache, PhysicalIsolation: effective.PhysicalIsolation}})

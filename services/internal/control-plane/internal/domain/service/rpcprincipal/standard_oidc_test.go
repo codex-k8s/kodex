@@ -68,7 +68,7 @@ func TestPlatformManagedRPCPrincipal(t *testing.T) {
 	input := Input{Admission: serviceidentity.Admission{RPCProfile: "service-v1", TargetSPIFFEID: target, Peer: serviceidentity.PeerIdentity{SPIFFEID: gateway},
 		OperationID: "platform.query.bootstrap.get", Permission: "platform.query.bootstrap.get", ActorMode: serviceidentity.UserActor}, Authorization: "Bearer synthetic", RequestDigestSHA256: strings.Repeat("a", 64)}
 	principal, err := service.Resolve(t.Context(), input)
-	if err != nil || principal.CredentialRevision != 27 || principal.ActorID != owner.binding.ActorID || owner.identity.CallerWorkload != "control-api-gateway" || owner.identity.RPCProfile != "service-v1" ||
+	if err != nil || principal.CredentialSessionDigest == "" || principal.CredentialSessionDigest == identity.SessionID || principal.CredentialRevision != 27 || principal.ActorID != owner.binding.ActorID || owner.identity.CallerWorkload != "control-api-gateway" || owner.identity.RPCProfile != "service-v1" ||
 		owner.identity.Operation != input.Admission.OperationID || !owner.input.PlatformManagedOIDC || owner.input.OwnerClaim || owner.input.ExternalSessionID != identity.SessionID ||
 		!owner.input.ExternalIssuedAt.Equal(identity.IssuedAt) || credentials.calls != 0 || credentials.identityCalls != 1 {
 		t.Fatalf("standard principal lost admitted identity/session authority: %v", err)

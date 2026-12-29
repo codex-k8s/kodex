@@ -7,6 +7,12 @@ WITH RECURSIVE scoped_runs AS MATERIALIZED (
     LEFT JOIN control_plane.projects p ON p.id = r.project_id AND p.organization_id = r.organization_id
     WHERE r.organization_id = @organization_id::uuid
       AND (r.project_id IS NULL OR p.lifecycle = 'ACTIVE')
+      -- Переписка общей беседы доступна только в самой беседе.
+      -- Личная досылка в первый ход раскрыла бы ответ всем участникам.
+      AND NOT EXISTS (
+          SELECT 1 FROM control_plane.chat_room_dispatches dispatch
+          WHERE dispatch.organization_id = r.organization_id AND dispatch.run_id = r.root_run_id
+      )
       AND (@project_ref::text = '' OR p.ref = @project_ref)
       AND (@authority_project_id::text = '' OR r.project_id = NULLIF(@authority_project_id, '')::uuid)
 ), physical_roots AS (

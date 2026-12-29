@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { sameSnapshotValue } from "@/shared/lib/snapshot-equality";
+import { supportViewRef } from "@/shared/api/support-context";
 import {
   ArrowLeft,
   ExternalLink,
@@ -10,6 +12,12 @@ import {
 } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import {
+  onSupportFilesResume,
+  onSupportFilesVerified,
+  readVisiblePages,
+  useArtifactCatalogRevision,
+} from "./artifact-catalog-revision";
 import { projectDirectory } from "./vfs-location";
 import { useRoute, useRouter } from "vue-router";
 import type {
@@ -45,6 +53,7 @@ import {
   type VfsActionReceipt,
 } from "./vfs-actions";
 
+const supportReadOnly = Boolean(supportViewRef());
 const { locale, t } = useI18n();
 const serverMessage = useServerMessage();
 const russian = computed(() => locale.value.toLowerCase().startsWith("ru"));
@@ -113,6 +122,7 @@ function nodeLabel(node: VfsNode): string {
 }
 function selectable(node: VfsNode): boolean {
   return (
+    !supportReadOnly &&
     node.selectable &&
     (checked.value.some((item) => item.ref === node.ref) ||
       checked.value.length < 100)
@@ -299,10 +309,18 @@ async function closeFolderUpload(): Promise<void> {
       : searchInput.value;
   target?.focus({ preventScroll: true });
 }
+// Подтверждение находится за пределами карточки. Закрываем его сразу,
+// даже если смена выбора совпала с нажатием кнопки в диалоге.
+let pendingRevoke: AbortController | undefined;
+watch([selected, uploadTarget], () => pendingRevoke?.abort(), {
+  flush: "sync",
+});
 async function revokeFolderAccess(): Promise<void> {
   const target = uploadTarget.value;
   const node = selected.value;
   if (
+    supportReadOnly ||
+    pendingRevoke ||
     !target ||
     !node ||
     target.kind === "PROJECT" ||
@@ -311,14 +329,20 @@ async function revokeFolderAccess(): Promise<void> {
     actionBusy.value
   )
     return;
-  if (
-    !(await requestConfirmation(
+  const dialog = vfsActionController();
+  pendingRevoke = dialog;
+  try {
+    const confirmed = await requestConfirmation(
       russian.value
         ? `Убрать доступ к «${node.name}» через эту папку?`
         : `Remove access to “${node.name}” through this folder?`,
-    ))
-  )
-    return;
+      dialog.signal,
+    );
+    if (!confirmed || dialog.signal.aborted) return;
+  } finally {
+    pendingRevoke = undefined;
+    dialog.abort();
+  }
   if (
     selected.value !== node ||
     uploadTarget.value !== target ||
@@ -345,7 +369,32 @@ async function revokeFolderAccess(): Promise<void> {
     if (actionController === request) actionBusy.value = false;
   }
 }
-async function load(more = false): Promise<void> {
+let refreshPending = false;
+let verifying = false;
+function clearFolder(keepUpload = false): void {
+  refreshPending = false;
+  actionController?.abort();
+  actionBusy.value = false;
+  uploadTarget.value = undefined;
+  if (!keepUpload) uploadingTo.value = undefined;
+  checked.value = [];
+  prepared.value = [];
+  receipts.value = [];
+  nodes.value = [];
+  selected.value = undefined;
+  nextPageToken.value = "";
+  total.value = 0;
+  consumedCursors.clear();
+}
+async function load(
+  more = false,
+  recheck = false,
+  background = false,
+): Promise<void> {
+  const previous = recheck
+    ? { checked: checked.value, selected: selected.value?.ref }
+    : undefined;
+  if (recheck) clearFolder(true);
   if (queryNeedsMoreCharacters.value) {
     nodes.value = [];
     total.value = 0;
@@ -358,21 +407,41 @@ async function load(more = false): Promise<void> {
   const request = new AbortController();
   controller = request;
   const current = ++generation;
-  loading.value = true;
+  verifying = background;
+  loading.value = !background;
   if (!more) uploadTarget.value = undefined;
-  problem.value = undefined;
+  if (!background) problem.value = undefined;
   try {
     const token = more ? nextPageToken.value : undefined;
-    const page = await loadVfsPage({
-      path: path.value,
-      query: query.value,
-      projectRef: props.projectRef,
-      pageToken: token,
-      pageSize: pageSize.value,
-      lifecycleState: lifecycleState.value,
-      kinds: kinds.value,
-      signal: request.signal,
-    });
+    const read = (pageToken: string | undefined, size: number) =>
+      loadVfsPage({
+        path: path.value,
+        query: query.value,
+        projectRef: props.projectRef,
+        pageToken,
+        pageSize: size,
+        lifecycleState: lifecycleState.value,
+        kinds: kinds.value,
+        signal: request.signal,
+      });
+    const checkedPage = background
+      ? await readVisiblePages(
+          nodes.value.length,
+          request.signal,
+          async (cursor, size) => {
+            const page = await read(cursor, size);
+            return { ...page, nextCursor: page.nextPageToken };
+          },
+        )
+      : undefined;
+    const page = checkedPage
+      ? {
+          items: checkedPage.items,
+          nextPageToken: checkedPage.nextCursor ?? "",
+          total: checkedPage.total ?? checkedPage.items.length,
+          uploadTarget: undefined,
+        }
+      : await read(token, pageSize.value);
     if (current !== generation || request.signal.aborted) return;
     const entries = more ? [...nodes.value, ...page.items] : page.items;
     if (
@@ -383,26 +452,53 @@ async function load(more = false): Promise<void> {
     )
       throw new Error("Invalid VFS cursor sequence");
     if (!more) consumedCursors.clear();
-    if (!more) uploadTarget.value = page.uploadTarget;
+    checkedPage?.consumed.forEach((cursor) => consumedCursors.add(cursor));
+    problem.value = undefined;
+    if (!more)
+      uploadTarget.value = supportReadOnly ? undefined : page.uploadTarget;
+    const draft = uploadingTo.value?.target;
+    if (
+      !more &&
+      draft &&
+      (draft.path !== uploadTarget.value?.path ||
+        draft.kind !== uploadTarget.value.kind ||
+        draft.projectRef !== uploadTarget.value.projectRef ||
+        draft.targetRef !== uploadTarget.value.targetRef)
+    )
+      uploadingTo.value = undefined;
     if (token) consumedCursors.add(token);
     nodes.value = entries;
-    checked.value = checked.value.filter((item) =>
-      entries.some(
-        (node) =>
-          node.ref === item.ref &&
-          node.version === item.version &&
-          node.revisionRef === item.revisionRef &&
-          node.selectable,
-      ),
+    const selection = previous?.checked ?? checked.value;
+    checked.value = entries.filter(
+      (node) =>
+        node.selectable &&
+        selection.some(
+          (item) =>
+            node.ref === item.ref &&
+            node.version === item.version &&
+            node.revisionRef === item.revisionRef,
+        ),
     );
-    selected.value = entries.find((node) => node.ref === selected.value?.ref);
+    const focus = previous?.selected ?? selected.value?.ref;
+    const focused = entries.find((node) => node.ref === focus);
+    if (!background || !sameSnapshotValue(selected.value, focused))
+      selected.value = focused;
     total.value = page.total;
     nextPageToken.value = page.nextPageToken;
   } catch (error) {
-    if (current === generation && !request.signal.aborted)
+    if (current === generation && !request.signal.aborted) {
       problem.value = asProblem(error);
+      if (
+        background ||
+        ["forbidden", "not-found", "unauthorized"].includes(problem.value.kind)
+      )
+        clearFolder();
+    }
   } finally {
-    if (current === generation) loading.value = false;
+    if (current === generation) {
+      loading.value = false;
+      verifying = false;
+    }
   }
 }
 function open(node: VfsNode): void {
@@ -497,21 +593,11 @@ watch(
   ],
   () => {
     controller?.abort();
-    actionController?.abort();
-    actionBusy.value = false;
-    uploadTarget.value = undefined;
-    uploadingTo.value = undefined;
-    checked.value = [];
-    prepared.value = [];
-    receipts.value = [];
+    verifying = false;
+    clearFolder();
     generation += 1;
     if (timer) clearTimeout(timer);
-    nodes.value = [];
-    selected.value = undefined;
-    nextPageToken.value = "";
-    total.value = 0;
     problem.value = undefined;
-    consumedCursors.clear();
     loading.value = !queryNeedsMoreCharacters.value;
     if (queryNeedsMoreCharacters.value) return;
     timer = setTimeout(
@@ -523,7 +609,32 @@ watch(
   },
   { immediate: true, flush: "sync" },
 );
+// Перечитываем папку или поиск при смене видимости файлов. Заканчиваем
+// начатую пользователем операцию до обновления, сохраняя ввод и очередь загрузки.
+function refreshCatalog() {
+  if (actionBusy.value) {
+    refreshPending = true;
+    return;
+  }
+  if (timer) clearTimeout(timer);
+  void load(false, true);
+}
+if (supportReadOnly) {
+  onSupportFilesResume(refreshCatalog);
+  onSupportFilesVerified(() => {
+    if (!verifying && !loading.value && !actionBusy.value && nodes.value.length)
+      void load(false, false, true);
+  });
+} else
+  watch(
+    useArtifactCatalogRevision(() => props.projectRef),
+    refreshCatalog,
+  );
+watch(actionBusy, (busy) => {
+  if (!busy && refreshPending) refreshCatalog();
+});
 onBeforeUnmount(() => {
+  pendingRevoke?.abort();
   controller?.abort();
   actionController?.abort();
   if (timer) clearTimeout(timer);
@@ -740,7 +851,10 @@ onBeforeUnmount(() => {
       <div ref="scrollRoot" class="vfs-list" :aria-busy="loading">
         <div v-for="node in nodes" :key="node.ref" class="vfs-entry">
           <span
-            v-if="node.directory && node.resourceKind !== 'SKILL_BUNDLE'"
+            v-if="
+              supportReadOnly ||
+              (node.directory && node.resourceKind !== 'SKILL_BUNDLE')
+            "
             class="vfs-entry__selection-placeholder"
             aria-hidden="true"
           />
@@ -818,6 +932,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           v-if="
+            !supportReadOnly &&
             uploadTarget?.kind !== 'PROJECT' &&
             selected.parentPath === uploadTarget?.path &&
             selected.nextActions.includes('BIND')

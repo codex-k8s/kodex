@@ -8265,6 +8265,7 @@ const (
 	MODELPROBEBUDGET                ProviderAccountVerificationSafeReason = "MODEL_PROBE_BUDGET"
 	MODELPROBEFAILED                ProviderAccountVerificationSafeReason = "MODEL_PROBE_FAILED"
 	MODELPROBEINVALIDREPLY          ProviderAccountVerificationSafeReason = "MODEL_PROBE_INVALID_REPLY"
+	MODELPROBENETWORK               ProviderAccountVerificationSafeReason = "MODEL_PROBE_NETWORK"
 	MODELPROBETIMEOUT               ProviderAccountVerificationSafeReason = "MODEL_PROBE_TIMEOUT"
 	MODELPROBEUNAVAILABLE           ProviderAccountVerificationSafeReason = "MODEL_PROBE_UNAVAILABLE"
 	MODELPROBEVERIFIED              ProviderAccountVerificationSafeReason = "MODEL_PROBE_VERIFIED"
@@ -8286,6 +8287,8 @@ func (e ProviderAccountVerificationSafeReason) Valid() bool {
 	case MODELPROBEFAILED:
 		return true
 	case MODELPROBEINVALIDREPLY:
+		return true
+	case MODELPROBENETWORK:
 		return true
 	case MODELPROBETIMEOUT:
 		return true
@@ -15888,6 +15891,7 @@ type BootstrapState struct {
 	OrganizationRef     OpaqueRef                       `json:"organizationRef"`
 	PlatformRole        BootstrapStatePlatformRole      `json:"platformRole"`
 	SpeechTranscription SpeechTranscriptionAvailability `json:"speechTranscription"`
+	SupportViewRef      *OpaqueRef                      `json:"supportViewRef,omitempty"`
 	WebOnlyReady        bool                            `json:"webOnlyReady"`
 }
 
@@ -15940,6 +15944,61 @@ type ChatPinPage struct {
 // ChatResourceIconInput defines model for ChatResourceIconInput.
 type ChatResourceIconInput struct {
 	ArtifactRef *OpaqueRef `json:"artifactRef,omitempty"`
+}
+
+// ChatRoom defines model for ChatRoom.
+type ChatRoom struct {
+	Agents    []ChatRoomMember `json:"agents"`
+	CanManage bool             `json:"canManage"`
+
+	// LaunchableAgentRefs Видимые сотрудники беседы, готовые принимать поручения от текущего пользователя. При отправке доступ проверяется повторно.
+	LaunchableAgentRefs *[]OpaqueRef     `json:"launchableAgentRefs,omitempty"`
+	ProjectRef          string           `json:"projectRef"`
+	Ref                 string           `json:"ref"`
+	Title               string           `json:"title"`
+	Users               []ChatRoomMember `json:"users"`
+	Version             int32            `json:"version"`
+}
+
+// ChatRoomHistory defines model for ChatRoomHistory.
+type ChatRoomHistory struct {
+	Items      []ChatRoomMessage `json:"items"`
+	NextCursor string            `json:"nextCursor"`
+	Room       ChatRoom          `json:"room"`
+}
+
+// ChatRoomMember defines model for ChatRoomMember.
+type ChatRoomMember struct {
+	Name string `json:"name"`
+	Ref  string `json:"ref"`
+}
+
+// ChatRoomMessage defines model for ChatRoomMessage.
+type ChatRoomMessage struct {
+	// ArtifactRevisionRefs Отправленная редакция каждого доступного вложения по ссылке на файл.
+	ArtifactRevisionRefs *map[string]OpaqueRef `json:"artifactRevisionRefs,omitempty"`
+	Artifacts            []OpaqueRef           `json:"artifacts"`
+	AuthorName           string                `json:"authorName"`
+	AuthorRef            string                `json:"authorRef"`
+	FromAgent            bool                  `json:"fromAgent"`
+	Mentions             []OpaqueRef           `json:"mentions"`
+	OccurredAt           string                `json:"occurredAt"`
+	Ref                  string                `json:"ref"`
+	ReplyRef             string                `json:"replyRef"`
+	State                string                `json:"state"`
+	Text                 string                `json:"text"`
+}
+
+// ChatRoomPage defines model for ChatRoomPage.
+type ChatRoomPage struct {
+	Items      []ChatRoom       `json:"items"`
+	NextCursor string           `json:"nextCursor"`
+	Users      []ChatRoomMember `json:"users"`
+}
+
+// ChatRoomReceipt defines model for ChatRoomReceipt.
+type ChatRoomReceipt struct {
+	Ref string `json:"ref"`
 }
 
 // ChatShare defines model for ChatShare.
@@ -16135,6 +16194,14 @@ type ContextResourceState string
 // ContextRevisionDigestInput defines model for ContextRevisionDigestInput.
 type ContextRevisionDigestInput struct {
 	ExpectedDigest string `json:"expectedDigest"`
+}
+
+// CreateChatRoomInput defines model for CreateChatRoomInput.
+type CreateChatRoomInput struct {
+	Agents     []OpaqueRef `json:"agents"`
+	ProjectRef OpaqueRef   `json:"projectRef"`
+	Title      string      `json:"title"`
+	Users      []OpaqueRef `json:"users"`
 }
 
 // EffectiveAccessDecision defines model for EffectiveAccessDecision.
@@ -18790,9 +18857,13 @@ type ModelCacheResolutionStatus string
 // ModelCapability defines model for ModelCapability.
 type ModelCapability struct {
 	Available                   bool        `json:"available"`
+	ContextWindowTokens         *int32      `json:"contextWindowTokens,omitempty"`
 	DefaultReasoningEffort      string      `json:"defaultReasoningEffort"`
 	EligibleProviderAccountRefs []OpaqueRef `json:"eligibleProviderAccountRefs"`
 	Id                          string      `json:"id"`
+	InputModalities             *[]string   `json:"inputModalities,omitempty"`
+	MaximumOutputTokens         *int32      `json:"maximumOutputTokens,omitempty"`
+	OutputModalities            *[]string   `json:"outputModalities,omitempty"`
 	ProviderDefinitionKey       string      `json:"providerDefinitionKey"`
 	ReadinessBlockers           []string    `json:"readinessBlockers"`
 	ReasoningEfforts            []string    `json:"reasoningEfforts"`
@@ -20099,8 +20170,11 @@ type ProviderDefinition struct {
 	Description          string                                   `json:"description"`
 	EngineVersion        *ProviderDefinitionEngineVersion         `json:"engineVersion,omitempty"`
 	Key                  string                                   `json:"key"`
-	ManagedBy            *ProviderDefinitionManagedBy             `json:"managedBy,omitempty"`
-	ModelIds             []string                                 `json:"modelIds"`
+
+	// LocalHttp Локальный маршрут передаёт ключ и запросы по HTTP открытым текстом.
+	LocalHttp *bool                        `json:"localHttp,omitempty"`
+	ManagedBy *ProviderDefinitionManagedBy `json:"managedBy,omitempty"`
+	ModelIds  []string                     `json:"modelIds"`
 
 	// ModelProbeAvailable Установленный и доступный профиль поддерживает прямую проверку модели. Отсутствие поля означает недоступность.
 	ModelProbeAvailable *bool              `json:"modelProbeAvailable,omitempty"`
@@ -20360,6 +20434,12 @@ type ReleaseUpdateStatusChannel string
 
 // ReleaseUpdateStatusStatus defines model for ReleaseUpdateStatus.Status.
 type ReleaseUpdateStatusStatus string
+
+// ReplaceChatRoomMembersInput defines model for ReplaceChatRoomMembersInput.
+type ReplaceChatRoomMembersInput struct {
+	Agents []OpaqueRef `json:"agents"`
+	Users  []OpaqueRef `json:"users"`
+}
 
 // RepositoryBundleArtifactPin defines model for RepositoryBundleArtifactPin.
 type RepositoryBundleArtifactPin struct {
@@ -22452,6 +22532,14 @@ type SearchServiceStatusService string
 // SearchServiceStatusState defines model for SearchServiceStatus.State.
 type SearchServiceStatusState string
 
+// SendChatRoomMessageInput defines model for SendChatRoomMessageInput.
+type SendChatRoomMessageInput struct {
+	AttachmentSetRef *OpaqueRef  `json:"attachmentSetRef,omitempty"`
+	Mentions         []OpaqueRef `json:"mentions"`
+	ReplyRef         *OpaqueRef  `json:"replyRef,omitempty"`
+	Text             string      `json:"text"`
+}
+
 // SetArtifactScanningRequest defines model for SetArtifactScanningRequest.
 type SetArtifactScanningRequest struct {
 	ArtifactMode       SetArtifactScanningRequestArtifactMode `json:"artifactMode"`
@@ -22510,8 +22598,9 @@ type SharedChatMessage struct {
 
 // SharedChatPage defines model for SharedChatPage.
 type SharedChatPage struct {
-	Items      []SharedChat `json:"items"`
-	NextCursor *string      `json:"nextCursor,omitempty"`
+	CanOverview bool         `json:"canOverview"`
+	Items       []SharedChat `json:"items"`
+	NextCursor  *string      `json:"nextCursor,omitempty"`
 }
 
 // ShippedIntegrationDefinitionCopySource defines model for ShippedIntegrationDefinitionCopySource.
@@ -22689,11 +22778,19 @@ type SpeechTranscriptionReceipt struct {
 // SpeechTranscriptionReceiptCompletedStage defines model for SpeechTranscriptionReceipt.CompletedStage.
 type SpeechTranscriptionReceiptCompletedStage string
 
+// StartSupportViewInput defines model for StartSupportViewInput.
+type StartSupportViewInput struct {
+	Reason     string    `json:"reason"`
+	SubjectRef OpaqueRef `json:"subjectRef"`
+}
+
 // SubmitProviderRouteRegistration defines model for SubmitProviderRouteRegistration.
 type SubmitProviderRouteRegistration struct {
 	Api     SubmitProviderRouteRegistrationApi `json:"api"`
 	BaseUrl string                             `json:"base_url"`
-	Models  []struct {
+
+	// Models Для прямого локального HTTP нужен пустой список. Для HTTPS нужна хотя бы одна модель.
+	Models []struct {
 		ContextWindowTokens int                                              `json:"context_window_tokens"`
 		Id                  string                                           `json:"id"`
 		ImageInput          *SubmitProviderRouteRegistrationModelsImageInput `json:"image_input,omitempty"`
@@ -22725,6 +22822,16 @@ type SubmitProviderRouteRegistrationRouteKind string
 
 // SubmitProviderRouteRegistrationSchema defines model for SubmitProviderRouteRegistration.Schema.
 type SubmitProviderRouteRegistrationSchema string
+
+// SupportView defines model for SupportView.
+type SupportView struct {
+	CanStart    bool   `json:"canStart"`
+	ExpiresAt   string `json:"expiresAt"`
+	Ref         string `json:"ref"`
+	State       string `json:"state"`
+	SubjectName string `json:"subjectName"`
+	SubjectRef  string `json:"subjectRef"`
+}
 
 // SystemAssistant defines model for SystemAssistant.
 type SystemAssistant struct {
@@ -24350,8 +24457,41 @@ type ReplaceChatPinsParams struct {
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
 }
 
+// ListChatRoomsParams defines parameters for ListChatRooms.
+type ListChatRoomsParams struct {
+	ProjectRef *OpaqueRef `form:"projectRef,omitempty" json:"projectRef,omitempty"`
+	Cursor     *string    `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// CreateChatRoomParams defines parameters for CreateChatRoom.
+type CreateChatRoomParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// ReadChatRoomParams defines parameters for ReadChatRoom.
+type ReadChatRoomParams struct {
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// ReplaceChatRoomMembersParams defines parameters for ReplaceChatRoomMembers.
+type ReplaceChatRoomMembersParams struct {
+	IfMatch        IfMatch        `json:"If-Match"`
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// SendChatRoomMessageParams defines parameters for SendChatRoomMessage.
+type SendChatRoomMessageParams struct {
+	IfMatch        IfMatch        `json:"If-Match"`
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
 // ListSharedChatsParams defines parameters for ListSharedChats.
 type ListSharedChatsParams struct {
+	// Overview Только для уполномоченного просмотра чужих чатов
+	Overview   *bool      `form:"overview,omitempty" json:"overview,omitempty"`
 	Search     *string    `form:"search,omitempty" json:"search,omitempty"`
 	ProjectRef *OpaqueRef `form:"projectRef,omitempty" json:"projectRef,omitempty"`
 	Cursor     *string    `form:"cursor,omitempty" json:"cursor,omitempty"`
@@ -24359,7 +24499,9 @@ type ListSharedChatsParams struct {
 
 // ReadSharedChatParams defines parameters for ReadSharedChat.
 type ReadSharedChatParams struct {
-	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+	// Overview Только для уполномоченного просмотра чужих чатов
+	Overview *bool   `form:"overview,omitempty" json:"overview,omitempty"`
+	Cursor   *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
 // ReplaceChatShareParams defines parameters for ReplaceChatShare.
@@ -26551,6 +26693,18 @@ type TranscribeOrganizationSpeechParams struct {
 	XAudioSize int64 `json:"X-Audio-Size"`
 }
 
+// StartSupportViewParams defines parameters for StartSupportView.
+type StartSupportViewParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// StopSupportViewParams defines parameters for StopSupportView.
+type StopSupportViewParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
 // UpdateSystemAssistantOwnerInstructionsJSONBody defines parameters for UpdateSystemAssistantOwnerInstructions.
 type UpdateSystemAssistantOwnerInstructionsJSONBody struct {
 	OwnerInstructions string `json:"ownerInstructions"`
@@ -26821,6 +26975,15 @@ type UpdateBrandingJSONRequestBody = UpdateBrandingRequest
 
 // ReplaceChatPinsJSONRequestBody defines body for ReplaceChatPins for application/json ContentType.
 type ReplaceChatPinsJSONRequestBody ReplaceChatPinsJSONBody
+
+// CreateChatRoomJSONRequestBody defines body for CreateChatRoom for application/json ContentType.
+type CreateChatRoomJSONRequestBody = CreateChatRoomInput
+
+// ReplaceChatRoomMembersJSONRequestBody defines body for ReplaceChatRoomMembers for application/json ContentType.
+type ReplaceChatRoomMembersJSONRequestBody = ReplaceChatRoomMembersInput
+
+// SendChatRoomMessageJSONRequestBody defines body for SendChatRoomMessage for application/json ContentType.
+type SendChatRoomMessageJSONRequestBody = SendChatRoomMessageInput
 
 // ReplaceChatShareJSONRequestBody defines body for ReplaceChatShare for application/json ContentType.
 type ReplaceChatShareJSONRequestBody = ChatShareInput
@@ -27223,6 +27386,9 @@ type ValidateSkillBundleDraftJSONRequestBody = ContextRevisionDigestInput
 
 // TranscribeOrganizationSpeechMultipartRequestBody defines body for TranscribeOrganizationSpeech for multipart/form-data ContentType.
 type TranscribeOrganizationSpeechMultipartRequestBody TranscribeOrganizationSpeechMultipartBody
+
+// StartSupportViewJSONRequestBody defines body for StartSupportView for application/json ContentType.
+type StartSupportViewJSONRequestBody = StartSupportViewInput
 
 // UpdateSystemAssistantOwnerInstructionsJSONRequestBody defines body for UpdateSystemAssistantOwnerInstructions for application/json ContentType.
 type UpdateSystemAssistantOwnerInstructionsJSONRequestBody UpdateSystemAssistantOwnerInstructionsJSONBody
@@ -29085,6 +29251,21 @@ type ServerInterface interface {
 	// (PUT /api/v1/chat/pins)
 	ReplaceChatPins(w http.ResponseWriter, r *http.Request, params ReplaceChatPinsParams)
 
+	// (GET /api/v1/chat/rooms)
+	ListChatRooms(w http.ResponseWriter, r *http.Request, params ListChatRoomsParams)
+
+	// (POST /api/v1/chat/rooms)
+	CreateChatRoom(w http.ResponseWriter, r *http.Request, params CreateChatRoomParams)
+
+	// (GET /api/v1/chat/rooms/{roomRef})
+	ReadChatRoom(w http.ResponseWriter, r *http.Request, roomRef OpaqueRef, params ReadChatRoomParams)
+
+	// (PUT /api/v1/chat/rooms/{roomRef})
+	ReplaceChatRoomMembers(w http.ResponseWriter, r *http.Request, roomRef OpaqueRef, params ReplaceChatRoomMembersParams)
+
+	// (POST /api/v1/chat/rooms/{roomRef}/messages)
+	SendChatRoomMessage(w http.ResponseWriter, r *http.Request, roomRef OpaqueRef, params SendChatRoomMessageParams)
+
 	// (GET /api/v1/chat/shared)
 	ListSharedChats(w http.ResponseWriter, r *http.Request, params ListSharedChatsParams)
 
@@ -30026,6 +30207,15 @@ type ServerInterface interface {
 
 	// (POST /api/v1/speech/transcriptions)
 	TranscribeOrganizationSpeech(w http.ResponseWriter, r *http.Request, params TranscribeOrganizationSpeechParams)
+
+	// (GET /api/v1/support/view)
+	GetSupportView(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/support/views)
+	StartSupportView(w http.ResponseWriter, r *http.Request, params StartSupportViewParams)
+
+	// (POST /api/v1/support/views/{viewRef}/stop)
+	StopSupportView(w http.ResponseWriter, r *http.Request, viewRef OpaqueRef, params StopSupportViewParams)
 
 	// (GET /api/v1/system-assistant)
 	GetSystemAssistant(w http.ResponseWriter, r *http.Request)
@@ -37777,6 +37967,392 @@ func (siw *ServerInterfaceWrapper) ReplaceChatPins(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// ListChatRooms operation middleware
+func (siw *ServerInterfaceWrapper) ListChatRooms(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListChatRoomsParams
+
+	// ------------- Optional query parameter "projectRef" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "projectRef", r.URL.Query(), &params.ProjectRef, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "projectRef"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListChatRooms(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateChatRoom operation middleware
+func (siw *ServerInterfaceWrapper) CreateChatRoom(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateChatRoomParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateChatRoom(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReadChatRoom operation middleware
+func (siw *ServerInterfaceWrapper) ReadChatRoom(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "roomRef" -------------
+	var roomRef OpaqueRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "roomRef", r.PathValue("roomRef"), &roomRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "roomRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReadChatRoomParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReadChatRoom(w, r, roomRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReplaceChatRoomMembers operation middleware
+func (siw *ServerInterfaceWrapper) ReplaceChatRoomMembers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "roomRef" -------------
+	var roomRef OpaqueRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "roomRef", r.PathValue("roomRef"), &roomRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "roomRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReplaceChatRoomMembersParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReplaceChatRoomMembers(w, r, roomRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SendChatRoomMessage operation middleware
+func (siw *ServerInterfaceWrapper) SendChatRoomMessage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "roomRef" -------------
+	var roomRef OpaqueRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "roomRef", r.PathValue("roomRef"), &roomRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "roomRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SendChatRoomMessageParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SendChatRoomMessage(w, r, roomRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListSharedChats operation middleware
 func (siw *ServerInterfaceWrapper) ListSharedChats(w http.ResponseWriter, r *http.Request) {
 
@@ -37791,6 +38367,19 @@ func (siw *ServerInterfaceWrapper) ListSharedChats(w http.ResponseWriter, r *htt
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListSharedChatsParams
+
+	// ------------- Optional query parameter "overview" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "overview", r.URL.Query(), &params.Overview, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "overview"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "overview", Err: err})
+		}
+		return
+	}
 
 	// ------------- Optional query parameter "search" -------------
 
@@ -37865,6 +38454,19 @@ func (siw *ServerInterfaceWrapper) ReadSharedChat(w http.ResponseWriter, r *http
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ReadSharedChatParams
+
+	// ------------- Optional query parameter "overview" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "overview", r.URL.Query(), &params.Overview, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "overview"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "overview", Err: err})
+		}
+		return
+	}
 
 	// ------------- Optional query parameter "cursor" -------------
 
@@ -65297,6 +65899,183 @@ func (siw *ServerInterfaceWrapper) TranscribeOrganizationSpeech(w http.ResponseW
 	handler.ServeHTTP(w, r)
 }
 
+// GetSupportView operation middleware
+func (siw *ServerInterfaceWrapper) GetSupportView(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSupportView(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartSupportView operation middleware
+func (siw *ServerInterfaceWrapper) StartSupportView(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StartSupportViewParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartSupportView(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StopSupportView operation middleware
+func (siw *ServerInterfaceWrapper) StopSupportView(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "viewRef" -------------
+	var viewRef OpaqueRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "viewRef", r.PathValue("viewRef"), &viewRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "viewRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StopSupportViewParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StopSupportView(w, r, viewRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSystemAssistant operation middleware
 func (siw *ServerInterfaceWrapper) GetSystemAssistant(w http.ResponseWriter, r *http.Request) {
 
@@ -67267,6 +68046,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/branding", wrapper.UpdateBranding)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/chat/pins", wrapper.ListChatPins)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/chat/pins", wrapper.ReplaceChatPins)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/chat/rooms", wrapper.ListChatRooms)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/chat/rooms", wrapper.CreateChatRoom)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/chat/rooms/{roomRef}", wrapper.ReadChatRoom)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/chat/rooms/{roomRef}", wrapper.ReplaceChatRoomMembers)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/chat/rooms/{roomRef}/messages", wrapper.SendChatRoomMessage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/chat/shared", wrapper.ListSharedChats)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/chat/shared/{sessionRef}", wrapper.ReadSharedChat)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/chat/shares/{sessionRef}", wrapper.GetChatShare)
@@ -67581,6 +68365,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/skill-bundles/{bundleRef}/revisions/{revisionRef}/review", wrapper.ReviewSkillBundleDraft)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/skill-bundles/{bundleRef}/revisions/{revisionRef}/validation", wrapper.ValidateSkillBundleDraft)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/speech/transcriptions", wrapper.TranscribeOrganizationSpeech)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/support/view", wrapper.GetSupportView)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/support/views", wrapper.StartSupportView)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/support/views/{viewRef}/stop", wrapper.StopSupportView)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/system-assistant", wrapper.GetSystemAssistant)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/system-assistant", wrapper.UpdateSystemAssistantOwnerInstructions)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/system-assistant/commands", wrapper.CommandSystemAssistant)

@@ -28,7 +28,7 @@ const countKeys = [
   "blockingMatchCount",
   "unresolvedNoFixMatchCount",
 ];
-const diagnosticKeys = [
+const commonKeys = [
   "event",
   "version",
   "admissionRunId",
@@ -40,9 +40,25 @@ const diagnosticKeys = [
   "recipeGeneration",
   "buildRef",
   "reason",
+];
+const diagnosticKeys = [
+  ...commonKeys,
   "failureCode",
   ...countKeys,
   "remediation",
+];
+const projectionCounts = [
+  "matchCount",
+  "uniqueAdvisoryCount",
+  "blockingMatchCount",
+  "unresolvedNoFixMatchCount",
+  "suppressedMatchCount",
+];
+const projectionKeys = [
+  ...commonKeys,
+  "admissionAttemptRef",
+  "admissionAttempt",
+  ...projectionCounts,
 ];
 const exactKeys = (value, keys) =>
   value &&
@@ -113,10 +129,11 @@ export function parseDiagnostic(line, binding) {
   } catch {
     return null;
   }
+  const projection = value?.version === 2;
   if (
-    !exactKeys(value, diagnosticKeys) ||
+    !exactKeys(value, projection ? projectionKeys : diagnosticKeys) ||
     value.event !== "IMAGE_ADMISSION_DIAGNOSTIC" ||
-    value.version !== 1 ||
+    (!projection && value.version !== 1) ||
     !identifier(value.admissionRunId) ||
     !runPattern.test(value.admissionRunId) ||
     !identifier(value.artifactRef) ||
@@ -138,10 +155,38 @@ export function parseDiagnostic(line, binding) {
       : value.admissionRunId !== binding.admissionRunId ||
         value.artifactRef !== binding.artifactRef ||
         value.imageDigest !== binding.imageDigest) ||
-    !["ACCEPTED", "REJECTED"].includes(value.verdict) ||
-    !Array.isArray(value.remediation) ||
-    value.remediation.length > 20
+    !["ACCEPTED", "REJECTED"].includes(value.verdict)
   )
+    return null;
+  // Текущий сборщик выдаёт только счётчики проверенной проекции и точную
+  // попытку допуска. В ней нет названий пакетов и инструкций по исправлению.
+  if (projection) {
+    if (
+      !identifier(value.admissionAttemptRef) ||
+      !/^imgadm_[A-Za-z0-9_-]{8,88}$/.test(value.admissionAttemptRef) ||
+      !Number.isSafeInteger(value.admissionAttempt) ||
+      value.admissionAttempt < 1 ||
+      projectionCounts.some((key) => !count(value[key])) ||
+      value.uniqueAdvisoryCount > value.matchCount ||
+      (value.uniqueAdvisoryCount === 0) !== (value.matchCount === 0) ||
+      value.blockingMatchCount +
+        value.unresolvedNoFixMatchCount +
+        value.suppressedMatchCount >
+        value.matchCount
+    )
+      return null;
+    const reason =
+      value.verdict === "REJECTED"
+        ? "VULNERABILITY"
+        : value.blockingMatchCount > 0
+          ? "RISK_ACCEPTED"
+          : "ACCEPTED";
+    return value.reason === reason &&
+      (value.verdict !== "REJECTED" || value.blockingMatchCount > 0)
+      ? value
+      : null;
+  }
+  if (!Array.isArray(value.remediation) || value.remediation.length > 20)
     return null;
   const technical = [
     "SCAN_TECHNICAL_REJECTION",
@@ -246,7 +291,7 @@ export function validJobPod(job, pod, binding) {
 
 export function publicDiagnostic(diagnostic) {
   return Object.fromEntries(
-    diagnosticKeys
+    (diagnostic.version === 2 ? projectionKeys : diagnosticKeys)
       .filter((key) => key !== "remediation")
       .map((key) => [key, diagnostic[key]]),
   );
@@ -296,7 +341,7 @@ function savePrivateDiagnostic(path, diagnostic) {
 }
 
 export function saveRemediation(path, diagnostic) {
-  if (diagnostic.reason !== "VULNERABILITY")
+  if (diagnostic.version !== 1 || diagnostic.reason !== "VULNERABILITY")
     throw new Error("remediation is unavailable");
   savePrivateDiagnostic(path, diagnostic);
 }
@@ -644,12 +689,23 @@ export async function watch(options, signal) {
           if (!diagnostic) continue;
           let remediationSaved = false;
           if (options.output && diagnostic.reason === "VULNERABILITY") {
-            saveRemediation(options.output, diagnostic);
-            remediationSaved = true;
+            if (diagnostic.version === 2)
+              savePrivateDiagnostic(options.output, diagnostic);
+            else {
+              saveRemediation(options.output, diagnostic);
+              remediationSaved = true;
+            }
           }
           console.log(
             JSON.stringify({
               ...publicDiagnostic(diagnostic),
+              ...(diagnostic.version === 2
+                ? {
+                    diagnosticSaved: Boolean(
+                      options.output && diagnostic.reason === "VULNERABILITY",
+                    ),
+                  }
+                : {}),
               remediationSaved,
             }),
           );

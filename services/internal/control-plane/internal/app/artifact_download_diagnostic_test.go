@@ -149,3 +149,32 @@ func TestArtifactDownloadDiagnosticObserverDoesNotTrustTextOrOtherMethod(t *test
 		t.Fatal("expected conflict became server error observation")
 	}
 }
+
+// TestArtifactDownloadRecheckObserver allows only the two post-commit stages on both artifact streams.
+// TestArtifactDownloadRecheckObserver проверяет допуск двух этапов после фиксации на обоих потоках файлов.
+func TestArtifactDownloadRecheckObserver(t *testing.T) {
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	for _, method := range []string{controlplanev1.PlatformCommandService_DownloadArtifactRevision_FullMethodName, controlplanev1.PlatformCommandService_DownloadArtifact_FullMethodName, "/other.Service/DownloadArtifact"} {
+		for _, stage := range []string{artifactread.StageRecheckMetadata, artifactread.StageRecheckContent} {
+			output.Reset()
+			cause := artifactread.WithFailure(errs.ErrUnavailable, artifactread.NewDiagnostic(stage, artifactread.ClassPostgres, "PRIVATE"))
+			logUnexpectedGRPCStreamFailure(t.Context(), method, codes.Unavailable, cause)
+			var record map[string]any
+			if json.Unmarshal(output.Bytes(), &record) != nil || strings.Contains(output.String(), "PRIVATE") {
+				t.Fatal("unexpected recheck diagnostic payload")
+			}
+			if method == "/other.Service/DownloadArtifact" {
+				if len(record) != 5 {
+					t.Fatal("unrelated method acquired stream diagnostic")
+				}
+				continue
+			}
+			if record[artifactReadStageKey] != stage || record[artifactReadSQLStateKey] != "OTHER" || len(record) != 10 {
+				t.Fatal("missing or unsafe recheck observer fields")
+			}
+		}
+	}
+}

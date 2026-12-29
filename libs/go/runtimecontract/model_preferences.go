@@ -89,6 +89,9 @@ func (config ModelProviderConfiguration) ResolveRuntimeModelCache(modelID, raw s
 	}
 	policy.Required = policy.Required || policy.NoReuse || policy.NoStore
 	config.Models = slices.Clone(config.Models)
+	if len(config.Models) == 0 {
+		config.Models = []ModelProviderModel{model}
+	}
 	for index := range config.Models {
 		if config.Models[index].ID == modelID {
 			config.Models[index].CachePolicy = &policy

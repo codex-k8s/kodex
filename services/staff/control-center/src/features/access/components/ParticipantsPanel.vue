@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useId,
+  watch,
+  watchEffect,
+} from "vue";
 
 import { createSearchScheduler } from "@/features/access/search-scheduler";
 import { useAccessCursorList } from "@/features/access/use-access-cursor-list";
@@ -19,6 +27,8 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import type { AppProblem } from "@/shared/api/problem";
 import AsyncState from "@/shared/ui/AsyncState.vue";
+import SupportAction from "./SupportAction.vue";
+import ParticipantOrganization from "./ParticipantOrganization.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
 const props = defineProps<{
@@ -26,12 +36,15 @@ const props = defineProps<{
   groups: OidcGroup[];
   projects: Project[];
   bindings: AccessBinding[];
+  bindingsUnavailable?: boolean;
+  bindingsNextPageToken?: string;
   platformMemberships: Membership[];
   projectMemberships: Membership[];
   projectRef?: string;
   initialQuery?: string;
   selectedSubjectRef?: string;
   platformMembershipsUnavailable?: boolean;
+  platformMembershipsPartial?: boolean;
   projectMembershipsUnavailable?: boolean;
   loading?: boolean;
   problem?: AppProblem;
@@ -48,6 +61,7 @@ const emit = defineEmits<{
   "edit-membership": [membership: Membership];
   "revoke-membership": [membership: Membership];
   retry: [];
+  moreBindings: [];
 }>();
 const query = ref(props.initialQuery ?? "");
 const selectedRef = ref(props.selectedSubjectRef ?? "");
@@ -66,11 +80,42 @@ const pageSize = useAccessCursorList({
   loadMore: (size) => emit("more", query.value.trim(), size),
 });
 
+const now = ref(Date.now());
+onMounted(() => {
+  watchEffect((onCleanup) => {
+    now.value = Date.now();
+    let next = Infinity;
+    for (const { conditions } of props.bindings) {
+      for (const time of [conditions.validFrom, conditions.validUntil]) {
+        if (!time) continue;
+        const boundary = Date.parse(time);
+        if (boundary > now.value) next = Math.min(next, boundary);
+      }
+    }
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(
+      () => {
+        now.value = Date.now();
+      },
+      Math.min(next - Date.now(), 2147483647),
+    );
+    onCleanup(() => clearTimeout(timer));
+  });
+});
+const assignmentsIncomplete = computed(() =>
+  Boolean(props.bindingsUnavailable || props.bindingsNextPageToken),
+);
+
 const groupNames = computed(
   () => new Map(props.groups.map((group) => [group.ref, group.displayName])),
 );
 function projectBindings(subject: AccessSubject): AccessBinding[] {
-  return subjectProjectBindings(subject, props.bindings, props.projectRef);
+  return subjectProjectBindings(
+    subject,
+    props.bindings,
+    props.projectRef,
+    now.value,
+  );
 }
 function groupsFor(subject: AccessSubject): string {
   return subject.oidcGroupRefs
@@ -79,9 +124,11 @@ function groupsFor(subject: AccessSubject): string {
     .join(", ");
 }
 
-function platformRole(subject: AccessSubject): Membership["platformRole"] | "" {
-  return (
-    membershipForSubject(subject, props.platformMemberships)?.platformRole ?? ""
+function organizationRoles(subject: AccessSubject): AccessBinding[] {
+  return subjectBindings(subject, props.bindings, now.value).filter(
+    (binding) =>
+      binding.scope.kind === "ORGANIZATION" &&
+      binding.managementKind === "DIRECT",
   );
 }
 
@@ -89,10 +136,13 @@ function platformMembership(subject: AccessSubject): Membership | undefined {
   return membershipForSubject(subject, props.platformMemberships);
 }
 
-function participantActive(subject: AccessSubject): boolean {
+function canCreateBinding(subject: AccessSubject): boolean {
   if (!subject.active) return false;
   if (subject.kind !== "USER") return true;
-  return platformMembership(subject)?.active === true;
+  return (
+    !props.platformMembershipsUnavailable &&
+    platformMembership(subject)?.active === true
+  );
 }
 
 function projectMembership(subject: AccessSubject): Membership | undefined {
@@ -131,7 +181,7 @@ const selectedPlatformMembership = computed(() =>
 );
 const selectedBindings = computed(() =>
   selectedSubject.value
-    ? subjectBindings(selectedSubject.value, props.bindings)
+    ? subjectBindings(selectedSubject.value, props.bindings, now.value)
     : [],
 );
 function bindingSource(binding: AccessBinding): string {
@@ -239,7 +289,7 @@ onBeforeUnmount(() => searchScheduler.cancel());
             <span>{{ $t("access.participants.platformRole") }}</span>
             <span>{{ $t("access.participants.identity") }}</span>
             <span>{{ $t("access.participants.projectAccess") }}</span>
-            <span>{{ $t("common.status") }}</span>
+            <span>{{ $t("access.participants.account") }}</span>
             <span class="sr-only">{{ $t("common.actions") }}</span>
           </div>
           <article
@@ -265,18 +315,18 @@ onBeforeUnmount(() => searchScheduler.cancel());
                 ></small
               >
             </div>
-            <div class="assignment-summary">
-              <span v-if="platformMembershipsUnavailable" class="unavailable">{{
-                $t("access.participants.presentationUnavailable")
-              }}</span>
-              <strong v-else-if="platformRole(subject)">{{
-                $t(`access.platformRoles.${platformRole(subject)}`)
-              }}</strong>
-              <span v-else class="muted">{{
-                $t("access.participants.noPlatformRole")
-              }}</span>
-              <small>{{ $t("access.participants.organizationWide") }}</small>
-            </div>
+            <ParticipantOrganization
+              :subject="subject"
+              :membership="platformMembership(subject)"
+              :memberships-unavailable="
+                platformMembershipsUnavailable ||
+                (platformMembershipsPartial && !platformMembership(subject))
+              "
+              :assignments="organizationRoles(subject)"
+              :assignments-incomplete="
+                assignmentsIncomplete || Boolean(projectRef)
+              "
+            />
             <div>
               <span v-if="groupsFor(subject)">{{ groupsFor(subject) }}</span>
               <span v-else class="muted">{{
@@ -309,13 +359,14 @@ onBeforeUnmount(() => searchScheduler.cancel());
                   })
                 }}</small>
               </template>
+              <span v-else-if="assignmentsIncomplete" class="muted">{{
+                $t("access.participants.assignmentsIncomplete")
+              }}</span>
               <span v-else class="muted">{{
                 $t("access.participants.noProjectAccess")
               }}</span>
             </div>
-            <StatusBadge
-              :state="participantActive(subject) ? 'ACTIVE' : 'DISABLED'"
-            />
+            <StatusBadge :state="subject.active ? 'ACTIVE' : 'DISABLED'" />
             <div class="access-table__actions">
               <button
                 class="button"
@@ -348,9 +399,7 @@ onBeforeUnmount(() => searchScheduler.cancel());
                 >
               </div>
               <StatusBadge
-                :state="
-                  participantActive(selectedSubject) ? 'ACTIVE' : 'DISABLED'
-                "
+                :state="selectedSubject.active ? 'ACTIVE' : 'DISABLED'"
               />
             </header>
             <div class="participant-detail__body">
@@ -364,13 +413,19 @@ onBeforeUnmount(() => searchScheduler.cancel());
                 <div>
                   <dt>{{ $t("access.participants.platformRole") }}</dt>
                   <dd>
-                    {{
-                      platformRole(selectedSubject)
-                        ? $t(
-                            `access.platformRoles.${platformRole(selectedSubject)}`,
-                          )
-                        : $t("access.participants.noPlatformRole")
-                    }}
+                    <ParticipantOrganization
+                      :subject="selectedSubject"
+                      :membership="selectedPlatformMembership"
+                      :memberships-unavailable="
+                        platformMembershipsUnavailable ||
+                        (platformMembershipsPartial &&
+                          !selectedPlatformMembership)
+                      "
+                      :assignments="organizationRoles(selectedSubject)"
+                      :assignments-incomplete="
+                        assignmentsIncomplete || Boolean(projectRef)
+                      "
+                    />
                   </dd>
                 </div>
                 <div>
@@ -397,7 +452,11 @@ onBeforeUnmount(() => searchScheduler.cancel());
                   <dd v-else>
                     {{
                       assignedRoleNames(selectedSubject).join(", ") ||
-                      $t("access.participants.noProjectAccess")
+                      $t(
+                        assignmentsIncomplete
+                          ? "access.participants.assignmentsIncomplete"
+                          : "access.participants.noProjectAccess",
+                      )
                     }}
                   </dd>
                 </div>
@@ -419,11 +478,45 @@ onBeforeUnmount(() => searchScheduler.cancel());
                   }}</small>
                 </li>
               </ul>
-              <p v-else class="muted">
+              <p v-else-if="!assignmentsIncomplete" class="muted">
                 {{ $t("access.participants.noBindings") }}
+              </p>
+              <p v-if="assignmentsIncomplete" class="muted">
+                {{ $t("access.participants.assignmentsIncomplete") }}
+                <button
+                  v-if="bindingsNextPageToken && !bindingsUnavailable"
+                  type="button"
+                  class="button"
+                  @click="emit('moreBindings')"
+                >
+                  {{ $t("access.loadMore") }}
+                </button>
               </p>
             </div>
             <footer class="participant-detail__actions">
+              <SupportAction
+                v-if="
+                  !projectRef &&
+                  selectedSubject.active &&
+                  selectedSubject.kind === 'USER' &&
+                  selectedPlatformMembership?.active &&
+                  !['OWNER', 'ADMINISTRATOR'].includes(
+                    selectedPlatformMembership.platformRole,
+                  ) &&
+                  !organizationRoles(selectedSubject).some((binding) =>
+                    binding.roleVersion.permissionKeys.some((key) =>
+                      [
+                        'support.view',
+                        'chat.overview',
+                        'access.manage',
+                        'organization.manage',
+                      ].includes(key),
+                    ),
+                  )
+                "
+                :key="selectedSubject.ref"
+                :subject="selectedSubject"
+              />
               <button
                 class="button"
                 type="button"
@@ -465,7 +558,7 @@ onBeforeUnmount(() => searchScheduler.cancel());
               <button
                 class="button button--primary"
                 type="button"
-                :disabled="!participantActive(selectedSubject) || mutationBusy"
+                :disabled="!canCreateBinding(selectedSubject) || mutationBusy"
                 @click="emit('bind', selectedSubject)"
               >
                 {{ $t("access.participants.createBinding") }}

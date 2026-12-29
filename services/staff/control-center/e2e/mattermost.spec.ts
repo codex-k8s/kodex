@@ -1,18 +1,19 @@
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-import {
-  type APIRequestContext,
-  type Locator,
-  type Page,
-} from "@playwright/test";
+import { type APIRequestContext, type Page } from "@playwright/test";
 
 import {
   loadE2EEnvironment,
   type MattermostE2EEnvironment,
 } from "./environment";
 import { expect, test } from "./fixtures";
+import { grantCapability, grantOperations } from "./fixtures/grant-wizard";
+import { mattermostPosts } from "./fixtures/mattermost-posts";
+import { approveTestDeliveries } from "./fixtures/mattermost-approval";
 import {
   createAgent,
+  ensureAgentCapability,
   expectRunState,
   gotoWithRetry,
   launchAgent,
@@ -26,7 +27,6 @@ const mattermost = requireMattermost(environment.mattermost);
 
 const projectName = `${environment.resourcePrefix} — клиентский сервис`;
 const agentName = `${environment.resourcePrefix} — менеджер клиентов`;
-const runTitle = `${environment.resourcePrefix} — итог для клиента`;
 
 function requireMattermost(
   value: MattermostE2EEnvironment | undefined,
@@ -48,69 +48,122 @@ test("необязательная Mattermost-доставка зеркалир�
     throw new Error("Mattermost token file must contain one bounded token");
   }
 
+  expect(mattermost.healthyConnectionName).not.toBe(
+    mattermost.outageConnectionName,
+  );
+  const marker = randomUUID();
+  const resultMarker = randomUUID();
+  const task = `Заказ ${marker}. Подготовь итог, опубликуй файл customer-result.txt и поясни результат.`;
   const projectRef = await createProject(page);
   const agentRef = await createAgent(page, projectRef, {
     name: agentName,
     purpose: "Готовить безопасные итоги для клиентов и сотрудников.",
     role: "Менеджер клиентского сервиса.",
-    instructions:
-      "Работай только с заданием, отвечай по-русски и создавай безопасный текстовый файл с итогом.",
+    instructions: `Отвечай по-русски. В начале итогового ответа укажи код ${resultMarker} без изменений. Создай и опубликуй запрошенный текстовый файл.\n\n{{task_message}}`,
   });
   await publishAgent(page);
+  await ensureAgentCapability(
+    page,
+    projectRef,
+    agentRef,
+    /^Файлы и знания$/,
+    "platform.artifact.manage",
+  );
 
-  await grantCapability(
-    page,
-    mattermost.healthyConnectionName,
-    projectName,
-    agentName,
-    "Уведомления",
-  );
-  await grantCapability(
-    page,
-    mattermost.healthyConnectionName,
-    projectName,
-    agentName,
-    "Зеркало результатов",
-  );
-  await grantCapability(
-    page,
-    mattermost.outageConnectionName,
-    projectName,
-    agentName,
-    "Уведомления",
-  );
+  const deliveries = [
+    [
+      mattermost.healthyConnectionName,
+      grantOperations["mattermost.notifications"],
+    ],
+    [
+      mattermost.healthyConnectionName,
+      grantOperations["mattermost.result_mirror"],
+    ],
+    [
+      mattermost.outageConnectionName,
+      grantOperations["mattermost.notifications"],
+    ],
+  ] as const;
+  for (const [connectionName, capabilityName] of deliveries) {
+    await gotoWithRetry(page, "/integrations");
+    await grantCapability(page, {
+      connectionName,
+      projectName,
+      agentName,
+      capabilityName,
+      approvalPolicy: "HUMAN_EACH_EFFECT",
+      projectRef,
+      agentRef,
+    });
+  }
 
   await gotoWithRetry(page, `/projects/${projectRef}/agents/${agentRef}`);
-  const runRef = await launchAgent(
-    page,
-    `Подготовь итог с точным заголовком «${runTitle}» и создай файл customer-result.txt.`,
-  );
-  expect(routeRef(page, "runs")).toBe(runRef);
+  const runRef = await launchAgent(page, task);
   await waitForTerminalSuccess(page);
-
-  const incident = page
-    .locator(".incident-row")
-    .filter({ hasText: "Не удалось доставить сообщение" });
-  await expect(incident).toBeVisible({ timeout: 180_000 });
-  await expect(incident).toContainText(
-    /Доставка будет автоматически повторена|Автоматические попытки исчерпаны/,
+  const runTitle = (await page.locator(".page-header h1").innerText()).trim();
+  const deliveryTitle = Array.from(runTitle).slice(0, 300).join("");
+  expect(deliveryTitle).toContain(marker);
+  expect(
+    await readPosts(request, token, deliveryTitle, resultMarker, null),
+  ).toEqual({
+    notifications: 0,
+    results: 0,
+  });
+  const approvedResult = await approveTestDeliveries(
+    page,
+    projectRef,
+    runRef,
+    deliveryTitle,
+    mattermost.channelName,
+    deliveries,
+    resultMarker,
   );
-  await expect(
-    page.getByText("Основной результат и файлы доступны."),
-  ).toBeVisible();
-  await expectRunState(page, "Завершён");
-  await expect(page.locator(".artifact-row").first()).toBeVisible();
 
+  // Завершение необязательной доставки читается при открытии запуска.
+  const incident = page.locator(".delivery-notices .incident-row");
+  await expect
+    .poll(
+      async () => {
+        await page.reload();
+        await expectRunState(page, "Завершён", 15_000);
+        return incident.count();
+      },
+      { timeout: 180_000, intervals: [1_000, 2_000, 5_000] },
+    )
+    .toBe(1);
+  await expect(incident).toContainText(
+    /Не удалось доставить сообщение|Исход доставки неизвестен/,
+  );
+  await expect(incident).toContainText(
+    /Повторная попытка доставки|Попытки доставки исчерпаны|Требуется сверить исход доставки/,
+  );
+  await expect(page.locator(".delivery-notices")).toContainText(
+    "Запуск завершён успешно.",
+  );
+  const expected = { notifications: 1, results: 1 };
   await expect
     .poll(
       () =>
-        countMatchingMattermostPosts(request, token, [
-          `Kodex: «${runTitle}»`,
-          `Kodex: результат «${runTitle}»`,
-        ]),
-      { timeout: 180_000, intervals: [1_000, 2_000, 5_000] },
+        readPosts(request, token, deliveryTitle, resultMarker, approvedResult),
+      {
+        timeout: 180_000,
+        intervals: [1_000, 2_000, 5_000],
+      },
     )
-    .toBe(2);
+    .toEqual(expected);
+  await gotoWithRetry(page, `/projects/${projectRef}/runs/${runRef}?chat=1`);
+  await expect(
+    page.locator('.result-file__name[title="customer-result.txt"]').first(),
+  ).toBeVisible();
+  expect(
+    await readPosts(
+      request,
+      token,
+      deliveryTitle,
+      resultMarker,
+      approvedResult,
+    ),
+  ).toEqual(expected);
 });
 
 async function createProject(page: Page): Promise<string> {
@@ -126,56 +179,17 @@ async function createProject(page: Page): Promise<string> {
   return routeRef(page, "projects");
 }
 
-async function grantCapability(
-  page: Page,
-  connectionName: string,
-  project: string,
-  agent: string,
-  capability: string,
-): Promise<void> {
-  await gotoWithRetry(page, "/integrations");
-  const card = page
-    .locator(".connection-card")
-    .filter({ hasText: connectionName });
-  await expect(card).toHaveCount(1);
-  await card.getByRole("button", { name: "Настроить разрешения" }).click();
-
-  const panel = page.locator(".grant-panel");
-  await expect(panel).toContainText(connectionName);
-  await panel.getByLabel("Проект").selectOption({ label: project });
-  const target = panel.getByLabel("Получатель разрешения");
-  await expect(target.locator("option", { hasText: agent })).toHaveCount(1);
-  await target.selectOption({ label: agent });
-  await selectOptionContaining(panel.getByLabel("Возможность"), capability);
-  await panel.getByRole("button", { name: "Выдать разрешение" }).click();
-  await expect(
-    panel
-      .locator(".grant-list .entity-row")
-      .filter({ hasText: agent })
-      .filter({ hasText: capability }),
-  ).toHaveCount(1);
-}
-
-async function selectOptionContaining(
-  select: Locator,
-  text: string,
-): Promise<void> {
-  const option = select.locator("option").filter({ hasText: text });
-  await expect(option).toHaveCount(1);
-  const value = await option.getAttribute("value");
-  if (!value) throw new Error("Capability option has no value");
-  await select.selectOption(value);
-}
-
-async function countMatchingMattermostPosts(
+async function readPosts(
   request: APIRequestContext,
   token: string,
-  expectedMessages: readonly string[],
-): Promise<number> {
+  title: string,
+  resultMarker: string,
+  approvedResult: string | null,
+) {
   const headers = { Authorization: `Bearer ${token}` };
   const channelResponse = await request.get(
     `${mattermost.origin}/api/v4/teams/name/${encodeURIComponent(mattermost.teamName)}/channels/name/${encodeURIComponent(mattermost.channelName)}`,
-    { headers },
+    { headers, maxRedirects: 0 },
   );
   if (!channelResponse.ok()) {
     throw new Error(
@@ -188,7 +202,7 @@ async function countMatchingMattermostPosts(
   }
   const postsResponse = await request.get(
     `${mattermost.origin}/api/v4/channels/${encodeURIComponent(channel.id)}/posts?per_page=100`,
-    { headers },
+    { headers, maxRedirects: 0 },
   );
   if (!postsResponse.ok()) {
     throw new Error(
@@ -196,23 +210,11 @@ async function countMatchingMattermostPosts(
     );
   }
   const body = (await postsResponse.json()) as { posts?: unknown };
-  if (
-    !body.posts ||
-    typeof body.posts !== "object" ||
-    Array.isArray(body.posts)
-  ) {
-    throw new Error(
-      "Mattermost post read returned an invalid bounded response",
-    );
-  }
-  const messages = Object.values(body.posts)
-    .map((value) =>
-      value && typeof value === "object" && "message" in value
-        ? (value as { message?: unknown }).message
-        : undefined,
-    )
-    .filter((value): value is string => typeof value === "string");
-  return expectedMessages.filter((expected) =>
-    messages.some((message) => message.includes(expected)),
-  ).length;
+  return mattermostPosts(
+    body.posts,
+    channel.id,
+    title,
+    resultMarker,
+    approvedResult,
+  );
 }

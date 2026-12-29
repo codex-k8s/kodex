@@ -63,13 +63,18 @@ def preflight(plan, helper):
     command(["/usr/bin/docker", "compose", "version", "--short"])
     if Path("/var/run/docker.sock").exists():
         raise ValueError("dedicated rootless host required; rootful Docker is active")
-    descriptor = os.open(helper, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    return read_helper(helper, plan["helperSha256"])
+
+
+def read_helper(helper, expected):
+    """До установки и при сверке проверяет один открытый файл, не ожидая писателя в канале."""
+    descriptor = os.open(helper, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     with os.fdopen(descriptor, "rb") as source:
         info = os.fstat(source.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != 0 or info.st_mode & 0o022 or info.st_size > 32 << 20:
             raise ValueError("root-owned helper binary required")
         raw = source.read((32 << 20) + 1)
-        if len(raw) > 32 << 20 or hashlib.sha256(raw).hexdigest() != plan["helperSha256"]:
+        if len(raw) > 32 << 20 or hashlib.sha256(raw).hexdigest() != expected:
             raise ValueError("helper digest rejected")
         return raw
 
@@ -119,6 +124,51 @@ def as_user(account, arguments):
                     "XDG_RUNTIME_DIR=" + runtime, "DBUS_SESSION_BUS_ADDRESS=unix:path=" + runtime + "/bus", "DOCKER_HOST=unix://" + runtime + "/docker.sock"] + arguments, timeout=60)
 
 
+def authorized_line(plan):
+    """Единственный ключ и ограниченная команда этой установки."""
+    return ('restrict,command="' + plan["helperPath"] + " --config " + plan["configurationPath"] + '" ' + plan["authorizedKey"] + "\n").encode()
+
+
+def verify_authorized(plan, uid, *, closed=False):
+    """Установщик никогда не отзывает дополнительный или заменённый ключ через подтверждённый оператором профиль."""
+    path = Path(plan["home"]) / ".ssh/authorized_keys"
+    if path.resolve(strict=True) != path:
+        raise ValueError("bootstrap key path rejected")
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        expected = b"" if closed else authorized_line(plan)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) != 0o600 or stream.read(len(expected) + 1) != expected):
+            raise ValueError("bootstrap key readback rejected")
+
+
+def review_rollback(plan, closed=False):
+    """Отдельно проверяет назначение, локального пользователя, ключ и состояние без запуска отмены."""
+    marker, _ = paths(plan)
+    receipt = json.loads(read_public(marker), object_pairs_hook=unique_object)
+    account = pwd.getpwnam(plan["target"]["user"])
+    key = public_key(" ".join(read_public("/etc/ssh/ssh_host_ed25519_key.pub", 512).decode().split()[:2]))
+    if (key != plan["target"]["hostKey"] or receipt.get("planDigest") != plan["digest"]
+            or receipt.get("targetRef") != plan["target"]["ref"] or receipt.get("uid") != account.pw_uid
+            or account.pw_uid == 0 or account.pw_dir != plan["home"]
+            or receipt.get("state") not in (("ROLLED_BACK",) if closed else ("PENDING", "INSTALLED"))):
+        raise ValueError("bootstrap rollback state rejected")
+    verify_authorized(plan, account.pw_uid, closed=closed)
+    if closed:
+        verify_stopped(account)
+    return {"state": "ROLLED_BACK" if closed else "ROLLBACK_READY", "targetRef": plan["target"]["ref"],
+            "planDigest": plan["digest"], "uid": account.pw_uid}
+
+
+def verify_stopped(account):
+    """Читает авторитетное состояние выделенного user manager и linger после отзыва SSH."""
+    if command(["/usr/bin/systemctl", "show", "--property=ActiveState", "--value", "user@" + str(account.pw_uid) + ".service"]).strip() != b"inactive":
+        raise ValueError("bootstrap rollback service readback rejected")
+    if os.path.lexists(Path("/var/lib/systemd/linger", account.pw_name)):
+        raise ValueError("bootstrap rollback linger readback rejected")
+
+
 def apply(plan, helper):
     """Фиксирует pending receipt до создания отдельного user и полного forced-command/rootless пути."""
     verified_helper = preflight(plan, helper)
@@ -147,8 +197,7 @@ def apply(plan, helper):
     ssh = Path(plan["home"]) / ".ssh"
     ssh.mkdir(mode=0o700)
     os.chown(ssh, account.pw_uid, account.pw_gid)
-    line = 'restrict,command="' + plan["helperPath"] + " --config " + plan["configurationPath"] + '" ' + plan["authorizedKey"] + "\n"
-    atomic_file(ssh / "authorized_keys", line.encode(), 0o600, account.pw_uid, account.pw_gid)
+    atomic_file(ssh / "authorized_keys", authorized_line(plan), 0o600, account.pw_uid, account.pw_gid)
     Path("/etc/kodex-ssh-compose/docker-client").mkdir(mode=0o755, exist_ok=True)
     dropin = Path("/etc/systemd/system") / ("user-" + str(account.pw_uid) + ".slice.d/kodex-ssh-compose.conf")
     atomic_file(dropin, b"[Slice]\nMemoryMax=640M\nCPUQuota=90%\nTasksMax=256\n", 0o644)
@@ -176,8 +225,8 @@ def readback(plan):
     account = pwd.getpwnam(plan["target"]["user"])
     if account.pw_uid != receipt.get("uid") or account.pw_dir != plan["home"]:
         raise ValueError("bootstrap user readback rejected")
-    binary = Path(plan["helperPath"])
-    if binary.is_symlink() or hashlib.sha256(binary.read_bytes()).hexdigest() != plan["helperSha256"] or json.loads(read_public(plan["configurationPath"])) != plan["configuration"]:
+    read_helper(plan["helperPath"], plan["helperSha256"])
+    if json.loads(read_public(plan["configurationPath"])) != plan["configuration"]:
         raise ValueError("bootstrap file readback rejected")
     as_user(account, ["/usr/bin/systemctl", "--user", "is-enabled", "docker.service", plan["bootUnit"]])
     as_user(account, ["/usr/bin/systemctl", "--user", "is-active", "docker.service", plan["bootUnit"]])
@@ -189,7 +238,7 @@ def readback(plan):
     print(json.dumps({"state": "INSTALLED", "targetRef": plan["target"]["ref"], "planDigest": plan["digest"]}, sort_keys=True))
 
 
-def rollback(plan):
+def rollback(plan, reviewed_uid=None):
     """Закрывает SSH и останавливает лишь собственный user runtime; journal/source/state сохраняются."""
     marker, unit = paths(plan)
     receipt = json.loads(read_public(marker), object_pairs_hook=unique_object)
@@ -201,13 +250,13 @@ def rollback(plan):
     authorized = Path(plan["home"]) / ".ssh/authorized_keys"
     if authorized.is_symlink():
         raise ValueError("bootstrap rollback file rejected")
+    if reviewed_uid is not None:
+        if account.pw_uid != reviewed_uid or review_rollback(plan)["uid"] != reviewed_uid:
+            raise ValueError("bootstrap rollback user changed")
     atomic_file(authorized, b"", 0o600, account.pw_uid, account.pw_gid)
     command(["/usr/bin/systemctl", "stop", "user@" + str(account.pw_uid) + ".service"])
     command(["/usr/bin/loginctl", "disable-linger", account.pw_name])
-    if command(["/usr/bin/systemctl", "show", "--property=ActiveState", "--value", "user@" + str(account.pw_uid) + ".service"]).strip() != b"inactive":
-        raise ValueError("bootstrap rollback service readback rejected")
-    if Path("/var/lib/systemd/linger", account.pw_name).exists():
-        raise ValueError("bootstrap rollback linger readback rejected")
+    verify_stopped(account)
     receipt["state"] = "ROLLED_BACK"
     atomic_file(marker, canonical(receipt), 0o600)
     print(json.dumps({"state": "ROLLED_BACK", "targetRef": plan["target"]["ref"], "dataPreserved": True}, sort_keys=True))
@@ -216,11 +265,17 @@ def rollback(plan):
 def main():
     """Требует explicit immutable plan digest для каждой операторской операции."""
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("preflight", "apply", "readback", "rollback"))
+    parser.add_argument("operation", choices=("preflight", "apply", "readback", "rollback", "rollback-preflight", "rollback-readback"))
     parser.add_argument("--plan", required=True)
     parser.add_argument("--expected-digest", required=True)
     parser.add_argument("--helper")
+    parser.add_argument("--reviewed-uid", type=int)
+    parser.add_argument("--verify-access", action="store_true")
     arguments = parser.parse_args()
+    if arguments.verify_access and arguments.operation != "readback":
+        raise ValueError("unexpected SSH verification")
+    if arguments.reviewed_uid is not None and arguments.operation != "rollback":
+        raise ValueError("unexpected rollback user")
     if os.geteuid() != 0:
         raise ValueError("operator root required")
     plan = load_plan(arguments.plan, arguments.expected_digest)
@@ -232,9 +287,13 @@ def main():
     elif arguments.operation == "apply":
         apply(plan, arguments.helper)
     elif arguments.operation == "readback":
+        if arguments.verify_access:
+            review_rollback(plan)
         readback(plan)
+    elif arguments.operation in ("rollback-preflight", "rollback-readback"):
+        print(json.dumps(review_rollback(plan, closed=arguments.operation == "rollback-readback")))
     else:
-        rollback(plan)
+        rollback(plan, arguments.reviewed_uid)
 
 
 if __name__ == "__main__":

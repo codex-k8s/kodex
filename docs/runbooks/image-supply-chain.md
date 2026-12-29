@@ -4,8 +4,8 @@ title: Диагностика автоматического admission обра�
 type: runbook
 status: approved
 owner: sre
-version: 1.0.13
-updated: 2026-12-24
+version: 1.0.14
+updated: 2026-12-28
 ---
 
 # Диагностика автоматического admission образов ролей
@@ -211,14 +211,32 @@ Helper не отключает GC, не меняет admission/pull policy и н
 или удаление прежних releases. Их retire требует отдельного owner-процесса;
 накопление pinned releases учитывается в бюджете диска.
 
-## Полный отчёт об отклонённом образе без раскрытия сырых данных
+## Независимая сверка отчёта сканера
 
-Если краткий remediation пуст либо неполон при ненулевом blocking count,
-`tools/diagnostics/read-image-vulnerabilities.py` читает сохранённый immutable
-OCI evidence, а не повторяет scan и не меняет verdict. Владелец сначала
-получает exact artifact/image/vulnerability SHA через защищённый read path;
-recipe, generation и build связываются этим readback отдельно. Receipt не
-содержит этих трёх идентификаторов, поэтому helper их не выдумывает.
+В Control Center откройте «Образы» → рецепт → «Отчёт об уязвимостях».
+Для независимой сверки с материалами в реестре на локальном стенде
+откройте `./install.sh --desktop` → «Доступность» → «Сверить отчёт сканера…».
+Мастер и консоль читают сохранённые материалы OCI. Они не запускают повторное
+сканирование, не проверяют подпись и не меняют решение о допуске образа.
+
+1. Получите у владельца UID развёртывания реестра, ссылку на артефакт и
+   ожидаемые отпечатки из независимого защищённого источника. Отдельно
+   сверьте рецепт, его поколение и сборку. Эти связи не устанавливаются
+   по одной квитанции допуска.
+2. Укажите контекст `k3d-kodex` и личный файл `/home/s/.kube/config`
+   с правами `0600`. Для чтения нужны права на список Pod, чтение Pod,
+   ReplicaSet и Deployment, а также `pods/exec` в `kodex-system`.
+   Мастер проверяет TLS и использует временный закрытый снимок подключения
+   без внешнего обработчика входа и подмены пользователя.
+3. Введите дайджесты образа и манифеста с префиксом `sha256:`,
+   остальные отпечатки в виде 64 шестнадцатеричных цифр нижнего регистра.
+   При принятом риске обязателен отпечаток решения. В остальных случаях
+   оставьте поле пустым. Проверьте цель в диалоге и подтвердите чтение.
+4. При отказе проверьте права, UID и исходные отпечатки. После восстановления
+   связи повторите сверку. Мастер очищает прежнюю сводку при изменении полей.
+
+В консоли ту же проверку выполняет следующая команда. Для принятого
+риска добавьте `--risk-acceptance-sha256 "$expected_risk_acceptance_sha256"`.
 
 ```sh
 python3 -B tools/diagnostics/read-image-vulnerabilities.py \
@@ -227,26 +245,32 @@ python3 -B tools/diagnostics/read-image-vulnerabilities.py \
   --artifact-ref "$expected_artifact_ref" \
   --image-digest "$expected_image_digest" \
   --vulnerability-sha256 "$expected_vulnerability_sha256" \
-  --evidence-manifest-digest "$expected_evidence_manifest_digest"
-
-python3 -B -m unittest discover -s tools/diagnostics \
-  -p test_read_image_vulnerabilities.py
+  --evidence-manifest-digest "$expected_evidence_manifest_digest" \
+  --projection-sha256 "$expected_projection_sha256" \
+  --admission-receipt-sha256 "$expected_admission_receipt_sha256"
 ```
 
-Проверяются exact Ready Pod → ReplicaSet → Deployment UID, scope evidence,
-registry image, ServiceAccount и PVC; regular owned0600 kubeconfig. Читаются
-только canonical regular paths, без symlink, полного metadata/env и Secret.
-Проверяются tag/revision link, manifest digest, все21 descriptors/hashes,
-canonical chunks и логический vulnerability SHA, receipt и policy counts.
-Бюджет180 секунд; part16MiB, общий evidence64MiB, итоговая проекция256KiB.
+Для локальной проверки на синтетических данных выполните оба набора тестов
+из корня репозитория. Для окна мастера нужен дисплей Tk.
 
-Raw report, URLs и locations остаются в памяти и не печатаются. Вывод содержит
-ограниченные CVE/GHSA/GO identifiers, package/version/fix expressions и счётчики
-отфильтрованных записей с закрытыми reason codes. `knownTools` выдаёт только
-имена программ из закрытой таблицы exact paths; отсутствие location не
-доказывает отсутствия уязвимого бинарника. Reported fix expression не считается
-проверенным runtime pin. Ненулевой suppressed count требует дальнейшей
-диагностики, а не объявления исправления или ослабления policy.
+```sh
+python3 -B -m unittest discover -s tools/diagnostics \
+  -p test_read_image_vulnerabilities.py
+python3 -B -m unittest discover -s tools/install \
+  -p test_portable_image_evidence.py
+```
+
+Проверка связывает готовый Pod с ReplicaSet и UID Deployment, сверяет образ
+реестра, ServiceAccount и PVC. В контейнере `registry` выполняется только
+штатное чтение обычных файлов по точным путям. Проверяются ссылка на ревизию
+манифеста, его дайджест, все 26 дескрипторов слоёв и их отпечатки, исходный
+отчёт, проекция, квитанция и счётчики. Бюджет чтения составляет 180 секунд,
+размер части до 16 МиБ, всего до 64 МиБ, итоговая сводка до 256 КиБ.
+
+Сырые данные сканера, пути, URL и объяснение решения о риске остаются
+в памяти. Сводка показывает счётчики, блокирующие пакеты, версии и
+идентификаторы уязвимостей. Диапазоны исправлений из отчёта нужно проверить
+на целевой версии. Исключённые совпадения требуют отдельного разбора.
 
 Формат хранения сверяется по
 [Distribution2.8.3 paths.go](https://github.com/distribution/distribution/blob/v2.8.3/registry/storage/paths.go);

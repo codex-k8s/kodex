@@ -4,7 +4,7 @@ import {
   rememberMaintenanceLink,
 } from "@/shared/api/maintenance-link";
 import { defineStore } from "pinia";
-import { computed, onScopeDispose, ref } from "vue";
+import { computed, nextTick, onScopeDispose, ref } from "vue";
 import { clearProviderLifecycleAttempts } from "@/features/providers/lifecycle-attempt";
 import { runtimeSecretReauthSuggestionStorageKey } from "@/features/runtime-secrets/reauth-suggestion";
 import { environmentDraftReauthKey } from "@/features/runtime/environment-draft-reauth";
@@ -14,6 +14,7 @@ import { mailboxSetupRecoveryKey } from "@/features/integrations/personal-email-
 import { gitSourceRecoveryKey } from "@/features/managed-configurations/git-source";
 import { clearWriteBackRecovery } from "@/features/managed-configurations/writeback/model";
 import { clearPublicationAttempts } from "@/features/runtime/publication-attempt";
+import { supportViewRef } from "@/shared/api/support-context";
 import { sessionProbeRequested } from "@/shared/api/session-probe";
 
 import {
@@ -50,6 +51,7 @@ import {
 } from "@/shared/api/generated/openapi/sdk.gen";
 import type {
   BootstrapState,
+  EmailReconciliationDecision,
   OwnerAuthorizationInput,
   OwnerSessionMetadata,
 } from "@/shared/api/generated/openapi/types.gen";
@@ -105,6 +107,7 @@ function sessionRetryDelay(problem: AppProblem, attempt: number) {
   if (minimum <= 5_000) return Math.max(minimum, delay);
 }
 const runtimeSecretRevealPendingLifetimeMs = 5 * 60 * 1000;
+const logoutSignalKey = "kodex.session.logout";
 const renewalChannelName = "kodex.session";
 
 export interface LoginCompletion {
@@ -148,6 +151,29 @@ function ownerSessionRevision(etagValue?: string): number {
   return parsed;
 }
 
+// После расхода одноразового допуска браузер получает другие cookie.
+// Продолжать показ решения можно только тому же пользователю с теми же
+// правами и вне режима просмотра. Неполные данные не подтверждают переход.
+function emailOwner(bootstrap: Partial<BootstrapState>): string | undefined {
+  if (
+    bootstrap.supportViewRef ||
+    !bootstrap.organizationRef ||
+    !bootstrap.currentUser?.ref ||
+    !bootstrap.platformRole ||
+    !Array.isArray(bootstrap.nextActions)
+  )
+    return;
+  return JSON.stringify([
+    bootstrap.organizationRef,
+    bootstrap.currentUser.ref,
+    bootstrap.platformRole,
+    bootstrap.initialized,
+    bootstrap.onboardingComplete,
+    bootstrap.webOnlyReady,
+    [...bootstrap.nextActions].sort(),
+  ]);
+}
+
 export const useSessionStore = defineStore("session", () => {
   const phase = ref<SessionPhase>("checking");
   const authenticatedBootstrap = ref<BootstrapState>();
@@ -174,6 +200,9 @@ export const useSessionStore = defineStore("session", () => {
   const pendingEmailConfirmation = ref<{
     intent: EmailReconciliationIntent;
     expiresAt: number;
+    current: number;
+    owner?: string;
+    consumed: boolean;
   }>();
   let generation = 0;
   // Метаданные могут обновить только проверенную пару bootstrap и сессии.
@@ -204,16 +233,143 @@ export const useSessionStore = defineStore("session", () => {
   renewalBus.subscribe(() => {
     void refreshMetadata();
   });
+  // Соседняя вкладка может только закрыть старый экран. Открыть новый
+  // профиль можно лишь после проверки обеих частей сеанса на сервере.
+  let sessionStartedAt = Date.now();
+  function observeLogout(startedAt: unknown): void {
+    if (
+      loggingOut ||
+      typeof startedAt !== "number" ||
+      !Number.isSafeInteger(startedAt)
+    )
+      return;
+    if (!metadata.value && phase.value !== "checking") {
+      // Панель обслуживания остаётся на экране. Ответы фоновой сверки,
+      // запущенной до выхода, больше не могут открыть прежний сеанс.
+      if (phase.value === "maintenance" || phase.value === "error")
+        generation++;
+      return;
+    }
+    const overlapping = startedAt < sessionStartedAt;
+    setUnauthenticated();
+    if (overlapping) {
+      // Ответ на прежний DELETE мог пересечься с новым входом. Ожидаем
+      // размонтирования оболочки и не используем запросы, начатые до сигнала.
+      const current = generation;
+      void nextTick().then(() => {
+        if (isCurrentSession(current)) return probe();
+      });
+    }
+  }
+  function logoutStorage(event: StorageEvent): void {
+    if (event.key === logoutSignalKey && event.newValue)
+      observeLogout(Number(event.newValue));
+  }
+  async function recheckAfterRotation(): Promise<void> {
+    if (!canObserveSession()) return;
+    const current = generation;
+    // Начатое до сигнала чтение могло ещё видеть прежние cookie.
+    await Promise.all([metadataRequest, renewalRequest]);
+    if (isCurrentSession(current)) await refreshMetadata();
+  }
+  function sessionMessage(event: MessageEvent<unknown>): void {
+    const data = event.data as { type?: unknown; startedAt?: unknown } | null;
+    if (data?.type === "session-logout") observeLogout(data.startedAt);
+    if (data?.type === "session-recheck") void recheckAfterRotation();
+  }
+  function finishLogout(startedAt: number): void {
+    setUnauthenticated();
+    try {
+      window.localStorage.setItem(logoutSignalKey, String(startedAt));
+      window.localStorage.removeItem(logoutSignalKey);
+    } catch {
+      try {
+        renewalChannel?.postMessage({ type: "session-logout", startedAt });
+      } catch {
+        // При закрытии документа канал мог уже завершить работу.
+      }
+    }
+  }
+  window.addEventListener("storage", logoutStorage);
+  renewalChannel?.addEventListener("message", sessionMessage);
+  // При возврате из кеша visibilitychange может опередить pageshow.
+  // До возобновления запросов документа закрываем старую оболочку и
+  // отклоняем ответы, начатые до перехода на другую страницу.
+  let suspendedGeneration: number | undefined;
+  let restoringGeneration: number | undefined;
+  let verifiedSupportRef: string | undefined;
+  function restoring(): boolean {
+    return restoringGeneration === generation && phase.value === "checking";
+  }
+  function suspendPage(event: PageTransitionEvent): void {
+    if (!event.persisted || (!canObserveSession() && !restoring())) return;
+    suspendedGeneration = ++generation;
+    authenticatedBootstrap.value = undefined;
+    phase.value = "checking";
+    pauseRenewal();
+  }
+  function showPage(): void {
+    const suspended = suspendedGeneration;
+    suspendedGeneration = undefined;
+    if (suspended === undefined) handleWake();
+    else if (isCurrentSession(suspended)) void restoreSession();
+  }
+  async function checkExpiredSession(now: number): Promise<void> {
+    // Соседняя вкладка могла продлить время простоя. Локальная отметка
+    // допускает только серверную сверку в пределах абсолютного срока.
+    if (
+      restoring() &&
+      timing &&
+      timing.absoluteDeadline > now &&
+      retrySessionAt <= now &&
+      metadata.value?.renewalMode === "BACKEND_REFRESH" &&
+      renewalCoordinator.hasSuccessfulRenewal()
+    )
+      return await probe("restore");
+    setUnauthenticated();
+    return;
+  }
+  async function restoreSession(): Promise<void> {
+    const current = generation;
+    restoringGeneration = current;
+    phase.value = "checking";
+    // Дожидаемся освобождения предыдущей аренды. Её ответ после
+    // pagehide уже не имеет права изменить текущую сессию.
+    if (coordinatedRenewalRequest) await coordinatedRenewalRequest;
+    if (!isCurrentSession(current) || !restoring()) return;
+    const now = Date.now();
+    if (!timing || timing.deadline <= now) {
+      return await checkExpiredSession(now);
+    }
+    if (retrySessionAt > now) {
+      renewalRetryTimer = window.setTimeout(
+        () => {
+          if (isCurrentSession(current) && restoring()) void restoreSession();
+        },
+        Math.min(retrySessionAt, timing.deadline) - now,
+      );
+      return;
+    }
+    if (
+      timing.renewAt <= now &&
+      metadata.value?.renewalMode === "BACKEND_REFRESH"
+    )
+      await renew();
+    else await probe("restore");
+  }
   const handleWake = (): void => {
     if (document.visibilityState === "hidden" || loggingOut || !metadata.value)
       return;
     if (!canObserveSession()) return;
+    if (phase.value === "error") {
+      void refreshMetadata();
+      return;
+    }
     if (
       timing &&
       timing.renewAt <= Date.now() &&
       metadata.value.renewalMode === "BACKEND_REFRESH"
     ) {
-      phase.value = "authenticated";
       void renew();
     } else void refreshMetadata();
   };
@@ -221,7 +377,8 @@ export const useSessionStore = defineStore("session", () => {
     void refreshMetadata();
   };
   document.addEventListener("visibilitychange", handleWake);
-  window.addEventListener("pageshow", handleWake);
+  window.addEventListener("pagehide", suspendPage);
+  window.addEventListener("pageshow", showPage);
   window.addEventListener("focus", handleWake);
   window.addEventListener("online", handleWake);
   window.addEventListener(sessionProbeRequested, handleProbeRequested);
@@ -229,9 +386,12 @@ export const useSessionStore = defineStore("session", () => {
     generation += 1;
     loggingOut = true;
     void cancelRenewal();
+    window.removeEventListener("storage", logoutStorage);
+    renewalChannel?.removeEventListener("message", sessionMessage);
     renewalBus.close();
     document.removeEventListener("visibilitychange", handleWake);
-    window.removeEventListener("pageshow", handleWake);
+    window.removeEventListener("pagehide", suspendPage);
+    window.removeEventListener("pageshow", showPage);
     window.removeEventListener("focus", handleWake);
     window.removeEventListener("online", handleWake);
     window.removeEventListener(sessionProbeRequested, handleProbeRequested);
@@ -300,10 +460,17 @@ export const useSessionStore = defineStore("session", () => {
     );
   }
   function canRenewSession(): boolean {
-    return !loggingOut && phase.value === "authenticated";
+    return !loggingOut && (phase.value === "authenticated" || restoring());
   }
   function isCurrentSession(current: number): boolean {
     return current === generation && !loggingOut;
+  }
+  function sameSession(value: OwnerSessionMetadata): boolean {
+    // Продление не меняет поколение. При смене профиля без нового
+    // bootstrap запрещено повторно использовать прежние данные.
+    if (metadata.value?.generation === value.generation) return true;
+    setUnauthenticated();
+    return false;
   }
   function currentMetadataRequest(): Promise<void> | undefined {
     return metadataRequest;
@@ -313,6 +480,9 @@ export const useSessionStore = defineStore("session", () => {
     if (metadataRequest) return await metadataRequest;
     if (renewalRequest) await renewalRequest;
     if (!canObserveSession() || retrySessionAt > Date.now()) return;
+    // После ошибки AppShell уже очистил права и снимок платформы.
+    // Одних метаданных для его повторного открытия недостаточно.
+    if (phase.value === "error") return await restoreSession();
     const existing = currentMetadataRequest();
     if (existing) return await existing;
     const current = generation;
@@ -323,6 +493,7 @@ export const useSessionStore = defineStore("session", () => {
           getOwnerSession({ signal: requestSignal() }),
         );
         if (!isCurrentSession(current)) return;
+        if (!sameSession(response.data)) return;
         acceptMetadata(response.data, performance.now() - started, true);
         phase.value = "authenticated";
         renewalFailures = 0;
@@ -367,7 +538,8 @@ export const useSessionStore = defineStore("session", () => {
       // Пауза PUT общая для вкладок. Записываем только срок следующей попытки
       // под своим lease, без сообщения об успешном продлении и смены версии.
       retrySessionAt = Date.now() + retryDelay;
-      if (operation === "renewal") renewalCoordinator.complete(retryDelay);
+      if (operation === "renewal")
+        renewalCoordinator.complete(retryDelay, "limited");
     }
     if (normalized.retryable && delay !== undefined) {
       renewalFailures += 1;
@@ -397,12 +569,24 @@ export const useSessionStore = defineStore("session", () => {
   }
 
   function setUnauthenticated(): void {
-    void cancelRenewal();
     generation += 1;
     revision.value = 0;
     metadata.value = undefined;
     authenticatedBootstrap.value = undefined;
     timing = undefined;
+    pendingRuntimeSecretRevealState.value = undefined;
+    pendingEmailConfirmation.value = undefined;
+    loginFailed.value = false;
+    phase.value = "unauthenticated";
+    void cancelRenewal();
+    try {
+      clearSessionRecovery();
+    } catch {
+      // Запрет хранилища не отменяет закрытие экрана и отзыв доступа.
+    }
+  }
+
+  function clearSessionRecovery(): void {
     window.sessionStorage.removeItem(authorizationStateKey);
     recordLoginReturnPath(window.sessionStorage);
     rememberMaintenanceLink();
@@ -423,14 +607,10 @@ export const useSessionStore = defineStore("session", () => {
     window.sessionStorage.removeItem(
       runtimeEnvironmentPolicyReauthCompletionStorageKey,
     );
-    pendingRuntimeSecretRevealState.value = undefined;
-    pendingEmailConfirmation.value = undefined;
-    loginFailed.value = false;
-    phase.value = "unauthenticated";
   }
 
   async function probe(
-    mode?: "maintenance" | "resume-service",
+    mode?: "maintenance" | "resume-service" | "restore",
     backgroundSignal?: AbortSignal,
   ): Promise<void> {
     // До ответа защищённого маршрута доступна только проверка соединения.
@@ -455,6 +635,8 @@ export const useSessionStore = defineStore("session", () => {
     const signal = background ? backgroundSignal : undefined;
     if (signal?.aborted) return;
     const current = ++generation;
+    if (mode === "restore") restoringGeneration = current;
+    sessionStartedAt = Date.now();
     loginFailed.value = false;
     if (!background) {
       phase.value = "checking";
@@ -469,6 +651,13 @@ export const useSessionStore = defineStore("session", () => {
         ]);
         const serverRevision = ownerSessionRevision(response.etag);
         if (current !== generation || signal?.aborted) return;
+        if (mode === "restore") {
+          if (!sameSession(observed.data)) return;
+          if (verifiedSupportRef !== response.data.supportViewRef) {
+            setUnauthenticated();
+            return;
+          }
+        }
         if (observed.data.sessionRevision !== serverRevision)
           throw new Error("Browser session revision does not match bootstrap");
         requireRuntimeOrganizationRef(response.data.organizationRef);
@@ -480,6 +669,7 @@ export const useSessionStore = defineStore("session", () => {
           String(serverRevision),
         );
         preferMaintenanceService();
+        verifiedSupportRef = response.data.supportViewRef;
         authenticatedBootstrap.value = response.data;
         bootstrapGeneration = current;
         problem.value = undefined;
@@ -516,6 +706,7 @@ export const useSessionStore = defineStore("session", () => {
   ): Promise<void> {
     if (loginRedirectRequest) return await loginRedirectRequest;
     const current = ++generation;
+    sessionStartedAt = Date.now();
     loginFailed.value = false;
     phase.value = "checking";
     problem.value = undefined;
@@ -729,6 +920,10 @@ export const useSessionStore = defineStore("session", () => {
     const pending = pendingEmailConfirmation.value;
     return (
       !!pending &&
+      !pending.consumed &&
+      !supportViewRef() &&
+      isCurrentSession(pending.current) &&
+      phase.value === "authenticated" &&
       pending.expiresAt > now &&
       pending.intent.receiptRef === input.receiptRef &&
       pending.intent.receiptVersion === input.receiptVersion &&
@@ -741,16 +936,103 @@ export const useSessionStore = defineStore("session", () => {
       "receiptRef" | "receiptVersion" | "receiptDigest"
     >,
   ): boolean {
-    if (!hasPendingEmailConfirmation(input)) return false;
-    pendingEmailConfirmation.value = undefined;
+    const pending = pendingEmailConfirmation.value;
+    if (!pending || !hasPendingEmailConfirmation(input)) return false;
+    pending.consumed = true;
     return true;
   }
-  function finishEmailConfirmation(): void {
+  function finishEmailConfirmation(
+    decision?: EmailReconciliationDecision,
+  ): Promise<boolean> {
+    const pending = pendingEmailConfirmation.value;
     pendingEmailConfirmation.value = undefined;
-    void refreshMetadata();
+    if (!decision || !pending?.consumed || !isCurrentSession(pending.current)) {
+      void refreshMetadata();
+      return Promise.resolve(false);
+    }
+    const { current, owner, intent } = pending;
+    const before = metadata.value;
+    const active = () =>
+      isCurrentSession(current) &&
+      bootstrapGeneration === current &&
+      phase.value === "authenticated" &&
+      !supportViewRef() &&
+      pending.expiresAt > Date.now();
+    // Обычное обновление метаданных по-прежнему закрывает экран при
+    // смене поколения. Здесь принимаем только однократную ротацию cookie
+    // после ответа по той же квитанции. Сверяем bootstrap между двумя
+    // чтениями сеанса, чтобы не смешать входы из разных вкладок.
+    const transition = (async () => {
+      await Promise.all([metadataRequest, renewalRequest]);
+      if (
+        !active() ||
+        !before ||
+        !owner ||
+        decision.receiptRef !== intent.receiptRef ||
+        decision.receiptVersion !== intent.receiptVersion ||
+        decision.receiptDigest !== intent.receiptDigest ||
+        decision.invocationRef !== intent.invocationRef
+      )
+        return false;
+      const readSession = async () =>
+        (
+          await unwrap(
+            getOwnerSession({ signal: requestSignal(), cache: "no-store" }),
+          )
+        ).data;
+      const changed = await readSession();
+      if (
+        !active() ||
+        changed.generation === before.generation ||
+        changed.version !==
+          (before.renewalMode === "BACKEND_REFRESH" ? before.version + 1 : 1)
+      )
+        return false;
+      const bootstrap = await unwrap(
+        getBootstrapState({ signal: requestSignal(), cache: "no-store" }),
+      );
+      if (
+        !active() ||
+        ownerSessionRevision(bootstrap.etag) !== before.sessionRevision ||
+        emailOwner(bootstrap.data) !== owner
+      )
+        return false;
+      const started = performance.now();
+      const verified = await readSession();
+      if (
+        !active() ||
+        metadata.value !== before ||
+        browserSessionIdentity(changed) !== browserSessionIdentity(verified) ||
+        [changed, verified].some(
+          (value) =>
+            value.sessionRevision !== before.sessionRevision ||
+            value.renewalMode !== before.renewalMode ||
+            value.absoluteExpiresAt !== before.absoluteExpiresAt ||
+            value.accessExpiresAt !== before.accessExpiresAt,
+        )
+      )
+        return false;
+      acceptMetadata(verified, performance.now() - started);
+      startRenewal();
+      try {
+        // Только сигнал. Вторая вкладка сама перечитывает свой серверный
+        // сеанс и не может принять новое поколение через этот канал.
+        renewalChannel?.postMessage({ type: "session-recheck" });
+      } catch {
+        // После закрытия канала остаётся штатная сверка при возврате.
+      }
+      return true;
+    })().catch(() => false);
+    const check = transition.then((accepted) => {
+      if (!accepted && isCurrentSession(current)) setUnauthenticated();
+      if (metadataRequest === check) metadataRequest = undefined;
+    });
+    metadataRequest = check;
+    return transition;
   }
   async function performLoginCompletion(): Promise<LoginCompletion> {
     const current = ++generation;
+    sessionStartedAt = Date.now();
     pendingEmailConfirmation.value = undefined;
     phase.value = "checking";
     problem.value = undefined;
@@ -797,6 +1079,7 @@ export const useSessionStore = defineStore("session", () => {
       revision.value = parsedRevision;
       renewalBus.observeRevision(parsedRevision);
       window.sessionStorage.setItem(sessionRevisionKey, String(parsedRevision));
+      verifiedSupportRef = bootstrap.data.supportViewRef;
       authenticatedBootstrap.value = bootstrap.data;
       bootstrapGeneration = current;
       phase.value = "authenticated";
@@ -805,6 +1088,9 @@ export const useSessionStore = defineStore("session", () => {
       if (intent.kind === "email-reconciliation") {
         pendingEmailConfirmation.value = {
           intent,
+          current,
+          owner: emailOwner(bootstrap.data),
+          consumed: false,
           expiresAt: Date.now() + 2 * 60_000,
         };
         return { kind: intent.kind, returnPath: intent.returnPath };
@@ -911,6 +1197,7 @@ export const useSessionStore = defineStore("session", () => {
 
   async function logout(): Promise<void> {
     if (revision.value < 1) return;
+    const startedAt = Date.now();
     loggingOut = true;
     const pendingRenewal = cancelRenewal();
     try {
@@ -928,7 +1215,7 @@ export const useSessionStore = defineStore("session", () => {
               signal: requestSignal(),
             }),
           );
-          setUnauthenticated();
+          finishLogout(startedAt);
           const oidc = runtimeConfig().oidc;
           if (oidc.endSessionUrl) {
             const endSession = new URL(oidc.endSessionUrl);
@@ -947,7 +1234,7 @@ export const useSessionStore = defineStore("session", () => {
             normalized.kind === "unauthorized" ||
             normalized.code === "OWNER_CONTEXT_CHANGED"
           ) {
-            setUnauthenticated();
+            finishLogout(startedAt);
             return;
           }
           if (attempt === 0 && normalized.retryable) continue;
@@ -990,10 +1277,8 @@ export const useSessionStore = defineStore("session", () => {
     if (metadataRequest) await metadataRequest;
     if (!canRenewSession()) return;
     if (!metadata.value || !timing) return await refreshMetadata();
-    if (timing.deadline <= Date.now()) {
-      setUnauthenticated();
-      return;
-    }
+    const now = Date.now();
+    if (timing.deadline <= now) return await checkExpiredSession(now);
     if (retrySessionAt > Date.now()) {
       if (renewalRetryTimer === undefined)
         scheduleRenewal(retrySessionAt - Date.now());
@@ -1009,6 +1294,12 @@ export const useSessionStore = defineStore("session", () => {
     }
     const lease = renewalCoordinator.acquire();
     if (!lease.acquired) {
+      // Продление уже завершила другая вкладка. Проверяем состояние
+      // на сервере, не принимая локальную отметку за подтверждение входа.
+      if (restoring() && renewalCoordinator.hasSuccessfulRenewal()) {
+        void probe("restore");
+        return;
+      }
       if (renewalRetryTimer !== undefined)
         window.clearTimeout(renewalRetryTimer);
       renewalRetryTimer = window.setTimeout(
@@ -1036,6 +1327,7 @@ export const useSessionStore = defineStore("session", () => {
           }),
         );
         if (controller.signal.aborted || !isCurrentSession(current)) return;
+        if (!sameSession(response.data)) return;
         acceptMetadata(response.data, performance.now() - started);
         const completedAt = Date.now();
         renewalFailures = 0;
@@ -1047,7 +1339,8 @@ export const useSessionStore = defineStore("session", () => {
           completedAt,
           nextRenewalAt,
         });
-        scheduleRenewal(Math.max(0, nextRenewalAt - Date.now()));
+        if (restoring()) void probe("restore");
+        else scheduleRenewal(Math.max(0, nextRenewalAt - Date.now()));
       } catch (error) {
         if (controller.signal.aborted) return;
         if (isCurrentSession(current)) handleRenewalFailure(error, "renewal");
@@ -1095,6 +1388,11 @@ export const useSessionStore = defineStore("session", () => {
   function cancelRenewal(): Promise<void> | undefined {
     renewalFailures = 0;
     retrySessionAt = 0;
+    pauseRenewal();
+    return renewalRequest;
+  }
+
+  function pauseRenewal(): void {
     if (renewalTimer !== undefined) {
       window.clearTimeout(renewalTimer);
       renewalTimer = undefined;
@@ -1105,7 +1403,6 @@ export const useSessionStore = defineStore("session", () => {
       renewalRetryTimer = undefined;
     }
     renewalCoordinator.release();
-    return renewalRequest;
   }
 
   return {

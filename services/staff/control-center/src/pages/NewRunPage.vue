@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportViewRef } from "@/shared/api/support-context";
 import IntegrationCredentialPreflightNotice from "@/shared/ui/IntegrationCredentialPreflightNotice.vue";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import PromptTargetPreview from "@/features/agents/detail/PromptTargetPreview.vue";
@@ -91,6 +92,7 @@ import type {
 import PageFrame from "@/shared/ui/PageFrame.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 
+const supportReadOnly = Boolean(supportViewRef());
 const platform = usePlatformStore();
 const realtime = useRealtimeStore();
 const route = useRoute();
@@ -159,8 +161,8 @@ const launchReceipt = useTabValue(
 const currentUserName = computed(
   () => platform.bootstrap?.currentUser.displayName ?? t("common.noData"),
 );
-const canLaunch = computed(() =>
-  project.value?.nextActions.includes("CREATE_RUN"),
+const canLaunch = computed(
+  () => !supportReadOnly && project.value?.nextActions.includes("CREATE_RUN"),
 );
 const notificationKeys = computed(() => {
   const user = platform.bootstrap?.currentUser.ref;
@@ -1791,6 +1793,9 @@ watch(
         </footer>
       </form>
 
+      <section v-else-if="supportReadOnly" class="empty-state" role="status">
+        <h2>{{ $t("supportView.label") }}</h2>
+      </section>
       <section v-else class="empty-state" role="status">
         <h2>{{ $t("common.forbidden") }}</h2>
         <p>{{ $t("common.forbiddenText") }}</p>

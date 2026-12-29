@@ -1715,3 +1715,353 @@ test("решение привязано к проверенным адресам
   );
   expect(attempts).toBe(2);
 });
+
+for (const width of [320, 390, 1440]) {
+  test(`локальный HTTP-провайдер, проверка ключа и модели, ${String(width)}px`, async ({
+    page,
+  }) => {
+    const definitions: ProviderDefinition[] = [];
+    const fixture = await install(page, false, false, definitions);
+    const path = "/api/v1/provider-route-registrations";
+    const ref = "preg_0123456789ABCDEFGHIJKLMN";
+    const baseUrl = "http://192.168.10.50:8080/api/v1";
+    const accountRef = "pacc_local_test";
+    const api = "CHAT_COMPLETIONS";
+    const key = "test-only-local-credential";
+    let allowed = false;
+    let state = "";
+    let definitionKey = "";
+    let sha256 = "";
+    let providerId = "";
+    let serverResult = "UNVERIFIED_SOURCE";
+    let phase = serverResult;
+    let refreshed = false;
+    let failProjection = false;
+    let releaseRefresh!: () => void;
+    const heldRefresh = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    let writes = 0;
+    let checks = 0;
+    const consoleErrors: string[] = [];
+    page.on("console", (message) => {
+      if (message.type() === "error" || message.text().includes(key))
+        consoleErrors.push(message.type());
+    });
+    function receipt() {
+      return {
+        ref,
+        providerId,
+        definitionKey,
+        registrationSha256: sha256,
+        state,
+        version: state === "SUBMITTED" ? 1 : state === "APPROVED" ? 2 : 3,
+        submittedAt: "2026-12-29T05:10:00Z",
+        updatedAt: "2026-12-29T05:10:00Z",
+        review: {
+          baseUrl,
+          protocol: api,
+          modelIds: [],
+          step: state === "SUBMITTED" ? "VERIFIED" : state,
+          ...(state === "SUBMITTED"
+            ? {
+                addresses: ["192.168.10.50/32"],
+                expiresAt: "2099-12-31T23:59:59Z",
+                planSha256: "a".repeat(64),
+              }
+            : {}),
+        },
+      };
+    }
+    await page.route("**" + path, async (route) => {
+      const req = route.request();
+      if (req.method() === "GET") {
+        await route.fulfill({
+          json: { canDecide: allowed, items: state ? [receipt()] : [] },
+        });
+        return;
+      }
+      expect(allowed).toBe(true);
+      expect(req.headers()["idempotency-key"]).toBeTruthy();
+      const input = req.postDataJSON() as { provider_id: string };
+      expect(input).toEqual({
+        schema: "kodex.model-provider-registration/v1",
+        provider_id: expect.stringMatching(/^local-[a-f0-9]{24}$/),
+        base_url: baseUrl,
+        api,
+        route_kind: "DIRECT",
+        probe_mode: "MAX_TOKENS",
+        models: [],
+      });
+      providerId = input.provider_id;
+      definitionKey = "opencode-" + providerId;
+      sha256 = createHash("sha256").update(JSON.stringify(input)).digest("hex");
+      state = "SUBMITTED";
+      await route.fulfill({ status: 201, json: { registration: receipt() } });
+    });
+    await page.route("**" + path + "/" + ref + "/approve", async (route) => {
+      expect(route.request().headers()["if-match"]).toBe('"1"');
+      expect(route.request().postDataJSON()).toEqual({
+        planSha256: "a".repeat(64),
+      });
+      state = "APPROVED";
+      await route.fulfill({ json: { registration: receipt() } });
+    });
+    let account: ProviderAccount;
+    await page.route("**/api/v1/provider-accounts", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      expect(state).toBe("PUBLISHED");
+      expect(route.request().postDataJSON()).toEqual({
+        definitionKey,
+        name: baseUrl,
+        expectedRegistrationSha256: sha256,
+      });
+      account = {
+        ref: accountRef,
+        version: 1,
+        definitionKey,
+        name: baseUrl,
+        externalAccountMasked: "",
+        state: "PENDING_AUTHORIZATION",
+        enabled: true,
+        ready: false,
+        maximumConcurrentExecutions: 1,
+        nextActions: ["CONFIGURE_CREDENTIAL"],
+        createdAt: "2026-12-29T05:10:00Z",
+        updatedAt: "2026-12-29T05:10:00Z",
+      };
+      await route.fulfill({ status: 201, json: account });
+    });
+    await page.route(
+      `**/api/v1/provider-accounts/${accountRef}/api-key-authorization`,
+      async (route) => {
+        writes++;
+        expect(route.request().headers()["if-match"]).toBe('"1"');
+        expect(route.request().postDataJSON()).toEqual({ apiKey: key });
+        account = {
+          ...account,
+          version: 2,
+          state: "AUTHORIZED",
+          nextActions: ["CONFIGURE_CREDENTIAL", "REFRESH_AUTHORIZATION"],
+          authorization: {
+            state: "AUTHORIZED",
+            method: "API_KEY",
+            ref: "authorization_local",
+          },
+        };
+        await route.fulfill({ json: account });
+      },
+    );
+    await page.route(
+      `**/api/v1/provider-accounts/${accountRef}/verification`,
+      async (route) => {
+        checks++;
+        expect(route.request().headers()["if-match"]).toBe(
+          `"${String(account.version)}"`,
+        );
+        expect(route.request().method()).toBe("POST");
+        const probe = route.request().postData() !== null;
+        if (probe) {
+          expect(route.request().postDataJSON()).toEqual({
+            modelId: "llama/test",
+          });
+          phase = "NONE";
+        } else {
+          phase = serverResult;
+          if (phase === "NONE") {
+            await heldRefresh;
+            refreshed = true;
+            failProjection = true;
+          }
+        }
+        account = {
+          ...account,
+          nextActions: refreshed
+            ? ["CONFIGURE_CREDENTIAL"]
+            : account.nextActions,
+          version: account.version + 1,
+          verification: {
+            ref: "pverify_local_" + String(checks),
+            accountVersion: account.version,
+            credentialRevision: 1,
+            state: phase === "NONE" ? "VERIFIED" : "FAILED",
+            scope: probe
+              ? "MODEL_EXECUTION_PROBE"
+              : "CREDENTIALED_CATALOG_REACHABILITY",
+            ...(probe ? { modelId: "llama/test" } : {}),
+            requestedAt: "2026-12-29T05:10:00Z",
+            completedAt: "2026-12-29T05:10:01Z",
+            safeReason: probe
+              ? "MODEL_PROBE_VERIFIED"
+              : refreshed
+                ? "CREDENTIAL_REACHABILITY_VERIFIED"
+                : "CREDENTIAL_VERIFICATION_FAILED",
+          },
+        };
+        await route.fulfill({ json: account });
+      },
+    );
+    await page.route("**/api/v1/model-capabilities?**", async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      expect(query.get("providerAccountRef")).toBe(accountRef);
+      expect(query.get("providerDefinitionKey")).toBe(definitionKey);
+      if (failProjection) {
+        failProjection = false;
+        await route.fulfill({ json: { catalogDigest: "invalid" } });
+        return;
+      }
+      const digest = (refreshed ? "e" : "d").repeat(64);
+      const ok = phase === "NONE";
+      await route.fulfill({
+        json: {
+          catalogRevision: "mcat_" + digest,
+          catalogDigest: digest,
+          catalogStatus: {
+            state: ok ? "READY" : "FAILED",
+            expiresAt: "2099-12-31T23:59:59Z",
+            failure: phase,
+          },
+          items: ok
+            ? [
+                {
+                  providerDefinitionKey: definitionKey,
+                  id: "llama/test",
+                  available: true,
+                  readinessBlockers: [],
+                  eligibleProviderAccountRefs: [accountRef],
+                  defaultReasoningEffort: "",
+                  reasoningEfforts: [],
+                  contextWindowTokens: refreshed ? 65536 : 32768,
+                  maximumOutputTokens: refreshed ? 8192 : 4096,
+                  inputModalities: refreshed
+                    ? ["text", "audio"]
+                    : ["text", "image"],
+                  outputModalities: ["text"],
+                },
+              ]
+            : [],
+          total: ok ? 1 : 0,
+          nextPageToken: "",
+        },
+      });
+    });
+    await page.setViewportSize({ width, height: 820 });
+    await page.goto("/e2e/fixtures/impact.html?kind=provider&realtime=1");
+    const add = page.getByRole("button", {
+      name: "Добавить локального провайдера",
+    });
+    const refresh = page
+      .getByRole("region", { name: "Заявки на маршруты" })
+      .getByRole("button", { name: "Обновить заявки" });
+    await expect(refresh).toBeEnabled();
+    await expect(add).toHaveCount(0);
+    allowed = true;
+    await refresh.click();
+    await add.click();
+    const modal = page.getByRole("dialog");
+    const password = modal.locator('input[type="password"]');
+    await expect(password).toHaveCount(0);
+    await expect(
+      modal.getByText(/полный адрес каталога с \/api\/v1\/models/),
+    ).toBeVisible();
+    await modal.getByLabel("Базовый URL").fill(baseUrl + "/models/");
+    await modal.getByRole("combobox").selectOption(api);
+    const next = modal.getByRole("button", { name: "Проверить адрес" });
+    await expect(next).toBeDisabled();
+    await modal.getByRole("checkbox").check();
+    await next.click();
+    await expect(modal.getByText("192.168.10.50/32")).toBeVisible();
+    await expect(password).toHaveCount(0);
+    await modal.getByRole("checkbox").check();
+    await modal.getByRole("button", { name: "Одобрить", exact: true }).click();
+    await expect(modal.getByText(/После публикации вы сможете/)).toBeVisible();
+    await expect(password).toHaveCount(0);
+    definitions.push({
+      key: definitionKey,
+      localHttp: true,
+      name: "Локальный сервер",
+      description: "",
+      authorizationMethods: ["API_KEY"],
+      available: true,
+      ready: false,
+      modelProbeAvailable: true,
+      readinessBlockers: ["MODEL_MISSING"],
+      modelIds: [],
+      defaultModelId: "",
+      registrationSha256: sha256,
+    });
+    state = "PUBLISHED";
+    await modal.getByRole("button", { name: "Обновить заявки" }).click();
+    await expect(modal.getByText(/передаются открытым текстом/)).toBeVisible();
+    await expect(password).toHaveAttribute("autocomplete", "off");
+    await password.fill(key);
+    await modal.getByRole("button", { name: "Проверить и подключить" }).click();
+    await expect(
+      modal.getByText(/не вернул совместимый список моделей/),
+    ).toBeVisible();
+    await expect(password).toHaveCount(0);
+    const updateModels = modal.getByRole("button", {
+      name: "Обновить список моделей",
+    });
+    await expect(
+      modal.getByRole("button", { name: "Проверить сейчас" }),
+    ).toHaveCount(0);
+    for (const [failure, expression] of [
+      ["AUTHORIZATION_REJECTED", /Сервер отклонил ключ/],
+      ["UNAVAILABLE", /Не удалось подключиться к серверу/],
+    ] as const) {
+      serverResult = failure;
+      await updateModels.click();
+      await expect(modal.getByText(expression)).toBeVisible();
+    }
+    await modal.getByLabel("Точный ID модели").fill("llama/test");
+    await expect(
+      modal.getByText(/Провайдер может списать плату/),
+    ).toBeVisible();
+    await modal
+      .getByRole("button", { name: "Отправить пробный запрос" })
+      .click();
+    await expect(
+      modal.getByText(/Минимальный вызов подтверждён/),
+    ).toBeVisible();
+    await expect(modal.getByText(/32768 \/ 4096/)).toBeVisible();
+    await expect(modal.getByText(/text, image \/ text/)).toBeVisible();
+    expect(
+      await modal.evaluate((node) => node.scrollWidth <= node.clientWidth),
+    ).toBe(true);
+    serverResult = "NONE";
+    try {
+      await updateModels.click();
+      await expect.poll(() => checks).toBe(5);
+      await expect(updateModels).toBeDisabled();
+      await expect(modal.getByText(/32768 \/ 4096/)).toHaveCount(0);
+    } finally {
+      releaseRefresh();
+    }
+    await modal
+      .getByRole("button", { name: "Повторить загрузку списка" })
+      .click();
+    await expect(modal.getByText(/65536 \/ 8192/)).toBeVisible();
+    await expect(modal.getByText(/text, audio \/ text/)).toBeVisible();
+    await expect(updateModels).toHaveCount(0);
+    await expect(modal.getByLabel("Точный ID модели")).toHaveCount(0);
+    await modal.getByRole("button", { name: "Переавторизовать" }).click();
+    await expect(modal.getByText(/передаются открытым текстом/)).toBeVisible();
+    await expect(password).toHaveValue("");
+    expect(
+      await page.evaluate(
+        (token) =>
+          [
+            document.body.textContent,
+            JSON.stringify(sessionStorage),
+            JSON.stringify(localStorage),
+          ].some((item) => item.includes(token)),
+        key,
+      ),
+    ).toBe(false);
+    expect(writes).toBe(1);
+    expect(checks).toBe(5);
+    expect(consoleErrors).toEqual([]);
+    expect(fixture.failures).toEqual([]);
+  });
+}

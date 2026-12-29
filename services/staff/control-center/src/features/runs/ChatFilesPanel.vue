@@ -10,6 +10,8 @@ import {
   findVersion,
   readChatFiles,
 } from "@/features/files/chat-attachment-read";
+import { onSupportFilesVerified } from "@/features/files/artifact-catalog-revision";
+import { artifactContentKey } from "@/features/files/model";
 import ResultFileCard from "@/features/files/ResultFileCard.vue";
 import type { RunActivityItem } from "./run-activity";
 
@@ -53,41 +55,55 @@ const sources = computed(() =>
           file.source === "INTEGRATION_RESULT") &&
         file.ref === item.artifactRef
       )
-        return [
-          JSON.stringify([
-            file.ref,
-            file.version,
-            file.currentRevisionRef,
-            file.digest,
-            file.scanState,
-          ]),
-        ];
+        return [artifactContentKey(file)];
       return [];
     }),
   ),
 );
+const scope = computed(() =>
+  JSON.stringify([
+    sources.value,
+    props.earlierRoot,
+    props.historyBusy,
+    props.historyFailed,
+    props.projectRef,
+    reload.value,
+  ]),
+);
+const verification = ref(0);
+let reading = false;
+onSupportFilesVerified(() => {
+  if (
+    !reading &&
+    !props.historyBusy &&
+    !props.historyFailed &&
+    !props.earlierRoot
+  )
+    verification.value++;
+});
 watch(
-  [
-    sources,
-    () => props.earlierRoot,
-    () => props.historyBusy,
-    () => props.historyFailed,
-    () => props.projectRef,
-    reload,
-  ],
-  async (_, __, cleanup) => {
+  [scope, verification],
+  async ([current], [previous], cleanup) => {
     const controller = new AbortController();
     cleanup(() => controller.abort());
     const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
-    inputs.value = [];
-    outputs.value = [];
+    // Только повторное чтение тех же источников сохраняет открытые карточки.
+    // Смена области и отказ удаляют старые данные.
+    const recheck = current === previous;
+    if (!recheck) {
+      inputs.value = [];
+      outputs.value = [];
+    }
+    const nextInputs: Artifact[] = recheck ? [] : inputs.value;
+    const nextOutputs: Artifact[] = recheck ? [] : outputs.value;
     problem.value = undefined;
-    loading.value = true;
+    loading.value = !recheck;
     if (props.historyFailed || props.historyBusy) return;
     if (props.earlierRoot) {
       emit("earlier");
       return;
     }
+    reading = true;
     const seen = new Set<string>();
     const projectRef = props.projectRef;
     try {
@@ -103,7 +119,7 @@ watch(
           );
           signal.throwIfAborted();
           for (const entry of resolved) {
-            if (entry.status === "fulfilled") inputs.value.push(entry.value);
+            if (entry.status === "fulfilled") nextInputs.push(entry.value);
             else problem.value = asProblem(entry.reason);
           }
         }
@@ -133,12 +149,17 @@ watch(
           exact.runRef === file.runRef &&
           !isRunnerServiceArtifact(exact)
         )
-          outputs.value.push(exact);
+          nextOutputs.push(exact);
       }
     } catch (e) {
       if (!signal.aborted) problem.value = asProblem(e);
     } finally {
-      if (!signal.aborted) loading.value = false;
+      if (!signal.aborted) {
+        inputs.value = nextInputs;
+        outputs.value = nextOutputs;
+        loading.value = false;
+        reading = false;
+      }
     }
   },
   { immediate: true },

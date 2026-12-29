@@ -28,8 +28,8 @@ STAGE_ACTION, = STAGE_ACTIONS
 STAGE_TITLE = STAGE_ACTIONS[STAGE_ACTION]
 STAGE_LIMITS = {**ASSET_LIMITS, 'verified-lock.json': ASSET_LIMITS['release-lock.json'], 'stage-receipt.json': 8192}
 HELP = {
-    'STAGE_INSTALLATION': 'Выберите защищённый снимок installation-release.json в собственной папке 0700.',
-    'STAGE_PLAN': 'Различаются схемы или профиль. Нужен отдельный план перехода. Не включайте обслуживание.',
+    'STAGE_INSTALLATION': 'Выберите защищённый снимок installation-release.json профиля web-only в собственной папке 0700.',
+    'STAGE_PLAN': 'Различаются схемы. Нужен отдельный план перехода. Не включайте обслуживание.',
     'STAGE_SELECTION': 'Выбранный выпуск не подходит. Сверьте текущее состояние и точный тег в разделе «Обновления».',
     'STAGE_WRITE': 'Запись не подтверждена. Сверьте папку подготовки и квитанцию перед повтором.',
     'RELEASE_TAG': 'Укажите точный тег из раздела «Обновления» или из публикации выпуска.',
@@ -70,6 +70,9 @@ class Review:
     assets: dict = field(repr=False)
     saved: bool = False
 
+    def __post_init__(self):
+        wizard.require(self.profile == 'web-only', 'RELEASE_REJECTED')
+
     @property
     def directory(self):
         if self.saved:
@@ -95,9 +98,10 @@ def schema_steps(source):
             return tuple(reversed(steps))
         if len(predecessors) != 1 or predecessors[0] >= target:
             return None
-        # Два SQL-файла в одном комплекте требуют одной установки. Исходная
+        # Несколько миграций в одном комплекте требуют одной установки. Исходная
         # промежуточная схема уже обработана проверкой непосредственного предка.
-        target = upgrade.combined_predecessor(target) or predecessors[0]
+        combined = upgrade.combined_predecessor(target)
+        target = combined if combined and source <= combined else predecessors[0]
         if target == source:
             return tuple(reversed(steps))
     return () if source == target else None
@@ -131,6 +135,14 @@ def schema_details(review):
                 upgrade.combined_predecessor(upgrade.CHAT_SHARING_IMAGE_SCHEMA)):
             lines.append(f'Один комплект выполняет обе миграции по порядку · {upgrade.PROBE_IMAGE_SCHEMA} → '
                          f'{upgrade.CHAT_SHARING_IMAGE_SCHEMA}. Сверьте обе схемы при пробном восстановлении.')
+        if upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA in steps:
+            if source <= upgrade.CHAT_SHARING_IMAGE_SCHEMA:
+                lines.append('В одном комплекте последовательно обновляются обзор чатов, личные файлы, '
+                             'общие беседы, просмотр от имени участника и выдача результатов в беседах. '
+                             'Сверьте каждую схему при восстановлении.')
+            elif source < upgrade.CHAT_ROOM_OUTPUTS_SCHEMA:
+                lines.append('Комплект добавляет выдачу результатов в общих беседах.')
+            lines.append('Последняя миграция добавляет локальные модели по HTTP.')
         lines.append('На каждый шаг нужны подписанный комплект, совместимые образы и квитанция.')
         if len(steps) > 1:
             lines.append('Наличие комплектов не проверялось.')
@@ -144,6 +156,9 @@ def schema_details(review):
     if source == upgrade.PROJECT_FILES_IMAGE_SCHEMA and steps and upgrade.CHAT_SHARING_IMAGE_SCHEMA in steps:
         lines += ['', 'Если действует политика RPC 129, нужна отдельная ротация.',
                   policy.PROFILES['CHAT_SHARING_129_130']]
+    if steps and source < upgrade.SUPPORT_VIEWS_SCHEMA and upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA in steps:
+        lines += ['', 'Если действует политика RPC 130, нужна отдельная ротация.',
+                  policy.PROFILES['CHAT_ROOMS_130_131']]
     lines += ['', 'Установка и политика RPC не проверялись. Сверьте их отдельно.']
     return '\n'.join(lines)
 
@@ -213,7 +228,7 @@ def write_assets(parent, assets):
 
 def invoke(directory, tag, local):
     """Ограниченный запуск штатной команды. Ни настройки Git, ни ключи не поступают от формы."""
-    command = ['node', str(VERIFIER), 'acquire', '--tag', tag, '--output-parent', str(directory)]
+    command = ['node', str(VERIFIER), 'review', '--tag', tag, '--output-parent', str(directory)]
     if local:
         command.extend(['--bundle', str(directory / 'source')])
     return run_verifier(directory, command)
@@ -251,13 +266,14 @@ def acquire(tag, source, target, saved):
             with directory_fd(work / 'source') as parent:
                 write_assets(parent, original)
         result = invoke(work, tag, source is not None)
+        wizard.require(result['status'] == 'RELEASE_ACQUIRED', 'RELEASE_REJECTED')
         output = wizard.path_of(result['directory'])
-        wizard.require(result['status'] == 'RELEASE_ACQUIRED' and output.parent == work
-                       and output.name.startswith('kodex-release-'), 'RELEASE_REJECTED')
+        wizard.require(output.parent == work and output.name.startswith('kodex-release-'), 'RELEASE_REJECTED')
         assets = read_assets(pin(str(output)))
         manifest = json.loads(assets['release-manifest.json'], object_pairs_hook=wizard.unique_fields)
-        wizard.require(manifest['tag'] == tag and manifest['releaseLockSHA256'] == wizard.checksum(assets['release-lock.json'])
-                       and result == dict(manifest, status='RELEASE_ACQUIRED', directory=str(output)), 'RELEASE_REJECTED')
+        wizard.require(result == dict(manifest, status='RELEASE_ACQUIRED', directory=str(output)), 'RELEASE_REJECTED')
+        wizard.require(manifest['releaseLockSHA256'] == wizard.checksum(assets['release-lock.json']), 'RELEASE_REJECTED')
+        wizard.require(manifest['tag'] == tag, 'RELEASE_REJECTED')
         control_plane = manifest['schemaHeads']['control-plane']
         wizard.require(type(control_plane) is int and control_plane > 0, 'RELEASE_REJECTED')
     if source:
@@ -313,6 +329,10 @@ def execute(action, fields, previous=None):
         reviewed = acquire(tag, source, target, saved)
     except (OSError, KeyError, TypeError, ValueError):
         raise wizard.Rejected('RELEASE_REJECTED') from None
+    if fields.get('release_candidate'):
+        selected, source_sha, lock = fields['release_candidate']
+        wizard.require((selected, source_sha) == (reviewed.tag, reviewed.revision) and
+                       (lock is None or lock == reviewed.lock), 'RELEASE_CHANGED')
     if action != 'release-save':
         return reviewed
     wizard.require(reviewed == previous, 'RELEASE_CHANGED')
@@ -339,17 +359,24 @@ class Preparation:
                 'Кластер не изменится.')
 
 
-def prepare_selection(review, filename):
-    wizard.require(review and review.saved, 'STAGE_SELECTION')
+def read_snapshot(filename):
+    """Проверяем профиль снимка до создания каталога или обращения к издателю."""
     try:
         path = wizard.path_of(filename)
         wizard.require(path.name == 'installation-release.json', 'STAGE_INSTALLATION')
         folder = pin(str(path.parent))
         raw = read_assets(folder, {path.name: 8192})[path.name]
-        json.loads(raw.decode('utf-8'), object_pairs_hook=wizard.unique_fields)
-        return Preparation(review, folder, raw)
+        snapshot = json.loads(raw.decode('utf-8'), object_pairs_hook=wizard.unique_fields)
+        wizard.require(isinstance(snapshot, dict) and snapshot.get('profile') == 'web-only', 'STAGE_INSTALLATION')
+        return path, folder, raw
     except (wizard.Rejected, ValueError, RecursionError):
         raise wizard.Rejected('STAGE_INSTALLATION') from None
+
+
+def prepare_selection(review, filename):
+    wizard.require(review and review.saved, 'STAGE_SELECTION')
+    _, folder, raw = read_snapshot(filename)
+    return Preparation(review, folder, raw)
 
 
 def stage(selection):
@@ -383,7 +410,7 @@ def stage(selection):
             return run_verifier(work, ['node', str(VERIFIER), action, *common, *options])
 
         report = run('record', *local)
-        if report['status'] in {'SCHEMA_CHANGE_REQUIRES_PLAN', 'PROFILE_MISMATCH'}:
+        if report['status'] == 'SCHEMA_CHANGE_REQUIRES_PLAN':
             raise wizard.Rejected('STAGE_PLAN')
         wizard.require(report['status'] == 'SAME_SCHEMA_CANDIDATE', 'STAGE_SELECTION')
         staged = run('stage', *local, *candidate, '--output-parent', str(work))

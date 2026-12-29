@@ -217,19 +217,32 @@ export function subjectMatchesBinding(
   binding: AccessBinding,
 ): boolean {
   return (
-    binding.subject.ref === subject.ref ||
+    (binding.subject.kind === subject.kind &&
+      binding.subject.ref === subject.ref) ||
     (binding.subject.kind === "OIDC_GROUP" &&
       subject.oidcGroupRefs.includes(binding.subject.ref))
+  );
+}
+
+// Период действия в интерфейсе повторяет полуоткрытый интервал сервера.
+// Окончательное решение по конкретному действию выдаёт «Эффективный доступ».
+export function activeBinding(binding: AccessBinding, now: number): boolean {
+  const { validFrom, validUntil } = binding.conditions;
+  return (
+    binding.state === "ACTIVE" &&
+    (validFrom === undefined || Date.parse(validFrom) <= now) &&
+    (validUntil === undefined || now < Date.parse(validUntil))
   );
 }
 
 export function subjectBindings(
   subject: AccessSubject,
   bindings: readonly AccessBinding[],
+  now = Date.now(),
 ): AccessBinding[] {
   return bindings.filter(
     (binding) =>
-      binding.state === "ACTIVE" && subjectMatchesBinding(subject, binding),
+      subjectMatchesBinding(subject, binding) && activeBinding(binding, now),
   );
 }
 
@@ -237,8 +250,9 @@ export function subjectProjectBindings(
   subject: AccessSubject,
   bindings: readonly AccessBinding[],
   projectRef?: string,
+  now = Date.now(),
 ): AccessBinding[] {
-  return subjectBindings(subject, bindings).filter(
+  return subjectBindings(subject, bindings, now).filter(
     ({ scope }) =>
       scope.kind !== "ORGANIZATION" &&
       (!projectRef || scope.projectRef === projectRef),

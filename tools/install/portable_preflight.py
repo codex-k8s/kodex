@@ -16,12 +16,16 @@ import provider_sandbox_profile
 import ssh_identity_profile
 import ssh_qualification_profile
 import image_policy_inputs
-from deployment_profile import Rejected, require, https_endpoint, read_render_profile, verify_proxy_controller, verify_proxy_pods
+from deployment_profile import (
+    Rejected, require, https_endpoint, read_render_profile, require_web_only_target,
+    verify_proxy_controller, verify_proxy_pods,
+)
 
 
 PREFLIGHT_REJECTION = "Portable preflight rejected"
 SIGNING_KEYS_REQUIRED = "OIDC_SIGNING_KEYS_REQUIRED"
 DEPENDENCY_FAILURE_HELP = {
+    "INSTALL_TARGET_PROFILE_REJECTED": "Для новой установки нужен единый профиль web-only. Проверьте метки ресурсов в комплекте.",
     "OIDC_DNS_FAILED": "Проверьте, что имя провайдера OIDC разрешается на машине оператора.",
     "OIDC_DNS_OUTSIDE_ALLOWLIST": "Сверьте все A и AAAA записи провайдера OIDC с разрешёнными адресами в профиле.",
     "OIDC_CA_REQUIRED": "Укажите файл корневого сертификата для внешнего провайдера OIDC.",
@@ -37,7 +41,10 @@ DEPENDENCY_FAILURE_HELP = {
     "OIDC_PKCE_CODE_REQUIRED": "Проверьте поддержку кода авторизации и PKCE с методом S256.",
     SIGNING_KEYS_REQUIRED: ("Проверьте, что JWKS содержит до 16 ключей с уникальными идентификаторами "
                             "и действительными параметрами открытых ключей RS256 для подписи."),
-    "KUBERNETES_READ_FAILED": "Проверьте доступ к API Kubernetes и права чтения настроенных ресурсов прокси.",
+    "KUBERNETES_READ_FAILED": (
+        "Проверьте доступ к API Kubernetes и права оператора на чтение ресурсов выбранного кластера. "
+        "При проверке внешнего прокси нужны также права на чтение его ресурсов."
+    ),
     "INSECURE_FORWARDED_HEADERS_REJECTED": "Отключите доверие заголовкам от произвольных адресов и укажите точные адреса прокси.",
     "TRUSTED_PROXY_CONFIG_DRIFT": "Сверьте доверенные адреса прокси в профиле и в настройках ingress.",
     "PROXY_CONTROLLER_NOT_READY": "Дождитесь готовности указанного контроллера ingress.",
@@ -218,6 +225,7 @@ def main():
         require(len(raw) <= 32 * 1024 * 1024 and hashlib.sha256(raw).hexdigest() == args.sha256,
                 "RENDER_DIGEST_MISMATCH")
         resources = list(filter(None, yaml.safe_load_all(raw)))
+        require_web_only_target(resources, rejection="INSTALL_TARGET_PROFILE_REJECTED")
         provider_sandbox_profile.validate_render(resources)
         ssh_identity_profile.validate_render(resources)
         ssh_qualification_profile.validate_render(resources)

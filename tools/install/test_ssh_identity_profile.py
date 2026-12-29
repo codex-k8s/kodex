@@ -66,7 +66,7 @@ class Tests(unittest.TestCase):
             if variant == 'annotation': changed['metadata']['annotations'] = {'traefik.ingress.kubernetes.io/router.tls': 'false'}
             with self.subTest(variant=variant), self.assertRaises(Rejected): verify_resource(expected, changed)
 
-    def test_both_real_profiles_preserve_images_and_use_direct_tls(self):
+    def test_web_only_preserves_images_and_uses_direct_tls(self):
         root = Path(__file__).resolve().parents[2]
         for name in ('web-only',):
             result = subprocess.run(['kubectl', '--kubeconfig', '/synthetic/unused', '--context', 'synthetic-offline',

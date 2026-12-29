@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
 import type { KubernetesToolView } from "../src/shared/api/generated/openapi/types.gen";
-import { fileInputFixture } from "../src/shared/lib/kubernetes-file-input.test-support";
+import {
+  cleanupFixture,
+  fileInputFixture,
+} from "../src/shared/lib/kubernetes-file-input.test-support";
 import { installSyntheticCsrf } from "./fixtures/browser-session";
 import { handleSyntheticRuntimeRequest } from "./synthetic-runtime-route";
 
@@ -27,7 +30,8 @@ for (const denied of [false, true]) {
     let source = fileInputFixture(),
       reject = false,
       writes = 0,
-      reads = 0;
+      reads = 0,
+      selectedReads = 0;
     const failures: string[] = [];
     page.on("pageerror", (error) => failures.push(error.message));
     await page.route("**/*", async (route) => {
@@ -48,6 +52,13 @@ for (const denied of [false, true]) {
       }
       if (url.pathname.endsWith("/kubernetes-stream-inputs")) {
         await route.fulfill({ json: { items: [], nextPageToken: "" } });
+        return;
+      }
+      if (url.pathname.endsWith("/kubernetes-file-inputs/kfs_synthetic")) {
+        expect(request.method()).toBe("GET");
+        expect(url.search).toBe("");
+        selectedReads++;
+        await route.fulfill({ json: { projection: "SOURCE", view: source } });
         return;
       }
       if (url.pathname.endsWith("/kubernetes-file-inputs")) {
@@ -91,10 +102,15 @@ for (const denied of [false, true]) {
     ).toBeVisible();
     await expect(panel.getByText(/art_synthetic.*arv_synthetic/)).toBeVisible();
     expect(reads).toBeGreaterThan(0);
+    await panel
+      .getByRole("button", { name: "Проверить этот источник" })
+      .click();
+    await expect.poll(() => selectedReads).toBe(1);
+    await expect(panel.getByText(/art_synthetic.*arv_synthetic/)).toBeVisible();
     if (denied) {
       reject = true;
       await panel
-        .getByRole("button", { name: "Обновить источник", exact: true })
+        .getByRole("button", { name: "Обновить список", exact: true })
         .click();
       await expect(panel.getByText(/art_synthetic.*arv_synthetic/)).toHaveCount(
         0,
@@ -104,7 +120,7 @@ for (const denied of [false, true]) {
       ).toHaveCount(0);
       reject = false;
       await panel
-        .getByRole("button", { name: "Обновить источник", exact: true })
+        .getByRole("button", { name: "Обновить список", exact: true })
         .click();
       await expect(
         panel.getByText(/art_synthetic.*arv_synthetic/),
@@ -119,7 +135,7 @@ for (const denied of [false, true]) {
         eofAcknowledged: true,
       };
       await panel
-        .getByRole("button", { name: "Обновить источник", exact: true })
+        .getByRole("button", { name: "Обновить список", exact: true })
         .click();
       await expect(
         panel.getByText("INPUT подтверждён", { exact: true }),
@@ -157,28 +173,16 @@ for (const acknowledged of [false, true]) {
       safeReasonCode: "NONE",
       captureStatuses: [],
     };
-    const initial = {
-      sourceRef: "kfs_synthetic",
-      invocationRef: tool.invocationRef,
-      cleanup: {
-        version: 3,
-        repairGeneration: 0,
-        outstandingCount: 1,
-        outstandingBytes: 2048,
-        exhaustedCount: 1,
-        eligibleExhaustedCount: 1,
-      },
-    };
-    const repaired = {
-      ...initial,
-      cleanup: {
-        ...initial.cleanup,
-        version: 4,
-        repairGeneration: 1,
-        exhaustedCount: 0,
-        eligibleExhaustedCount: 0,
-      },
-    };
+    await page.setViewportSize({
+      width: acknowledged ? 1440 : 390,
+      height: 900,
+    });
+    const {
+      sourceRef,
+      invocationRef,
+      cleanup: counters,
+    } = cleanupFixture().cleanupView;
+    const initial = { sourceRef, invocationRef, cleanup: counters };
     let key = "",
       posts = 0,
       keyReads = 0,
@@ -255,27 +259,9 @@ for (const acknowledged of [false, true]) {
           keyReads++;
         }
         await route.fulfill({
-          json: {
-            projection: "CLEANUP_ONLY",
-            cleanupView: repairAvailable
-              ? {
-                  ...(acknowledged && originalKey ? repaired : initial),
-                  repairAvailable,
-                }
-              : initial,
-            ...(acknowledged && originalKey
-              ? {
-                  cleanupReceipt: {
-                    sourceRef: initial.sourceRef,
-                    version: 4,
-                    repairGeneration: 1,
-                    repairedCount: 1,
-                    remainingExhaustedCount: 0,
-                    acceptedAt: new Date().toISOString(),
-                  },
-                }
-              : {}),
-          },
+          json: repairAvailable
+            ? cleanupFixture(Boolean(acknowledged && originalKey))
+            : { projection: "CLEANUP_ONLY", cleanupView: initial },
         });
         return;
       }
@@ -309,6 +295,18 @@ for (const acknowledged of [false, true]) {
       .getByRole("button", { name: "Проверить очистку", exact: true })
       .click();
     await cleanup
+      .getByRole("button", { name: "Возобновить очистку", exact: true })
+      .click();
+    const confirmation = page.getByRole("dialog");
+    await expect(confirmation).toContainText("kfs_synthetic");
+    await expect(confirmation).toContainText("2048");
+    await page.keyboard.press("Escape");
+    await expect(confirmation).toHaveCount(0);
+    expect(posts).toBe(0);
+    await cleanup
+      .getByRole("button", { name: "Возобновить очистку", exact: true })
+      .click();
+    await confirmation
       .getByRole("button", { name: "Возобновить очистку", exact: true })
       .click();
     if (acknowledged)

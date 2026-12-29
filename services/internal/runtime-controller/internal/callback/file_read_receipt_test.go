@@ -49,7 +49,7 @@ func TestReadFileReceiptRejectsUntrustedResultBeforeTerminalWrite(t *testing.T) 
 		t.Fatal("synthetic wire decode failed")
 	}
 	for _, result := range []any{nil, value.wire, decoded, string(wire), reconstructed, fileReadToolResult{wire: value.wire}} {
-		if err := fixture.server.recordToolCall(t.Context(), fixture.input, runtimecontract.FileToolRead, arguments, result, nil, json.RawMessage(`"untrusted"`), time.Millisecond); err == nil {
+		if _, err := fixture.server.recordToolCall(t.Context(), fixture.input, runtimecontract.FileToolRead, arguments, result, nil, json.RawMessage(`"untrusted"`), time.Millisecond); err == nil {
 			t.Fatal("untrusted JSON/map became successful page evidence")
 		}
 	}
@@ -139,7 +139,7 @@ func TestReadFileReceiptRejectsBindingAndMalformedMetadata(t *testing.T) {
 		t.Run(mutation.name, func(t *testing.T) {
 			fixture, arguments, result := actualFileReadResult(t)
 			mutation.apply(&fixture.input, arguments, &result)
-			if err := fixture.server.recordToolCall(t.Context(), fixture.input, runtimecontract.FileToolRead, arguments, result, nil, json.RawMessage(`"invalid"`), time.Millisecond); err == nil || len(fixture.owner.projections) != 0 {
+			if _, err := fixture.server.recordToolCall(t.Context(), fixture.input, runtimecontract.FileToolRead, arguments, result, nil, json.RawMessage(`"invalid"`), time.Millisecond); err == nil || len(fixture.owner.projections) != 0 {
 				t.Fatal("invalid page evidence wrote a successful terminal event")
 			}
 		})
@@ -166,7 +166,7 @@ func TestReadFileReceiptPreservesWireAndContainsOnlyWhitelistedMetadata(t *testi
 	if err != nil || !bytes.Equal(wire, expected) || bytes.Contains(wire, []byte("evidence")) {
 		t.Fatal("private evidence changed the MCP wire JSON")
 	}
-	if err := fixture.server.recordToolCall(t.Context(), fixture.input, runtimecontract.FileToolRead, arguments, result, nil, json.RawMessage(`"receipt"`), time.Millisecond); err != nil {
+	if _, err := fixture.server.recordToolCall(t.Context(), fixture.input, runtimecontract.FileToolRead, arguments, result, nil, json.RawMessage(`"receipt"`), time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
 	projection := fixture.owner.projections[0]
@@ -193,7 +193,7 @@ func TestReadFileReceiptPreservesWireAndContainsOnlyWhitelistedMetadata(t *testi
 func TestReadFileReceiptFailureNeverPublishesMetadata(t *testing.T) {
 	fixture, arguments, result := actualFileReadResult(t)
 	for index, err := range []error{errRuntimeFileReply, context.Canceled, context.DeadlineExceeded} {
-		if callErr := fixture.server.recordToolCall(t.Context(), fixture.input, runtimecontract.FileToolRead, arguments, result, err, json.RawMessage(`"failed"`), time.Millisecond); callErr != nil {
+		if _, callErr := fixture.server.recordToolCall(t.Context(), fixture.input, runtimecontract.FileToolRead, arguments, result, err, json.RawMessage(`"failed"`), time.Millisecond); callErr != nil {
 			t.Fatal(callErr)
 		}
 		projection := fixture.owner.projections[index]

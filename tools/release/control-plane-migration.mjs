@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {portableKubeconfig,inspectionOrigin} from './portable-kubernetes-transport.mjs';
 import {isWorkflowFileProvenanceMigrationProfile} from './workflow-file-provenance-migration-contract.mjs';
 import {personalMigrationRetryJob} from './personal-integrations-migration-recovery.mjs';
 import {isPersonalIntegrationsMigrationProfile,requirePersonalIntegrationsDeliveryPrerequisite} from './personal-integrations-migration-contract.mjs';
@@ -13,7 +14,7 @@ import { fingerprint } from './scoped-release.mjs';
 import {backupMigrationProfile,requiresBackupMaintenance} from './backup-migration-registry.mjs';
 import { inspectSource, planSourceChange } from './application-source.mjs';
 import { privateJournal } from '../dev/role-image-acceptance.mjs';
-import { planImmutableControlPlaneMigration, immutableMigrationExecution, runImmutableControlPlaneMigration, immutableMigrationProfile, isImmutableMigrationProfile } from './control-plane-immutable-migration.mjs';
+import { planImmutableControlPlaneMigration, immutableMigrationExecution, runImmutableControlPlaneMigration, immutableMigrationProfile, isImmutableMigrationProfile, migrationMarkerPatch } from './control-plane-immutable-migration.mjs';
 const ensure = (ok, code) => { if (!ok) throw new Error(code); };
 const namespace = 'kodex-system';
 const profiles = {
@@ -131,7 +132,7 @@ async function main() {
   const stagedCatalog=grantCatalog&&!options['--personal-executor-sha'];
   const grantRepair=grantRepairPhases.includes(phase);
   const artifactRepair=artifactRepairPhases.includes(phase);
-  ensure([...artifactRepairPhases,'plan','apply','retry','inspect','stop','resume','abort','check','handoff','activate','start-readers','plan-observability-repair','apply-observability-repair','plan-egress-revision-repair','apply-egress-revision-repair'].includes(phase) && Object.keys(options).every((k) => ['--context','--kubeconfig','--source','--revision','--profile','--plan','--evidence','--evidence-read-only','--confirm','--base-render','--publication-plan','--publication-evidence','--predecessor-plan','--predecessor-evidence','--revalidate-postcondition-revision','--component-publication','--portable-target','--backup-maintenance-plan','--backup-maintenance-evidence','--authority-plan','--authority-evidence','--authority-status-plan','--authority-status-evidence','--api-open-plan','--api-open-evidence','--cp-projection-plan','--cp-projection-evidence','--api-restore-plan','--api-restore-evidence','--api-isolation-plan','--api-isolation-evidence','--api-close-plan','--api-close-evidence','--personal-prerequisites','--personal-executor-sha','--personal-artifact-socket-repair-sha','--personal-artifact-grant-repair-sha','--personal-artifact-grant-inputs','--artifact-grant-catalog-inputs','--artifact-grant-catalog-plan-sha','--api-restoration-open-plan','--api-restoration-open-evidence','--api-restoration-source-sha','--telegram-port-repair-plan','--telegram-port-repair-executor-sha','--telegram-observability-repair-plan','--telegram-egress-revision-repair-plan','--telegram-egress-revision-candidate'].includes(k)) && options['--plan'], 'ARGUMENT_INVALID');
+  ensure([...artifactRepairPhases,'plan','apply','retry','inspect','stop','resume','abort','check','handoff','activate','start-readers','plan-observability-repair','apply-observability-repair','plan-egress-revision-repair','apply-egress-revision-repair'].includes(phase) && Object.keys(options).every((k) => ['--context','--kubeconfig','--source','--revision','--profile','--plan','--evidence','--evidence-read-only','--confirm','--base-render','--publication-plan','--publication-evidence','--predecessor-plan','--predecessor-evidence','--revalidate-postcondition-revision','--component-publication','--portable-target','--backup-maintenance-plan','--backup-maintenance-evidence','--authority-plan','--authority-evidence','--authority-status-plan','--authority-status-evidence','--api-open-plan','--api-open-evidence','--cp-projection-plan','--cp-projection-evidence','--api-restore-plan','--api-restore-evidence','--api-isolation-plan','--api-isolation-evidence','--api-close-plan','--api-close-evidence','--personal-prerequisites','--personal-executor-sha','--personal-artifact-socket-repair-sha','--personal-artifact-grant-repair-sha','--personal-artifact-grant-inputs','--artifact-grant-catalog-inputs','--artifact-grant-catalog-plan-sha','--artifact-grant-catalog-recovery-sha','--api-restoration-open-plan','--api-restoration-open-evidence','--api-restoration-source-sha','--telegram-port-repair-plan','--telegram-port-repair-executor-sha','--telegram-observability-repair-plan','--telegram-egress-revision-repair-plan','--telegram-egress-revision-candidate'].includes(k)) && options['--plan'], 'ARGUMENT_INVALID');
   const profile = options['--profile'] ?? 'legacy'; const { version: migrationVersion, annotation, file } = profileFor(profile);
   ensure(phase!=='abort'||isWorkflowFileProvenanceMigrationProfile(profile),'PHASE_ARGUMENT_INVALID');
   ensure(!options['--personal-executor-sha']||isPersonalIntegrationsMigrationProfile(profile)&&(artifactRepair||['inspect','handoff','start-readers','resume'].includes(phase))&&/^[a-f0-9]{40}$/.test(options['--personal-executor-sha']),'PHASE_ARGUMENT_INVALID');
@@ -146,6 +147,8 @@ async function main() {
     !grantInputs&&!approvedGrantRepair,'PHASE_ARGUMENT_INVALID');
   const catalogInputs=options['--artifact-grant-catalog-inputs'];
   const approvedCatalog=options['--artifact-grant-catalog-plan-sha'];
+  const recovery=options['--artifact-grant-catalog-recovery-sha'];
+  ensure(recovery===undefined||phase==='apply-artifact-grant-catalog'&&/^[a-f0-9]{64}$/.test(recovery),'PHASE_ARGUMENT_INVALID');
   ensure(grantCatalog?profile==='personal-integrations-backup'&&(stagedCatalog?!catalogInputs:catalogInputs?.startsWith('/'))&&
     (phase==='apply-artifact-grant-catalog'?/^[a-f0-9]{64}$/.test(approvedCatalog??''):!approvedCatalog):
     !catalogInputs&&!approvedCatalog,'PHASE_ARGUMENT_INVALID');
@@ -195,7 +198,9 @@ async function main() {
     ? options['--base-render'] && (componentInput ? !options['--publication-plan'] && !options['--publication-evidence'] : options['--publication-plan'] && options['--publication-evidence'])
     : !options['--publication-plan'] && !options['--publication-evidence'], 'PHASE_ARGUMENT_INVALID');
   if(!artifactRepair) requirePersonalIntegrationsDeliveryPrerequisite(profile,phase);
-  const kube = (argv, input) => { try { return execFileSync('kubectl', [...(options['--kubeconfig'] ? ['--kubeconfig',options['--kubeconfig']] : []),'--context',context,'--request-timeout=30s',...argv], { input, encoding:'utf8', timeout:35000, maxBuffer:4<<20, stdio:['pipe','pipe','pipe'] }); } catch { throw new Error('KUBERNETES_OPERATION_UNKNOWN'); } };
+  options['--kubeconfig'] = inspectionOrigin(phase, options, privateJSON);
+  const transport = portableKubeconfig(options['--kubeconfig'], context);
+  const kube = (argv, input) => { try { return execFileSync('kubectl', [...(transport ? ['--kubeconfig',transport] : []),'--context',context,'--request-timeout=30s',...argv], { input, encoding:'utf8', timeout:35000, maxBuffer:4<<20, stdio:['pipe','pipe','pipe'] }); } catch { throw new Error('KUBERNETES_OPERATION_UNKNOWN'); } };
   const get = (kind,name) => JSON.parse(kube(['-n',namespace,'get',kind,name,'-o','json']));
   const optional = (kind,name) => { const raw = kube(['-n',namespace,'get',kind,name,'--ignore-not-found=true','-o','json']); return raw.trim() ? JSON.parse(raw) : undefined; };
   const clusterUID = JSON.parse(kube(['get','namespace','kube-system','-o','json'])).metadata.uid;
@@ -272,7 +277,8 @@ async function main() {
       const jobs = JSON.parse(kube(['-n',namespace,'get','jobs','-l','app.kubernetes.io/name=control-plane,app.kubernetes.io/component=migration','-o','json'])).items;
       ensure(jobs.every((j) => j.status?.conditions?.some((c) => ['Complete','Failed'].includes(c.type) && c.status === 'True')), 'MIGRATION_ALREADY_RUNNING');
       if (!reservations.length && !plan.anchor) {
-        const patch = [ {op:'test',path:'/metadata/uid',value:plan.beforeUID}, {op:'test',path:'/metadata/resourceVersion',value:plan.beforeResourceVersion}, {op:'add',path:'/metadata/annotations',value:{...(actual.metadata.annotations ?? {}),[annotation]:fingerprint(plan)}} ];
+        const patch = [ {op:'test',path:'/metadata/uid',value:plan.beforeUID}, {op:'test',path:'/metadata/resourceVersion',value:plan.beforeResourceVersion},
+          migrationMarkerPatch(actual.metadata, annotation, fingerprint(plan)) ];
         journal.append({type:'RESERVE_INTENT', beforeUID:plan.beforeUID, beforeResourceVersion:plan.beforeResourceVersion});
         try { const reserved = JSON.parse(kube(['-n',namespace,'patch','job','control-plane-migrate','--type=json','-p',JSON.stringify(patch),'-o','json'])); ensure(reserved.metadata.annotations?.[annotation] === fingerprint(plan), 'MIGRATION_RESERVATION_UNCONFIRMED'); journal.append({type:'RESERVE_ACK',resourceVersion:reserved.metadata.resourceVersion}); } catch(error) { journal.append({type:'UNKNOWN',code:error.message}); throw error; }
       }

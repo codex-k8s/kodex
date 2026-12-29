@@ -179,7 +179,7 @@ class PortableServices(unittest.TestCase):
         self.assertNotEqual(render(value).returncode,0)
 
     def test_plan_validates_real_cidr_and_creates_private_render_once(self):
-        for invalid in ("0.0.0.0/32", "127.0.0.1/32", "192.0.2.0/24", "999.0.0.1/32", "::1/128"):
+        for invalid in ("0.0.0.0/32", "127.0.0.1/32", "192.0.2.0/24", "10.0.0.0/24", "999.0.0.1/32", "::1/128"):
             candidate = profile(); candidate["exposure"]["trustedProxyCIDRs"] = [invalid]
             with self.subTest(cidr=invalid), self.assertRaises(ValueError):
                 PLAN.validate_values(candidate)

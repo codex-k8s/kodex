@@ -33,7 +33,7 @@ class OIDCAuthorityProfileTests(unittest.TestCase):
                     resource["data"]["oidcIssuer"] = fixture()["policy"]["issuer"]
             cls.renders[name] = resources
 
-    def test_claims_is_unchanged_in_both_overlays(self):
+    def test_claims_is_unchanged_in_web_only(self):
         profile = {"schema": "kodex.oidc-authority-profile/v1", "managed_by": "git", "mode": "claims"}
         for resources in self.renders.values():
             self.assertEqual(transform(resources, profile), resources)

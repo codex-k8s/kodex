@@ -46,10 +46,15 @@ const emptyMessage = computed(() =>
     ? "workboard.noActiveRuns"
     : "common.empty",
 );
+const dashboardArtifacts = computed(() =>
+  props.dashboard && platform.bootstrap?.supportViewRef
+    ? (platform.overview?.recentArtifacts ?? [])
+    : Object.values(platform.artifacts),
+);
 const cachedDashboardItems = computed<HomeResultItem[]>(() => {
   if (!props.dashboard) return [];
   if (props.kind === "ARTIFACT")
-    return Object.values(platform.artifacts)
+    return dashboardArtifacts.value
       .filter((item) => item.lifecycleState === "ACTIVE")
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
       .map((item) => ({
@@ -199,13 +204,15 @@ watch(
 );
 watch(
   () =>
-    props.kind !== "ARTIFACT"
-      ? platform.realtimeRunList
-          .map((item) => `${item.ref}:${String(item.version)}`)
-          .join("|")
-      : Object.values(platform.artifacts)
-          .map((item) => `${item.ref}:${String(item.version)}`)
-          .join("|"),
+    props.dashboard
+      ? displayTotal.value
+      : props.kind !== "ARTIFACT"
+        ? platform.realtimeRunList
+            .map((item) => `${item.ref}:${String(item.version)}`)
+            .join("|")
+        : dashboardArtifacts.value
+            .map((item) => `${item.ref}:${String(item.version)}`)
+            .join("|"),
   () => {
     if (props.dashboard) {
       emit("total", displayTotal.value);

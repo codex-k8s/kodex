@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, openSync, writeSync, fsyncSync, closeSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fingerprint } from './scoped-release.mjs';
+import { fingerprint, withPrivatePatchFile } from './scoped-release.mjs';
 import {workloadPods} from '../dev/component-manifest.mjs';
 import { inspectSource } from './application-source.mjs';
 
@@ -85,6 +85,64 @@ export function validateFreshnessWatch(job,lines,now=Date.now(),capability,inspe
  requireValue(last&&[1,2].includes(last.version)&&Number.isFinite(Date.parse(last.observedAt))&&now-Date.parse(last.observedAt)>=0&&now-Date.parse(last.observedAt)<=5000,'FRESH_POLICY_READBACK_REQUIRED');
  return last.version;
 }
+
+const changedDuringReadback='AUTHORITY_CHANGED_DURING_READBACK';
+function ready(deployment) {
+ const {metadata,spec,status}=deployment;
+ return !metadata.deletionTimestamp&&status?.observedGeneration>=metadata.generation&&
+  ['replicas','updatedReplicas','readyReplicas','availableReplicas'].every(k=>status[k]===spec.replicas);
+}
+
+function sidecar(spec,role) {
+ const matches=[...(spec.containers??[]),...(spec.initContainers??[])].filter(c=>c.name===`internal-rpc-authority-${role}`);
+ requireValue(matches.length===1,'EXACT_AUTHORITY_CONTAINER_REQUIRED');
+ return matches[0];
+}
+
+function workspaceSource(spec,container) {
+ const mounts=(container.volumeMounts??[]).filter(m=>m.mountPath==='/workspace');
+ const mount=mounts[0],source=spec.volumes?.find(v=>v.name===mount?.name)?.hostPath;
+ requireValue(mounts.length===1&&mount.readOnly===true&&!mount.subPath&&!mount.subPathExpr&&
+  source?.type==='Directory'&&source.path,'READONLY_AUTHORITY_SOURCE_REQUIRED');
+ return {name:mount.name,path:source.path};
+}
+
+// Список может отстать от первого GET либо уже отражать следующую раскатку.
+// Оба снимка привязываем к плану до подтверждения исполняемых файлов.
+function sidecarSnapshot(target,resources) {
+ const deployment=resources.find(item=>item.kind==='Deployment'&&item.metadata.uid===target.uid);
+ requireValue(deployment?.metadata.name===target.name&&deployment.metadata.namespace===namespace&&
+  fingerprint(deployment.spec)===fingerprint(target.after)&&ready(deployment),changedDuringReadback);
+ const pods=workloadPods(deployment,resources);
+ requireValue(pods.length===deployment.spec.replicas&&pods.length>0&&pods.every(p=>p.status?.phase==='Running'&&
+  p.status.conditions?.some(c=>c.type==='Ready'&&c.status==='True')),'ALL_AUTHORITY_PODS_REQUIRED');
+ return {generation:deployment.metadata.generation,pods:pods.map(({metadata,spec,status})=>({
+  metadata:{name:metadata.name,uid:metadata.uid,namespace:metadata.namespace},spec,status}))};
+}
+
+export function verifySidecarExecutables(targets,capability,io) {
+ const observe=()=>{
+  const resources=JSON.parse(io.kube('get','deployments,replicasets,pods','-n',namespace,'-o','json')).items;
+  return targets.map(target=>sidecarSnapshot(target,resources));
+ };
+ const before=observe();
+ for(const [index,target] of targets.entries()) {
+  const {roles,profile}=target.rollback;
+  requireValue(roles.length>0&&['image','source'].includes(profile),'CLOSED_AUTHORITY_ROLES_REQUIRED');
+  for(const pod of before[index].pods)for(const role of roles) {
+   const expected=sidecar(target.after.template.spec,role),actual=sidecar(pod.spec,role);
+   requireValue(actual.image===expected.image,'AUTHORITY_IMAGE_MISMATCH');
+   requireValue(fingerprint(actual.command)===fingerprint(expected.command)&&
+    fingerprint(actual.args??[])===fingerprint(expected.args??[]),'AUTHORITY_COMMAND_MISMATCH');
+   if(profile==='source')requireValue(fingerprint(workspaceSource(pod.spec,actual))===
+    fingerprint(workspaceSource(target.after.template.spec,expected)),'AUTHORITY_SOURCE_MISMATCH');
+   requireValue(readAuthorityExecutable(pod,actual,io)===(profile==='image'?capability.imageBinaries:capability.binaries)[role],
+    'AUTHORITY_BINARY_READBACK_MISMATCH');
+  }
+ }
+ requireValue(fingerprint(observe())===fingerprint(before),changedDuringReadback);
+}
+
 async function main(args) {
  const command=args.shift(),options={};requireValue(['plan','apply','rollback','observe'].includes(command),'INVALID_COMMAND');
  while(args.length){const key=args.shift();requireValue(['--context','--manifest','--output','--plan','--evidence','--confirm','--status-job','--k3s-sudo'].includes(key)&&!options[key],'INVALID_ARGUMENT');options[key]=key==='--k3s-sudo'?true:args.shift();}
@@ -103,22 +161,11 @@ async function main(args) {
   writeFileSync(options['--output'],JSON.stringify(plan,null,2)+'\n',{flag:'wx',mode:0o600});process.stdout.write(`Authority sidecar plan: ${fingerprint(plan)}\n`);return;
  }
  const plan=JSON.parse(readFileSync(options['--plan'],'utf8'));requireValue(plan.version===1&&plan.context===options['--context']&&plan.namespaceUID===ns.metadata.uid&&plan.targets.length>0&&plan.targets.length<=2,'SIDECAR_PLAN_MISMATCH');
- const observe=()=>plan.targets.map(target=>{const current=get('deployment',target.name);requireValue(current.metadata.uid===target.uid,'WORKLOAD_REPLACED');return {name:target.name,spec:fingerprint(current.spec)===fingerprint(target.after)?'AFTER':fingerprint(current.spec)===fingerprint(target.before)?'BEFORE':'DRIFT',ready:current.status?.observedGeneration>=current.metadata.generation&&['replicas','updatedReplicas','readyReplicas','availableReplicas'].every(k=>current.status[k]===current.spec.replicas)};});
+ const observe=()=>plan.targets.map(target=>{const current=get('deployment',target.name);requireValue(current.metadata.uid===target.uid,'WORKLOAD_REPLACED');return {name:target.name,spec:fingerprint(current.spec)===fingerprint(target.after)?'AFTER':fingerprint(current.spec)===fingerprint(target.before)?'BEFORE':'DRIFT',ready:ready(current)};});
  if(command==='observe'){
   const result=observe();
   if(result.every(target=>target.ready&&target.spec==='AFTER')) {
-    const resources=JSON.parse(kube('get','deployments,replicasets,pods','-n',namespace,'-o','json')).items;
-    for(const target of plan.targets) {
-      const deployment=resources.find(item=>item.kind==='Deployment'&&item.metadata.uid===target.uid),pods=workloadPods(deployment,resources);
-      requireValue(pods.length===deployment.spec.replicas,'ALL_AUTHORITY_PODS_REQUIRED');
-      for(const pod of pods)for(const role of target.rollback.roles) {
-        const c=[...(pod.spec.containers??[]),...(pod.spec.initContainers??[])].find(c=>c.name===`internal-rpc-authority-${role}`);
-        requireValue(readAuthorityExecutable(pod,c,{kube,k3sSudo:options['--k3s-sudo']})===(target.rollback.profile==='image'?plan.capability.imageBinaries:plan.capability.binaries)[role],'AUTHORITY_BINARY_READBACK_MISMATCH');
-      }
-      const afterResources=JSON.parse(kube('get','deployments,replicasets,pods','-n',namespace,'-o','json')).items;
-      const afterDeployment=afterResources.find(item=>item.kind==='Deployment'&&item.metadata.uid===target.uid);
-      requireValue(fingerprint(afterDeployment.spec)===fingerprint(deployment.spec)&&fingerprint(workloadPods(afterDeployment,afterResources).map(p=>({uid:p.metadata.uid,spec:p.spec,status:p.status})))===fingerprint(pods.map(p=>({uid:p.metadata.uid,spec:p.spec,status:p.status}))), 'AUTHORITY_CHANGED_DURING_READBACK');
-    }
+    verifySidecarExecutables(plan.targets,plan.capability,{kube,k3sSudo:options['--k3s-sudo']});
   }
   process.stdout.write(JSON.stringify({intent:plan.intent,targets:result})+'\n');return;
  }
@@ -132,7 +179,7 @@ async function main(args) {
    const patch=command==='rollback'?rollbackSidecars(current,target):[{op:'test',path:'/metadata/uid',value:target.uid},{op:'test',path:'/metadata/resourceVersion',value:target.resourceVersion},{op:'test',path:'/spec',value:target.before},{op:'replace',path:'/spec',value:target.after}];
    if(command==='apply')requireValue(current.metadata.uid===target.uid&&current.metadata.resourceVersion===target.resourceVersion&&fingerprint(current.spec)===fingerprint(target.before),'SIDECAR_PLAN_DRIFT');
    evidence({status:'INTENT',operation:command,target:target.name});
-   try{kube('patch','deployment',target.name,'-n',namespace,'--type=json','-p',JSON.stringify(patch));}catch{evidence({status:'UNKNOWN',operation:command,target:target.name});}
+   try{withPrivatePatchFile(patch,path=>kube('patch','deployment',target.name,'-n',namespace,'--type=json','--patch-file',path));}catch{evidence({status:'UNKNOWN',operation:command,target:target.name});}
    const changed=get('deployment',target.name),expected=command==='rollback'?target.before:target.after;
    requireValue(changed.metadata.uid===target.uid&&fingerprint(changed.spec)===fingerprint(expected),'SIDECAR_PATCH_READBACK_FAILED');evidence({status:'APPLIED',target:target.name});
   }

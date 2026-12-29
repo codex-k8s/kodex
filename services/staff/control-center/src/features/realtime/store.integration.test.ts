@@ -2096,6 +2096,74 @@ describe("browser-session realtime multiplexer", () => {
     store.closeAll();
   });
 
+  it.each([
+    [1006, false],
+    [1012, false],
+    [1006, true],
+    [1012, true],
+  ] as const)(
+    "после разрыва %s восемь скрытых вкладок ждут показа, девятая восстанавливается (продление %s)",
+    async (code, renew) => {
+      const doc = Object.assign(new EventTarget(), {
+        visibilityState: "visible",
+        hidden: false,
+      });
+      vi.stubGlobal("document", doc);
+      const tabs = Array.from({ length: 8 }, () =>
+        useRealtimeStore(createPinia()),
+      );
+      for (const tab of tabs) tab.openPlatform();
+      await flushProcessing();
+      for (const socket of FakeWebSocket.instances)
+        await readyRelease(socket, false);
+      doc.visibilityState = "hidden";
+      doc.hidden = true;
+      doc.dispatchEvent(new Event("visibilitychange"));
+      for (const socket of FakeWebSocket.instances)
+        socket.receiveClose(code, "");
+      if (renew) {
+        const previous = [...scheduled.values()];
+        for (const tab of tabs) {
+          tab.refreshSession(true);
+          if (code === 1006) continue;
+          tab.changeProjectScope();
+          tab.refreshSession(false);
+        }
+        for (const timer of previous) timer.callback();
+      } else {
+        for (let index = 0; index < tabs.length; index++) runScheduled(1000);
+      }
+      await flushProcessing();
+      expect(ticketApi.requestRealtimeTicket).toHaveBeenCalledTimes(8);
+      expect(FakeWebSocket.instances).toHaveLength(8);
+      expect(scheduled.size).toBe(0);
+      const visible = Object.assign(new EventTarget(), {
+        visibilityState: "visible",
+        hidden: false,
+      });
+      vi.stubGlobal("document", visible);
+      const foreground = useRealtimeStore(createPinia());
+      foreground.openPlatform();
+      await flushProcessing();
+      await readyRelease(socketAt(8), false);
+      socketAt(8).receiveClose(code, "");
+      runScheduled(1000);
+      await flushProcessing();
+      expect(FakeWebSocket.instances).toHaveLength(10);
+      foreground.$dispose();
+      vi.stubGlobal("document", doc);
+      for (const tab of tabs.slice(1)) tab.$dispose();
+      doc.hidden = false;
+      doc.visibilityState = "visible";
+      doc.dispatchEvent(new Event("visibilitychange"));
+      await flushProcessing();
+      expect(FakeWebSocket.instances).toHaveLength(11);
+      socketAt(10).open();
+      expect(resumeRequest(socketAt(10)).platformSnapshotRequired).toBe(true);
+      tabs[0]?.$dispose();
+    },
+  );
+
   it("закрывает поток долгой скрытой вкладки и запрашивает свежий снимок при возврате", async () => {
     const doc = new EventTarget() as EventTarget & { visibilityState: string };
     doc.visibilityState = "visible";

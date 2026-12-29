@@ -22,12 +22,12 @@ from test_deployment_profile import BUNDLED
 
 
 class MigrationCustodyTests(unittest.TestCase):
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         old, _, _, _, _ = fixture()
-        self.set_job_profile(old, 'web-with-mattermost')
         self.old = old
         old[0]['metadata']['labels']['app.kubernetes.io/managed-by'] = 'kodex-install'
         old[0]['data']['release-lock.sha256'] = 'c' * 64
@@ -345,6 +345,16 @@ class MigrationCustodyTests(unittest.TestCase):
             expected_custody=prior, expected_custody_sha256=write(prior, self.capture()),
             target_render=target_path, target_render_sha256=completion.digest(raw), release_lock=lock_path,
             dossier=self.dossier_path, dossier_sha256=self.dossier_sha)
+
+    def test_migrated_adoption_refuses_retired_profile_on_either_side(self):
+        for source in (False, True):
+            with self.subTest(source=source):
+                target, args = self.adoption_inputs()
+                archive = adoption.upgrade.decode_render(self.render_raw)
+                self.set_job_profile(archive if source else target, 'web-with-mattermost')
+                prior = completion.pinned_json(args.expected_custody, args.expected_custody_sha256)
+                with self.assertRaisesRegex(Rejected, 'UPGRADE_TARGET_PROFILE_REJECTED'):
+                    adoption.prepare_target(archive, target, prior)
 
     def test_migrated_adoption_keeps_five_effects_and_prepares_only_observed_schema(self):
         target, args = self.adoption_inputs()

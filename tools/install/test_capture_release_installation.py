@@ -21,6 +21,7 @@ class InstallationState:
         self.workload_calls = 0
         self.schema_calls = []
         self.changed_profile = False
+        self.profile = "web-only"
         self.changed_resource_version = False
         self.changed_schema = False
         self.empty_schema = False
@@ -44,7 +45,7 @@ class InstallationState:
             self.workload_calls += 1
             rows = []
             for ordinal, name in enumerate(WORKLOADS, start=1):
-                profile = "web-with-mattermost" if self.changed_profile and ordinal == 1 else "web-only"
+                profile = "web-with-mattermost" if self.changed_profile and ordinal == 1 else self.profile
                 replicas = 0 if self.zero_replicas and ordinal == 1 else 2
                 rv = "opaque-new" if self.changed_resource_version and self.workload_calls == 2 else "opaque-old"
                 labels = {"app.kubernetes.io/part-of": "kodex", "kodex.dev/profile": profile}
@@ -79,11 +80,18 @@ class CaptureReleaseInstallationTest(unittest.TestCase):
         self.assertEqual(state.schema_calls, list(HEADS) * 2)
         self.assertEqual(state.workload_calls, 2)
 
+    def test_rejects_retired_profile_even_if_all_workloads_match(self):
+        state = InstallationState()
+        state.profile = "web-with-mattermost"
+        with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_PROFILE_REJECTED$"):
+            capture(state, TARGET)
+        self.assertEqual(state.schema_calls, [])
+
     def test_mismatch_refuses_the_snapshot(self):
         for section, diagnostic in (
             ("wrong_namespace", "RELEASE_SNAPSHOT_TARGET_MISMATCH"),
             ("changed_namespace", "RELEASE_SNAPSHOT_TARGET_MISMATCH"),
-            ("changed_profile", "RELEASE_SNAPSHOT_PROFILE_MISMATCH"),
+            ("changed_profile", "RELEASE_SNAPSHOT_PROFILE_REJECTED"),
             ("zero_replicas", "RELEASE_SNAPSHOT_PROFILE_REJECTED"),
             ("changed_resource_version", "RELEASE_SNAPSHOT_CHANGED"),
             ("changed_schema", "RELEASE_SNAPSHOT_CHANGED"),

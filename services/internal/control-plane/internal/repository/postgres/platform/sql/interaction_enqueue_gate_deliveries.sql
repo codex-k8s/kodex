@@ -22,11 +22,8 @@ SELECT
     @gate_id::uuid,
     integration_grant.capability_key,
     'MATTERMOST_GATE_REQUEST',
-    jsonb_build_object(
-        'title', gate.title,
-        'context', left(gate.context_summary, 2000),
-        'gateRef', gate.ref
-    ),
+    -- Канал согласования не получает текст решения. Прежний шлюз читает title и context.
+    jsonb_build_object('title', 'Control Center', 'context', gate.ref, 'gateRef', gate.ref),
     'DUE'
 FROM control_plane.owner_gates gate
 JOIN control_plane.runs run ON run.id = @root_run_id::uuid

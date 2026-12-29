@@ -6,13 +6,11 @@ MATTERMOST_RUN_RESULT:
   other: |-
     Kodex: result for “{{.title}}”
     {{.result}}
-    Files: {{.artifactCount}}
 MATTERMOST_GATE_REQUEST:
   other: |-
-    Kodex: {{.title}}
-    {{.context}}
+    Review request {{.gateRef}} in Control Center before replying.
 
-    Reply in this thread with “approve”, “reject”, “changes: comment”, or “cancel”.
+    Reply in this thread with “approve”, “reject”, or “cancel”.
 MATTERMOST_RUN_ACCEPTED:
   other: Task accepted. Progress and results are available in Control Center.
 MATTERMOST_GATE_RESOLVED:
@@ -21,7 +19,7 @@ MATTERMOST_GATE_STALE:
   other: This decision was already made elsewhere. Open Control Center for the current state.
 MATTERMOST_GATE_COMMAND_HELP:
   other: >-
-    Reply with “approve”, “reject”, “changes: comment”, or “cancel”.
+    Reply with “approve”, “reject”, or “cancel”.
 MATTERMOST_INBOUND_ROUTE_UNAVAILABLE:
   other: This connection does not have exactly one inbound message target.
 MATTERMOST_EVENT_ALREADY_PROCESSED:

@@ -6,12 +6,14 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -276,24 +278,46 @@ func (repository *Repository) resolveStandardOIDCIdentityOnce(ctx context.Contex
 }
 
 // RevokeStandardOIDCSession irreversibly revokes only the exact owner-resolved actor/tenant/revision tuple.
-// It is naturally idempotent; after a lost response the same tuple reads the tombstone without creating a replacement session.
+// It closes only a support view bound to the revoked revision in the same transaction. Lost responses are reconciled on the same tuple.
 // RevokeStandardOIDCSession необратимо отзывает лишь точный owner-resolved actor/tenant/revision tuple.
-// Операция идемпотентна; после потерянного ответа тот же tuple читает tombstone без создания замещающей сессии.
+// Та же транзакция закрывает только просмотр, связанный с отозванной ревизией. Потерянный ответ сверяется по прежнему набору идентификаторов.
 func (repository *Repository) RevokeStandardOIDCSession(ctx context.Context, organizationID, actorID string, revision uint64) error {
 	if !canonicalOIDCIdentifier(organizationID) || !canonicalOIDCIdentifier(actorID) || revision == 0 || revision > 1<<53-1 {
 		return errs.ErrForbidden
 	}
-	var revoked bool
-	err := repository.pool.QueryRow(ctx, queryStandardOIDCSessionRevoke, pgx.StrictNamedArgs{
-		"organization_id": organizationID, "subject_id": actorID, "revision": revision,
-	}).Scan(&revoked)
+	tx, err := repository.pool.Begin(ctx)
 	if err != nil {
+		return errs.ErrUnavailable
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	args := pgx.StrictNamedArgs{"organization_id": organizationID, "subject_id": actorID, "revision": revision}
+	binding, _, err := scanStandardOIDCSession(tx.QueryRow(ctx, queryStandardOIDCSessionRevisionRead, args))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errs.ErrForbidden
+	}
+	if err != nil {
+		return errs.ErrUnavailable
+	}
+	session := supportSession{actor: scope{organizationID: organizationID, actorID: actorID, correlationRef: "oidc_session_revoke_" + strconv.FormatUint(revision, 10)}, digest: value.SessionDigest(binding.SessionID), operation: platformrepo.StandardOIDCRevokeOperation}
+	if err := session.lock(ctx, tx); err != nil {
+		return err
+	}
+	var revoked bool
+	if err := tx.QueryRow(ctx, queryStandardOIDCSessionRevoke, args).Scan(&revoked); err != nil {
 		return errs.ErrUnavailable
 	}
 	if !revoked {
 		return errs.ErrForbidden
 	}
-	return nil
+	if err := session.latest(ctx, tx); err != nil {
+		return err
+	}
+	if session.view.State == "ACTIVE" && session.viewRevision == revision {
+		if err := session.close(ctx, tx, "REVOKED", revision); err != nil {
+			return err
+		}
+	}
+	return session.finish(ctx, tx, nil)
 }
 
 // resolveStandardOIDCClosureProof binds the exact self-lifecycle operation to an existing verified identity session even after revoke or loss of application eligibility.

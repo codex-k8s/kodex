@@ -4,6 +4,7 @@ import {
   repairManagedKubernetesFileCleanup,
 } from "./generated/openapi/sdk.gen";
 import {
+  canRepairFileCleanup,
   parseKubernetesFileSourceReadback,
   parseKubernetesFileCleanupList,
   parseKubernetesFileCleanupReadback,
@@ -119,10 +120,7 @@ export async function repairKubernetesFileCleanup(
 ) {
   assertOwnerRequest(signal);
   parseKubernetesFileCleanupView(selected, invocationRef, selected.sourceRef);
-  if (
-    selected.cleanup.eligibleExhaustedCount !== 1 ||
-    !/^[A-Za-z0-9_.:-]{8,128}$/u.test(key)
-  )
+  if (!canRepairFileCleanup(selected) || !/^[A-Za-z0-9_.:-]{8,128}$/u.test(key))
     throw new KubernetesFileProtocolError();
   const response = await mutate(
     (headers) =>

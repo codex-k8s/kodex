@@ -23,6 +23,29 @@ import (
 // worker.
 const catalogQueryTimeout = 5 * time.Second
 
+// beginCatalogSnapshot validates privileged shortcuts against the same snapshot used
+// for rows, related data and totals. Reject a changed role before running any callback.
+// beginCatalogSnapshot сверяет привилегированную роль в снимке строк, связанных данных
+// и счётчиков. При изменении роли запрос завершается до вызова обработчиков.
+func (repository *Repository) beginCatalogSnapshot(ctx context.Context, current scope) (pgx.Tx, error) {
+	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, errs.ErrUnavailable
+	}
+	switch current.role {
+	case "OWNER", "ADMINISTRATOR", "AUDITOR":
+		role, err := snapshotOrganizationRole(ctx, tx, current)
+		if err != nil || role != current.role {
+			_ = tx.Rollback(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return nil, errs.ErrForbidden
+		}
+	}
+	return tx, nil
+}
+
 // authorizedCatalog delegates paging to the same-snapshot authorization engine without a
 // total-count callback and discards its zero total. It preserves returned items, cursor and error;
 // fetch, target and decoration remain caller-specific.
@@ -91,9 +114,9 @@ func authorizedCatalogWithTotal[T any](ctx context.Context, repository *Reposito
 	if err != nil {
 		return nil, 0, "", err
 	}
-	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	tx, err := repository.beginCatalogSnapshot(ctx, current)
 	if err != nil {
-		return nil, 0, "", errs.ErrUnavailable
+		return nil, 0, "", err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	subject, err := repository.resolveAccessSubject(ctx, tx, current.organizationID, current.actorRef)
@@ -197,6 +220,63 @@ func authorizedCatalogWithTotal[T any](ctx context.Context, repository *Reposito
 	return items, total, next, nil
 }
 
+// queryAccessResolveRuns applies one tenant and lifecycle predicate to individual and paged reads.
+// queryAccessResolveRuns одинаково проверяет организацию и жизненный цикл при чтении запуска и страницы.
+//
+//go:embed sql/access__resolve_runs.sql
+var queryAccessResolveRuns string
+
+// resolveRunTargets reads the requested set once in the existing authorization snapshot. Duplicate
+// selectors retain their own project checks. Unknown or repeated response keys reject the page.
+// resolveRunTargets читает набор одним запросом в текущем снимке полномочий. Для повторяющихся
+// ссылок отдельно сверяет проект. Неожиданный или повторный ключ ответа отклоняет всю страницу.
+func resolveRunTargets(ctx context.Context, tx pgx.Tx, organizationID string, scopes []entity.AccessScope) ([]resolvedAccessTarget, error) {
+	indexes := make(map[string][]int, len(scopes))
+	refs := make([]string, 0, len(scopes))
+	for i, request := range scopes {
+		if request.ResourceKind != "RUN" || strings.TrimSpace(request.ResourceRef) == "" {
+			return nil, errs.ErrInvalid
+		}
+		if _, ok := indexes[request.ResourceRef]; !ok {
+			refs = append(refs, request.ResourceRef)
+		}
+		indexes[request.ResourceRef] = append(indexes[request.ResourceRef], i)
+	}
+	rows, err := tx.Query(ctx, queryAccessResolveRuns, pgx.StrictNamedArgs{"organization_id": organizationID, "resource_refs": refs})
+	if err != nil {
+		return nil, errs.ErrUnavailable
+	}
+	defer rows.Close()
+	resolved := make([]resolvedAccessTarget, len(scopes))
+	for rows.Next() {
+		var ref string
+		var result resolvedAccessTarget
+		var related []byte
+		if err := rows.Scan(&ref, &result.resourceID, &result.projectID, &result.scope.ProjectRef, &result.ownerSubjectRef, &related); err != nil {
+			return nil, errs.ErrUnavailable
+		}
+		positions, ok := indexes[ref]
+		if !ok {
+			return nil, errs.ErrUnavailable
+		}
+		delete(indexes, ref)
+		for _, i := range positions {
+			target, err := bindAccessTarget(result, related, scopes[i])
+			if errors.Is(err, errs.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			resolved[i] = target
+		}
+	}
+	if rows.Err() != nil {
+		return nil, errs.ErrUnavailable
+	}
+	return resolved, nil
+}
+
 // resolveCatalogTargets pipelines a single candidate page in its read-only transaction.
 // Missing targets keep their positions with an empty kind. Drain the batch before any
 // decoration query, discarding the entire page on a malformed row or a close error.
@@ -206,6 +286,9 @@ func authorizedCatalogWithTotal[T any](ctx context.Context, repository *Reposito
 func resolveCatalogTargets(ctx context.Context, tx pgx.Tx, organizationID, kind string, scopes []entity.AccessScope) ([]resolvedAccessTarget, error) {
 	if len(scopes) == 0 {
 		return nil, nil
+	}
+	if kind == "RUN" {
+		return resolveRunTargets(ctx, tx, organizationID, scopes)
 	}
 	visibility := scopes
 	if kind == "RUNTIME_ENVIRONMENT" || kind == "MEMBERSHIP" {

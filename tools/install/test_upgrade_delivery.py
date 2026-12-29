@@ -202,7 +202,7 @@ namespace=kodex-system
 context=synthetic
 render_file=/synthetic/not-opened
 yq(){ printf '%s\n' "$script_name"; }
-kubectl(){ printf 'query\n' >>"$test_calls"; return 1; }
+kubectl(){ printf 'query\n' >>"$test_calls"; [[ "$*" == *" --ignore-not-found -o json" ]]; }
 '''
         for mode in ('upgrade', 'apply'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
@@ -250,7 +250,7 @@ namespace=kodex-system
 context=synthetic
 render_file=/synthetic/not-opened
 yq(){ printf '%s\n' internal-rpc-authority-publisher-target-registry; }
-kubectl(){ printf '%s\n' "${3:-}" >>"$test_calls"; return 1; }
+kubectl(){ printf '%s\n' "${3:-}" >>"$test_calls"; [[ "$*" == *" --ignore-not-found -o json" ]]; }
 '''
         with tempfile.TemporaryDirectory() as directory:
             calls = Path(directory)/'calls'
@@ -272,9 +272,253 @@ kubectl(){ printf '%s\n' "${3:-}" >>"$test_calls"; return 1; }
             self.assertEqual(result.stdout.splitlines(),['/synthetic/tools/install/portable_state.py','readback',
                 '--context','synthetic','--render','/synthetic/render.yaml']+arguments)
 
+    def test_public_tls_rejects_failed_san_and_dns_reads_with_partial_stdout(self):
+        functions = TEXT[TEXT.index('canonical_address_list() {'):TEXT.index('if [[ "$mode" == defer-public-tls ]]; then')]
+        setup = r'''
+set -euo pipefail
+context=fixture
+temporary_directory="$HOME"
+render_file="$HOME/render"
+export KODEX_DEPLOY_PUBLIC_CERTIFICATE_NAME=fixture
+KODEX_PUBLIC_TLS_ALLOWED_IPV4_ADDRESSES=192.0.2.1
+KODEX_PUBLIC_TLS_ALLOWED_IPV6_ADDRESSES=2001:db8::1
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+kubectl(){
+  [[ "$*" == '--context fixture get clusterissuer.cert-manager.io/fixture -o json' ]] || exit 91
+  printf '{"apiVersion":"cert-manager.io/v1","kind":"ClusterIssuer","metadata":{"name":"fixture"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}\n'
+}
+timeout(){ shift; "$@"; }
+dig(){
+  if [[ "$scenario" == split ]]; then
+    [[ "$4 $5" != 'A recovery.example.org' && "$4 $5" != 'AAAA control.example.org' ]] || return 0
+  fi
+  case "$4" in A) echo 192.0.2.1 ;; AAAA) echo 2001:db8::1 ;; *) exit 92 ;; esac
+}
+curl(){
+  while [[ "$1" != --resolve ]]; do shift; done
+  printf '%s\n' "$2" >&3
+  printf 404
+}
+jq(){
+  if [[ "$scenario" == sans && "$2" == '.spec.dnsNames[]' ]]; then
+    printf 'control.example.org\n'
+    return 1
+  fi
+  command jq "$@"
+}
+python3(){
+  command python3 "$@" || return 1
+  if [[ "$1" == -c && "$scenario" == "dns-$3" ]]; then return 1; fi
+}
+sort(){
+  command sort "$@" || return 1
+  if [[ "$scenario" == sort ]]; then return 1; fi
+}
+exec 3>&1
+public_tls_preflight
+'''
+        hosts = ['control.example.org', 'recovery.example.org']
+        endpoints = [f'{host}:80:{ip}' for host in hosts for ip in ('192.0.2.1', '[2001:db8::1]')]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'check.sh').write_text(functions + setup)
+            (root/'dns-address-normalization.sh').write_bytes((ROOT/'tools/install/dns-address-normalization.sh').read_bytes())
+            (root/'render').write_text(yaml.safe_dump(dict(apiVersion='cert-manager.io/v1', kind='Certificate',
+                metadata=dict(namespace='kodex-system', name='fixture', labels={
+                    'app.kubernetes.io/part-of': 'kodex', 'kodex.dev/owner-intent': 'true'}),
+                spec=dict(dnsNames=hosts, issuerRef=dict(name='fixture', kind='ClusterIssuer')))))
+            for scenario in ('sans', 'dns-4', 'dns-6', 'sort', 'both', 'split'):
+                with self.subTest(scenario=scenario):
+                    result = subprocess.run(['bash', str(root/'check.sh')], env=dict(
+                        HOME=directory, PATH=os.environ['PATH'], scenario=scenario),
+                        capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 0 if scenario in ('both', 'split') else 42, result.stderr)
+                    expected = endpoints if scenario in ('both', 'sort') else endpoints[::3] if scenario == 'split' else []
+                    self.assertEqual(result.stdout.splitlines(), expected)
+
+    def test_provider_sandbox_resume_distinguishes_absent_profile_and_failed_selection(self):
+        start = TEXT.index('  apply_render bootstrap-observability ')
+        block = TEXT[start:TEXT.index('  if [[ "$clamav_storage_profile"', start)]
+        setup = r'''
+set -euo pipefail
+repair_api_endpoints=false
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+yq(){
+  command yq "$@" || return 1
+  if [[ "$scenario" == failed ]]; then return 1; fi
+}
+apply_render(){
+  [[ "$1" != bootstrap-observability ]] || return 0
+  [[ "$1" == bootstrap-provider-sandbox ]] || exit 91
+  command yq -N -r "$2 | .metadata.name" "$render_file"
+}
+'''
+        binding = 'runtime-role-pod-exact-secret-projection'
+        for scenario in ('failed', 'present', 'absent'):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                render = Path(directory)/'render'
+                labels = {} if scenario == 'absent' else {'kodex.dev/provider-sandbox-profile': 'v1'}
+                render.write_text(yaml.safe_dump_all([
+                    dict(kind='ConfigMap', metadata=dict(name='fixture', labels=labels)),
+                    dict(kind='ConfigMap', metadata=dict(name='unrelated')),
+                    dict(kind='ValidatingAdmissionPolicyBinding', metadata=dict(name=binding)),
+                ]))
+                result = subprocess.run(['bash'], input=setup + block + '\necho continued\n',
+                    env=dict(PATH=os.environ['PATH'], render_file=str(render), scenario=scenario),
+                    capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 42 if scenario == 'failed' else 0, result.stderr)
+                expected = {'failed': [], 'absent': ['continued'], 'present': ['fixture', binding, 'continued']}
+                self.assertEqual(result.stdout.splitlines(), expected[scenario])
+
+    def test_denied_context_job_or_render_cannot_confirm_success_with_stdout(self):
+        setup = r'''
+set -euo pipefail
+context=fixture
+namespace=kodex-system
+temporary_directory="$HOME"
+materializer_job_name=synthetic
+completion_arguments=(--bootstrap-completion-receipt receipt)
+render_file=fixture
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+denied(){ printf '403 private diagnostic\n' >&2; return 1; }
+kubectl(){
+  case "$*" in
+    "config current-context") printf 'fixture\n' ;;
+    *' get job/synthetic '*) printf '1\n' ;;
+    *) exit 91 ;;
+  esac
+  denied
+}
+yq(){ printf 'partial manifest\n'; denied; }
+'''
+        checks = {
+            'context': TEXT[TEXT.index('  kubeconfig_arguments=(--kubeconfig "$kubeconfig")'):
+                            TEXT.index('\nnamespace=kodex-system')].split('\nfi\n', 1)[1],
+            'job': TEXT[TEXT.index('for job_name in '):TEXT.index('\nfailing_pods=')],
+            'render': TEXT[TEXT.index('render_filter() {'):TEXT.index('portable_apply_file() {')]
+                      + '\nmanifest=$(render_filter synthetic ".")\n',
+        }
+        for case, command in checks.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                result = subprocess.run(['bash'], input=setup + 'migration_adoption_dossier=\n' + command + '\n',
+                    env=dict(PATH=os.environ['PATH'], HOME=directory), text=True, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 42, result.stderr)
+                self.assertNotIn('private diagnostic', result.stderr)
+
+    def test_role_catalog_pruning_requires_successful_full_list(self):
+        function = TEXT[TEXT.index('prune_role_environment_configmaps() {'):
+                        TEXT.index('reconcile_image_admission_policy_parameters() {')]
+        setup = r'''
+set -euo pipefail
+context=fixture
+namespace=kodex-system
+render_file=fixture
+selected=kodex-role-environments-aaaaaaaaaaaa
+stale=kodex-role-environments-bbbbbbbbbbbb
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+yq(){ printf '%s\n' "$selected"; }
+kubectl(){
+  case "$*" in
+    *" get deployment/control-plane "*)
+      printf '{"items":[{"spec":{"template":{"spec":{"volumes":[{"name":"role-environments","configMap":{"name":"%s"}}]}}}}]}\n' "$selected" ;;
+    *" get configmaps "*)
+      printf '{"items":[{"metadata":{"name":"%s"}},{"metadata":{"name":"%s"}}]}\n' "$selected" "$stale"
+      if [[ "$denied" == yes ]]; then printf '403 private diagnostic\n' >&2; return 1; fi ;;
+    *" get configmap/$stale "*)
+      printf '{"immutable":true,"metadata":{"labels":{"app.kubernetes.io/part-of":"kodex","kodex.dev/owner-intent":"true","app.kubernetes.io/name":"kodex-role-environments"}}}\n' ;;
+    *" delete configmap/$stale "*) printf 'deleted\n' >&3 ;;
+    *) exit 91 ;;
+  esac
+}
+exec 3>&1
+'''
+        for denied in ('yes', 'no'):
+            with self.subTest(denied=denied):
+                result = subprocess.run(['bash'], input=setup + function + '\nprune_role_environment_configmaps\n',
+                    env=dict(PATH=os.environ['PATH'], denied=denied), text=True, capture_output=True, timeout=5)
+                self.assertEqual(result.stdout, '' if denied == 'yes' else 'deleted\n')
+                self.assertEqual(result.returncode, 42 if denied == 'yes' else 0, result.stderr)
+                self.assertNotIn('private diagnostic', result.stderr)
+
+    def test_render_error_cannot_skip_or_partially_run_an_object_check(self):
+        setup = r'''
+set -euo pipefail
+namespace=kodex-system
+context=fixture
+render_file=fixture
+mode=apply
+public_tls_mode=deferred
+preflight_expression=
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+exec 3>&1
+kubectl(){
+  if [[ "$*" == *" api-versions" ]]; then printf 'v1\n'; return; fi
+  printf 'called\n' >&3
+}
+yq(){
+  if [[ "$case" == bundle && "$*" == *Certificate* ]]; then return 0; fi
+  if [[ "$case" == versions ]]; then printf 'example.org/v1\n'
+  elif [[ "$case" == workload ]]; then printf 'Deployment\tfixture\n'
+  else printf 'fixture\n'; fi
+  return 1
+}
+'''
+        def function(name):
+            start = TEXT.index(name + '() {')
+            return TEXT[start:TEXT.index('\n}', start) + 2] + '\n' + name
+        checks = {
+            'immutable': function('reconcile_immutable_configmaps'),
+            'certificate': function('wait_trust_material'),
+            'bundle': function('wait_trust_material'),
+            'workload': function('wait_workloads'),
+            'versions': TEXT[TEXT.index('  served_api_versions='):TEXT.index("  preflight_expression+=')'")],
+            'crds': TEXT[TEXT.index("  apply_render custom-resource-definitions "):
+                         TEXT.index('\n  reconcile_image_admission_policy_parameters\n')],
+        }
+        for case, command in checks.items():
+            with self.subTest(case=case):
+                result = subprocess.run(['bash'], input=setup + 'apply_render(){ :; }\n' + command + '\n',
+                    env=dict(PATH=os.environ['PATH'], case=case), text=True, capture_output=True, timeout=5)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(result.returncode, 42, result.stderr)
+
+    def test_projection_wait_rejects_bad_enumeration_and_denied_secret_bytes(self):
+        function = TEXT[TEXT.index('wait_authority_projections() {'):TEXT.index('wait_workloads() {')]
+        setup = r'''
+set -euo pipefail
+context=fixture
+namespace=kodex-system
+temporary_directory="$HOME"
+repository_root=fixture
+render_file=fixture
+projection_registry=fixture
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+python3(){ printf '{"secrets":[{"name":"fixture","dynamic":true,"items":[{"key":"issuance_directive_jti"}]}]}\n' >"$scoped_registry"; }
+jq(){
+  command jq "$@" || return 1
+  if [[ "$scenario" == enumeration && "$1" == -r ]]; then return 1; fi
+}
+kubectl(){
+  printf 'read\n' >&3
+  printf '{"type":"Opaque","metadata":{"labels":{"app.kubernetes.io/managed-by":"internal-rpc-authority-publisher","app.kubernetes.io/part-of":"kodex"},"annotations":{"kodex.dev/secret-generation":"0"}}}\n'
+  if [[ "$scenario" == denied ]]; then printf '403 private diagnostic\n' >&2; return 1; fi
+}
+sleep(){ SECONDS=9999; }
+exec 3>&1
+'''
+        for scenario in ('enumeration', 'denied', 'ready'):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                result = subprocess.run(['bash'], input=setup + function + '\nwait_authority_projections all\n',
+                    env=dict(PATH=os.environ['PATH'], HOME=directory, scenario=scenario),
+                    capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.stdout, '' if scenario == 'enumeration' else 'read\n')
+                self.assertEqual(result.returncode, 0 if scenario == 'ready' else 42, result.stderr)
+                self.assertNotIn('private diagnostic', result.stderr)
+
     def test_system_assistant_readback_uses_exact_leader_without_corrupting_json(self):
         function='wait_system_assistant() {'+TEXT.split('wait_system_assistant() {',1)[1].split('\n}',1)[0]+'\n}'
-        for scenario in ('ready','empty-first','foreign-first','invalid','forward-ready','forward-retry'):
+        for scenario in ('ready','empty-first','foreign-first','invalid','forward-ready','forward-retry',
+                         'denied-pod','denied-pvc','denied-lease','denied-list','partial-list'):
             with self.subTest(scenario=scenario),tempfile.TemporaryDirectory()as directory:
                 script=r'''
 set -euo pipefail
@@ -283,7 +527,17 @@ namespace=kodex-system
 runtime_namespace=kodex-runtime
 repository_root=/synthetic
 fail(){ printf '%s\n' "$*" >&2; exit 42; }
-sleep(){ printf 'wait\n' >>"$HOME/calls"; }
+sleep(){
+  printf 'wait\n' >>"$HOME/calls"
+  if [[ "$scenario" == denied-* ]]; then SECONDS=9999; fi
+}
+response(){
+  if [[ "$scenario" == "denied-$1" || "$scenario" == partial-list && "$1" == list && ! -e "$HOME/retried" ]]; then
+    : >"$HOME/retried"
+    printf '403 private diagnostic\n' >&2
+    return 1
+  fi
+}
 python3(){
   [[ "$*" == '/synthetic/tools/install/assistant_readback.py --context synthetic --pod synthetic-controller --pod-uid synthetic-leader' ]] || return 23
   printf 'forward\n' >>"$HOME/calls"
@@ -295,10 +549,10 @@ python3(){
 kubectl(){
   case "$*" in
     *'get pod/system-assistant-warm -o json')
-      printf '%s\n' '{"status":{"conditions":[{"type":"Ready","status":"True"}]},"spec":{"volumes":[{"name":"session","persistentVolumeClaim":{"claimName":"synthetic-session"}}]}}' ;;
+      printf '%s\n' '{"status":{"conditions":[{"type":"Ready","status":"True"}]},"spec":{"volumes":[{"name":"session","persistentVolumeClaim":{"claimName":"synthetic-session"}}]}}'; response pod ;;
     *'get pvc/synthetic-session -o json')
-      printf '%s\n' '{"status":{"phase":"Bound"},"spec":{"storageClassName":"synthetic"}}' ;;
-    *'get lease/runtime-controller-leader -o jsonpath='*) printf '%s' synthetic-leader ;;
+      printf '%s\n' '{"status":{"phase":"Bound"},"spec":{"storageClassName":"synthetic"}}'; response pvc ;;
+    *'get lease/runtime-controller-leader -o jsonpath='*) printf '%s' synthetic-leader; response lease ;;
     *'get pods -l app.kubernetes.io/name=runtime-controller -o json')
       if [[ ! -e "$HOME/first-list" ]]; then
         : >"$HOME/first-list"
@@ -308,7 +562,7 @@ kubectl(){
           invalid) printf '%s\n' '{invalid'; return ;;
         esac
       fi
-      printf '%s\n' '{"items":[{"metadata":{"uid":"foreign","name":"foreign"}},{"metadata":{"uid":"synthetic-leader","name":"synthetic-controller"}}]}' ;;
+      printf '%s\n' '{"items":[{"metadata":{"uid":"foreign","name":"foreign"}},{"metadata":{"uid":"synthetic-leader","name":"synthetic-controller"}}]}'; response list ;;
     *'get --raw /api/v1/namespaces/kodex-system/pods/synthetic-controller:9090/proxy/assistant/readyz')
       printf 'leader-ready\n' >>"$HOME/calls" ;;
     *) printf 'unexpected-command\n' >>"$HOME/calls"; return 23 ;;
@@ -320,11 +574,15 @@ kubectl(){
                     env={'PATH':os.environ['PATH'],'HOME':directory,'LANG':'C','scenario':scenario,
                          'assistant_readback_transport':'port-forward'if scenario.startswith('forward-')else'api-proxy'})
                 path=Path(directory)/'calls';calls=path.read_text().splitlines()if path.exists()else[]
-                if scenario=='invalid':
+                self.assertNotIn('private diagnostic',result.stderr)
+                if scenario.startswith('denied-'):
+                    self.assertEqual(result.returncode,42,result.stderr)
+                    self.assertEqual(calls,['wait'])
+                elif scenario=='invalid':
                     self.assertNotEqual(result.returncode,0);self.assertNotIn('leader-ready',calls)
                 else:
                     self.assertEqual(result.returncode,0,result.stderr)
-                    expected={'forward-ready':['forward','leader-ready'],
+                    expected={'partial-list':['wait','leader-ready'],'forward-ready':['forward','leader-ready'],
                               'forward-retry':['forward','wait','forward','leader-ready']}
                     self.assertEqual(calls,expected.get(scenario,['wait','leader-ready']if scenario.endswith('-first')else['leader-ready']))
 
@@ -335,6 +593,122 @@ kubectl(){
                 capture_output=True,text=True,timeout=5)
             self.assertNotEqual(result.returncode,0)
             self.assertIn('assistant readback transport is invalid',result.stderr)
+
+    def test_release_reconciliation_distinguishes_denied_and_absent(self):
+        sections = (('reconcile_immutable_configmaps', 'prune_role_environment_configmaps'),
+                    ('reconcile_image_admission_policy_parameters', 'wait_trust_material'),
+                    ('public_tls_descendant_count', 'defer_public_tls'))
+        functions = '\n'.join(TEXT[TEXT.index(start+'() {'):TEXT.index(end+'() {')] for start, end in sections)
+        setup = r'''
+set -euo pipefail
+context=fixture
+namespace=kodex-system
+profile_mode=
+public_certificate_name=fixture
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+kubectl(){
+  case "$*" in
+    *" delete "*) printf 'deleted\n' >>"$HOME/calls"; return 0 ;;
+    *" get validatingadmissionpolicybinding."*)
+      if [[ -e "$HOME/calls" ]]; then kind=readback; else kind=binding; fi ;;
+    *" get customresourcedefinition/"*) kind=crd ;;
+    *" get imageadmissionpolicyparameters."*) kind=parameter ;;
+    *" get configmap/"*) kind=configmap ;;
+    *" get certificate/"*) kind=certificate ;;
+    *" get certificaterequests."*) kind=descendants ;;
+    *) exit 91 ;;
+  esac
+  if [[ "$denied" == "$kind" ]]; then
+    printf 'private diagnostic\n' >&2
+    [[ "$kind" != descendants ]] || printf '{"items":[]}\n'
+    return 1
+  fi
+  if [[ "$kind" == binding && "$denied" != bootstrap ]]; then cat "$HOME/binding"; return 0; fi
+  if [[ "$kind" == crd && "$denied" != missing_crd || "$kind" == parameter && "$denied" == active ]]; then
+    printf '%s\n' "$kind"
+    return 0
+  fi
+  if [[ "$kind" == descendants ]]; then printf '{"items":[]}\n'; return 0; fi
+  [[ " $* " == *' --ignore-not-found '* ]] || return 1
+}
+'''
+        checks = {
+            'reconcile_immutable_configmaps': ('configmap',),
+            'reconcile_image_admission_policy_parameters': ('parameter',),
+            'prepare_image_admission_preflight': ('binding', 'parameter', 'crd', 'readback'),
+            'retire_owner_managed_public_certificate': ('certificate', 'descendants'),
+            'verify_public_tls_deferred': ('certificate', 'descendants'),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binding = dict(apiVersion='admissionregistration.k8s.io/v1', kind='ValidatingAdmissionPolicyBinding',
+                           metadata=dict(name='kodex-image-admission-controller-jobs'), spec=dict(matchResources={}))
+            (root/'binding').write_text(json.dumps(binding))
+            (root/'render').write_text(yaml.safe_dump_all([binding, dict(kind='ConfigMap', immutable=True,
+                metadata=dict(namespace='kodex-system', name='synthetic'))]))
+            for name, failures in checks.items():
+                valid = ('bootstrap', 'upgrade') if name.startswith('reconcile_') else ('bootstrap',)
+                if name == 'prepare_image_admission_preflight':
+                    valid += ('stale', 'missing_crd', 'active')
+                for scenario in (*failures, *valid):
+                    with self.subTest(name=name, scenario=scenario):
+                        calls = root/'calls'
+                        calls.unlink(missing_ok=True)
+                        result = subprocess.run(['bash'], input=setup + functions + '\n' + name + '\n',
+                            env=dict(HOME=directory, PATH=os.environ['PATH'], denied=scenario,
+                                     render_file=str(root/'render'), mode='upgrade' if scenario == 'upgrade' else 'apply'),
+                            text=True, capture_output=True, timeout=5)
+                        self.assertEqual(calls.exists(), name == 'prepare_image_admission_preflight'
+                                         and scenario in ('readback', 'stale', 'missing_crd'))
+                        self.assertEqual(result.returncode, 42 if scenario in failures else 0, result.stderr)
+                        self.assertNotIn('private diagnostic', result.stderr)
+
+    def test_release_seed_requires_confirmed_absence(self):
+        functions = TEXT[TEXT.index('ensure_seed_secret() {'):TEXT.index('preflight_recreated_resources() {')]
+        setup = r'''
+set -euo pipefail
+context=fixture
+namespace=kodex-system
+render_file="$temporary_directory/render.yaml"
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+kubectl(){
+  if [[ "$*" == "--context fixture -n kodex-system get secret/$target"* ]]; then
+    case "$reply" in
+      denied) printf 'private diagnostic\n' >&2; return 1 ;;
+      truncated) printf 'secret/%s\n' "$target"; return 1 ;;
+      foreign) printf 'secret/foreign\n' ;;
+      present) printf 'secret/%s\n' "$target" ;;
+      absent) [[ "$*" == *" --ignore-not-found -o name" ]] || return 1 ;;
+      *) exit 91 ;;
+    esac
+    return 0
+  fi
+  [[ "$*" == "--context fixture create "* ]] || exit 92
+  printf '%s\n' "$*" >>"$temporary_directory/calls"
+}
+'''
+        for mode in ('preflight', 'apply', 'upgrade'):
+            for reply in ('denied', 'truncated', 'foreign', 'present', 'absent'):
+                with self.subTest(mode=mode, reply=reply), tempfile.TemporaryDirectory() as directory:
+                    target = 'internal-rpc-authority-snapshot'
+                    root = Path(directory)
+                    (root/'render.yaml').write_text(yaml.safe_dump(dict(apiVersion='v1', kind='Secret',
+                        metadata=dict(namespace='kodex-system', name=target))))
+                    script = setup + functions + f'\nensure_seed_secret {target}\n'
+                    result = subprocess.run(['bash'], input=script, text=True, capture_output=True, timeout=5,
+                        env=dict(PATH=os.environ['PATH'], mode=mode, temporary_directory=directory,
+                                 target=target, reply=reply))
+                    calls = root/'calls'
+                    self.assertEqual(calls.exists(), reply == 'absent')
+                    self.assertEqual(result.returncode, 0 if reply in ('present', 'absent') else 42, result.stderr)
+                    self.assertNotIn('private diagnostic', result.stderr)
+                    self.assertNotIn('foreign', result.stderr)
+                    if calls.exists():
+                        flags = ' --dry-run=server' if mode == 'preflight' else ''
+                        self.assertEqual(calls.read_text().splitlines(), [
+                            f'--context fixture create{flags} --field-manager=kodex-install -f {root}/seed-{target}.yaml'])
+                        self.assertEqual(yaml.safe_load((root/f'seed-{target}.yaml').read_text()),
+                                         yaml.safe_load((root/'render.yaml').read_text()))
 
     def test_email_projection_upgrade_and_preflight_require_existing_without_seed(self):
         function='ensure_email_projection_secret() {'+TEXT.split('ensure_email_projection_secret() {',1)[1].split('\n}',1)[0]+'\n}'
@@ -538,7 +912,9 @@ printf 'phase-%s\n' "$4" >>"$fixture_dir/calls"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             render = root / 'original.yaml'
-            render.write_text('approved render\n')
+            approved = yaml.safe_dump({'kind': 'ConfigMap', 'metadata': {
+                'name': 'approved', 'labels': {'kodex.dev/profile': 'web-only'}}})
+            render.write_text(approved)
             render.chmod(0o600)
             kubectl = root / 'kubectl'
             kubectl.write_text('#!/bin/sh\n[ "$*" = "config current-context" ] || exit 91\nprintf "synthetic\\n"\n')
@@ -556,20 +932,20 @@ case "$1" in
     fi ;;
   */authority_registry.py)
     [ "$2" = verify-bootstrap ] && [ "$3" = --render ] && [ "$4" != "$test_render" ] || exit 92
-    [ "$(cat "$4")" = "approved render" ] || exit 93
+    [ "$(cat "$4")" = "$test_approved" ] || exit 93
     printf '%s\n' "$4" >"$test_directory/snapshot-path"
     printf 'replaced input\n' >"$test_render"
     ;;
   */bootstrap_upgrade.py)
     [ "$2" = verify-apply ] && [ "$3" = --render ] || exit 94
     [ "$4" = "$(cat "$test_directory/snapshot-path")" ] || exit 95
-    [ "$(cat "$4")" = "approved render" ] || exit 96
+    [ "$(cat "$4")" = "$test_approved" ] || exit 96
     exit 76
     ;;
   */provider_sandbox_profile.py)
     [ "$test_mode" != upgrade ] && [ "$2" = --check ] && [ "$3" = --render ] || exit 98
     [ "$4" = "$(cat "$test_directory/snapshot-path")" ] || exit 95
-    [ "$(cat "$4")" = "approved render" ] || exit 96
+    [ "$(cat "$4")" = "$test_approved" ] || exit 96
     exit 76
     ;;
   *) exit 97 ;;
@@ -578,7 +954,7 @@ esac
             python.chmod(0o700)
             environment = {'PATH':str(root)+':'+os.environ['PATH'], 'HOME':directory, 'LANG':'C',
                            'test_python':sys.executable, 'test_render':str(render), 'test_directory':directory,
-                           'test_mode':mode}
+                           'test_mode':mode, 'test_approved':approved.strip()}
             value = subprocess.run(['bash', str(ROOT/'tools/install/deploy-platform.sh'), '--mode', mode,
                 '--context', 'synthetic', '--render', str(render), '--public-tls-mode', 'external',
                 '--bootstrap-completion-receipt', 'synthetic.json', '--bootstrap-completion-sha256', 'a'*64],
@@ -820,7 +1196,7 @@ class PreparedRenderFreshGuardTests(unittest.TestCase):
             python.write_text('#!' + sys.executable + '\n' + r'''
 import hashlib, os, pathlib, stat, sys
 args = sys.argv[1:]
-path = pathlib.Path(args[args.index('--render') + 1])
+path = pathlib.Path(args[-1] if args[0:2] == ['-B', '-'] else args[args.index('--render') + 1])
 original = pathlib.Path(os.environ['TEST_ORIGINAL'])
 with open(os.environ['TEST_HELPER_CALLS'], 'a') as stream:
     stream.write(path.name + '\n')

@@ -22,6 +22,25 @@ SELECT
        AND delivery.state IN ('WAITING_APPROVAL', 'DUE', 'CLAIMED', 'FAILED', 'UNKNOWN_OUTCOME')
        AND NOT (delivery.capability_key='mattermost.subscription_notifications' AND delivery.completed_at IS NOT NULL
          AND delivery.state IN ('FAILED','UNKNOWN_OUTCOME') AND delivery.lease_ref IS NULL)
+       -- ACK не продлевается. Для прежних записей без сохранённого срока
+       -- аренды выдерживаем полный интервал выдачи от последнего изменения.
+       AND NOT (@allow_disabled_ack::boolean AND delivery.capability_key='mattermost.acknowledgements'
+         AND delivery.state='UNKNOWN_OUTCOME' AND delivery.completed_at IS NOT NULL
+         AND delivery.gate_id IS NULL AND delivery.approval_gate_id IS NULL
+         AND delivery.lease_ref IS NULL AND delivery.fence_digest IS NULL
+         AND delivery.workload_instance IS NULL AND delivery.lease_expires_at IS NULL
+         AND delivery.available_at<=clock_timestamp()
+         AND delivery.updated_at+interval '45 seconds'<=clock_timestamp()
+         AND EXISTS (
+             SELECT 1 FROM control_plane.interaction_message_receipts receipt
+             JOIN control_plane.integration_grants g ON g.id=receipt.grant_id
+               AND g.organization_id=receipt.organization_id AND g.connection_id=receipt.connection_id AND NOT g.enabled
+             WHERE receipt.id=delivery.acceptance_receipt_id AND receipt.organization_id=delivery.organization_id
+               AND receipt.connection_id=delivery.connection_id AND receipt.grant_id=delivery.grant_id
+               AND receipt.root_run_id=delivery.root_run_id AND receipt.project_id=delivery.project_id
+               AND receipt.external_team_ref=delivery.external_team_ref AND receipt.external_channel_ref=delivery.external_channel_ref
+               AND receipt.external_root_post_ref=delivery.target_root_post_ref
+         ))
        AND NOT (@allow_terminal_telegram_unknown::boolean AND delivery.capability_key='telegram.notifications'
         AND delivery.telegram_subscription_id IS NOT NULL AND delivery.state='UNKNOWN_OUTCOME' AND delivery.completed_at IS NOT NULL
         AND delivery.lease_ref IS NULL AND delivery.fence_digest IS NULL AND delivery.workload_instance IS NULL AND delivery.lease_expires_at IS NULL)) AS active_effects,

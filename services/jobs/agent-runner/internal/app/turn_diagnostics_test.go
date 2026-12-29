@@ -40,7 +40,7 @@ func requireCompletionLog(t *testing.T, data []byte, success bool, attempts int)
 // TestActivityLogCorrelatesValidatedMetadata проверяет связь событий без текста пользователя и ошибок транспорта.
 func TestActivityLogCorrelatesValidatedMetadata(t *testing.T) {
 	var logs bytes.Buffer
-	logger := turnLogger(slog.New(slog.NewJSONHandler(&logs, nil)), model.Input{RunRef: "run_fixture000", TurnRef: "turn_fixture000", SessionRef: "ses_fixture000", NodeRef: "node_fixture000", Attempt: 2, LeaseRef: "hidden"})
+	logger := model.TurnLogger(slog.New(slog.NewJSONHandler(&logs, nil)), model.Input{RunRef: "run_fixture000", TurnRef: "turn_fixture000", SessionRef: "ses_fixture000", NodeRef: "node_fixture000", Attempt: 2, LeaseRef: "hidden"})
 	elapsed, first := int64(550), int64(130)
 	for _, item := range []runtimecontract.RuntimeActivity{
 		{ModelMeasurement: &runtimecontract.ModelMeasurement{Ref: "request_fixture000", Source: "HTTP_REQUEST", Phase: "NORMAL", Outcome: "COMPLETED", Completeness: "COMPLETE", DurationMS: &elapsed, TTFTMS: &first}},

@@ -168,12 +168,13 @@ for (const width of [1440, 390])
     await page.setViewportSize({ width, height: 1000 });
     const { panel, calls, failures, available } = await fixture(page);
     await expect(panel.locator('input[type="file"],textarea')).toHaveCount(0);
+    await expect(panel.getByText(/«Файлы Kubernetes»/)).toBeVisible();
     await panel
       .getByRole("button", { name: "Подготовить допуск загрузки", exact: true })
       .click();
     const downloadEvent = page.waitForEvent("download");
     await panel
-      .getByRole("button", { name: "Скачать допуск для локального CLI" })
+      .getByRole("button", { name: "Скачать допуск для мастера или CLI" })
       .click();
     const download = await downloadEvent,
       path = await download.path();
@@ -200,7 +201,7 @@ for (const width of [1440, 390])
     );
     await expect(panel).not.toContainText("READY");
     await expect(
-      panel.getByRole("button", { name: "Скачать допуск для локального CLI" }),
+      panel.getByRole("button", { name: "Скачать допуск для мастера или CLI" }),
     ).toHaveCount(0);
     expect(calls).toEqual(["BEGIN", "GET"]);
     expect(failures).toEqual([]);
@@ -223,7 +224,7 @@ test("Secret material lost Begin reconciles original key, no second write or per
     .getByRole("button", { name: "Прочитать состояние материала", exact: true })
     .click();
   await expect(
-    panel.getByRole("button", { name: "Скачать допуск для локального CLI" }),
+    panel.getByRole("button", { name: "Скачать допуск для мастера или CLI" }),
   ).toHaveCount(0);
   await panel
     .getByRole("button", { name: "Отозвать будущую возможность использования" })

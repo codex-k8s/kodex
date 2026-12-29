@@ -69,7 +69,7 @@ async function main(args) {
     const nodes = new Map();
     for (const peer of source.peers) nodes.set(peer.name, JSON.parse(await run("docker", ["inspect", peer.name]))[0]);
     const actual = currentPeers(source, nodes);
-    requireValue(mode === "reconcile" ? actual.every((p, i) => p.networkID === peers.peers[i].networkID) : equal(actual, peers.peers), "EDGE_BOOT_PEERS_DRIFT");
+    requireValue(["reconcile", "readback"].includes(mode) ? actual.every((p, i) => p.networkID === peers.peers[i].networkID) : equal(actual, peers.peers), "EDGE_BOOT_PEERS_DRIFT");
     for (const name of Object.keys(after)) requireValue((await run("systemctl", ["show", name, "--property=DropInPaths", "--value"])).trim() === "",
       "EDGE_BOOT_UNEXPECTED_DROPIN");
     return actual;
@@ -89,6 +89,8 @@ async function main(args) {
   try {
     await record({ schema: "kodex.public-edge-boot-journal/v1", mode, planSHA256: fingerprint(plan), status: "IN_PROGRESS" });
     let before = plan.before;
+    // После перезапуска IP может измениться при сохранении закреплённых идентификаторов сети и контейнеров.
+    if (mode === "readback") after = bootUnits(replacementUnits(source, targetPeers));
     if (mode === "reconcile") {
       // IP в текущем unit — только preimage. Новый адрес всегда берётся из
       // прежней Docker identity, а весь остальной unit обязан быть canonical.

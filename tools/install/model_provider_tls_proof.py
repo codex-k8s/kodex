@@ -3,6 +3,7 @@
 
 import argparse
 import ipaddress
+import local_model_network as lan
 import os
 from pathlib import Path
 import socket
@@ -106,6 +107,14 @@ def resolve_registration_pins(base_url):
         hostname = rollout.installer.provider_hostname(base_url)
     except (ValueError, TypeError, AttributeError):
         raise Rejected('PROVIDER_TLS_PROOF_CANDIDATE_REJECTED') from None
+    if base_url.startswith('http://'):
+        try:
+            addresses = ({ipaddress.ip_address(hostname)} if not hostname.strip('.0123456789')
+                         else resolve_exact(hostname + '.'))
+        except (Rejected, OSError, ValueError):
+            raise Rejected('PROVIDER_DNS_FAILED') from None
+        require(1 <= len(addresses) <= MAXIMUM_PINS and all(map(lan.private, addresses)), lan.DENIED)
+        return [f'{addr}/32' for addr in sorted(addresses)]
     require(not hostname.endswith(('.internal', '.local', '.localhost', '.svc', '.arpa', '.onion')),
             'PROVIDER_TLS_PROOF_CANDIDATE_REJECTED')
     try:
@@ -148,21 +157,28 @@ def create_proof(state, source, request_ref, registration_path, pins, output):
     if automatic:
         pins = resolve_registration_pins(value['base_url'])
     hostname = validate_candidate(raw, catalog_raw, catalog, source, pins, registration_sha)
-    context = tls_context()
+    local = value['base_url'].startswith('http://')
+    if local:
+        require(automatic, 'PROVIDER_TLS_PROOF_PINS_INVALID')
+        lan.check_cluster(state, pins)
     require_current(state, source, request_ref, registration_path, raw, request, postgres, baseline)
     deadline = time.monotonic() + TLS_TOTAL_TIMEOUT_SECONDS
-    verified = [verify_pin(context, hostname, pin, deadline) for pin in pins]
+    if local:
+        verified = [{'cidr': pin} for pin in pins]
+    else:
+        context = tls_context()
+        verified = [verify_pin(context, hostname, pin, deadline) for pin in pins]
     if automatic:
         require(resolve_registration_pins(value['base_url']) == pins, 'PROVIDER_DNS_CHANGED')
 
     require_current(state, source, request_ref, registration_path, raw, request, postgres, baseline)
-    proof = {'schema': rollout.PROOF_SCHEMA, 'sourceSha': source, 'catalogSha256': rollout.digest(catalog_raw.encode()),
+    proof = {'schema': rollout.LOCAL_PROOF_SCHEMA if local else rollout.PROOF_SCHEMA, 'sourceSha': source, 'catalogSha256': rollout.digest(catalog_raw.encode()),
              'registrationSha256': registration_sha, **binding, 'verifiedPins': verified}
     sealed = rollout.compact(proof)
     private_directory(output.parent)
     rollout.write_durable(output, sealed)
     require(read_file(output, 16384, private=True) == sealed, 'PROVIDER_TLS_PROOF_OUTPUT_DRIFT')
-    return {'state': 'TLS_VERIFIED', 'proofSha256': rollout.digest(sealed), 'pinCount': len(verified)}
+    return {'state': 'LOCAL_PINS_VERIFIED' if local else 'TLS_VERIFIED', 'proofSha256': rollout.digest(sealed), 'pinCount': len(verified)}
 
 
 def main():

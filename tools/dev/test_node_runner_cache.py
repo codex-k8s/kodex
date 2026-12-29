@@ -92,6 +92,22 @@ class CacheTests(unittest.TestCase):
             self.assertEqual(output.stat().st_mode & 0o777, 0o600)
             self.assertFalse((root / 'journal').exists())
 
+    def test_recovery_verifies_archives_and_detects_alias_or_target_digest(self):
+        from types import SimpleNamespace
+        digest = 'sha256:' + 'b'*64
+        plan = dict(nodes=[dict(container='node', helper='installed',
+                               images=[dict(ref=C.PREFIX + digest, digest=digest, aliases=[dict(name='tag')])])])
+        args = SimpleNamespace(phase='apply', archives=Path('/synthetic'), helper_sha256='helper')
+        with patch.object(C.images, 'verify_helper') as helper, patch.object(C, 'verify') as archive, \
+                patch.object(C, 'run') as command:
+            for name, value, count in (('other', digest, 1), ('tag', 'sha256:'+'1'*64, 1),
+                                       ('other', 'sha256:'+'1'*64, 0)):
+                command.return_value = ('[{"name":"%s","digest":"%s"}]' % (name, value)).encode()
+                self.assertEqual(C.readback(plan, args)['remaining'], count)
+                self.assertEqual(command.call_args.args[0][-1], 'inspect')
+            self.assertEqual(helper.call_count, 3)
+            self.assertEqual(archive.call_count, 3)
+
     def test_actual_export_process_has_byte_budget_and_positive_join(self):
         output = io.BytesIO()
         self.assertEqual(C.export_bytes([sys.executable, '-c', 'print("synthetic")'], output, limit=64, seconds=2), 10)

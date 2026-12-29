@@ -23,7 +23,9 @@ export function useKubernetesFileInputs(
   context: ComputedRef<KubernetesFileContext>,
   port: Pick<
     typeof api,
-    "listKubernetesFileInputs" | "listKubernetesFileCleanup"
+    | "listKubernetesFileInputs"
+    | "listKubernetesFileCleanup"
+    | "readKubernetesFileInput"
   > = api,
 ) {
   const items = shallowRef<KubernetesFileInputView[]>([]),
@@ -49,8 +51,13 @@ export function useKubernetesFileInputs(
   function isCurrent(id: number, signal: AbortSignal) {
     return !disposed && !signal.aborted && generation === id;
   }
-  async function refresh() {
-    if (inactive.value) return;
+  async function refresh(sourceRef?: string) {
+    if (
+      inactive.value ||
+      (sourceRef !== undefined &&
+        !items.value.some((item) => item.sourceRef === sourceRef))
+    )
+      return;
     cancel();
     const id = generation,
       invocationRef = context.value.invocationRef;
@@ -59,7 +66,20 @@ export function useKubernetesFileInputs(
     busy.value = true;
     problem.value = undefined;
     try {
-      const result = await port.listKubernetesFileInputs(invocationRef, signal);
+      const selected =
+        sourceRef === undefined
+          ? undefined
+          : await port.readKubernetesFileInput(
+              invocationRef,
+              sourceRef,
+              signal,
+            );
+      if (!isCurrent(id, signal)) return;
+      // Точечное чтение не подтверждает доступ к остальным источникам.
+      const result =
+        selected && items.value.length === 1
+          ? [selected]
+          : await port.listKubernetesFileInputs(invocationRef, signal);
       if (isCurrent(id, signal)) {
         items.value = result;
         cleanupItems.value = result.flatMap((item) =>
@@ -98,10 +118,20 @@ export function useKubernetesFileInputs(
     } finally {
       if (isCurrent(id, signal)) {
         busy.value = false;
-        if (!signal.aborted && !problem.value && context.value.active)
-          timer = setTimeout(() => void refresh(), 2000);
+        schedule();
       }
     }
+  }
+  function schedule() {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    if (inactive.value || busy.value || problem.value) return;
+    // Даже после завершения вызова доступ к его артефактам может быть отозван.
+    if (context.value.active || items.value.length || cleanupItems.value.length)
+      timer = setTimeout(
+        () => void refresh(),
+        context.value.active ? 2000 : 15000,
+      );
   }
   function invalidate() {
     cancel();
@@ -111,10 +141,10 @@ export function useKubernetesFileInputs(
     busy.value = false;
   }
   watch(
-    () => [
-      context.value.invocationRef,
-      context.value.runRef,
-      context.value.nodeRef,
+    [
+      () => context.value.invocationRef,
+      () => context.value.runRef,
+      () => context.value.nodeRef,
     ],
     () => {
       invalidate();
@@ -125,10 +155,8 @@ export function useKubernetesFileInputs(
   watch(
     () => context.value.active,
     (active) => {
-      if (!active && timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-      } else if (active && !busy.value) void refresh();
+      if (active && !busy.value) void refresh();
+      else schedule();
     },
   );
   function invalidateOwner() {

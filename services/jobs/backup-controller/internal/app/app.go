@@ -61,7 +61,7 @@ func Run(lifecycle, shutdownBase context.Context, command, buildVersion string) 
 func buildRunner(ctx context.Context, config Config, command, buildVersion string,
 	metrics *serviceobservability.Metrics) (*runner.Runner, error) {
 	credentials := configspec.Credentials{SchemaVersion: 1}
-	if command == "serve" || command == "backup" {
+	if command == "serve" || command == "backup" || command == "backup-reviewed" || command == "inspect-backup-policy" {
 		loaded, err := configspec.LoadCredentials(config.CredentialsFile, config.Environment)
 		if err != nil {
 			return nil, err
@@ -168,6 +168,18 @@ func runOnce(ctx context.Context, controller *runner.Runner, config Config, comm
 	operation, cancel := context.WithTimeout(ctx, config.BackupTimeout)
 	defer cancel()
 	switch command {
+	case "inspect-backup-policy", "inspect-retention", "backup-reviewed", "retain-reviewed":
+		scope := runner.RetentionScope{Policy: runner.Policy{MinimumAge: config.RetentionMinimumAge, Keep: config.RetentionKeep},
+			Environment: config.Environment, Prefix: config.RepositoryPrefix, Backup: command == "inspect-backup-policy" || command == "backup-reviewed"}
+		if command == "inspect-backup-policy" || command == "inspect-retention" {
+			result, err := controller.InspectRetention(operation, scope)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(result)
+		}
+		id, err := controller.ApplyReviewed(operation, scope, config.ReviewedRetentionSHA256)
+		return writeReviewedResult(json.NewEncoder(os.Stdout), id, config.ReviewedRetentionSHA256, err)
 	case "backup":
 		if err := controller.Check(operation); err != nil {
 			return err
@@ -182,7 +194,7 @@ func runOnce(ctx context.Context, controller *runner.Runner, config Config, comm
 		return controller.Verify(operation, config.BackupID)
 	case "retain":
 		return controller.Retain(operation, runner.Policy{MinimumAge: config.RetentionMinimumAge, Keep: config.RetentionKeep})
-	case "restore-drill":
+	case "restore-drill", "restore-drill-reviewed":
 		approval, err := configspec.LoadRestoreApproval(config.RestoreApprovalFile, time.Now().UTC())
 		if err != nil {
 			return err
@@ -190,6 +202,15 @@ func runOnce(ctx context.Context, controller *runner.Runner, config Config, comm
 		targets, err := configspec.LoadRestoreTargets(config.RestoreTargetsFile, config.Environment)
 		if err != nil {
 			return err
+		}
+		if command == "restore-drill-reviewed" {
+			expires, parseErr := time.Parse(time.RFC3339Nano, config.ExpectedApprovalExpiry)
+			if parseErr != nil || !approval.ExpiresAt.Equal(expires) ||
+				config.Environment != "staging" || approval.ApprovalID != config.ExpectedApprovalID || approval.RestoreID != config.RestoreID ||
+				approval.BackupID != config.BackupID || approval.TargetSetSHA256 != config.ExpectedTargetSHA256 {
+				return errors.New("reviewed restore approval binding changed")
+			}
+			return controller.RestoreReviewed(operation, approval, targets, config.ReviewedManifestSHA256)
 		}
 		return controller.RestoreDrill(operation, approval, targets)
 	default:
@@ -381,4 +402,17 @@ func runBackupLoop(controller backupCycleController, metrics *serviceobservabili
 			}
 		}
 	}
+}
+
+// writeReviewedResult exposes the verified ID even when retention fails and keeps the command unsuccessful.
+// RU: writeReviewedResult возвращает проверенный ID даже при сбое хранения и сохраняет ошибку команды.
+func writeReviewedResult(encoder *json.Encoder, id, digest string, operationErr error) error {
+	if operationErr != nil && id == "" {
+		return operationErr
+	}
+	response := map[string]string{"backupId": id, "digest": digest}
+	if operationErr != nil {
+		response["status"] = "BACKUP_VERIFIED_RETENTION_UNCONFIRMED"
+	}
+	return errors.Join(operationErr, encoder.Encode(response))
 }

@@ -229,7 +229,7 @@ func (repository *Repository) prepareAssistantRuntimeCandidates(ctx context.Cont
 	}
 	var provider, defaultModel, revision string
 	var eligible int32
-	err = tx.QueryRow(ctx, queryRuntimeConfigurationValidateAccounts, current.organizationID, assistantString(parameters, "runtimeProfileRef"), refs).Scan(&provider, &defaultModel, &revision, &eligible)
+	err = tx.QueryRow(ctx, queryRuntimeConfigurationValidateAccounts, current.organizationID, assistantString(parameters, "runtimeProfileRef"), refs, current.actorID).Scan(&provider, &defaultModel, &revision, &eligible)
 	if err != nil || eligible != int32(len(refs)) {
 		return nil, errs.ErrConflict
 	}

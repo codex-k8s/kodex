@@ -16,7 +16,7 @@ import subprocess
 import yaml
 import bootstrap_completion as completion
 import release_materializer
-from deployment_profile import require, Rejected
+from deployment_profile import require, Rejected, require_web_only_target
 from portable_state import State, seal, verify_resource, verify_schemas, normalized_pod
 
 SCHEMA = 'kodex.bootstrap-upgrade/v1'
@@ -69,11 +69,17 @@ RUN_VISIBILITY_SCHEMA = 20261222000700
 PROJECT_FILES_IMAGE_SCHEMA = 20261223000100
 PROBE_IMAGE_SCHEMA = 20261224000100
 CHAT_SHARING_IMAGE_SCHEMA = 20261224000200
-CURRENT_IMAGE_SCHEMA = CHAT_SHARING_IMAGE_SCHEMA
-CURRENT_IMAGE_HISTORY_SHA256 = '10481b1dd6edbfe684b3b8b5c1e9be24873e0f313096a8ed339e896821ab1cde'
+CHAT_OVERVIEW_SCHEMA = 20261228000100
+PRIVATE_FILES_SCHEMA = 20261228000200
+CHAT_ROOMS_SCHEMA = 20261228000250
+SUPPORT_VIEWS_SCHEMA = 20261228000300
+CHAT_ROOM_OUTPUTS_SCHEMA = 20261228000400
+LOCAL_MODEL_PROVIDERS_SCHEMA = 20261229000100
+CURRENT_IMAGE_SCHEMA = LOCAL_MODEL_PROVIDERS_SCHEMA
+CURRENT_IMAGE_HISTORY_SHA256 = '541025c63809b9f9830f58514bcfcc032d4e55470097624210d0966d029062d0'
 CURRENT_IMAGE_CATALOG_SHA256 = {
-    'plain': '8247cf306e74306025f901ca7731177f4b3efd9a14ee4b3c27b1f5033227f5b1',
-    'backup': 'a3959cc5dccbaf57b1c5348ab78af4b9cc17830db7ba7da425367b37efb9c104',
+    'plain': '0fa68f57b553d23ed82dfb7d47295aa099cae3229ece475f48ef97f9b1043c17',
+    'backup': '6cff16a38bde6ada2fe0e4e3b2981174700b29bec04f8058184cbd9d5a5a1d26',
 }
 EXACT_CATALOG_PROOFS = {
     MAINTENANCE_IMAGE_SCHEMA: ('1cf5b3afa280cde59a467db23fa36792ef944d76481ba059d053056da8e1f712', {
@@ -212,7 +218,31 @@ EXACT_CATALOG_PROOFS = {
         'plain': '416ef401569456d3da9621b46c805781408416af0d63ff9e9ee2f3b62d93ff21',
         'backup': '3fe66b69dd2b6097353d091754d9ec437f18cd69de9988bdc90dec316a981759',
     }),
-    CHAT_SHARING_IMAGE_SCHEMA: (CURRENT_IMAGE_HISTORY_SHA256, CURRENT_IMAGE_CATALOG_SHA256),
+    CHAT_SHARING_IMAGE_SCHEMA: ('10481b1dd6edbfe684b3b8b5c1e9be24873e0f313096a8ed339e896821ab1cde', {
+        'plain': '8247cf306e74306025f901ca7731177f4b3efd9a14ee4b3c27b1f5033227f5b1',
+        'backup': 'a3959cc5dccbaf57b1c5348ab78af4b9cc17830db7ba7da425367b37efb9c104',
+    }),
+    CHAT_OVERVIEW_SCHEMA: ('448f2f690fc326eda37093832f826d23e05701ddf3be9d8845eb2c323a9f5144', {
+        'plain': '8247cf306e74306025f901ca7731177f4b3efd9a14ee4b3c27b1f5033227f5b1',
+        'backup': 'a3959cc5dccbaf57b1c5348ab78af4b9cc17830db7ba7da425367b37efb9c104',
+    }),
+    PRIVATE_FILES_SCHEMA: ('54d919f04209f1d3a7d40345c44d5c1395b3e20cba52a64585e1ddba892ab08d', {
+        'plain': 'e77703886a2c4b8c26bd81606a396a85a717be2d0ff728b4fcfcbbdb2a9804a7',
+        'backup': '7ddcbc9e2302c56340774f7743c3fbd59b15094832caa19cf2884e0236c2ea6e',
+    }),
+    CHAT_ROOMS_SCHEMA: ('51a54213cc49f8783a64341bccf4b389e953aa2c023dd98e1cc9283aec8a26e8', {
+        'plain': 'c2ba7569094e4441a3f495b38a1f5229c50acc5013bace0effe9e460e94c8e3a',
+        'backup': '20c7fd57e8888b51a81c99dfec3c9c621da246a4cd8842b3bc7e76fa3eed5379',
+    }),
+    SUPPORT_VIEWS_SCHEMA: ('003bd4a1703f341f472c852c475933153244061458daab946a6adeceb63c8060', {
+        'plain': '5bb0df411296414b183a85c99ea1490d0527397b8a5d2a042be1568be16c1310',
+        'backup': '294a129a2c052d970f8193fdf3418f566c004f74e1e7641d5f8ddb251d1da505',
+    }),
+    CHAT_ROOM_OUTPUTS_SCHEMA: ('9c42205b272b637f6e412769557f071b95a5811b20fb0c35b7fcd3dec05d007b', {
+        'plain': '1f1dc5fbd7b2f0f60461c96cf0d370c6d81490f75de092c22f2ebe8bf0e6ac46',
+        'backup': '05934f845f77f4b8b29d21e12f483e58289db7b044e6e6fec5705ec98fc7b132',
+    }),
+    LOCAL_MODEL_PROVIDERS_SCHEMA: (CURRENT_IMAGE_HISTORY_SHA256, CURRENT_IMAGE_CATALOG_SHA256),
 }
 EXACT_CATALOG_FORWARD = {
     OPERATION_APPROVAL_IMAGE_SCHEMA: (MAINTENANCE_IMAGE_SCHEMA,),
@@ -265,16 +295,27 @@ EXACT_CATALOG_FORWARD = {
     PROJECT_FILES_IMAGE_SCHEMA: (RUN_VISIBILITY_SCHEMA,),
     PROBE_IMAGE_SCHEMA: (PROJECT_FILES_IMAGE_SCHEMA,),
     CHAT_SHARING_IMAGE_SCHEMA: (PROBE_IMAGE_SCHEMA,),
+    CHAT_OVERVIEW_SCHEMA: (CHAT_SHARING_IMAGE_SCHEMA,),
+    PRIVATE_FILES_SCHEMA: (CHAT_OVERVIEW_SCHEMA,),
+    CHAT_ROOMS_SCHEMA: (PRIVATE_FILES_SCHEMA,),
+    SUPPORT_VIEWS_SCHEMA: (CHAT_ROOMS_SCHEMA,),
+    CHAT_ROOM_OUTPUTS_SCHEMA: (SUPPORT_VIEWS_SCHEMA,),
+    LOCAL_MODEL_PROVIDERS_SCHEMA: (CHAT_ROOM_OUTPUTS_SCHEMA,),
 }
 
 
 def combined_predecessor(target):
-    """Два последовательных изменения одного выпуска. Промежуточная схема не выпускалась отдельно."""
-    if (target == CHAT_SHARING_IMAGE_SCHEMA and
-            EXACT_CATALOG_FORWARD.get(target) == (PROBE_IMAGE_SCHEMA,) and
-            EXACT_CATALOG_FORWARD.get(PROBE_IMAGE_SCHEMA) == (PROJECT_FILES_IMAGE_SCHEMA,) and
-            all(version in EXACT_CATALOG_PROOFS for version in (PROJECT_FILES_IMAGE_SCHEMA, PROBE_IMAGE_SCHEMA, target))):
-        return PROJECT_FILES_IMAGE_SCHEMA
+    """Внутри одного выпуска подтверждаем каждую миграцию и точную непрерывную цепочку."""
+    rooms = (CHAT_SHARING_IMAGE_SCHEMA, CHAT_OVERVIEW_SCHEMA, PRIVATE_FILES_SCHEMA, CHAT_ROOMS_SCHEMA, SUPPORT_VIEWS_SCHEMA)
+    chain = {
+        CHAT_SHARING_IMAGE_SCHEMA: (PROJECT_FILES_IMAGE_SCHEMA, PROBE_IMAGE_SCHEMA, CHAT_SHARING_IMAGE_SCHEMA),
+        SUPPORT_VIEWS_SCHEMA: rooms,
+        CHAT_ROOM_OUTPUTS_SCHEMA: (*rooms, CHAT_ROOM_OUTPUTS_SCHEMA),
+        LOCAL_MODEL_PROVIDERS_SCHEMA: (*rooms, CHAT_ROOM_OUTPUTS_SCHEMA, LOCAL_MODEL_PROVIDERS_SCHEMA),
+    }.get(target)
+    if (chain and all(version in EXACT_CATALOG_PROOFS for version in chain)
+            and all(EXACT_CATALOG_FORWARD.get(after) == (before,) for before, after in zip(chain, chain[1:]))):
+        return chain[0]
     return None
 
 
@@ -321,22 +362,6 @@ def installation(resources):
             r.get('metadata', {}).get('namespace') == 'kodex-system' and r['metadata'].get('name') == 'kodex-installation-profile']
     require(len(rows) == 1, 'UPGRADE_INSTALLATION_PROFILE_REQUIRED')
     return rows[0]['data']
-
-
-def comparable_predecessor(job, target):
-    """Сравниваем только копию. Сохраняемый Job и его подписанная квитанция остаются исходными."""
-    key = 'kodex.dev/profile'
-    def labels(resource):
-        return [obj.get('metadata', {}).get('labels', {}) for obj in (resource, resource['spec']['template'])]
-
-    # Kustomize ставит профиль на Job и шаблон Pod без изменения селекторов.
-    # Разрешён только прямой переход обеих меток. Иные расхождения остаются видны.
-    if (all(row.get(key) == 'web-with-mattermost' for row in labels(job)) and
-            all(row.get(key) == 'web-only' for row in labels(target))):
-        job = copy.deepcopy(job)
-        for row in labels(job):
-            row[key] = 'web-only'
-    return job
 
 
 def without_images(job):
@@ -395,6 +420,8 @@ def prepare(previous_raw, target_raw, profile):
     require(sha(previous_raw) == profile['previous_render_sha256'] and sha(target_raw) == profile['target_render_sha256'],
             'UPGRADE_RENDER_PIN_MISMATCH')
     previous, target = decode_render(previous_raw), decode_render(target_raw)
+    require_web_only_target(previous)
+    require_web_only_target(target)
     for resources, source, heads in ((previous, profile['previous_source_sha'], profile['from_schema_heads']),
                                      (target, profile['target_source_sha'], profile['to_schema_heads'])):
         data = installation(resources)
@@ -404,17 +431,16 @@ def prepare(previous_raw, target_raw, profile):
     release_materializer.resolve(previous)
     image_only = profile['schema'] == IMAGE_SCHEMA
     for job in [*old.values(), *new.values()]: immutable_job(job)
-    comparable = {name: comparable_predecessor(job, new[name]) for name, job in old.items()}
     if not image_only:
-        require(completion.fingerprint(comparable[MIGRATION]) != completion.fingerprint(new[MIGRATION]), 'UPGRADE_NEW_MIGRATION_REQUIRED')
-    old_migration, new_migration = without_images(comparable[MIGRATION]), without_images(new[MIGRATION])
+        require(completion.fingerprint(old[MIGRATION]) != completion.fingerprint(new[MIGRATION]), 'UPGRADE_NEW_MIGRATION_REQUIRED')
+    old_migration, new_migration = without_images(old[MIGRATION]), without_images(new[MIGRATION])
     for job in (old_migration, new_migration):
         require(type(job['spec'].get('backoffLimit')) is int and job['spec']['backoffLimit'] in (0, 2),
                 'UPGRADE_MIGRATION_CONTRACT_REJECTED')
         job['spec']['backoffLimit'] = 0
     require(old_migration == new_migration, 'UPGRADE_MIGRATION_EFFECT_CHANGED')
     for name in PRESERVED:
-        require(without_images(comparable[name]) == without_images(new[name]), 'UPGRADE_BOOTSTRAP_EFFECT_CHANGED')
+        require(without_images(old[name]) == without_images(new[name]), 'UPGRADE_BOOTSTRAP_EFFECT_CHANGED')
     result = copy.deepcopy(target)
     for index, resource in enumerate(result):
         if resource.get('kind') == 'Job' and resource['metadata']['name'] in (completion.JOBS if image_only else PRESERVED):
@@ -511,6 +537,7 @@ def schema_proof(state, mode, version):
 
 def verify_apply(state, resources, receipt, *, adoption_dossier=None, adoption_phase=None):
     """До первой rollout mutation проверяет genuine composite receipt, cluster/Jobs и exact target catalog."""
+    require_web_only_target(resources)
     if isinstance(receipt, dict) and receipt.get('origin') == completion.ADOPTION_ORIGIN:
         from bootstrap_migration_rollout import verify_apply as verify_adoption
         return verify_adoption(state, resources, receipt, adoption_dossier, adoption_phase)

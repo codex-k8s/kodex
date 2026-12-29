@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
 )
 
@@ -166,7 +167,8 @@ func modelCatalogStatusView(status *cp.ProviderModelCatalogStatus, accountScoped
 // effort и согласованность available/blocker, затем копирует публичные срезы. Доступность каталога
 // не объявляется успешным исполнением провайдера.
 func modelCapabilityView(model *cp.ModelCapability) (generated.ModelCapability, bool) {
-	if model == nil || !boundedModelText(model.Id, 160) || !modelProviderKey.MatchString(model.ProviderDefinitionKey) || len(model.ReasoningEfforts) > 16 || len(model.ReadinessBlockers) > 16 {
+	if model == nil || !runtimecontract.ValidModelCharacteristics(model.ContextWindowTokens, model.MaximumOutputTokens, model.InputModalities, model.OutputModalities) ||
+		!boundedModelText(model.Id, 160) || !modelProviderKey.MatchString(model.ProviderDefinitionKey) || len(model.ReasoningEfforts) > 16 || len(model.ReadinessBlockers) > 16 {
 		return generated.ModelCapability{}, false
 	}
 	for _, values := range [][]string{model.ReasoningEfforts, model.EligibleProviderAccountRefs, model.ReadinessBlockers} {
@@ -200,6 +202,8 @@ func modelCapabilityView(model *cp.ModelCapability) (generated.ModelCapability, 
 		return generated.ModelCapability{}, false
 	}
 	return generated.ModelCapability{Id: model.Id, ProviderDefinitionKey: model.ProviderDefinitionKey,
+		ContextWindowTokens: model.ContextWindowTokens, MaximumOutputTokens: model.MaximumOutputTokens,
+		InputModalities: observedModalities(model.InputModalities), OutputModalities: observedModalities(model.OutputModalities),
 		ReasoningEfforts: append([]string{}, model.ReasoningEfforts...), DefaultReasoningEffort: model.DefaultReasoningEffort,
 		Available: model.Available, EligibleProviderAccountRefs: append([]string{}, model.EligibleProviderAccountRefs...),
 		ReadinessBlockers: append([]string{}, model.ReadinessBlockers...)}, true
@@ -211,4 +215,14 @@ func modelCapabilityView(model *cp.ModelCapability) (generated.ModelCapability, 
 // Текст сохраняется точно, без обрезки пробелов и нормализации.
 func boundedModelText(value string, limit int) bool {
 	return value != "" && len(value) <= limit && utf8.ValidString(value) && !strings.ContainsAny(value, "\x00\r\n")
+}
+
+// observedModalities omits absent provider metadata and detaches the public slice from the RPC response.
+// observedModalities пропускает отсутствующие характеристики и отделяет публичный список от ответа RPC.
+func observedModalities(values []string) *[]string {
+	if len(values) == 0 {
+		return nil
+	}
+	items := slices.Clone(values)
+	return &items
 }

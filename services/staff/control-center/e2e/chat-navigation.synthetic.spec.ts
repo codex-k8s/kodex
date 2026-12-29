@@ -1,7 +1,14 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { unzipSync } from "fflate";
+import { approveTestDeliveries } from "./fixtures/mattermost-approval";
+import { grantOperations } from "./fixtures/grant-wizard";
+import { chatRoomScenario, chatRoomSendDenial } from "./chat-room-scenarios";
 import {
   expect,
   test,
   type BrowserContext,
+  type Page,
   type WebSocketRoute,
 } from "@playwright/test";
 import type {
@@ -15,6 +22,7 @@ import type {
   ChatPinIdentity,
   ChatPinPage,
   LogicalWork,
+  OwnerGate,
   Project,
   Run,
   RunEvent,
@@ -38,6 +46,7 @@ import {
 import {
   forwardSyntheticStaticRequest,
   handleSyntheticRuntimeRequest,
+  syntheticRuntimeConfig,
 } from "./synthetic-runtime-route";
 
 const assistant: SystemAssistant = {
@@ -471,6 +480,7 @@ async function installChatNavigationFixture(
     state: "SUCCEEDED",
     nextActions: ["OPEN", "ADD_TURN"],
   };
+  const deliveryGates: OwnerGate[] = [];
   const continuationGraph: RunGraph = {
     runRef: continuationRun.ref,
     revision: 1,
@@ -1007,7 +1017,9 @@ async function installChatNavigationFixture(
           {
             catalog: {
               runs: runs.map(({ run }) => run),
-              gates: [],
+              gates: deliveryGates.filter(
+                (g) => !input.projectRef || g.projectRef === input.projectRef,
+              ),
               gatesPage: {},
             },
           },
@@ -1070,6 +1082,9 @@ async function installChatNavigationFixture(
   });
   return {
     unexpected,
+    deliveryGates,
+    continuationRun,
+    continuationGraph,
     launches,
     sentMessages,
     continuedTurns,
@@ -2042,17 +2057,11 @@ test("продолжение из чата отправляет только в�
   expect(unexpected).toEqual([]);
 });
 
-test("файл и папка открываются в чате без потери черновика и маршрута", async ({
-  context,
-  page,
-}) => {
-  const { unexpected } = await installChatNavigationFixture(
-    context,
-    "ACTIVITY",
-  );
+async function installResultFile(page: Page, folderPath?: string) {
   const artifact: Artifact = {
     ref: "art_fixture_123456",
     currentRevisionRef: "rev_fixture_123456",
+    folderPath,
     fileName: "Отчёт.txt",
     mediaType: "text/plain",
     source: "AGENT_RESULT",
@@ -2066,7 +2075,7 @@ test("файл и папка открываются в чате без поте�
     version: 1,
     revision: 1,
     lifecycleState: "ACTIVE",
-    digest: "sha256:" + "a".repeat(64),
+    digest: "sha256:" + createHash("sha256").update("Text").digest("hex"),
     createdAt: priorRun.createdAt,
     nextActions: ["DOWNLOAD"],
   };
@@ -2096,6 +2105,135 @@ test("файл и папка открываются в чате без поте�
   await page.route(`**/artifacts/${artifact.ref}`, async (route) =>
     route.fulfill({ json: artifact }),
   );
+  return { artifact, errorMessages };
+}
+
+test("ZIP из чата повторно проверяет права на файлы перед сохранением", async ({
+  context,
+  page,
+}) => {
+  const { unexpected } = await installChatNavigationFixture(
+    context,
+    "ACTIVITY",
+  );
+  const { artifact, errorMessages } = await installResultFile(page, "Смета");
+  // В WebKit активация живёт чуть дольше обычного таймаута стенда (10 с).
+  // Отделяем проверку истечения жеста от отказа по таймауту запроса.
+  await page.route("**/config/runtime-config.json", (route) =>
+    route.fulfill({
+      json: { ...syntheticRuntimeConfig(), requestTimeoutMs: 25000 },
+    }),
+  );
+  const folder = `/projects/${alpha.project.ref}/runs/${priorRun.ref}/workspace/results/dir:Смета`;
+  let allowed = true;
+  let checks = 0;
+  let reads = 0;
+  const saved: string[] = [];
+  page.on("download", (item) => saved.push(item.suggestedFilename()));
+  await page.route(
+    `**/artifacts/${artifact.ref}/revisions/*/content?*`,
+    async (route) => {
+      reads++;
+      await route.fulfill({ body: "Text", contentType: "text/plain" });
+    },
+  );
+  await page.route("**/vfs/nodes?*", async (route) => {
+    expect(new URL(route.request().url()).searchParams.get("path")).toBe(
+      folder,
+    );
+    checks++;
+    if (!allowed)
+      return route.fulfill({
+        status: 403,
+        json: { code: "FORBIDDEN", status: 403 },
+      });
+    if (checks === 4) {
+      // Целенаправленно отвечаем уже после окончания активации от нажатия кнопки.
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            // Каждый новый вызов evaluate сам может активировать вкладку.
+            const end = performance.now() + 15000;
+            const timer = window.setInterval(() => {
+              if (!navigator.userActivation.isActive) {
+                clearInterval(timer);
+                resolve();
+              } else if (performance.now() > end) {
+                clearInterval(timer);
+                reject(new Error("Transient activation did not expire"));
+              }
+            }, 100);
+          }),
+      );
+    }
+    return route.fulfill({
+      json: {
+        total: 1,
+        nextPageToken: "",
+        items: [
+          {
+            ...artifact,
+            entityRef: artifact.ref,
+            name: artifact.fileName,
+            parentPath: folder,
+            path: folder + "/" + artifact.ref,
+            directory: false,
+            selectable: true,
+            selectionReason: "AVAILABLE",
+            kind: "RESULT",
+            resourceKind: "ARTIFACT",
+            revisionRef: artifact.currentRevisionRef,
+          },
+        ],
+      },
+    });
+  });
+  await page.goto(`/projects/${alpha.project.ref}/runs/${priorRun.ref}?chat=1`);
+  const prepare = page.getByRole("button", {
+    name: "Скачать папку «Смета» в ZIP",
+  });
+  const modal = page.getByRole("dialog", { name: "Файл готов к скачиванию" });
+  const confirm = modal.getByRole("button", { name: "Скачать", exact: true });
+  await prepare.click();
+  await expect(confirm).toBeVisible();
+  allowed = false;
+  await confirm.click();
+  await expect.poll(() => checks).toBe(2);
+  await expect(prepare).toBeVisible();
+  expect(saved).toEqual([]);
+  allowed = true;
+  await prepare.click();
+  await expect(confirm).toBeVisible();
+  // Опрос локатора во время запроса сам продлевает активацию в Chromium.
+  const verified = page.waitForResponse("**/vfs/nodes?*");
+  await confirm.click();
+  await (await verified).finished();
+  const save = modal.getByRole("button", { name: "Сохранить сейчас" });
+  await expect(save).toBeVisible({ timeout: 20000 });
+  expect(saved).toEqual([]);
+  const next = page.waitForEvent("download");
+  await save.click();
+  const result = await next;
+  expect(saved).toEqual(["Смета.zip"]);
+  expect(checks).toBe(4);
+  expect(reads).toBe(2);
+  const bytes = await readFile(await result.path());
+  expect(new TextDecoder().decode(unzipSync(bytes)["Смета/Отчёт.txt"])).toBe(
+    "Text",
+  );
+  expect(errorMessages).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test("файл и папка открываются в чате без потери черновика и маршрута", async ({
+  context,
+  page,
+}) => {
+  const { unexpected } = await installChatNavigationFixture(
+    context,
+    "ACTIVITY",
+  );
+  const { artifact, errorMessages } = await installResultFile(page);
   await page.route(
     `**/artifacts/${artifact.ref}/revisions/*/content?*`,
     async (route) => route.fulfill({ body: "Text", contentType: "text/plain" }),
@@ -3088,3 +3226,308 @@ test("после потери подтверждения записи черно
   await expect(input).toHaveValue(text);
   expect([...continuedTurns, ...sentMessages, ...launches]).toEqual([]);
 });
+
+for (const status of [403, 404] as const) {
+  test(`Общая беседа после отказа отправки ${String(status)} сохраняет черновик до проверки доступа`, async ({
+    context,
+    page,
+  }) => {
+    const { unexpected } = await installChatNavigationFixture(context);
+    await chatRoomSendDenial(
+      page,
+      status,
+      coordinator,
+      bootstrap.currentUser.ref,
+    );
+    expect(unexpected).toEqual([]);
+  });
+}
+
+for (const width of [1440, 390, 320]) {
+  test(`Общая беседа при ширине ${String(width)} проверяет галерею, адресатов, повтор и отзыв`, async ({
+    context,
+    page,
+  }) => {
+    const { unexpected } = await installChatNavigationFixture(context);
+    let memberBootstrap = false;
+    if (width === 1440) {
+      // После смены роли права на проект сохранились. Повторный вход загружает
+      // полномочия участника до создания комнаты из общего списка чатов.
+      await page.goto("/");
+      await expect(page.locator("#primary-navigation")).toBeVisible();
+      await page.route("**/api/v1/bootstrap", (route) => {
+        memberBootstrap = true;
+        return route.fulfill({
+          json: { ...bootstrap, platformRole: "MEMBER" },
+          headers: { ETag: '"1"' },
+        });
+      });
+    }
+    await chatRoomScenario(page, width, coordinator, bootstrap.currentUser.ref);
+    if (width === 1440) expect(memberBootstrap).toBe(true);
+    expect(unexpected).toEqual([]);
+  });
+}
+
+test("решения о доставке подтверждаются раздельно, повторное открытие показывает только действующий сбой", async ({
+  page,
+  context,
+}) => {
+  const {
+    unexpected,
+    deliveryGates: gates,
+    continuationRun: run,
+    continuationGraph: graph,
+  } = await installChatNavigationFixture(context, "CONTINUATION");
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  const deliveries = [
+    ["Основное подключение", grantOperations["mattermost.notifications"]],
+    ["Основное подключение", grantOperations["mattermost.result_mirror"]],
+    ["Проверка отказа", grantOperations["mattermost.notifications"]],
+  ] as const;
+  const channel = "shipment";
+  run.title = "Заказ 347. Подготовь отчёт.";
+  gates.push(
+    ...deliveries.map<OwnerGate>(([name, capability], index) => ({
+      ref: `gate_mm_${String(index)}`,
+      scopeKind: "PROJECT",
+      organizationRef: bootstrap.organizationRef,
+      projectRef: alpha.project.ref,
+      runRef: run.ref,
+      nodeRef: `node_mm_${String(index)}`,
+      version: 1,
+      title: "i18n:INTERACTION_DELIVERY_GATE_TITLE",
+      contextSummary: [
+        name,
+        channel,
+        capability,
+        run.title,
+        "Расчёт готов",
+      ].join("\n"),
+      consequencesSummary: "i18n:INTERACTION_DELIVERY_GATE_PROMPT",
+      requestedBy: bootstrap.currentUser,
+      allowedDecisions: ["APPROVE", "REJECT", "CANCEL"],
+      state: "OPEN",
+      openedAt: run.createdAt,
+      decisionConsequences: [],
+      nextActions: ["RESOLVE_GATE"],
+    })),
+  );
+  const writes: string[] = [];
+  await page.route("**/api/v1/owner-gates**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/v1/owner-gates" && request.method() === "GET") {
+      const query = new URL(request.url()).searchParams;
+      const open = query.has("states")
+        ? gates.filter((g) => g.state === "OPEN")
+        : gates;
+      return route.fulfill({
+        json: {
+          items: open.slice(0, Number(query.get("pageSize") ?? 100)),
+          total: open.length,
+        },
+      });
+    }
+    const gate = gates.find(
+      (g) => path === `/api/v1/owner-gates/${g.ref}/resolution`,
+    );
+    if (!gate) return route.fallback();
+    expect(request.method()).toBe("POST");
+    expect(request.headers()["if-match"]).toBe('"1"');
+    expect(request.postDataJSON()).toMatchObject({ decision: "APPROVE" });
+    expect(gate.state).toBe("OPEN");
+    writes.push(gate.ref);
+    gate.state = "APPROVED";
+    gate.version++;
+    gate.nextActions = [];
+    gate.decision = "APPROVE";
+    await route.fulfill({ json: { gate, run, graph } });
+  });
+  const path = `/projects/${alpha.project.ref}/runs/${run.ref}`;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(path);
+  await expect(page.locator(".run-workspace-toolbar")).toBeVisible();
+  await expect(
+    approveTestDeliveries(
+      page,
+      alpha.project.ref,
+      run.ref,
+      run.title,
+      "another-channel",
+      deliveries,
+    ),
+  ).rejects.toThrow("Unexpected delivery approval scope");
+  expect(writes).toEqual([]);
+  await approveTestDeliveries(
+    page,
+    alpha.project.ref,
+    run.ref,
+    run.title,
+    channel,
+    deliveries,
+  );
+  expect(writes).toEqual(gates.map((g) => g.ref));
+  const failure = {
+    ref: "idl_delivery",
+    runRef: run.ref,
+    category: "OPTIONAL_INTERACTION_DELIVERY",
+    state: "OPEN",
+    severity: "ERROR",
+    coreAffected: false,
+    createdAt: run.createdAt,
+    safeSummary: "i18n:INTERACTION_DELIVERY_OUTCOME_UNKNOWN",
+    safeNextStep: "i18n:INTERACTION_DELIVERY_RECONCILIATION_REQUIRED",
+  } as const;
+  run.incidents = [failure];
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 840 });
+    await page.goto(width === 390 ? path + "?chat=1" : path);
+    const notice = page.locator(".delivery-notices");
+    await expect(notice).toBeVisible();
+    await expect(notice).toContainText("Исход доставки неизвестен");
+    await expect(notice).toContainText("Требуется сверить исход доставки");
+    await expect(notice).toContainText("Запуск завершён успешно.");
+    expect(
+      await notice.evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth &&
+          el.getBoundingClientRect().right <= window.innerWidth,
+      ),
+    ).toBe(true);
+  }
+  run.incidents = [{ ...failure, state: "RESOLVED" }];
+  await page.reload();
+  await expect(page.locator(".run-page-body")).toBeVisible();
+  await expect(page.locator(".delivery-notices")).toHaveCount(0);
+  expect(writes).toHaveLength(3);
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+for (const { status, code, reason, error } of [
+  {
+    status: 403,
+    code: "FORBIDDEN",
+    reason: "доступ к проекту закрыт",
+    error: "У вас нет полномочий для этого действия.",
+  },
+  {
+    status: 404,
+    code: "NOT_FOUND",
+    reason: "запуск удалён",
+    error: "Объект не найден или больше недоступен.",
+  },
+]) {
+  test(`Переход из ответа по ссылке после изменения доступа — ${reason}`, async ({
+    page,
+    context,
+  }) => {
+    const { unexpected, launches, continuedTurns, sentMessages } =
+      await installChatNavigationFixture(context, "CONTINUATION");
+    const source = { ...alpha.run, state: "SUCCEEDED" } satisfies Run;
+    const target = {
+      ...beta.run,
+      state: "SUCCEEDED",
+      title: beta.run.title.trim(),
+    } satisfies Run;
+    const targetPath = `/projects/${beta.project.ref}/runs/${target.ref}?chat=1`;
+    const address = "https://kodex.test" + targetPath;
+    const label =
+      status === 403 ? "Открыть исходный запуск" : "Исходный расчёт";
+    const original = "Согласовано девяносто семь палет";
+    const message =
+      status === 403 ? `Расчёт: ${address}.` : `[Исходный расчёт](${address}).`;
+    // Строка каталога приходит и после отзыва, но не подтверждает доступ к запуску.
+    let denied = false;
+    let release!: () => void;
+    const response = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let checked = false;
+    for (const [run, text] of [
+      [source, message],
+      [target, original],
+    ] as const) {
+      const node = activityNode(run, "Аналитик");
+      const graph: RunGraph = {
+        runRef: run.ref,
+        revision: 1,
+        sequence: 1,
+        nodes: [node],
+        edges: [],
+      };
+      const root = `/api/v1/runs/${run.ref}`;
+      const reads = new Map<string, unknown>([
+        [root, run],
+        [root + "/graph", { run, graph }],
+        [
+          root + "/events",
+          { complete: true, items: [activityEvent(run, node, text)] },
+        ],
+        [root + "/messages", { items: [] }],
+      ]);
+      await page.route(
+        (url) => reads.has(url.pathname),
+        async (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
+          const key = new URL(route.request().url()).pathname;
+          if (denied && run === target) {
+            if (key === root + "/graph") {
+              checked = true;
+              await response;
+            }
+            return route.fulfill({
+              status,
+              json: { code, status, retryable: false },
+            });
+          }
+          return route.fulfill({ json: reads.get(key) });
+        },
+      );
+    }
+    await page.goto(`/projects/${alpha.project.ref}/runs/${source.ref}?chat=1`);
+    const link = page.getByRole("link", { name: label, exact: true });
+    await expect(link).toHaveAttribute("href", targetPath);
+    await link.press("Enter");
+    await expect(page).toHaveURL(targetPath);
+    expect(unexpected).toEqual([]);
+    await expect(page.getByText(original, { exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(link).toBeVisible();
+    denied = true;
+    const files = page.getByRole("button", { name: "Файлы чата" });
+    const main = page.getByRole("main");
+    try {
+      await link.press("Enter");
+      await expect(page).toHaveURL(targetPath);
+      await expect.poll(() => checked).toBe(true);
+      await expect(main).toBeVisible();
+      await expect(main).not.toContainText(target.title);
+      await expect(files).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(
+      page.getByRole("alert").filter({ hasText: error }),
+    ).toBeVisible();
+    await expect(main).not.toContainText(original);
+    await expect(
+      page
+        .getByRole("navigation", { name: "Чаты" })
+        .getByRole("link", { name: /Работа Бета/ }),
+    ).toHaveCount(0);
+    await expect(main).not.toContainText(target.title);
+    await expect(files).toHaveCount(0);
+    expect([
+      ...unexpected,
+      ...launches,
+      ...continuedTurns,
+      ...sentMessages,
+    ]).toEqual([]);
+  });
+}

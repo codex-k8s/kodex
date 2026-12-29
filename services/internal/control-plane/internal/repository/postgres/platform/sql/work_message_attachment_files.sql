@@ -27,6 +27,7 @@ WHERE attachment_set.organization_id=@organization_id::uuid AND attachment_set.p
       target.kind,target.id,target.project_id,target.owner_id,target.related_ids,statement_timestamp(),false)
   AND control_plane.catalog_resource_visible(attachment_set.organization_id,attachment_set.created_by,'artifact.download',
       target.kind,target.id,target.project_id,target.owner_id,target.related_ids,statement_timestamp(),false)
+  AND control_plane.private_file_origin_allowed(attachment_set.organization_id,attachment_set.created_by,artifact.id)
   AND control_plane.catalog_resource_visible(attachment_set.organization_id,attachment_set.created_by,'artifact.bind',
       target.kind,target.id,target.project_id,target.owner_id,target.related_ids,statement_timestamp(),false)
   AND control_plane.runtime_vfs_file_visible(@agent_id::uuid,artifact.id,artifact.revision_id)

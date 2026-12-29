@@ -14,7 +14,10 @@ import type { IntegrationConnection } from "@/shared/api/generated/openapi/types
 const read = vi.hoisted(() =>
   vi.fn(() => Promise.resolve({ items: [], nextPageToken: "" })),
 );
+const hash = vi.hoisted(() => vi.fn<(id: string) => Promise<string>>());
 vi.mock("../interaction-identities", () => ({
+  mattermostUserDigest: hash,
+  validMattermostUserID: (id: string) => id.length === 26,
   readInteractionIdentities: read,
   validIdentityInput: () => false,
   createInteractionIdentity: vi.fn(),
@@ -44,7 +47,9 @@ it("обновление того же подключения сохраняет
   let state!: {
     openCreate(): void;
     createOpen: Ref<boolean>;
-    input: { subjectRef: string };
+    input: { subjectRef: string; externalUserDigest: string };
+    mattermostID: Ref<string>;
+    digestFailed: Ref<boolean>;
   };
   const setup = (
     Panel as unknown as {
@@ -83,10 +88,44 @@ it("обновление того же подключения сохраняет
     expect(state.createOpen.value).toBe(true);
     expect(state.input.subjectRef).toBe("user_selected");
     expect(read).toHaveBeenCalledTimes(1);
+    let resolveOld!: (value: string) => void;
+    hash
+      .mockReturnValueOnce(
+        new Promise<string>((resolve) => {
+          resolveOld = resolve;
+        }),
+      )
+      .mockResolvedValueOnce("b".repeat(64));
+    state.mattermostID.value = "a".repeat(26);
+    state.mattermostID.value = "b".repeat(26);
+    await nextTick();
+    resolveOld("a".repeat(64));
+    await nextTick();
+    expect(state.input.externalUserDigest).toBe("b".repeat(64));
+    state.mattermostID.value = "bad-id";
+    expect(state.input.externalUserDigest).toBe("");
+    hash.mockRejectedValueOnce(new Error("Unavailable"));
+    state.mattermostID.value = "c".repeat(26);
+    await nextTick();
+    expect(state.digestFailed.value).toBe(true);
+    state.createOpen.value = false;
+    expect(state.mattermostID.value).toBe("");
+    expect(state.digestFailed.value).toBe(false);
+    state.openCreate();
+    hash.mockReturnValueOnce(
+      new Promise<string>((resolve) => {
+        resolveOld = resolve;
+      }),
+    );
+    state.mattermostID.value = "d".repeat(26);
     props.connection = { ...connection, version: 4 };
     await nextTick();
     expect(state.createOpen.value).toBe(false);
     expect(read).toHaveBeenCalledTimes(2);
+    resolveOld("d".repeat(64));
+    await nextTick();
+    expect(state.input.externalUserDigest).toBe("");
+    expect(state.mattermostID.value).toBe("");
   } finally {
     app.unmount();
   }

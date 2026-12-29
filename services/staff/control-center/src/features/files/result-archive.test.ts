@@ -97,7 +97,11 @@ describe("Выдача каталога из чата", () => {
         data: new Blob([new Uint8Array([0, 255])]),
       } as never)
       .mockResolvedValueOnce({ data: new Blob(["42"]) } as never);
-    const body = await resultArchive(folder, new AbortController().signal);
+    const { body, verify } = await resultArchive(
+      folder,
+      new AbortController().signal,
+    );
+    await verify(new AbortController().signal);
     expect(download.mock.calls.map(([r]) => r.path.revisionRef)).toEqual([
       "arv_1",
       "arv_2",
@@ -107,6 +111,33 @@ describe("Выдача каталога из чата", () => {
       "Ответ #1/Документы/result.md": new Uint8Array([52, 50]),
     });
   });
+  it.each([
+    { revisionRef: "arv_changed" },
+    { name: "changed.txt" },
+    { digest: "sha256:" + "f".repeat(64) },
+    { scanState: "QUARANTINED" as const },
+    { nextActions: [] },
+  ])(
+    "не отдаёт готовый архив при изменении доступа или версии %j",
+    async (change) => {
+      const file = node(folder.path, "Отчёт.txt");
+      page
+        .mockReset()
+        .mockResolvedValue({ items: [file], total: 1, nextPageToken: "" });
+      download
+        .mockReset()
+        .mockResolvedValueOnce({ data: new Blob(["42"]) } as never);
+      const signal = new AbortController().signal;
+      const archive = await resultArchive(folder, signal);
+      page.mockResolvedValue({
+        items: [{ ...file, ...change }],
+        total: 1,
+        nextPageToken: "",
+      });
+      await expect(archive.verify(signal)).rejects.toThrow();
+      expect(download).toHaveBeenCalledTimes(1);
+    },
+  );
   it.each([
     { name: ".." },
     { name: "../файл" },

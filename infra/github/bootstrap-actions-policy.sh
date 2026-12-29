@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+export -n GH_TOKEN
+export GH_HOST=github.com
+unset GITHUB_TOKEN KODEX_GITHUB_OWNER_PAT KODEX_GITHUB_ARC_TOKEN
 
 fail() { printf 'GitHub Actions policy bootstrap failed: %s\n' "$*" >&2; exit 1; }
 usage() {
@@ -33,25 +36,26 @@ command -v gh >/dev/null 2>&1 || fail "gh is required"
 command -v jq >/dev/null 2>&1 || fail "jq is required"
 [[ -n "${GH_TOKEN:-}" ]] || fail "GH_TOKEN is required"
 
+github_api() { GH_TOKEN="$GH_TOKEN" gh api "$@"; }
+
 repository=codex-k8s/kodex
 temporary_directory=$(mktemp -d)
 trap 'rm -rf -- "$temporary_directory"' EXIT
-gh api "repos/$repository" >"$temporary_directory/repository.json"
+github_api "repos/$repository" >"$temporary_directory/repository.json"
 jq -e '.id | type == "number" and . > 0' "$temporary_directory/repository.json" >/dev/null ||
   fail "repository ID readback is invalid"
 jq -e '.permissions.admin == true' "$temporary_directory/repository.json" >/dev/null ||
   fail "authenticated owner lacks repository administration"
-authenticated_owner_actor_id=$(gh api user --jq '.id')
+authenticated_owner_actor_id=$(github_api user --jq '.id')
 [[ "$authenticated_owner_actor_id" =~ ^[1-9][0-9]*$ ]] || fail "authenticated owner actor ID is invalid"
 [[ "$(<"$build_owner_actor_file")" == "$authenticated_owner_actor_id" &&
    "$(<"$deploy_owner_actor_file")" == "$authenticated_owner_actor_id" ]] ||
   fail "owner actor ID files differ from the authenticated GitHub API actor"
-workflow_sha=$(<"$workflow_sha_file")
 
 wait_variable_readback() {
   local endpoint=$1 variable_name=$2 expected_value=$3 output_file=$4 attempt=1
   while ((attempt <= 15)); do
-    if gh api "$endpoint" >"$output_file" 2>/dev/null &&
+    if github_api "$endpoint" >"$output_file" 2>/dev/null &&
       jq -e --arg name "$variable_name" --arg value "$expected_value" \
         '.name == $name and .value == $value' "$output_file" >/dev/null; then
       return 0
@@ -67,16 +71,16 @@ configure_environment() {
   body="$temporary_directory/environment-$environment.json"
   jq -n '{deployment_branch_policy:{protected_branches:false,custom_branch_policies:true}}' >"$body"
   if [[ "$mode" == apply ]]; then
-    gh api --method PUT "repos/$repository/environments/$environment" --input "$body" >/dev/null
+    github_api --method PUT "repos/$repository/environments/$environment" --input "$body" >/dev/null
   fi
-  gh api "repos/$repository/environments/$environment" >"$temporary_directory/environment-readback-$environment.json"
+  github_api "repos/$repository/environments/$environment" >"$temporary_directory/environment-readback-$environment.json"
   jq -e '
     .deployment_branch_policy.custom_branch_policies == true and
     .deployment_branch_policy.protected_branches == false
   ' "$temporary_directory/environment-readback-$environment.json" >/dev/null ||
     fail "environment protection readback mismatch: $environment"
 
-  gh api "repos/$repository/environments/$environment/deployment-branch-policies" \
+  github_api "repos/$repository/environments/$environment/deployment-branch-policies" \
     >"$temporary_directory/branches-$environment.json"
   if [[ "$mode" == apply ]] && ! jq -e '
     (.branch_policies | length) == 1 and
@@ -84,14 +88,14 @@ configure_environment() {
   ' "$temporary_directory/branches-$environment.json" >/dev/null; then
     while IFS= read -r policy_id; do
       [[ "$policy_id" =~ ^[1-9][0-9]*$ ]] || fail "environment branch policy ID is invalid"
-      gh api --method DELETE \
+      github_api --method DELETE \
         "repos/$repository/environments/$environment/deployment-branch-policies/$policy_id" >/dev/null
     done < <(jq -r '.branch_policies[].id' "$temporary_directory/branches-$environment.json")
     branch_body="$temporary_directory/branch-$environment.json"
     jq -n '{name:"main",type:"branch"}' >"$branch_body"
-    gh api --method POST "repos/$repository/environments/$environment/deployment-branch-policies" \
+    github_api --method POST "repos/$repository/environments/$environment/deployment-branch-policies" \
       --input "$branch_body" >/dev/null
-    gh api "repos/$repository/environments/$environment/deployment-branch-policies" \
+    github_api "repos/$repository/environments/$environment/deployment-branch-policies" \
       >"$temporary_directory/branches-$environment.json"
   fi
   jq -e '.branch_policies as $policies | ($policies | length) == 1 and
@@ -106,10 +110,10 @@ configure_repository_variable() {
   body="$temporary_directory/variable-$variable_name.json"
   jq -n --arg name "$variable_name" --arg value "$value" '{name:$name,value:$value}' >"$body"
   if [[ "$mode" == apply ]]; then
-    if gh api "repos/$repository/actions/variables/$variable_name" >/dev/null 2>&1; then
-      gh api --method PATCH "repos/$repository/actions/variables/$variable_name" --input "$body" >/dev/null
+    if github_api "repos/$repository/actions/variables/$variable_name" >/dev/null 2>&1; then
+      github_api --method PATCH "repos/$repository/actions/variables/$variable_name" --input "$body" >/dev/null
     else
-      gh api --method POST "repos/$repository/actions/variables" --input "$body" >/dev/null
+      github_api --method POST "repos/$repository/actions/variables" --input "$body" >/dev/null
     fi
   fi
   wait_variable_readback \
@@ -124,13 +128,13 @@ configure_environment_variable() {
   body="$temporary_directory/environment-variable-$environment-$variable_name.json"
   jq -n --arg name "$variable_name" --arg value "$value" '{name:$name,value:$value}' >"$body"
   if [[ "$mode" == apply ]]; then
-    if gh api "repos/$repository/environments/$environment/variables/$variable_name" \
+    if github_api "repos/$repository/environments/$environment/variables/$variable_name" \
       >/dev/null 2>&1; then
-      gh api --method PATCH \
+      github_api --method PATCH \
         "repos/$repository/environments/$environment/variables/$variable_name" \
         --input "$body" >/dev/null
     else
-      gh api --method POST "repos/$repository/environments/$environment/variables" \
+      github_api --method POST "repos/$repository/environments/$environment/variables" \
         --input "$body" >/dev/null
     fi
   fi
@@ -142,11 +146,11 @@ configure_environment_variable() {
 }
 
 if [[ "$mode" == preflight ]]; then
-  gh api "repos/$repository/environments" >/dev/null
-  gh api "repos/$repository/environments/production-build/variables?per_page=1" >/dev/null
-  gh api "repos/$repository/environments/production/variables?per_page=1" >/dev/null
-  gh api "repos/$repository/actions/runners?per_page=1" >/dev/null
-  gh api "repos/$repository/actions/variables?per_page=1" >/dev/null
+  github_api "repos/$repository/environments" >/dev/null
+  github_api "repos/$repository/environments/production-build/variables?per_page=1" >/dev/null
+  github_api "repos/$repository/environments/production/variables?per_page=1" >/dev/null
+  github_api "repos/$repository/actions/runners?per_page=1" >/dev/null
+  github_api "repos/$repository/actions/variables?per_page=1" >/dev/null
   printf 'GitHub Actions policy bootstrap preflight completed\n'
   exit 0
 fi
@@ -161,15 +165,15 @@ configure_environment_variable production-build KODEX_PRODUCTION_WORKFLOW_SHA \
 configure_environment_variable production KODEX_PRODUCTION_WORKFLOW_SHA \
   "$workflow_sha_file"
 if [[ "$mode" == retire-invalid-registration-variable ]]; then
-  if gh api "repos/$repository/actions/variables/GH_ARC_TOKEN" \
+  if github_api "repos/$repository/actions/variables/GH_ARC_TOKEN" \
     >"$temporary_directory/invalid-registration-variable.json" 2>/dev/null; then
     jq -e '.name == "GH_ARC_TOKEN" and
       (.value | type == "string" and length == 29)' \
       "$temporary_directory/invalid-registration-variable.json" >/dev/null ||
       fail "GH_ARC_TOKEN no longer matches the invalid registration-token contract"
-    gh api --method DELETE "repos/$repository/actions/variables/GH_ARC_TOKEN" >/dev/null
+    github_api --method DELETE "repos/$repository/actions/variables/GH_ARC_TOKEN" >/dev/null
   fi
-  if gh api "repos/$repository/actions/variables/GH_ARC_TOKEN" >/dev/null 2>&1; then
+  if github_api "repos/$repository/actions/variables/GH_ARC_TOKEN" >/dev/null 2>&1; then
     fail "GH_ARC_TOKEN still exists after retirement"
   fi
 fi

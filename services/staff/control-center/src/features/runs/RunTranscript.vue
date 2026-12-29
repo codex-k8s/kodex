@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportViewRef } from "@/shared/api/support-context";
 import { opaqueRefPattern } from "@/shared/ui/safe-summary";
 import {
   integrationOperation,
@@ -14,6 +15,8 @@ import ModelInputInspector from "./ModelInputInspector.vue";
 import { modelInputRequestForItem } from "./model-input";
 import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import {
+  keptTranscriptEnd,
+  scrollTranscriptToEnd,
   restoreTranscriptBookmark,
   useTranscriptScroll,
 } from "./transcript-scroll";
@@ -82,6 +85,7 @@ import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
 import { isExecutionControl, pendingMessage } from "./work-messages";
 
+const supportReadOnly = Boolean(supportViewRef());
 const props = withDefaults(
   defineProps<{
     items: readonly RunActivityItem[];
@@ -657,6 +661,28 @@ function fileReadPage(tool: NonNullable<RunActivityItem["toolCall"]>) {
     details: formatToolCode(value),
   };
 }
+function workflowCatalogFailure(
+  tool: NonNullable<RunActivityItem["toolCall"]>,
+) {
+  if (tool.tool !== "get_workflow_catalog" || tool.state !== "FAILED")
+    return undefined;
+  switch (tool.safeResult) {
+    case "WORKFLOW_CATALOG_ACCESS_UNAVAILABLE":
+    case "WORKFLOW_CATALOG_PIN_CONFLICT":
+    case "WORKFLOW_CATALOG_INPUT_INVALID":
+    case "WORKFLOW_CATALOG_REQUEST_REJECTED":
+    case "WORKFLOW_CATALOG_READ_UNAVAILABLE":
+    case "TOOL_UNAVAILABLE":
+      return [
+        t(`runs.workflowCatalogFailure.${tool.safeResult}`),
+        tool.safeParameters.catalogBlocked === true
+          ? t("runs.workflowCatalogFailure.blocked")
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+  }
+}
 function toolMetadata(tool: NonNullable<RunActivityItem["toolCall"]>) {
   const result = tool.safeResult.trim();
   if (
@@ -980,14 +1006,16 @@ function onScroll(): void {
   // Событие после программной прокрутки может опередить ResizeObserver.
   // Пока смещение не менял читатель, учитываем новый размер строк сверху.
   if (!following.value && !props.embedded) scroll.reconcileScroll(element);
-  following.value = isTranscriptNearBottom(element);
+  const unchanged = keptTranscriptEnd(element);
+  following.value =
+    (following.value && unchanged) || isTranscriptNearBottom(element);
   scroll.remember();
   saveReadingPosition();
 }
 function latest(): void {
   restoreOffset = undefined;
   following.value = true;
-  log.value?.scrollTo({ top: log.value.scrollHeight });
+  if (log.value) scrollTranscriptToEnd(log.value);
   saveReadingPosition();
 }
 function restoreReadingPosition(): boolean {
@@ -1808,6 +1836,7 @@ function time(value: string): string {
                     </ul>
                     <button
                       v-if="
+                        !supportReadOnly &&
                         item.workMessage.mine &&
                         !isExecutionControl(item.workMessage.mode) &&
                         pendingMessage(item.workMessage)
@@ -1821,6 +1850,7 @@ function time(value: string): string {
                     </button>
                     <button
                       v-if="
+                        !supportReadOnly &&
                         item.workMessage.mine &&
                         item.workMessage.text &&
                         item.workMessage.recipients.every(
@@ -1836,6 +1866,7 @@ function time(value: string): string {
                     </button>
                     <button
                       v-if="
+                        !supportReadOnly &&
                         item.workMessage.mine &&
                         item.workMessage.recipients.some(
                           (recipient) =>
@@ -1865,6 +1896,12 @@ function time(value: string): string {
                       aria-hidden="true"
                     >
                       &nbsp;
+                    </p>
+                    <p
+                      v-else-if="workflowCatalogFailure(item.toolCall)"
+                      class="run-transcript__web"
+                    >
+                      {{ workflowCatalogFailure(item.toolCall) }}
                     </p>
                     <p
                       v-else-if="item.toolResult?.activity?.summary"

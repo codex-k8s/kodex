@@ -100,7 +100,7 @@ async function upload(): Promise<void> {
         signal.throwIfAborted();
         row.state = "UPLOADING";
         const artifact = await uploadArtifactItem(target.projectRef, row.file, {
-          ...(target.kind === "PROJECT" ? {} : { folderPath: target.path }),
+          folderPath: target.path,
           signal,
           onProgress() {},
         });

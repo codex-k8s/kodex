@@ -31,6 +31,7 @@ COMPONENTS = ('egress-gateway', 'secret-broker', 'control-plane')
 PLAN_SCHEMA = 'kodex.model-provider-publication-plan/v1'
 RECEIPT_SCHEMA = 'kodex.model-provider-publication/v1'
 PROOF_SCHEMA = 'kodex.model-provider-tls-proof/v1'
+LOCAL_PROOF_SCHEMA = 'kodex.local-model-pins/v1'
 SHA = re.compile(r'[a-f0-9]{64}')
 SOURCE = re.compile(r'[a-f0-9]{40}')
 REGISTRATION_FIELDS = ('schema', 'provider_id', 'base_url', 'api', 'route_kind', 'route_version', 'probe_mode', 'models')
@@ -266,17 +267,18 @@ def validate_append(before, after, request_sha, desired_source):
     return desired[-1], False
 
 
-def operator_proof(path, binding, source, prior_sha, request_sha):
+def operator_proof(path, binding, source, prior_sha, request_sha, *, local=False):
     """Связывает операторское подтверждение проверки TLS с желаемой заявкой и установкой."""
     raw = bootstrap_completion.private_bytes(path, 16384)
     proof = exact_json(raw)
     pins = proof.get('verifiedPins', [])
     require(set(proof) == {'schema', 'sourceSha', 'catalogSha256', 'registrationSha256', 'verifiedPins', *binding} and
-            proof['schema'] == PROOF_SCHEMA and proof['sourceSha'] == source and
+            proof['schema'] == (LOCAL_PROOF_SCHEMA if local else PROOF_SCHEMA) and proof['sourceSha'] == source and
             proof['catalogSha256'] == prior_sha and proof['registrationSha256'] == request_sha and
             all(proof[field] == value for field, value in binding.items()) and isinstance(pins, list) and 1 <= len(pins) <= 32 and
-            all(set(pin) == {'cidr', 'peerCertificateSha256'} and isinstance(pin['cidr'], str) and
-                isinstance(pin['peerCertificateSha256'], str) and SHA.fullmatch(pin['peerCertificateSha256'])
+            all(isinstance(pin.get('cidr'), str) and
+                (set(pin) == {'cidr'} if local else set(pin) == {'cidr', 'peerCertificateSha256'} and
+                 isinstance(pin['peerCertificateSha256'], str) and SHA.fullmatch(pin['peerCertificateSha256']))
                 for pin in pins) and len({pin['cidr'] for pin in pins}) == len(pins), 'PROVIDER_PUBLICATION_TLS_PROOF_INVALID')
     return [pin['cidr'] for pin in pins], digest(raw)
 
@@ -351,7 +353,8 @@ def create_plan(state, source, registration_path, tls_proof, output, request_ref
     stored, _ = read_request(state, postgres, request_ref)
     require(stored['state'] == 'SUBMITTED' and stored['registrationSha256'] == request_sha == digest(request),
             'PROVIDER_PUBLICATION_REQUEST_DRIFT')
-    pins, tls_proof_sha = operator_proof(tls_proof, binding, source, prior_sha, request_sha)
+    pins, tls_proof_sha = operator_proof(tls_proof, binding, source, prior_sha, request_sha,
+                                            local=value['base_url'].startswith('http://'))
     with tempfile.TemporaryDirectory() as work:
         path = Path(work)
         (path / 'request.json').write_bytes(request)
@@ -421,12 +424,18 @@ def load_plan(path, expected, state):
             set(plan['deployments']) == set(COMPONENTS) and type(plan['replay']) is bool,
             'PROVIDER_PUBLICATION_PLAN_INVALID')
     require(target(state) == {field: plan[field] for field in ('clusterUID', 'namespaceUID')}, 'PROVIDER_PUBLICATION_TARGET_DRIFT')
+    target_provider(plan)
+    return plan
+
+
+def target_provider(plan):
+    """Извлекает ровно согласованный маршрут, включая повторную публикацию."""
     raw = plan['catalog']['data']['provider.json']
     require(plan['catalog'] == installer.catalog_configmap(raw), 'PROVIDER_PUBLICATION_PLAN_INVALID')
     configuration = installer.validate_configuration(exact_json(raw))
     matches = [item for item in configuration['providers'] if 'opencode-' + item['provider_id'] == plan['definitionKey']]
     require(len(matches) == 1 and registration(matches[0])[1] == plan['registrationSha256'], 'PROVIDER_PUBLICATION_PLAN_INVALID')
-    return plan
+    return matches[0]
 
 
 def egress_policy_matches(response, desired_catalog, desired_base):
@@ -810,6 +819,8 @@ def require_phase_consumers(state, plan, plan_sha, step, broker_resume):
 def apply_next(state, plan, plan_sha, directory, closed_plan, closed_evidence, readback_only=False, acknowledge_unapplied=False):
     """Выполняет максимум один CAS, а после неизвестного результата допускает только сверку."""
     source_identity(plan['sourceSha'])
+    # Только онлайн-служба сверяет служебные адреса и устанавливает правило для одобренной пары адреса и порта.
+    require(not target_provider(plan)['base_url'].startswith('http://'), 'PROVIDER_PUBLICATION_LOCAL_REQUIRES_ONLINE')
     require(directory.is_absolute() and directory.parent.resolve() == directory.parent,
             'PROVIDER_PUBLICATION_STATE_DIRECTORY_INVALID')
     with state_lock(directory):

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"time"
 
@@ -76,26 +75,25 @@ func initializeEmailProjection(ctx context.Context, repository *platformreposito
 	}
 	raw, err := readBoundedFileLimit(config.EmailConfigurationFile, 24<<20)
 	if err != nil {
-		return nil, errors.New("read email configuration")
+		return nil, startupFailure(stageReadEmailConfiguration, err)
 	}
 	if _, err := repository.InitializeEmailConfiguration(ctx, raw); err != nil {
-		return nil, errors.New("initialize email configuration")
+		return nil, startupFailure(stageInitializeEmailProjection, err)
 	}
 	publisher, err := emailprojection.InCluster(config.IntegrationCredentialNamespace, config.KubernetesAPITimeout)
 	if err != nil {
-		return nil, err
+		return nil, startupFailure(stageConstructEmailPublisher, err)
 	}
 	projection := &emailProjection{store: repository, publisher: publisher, interval: config.ReadinessInterval, timeout: config.ReadinessTimeout}
 	projection.delivery, err = newMailboxDelivery(repository, publisher, config.EmailGatewayPolicyDigest)
 	if err != nil {
-		return nil, err
-	}
-	if err := publisher.CheckPublicationAdmission(ctx); err != nil {
-		return nil, err
+		return nil, startupFailure(stageConstructMailboxDelivery, err)
 	}
 	projection.delivery.sourceFile = config.EmailConfigurationFile
+	// With delivery configured, Check already verifies the policy and its binding.
+	// При включённой доставке Check уже сверяет политику и её привязку.
 	if err := projection.Check(ctx); err != nil {
-		return nil, err
+		return nil, startupFailure(stageVerifyEmailAdmission, err)
 	}
 	return projection, nil
 }

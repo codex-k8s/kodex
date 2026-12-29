@@ -4,8 +4,8 @@ title: Локальная проверка типизированных инте
 type: runbook
 status: approved
 owner: qa
-version: 2.1.0
-updated: 2026-08-29
+version: 2.1.1
+updated: 2026-12-29
 ---
 
 # Локальная проверка типизированных интеграций
@@ -17,7 +17,7 @@ updated: 2026-08-29
 Нейтральным provider является `integration-synthetic` из
 `deploy/k8s/base/integration-synthetic`. Он устанавливается только локальным
 overlay `deploy/k8s/overlays/local/integration-synthetic` и не входит в
-production profiles. Отдельного standalone API с собственными approval,
+поставку `web-only`. Отдельного standalone API с собственными approval,
 idempotency или retry semantics нет: такие проверки обязаны проходить через
 авторитетные lifecycle Kodex и Human Gate.
 
@@ -47,7 +47,7 @@ idempotency или retry semantics нет: такие проверки обяз�
 
 Команда запускает Go race tests fixture/adapter, рендерит local Kustomize,
 проверяет security context, resources, exact ingress и отсутствие synthetic
-provider в production profiles. Внутри неё отдельный black-box entrypoint
+provider в манифестах `web-only`. Внутри неё отдельный black-box entrypoint
 собирает и запускает реальный fixture binary только на `127.0.0.1`, проверяет
 health/readback, CRUD, exact replay, retryable/terminal classification и всегда
 останавливает процесс с удалением временных файлов:
