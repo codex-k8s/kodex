@@ -202,7 +202,7 @@ namespace=kodex-system
 context=synthetic
 render_file=/synthetic/not-opened
 yq(){ printf '%s\n' "$script_name"; }
-kubectl(){ printf 'query\n' >>"$test_calls"; return 1; }
+kubectl(){ printf 'query\n' >>"$test_calls"; [[ "$*" == *" --ignore-not-found -o json" ]]; }
 '''
         for mode in ('upgrade', 'apply'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
@@ -250,7 +250,7 @@ namespace=kodex-system
 context=synthetic
 render_file=/synthetic/not-opened
 yq(){ printf '%s\n' internal-rpc-authority-publisher-target-registry; }
-kubectl(){ printf '%s\n' "${3:-}" >>"$test_calls"; return 1; }
+kubectl(){ printf '%s\n' "${3:-}" >>"$test_calls"; [[ "$*" == *" --ignore-not-found -o json" ]]; }
 '''
         with tempfile.TemporaryDirectory() as directory:
             calls = Path(directory)/'calls'
@@ -335,6 +335,75 @@ kubectl(){
                 capture_output=True,text=True,timeout=5)
             self.assertNotEqual(result.returncode,0)
             self.assertIn('assistant readback transport is invalid',result.stderr)
+
+    def test_release_reconciliation_distinguishes_denied_and_absent(self):
+        sections = (('reconcile_immutable_configmaps', 'prune_role_environment_configmaps'),
+                    ('reconcile_image_admission_policy_parameters', 'wait_trust_material'),
+                    ('public_tls_descendant_count', 'defer_public_tls'))
+        functions = '\n'.join(TEXT[TEXT.index(start+'() {'):TEXT.index(end+'() {')] for start, end in sections)
+        setup = r'''
+set -euo pipefail
+context=fixture
+namespace=kodex-system
+profile_mode=
+public_certificate_name=fixture
+fail(){ printf '%s\n' "$*" >&2; exit 42; }
+kubectl(){
+  case "$*" in
+    *" delete "*) printf 'deleted\n' >>"$HOME/calls"; return 0 ;;
+    *" get validatingadmissionpolicybinding."*)
+      if [[ -e "$HOME/calls" ]]; then kind=readback; else kind=binding; fi ;;
+    *" get customresourcedefinition/"*) kind=crd ;;
+    *" get imageadmissionpolicyparameters."*) kind=parameter ;;
+    *" get configmap/"*) kind=configmap ;;
+    *" get certificate/"*) kind=certificate ;;
+    *" get certificaterequests."*) kind=descendants ;;
+    *) exit 91 ;;
+  esac
+  if [[ "$denied" == "$kind" ]]; then
+    printf 'private diagnostic\n' >&2
+    [[ "$kind" != descendants ]] || printf '{"items":[]}\n'
+    return 1
+  fi
+  if [[ "$kind" == binding && "$denied" != bootstrap ]]; then cat "$HOME/binding"; return 0; fi
+  if [[ "$kind" == crd && "$denied" != missing_crd || "$kind" == parameter && "$denied" == active ]]; then
+    printf '%s\n' "$kind"
+    return 0
+  fi
+  if [[ "$kind" == descendants ]]; then printf '{"items":[]}\n'; return 0; fi
+  [[ " $* " == *' --ignore-not-found '* ]] || return 1
+}
+'''
+        checks = {
+            'reconcile_immutable_configmaps': ('configmap',),
+            'reconcile_image_admission_policy_parameters': ('parameter',),
+            'prepare_image_admission_preflight': ('binding', 'parameter', 'crd', 'readback'),
+            'retire_owner_managed_public_certificate': ('certificate', 'descendants'),
+            'verify_public_tls_deferred': ('certificate', 'descendants'),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binding = dict(apiVersion='admissionregistration.k8s.io/v1', kind='ValidatingAdmissionPolicyBinding',
+                           metadata=dict(name='kodex-image-admission-controller-jobs'), spec=dict(matchResources={}))
+            (root/'binding').write_text(json.dumps(binding))
+            (root/'render').write_text(yaml.safe_dump_all([binding, dict(kind='ConfigMap', immutable=True,
+                metadata=dict(namespace='kodex-system', name='synthetic'))]))
+            for name, failures in checks.items():
+                valid = ('bootstrap', 'upgrade') if name.startswith('reconcile_') else ('bootstrap',)
+                if name == 'prepare_image_admission_preflight':
+                    valid += ('stale', 'missing_crd', 'active')
+                for scenario in (*failures, *valid):
+                    with self.subTest(name=name, scenario=scenario):
+                        calls = root/'calls'
+                        calls.unlink(missing_ok=True)
+                        result = subprocess.run(['bash'], input=setup + functions + '\n' + name + '\n',
+                            env=dict(HOME=directory, PATH=os.environ['PATH'], denied=scenario,
+                                     render_file=str(root/'render'), mode='upgrade' if scenario == 'upgrade' else 'apply'),
+                            text=True, capture_output=True, timeout=5)
+                        self.assertEqual(calls.exists(), name == 'prepare_image_admission_preflight'
+                                         and scenario in ('readback', 'stale', 'missing_crd'))
+                        self.assertEqual(result.returncode, 42 if scenario in failures else 0, result.stderr)
+                        self.assertNotIn('private diagnostic', result.stderr)
 
     def test_release_seed_requires_confirmed_absence(self):
         functions = TEXT[TEXT.index('ensure_seed_secret() {'):TEXT.index('preflight_recreated_resources() {')]

@@ -463,10 +463,10 @@ reconcile_immutable_configmaps() {
     [[ "$mode" != upgrade || "$name" != internal-rpc-authority-publisher-target-registry ]] || continue
     # Версия рецепта является новой immutable identity; прежнюю историю не удаляем.
     [[ "$mode" != upgrade || ! "$name" =~ ^kodex-materializer-script-[a-f0-9]{24}$ ]] || continue
-    if ! current=$(kubectl --context "$context" -n "$namespace" get \
-      "configmap/$name" -o json 2>/dev/null); then
-      continue
-    fi
+    current=$(kubectl --context "$context" -n "$namespace" get \
+      "configmap/$name" --ignore-not-found -o json 2>/dev/null) ||
+      fail "cannot read immutable ConfigMap: $name"
+    [[ -n "$current" ]] || continue
     expected=$(CONFIGMAP_NAME="$name" yq -o=json -I=0 '
       select(.kind == "ConfigMap" and .metadata.namespace == "kodex-system" and
         .metadata.name == strenv(CONFIGMAP_NAME))
@@ -536,10 +536,10 @@ prune_role_environment_configmaps() {
 
 reconcile_image_admission_policy_parameters() {
   local name=kodex-image-admission-policy current expected current_spec expected_spec
-  if ! current=$(kubectl --context "$context" -n "$namespace" get \
-    "imageadmissionpolicyparameters.supplychain.kodex.dev/$name" -o json 2>/dev/null); then
-    return
-  fi
+  current=$(kubectl --context "$context" -n "$namespace" get \
+    "imageadmissionpolicyparameters.supplychain.kodex.dev/$name" --ignore-not-found -o json 2>/dev/null) ||
+    fail 'cannot read image admission policy parameters'
+  [[ -n "$current" ]] || return 0
   expected=$(PARAMETERS_NAME="$name" yq -o=json -I=0 '
     select(.apiVersion == "supplychain.kodex.dev/v1alpha1" and
       .kind == "ImageAdmissionPolicyParameters" and
@@ -570,15 +570,20 @@ prepare_image_admission_preflight() {
   [[ -z "${profile_mode:-}" ]] || return 0
   local parameters=kodex-image-admission-policy
   local binding=kodex-image-admission-controller-jobs
-  local current expected current_identity expected_identity
-  if kubectl --context "$context" -n "$namespace" get \
-    "imageadmissionpolicyparameters.supplychain.kodex.dev/$parameters" >/dev/null 2>&1; then
-    return
-  fi
-  if ! current=$(kubectl --context "$context" get \
+  local current expected current_identity expected_identity resource
+  current=$(kubectl --context "$context" get \
     "validatingadmissionpolicybinding.admissionregistration.k8s.io/$binding" \
-    -o json 2>/dev/null); then
-    return
+    --ignore-not-found -o json 2>/dev/null) || fail 'cannot read image admission policy binding'
+  [[ -n "$current" ]] || return 0
+  # До первого применения выпуска тип параметров может ещё не существовать.
+  resource=$(kubectl --context "$context" get \
+    customresourcedefinition/imageadmissionpolicyparameters.supplychain.kodex.dev \
+    --ignore-not-found -o name 2>/dev/null) || fail 'cannot verify image admission policy CRD'
+  if [[ -n "$resource" ]]; then
+    resource=$(kubectl --context "$context" -n "$namespace" get \
+      "imageadmissionpolicyparameters.supplychain.kodex.dev/$parameters" \
+      --ignore-not-found -o name 2>/dev/null) || fail 'cannot read image admission policy parameters'
+    [[ -z "$resource" ]] || return 0
   fi
   expected=$(BINDING_NAME="$binding" yq -o=json -I=0 '
     select(.apiVersion == "admissionregistration.k8s.io/v1" and
@@ -601,10 +606,10 @@ prepare_image_admission_preflight() {
   kubectl --context "$context" delete \
     "validatingadmissionpolicybinding.admissionregistration.k8s.io/$binding" \
     --wait=true --timeout=3m >/dev/null
-  if kubectl --context "$context" get \
-    "validatingadmissionpolicybinding.admissionregistration.k8s.io/$binding" >/dev/null 2>&1; then
-    fail 'stale image admission policy binding remains after deletion'
-  fi
+  resource=$(kubectl --context "$context" get \
+    "validatingadmissionpolicybinding.admissionregistration.k8s.io/$binding" \
+    --ignore-not-found -o name 2>/dev/null) || fail 'cannot verify image admission policy binding deletion'
+  [[ -z "$resource" ]] || fail 'stale image admission policy binding remains after deletion'
   printf 'Stale image admission policy binding retired before preflight\n'
 }
 
@@ -636,16 +641,18 @@ wait_trust_material() {
 public_tls_descendant_count() {
   kubectl --context "$context" -n "$namespace" get \
     certificaterequests.cert-manager.io,orders.acme.cert-manager.io,challenges.acme.cert-manager.io \
-    -o json | jq --arg prefix "$public_certificate_name-" '
+    -o json 2>/dev/null | jq -e --arg prefix "$public_certificate_name-" '
       [.items[] | select(.metadata.name | startswith($prefix))] | length
     '
 }
 
 retire_owner_managed_public_certificate() {
   [[ -z "${profile_mode:-}" ]] || fail 'portable TLS repair requires a separate fenced operation'
-  local certificate_json deadline
-  if certificate_json=$(kubectl --context "$context" -n "$namespace" get \
-    "certificate/$public_certificate_name" -o json 2>/dev/null); then
+  local certificate_json deadline count
+  certificate_json=$(kubectl --context "$context" -n "$namespace" get \
+    "certificate/$public_certificate_name" --ignore-not-found -o json 2>/dev/null) ||
+    fail 'cannot read public TLS Certificate'
+  if [[ -n "$certificate_json" ]]; then
     jq -e \
       --arg namespace "$namespace" \
       --arg name "$public_certificate_name" '
@@ -662,18 +669,21 @@ retire_owner_managed_public_certificate() {
   fi
   deadline=$((SECONDS + 180))
   while ((SECONDS < deadline)); do
-    [[ "$(public_tls_descendant_count)" == 0 ]] && return
+    count=$(public_tls_descendant_count) || fail 'cannot read public TLS ACME descendants'
+    [[ "$count" == 0 ]] && return 0
     sleep 2
   done
   fail 'public TLS ACME descendants were not garbage-collected'
 }
 
 verify_public_tls_deferred() {
-  if kubectl --context "$context" -n "$namespace" get \
-    "certificate/$public_certificate_name" >/dev/null 2>&1; then
-    fail 'deferred public TLS Certificate remains active'
-  fi
-  [[ "$(public_tls_descendant_count)" == 0 ]] ||
+  local certificate count
+  certificate=$(kubectl --context "$context" -n "$namespace" get \
+    "certificate/$public_certificate_name" --ignore-not-found -o name 2>/dev/null) ||
+    fail 'cannot read public TLS Certificate'
+  [[ -z "$certificate" ]] || fail 'deferred public TLS Certificate remains active'
+  count=$(public_tls_descendant_count) || fail 'cannot read public TLS ACME descendants'
+  [[ "$count" == 0 ]] ||
     fail 'deferred public TLS ACME descendants remain active'
 }
 
