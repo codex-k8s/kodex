@@ -1817,9 +1817,9 @@ PAIRS = {
                              "test_portable_provider_equivalence.Provider.test_connection_equivalence")),
     "локальные кэши": (RESULT, "Личный профиль Go на временной ФС, отказ, отмена и удаление с сохранением изменившегося файла",
                        (HOSTS + "test_cache",)),
-    "начало восстановления доверия": (PREFLIGHT, "Хеш манифеста CNPG, проверка WAL, пробный запуск и привязка prepare-reviewed. Без PITR",
+    "начало восстановления доверия": (RESULT, "PrepareRestore до QUIESCING, сверка команд CLI и задания мастера через mTLS на локальной модели CNPG и контроллера. Без PITR",
                                       (TRUST_RESTORE + "test_prepare",)),
-    "завершение восстановления доверия": (PREFLIGHT, "Хеш манифеста CNPG, complete-reviewed, сверка UUID и ключа подтверждения. Без PITR",
+    "завершение восстановления доверия": (RESULT, "CompleteRestore до COMPLETED, отказ при устаревшей ревизии и сверка повтора на локальной модели контроллера. Без PITR",
                                           (TRUST_RESTORE + "test_complete",)),
     "подготовка хоста": (PREFLIGHT, "Ubuntu 24.04 и ведомость компонентов, отмена и отказ перед обновлением пакетов",
                          (HOSTS + "test_host",)),
@@ -1975,7 +1975,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.49.0", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.50.0", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
