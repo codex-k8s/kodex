@@ -47,7 +47,8 @@ func testProviderCredentialRenewalComponent(t *testing.T, recoverUnknown, cancel
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.ConfigureRoleImages(syntheticRoleImageComponentConfig()); err != nil {
+	configureComponentModelProvider(t, repository)
+	if err := repository.ConfigureRoleImages(namespacedRoleImageComponentConfig()); err != nil {
 		t.Fatal(err)
 	}
 	if err := repository.Bootstrap(ctx); err != nil {
