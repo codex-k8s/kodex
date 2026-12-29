@@ -145,7 +145,15 @@ class ObservationSandbox(NetworkTools):
             client = Path(temp, "kubectl")
             client.write_text(client_script)
             client.chmod(0o700)
-            edge = image.wizard.ROOT / "infra/public-ingress"
+            # Права исходного checkout могут быть ограничены umask 077. Не меняем их
+            # и не передаём внутрь его файлы напрямую при проверке доступности исходников.
+            edge = Path(private, "public-ingress")
+            edge.mkdir()
+            for filename, mode in (("edge-plan.mjs", 0o755), ("edge-model.mjs", 0o644)):
+                source = image.wizard.ROOT / "infra/public-ingress" / filename
+                self.assertTrue(source.is_file() and source.resolve() == source)
+                shutil.copyfile(source, edge / filename)
+                (edge / filename).chmod(mode)
             args = ["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", "/usr", "/usr",
                     "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
                     "--ro-bind", "/etc/fonts", "/etc/fonts", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
