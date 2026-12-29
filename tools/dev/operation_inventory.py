@@ -1848,7 +1848,7 @@ PAIRS = {
                          (RELEASE_STEPS + "test_restart", RELEASE_STEPS + "test_lost_restart")),
     "доступ реестра": (RESULT, "Только маршрут узла до реестра, включая потерю ответа и сверку. Без получения образа",
                         (RELEASE_STEPS + "test_route", RELEASE_STEPS + "test_lost_route")),
-    "сканер": (RESULT, "Выпуск конфигурации сканера, потеря ответа после смены Deployment и сверка ConfigMap",
+    "сканер": (RESULT, "Выпуск конфигурации сканера на двух и трёх репликах, обрыв после создания ConfigMap и после смены Deployment, продолжение с закреплённым UID",
                  (RELEASE_STEPS + "test_scanner", RELEASE_STEPS + "test_lost_scanner")),
     "стабильный выпуск": (RESULT, "План, исходное состояние, применение и сверка Control Center с пятью маршрутами, без браузера",
                             (RELEASE_STEPS + "test_frontend",)),
@@ -1987,7 +1987,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.52.4", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.52.5", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
