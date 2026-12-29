@@ -63,7 +63,9 @@ func testTelegramApproverAuthorityComponent(t *testing.T, ctx context.Context, p
 	if err != nil || !subscription.Enabled {
 		t.Fatal("scoped non-owner could not approve exact project subscription", err)
 	}
-	resolved, err := r.ResolvePrincipal(ctx, owner)
+	// The approver must see the private source before losing the right to deliver it.
+	// До отзыва права на отправку согласовавший подписку должен видеть личный запуск.
+	resolved, err := r.ResolvePrincipal(ctx, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +120,15 @@ func testTelegramApproverAuthorityComponent(t *testing.T, ctx context.Context, p
 	}
 	viewer = telegramFixturePrincipal(t, ctx, r, "platform.query.interaction-deliveries.list", projectRef, false)
 	history, _, err := service.ListInteractionDeliveries(ctx, viewer, query.Filter{ProjectRef: projectRef, Page: query.Page{Size: 20}})
+	if err != nil || len(history) != 0 {
+		t.Fatal("owner could see another initiator's private history", err)
+	}
+	receiptAccessBinding(t, ctx, service, owner, actor.ActorID, "telegram-approver-connection-restored", []string{"integration.view", "integration.manage"}, entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "INTEGRATION", ResourceRef: connection.Ref})
+	viewer, err = telegramManagerFixturePrincipal(ctx, r, projectRef, "platform.query.interaction-deliveries.list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, _, err = service.ListInteractionDeliveries(ctx, viewer, query.Filter{ProjectRef: projectRef, Page: query.Page{Size: 20}})
 	if err != nil || len(history) != 2 {
 		t.Fatal("authority revoke lost retained source history", err)
 	}

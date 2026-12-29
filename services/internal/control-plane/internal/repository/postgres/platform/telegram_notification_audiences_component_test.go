@@ -145,7 +145,10 @@ func TestTelegramNotificationAudiencesComponent(t *testing.T) {
 			delete(refs, item.RunRef)
 		}
 	}
-	readHistory(owner, false, ownerOne, readerOne)
+	// A shared subscription does not grant access to the other initiator's private chat.
+	// Общая подписка не открывает историю личного чата другого инициатора.
+	readHistory(owner, false, ownerOne)
+	readHistory(personalOwner, false)
 	readHistory(owner, true, ownerOne, ownerTwo)
 	readHistory(personalOwner, true, readerOne, readerTwo)
 	historian := owner
@@ -159,8 +162,8 @@ func TestTelegramNotificationAudiencesComponent(t *testing.T) {
 	}
 	worker := telegramFixturePrincipal(t, ctx, repository, "platform.interactions.deliveries.claim", "", true)
 	claims, err := service.ClaimInteractionDeliveries(ctx, worker, "telegram-audience-fixture", 12)
-	if err != nil || len(claims) != 6 {
-		t.Fatalf("expected six independent delivery intents, got %d: %v", len(claims), err)
+	if err != nil || len(claims) != 5 {
+		t.Fatalf("expected five delivery intents without sharing a private run, got %d: %v", len(claims), err)
 	}
 	worker.Permission = "platform.interactions.deliveries.begin"
 	started := map[string]int{}
@@ -180,7 +183,7 @@ func TestTelegramNotificationAudiencesComponent(t *testing.T) {
 			started[snapshot.SubscriptionRef]++
 		}
 	}
-	if started[mine.Ref] != 2 || started[shared.Ref] != 2 || started[theirs.Ref] != 1 {
+	if started[mine.Ref] != 2 || started[shared.Ref] != 1 || started[theirs.Ref] != 1 {
 		t.Fatal("independent quota counters were not enforced")
 	}
 	if disabled, err := service.ConfigureTelegramSubscription(ctx, owner, value.Mutation{IdempotencyKey: "telegram-audiences-revoke-mine", ExpectedVersion: &mine.Version},
@@ -189,7 +192,7 @@ func TestTelegramNotificationAudiencesComponent(t *testing.T) {
 	}
 	viewer = owner
 	viewer.Permission = "platform.query.telegram-subscription.get"
-	if item, _, err := service.GetTelegramSubscription(ctx, viewer, project); err != nil || item == nil || item.Ref != shared.Ref || item.State != "ACTIVE" || item.UsedEffects != 2 {
+	if item, _, err := service.GetTelegramSubscription(ctx, viewer, project); err != nil || item == nil || item.Ref != shared.Ref || item.State != "ACTIVE" || item.UsedEffects != 1 {
 		t.Fatalf("personal revoke affected shared scope: %v", err)
 	}
 	proposal.MaxEffects = 0
