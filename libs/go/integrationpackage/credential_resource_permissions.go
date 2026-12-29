@@ -29,6 +29,9 @@ const (
 	// CredentialResourcePermissionJiraCommentWriteV1 requires ADD_COMMENTS on the exact issue.
 	// CredentialResourcePermissionJiraCommentWriteV1 требует ADD_COMMENTS для точной задачи.
 	CredentialResourcePermissionJiraCommentWriteV1 = "JIRA_SERVER_COMMENT_WRITE_V1"
+	// CredentialResourcePermissionJiraDescriptionV1 requires EDIT_ISSUES and editable description on the exact issue.
+	// CredentialResourcePermissionJiraDescriptionV1 требует EDIT_ISSUES и изменяемое описание конкретной задачи.
+	CredentialResourcePermissionJiraDescriptionV1 = "JIRA_SERVER_DESCRIPTION_WRITE_V1"
 	// CredentialResourcePermissionJiraTransitionApplyV1 requires TRANSITION_ISSUES on the exact issue.
 	// CredentialResourcePermissionJiraTransitionApplyV1 требует TRANSITION_ISSUES для точной задачи.
 	CredentialResourcePermissionJiraTransitionApplyV1 = "JIRA_SERVER_TRANSITION_APPLY_V1"
@@ -91,6 +94,8 @@ func CredentialResourcePermissionContractFor(definitionKey, capabilityKey string
 			profile = CredentialResourcePermissionJiraIssueCreateV1
 		case "jira.issue.comment.write":
 			profile = CredentialResourcePermissionJiraCommentWriteV1
+		case JiraDescriptionUpdate:
+			profile = CredentialResourcePermissionJiraDescriptionV1
 		case "jira.issue.transition.apply":
 			profile = CredentialResourcePermissionJiraTransitionApplyV1
 		}

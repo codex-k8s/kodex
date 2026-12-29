@@ -5678,6 +5678,8 @@ enum IntegrationCredentialResourcePermissionProfile {
   INTEGRATION_CREDENTIAL_RESOURCE_PERMISSION_PROFILE_SSH_SCOPED_RESOURCE_V1 = 22;
   // Создание страницы или комментария ограничено заданным пространством и проверяет родительскую страницу.
   INTEGRATION_CREDENTIAL_RESOURCE_PERMISSION_PROFILE_CONFLUENCE_SERVER_CONTENT_CREATE_V1 = 23;
+  // Точечное EDIT_ISSUES и изменяемое описание. Проверка не разрешает редактирование других полей.
+  INTEGRATION_CREDENTIAL_RESOURCE_PERMISSION_PROFILE_JIRA_SERVER_DESCRIPTION_WRITE_V1 = 24;
 }
 message IntegrationInvocationClaim {
   string invocation_ref = 1;

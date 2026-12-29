@@ -2,7 +2,7 @@ apiVersion: integrations.kodex.io/v1
 kind: IntegrationPackage
 metadata:
   key: jira-server-dc
-  version: 1.5.0
+  version: 1.6.0
   origin: SHIPPED
 spec:
   name: Jira Server / Data Center
@@ -61,6 +61,21 @@ spec:
     format: PLAIN
     required: false
     maximumLength: 8192
+  - key: description_renderer
+    type: STRING
+    format: IDENTIFIER
+    required: false
+    maximumLength: 16
+    allowedValues: [WIKI]
+    label: Редактор описания
+    help: Укажите WIKI только после проверки разметки Jira Wiki в поле описания проекта.
+  - key: description_limit
+    type: STRING
+    format: IDENTIFIER
+    required: false
+    maximumLength: 6
+    label: Ограничение длины описания
+    help: Для замены описания укажите подтверждённый предел символов в этом проекте.
   networkDestinations:
   - key: jira_api
     source: CONFIGURATION
@@ -217,7 +232,7 @@ spec:
       retryBackoffMilliseconds: 300
   - key: jira.issue.read
     name: Прочитать задачу
-    description: Возвращает безопасную проекцию одной задачи configured project.
+    description: Читает задачу проекта. Для подготовки замены описания укажите for_description_update=true и сохраните receiptRef.
     operation: jira.issue.read
     risk: READ
     approvalPolicy: NONE
@@ -239,6 +254,7 @@ spec:
       format: IDENTIFIER
       required: true
       maximumLength: 80
+    - {key: for_description_update, type: BOOLEAN, required: false}
     outputFields:
     - key: key
       type: STRING
@@ -260,11 +276,50 @@ spec:
       format: PLAIN
       required: false
       maximumLength: 65536
+    - {key: issue_id, type: STRING, format: IDENTIFIER, required: false, maximumLength: 64}
+    - {key: updated, type: STRING, format: IDENTIFIER, required: false, maximumLength: 64}
+    - {key: description_sha256, type: STRING, format: IDENTIFIER, required: false, maximumLength: 64}
     execution:
       idempotency: READ_ONLY
       timeoutSeconds: 20
       maxAttempts: 3
       retryBackoffMilliseconds: 250
+  - key: jira.issue.description.update
+    name: Изменить только описание задачи Jira
+    description: Укажите issue_key и source_receipt_ref из jira.issue.read с for_description_update=true. В description_wiki передайте только окончательное описание в формате Jira Wiki без рекомендаций. Автоматического преобразования Markdown нет. Каждая запись требует согласования.
+    operation: jira.issue.description.update
+    risk: WRITE
+    approvalPolicy: HUMAN_EACH_EFFECT
+    allowedApprovalPolicies: [HUMAN_EACH_EFFECT]
+    resourceScope:
+      kind: JIRA_PROJECT
+      connectionFields: [base_url, context_path, project_key]
+    inputFields:
+    - {key: issue_key, type: STRING, format: IDENTIFIER, required: true, maximumLength: 80}
+    - {key: source_receipt_ref, type: STRING, format: IDENTIFIER, required: true, maximumLength: 96}
+    - {key: description_wiki, type: STRING, format: PLAIN, required: true, maximumLength: 16384}
+    - {key: issue_id, type: STRING, format: IDENTIFIER, required: false, maximumLength: 64}
+    - {key: updated, type: STRING, format: IDENTIFIER, required: false, maximumLength: 64}
+    - {key: description_sha256, type: STRING, format: IDENTIFIER, required: false, maximumLength: 64}
+    - {key: current_description, type: STRING, format: PLAIN, required: false, maximumLength: 32768, allowEmpty: true}
+    previewFields:
+    - {key: issue_key, label: Задача Jira, format: SHORT_TEXT, important: true}
+    - {key: current_description, label: Текущее описание Jira Wiki, format: CODE, important: true}
+    - {key: description_wiki, label: Новое описание Jira Wiki целиком, format: CODE, important: true}
+    - {key: updated, label: Время изменения исходной задачи, format: SHORT_TEXT, important: true}
+    - {key: issue_id, label: ID задачи, format: SHORT_TEXT, important: true}
+    - {key: description_sha256, label: SHA-256 исходного поля, format: SHORT_TEXT, important: true}
+    - {key: source_receipt_ref, label: Квитанция чтения, format: SHORT_TEXT, important: true}
+    outputFields:
+    - {key: issue_key, type: STRING, format: IDENTIFIER, required: true, maximumLength: 80}
+    - {key: issue_id, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
+    - {key: updated, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
+    - {key: description_sha256, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
+    execution:
+      idempotency: EFFECT_KEY
+      timeoutSeconds: 30
+      maxAttempts: 1
+      retryBackoffMilliseconds: 500
   - key: jira.issue.create
     name: Создать задачу
     description: Создаёт задачу настроенного типа с effect label после Human Gate.
