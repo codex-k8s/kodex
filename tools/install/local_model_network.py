@@ -10,6 +10,7 @@ from deployment_profile import require
 PRIVATE = tuple(map(ipaddress.ip_network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
 DENIED = 'PROVIDER_DNS_NON_PUBLIC'
 LABEL = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
+LOCAL_PATH = re.compile(r'(?:/[a-zA-Z0-9_~-][a-zA-Z0-9._~-]*)*')
 
 
 def private(address):
@@ -19,19 +20,24 @@ def private(address):
 
 def local_host(value):
     """Разрешает только канонический адрес с явным портом до первого DNS-запроса."""
+    if len(value) > 512:
+        raise ValueError()
     u = urlsplit(value)
     host = u.hostname or ''
     if (u.scheme != 'http' or not u.port or u.netloc != f'{host}:{u.port}' or value != u.geturl()
             or u.query or u.fragment or any(c in value for c in '%\\; \r\n\t')
-            or u.path.endswith('/') or '//' in u.path or '/.' in u.path or len(host) > 253):
+            or not LOCAL_PATH.fullmatch(u.path) or len(host) > 253):
         raise ValueError()
     try:
         addr = ipaddress.ip_address(host)
     except ValueError:
-        if ('.' not in host or not all(LABEL.fullmatch(s) for s in host.split('.'))
-                or not host.strip('.0123456789') or any(host == suffix or host.endswith('.' + suffix)
-                for suffix in ('localhost', 'svc', 'cluster.local', 'arpa', 'onion', 'invalid',
-                               'localhost.localdomain', 'metadata.google.internal'))):
+        labels = host.split('.')
+        if (len(labels) < 2 or not all(LABEL.fullmatch(label) for label in labels)
+                or not 'a' <= labels[-1][0] <= 'z'):
+            raise ValueError() from None
+        if any(host == suffix or host.endswith('.' + suffix)
+               for suffix in ('localhost', 'svc', 'cluster.local', 'arpa', 'onion', 'invalid',
+                              'localhost.localdomain', 'metadata.google.internal')):
             raise ValueError() from None
     else:
         if not private(addr):

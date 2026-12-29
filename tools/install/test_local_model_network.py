@@ -29,6 +29,20 @@ class LocalNetworkTests(unittest.TestCase):
             raise Rejected('UNKNOWN_RESULT')
         return json.dumps(self.created[0]).encode() if self.created else b''
 
+    def test_local_host_matches_review_url_limits(self):
+        label = 'a' * 63
+        host = (label + '.') * 3 + 'b' * 61
+        base = 'http://office.lan:8080/'
+        longest = base + 'v' * (512 - len(base))
+        self.assertEqual(lan.local_host(f'http://{host}:65535'), host)
+        self.assertEqual(lan.local_host(longest), 'office.lan')
+        self.assertEqual(lan.local_host('http://1.lan:1/Aa0.-~_/_/~/-'), '1.lan')
+        for address in (f'http://{host}a:80', f'http://{label}a.lan:80', longest + 'v',
+                        'http://office:80', 'http://office.3lan:80', 'http://office.1:80',
+                        base + 'api+one/v1', base + 'api:one/v1', base + '.internal', base + 'v1/'):
+            with self.subTest(address=address), self.assertRaises(ValueError):
+                lan.local_host(address)
+
     def test_cluster_destinations(self):
         for addr in ('10.42.1.12', '10.43.0.1', '192.168.10.49', '127.0.0.1', '169.254.169.254', '8.8.8.8'):
             with self.subTest(addr=addr), self.assertRaises(Rejected):

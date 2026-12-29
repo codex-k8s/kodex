@@ -53,3 +53,28 @@ func TestLocalProviderPins(t *testing.T) {
 		t.Fatal("unbounded HTTPS model list accepted")
 	}
 }
+
+// TestLocalProviderReviewURL requires every stored LAN address to survive decoding in Control Center.
+// TestLocalProviderReviewURL сверяет ограничения адреса с форматом чтения заявок в Control Center.
+func TestLocalProviderReviewURL(t *testing.T) {
+	label := strings.Repeat("a", 63)
+	host := strings.Repeat(label+".", 3) + strings.Repeat("b", 61)
+	base := "http://office.lan:8080/"
+	longest := base + strings.Repeat("v", 512-len(base))
+	for _, address := range []string{
+		"http://" + host + ":65535", longest, "http://1.lan:1/Aa0.-~_/_/~/-",
+	} {
+		if !runtimecontract.IsLocalModelProviderURL(address) {
+			t.Errorf("valid review URL rejected: %q", address)
+		}
+	}
+	for _, address := range []string{
+		"http://" + host + "a:80", "http://" + label + "a.lan:80", longest + "v",
+		"http://office:80", "http://office.3lan:80", "http://office.1:80",
+		base + "api+one/v1", base + "api:one/v1", base + ".internal", base + "v1/",
+	} {
+		if runtimecontract.IsLocalModelProviderURL(address) {
+			t.Errorf("unsupported review URL accepted: %q", address)
+		}
+	}
+}

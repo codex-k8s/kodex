@@ -3,9 +3,14 @@ package runtimecontract
 import (
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+// localModelPathPattern keeps each canonical segment readable by the Control Center review form.
+// localModelPathPattern разрешает только те сегменты пути, которые читает форма проверки в Control Center.
+var localModelPathPattern = regexp.MustCompile(`^(/[a-zA-Z0-9_~-][a-zA-Z0-9._~-]*)*$`)
 
 // IsLocalModelProviderURL recognizes an explicit LAN endpoint. DNS names still require approved private pins.
 // IsLocalModelProviderURL распознаёт явный локальный адрес. Для DNS нужны также согласованные частные IP.
@@ -14,7 +19,7 @@ func IsLocalModelProviderURL(value string) bool {
 		return false
 	}
 	u, err := url.Parse(value)
-	if err != nil || u.User != nil || u.Opaque != "" || u.RawPath != "" || u.String() != value || strings.Contains(u.Path, "//") || strings.Contains(u.Path, "/.") || strings.HasSuffix(u.Path, "/") {
+	if err != nil || u.User != nil || u.Opaque != "" || u.RawPath != "" || u.String() != value || !localModelPathPattern.MatchString(u.Path) {
 		return false
 	}
 	port, err := strconv.ParseUint(u.Port(), 10, 16)
@@ -25,7 +30,10 @@ func IsLocalModelProviderURL(value string) bool {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return ip.Is4() && ip.IsPrivate()
 	}
-	if !validRuntimeDomainPattern(host) || strings.Contains(host, "*") || host != strings.ToLower(host) || strings.Trim(host, ".0123456789") == "" {
+	if !validRuntimeDomainPattern(host) || strings.Contains(host, "*") {
+		return false
+	}
+	if first := host[strings.LastIndexByte(host, '.')+1]; first < 'a' || first > 'z' {
 		return false
 	}
 	for _, suffix := range []string{"localhost", "svc", "cluster.local", "arpa", "onion", "invalid", "localhost.localdomain", "metadata.google.internal"} {
