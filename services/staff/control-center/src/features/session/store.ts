@@ -292,16 +292,84 @@ export const useSessionStore = defineStore("session", () => {
   }
   window.addEventListener("storage", logoutStorage);
   renewalChannel?.addEventListener("message", sessionMessage);
+  // При возврате из кеша visibilitychange может опередить pageshow.
+  // До возобновления запросов документа закрываем старую оболочку и
+  // отклоняем ответы, начатые до перехода на другую страницу.
+  let suspendedGeneration: number | undefined;
+  let restoringGeneration: number | undefined;
+  let verifiedSupportRef: string | undefined;
+  function restoring(): boolean {
+    return restoringGeneration === generation && phase.value === "checking";
+  }
+  function suspendPage(event: PageTransitionEvent): void {
+    if (!event.persisted || (!canObserveSession() && !restoring())) return;
+    suspendedGeneration = ++generation;
+    authenticatedBootstrap.value = undefined;
+    phase.value = "checking";
+    pauseRenewal();
+  }
+  function showPage(): void {
+    const suspended = suspendedGeneration;
+    suspendedGeneration = undefined;
+    if (suspended === undefined) handleWake();
+    else if (isCurrentSession(suspended)) void restoreSession();
+  }
+  async function checkExpiredSession(now: number): Promise<void> {
+    // Соседняя вкладка могла продлить время простоя. Локальная отметка
+    // допускает только серверную сверку в пределах абсолютного срока.
+    if (
+      restoring() &&
+      timing &&
+      timing.absoluteDeadline > now &&
+      retrySessionAt <= now &&
+      metadata.value?.renewalMode === "BACKEND_REFRESH" &&
+      renewalCoordinator.hasSuccessfulRenewal()
+    )
+      return await probe("restore");
+    setUnauthenticated();
+    return;
+  }
+  async function restoreSession(): Promise<void> {
+    const current = generation;
+    restoringGeneration = current;
+    phase.value = "checking";
+    // Дожидаемся освобождения предыдущей аренды. Её ответ после
+    // pagehide уже не имеет права изменить текущую сессию.
+    if (coordinatedRenewalRequest) await coordinatedRenewalRequest;
+    if (!isCurrentSession(current) || !restoring()) return;
+    const now = Date.now();
+    if (!timing || timing.deadline <= now) {
+      return await checkExpiredSession(now);
+    }
+    if (retrySessionAt > now) {
+      renewalRetryTimer = window.setTimeout(
+        () => {
+          if (isCurrentSession(current) && restoring()) void restoreSession();
+        },
+        Math.min(retrySessionAt, timing.deadline) - now,
+      );
+      return;
+    }
+    if (
+      timing.renewAt <= now &&
+      metadata.value?.renewalMode === "BACKEND_REFRESH"
+    )
+      await renew();
+    else await probe("restore");
+  }
   const handleWake = (): void => {
     if (document.visibilityState === "hidden" || loggingOut || !metadata.value)
       return;
     if (!canObserveSession()) return;
+    if (phase.value === "error") {
+      void refreshMetadata();
+      return;
+    }
     if (
       timing &&
       timing.renewAt <= Date.now() &&
       metadata.value.renewalMode === "BACKEND_REFRESH"
     ) {
-      phase.value = "authenticated";
       void renew();
     } else void refreshMetadata();
   };
@@ -309,7 +377,8 @@ export const useSessionStore = defineStore("session", () => {
     void refreshMetadata();
   };
   document.addEventListener("visibilitychange", handleWake);
-  window.addEventListener("pageshow", handleWake);
+  window.addEventListener("pagehide", suspendPage);
+  window.addEventListener("pageshow", showPage);
   window.addEventListener("focus", handleWake);
   window.addEventListener("online", handleWake);
   window.addEventListener(sessionProbeRequested, handleProbeRequested);
@@ -321,7 +390,8 @@ export const useSessionStore = defineStore("session", () => {
     renewalChannel?.removeEventListener("message", sessionMessage);
     renewalBus.close();
     document.removeEventListener("visibilitychange", handleWake);
-    window.removeEventListener("pageshow", handleWake);
+    window.removeEventListener("pagehide", suspendPage);
+    window.removeEventListener("pageshow", showPage);
     window.removeEventListener("focus", handleWake);
     window.removeEventListener("online", handleWake);
     window.removeEventListener(sessionProbeRequested, handleProbeRequested);
@@ -390,7 +460,7 @@ export const useSessionStore = defineStore("session", () => {
     );
   }
   function canRenewSession(): boolean {
-    return !loggingOut && phase.value === "authenticated";
+    return !loggingOut && (phase.value === "authenticated" || restoring());
   }
   function isCurrentSession(current: number): boolean {
     return current === generation && !loggingOut;
@@ -410,6 +480,9 @@ export const useSessionStore = defineStore("session", () => {
     if (metadataRequest) return await metadataRequest;
     if (renewalRequest) await renewalRequest;
     if (!canObserveSession() || retrySessionAt > Date.now()) return;
+    // После ошибки AppShell уже очистил права и снимок платформы.
+    // Одних метаданных для его повторного открытия недостаточно.
+    if (phase.value === "error") return await restoreSession();
     const existing = currentMetadataRequest();
     if (existing) return await existing;
     const current = generation;
@@ -465,7 +538,8 @@ export const useSessionStore = defineStore("session", () => {
       // Пауза PUT общая для вкладок. Записываем только срок следующей попытки
       // под своим lease, без сообщения об успешном продлении и смены версии.
       retrySessionAt = Date.now() + retryDelay;
-      if (operation === "renewal") renewalCoordinator.complete(retryDelay);
+      if (operation === "renewal")
+        renewalCoordinator.complete(retryDelay, "limited");
     }
     if (normalized.retryable && delay !== undefined) {
       renewalFailures += 1;
@@ -536,7 +610,7 @@ export const useSessionStore = defineStore("session", () => {
   }
 
   async function probe(
-    mode?: "maintenance" | "resume-service",
+    mode?: "maintenance" | "resume-service" | "restore",
     backgroundSignal?: AbortSignal,
   ): Promise<void> {
     // До ответа защищённого маршрута доступна только проверка соединения.
@@ -561,6 +635,7 @@ export const useSessionStore = defineStore("session", () => {
     const signal = background ? backgroundSignal : undefined;
     if (signal?.aborted) return;
     const current = ++generation;
+    if (mode === "restore") restoringGeneration = current;
     sessionStartedAt = Date.now();
     loginFailed.value = false;
     if (!background) {
@@ -576,6 +651,13 @@ export const useSessionStore = defineStore("session", () => {
         ]);
         const serverRevision = ownerSessionRevision(response.etag);
         if (current !== generation || signal?.aborted) return;
+        if (mode === "restore") {
+          if (!sameSession(observed.data)) return;
+          if (verifiedSupportRef !== response.data.supportViewRef) {
+            setUnauthenticated();
+            return;
+          }
+        }
         if (observed.data.sessionRevision !== serverRevision)
           throw new Error("Browser session revision does not match bootstrap");
         requireRuntimeOrganizationRef(response.data.organizationRef);
@@ -587,6 +669,7 @@ export const useSessionStore = defineStore("session", () => {
           String(serverRevision),
         );
         preferMaintenanceService();
+        verifiedSupportRef = response.data.supportViewRef;
         authenticatedBootstrap.value = response.data;
         bootstrapGeneration = current;
         problem.value = undefined;
@@ -996,6 +1079,7 @@ export const useSessionStore = defineStore("session", () => {
       revision.value = parsedRevision;
       renewalBus.observeRevision(parsedRevision);
       window.sessionStorage.setItem(sessionRevisionKey, String(parsedRevision));
+      verifiedSupportRef = bootstrap.data.supportViewRef;
       authenticatedBootstrap.value = bootstrap.data;
       bootstrapGeneration = current;
       phase.value = "authenticated";
@@ -1193,10 +1277,8 @@ export const useSessionStore = defineStore("session", () => {
     if (metadataRequest) await metadataRequest;
     if (!canRenewSession()) return;
     if (!metadata.value || !timing) return await refreshMetadata();
-    if (timing.deadline <= Date.now()) {
-      setUnauthenticated();
-      return;
-    }
+    const now = Date.now();
+    if (timing.deadline <= now) return await checkExpiredSession(now);
     if (retrySessionAt > Date.now()) {
       if (renewalRetryTimer === undefined)
         scheduleRenewal(retrySessionAt - Date.now());
@@ -1212,6 +1294,12 @@ export const useSessionStore = defineStore("session", () => {
     }
     const lease = renewalCoordinator.acquire();
     if (!lease.acquired) {
+      // Продление уже завершила другая вкладка. Проверяем состояние
+      // на сервере, не принимая локальную отметку за подтверждение входа.
+      if (restoring() && renewalCoordinator.hasSuccessfulRenewal()) {
+        void probe("restore");
+        return;
+      }
       if (renewalRetryTimer !== undefined)
         window.clearTimeout(renewalRetryTimer);
       renewalRetryTimer = window.setTimeout(
@@ -1251,7 +1339,8 @@ export const useSessionStore = defineStore("session", () => {
           completedAt,
           nextRenewalAt,
         });
-        scheduleRenewal(Math.max(0, nextRenewalAt - Date.now()));
+        if (restoring()) void probe("restore");
+        else scheduleRenewal(Math.max(0, nextRenewalAt - Date.now()));
       } catch (error) {
         if (controller.signal.aborted) return;
         if (isCurrentSession(current)) handleRenewalFailure(error, "renewal");
@@ -1299,6 +1388,11 @@ export const useSessionStore = defineStore("session", () => {
   function cancelRenewal(): Promise<void> | undefined {
     renewalFailures = 0;
     retrySessionAt = 0;
+    pauseRenewal();
+    return renewalRequest;
+  }
+
+  function pauseRenewal(): void {
     if (renewalTimer !== undefined) {
       window.clearTimeout(renewalTimer);
       renewalTimer = undefined;
@@ -1309,7 +1403,6 @@ export const useSessionStore = defineStore("session", () => {
       renewalRetryTimer = undefined;
     }
     renewalCoordinator.release();
-    return renewalRequest;
   }
 
   return {

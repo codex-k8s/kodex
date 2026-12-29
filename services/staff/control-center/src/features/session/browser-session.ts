@@ -2,6 +2,7 @@ import type { OwnerSessionMetadata } from "@/shared/api/generated/openapi/types.
 
 export interface BrowserSessionTiming {
   deadline: number;
+  absoluteDeadline: number;
   renewAt: number;
 }
 
@@ -47,6 +48,7 @@ export function browserSessionTiming(
   if (deadline <= receivedAt) throw new Error("Browser session has expired");
   return {
     deadline,
+    absoluteDeadline: absoluteExpiresAt + offset,
     renewAt:
       value.renewalMode === "REAUTHENTICATION"
         ? deadline

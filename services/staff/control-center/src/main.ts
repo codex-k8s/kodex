@@ -45,8 +45,8 @@ async function bootstrap(): Promise<void> {
   // недоступности проверки режима просмотра от имени участника.
   watch(
     () => session.phase,
-    (phase) => {
-      if (phase !== "unauthenticated") return;
+    (phase, previous) => {
+      if (phase !== "unauthenticated" && previous !== "authenticated") return;
       useRealtimeStore(pinia).closeAll();
       useAccessStore(pinia).clearOwnerState();
       usePlatformStore(pinia).clearOwnerState();

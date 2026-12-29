@@ -23,6 +23,7 @@ describe("BFF browser boundary", () => {
   it("считает сроки по serverTime с учётом задержки, не по локальному UTC", () => {
     expect(browserSessionTiming(metadata, 1000, 100)).toEqual({
       deadline: 600900,
+      absoluteDeadline: 3600900,
       renewAt: 270900,
     });
     expect(
@@ -30,7 +31,7 @@ describe("BFF browser boundary", () => {
         { ...metadata, renewalMode: "REAUTHENTICATION" },
         1000,
       ),
-    ).toEqual({ deadline: 301000, renewAt: 301000 });
+    ).toEqual({ deadline: 301000, absoluteDeadline: 3601000, renewAt: 301000 });
   });
   it("не выдаёт sessionRevision за refresh version", () => {
     expect(browserSessionIdentity(metadata)).not.toBe(

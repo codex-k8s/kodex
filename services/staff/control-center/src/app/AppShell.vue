@@ -966,9 +966,8 @@ onBeforeUnmount(() => {
   realtime.closePlatform();
   runtime.clear();
   access.clearOwnerState();
-  // Public route не меняет владельца. Сохраняем единственный актуальный
-  // bootstrap; logout/ошибка сессии по-прежнему закрывают owner state.
-  if (session.phase !== "authenticated") platform.clearOwnerState();
+  // При смене сессии данные очищает наблюдатель в main.ts,
+  // который работает и при уже закрытой оболочке.
 });
 </script>
 

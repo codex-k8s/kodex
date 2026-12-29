@@ -114,6 +114,8 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-09-06T10:00:00Z"));
   vi.spyOn(Math, "random").mockReturnValue(0);
   vi.clearAllMocks();
+  api.getOwnerSession.mockReset();
+  api.renewOwnerSession.mockReset();
   version = 1;
   api.beginOwnerAuthorization.mockResolvedValue({ data: { authorizationUrl } });
   api.completeOwnerAuthorization.mockImplementation(() =>
@@ -508,6 +510,324 @@ describe("BFF session lifecycle", () => {
       expect(api.renewOwnerSession).not.toHaveBeenCalled();
     },
   );
+  test.each(["ok", "changed", "logout", "denied"])(
+    "после возврата из кеша заново сверяет пару ответов до открытия экрана (%s)",
+    async (result) => {
+      const session = useSessionStore();
+      await session.probe();
+      session.takeAuthenticatedBootstrap();
+      function transition(type: string) {
+        window.dispatchEvent(
+          Object.assign(new Event(type), { persisted: true }),
+        );
+      }
+      transition("pagehide");
+      expect(session.phase).toBe("checking");
+      expect(session.connectionIdentity).toBe("");
+      await vi.advanceTimersByTimeAsync(8_000);
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+      expect(api.getOwnerSession).toHaveBeenCalledOnce();
+      expect(api.renewOwnerSession).not.toHaveBeenCalled();
+      let finish!: () => void;
+      api.getBootstrapState.mockReturnValueOnce(
+        new Promise((resolve, reject) => {
+          finish = () =>
+            result === "denied"
+              ? reject(
+                  Object.assign(new Error("Forbidden"), {
+                    kind: "forbidden",
+                    retryable: false,
+                  }),
+                )
+              : resolve({
+                  data: { organizationRef: "org_after" },
+                  etag: '"7"',
+                });
+        }),
+      );
+      if (result === "changed")
+        api.getOwnerSession.mockResolvedValueOnce({
+          data: metadata({
+            generation: "22222222-2222-4222-8222-222222222222",
+          }),
+        });
+      transition("pageshow");
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.phase).toBe("checking");
+      expect(api.getOwnerSession).toHaveBeenCalledTimes(2);
+      expect(api.getBootstrapState).toHaveBeenCalledTimes(2);
+      if (result === "logout") session.invalidate();
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.phase).toBe(
+        result === "ok"
+          ? "authenticated"
+          : result === "denied"
+            ? "forbidden"
+            : "unauthenticated",
+      );
+      expect(session.takeAuthenticatedBootstrap()?.organizationRef).toBe(
+        result === "ok" ? "org_after" : undefined,
+      );
+      expect(api.renewOwnerSession).not.toHaveBeenCalled();
+    },
+  );
+  test("фокус после сбоя фонового чтения восстанавливает и сессию, и права", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    session.takeAuthenticatedBootstrap();
+    api.getOwnerSession.mockRejectedValueOnce({
+      kind: "unknown",
+      retryable: false,
+    });
+    await session.refreshMetadata();
+    expect(session.phase).toBe("error");
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.phase).toBe("authenticated");
+    expect(api.getBootstrapState).toHaveBeenCalledTimes(2);
+    expect(session.takeAuthenticatedBootstrap()?.organizationRef).toBe(
+      "org_synthetic",
+    );
+  });
+  test("возврат из кеша не отменяет Retry-After и не продлевает срок", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    api.getOwnerSession.mockRejectedValueOnce({
+      status: 429,
+      kind: "unavailable",
+      retryable: true,
+      retryAfterSeconds: 4,
+    });
+    await session.refreshMetadata();
+    for (const type of ["pagehide", "pageshow"])
+      window.dispatchEvent(Object.assign(new Event(type), { persisted: true }));
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(session.phase).toBe("checking");
+    expect(api.getOwnerSession).toHaveBeenCalledTimes(2);
+    expect(api.getBootstrapState).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(session.phase).toBe("authenticated");
+    expect(api.getOwnerSession).toHaveBeenCalledTimes(3);
+    expect(api.renewOwnerSession).not.toHaveBeenCalled();
+  });
+  test("возврат после завершения просмотра не смешивает данные участника и владельца", async () => {
+    const session = useSessionStore();
+    api.getBootstrapState.mockResolvedValueOnce({
+      data: { organizationRef: "org_synthetic", supportViewRef: "support_old" },
+      etag: '"7"',
+    });
+    await session.probe();
+    session.takeAuthenticatedBootstrap();
+    for (const type of ["pagehide", "pageshow"])
+      window.dispatchEvent(Object.assign(new Event(type), { persisted: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.connectionIdentity).toBe("");
+    expect(session.authenticatedBootstrap).toBeUndefined();
+    expect(session.phase).toBe("unauthenticated");
+  });
+  test.each(["ok", "changed", "unauthorized"])(
+    "после сна дольше access токена ждёт продления без показа прежнего экрана (%s)",
+    async (result) => {
+      const session = useSessionStore();
+      await session.probe();
+      session.takeAuthenticatedBootstrap();
+      window.dispatchEvent(
+        Object.assign(new Event("pagehide"), { persisted: true }),
+      );
+      await vi.advanceTimersByTimeAsync(61_000);
+      const renew = vi.fn(() => {
+        expect(session.phase).toBe("checking");
+        expect(session.connectionIdentity).toBe("");
+        if (result === "unauthorized")
+          throw Object.assign(new Error("Unauthorized"), {
+            kind: "unauthorized",
+          });
+        return Promise.resolve({
+          data: metadata({
+            generation:
+              result === "changed"
+                ? "22222222-2222-4222-8222-222222222222"
+                : metadata().generation,
+          }),
+        });
+      });
+      api.renewOwnerSession.mockImplementationOnce(renew);
+      api.getOwnerSession.mockImplementationOnce(() => {
+        if (!renew.mock.calls.length)
+          throw Object.assign(new Error("Unauthorized"), {
+            kind: "unauthorized",
+          });
+        return Promise.resolve({ data: metadata() });
+      });
+      window.dispatchEvent(
+        Object.assign(new Event("pageshow"), { persisted: true }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(renew).toHaveBeenCalledOnce();
+      expect(api.getBootstrapState).toHaveBeenCalledTimes(
+        result === "ok" ? 2 : 1,
+      );
+      expect(session.phase).toBe(
+        result === "ok" ? "authenticated" : "unauthenticated",
+      );
+    },
+  );
+  test("повторный возврат отменяет поздний ответ первой проверки", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    session.takeAuthenticatedBootstrap();
+    let fail!: () => void;
+    api.getBootstrapState.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = () => reject(new Error("Document suspended"));
+      }),
+    );
+    for (let i = 0; i < 2; i++) {
+      for (const type of ["pagehide", "pageshow"])
+        window.dispatchEvent(
+          Object.assign(new Event(type), { persisted: true }),
+        );
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    fail();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.getBootstrapState).toHaveBeenCalledTimes(3);
+    expect(session.phase).toBe("authenticated");
+    expect(session.takeAuthenticatedBootstrap()?.organizationRef).toBe(
+      "org_synthetic",
+    );
+  });
+  test.each([false, true])(
+    "после сна отличает успешное продление другой вкладки от паузы после 429 (ограничение %s)",
+    async (limited) => {
+      const first = useSessionStore();
+      const otherPinia = createPinia();
+      try {
+        await first.probe();
+        first.takeAuthenticatedBootstrap();
+        window.dispatchEvent(
+          Object.assign(new Event("pagehide"), { persisted: true }),
+        );
+        const second = useSessionStore(otherPinia);
+        api.getOwnerSession.mockResolvedValueOnce({
+          data: metadata({
+            renewAfter: new Date(Date.now() + 59_000).toISOString(),
+          }),
+        });
+        await second.probe();
+        if (limited)
+          api.renewOwnerSession.mockRejectedValueOnce({
+            kind: "unavailable",
+            retryable: true,
+            status: 429,
+            retryAfterSeconds: 8,
+          });
+        await vi.advanceTimersByTimeAsync(61_000);
+        expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+        window.dispatchEvent(
+          Object.assign(new Event("pageshow"), { persisted: true }),
+        );
+        await vi.advanceTimersByTimeAsync(0);
+        expect(first.phase).toBe(limited ? "checking" : "authenticated");
+        expect(api.getBootstrapState).toHaveBeenCalledTimes(limited ? 2 : 3);
+        if (limited) {
+          await vi.advanceTimersByTimeAsync(5_999);
+          expect(first.phase).toBe("checking");
+          expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+          await vi.advanceTimersByTimeAsync(30);
+          expect(first.phase).toBe("authenticated");
+          expect(api.getBootstrapState).toHaveBeenCalledTimes(3);
+          expect(api.renewOwnerSession).toHaveBeenCalledTimes(2);
+        }
+      } finally {
+        disposePinia(otherPinia);
+      }
+    },
+  );
+  test.each([false, true])(
+    "проверка продления другой вкладкой после прежнего срока простоя сохраняет абсолютную границу (%s)",
+    async (absolute) => {
+      const first = useSessionStore();
+      const otherPinia = createPinia();
+      try {
+        const expiresAt = new Date(Date.now() + 60_000).toISOString();
+        api.getOwnerSession.mockResolvedValueOnce({
+          data: metadata({
+            expiresAt,
+            ...(absolute ? { absoluteExpiresAt: expiresAt } : {}),
+          }),
+        });
+        await first.probe();
+        first.takeAuthenticatedBootstrap();
+        window.dispatchEvent(
+          Object.assign(new Event("pagehide"), { persisted: true }),
+        );
+        const second = useSessionStore(otherPinia);
+        api.getOwnerSession.mockResolvedValueOnce({
+          data: metadata({
+            renewAfter: new Date(Date.now() + 59_000).toISOString(),
+          }),
+        });
+        await second.probe();
+        await vi.advanceTimersByTimeAsync(61_000);
+        window.dispatchEvent(
+          Object.assign(new Event("pageshow"), { persisted: true }),
+        );
+        await vi.advanceTimersByTimeAsync(0);
+        expect(first.phase).toBe(
+          absolute ? "unauthenticated" : "authenticated",
+        );
+        expect(api.getBootstrapState).toHaveBeenCalledTimes(absolute ? 2 : 3);
+        expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+      } finally {
+        disposePinia(otherPinia);
+      }
+    },
+  );
+  test("продление другой вкладкой завершилось при ожидании аренды на границе прежнего простоя", async () => {
+    const first = useSessionStore();
+    const otherPinia = createPinia();
+    try {
+      api.getOwnerSession.mockResolvedValueOnce({
+        data: metadata({
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        }),
+      });
+      await first.probe();
+      first.takeAuthenticatedBootstrap();
+      window.dispatchEvent(
+        Object.assign(new Event("pagehide"), { persisted: true }),
+      );
+      const second = useSessionStore(otherPinia);
+      api.getOwnerSession.mockResolvedValueOnce({
+        data: metadata({
+          renewAfter: new Date(Date.now() + 59_000).toISOString(),
+        }),
+      });
+      await second.probe();
+      api.renewOwnerSession.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(() => resolve({ data: metadata() }), 600);
+          }),
+      );
+      await vi.advanceTimersByTimeAsync(59_500);
+      window.dispatchEvent(
+        Object.assign(new Event("pageshow"), { persisted: true }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(first.phase).toBe("checking");
+      await vi.advanceTimersByTimeAsync(500);
+      expect(first.phase).toBe("authenticated");
+      expect(api.getBootstrapState).toHaveBeenCalledTimes(3);
+      expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+    } finally {
+      disposePinia(otherPinia);
+    }
+  });
   test("возврат во вкладку читает generation/version без продления idle", async () => {
     const session = useSessionStore();
     await session.probe();
