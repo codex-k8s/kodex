@@ -123,7 +123,7 @@ def preview(state, config, plan, receipt=None):
                   "\n".join(summary), classes, readback_only)
 
 
-def execute(action, fields, approved=None, storage_class=None):
+def execute(action, fields, approved=None, storage_class=None, *, include_result=False):
     """Сверка и исполнение происходят под той же блокировкой, что и при вызове CLI."""
     wizard.require(action in ACTIONS, "UNKNOWN_OPERATION")
     state, config, portable = load_inputs(fields)
@@ -194,7 +194,7 @@ def execute(action, fields, approved=None, storage_class=None):
                 result = wizard.resume_workloads(config, state, stage, approval=proof)
                 if result["status"] == wizard.WORKLOAD_RESUME_READY:
                     return replace(review, workload=result)
-                return result["status"]
+                return result if include_result else result["status"]
             wizard.require(not approved.workload, "WORKLOAD_REVIEW_REQUIRED")
             options = {"initial": True} if stage == "initial" else {}
             result = wizard.resume_installation(config, state, check_only=True, **options)
@@ -209,6 +209,8 @@ def execute(action, fields, approved=None, storage_class=None):
         else:
             result = wizard.export_profile(config, state)
         wizard.require(result.get("status") != "STORAGE_PROBE_FAILED", "STORAGE_PROBE_FAILED")
+        if include_result and result.get("receipt") == wizard.READBACK_FILENAME:
+            return result
         return result.get("status", "OK")
 
 
@@ -1088,7 +1090,7 @@ def main():
                 elif action in routes.ACTIONS:
                     value = routes.service(action, fields)
                 else:
-                    value = execute(action, fields, reviewed, selected)
+                    value = execute(action, fields, reviewed, selected, include_result=True)
                 result.put((True, value))
             except (wizard.Rejected, wizard.storage_probe.ProbeError) as error:
                 code = str(error)
@@ -1209,6 +1211,9 @@ def main():
                 return
             if not ok:
                 change()
+            confirmed = value if ok and isinstance(value, dict) and value.get("receipt") == wizard.READBACK_FILENAME else None
+            if confirmed:
+                value = confirmed["status"]
             if isinstance(value, Review):
                 reviewed = value
                 summary.set(value.details())
@@ -1235,7 +1240,16 @@ def main():
                 "RESUMED_AND_READ_BACK": "Установка продолжена и проверена.",
                 "PROFILE_EXPORTED": "В рабочем каталоге сохранён portable-profile.json.",
             }
-            status.set(ACTIONS[action] + " · " + (str(value) if not ok else success.get(value, "Готово")))
+            message = str(value) if not ok else success.get(value, "Готово")
+            if confirmed:
+                schemas = ", ".join(f"{key}={version}" for key, version in sorted(confirmed["schemaHeads"].items()))
+                summary.set(f"Ревизия  {confirmed['sourceSHA']}\n"
+                            f"Подтверждено образов  {confirmed['imageCount']}\n"
+                            f"Миграции  {schemas}\n"
+                            f"SHA-256 манифеста  {confirmed['renderSHA256']}\n"
+                            f"SHA-256 ведомости поставки  {confirmed['releaseLockSHA256']}")
+                message += f" Сводка в рабочем каталоге — {wizard.READBACK_FILENAME}."
+            status.set(ACTIONS[action] + " · " + message)
             toggle()
 
         threading.Thread(target=work, daemon=False).start()

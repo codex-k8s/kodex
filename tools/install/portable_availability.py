@@ -90,6 +90,36 @@ def preview(plan):
     return Review(sha, '\n'.join(lines), changes)
 
 
+def matches_intermediate(plan, current, remaining):
+    """Подтверждённые службы должны быть в новом поколении, остальные — в исходном."""
+    expected = plan | {'services': [
+        item | {'expected': item['original'], 'after': item['before']} if item['name'] in remaining else item
+        for item in plan['services']
+    ]}
+    return verified(expected, current)
+
+
+def observed_ready(observed, service):
+    """Новая длительность готовности может вступить в силу раньше обновления счётчика доступных Pod."""
+    meta, status = observed['metadata'], observed.get('status', {})
+    wizard.require(
+        meta['uid'] == service['uid'] and not meta.get('deletionTimestamp')
+        and meta['generation'] == service['generation'] + 1 and rollout.seal(observed) == service['expected'],
+        'AVAILABILITY_UNCONFIRMED',
+    )
+    if status.get('observedGeneration') != meta['generation']:
+        return False
+    count = service['replicas']
+    wizard.require(all(status.get(key) == count for key in ('readyReplicas', 'updatedReplicas', 'replicas'))
+                   and not status.get('terminatingReplicas'), 'AVAILABILITY_NOT_READY')
+    available = status.get('availableReplicas', 0)
+    wizard.require(type(available) is int and 0 <= available <= count, 'AVAILABILITY_UNCONFIRMED')
+    if available < count:
+        return False
+    describe(observed, service['name'])
+    return True
+
+
 def apply(state, plan, directory, review, *, progress=None):
     """После потери ответа читает состояние. Повтор возможен только из нового предпросмотра."""
     wizard.require(review == preview(plan) and review.changes, 'AVAILABILITY_TARGET_CHANGED')
@@ -135,19 +165,10 @@ def apply(state, plan, directory, review, *, progress=None):
             state.call(command)
         except (rollout.Rejected, OSError, subprocess.SubprocessError):
             pass
-        for attempt in range(16):
-            observed = rollout.read(state, resource)
-            meta = observed['metadata']
-            wizard.require(
-                meta['uid'] == service['uid']
-                and meta['generation'] == service['generation'] + 1
-                and rollout.seal(observed) == service['expected'],
-                'AVAILABILITY_UNCONFIRMED',
-            )
-            if observed.get('status', {}).get('observedGeneration') == meta['generation']:
-                describe(observed, name)
+        for attempt in range(MIN_READY + 6):
+            if observed_ready(rollout.read(state, resource), service):
                 break
-            if attempt == 15:
+            if attempt == MIN_READY + 5:
                 raise wizard.Rejected('AVAILABILITY_UNCONFIRMED')
             time.sleep(1)
         if progress:
@@ -180,7 +201,16 @@ def execute(action, fields, review):
         state = rollout.State(config['context'], pinned['kubeconfig'])
         plan = snapshot(state, binding)
         if action == 'availability-apply':
-            apply(state, plan, base, review)
+            remaining = {item['name'] for item in plan['services'] if item['before'] != item['after']}
+
+            def progress(name, observed):
+                if observed:
+                    remaining.remove(name)
+                else:
+                    wizard.require(matches_intermediate(plan, snapshot(state, binding), remaining),
+                                   'AVAILABILITY_TARGET_CHANGED')
+
+            apply(state, plan, base, review, progress=progress)
             actual = snapshot(state, binding)
             wizard.require(verified(plan, actual), 'AVAILABILITY_UNCONFIRMED')
             plan = actual

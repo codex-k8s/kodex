@@ -45,7 +45,9 @@ class WizardTest(unittest.TestCase):
         self.config = {"schema": wizard.FORMAT, "identity": "bundled", "tls": "managed", "context": "fixture",
                        "kubeconfig": str(self.state / "kubeconfig"), "render": str(self.state / "candidate.yaml"),
                        "render_sha256": "f" * 64}
-        self.candidate = {"status": "PLANNED", "sourceSHA": "1" * 40, "schemaHeads": HEADS, "storage": STORAGE}
+        self.candidate = {"status": "PLANNED", "sourceSHA": "1" * 40, "schemaHeads": HEADS, "storage": STORAGE,
+                          "releaseLockSHA256": "1" * 64, "renderSHA256": self.config["render_sha256"],
+                          "images": ["example.invalid/kodex/runtime@sha256:" + "a" * 64]}
 
     def stage_contexts(self, path, current, *names):
         wizard.write_json(path, {
@@ -671,6 +673,37 @@ class WizardTest(unittest.TestCase):
             self.assertEqual(wizard.reconcile(self.config, self.state)["status"], "READ_BACK")
         self.assertEqual([call.args[1] for call in installer.call_args_list], ["apply", "readback"])
 
+    def test_readback_summary_names_only_verified_pins_and_never_grants_resume(self):
+        path = self.state / wizard.READBACK_FILENAME
+        with patch.object(wizard, "plan", return_value=self.candidate | {"unexpected": "omit-this"}), \
+             patch.object(wizard, "target_state", return_value=TARGET), \
+             patch.object(wizard, "installer") as installer:
+            installer.side_effect = wizard.Rejected("READBACK_FAILED")
+            with self.assertRaisesRegex(wizard.Rejected, "READBACK_FAILED"):
+                wizard.check_installed(self.config, self.state)
+            self.assertFalse(path.exists())
+            installer.side_effect = None
+            result = wizard.check_installed(self.config, self.state)
+            receipt = wizard.read_json(path)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(result["receipt"], path.name)
+            self.assertEqual(receipt["clusterUID"], TARGET["clusterUID"])
+            for key in ("sourceSHA", "schemaHeads", "renderSHA256", "releaseLockSHA256", "images"):
+                self.assertEqual(receipt[key], self.candidate[key])
+            self.assertNotIn("omit-this", path.read_text())
+            self.assertNotIn("kubeconfig", path.read_text())
+            installer.side_effect = wizard.Rejected("READBACK_FAILED")
+            with self.assertRaisesRegex(wizard.Rejected, "READBACK_FAILED"):
+                wizard.check_installed(self.config, self.state)
+            self.assertEqual(installer.call_count, 3)
+            self.assertEqual(wizard.read_json(path), receipt)
+            installer.side_effect = None
+            path.unlink()
+            path.symlink_to("other")
+            with self.assertRaisesRegex(wizard.Rejected, "READBACK_SUMMARY_WRITE_FAILED"):
+                wizard.check_installed(self.config, self.state)
+            self.assertFalse((self.state / "other").exists())
+
     def test_readback_rejects_replaced_namespace_before_native_read(self):
         self.saved_preflight()
         for namespace_uid in ("99999999-9999-4999-8999-999999999999", None):
@@ -822,6 +855,8 @@ class WizardTest(unittest.TestCase):
                 with self.assertRaisesRegex(wizard.Rejected, "WORKLOAD_REVIEW_REQUIRED"):
                     desktop.execute("resume", self.fields | {"resume_stage": stage_change}, checked)
             self.assertEqual(desktop.execute("resume", self.fields, checked), "RESUMED_AND_READ_BACK")
+            confirmed = wizard.read_json(self.state / wizard.READBACK_FILENAME)
+            self.assertEqual(confirmed["renderSHA256"], checked.workload["renderSHA256"])
             resumed = desktop.execute("preflight", self.fields)
             self.assertTrue(resumed.readback_only)
             self.assertEqual(desktop.execute("readback", self.fields, resumed), "READ_BACK")
