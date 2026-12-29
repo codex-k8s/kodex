@@ -11,7 +11,7 @@ import stat
 import tempfile
 
 import portable_wizard as wizard
-from portable_operation import Scope, digest, reconcile, INVALID, OperationPanel, Review, invoke, perform, receipt, workspace
+from portable_operation import Scope, digest, reconcile, INVALID, OperationPanel, Review, helm_storage, invoke, perform, receipt, workspace
 
 INSTALL = wizard.ROOT / "install.sh"
 HOST = wizard.ROOT / "tools/install/prepare-host.sh"
@@ -115,8 +115,14 @@ def classify(parts, values):
     return details
 
 
+def check_helm(parts):
+    if any(name in parts for name in ("cert-manager", "trust", "management", "arc")):
+        helm_storage()
+
+
 @contextmanager
 def prepare(parts, fields):
+    check_helm(parts)
     source = wizard.path_of(fields["env"])
     raw = wizard.read_file(source, 1 << 20, private=True)
     wizard.require(stat.S_IMODE(source.stat().st_mode) == 0o600 and parts and
@@ -227,7 +233,7 @@ def install(action, fields, approved=None):
                 message += " Откройте настроенные панели и проверьте вход через Keycloak."
             return message
 
-        return perform(folder, group, review, approved, apply)
+        return perform(folder, group, review, approved, apply, validate=lambda: check_helm(parts))
 
 
 def backup_digest(path):

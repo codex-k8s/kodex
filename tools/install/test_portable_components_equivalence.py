@@ -210,6 +210,27 @@ class ComponentEquivalence(NetworkTools, unittest.TestCase):
         self.assertNotIn(b"synthetic-private", result.stdout + result.stderr)
         return result
 
+    def check_driver(self, key, parts, document, history):
+        uses_helm = key in ("cert-manager", "trust", "management", "arc")
+        for driver in ("configmap", "memory", "sql", "secret", "secrets", ""):
+            with self.subTest(driver=driver), patch.dict(os.environ, HELM_DRIVER=driver), patch.dict(self.env, HELM_DRIVER=driver):
+                direct = self.console(parts, document)
+                review = self.operation("plan")
+                blocked = uses_helm and driver in ("configmap", "memory", "sql")
+                self.assertEqual(direct.returncode != 0, blocked)
+                self.assertEqual(self.button("apply").instate(("disabled",)), blocked)
+                if blocked:
+                    self.assertIn(b"Helm Secret storage is required", direct.stderr)
+                    self.assertIn("HELM_DRIVER", review)
+                else:
+                    self.assertIn("Компоненты", review)
+        if uses_helm:
+            with patch.dict(os.environ, HELM_DRIVER="sql"):
+                self.assertIn("HELM_DRIVER", self.operation("apply", "ok"))
+            self.assertTrue(self.button("apply").instate(("disabled",)))
+        self.assertFalse(list(history.iterdir()))
+        self.assertFalse(self.refusal.exists())
+
     def check(self, key):
         from tkinter import ttk
         parts, missing = CASES[key]
@@ -231,6 +252,7 @@ class ComponentEquivalence(NetworkTools, unittest.TestCase):
             self.assertIn("Проверьте права", self.operation("plan"))
             self.assertTrue(self.button("apply").instate(("disabled",)))
             self.fill("Файл .kodex-env (0600)", valid)
+            self.check_driver(key, parts, valid, history)
             review = self.operation("plan")
             self.assertEqual(review.splitlines()[0], "Компоненты · " + ", ".join(panel.PARTS[n] for n in parts.split(",")))
             self.assertIn("10000000-0000-4000-8000-000000000001", review)

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -58,6 +59,28 @@ class TeleportFixture(DesktopFixture):
 
 
 class TeleportTest(TeleportFixture):
+    def test_inventory_accepts_only_kubernetes_helm_storage(self):
+        with self.host():
+            for driver in ("memory", "sql", "unknown-driver"):
+                with self.subTest(driver=driver), patch.dict(os.environ, HELM_DRIVER=driver):
+                    for step in ("host", "resume", "route"):
+                        with self.assertRaisesRegex(panel.wizard.Rejected, "^HELM_STORAGE_UNSUPPORTED$"):
+                            panel.execute("review", self.fields | dict(step=panel.STEPS[step]))
+            self.assertFalse(self.calls)
+            for driver in ("secret", "secrets", "configmap", "configmaps"):
+                with self.subTest(driver=driver), patch.dict(os.environ, HELM_DRIVER=driver):
+                    self.assertIn("kodex-teleport", panel.execute("review", self.fields).details)
+
+    def test_inventory_forwards_only_supported_driver(self):
+        command = [sys.executable, "-IS", "-c",
+                   "import os, sys\n"
+                   "expected = {'HELM_DRIVER': 'configmap'} if sys.argv[1] == 'route' else {}\n"
+                   "assert {k:v for k,v in os.environ.items() if k.startswith('HELM_')} == expected"]
+        with patch.dict(os.environ, HELM_DRIVER="configmaps", HELM_DRIVER_SQL_CONNECTION_STRING="unused",
+                        HELM_KUBEAPISERVER="https://unused.invalid", HELM_KUBEASUSER="unused"):
+            self.assertEqual(panel.invoke([*command, "route"], 5, helm_inventory=True), b"")
+            self.assertEqual(panel.invoke([*command, "other"], 5), b"")
+
     def test_uid_material_and_role_before_writes(self):
         with self.host() as pins:
             review = panel.execute("review", self.fields)

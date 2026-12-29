@@ -22,6 +22,20 @@ class UnsupportedInspection(wizard.Rejected):
     """Закреплённая ревизия не смогла сопоставить снимок с исходным путём плана."""
 
 
+class UnsupportedHelmStorage(wizard.Rejected):
+    """Мастер не должен подменять хранилище истории при очистке окружения исполнителя."""
+
+
+def helm_storage(*, inventory=False):
+    """Повторяет выбор CLI. Только опись Teleport проверяет одновременно Secret и ConfigMap."""
+    driver = os.environ.get("HELM_DRIVER") or "secret"
+    if driver in ("secret", "secrets"):
+        return "secret"
+    if inventory and driver in ("configmap", "configmaps"):
+        return "configmap"
+    raise UnsupportedHelmStorage("HELM_STORAGE_UNSUPPORTED")
+
+
 class Pending(str):
     """Исполнитель принял команду, но не подтвердил её завершение."""
 
@@ -34,9 +48,11 @@ class Review:
 
 
 def invoke(argv, timeout, *, cwd=wizard.ROOT, keep=4096, payload=None, kubeconfig=None, accept_status=None, tls=None,
-           owner_approval=False, user_bus=False, connection_binding=None):
+           owner_approval=False, user_bus=False, connection_binding=None, helm_inventory=False):
     """Фиксированный вызов из доверенного обработчика. В окно не передаются вывод и ошибки процесса."""
     env = wizard.connection_environment(kubeconfig, connection_binding)
+    if helm_inventory:
+        env["HELM_DRIVER"] = helm_storage(inventory=True)
     if owner_approval:
         wizard.require(os.environ.get("KODEX_OWNER_APPROVED") == "true", INVALID)
         env["KODEX_OWNER_APPROVED"] = os.environ["KODEX_OWNER_APPROVED"]
@@ -279,6 +295,9 @@ class OperationPanel(Panel):
         def execute():
             try:
                 return self.execute(action, fields, approved)
+            except UnsupportedHelmStorage:
+                return ("Для этой операции выбрано неподдерживаемое хранилище Helm. "
+                        "Сверьте историю выпусков и настройку HELM_DRIVER до повторного запуска мастера.")
             except UnsupportedInspection:
                 return ("Закреплённая версия проверки миграции отклонила защищённый снимок подключения. "
                         "Используйте совместимый проверяющий модуль. План и журнал нужно сохранить. "

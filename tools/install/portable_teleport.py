@@ -12,7 +12,7 @@ import stat
 import subprocess
 
 import portable_wizard as wizard
-from portable_operation import (INVALID, OperationPanel, Review, Scope, UNRESOLVED, digest, invoke,
+from portable_operation import (INVALID, OperationPanel, Review, Scope, UNRESOLVED, digest, helm_storage, invoke,
                                 perform, prior, reconcile, receipt, unresolved_legacy, witness, workspace)
 from portable_release_steps import target
 
@@ -84,7 +84,7 @@ def check_dns(host, ipv4, ipv6):
 def bootstrap(kind, config, mode, args):
     file = "bootstrap-host.sh" if kind == "host" else "bootstrap.sh"
     raw = invoke([str(wizard.ROOT / "infra/teleport" / file), "--mode", mode, *args], 1200,
-                 kubeconfig=config["kubeconfig"])
+                 kubeconfig=config["kubeconfig"], helm_inventory=kind == "route")
     lines = raw.decode().strip().splitlines()
     if kind == "route" and mode == "inventory":
         check(len(lines) == 1 and wizard.HEX.fullmatch(lines[0]))
@@ -114,6 +114,8 @@ def route_checkpoint(folder, scope, identity, record):
 
 
 def server(step, action, fields, folder, approved):
+    if step == "route" or action != "readback":
+        helm_storage(inventory=True)
     check(os.geteuid() == 0 and os.getuid() == 0)
     host = domain(fields["host"])
     team, org = fields["team"], fields["organization"]

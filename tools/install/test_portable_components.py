@@ -129,6 +129,21 @@ class Components(DesktopFixture):
         release = "Kodex exact release completed: source_sha=" + "a" * 40 + " build_run_id=11 render_run_id=12\n"
         return (release + "Kodex installation completed: mode=existing-kubernetes components=" + argv[5] + "\n").encode()
 
+    def test_helm_driver_checked_before_plan_and_after_confirmation(self):
+        with patch.dict(os.environ, HELM_DRIVER="secrets"):
+            review = panel.install("plan", self.fields)
+        self.kubectl.reset_mock()
+        self.identity.reset_mock()
+        for driver in ("configmap", "configmaps", "sql", "memory", "unknown-driver"):
+            with self.subTest(driver=driver), patch.dict(os.environ, HELM_DRIVER=driver), patch.object(panel, "invoke") as run:
+                for action in ("plan", "apply"):
+                    with self.assertRaisesRegex(common.UnsupportedHelmStorage, "^HELM_STORAGE_UNSUPPORTED$"):
+                        panel.install(action, self.fields, review)
+                run.assert_not_called()
+        self.kubectl.assert_not_called()
+        self.identity.assert_not_called()
+        self.assertEqual(set(self.root.iterdir()), {self.env, self.root / "kube"})
+
     def test_native_install_configuration_rejects_bad_dependencies_before_contact(self):
         for fields in (dict(self.fields, arc="1"), dict(self.fields, management="1"),
                        dict(self.fields, **{"cert-manager": "1"}), dict(self.fields, secrets="1"),
