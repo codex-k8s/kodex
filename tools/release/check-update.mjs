@@ -290,11 +290,16 @@ async function checkPublishedRelease(values, installation) {
 }
 
 // Свежая установка получает подписанные pins без вымышленного снимка прежней установки.
-async function acquireRelease(values) {
+async function acquireRelease(values, { review = false } = {}) {
   const parent = privateOutputParent(values["output-parent"]);
   const source = discover("rc", values.tag);
   const files = await readExactReleaseAssets(values, source);
   const manifest = verifyRelease(values, source, files);
+  // Для расчёта пути от старой установки достаточно проверенного манифеста.
+  // Не записываем файлы и не выдаём квитанцию получения выпуска.
+  if (review && manifest.profile === "web-with-mattermost") {
+    return { status: "RELEASE_HISTORY_VERIFIED", manifest };
+  }
   requireReleaseTarget(manifest);
   const directory = mkdtempSync(join(parent, "kodex-release-"));
   try {
@@ -507,8 +512,8 @@ function verifyStagedRelease(values) {
 }
 
 function main([command, ...args]) {
-  if (command === "acquire") {
-    return acquireRelease(verificationOptions(["tag", "output-parent"], args, ["bundle"]));
+  if (command === "acquire" || command === "review") {
+    return acquireRelease(verificationOptions(["tag", "output-parent"], args, ["bundle"]), { review: command === "review" });
   }
   if (command === "prepare") {
     return prepareRelease(options(["tag", "release-lock", "release-lock-sha256", "private-key", "signer-sha256", "output-parent"], args));

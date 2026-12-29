@@ -246,8 +246,8 @@ function stageFixture(t, channel, candidateTag, input, behavior = "", explicit =
   };
   return {
     output, context, candidate, installedPath, directory,
-    acquire: (changes = {}, useDefaultTrust = false) => spawnSync(process.execPath, [
-      "--import", preload, cli, "acquire",
+    acquire: (changes = {}, useDefaultTrust = false, command = "acquire") => spawnSync(process.execPath, [
+      "--import", preload, cli, command,
       ...Object.entries({ tag: candidateTag, "output-parent": output,
         ...useDefaultTrust ? {} : { "public-key": keyPath, "signer-sha256": input.expectedKeySHA256 }, ...changes })
         .flatMap(([name, value]) => ["--" + name, value]),
@@ -384,6 +384,12 @@ test("подписанный прежний профиль читается, н�
   assert.equal(JSON.parse(report.stdout).status, "PROFILE_MISMATCH");
   assert.equal(scenario.run().status, 1);
   for (const options of [{}, { bundle: scenario.directory }]) {
+    const history = scenario.acquire(options, false, "review");
+    assert.equal(history.status, 0, history.stderr);
+    assert.deepEqual(JSON.parse(history.stdout), { status: "RELEASE_HISTORY_VERIFIED", manifest: JSON.parse(input.bytes) });
+    const untrusted = scenario.acquire(options, true, "review");
+    assert.equal(untrusted.status, 1);
+    assert.equal(untrusted.stderr.trim(), "UPDATE_SIGNATURE_REJECTED");
     const result = scenario.acquire(options);
     assert.equal(result.status, 1);
     assert.equal(result.stderr.trim(), "UPDATE_RELEASE_PROFILE_REJECTED");

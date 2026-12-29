@@ -172,9 +172,29 @@ class AcquisitionTest(unittest.TestCase):
         self.fixture.example.historical_profile()
         self.fixture.example.signed(TAG)
         for fields in (self.fields, self.fixture.local()):
-            with self.assertRaisesRegex(wizard.Rejected, "^RELEASE_REJECTED$"):
-                release.execute('release-review', fields)
+            history = release.execute('release-review', fields)
+            self.assertIsNone(history.directory)
+            self.assertFalse(history.installable)
+            self.assertEqual(history.lock, self.fixture.example.lock_sha)
+            self.assertIn(f"Исходная схема · {publisher.HEADS['control-plane']}", release.schema_details(history))
+            with self.assertRaisesRegex(wizard.Rejected, '^RELEASE_HISTORY_ONLY$'):
+                release.execute('release-save', fields, history)
+            with self.assertRaisesRegex(wizard.Rejected, '^RELEASE_HISTORY_ONLY$'):
+                release.publish(history)
         self.assertEqual(list(self.fixture.output.iterdir()), [])
+        name = release.bundle_name(release.read_assets(release.pin(str(self.fixture.assets))))
+        saved = self.fixture.output / name
+        shutil.copytree(self.fixture.assets, saved)
+        fields = dict(release_tag=TAG, release_saved=str(saved))
+        checked = release.execute('release-readback', fields)
+        self.assertTrue(checked.saved)
+        self.assertEqual(checked.directory, saved)
+        self.assertFalse(checked.installable)
+        with self.assertRaisesRegex(wizard.Rejected, '^STAGE_SELECTION$'):
+            release.prepare_selection(checked, '')
+        (saved / 'release-manifest.sig').write_bytes(b'invalid')
+        with self.assertRaisesRegex(wizard.Rejected, '^RELEASE_REJECTED$'):
+            release.execute('release-readback', fields)
 
     def test_exact_cli_equivalence_stable_readback_and_retry(self):
         output = self.fixture.output
