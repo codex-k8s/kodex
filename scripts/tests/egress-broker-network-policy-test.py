@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Проверяет двусторонний effective NetworkPolicy путь на итоговых profiles."""
+"""Проверяет правила NetworkPolicy в обоих направлениях для профиля web-only."""
 import copy
 from pathlib import Path
 import subprocess
@@ -118,7 +118,7 @@ def main():
                 pass
             else:
                 raise AssertionError("policy regression was not detected")
-    print("egress broker policy: both profiles and negative mutations passed")
+    print("egress broker policy: web-only profile and negative mutations passed")
 
 
 if __name__ == "__main__":

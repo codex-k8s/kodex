@@ -80,7 +80,7 @@ test-web-only-release:
 	@timeout 150s bash scripts/tests/deploy-platform-preflight-test.sh
 	@timeout 30s python3 -B tools/install/test_provider_probe_rollout.py
 	@timeout 30s python3 -B tools/install/test_assistant_readback.py
-	# Проверка рендерит два установочных профиля с отдельным лимитом 60 секунд на каждый.
+	# На подготовку манифеста web-only для проверки OIDC отведено 60 секунд.
 	@timeout 150s python3 -B tools/install/test_oidc_authority_profile.py
 	@timeout 30s python3 -B tools/install/test_component_image_profile.py
 	@timeout 30s python3 -B tools/install/test_egress_secret_access.py

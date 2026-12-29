@@ -25,7 +25,7 @@ Pod получает точный cache read-only и никогда не выз�
 `--configLoader runner` и отдельный `/tmp/vite-cache`. NetworkPolicy сохраняется.
 
 Проверка: `make test-frontend-offline-bootstrap` (Docker, до 900 секунд), затем
-`scripts/tests/local-role-image-render-contract-test.sh` для обоих профилей.
+`scripts/tests/local-role-image-render-contract-test.sh` для профиля `web-only`.
 Первый prime требует registry на доверенном host; рабочий Vite проверяется с
 `--network none`. Ручная проверка владельца после merge: штатный remote render/up,
 readiness Pod, `/src/main.ts`, manifest и runtime config без install/restart loop.

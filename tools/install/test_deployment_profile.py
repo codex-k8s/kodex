@@ -140,7 +140,7 @@ class ProfileTest(unittest.TestCase):
             raw = result.stdout.replace("__KODEX_PUBLIC_HOST__", "app.example.invalid")
             cls.renders[profile] = list(filter(None, yaml.safe_load_all(raw)))
 
-    def test_bundled_is_unchanged_in_both_profiles(self):
+    def test_bundled_is_unchanged_in_web_only(self):
         for resources in self.renders.values():
             before = copy.deepcopy(resources)
             self.assertEqual(transform(resources, BUNDLED, "app.example.invalid")[:-1], before)
