@@ -268,7 +268,12 @@ def main():
     path = Path(args[1]) if args[0] == "--kubeconfig" else Path(os.environ["KUBECONFIG"])
     if args[0] == "--kubeconfig":
         args = args[2:]
-    if (path.read_bytes() != (ROOT / "fixture").read_bytes() or path.stat().st_mode & 0o777 != 0o600
+    snapshot = state["case"] == "scanner" and path.is_relative_to("/proc") and path.parent.name == "fd"
+    if path == ROOT / "operator.json" and path.read_bytes() != (ROOT / "fixture").read_bytes():
+        (ROOT / "other-target").touch()
+        raise SystemExit(1)
+    if (path.read_bytes() != (ROOT / "fixture").read_bytes() or path.stat().st_mode & 0o777 != (0o400 if snapshot else 0o600)
+            or snapshot and path.stat().st_nlink != 0
             or args[:2] != ["--context", "k3d-kodex"]):
         raise ValueError()
     args = args[2:]
@@ -293,6 +298,11 @@ def main():
         if args[-2:] == ["-o", "json"]:
             key = "/".join(args[1:3]) if args[1] != "nodes" else "nodes"
             if key not in objects and "--ignore-not-found=true" in args:
+                original = ROOT / "operator.json"
+                if state["case"] == "scanner" and original.exists():
+                    changed = json.loads(original.read_bytes())
+                    changed["clusters"][0]["cluster"]["server"] = "https://other.invalid"
+                    original.write_text(json.dumps(changed))
                 emit("")
             emit(objects[key])
     change(state, args, mode)

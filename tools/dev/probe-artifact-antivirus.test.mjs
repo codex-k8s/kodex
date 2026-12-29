@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { probe, verifyScannerControl } from "./probe-artifact-antivirus.mjs";
 
 test("AV control requires real clean and positive EICAR exit statuses", () => {
@@ -149,4 +153,74 @@ test("Обрыв чтения списка Pod не раскрывает отв�
     assert.throws(() => probe("isolated", run), { message: "ANTIVIRUS_KUBERNETES_" + code });
     assert.deepEqual(model.controls, []);
   }
+});
+
+test("Подмена kubeconfig после просмотра Pod не меняет цель exec", t => {
+  const root = mkdtempSync(join(tmpdir(), "kodex-probe-"));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const config = join(root, "operator.json");
+  const profile = {
+    "current-context":"isolated",
+    contexts:[{name:"isolated", context:{cluster:"model", user:"reader"}}],
+    clusters:[{name:"model", cluster:{server:"https://first.invalid"}}],
+    users:[{name:"reader", user:{token:"fixture-private-value"}}],
+  };
+  const {deployment, sets, pods} = fixture(2);
+  const documents = {deployment, replicasets:{items:sets}, pods:{items:pods},
+    ...Object.fromEntries(pods.map(pod => [pod.metadata.name, pod])), original:profile, "operator.json":profile,
+    other:{...profile, clusters:[{name:"model", cluster:{server:"https://other.invalid"}}]}};
+  for (const [name, value] of Object.entries(documents)) {
+    writeFileSync(join(root, name), JSON.stringify(value), {mode:0o600});
+  }
+  writeFileSync(join(root, "kubectl"), `#!/bin/bash
+set -eu
+cd "$HOME"
+if [[ "$1" == --kubeconfig ]]; then
+  [[ "$2" == "$HOME/operator.json" && "$*" == *"config view --minify --flatten --raw -o json" ]]
+  /bin/cat "$2"
+  exit
+fi
+if ! /usr/bin/cmp -s "$KUBECONFIG" original; then
+  : >wrong-target
+  exit 1
+fi
+if [[ "$KUBECONFIG" != "$HOME/operator.json" ]]; then
+  [[ "$KUBECONFIG" == /proc/*/fd/* && $(/usr/bin/stat -Lc '%a:%h' "$KUBECONFIG") == 400:0 ]]
+fi
+case "$5 $6" in
+  "get deployment"|"get replicasets") /bin/cat "$6" ;;
+  "get pods") /bin/cat other >operator.json; /bin/cat pods ;;
+  "get pod") /bin/cat "$7" ;;
+  "exec -i") read -r line || true
+    if [[ "$line" == *EICAR-STANDARD* ]]; then echo "stdin: Eicar FOUND"; exit 1; fi
+    echo "stdin: OK" ;;
+  "exec "*) if [[ "$*" == *sha256sum* ]]; then echo "${expected}  clamd.conf"; else echo "ClamAV 1.4"; fi ;;
+  *) exit 1 ;;
+esac
+`, {mode:0o700});
+  const cli = fileURLToPath(new URL("./probe-artifact-antivirus.mjs", import.meta.url));
+  const run = () => spawnSync(process.execPath, [cli, "--context", "isolated"], {
+    encoding:"utf8", timeout:15000, env:{HOME:root, PATH:root, TMPDIR:root, KUBECONFIG:config},
+  });
+  const clean = readdirSync(root);
+  const result = run();
+  assert.ok(!existsSync(join(root, "wrong-target")));
+  assert.equal(result.status, 0);
+  assert.equal(JSON.parse(result.stdout).results.length, 2);
+  assert.ok(readFileSync(config).equals(readFileSync(join(root, "other"))));
+  assert.ok(!(result.stdout + result.stderr).includes("fixture-private-value"));
+  const reject = () => {
+    const denied = run();
+    assert.equal(denied.status, 1);
+    assert.match(denied.stderr, /PORTABLE_KUBERNETES_CONNECTION_REJECTED/);
+    assert.ok(!(denied.stdout + denied.stderr).includes("fixture-private-value"));
+    assert.deepEqual(readdirSync(root), clean);
+  };
+  writeFileSync(config, JSON.stringify(profile));
+  chmodSync(config, 0o644);
+  reject();
+  chmodSync(config, 0o600);
+  profile.users[0].user.exec = {command:"forbidden"};
+  writeFileSync(config, JSON.stringify(profile));
+  reject();
 });

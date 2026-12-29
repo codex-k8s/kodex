@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { open, readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { fingerprint } from "../release/stable-inventory.mjs";
 import { inspectSource } from "../release/application-source.mjs";
+import { withOperatorSnapshot } from "../release/portable-kubernetes-transport.mjs";
 import { readPrivateJSON } from "../../infra/public-ingress/edge-plan.mjs";
 
 const namespace = "kodex-system";
@@ -141,9 +144,18 @@ async function main(args) {
   ensure(preparedUID === undefined || (phase !== "plan" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(preparedUID)),
     "SCANNER_ARGUMENT_INVALID");
   const context=options["--context"];
+  const original=resolve(process.env.KUBECONFIG || resolve(homedir(), ".kube", "config"));
+  return withOperatorSnapshot(original, context, snapshot =>
+    execute(phase, options, context, preparedUID, snapshot));
+}
+
+async function execute(phase, options, context, preparedUID, snapshot) {
+  // Одно назначение от чтения UID до сверки после PATCH. Даже при замене
+  // исходного файла создание ConfigMap остаётся в проверенном кластере.
+  const env = {...process.env, KUBECONFIG:snapshot};
   const kube=(args,input)=>{try{const argv=["--context",context,"--request-timeout=30s","-n",namespace,...args];
     return execFileSync(input === undefined ? "kubectl" : "/bin/sh",input === undefined ? argv : ["-c",'cat | kubectl "$@"',"kodex-scanner-pipe",...argv],
-    {encoding:"utf8",input,timeout:35000,maxBuffer:4<<20,stdio:["pipe","pipe","pipe"]});}catch{throw Error("SCANNER_KUBERNETES_OPERATION_UNKNOWN");}};
+    {env,encoding:"utf8",input,timeout:35000,maxBuffer:4<<20,stdio:["pipe","pipe","pipe"]});}catch{throw Error("SCANNER_KUBERNETES_OPERATION_UNKNOWN");}};
   const get=(kind,name)=>JSON.parse(kube(["get",kind,name,"-o","json"]));
   const clusterUID=JSON.parse(kube(["get","namespace","kube-system","-o","json"])).metadata.uid;
   ensure(clusterUID, "SCANNER_CLUSTER_IDENTITY_REQUIRED");

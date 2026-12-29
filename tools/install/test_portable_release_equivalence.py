@@ -271,7 +271,16 @@ class ReleaseEquivalence(ObservationSandbox, unittest.TestCase):
         baseline = json.loads(self.cli(self.command("readback")))
         self.assertEqual(baseline["status"], "NOT_STARTED")
         self.mode("lost-config")
-        self.assertIn("UNKNOWN", self.cli(self.command("apply"), ok=False))
+        # После проверки отсутствия целевой карты меняется исходный файл
+        # подключения. Запись должна использовать ранее проверенное назначение.
+        original = BASE / "operator.json"
+        original.touch(mode=0o600)
+        original.write_bytes(CONFIG.read_bytes())
+        with patch.dict(os.environ, KUBECONFIG=str(original)):
+            self.assertIn("UNKNOWN", self.cli(self.command("apply"), ok=False))
+        self.assertTrue(original.read_bytes() != CONFIG.read_bytes())
+        self.assertFalse((BASE / "other-target").exists())
+        original.unlink()
         partial = self.state()
         self.assertEqual(partial["writes"], ["config"])
         self.mode("read")

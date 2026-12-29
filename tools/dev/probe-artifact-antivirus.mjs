@@ -3,8 +3,11 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";
+import { withOperatorSnapshot } from "../release/portable-kubernetes-transport.mjs";
 
 const fail = (ok, code) => { if (!ok) throw Error(code); };
 const configPath = "/etc/kodex-skill-scanner/clamd.conf";
@@ -54,8 +57,17 @@ function scannerInstances(get, deployment) {
   return { ownerUID, instances };
 }
 
-export function probe(context, run = spawnSync) {
+export function probe(context, run) {
   fail(typeof context === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(context), "EXACT_KUBERNETES_CONTEXT_REQUIRED");
+  if (!run) {
+    // Список экземпляров, оба потока и последующая сверка должны обращаться
+    // к одному кластеру, даже если исходный файл подключения заменён.
+    const original = resolve(process.env.KUBECONFIG || resolve(homedir(), ".kube", "config"));
+    return withOperatorSnapshot(original, context, snapshot => {
+      const env = {...process.env, KUBECONFIG:snapshot};
+      return probe(context, (binary, args, options) => spawnSync(binary, args, {...options, env}));
+    });
+  }
   const execute = (args, input, maxBuffer = 1 << 20) => run("kubectl", ["--context", context, "-n", namespace, ...args],
     { encoding: "utf8", input, timeout: 90000, maxBuffer, stdio: ["pipe", "pipe", "pipe"] });
   const get = (kind, name) => {
@@ -96,9 +108,10 @@ export function probe(context, run = spawnSync) {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try {
     fail(process.argv.length === 4 && process.argv[2] === "--context", "USAGE_PROBE_ARTIFACT_ANTIVIRUS_CONTEXT");
-    process.stdout.write(`${JSON.stringify(probe(process.argv[3]))}\n`);
+    process.stdout.write(`${JSON.stringify(await probe(process.argv[3]))}\n`);
   } catch (error) {
-    process.stderr.write(`Artifact antivirus probe failed: ${error.message}\n`);
+    const code = /^[A-Z_]+$/.test(error.message) ? error.message : "ANTIVIRUS_PROBE_FAILED";
+    process.stderr.write(`Artifact antivirus probe failed: ${code}\n`);
     process.exitCode = 1;
   }
 }
