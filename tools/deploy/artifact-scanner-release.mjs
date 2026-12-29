@@ -11,21 +11,66 @@ const annotation = "kodex.dev/artifact-scanner-configuration";
 const ensure = (ok, code) => { if (!ok) throw Error(code); };
 const equal = (a,b) => fingerprint(a) === fingerprint(b);
 
+function validateWorkload(deployment) {
+  const {metadata, spec} = deployment;
+  const pod = spec?.template;
+  const security = pod?.metadata?.labels?.["kodex.dev/security-profile"];
+  const environment = metadata?.labels?.["kodex.dev/environment"];
+  const portable = [undefined, "protected"].includes(security) &&
+    ["production", "staging"].includes(environment) &&
+    [metadata?.labels, pod?.metadata?.labels].every(labels =>
+      labels?.["app.kubernetes.io/part-of"] === "kodex" &&
+      labels["app.kubernetes.io/name"] === "control-plane" &&
+      labels["app.kubernetes.io/component"] === "internal-service" &&
+      labels["kodex.dev/profile"] === "web-only" && labels["kodex.dev/environment"] === environment) &&
+    equal(spec.selector ?? {}, {matchLabels:{"app.kubernetes.io/name":"control-plane"}}) &&
+    !pod.spec?.volumes?.some(volume => volume.hostPath) && !pod.spec?.hostNetwork &&
+    !pod.spec?.hostPID && !pod.spec?.hostIPC && pod.spec?.automountServiceAccountToken === false;
+  ensure(deployment.kind === "Deployment" && metadata?.name === "control-plane" &&
+    metadata.namespace === namespace && metadata.uid && metadata.resourceVersion && !metadata.deletionTimestamp &&
+    Number.isSafeInteger(metadata.generation) && metadata.generation > 0 &&
+    metadata.labels?.["app.kubernetes.io/part-of"] === "kodex" && pod?.spec?.serviceAccountName === "control-plane" &&
+    (security === "trusted-cluster" || portable), "SCANNER_WORKLOAD_SCOPE_INVALID");
+  const rolling = spec.strategy?.rollingUpdate;
+  ensure(!spec.paused && Number.isSafeInteger(spec.replicas) && spec.replicas >= 2 && spec.replicas <= 16 &&
+    spec.strategy?.type === "RollingUpdate" && rolling?.maxUnavailable === 0 &&
+    Number.isSafeInteger(rolling.maxSurge) && rolling.maxSurge > 0, "SCANNER_SAFE_ROLLOUT_REQUIRED");
+}
+
+function available({metadata, spec, status}) {
+  if (status?.observedGeneration !== metadata.generation) return false;
+  ensure(!status.conditions?.some(condition => condition.type === "Progressing" && condition.status === "False"),
+    "SCANNER_ROLLOUT_STOPPED");
+  return ["readyReplicas", "updatedReplicas", "availableReplicas", "replicas"].every(key => status[key] === spec.replicas) &&
+    (status.unavailableReplicas ?? 0) === 0 && (status.terminatingReplicas ?? 0) === 0;
+}
+
+function validateTarget(target, plan, uid) {
+  const metadata = target?.metadata;
+  ensure(target?.kind === "ConfigMap" && target.apiVersion === "v1" &&
+    metadata?.name === plan.configMap.metadata.name && metadata.namespace === namespace && metadata.uid &&
+    (!uid || metadata.uid === uid) && !metadata.deletionTimestamp &&
+    metadata.labels?.["app.kubernetes.io/part-of"] === "kodex" &&
+    metadata.labels["kodex.dev/artifact-antivirus-issue"] === "1814" && target.immutable === true &&
+    !Object.keys(target.binaryData ?? {}).length && equal(target.data ?? {}, plan.configMap.data), "SCANNER_CONFIGMAP_DRIFT");
+}
+
+function receipt(status, plan, target) {
+  return {status, planSHA256:fingerprint(plan), deploymentUID:plan.deploymentUID,
+    configurationSHA256:fingerprint(plan.configMap.data), ...(target && {configMapUID:target.metadata.uid})};
+}
+
 // Только CP-owned scanner configuration/tmp. Бинарь, source, identities, сеть,
 // Secrets, PVC, replicas и стратегия приложения остаются прежними.
 export function scannerReleasePlan(deployment, previous, data) {
   const meta = deployment?.metadata, spec = deployment?.spec;
-  ensure(deployment?.kind === "Deployment" && meta?.name === "control-plane" && meta.namespace === namespace && meta.uid && meta.resourceVersion &&
-    meta.labels?.["app.kubernetes.io/part-of"] === "kodex" &&
-    spec?.template?.metadata?.labels?.["kodex.dev/security-profile"] === "trusted-cluster", "SCANNER_WORKLOAD_SCOPE_INVALID");
-  ensure(spec.replicas === 2 && spec.strategy?.type === "RollingUpdate" && spec.strategy.rollingUpdate?.maxUnavailable === 0 &&
-    spec.strategy.rollingUpdate.maxSurge === 1 && deployment.status?.readyReplicas === 2 && deployment.status.updatedReplicas === 2 &&
-    deployment.status.replicas === 2 && deployment.status.observedGeneration >= meta.generation, "SCANNER_SAFE_ROLLOUT_REQUIRED");
+  validateWorkload(deployment);
+  ensure(available(deployment), "SCANNER_SAFE_ROLLOUT_REQUIRED");
   const volumes = spec.template.spec.volumes, config = volumes?.find(volume => volume.name === "skill-scanner-config");
   const temporary = volumes?.find(volume => volume.name === "skill-scanner-tmp");
   const scanner = spec.template.spec.containers?.find(container => container.name === "skill-scanner");
   ensure(config?.configMap?.name && previous?.kind === "ConfigMap" && previous.metadata?.namespace === namespace &&
-    previous.metadata.name === config.configMap.name && previous.metadata.uid &&
+    previous.metadata.name === config.configMap.name && previous.metadata.uid && !previous.metadata.deletionTimestamp &&
     previous.metadata.labels?.["app.kubernetes.io/part-of"] === "kodex" &&
     scanner?.volumeMounts?.some(mount => mount.name === config.name && mount.mountPath === "/etc/kodex-skill-scanner" && mount.readOnly === true) &&
     equal(scanner.command,["/usr/sbin/clamd"]) && equal(scanner.args,["--config-file=/etc/kodex-skill-scanner/clamd.conf"]) &&
@@ -44,28 +89,64 @@ export function scannerReleasePlan(deployment, previous, data) {
     beforeSpec:spec,afterSpec:desired,configMap};
 }
 
-export function scannerReleaseReadback(deployment, configMap, plan) {
+export function scannerReleaseReadback(deployment, configMap, plan, uid) {
   ensure(deployment?.metadata?.uid === plan.deploymentUID && equal(deployment.spec,plan.afterSpec), "SCANNER_DEPLOYMENT_DRIFT");
-  ensure(configMap?.metadata?.name === plan.configMap.metadata.name && configMap.metadata.namespace === namespace &&
-    configMap.immutable === true && equal(configMap.data,plan.configMap.data) &&
-    configMap.metadata.labels?.["kodex.dev/artifact-antivirus-issue"] === "1814", "SCANNER_CONFIGMAP_DRIFT");
-  const status = deployment.status;
-  return {status:status?.observedGeneration >= deployment.metadata.generation && status.readyReplicas === 2 &&
-    status.updatedReplicas === 2 && status.replicas === 2 ? "PASS" : "RUNNING",deploymentUID:plan.deploymentUID,
-    configurationSHA256:fingerprint(configMap.data),configMapUID:configMap.metadata.uid};
+  validateWorkload(deployment);
+  validateTarget(configMap, plan, uid);
+  return receipt(available(deployment) ? "PASS" : "RUNNING", plan, configMap);
+}
+
+// После потери ответа состояние определяют только две свежие сверки Kubernetes.
+// Не создаём отсутствующую ConfigMap повторно, если её UID уже закреплён.
+export function reconcileScannerRelease(phase, plan, deployment, kube, uid) {
+  ensure(["apply", "readback"].includes(phase), "SCANNER_ARGUMENT_INVALID");
+  const get = (kind, name) => JSON.parse(kube(["get", kind, name, "-o", "json"]));
+  const name = plan.configMap.metadata.name;
+  if (!equal(deployment.spec, plan.afterSpec)) {
+    const {source, clusterUID, context} = plan;
+    const old = get("configmap", plan.previous.name);
+    const expected = scannerReleasePlan(deployment, old, plan.configMap.data);
+    ensure(equal({...expected, source, clusterUID, context}, plan), "SCANNER_PREDECESSOR_CHANGED");
+    const raw = kube(["get", "configmap", name, "--ignore-not-found=true", "-o", "json"]);
+    if (!raw.trim()) {
+      ensure(!uid, "SCANNER_CONFIGMAP_DRIFT");
+      if (phase === "readback") return receipt("NOT_STARTED", plan);
+      const created = JSON.parse(kube(["create", "-f", "-", "-o", "json"], JSON.stringify(plan.configMap)));
+      validateTarget(created, plan);
+      uid = created.metadata.uid;
+    } else {
+      const existing = JSON.parse(raw);
+      validateTarget(existing, plan, uid);
+      if (phase === "readback") return receipt("PREPARED", plan, existing);
+      uid = existing.metadata.uid;
+    }
+    validateTarget(get("configmap", name), plan, uid);
+    const patch = [
+      {op:"test", path:"/metadata/uid", value:plan.deploymentUID},
+      {op:"test", path:"/metadata/resourceVersion", value:plan.resourceVersion},
+      {op:"test", path:"/spec", value:plan.beforeSpec},
+      {op:"replace", path:"/spec", value:plan.afterSpec},
+    ];
+    kube(["patch", "deployment", "control-plane", "--type=json", "--patch-file=/dev/stdin"], JSON.stringify(patch));
+  }
+  return scannerReleaseReadback(get("deployment","control-plane"), get("configmap",name), plan, uid);
 }
 
 async function main(args) {
   const phase=args.shift(), options={};
-  while(args.length) {const key=args.shift();ensure(["--context","--plan","--approved-plan-sha"].includes(key) && args.length && !Object.hasOwn(options,key),"SCANNER_ARGUMENT_INVALID");options[key]=args.shift();}
+  while(args.length) {const key=args.shift();ensure(["--context","--plan","--approved-plan-sha","--prepared-configmap-uid"].includes(key) && args.length && !Object.hasOwn(options,key),"SCANNER_ARGUMENT_INVALID");options[key]=args.shift();}
   ensure(["plan","apply","readback"].includes(phase) && options["--plan"] && options["--context"] === "k3d-kodex" &&
     (phase === "plan" ? !options["--approved-plan-sha"] : /^[a-f0-9]{64}$/.test(options["--approved-plan-sha"] ?? "")),"SCANNER_LOCAL_CONTEXT_AND_PLAN_REQUIRED");
+  const preparedUID = options["--prepared-configmap-uid"];
+  ensure(preparedUID === undefined || (phase !== "plan" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(preparedUID)),
+    "SCANNER_ARGUMENT_INVALID");
   const context=options["--context"];
   const kube=(args,input)=>{try{const argv=["--context",context,"--request-timeout=30s","-n",namespace,...args];
     return execFileSync(input === undefined ? "kubectl" : "/bin/sh",input === undefined ? argv : ["-c",'cat | kubectl "$@"',"kodex-scanner-pipe",...argv],
     {encoding:"utf8",input,timeout:35000,maxBuffer:4<<20,stdio:["pipe","pipe","pipe"]});}catch{throw Error("SCANNER_KUBERNETES_OPERATION_UNKNOWN");}};
   const get=(kind,name)=>JSON.parse(kube(["get",kind,name,"-o","json"]));
   const clusterUID=JSON.parse(kube(["get","namespace","kube-system","-o","json"])).metadata.uid;
+  ensure(clusterUID, "SCANNER_CLUSTER_IDENTITY_REQUIRED");
   const sourceRoot=fileURLToPath(new URL("../../",import.meta.url)).replace(/\/$/,"");
   const source={path:sourceRoot,...inspectSource(sourceRoot)};
   const data=Object.fromEntries(await Promise.all(["clamd.conf","healthcheck.sh"].map(async name=>[name,
@@ -76,25 +157,12 @@ async function main(args) {
     const plan={...scannerReleasePlan(deployment,old,data),source,clusterUID,context};
     const file=await open(options["--plan"],"wx",0o600);
     try{await file.writeFile(`${JSON.stringify(plan)}\n`);await file.sync();}finally{await file.close();}
-    process.stdout.write(`${JSON.stringify({status:"PLANNED",planSHA256:fingerprint(plan),sourceRevision:source.revision})}\n`);return;
+    process.stdout.write(`${JSON.stringify({...receipt("PLANNED", plan),sourceRevision:source.revision})}\n`);return;
   }
   const plan=await readPrivateJSON(options["--plan"]);
   ensure(plan.kind === "ARTIFACT_SCANNER_RELEASE" && plan.version === 1 && plan.context === context && plan.clusterUID === clusterUID &&
     equal(plan.source,source) && equal(plan.configMap.data,data) && fingerprint(plan) === options["--approved-plan-sha"],"SCANNER_PLAN_CHANGED");
-  if(phase === "apply" && !equal(deployment.spec,plan.afterSpec)) {
-    const old=get("configmap",plan.previous.name);
-    ensure(old.metadata.uid === plan.previous.uid && fingerprint(old.data) === plan.previous.dataSHA256 &&
-      equal({...scannerReleasePlan(deployment,old,data),source,clusterUID,context},plan),"SCANNER_PREDECESSOR_CHANGED");
-    const existingRaw=kube(["get","configmap",plan.configMap.metadata.name,"--ignore-not-found=true","-o","json"]);
-    if(existingRaw.trim()) scannerReleaseReadback({...deployment,spec:plan.afterSpec},JSON.parse(existingRaw),plan);
-    else kube(["create","-f","-"],JSON.stringify(plan.configMap));
-    const patch=[{op:"test",path:"/metadata/uid",value:plan.deploymentUID},{op:"test",path:"/metadata/resourceVersion",value:plan.resourceVersion},
-      {op:"test",path:"/spec",value:plan.beforeSpec},{op:"replace",path:"/spec",value:plan.afterSpec}];
-    // После неизвестного ACK повтор читает прежний exact UID/spec; новый plan
-    // не создаётся и второй rollout при совпавшем after не выполняется.
-    kube(["patch","deployment","control-plane","--type=json","--patch-file=/dev/stdin"],JSON.stringify(patch));
-  }
-  const result=scannerReleaseReadback(get("deployment","control-plane"),get("configmap",plan.configMap.metadata.name),plan);
+  const result = reconcileScannerRelease(phase, plan, deployment, kube, preparedUID);
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 
