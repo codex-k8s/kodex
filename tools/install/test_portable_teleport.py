@@ -35,7 +35,8 @@ class TeleportFixture(DesktopFixture):
         name = "host" if command[0].endswith("bootstrap-host.sh") else "route"
         self.assertIn("--new-host-only" if name == "host" else "--preserve-existing", command)
         if mode == "preflight":
-            inventory = f"Kodex Teleport route identity: {self.inventory}\n" if name == "route" else ""
+            inventory = (f"Kodex Teleport route baseline: -,-,-,-,-,-,-,-,-,- {'a'*64} 0\n"
+                         f"Kodex Teleport route identity: {self.inventory}\n") if name == "route" else ""
             return (inventory + f"Kodex Teleport {name} preflight completed\n").encode()
         if mode == "apply" and self.failure:
             raise TimeoutError
@@ -94,6 +95,46 @@ class TeleportTest(TeleportFixture):
         self.assertEqual(self.calls[-1][2], "readback")
         self.assertNotIn("--reviewed-route-sha256", self.calls[-1])
         self.assertFalse(any(self.fields["secret"] in cmd for cmd in self.calls if cmd[0].endswith("/bootstrap.sh")))
+
+    def test_prepared_route_needs_unchanged_plan_and_fresh_confirmation(self):
+        fields = dict(self.fields, step=panel.STEPS["route"])
+        with self.host():
+            review = panel.execute("review", fields)
+            self.failure = True
+            with self.assertRaises(TimeoutError):
+                panel.execute("apply", fields, review)
+            self.failure = False
+            self.inventory = "d"*64
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("review", fields)
+            self.inventory = "c"*64
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("apply", fields, review)
+            pin = self.scope[0]["kubeconfigSHA256"]
+            self.scope[0]["kubeconfigSHA256"] = "e"*64
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("review", fields)
+            self.scope[0]["kubeconfigSHA256"] = pin
+            continuation = panel.execute("review", fields)
+            self.assertIn("Проверено 0 из 9", continuation.details)
+            self.assertIn("подтвердил", panel.execute("apply", fields, continuation))
+            first, second = [cmd for cmd in self.calls if "apply" in cmd]
+            self.assertEqual(first, second)
+
+    def test_legacy_route_without_plan_allows_only_full_readback(self):
+        def interrupted():
+            raise TimeoutError
+
+        fields = dict(self.fields, step=panel.STEPS["route"])
+        with self.host():
+            review = panel.execute("review", fields)
+            scope = review.binding[2]
+            with self.assertRaises(TimeoutError):
+                panel.perform(self.root, scope, review, review, interrupted)
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("review", fields)
+            self.assertIn("подтвердил", panel.execute("readback", fields))
+            self.assertFalse(any("apply" in cmd or "--route-checkpoint" in cmd for cmd in self.calls))
 
     def test_isolated_k3s_marker_and_certificate_must_match(self):
         path = self.root / "config"
@@ -162,9 +203,10 @@ class RouteShellTest(TeleportFixture):
         self.route = self.root / "infra/teleport/bootstrap.sh"
         self.route.parent.mkdir(parents=True)
         shutil.copyfile(panel.wizard.ROOT / "infra/teleport/bootstrap.sh", self.route)
+        shutil.copyfile(panel.wizard.ROOT / "infra/teleport/route-checkpoint.py", self.route.with_name("route-checkpoint.py"))
         self.log = self.root / "seen"
         self.ca = self.root / "fixture.crt"
-        self.ca.touch()
+        self.ca.write_text("synthetic-public-ca\n")
         self.tool("tools/dev/preflight-public-hosts.sh", 'echo challenge >>"$SEEN"; exit "${ACME_EXIT:-91}"')
         for tool in ("openssl", "curl", "yq"):
             self.tool(tool, "exit 0")
@@ -208,7 +250,7 @@ esac''')
     def test_preview_has_no_challenge_or_writes_and_apply_guards_owner(self):
         result = self.call("preflight")
         self.assertEqual(result.returncode, 0, result.stderr)
-        receipt = result.stdout.decode().splitlines()[0].split()[-1]
+        receipt = result.stdout.decode().splitlines()[-2].split()[-1]
         self.assertRegex(receipt, r"^[0-9a-f]{64}$")
         for changed in (dict(REVISION="2"), dict(MANAGER="unknown"), dict(RELEASE='[{"name":"teleport"}]')):
             self.assertNotEqual(self.call("apply", "--reviewed-route-sha256", receipt, **changed).returncode, 0)
@@ -280,11 +322,13 @@ case "$*" in
     elif [[ "$2" == secret/teleport-tls && -f "$objects/certificate" ]]; then
       echo "test-tls 7 ${TLS_OWNER:-issuer}"
     elif [[ -f "$objects/$kind" ]]; then
+      revision=5
+      if [[ -f "$objects/$kind.updated" ]]; then revision=6; fi
       if [[ "${FOREIGN:-}" == "$2" ]]; then echo "test-$kind 5 unknown"
       elif [[ "${RETIRING:-}" == "$2" ]]; then echo "test-$kind 5 route retiring"
       elif [[ "$kind" == service && -e "$(dirname "$SEEN")/changed" ]]; then echo "test-$kind 6 route"
-      elif [[ "$kind" == certificate ]]; then echo "test-$kind 5 route issuer"
-      else echo "test-$kind 5 route"; fi
+      elif [[ "$kind" == certificate ]]; then echo "test-$kind $revision route issuer"
+      else echo "test-$kind $revision route"; fi
     elif [[ "$kind" == clusterrole && "${FOREIGN_CLUSTER_ROLE:-}" == true ]]; then
       echo 'unknown-uid 3 unknown'
     elif [[ "$kind" != namespace && "$kind" != clusterrole* && ! -f "$objects/namespace" ]]; then
@@ -293,8 +337,9 @@ case "$*" in
   "create namespace teleport --dry-run=client -o yaml")
     echo '{"kind":"Namespace","metadata":{"name":"teleport"}}' ;;
   "create secret generic teleport-host-internal-ca "*"--dry-run=client"*)
-    echo '{"kind":"Secret","metadata":{"name":"teleport-host-internal-ca"}}' ;;
-  "create --field-manager=kodex-teleport-route -f -"|"apply --server-side --field-manager=kodex-teleport-route -f -")
+    jq -nc --rawfile ca "$(dirname "$SEEN")/fixture.crt" '{kind:"Secret", type:"Opaque",
+      metadata:{name:"teleport-host-internal-ca",namespace:"teleport"}, data:{"ca.crt":($ca|@base64)}}' ;;
+  "create --field-manager=kodex-teleport-route -f -"*|"apply --server-side --field-manager=kodex-teleport-route -f -"*)
     record=$(yq -o=json -I=0 '.' -)
     kind=$(jq -er '.kind | ascii_downcase' <<<"$record")
     if [[ "$1" == create ]]; then
@@ -304,14 +349,26 @@ case "$*" in
       jq -e --arg uid "test-$kind" '.metadata.uid==$uid and .metadata.resourceVersion=="5"' <<<"$record" >/dev/null
     fi
     echo "$1 $kind" >>"$SEEN"
-    echo "$record" >"$objects/$kind" ;;
+    revision=5
+    if [[ "$1" == apply && "$*" == *" -o json" ]]; then
+      revision=6
+      touch "$objects/$kind.updated"
+    fi
+    jq --arg uid "test-$kind" --arg rv "$revision" '.metadata.uid=$uid | .metadata.resourceVersion=$rv' \
+      <<<"$record" >"$objects/$kind"
+    if [[ "${LOSE_ON:-}" == "$kind" ]]; then exit 90; fi
+    if [[ "$*" == *" -o json" ]]; then cat "$objects/$kind"; fi ;;
   "wait --for=condition=Ready certificate/teleport-tls --timeout=10m") ;;
   "get certificate teleport-tls -o json")
     jq --argjson observed "${OBSERVED:-null}" '.metadata.generation=3 |
       .status.conditions=[{"type":"Ready","status":"True","observedGeneration":$observed}]' "$objects/certificate" ;;
   "get service teleport-host -o json")
     jq '.spec.clusterIP="10.0.0.3"' "$objects/service" ;;
-  "get "*" -o json") cat "$objects/$2" ;;
+  "get "*" -o json")
+    kind=${2%%/*}
+    kind=${kind%%.*}
+    case "$kind" in certificates|endpointslices|serverstransports) kind=${kind%s} ;; esac
+    cat "$objects/$kind" ;;
   *) echo forbidden-kubectl >>"$SEEN"; exit 80 ;;
 esac''')
 
@@ -323,7 +380,7 @@ esac''')
         self.assertRegex(empty.stdout.strip(), rb"^[0-9a-f]{64}$")
         self.assertNotEqual(self.call("apply", direct=True).returncode, 0)
         self.assertFalse(self.log.exists())
-        self.ca.touch()
+        self.ca.write_text("synthetic-public-ca\n")
         for verb, direct in (("create", True), ("apply", True), ("apply", False)):
             with self.subTest(verb=verb, direct=direct):
                 receipt = self.call("inventory", direct=True).stdout.decode().strip()
@@ -351,6 +408,21 @@ esac''')
             with self.subTest(case=case):
                 self.assertNotEqual(self.call("readback", **case).returncode, 0)
                 self.assertFalse(self.log.exists())
+
+    def test_public_ping_cannot_confirm_another_backend_ca(self):
+        self.route_tools()
+        self.assertEqual(self.call("apply", direct=True, ACME_EXIT="0").returncode, 0)
+        self.log.unlink()
+        path = self.root / "objects/secret"
+        secret = json.loads(path.read_bytes())
+        secret["data"]["ca.crt"] = "d3JvbmctY2E="
+        path.write_text(json.dumps(secret))
+        for direct in (True, False):
+            result = self.call("readback", direct=direct)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"backend CA readback failed", result.stderr)
+            self.assertNotIn(b"d3JvbmctY2E=", result.stderr + result.stdout)
+            self.assertFalse(self.log.exists())
 
     def test_only_the_issued_tls_secret_may_rotate_during_publication(self):
         self.route_tools()
@@ -383,8 +455,107 @@ esac''')
             with self.assertRaisesRegex(panel.wizard.Rejected, "ROUTE_REFUSED"):
                 panel.execute("readback", self.fields)
             self.overrides = {}
+            with self.assertRaisesRegex(panel.wizard.Rejected, "OPERATION_READBACK_REQUIRED"):
+                panel.execute("review", self.fields)
             self.assertIn("подтвердил", panel.execute("readback", self.fields))
             self.assertEqual(self.log.read_text().splitlines(), writes)
+
+    def test_preexisting_route_does_not_confirm_partial_update_or_accept_changed_remainder(self):
+        self.route_tools()
+        self.assertEqual(self.call("apply", direct=True, ACME_EXIT="0").returncode, 0)
+        self.log.unlink()
+        with self.host(), patch.object(panel, "CA", self.ca):
+            plan = panel.execute("review", self.fields)
+            self.overrides = dict(LOSE_ON="certificate")
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("apply", self.fields, plan)
+            self.overrides = {}
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("readback", self.fields)
+            remainder = panel.execute("review", self.fields)
+            self.assertIn("Проверено 2 из 9", remainder.details)
+            self.ca.write_text("changed-ca")
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("apply", self.fields, remainder)
+            self.ca.write_text("synthetic-public-ca\n")
+            (self.root / "changed").touch()
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("review", self.fields)
+            (self.root / "changed").unlink()
+            self.assertEqual(self.log.read_text().splitlines(), ["challenge", "apply namespace", "apply certificate"])
+            self.assertIn("подтвердил", panel.execute("apply", self.fields, remainder))
+            writes = self.log.read_text().splitlines()
+            self.assertEqual(len(writes), 11)
+            self.assertEqual(writes.count("apply certificate"), 1)
+
+    def test_wizard_resumes_only_owned_prefix_after_service_reply_loss(self):
+        self.route_tools()
+        root = self.window()
+
+        def reopen():
+            window = panel.TeleportPanel(root)
+            for name, value in self.fields.items():
+                window.values[name].set(value)
+            return window
+
+        def click(action, confirm=True):
+            with patch("tkinter.messagebox.askokcancel", return_value=confirm):
+                ui.action_buttons[action].invoke()
+                self.idle(ui)
+
+        with self.host(), patch.object(panel, "CA", self.ca):
+            ui = reopen()
+            click("review")
+            original = ui.approved
+            self.overrides = dict(LOSE_ON="service")
+            click("apply")
+            self.assertNotEqual(self.route_calls[-1][1], 0)
+            ui.close()
+            partial = self.log.read_text().splitlines()
+            self.assertEqual(partial, ["challenge", "create namespace", "create certificate",
+                                       "create secret", "create service"])
+            checkpoint, = self.root.glob("teleport-route-*/plan.json")
+            self.assertFalse(checkpoint.with_name("3.ack.json").exists())
+            self.assertTrue(checkpoint.with_name("3.intent.json").exists())
+            ui = reopen()
+            self.overrides = {}
+            click("readback")
+            self.assertNotIn("подтвердил", ui.status.get())
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("apply", self.fields, original)
+            for case in (dict(RELEASE='[{"name":"teleport"}]'), dict(FOREIGN="service/teleport-host"),
+                         dict(MISSING="service/teleport-host"), dict(MISSING="secret/teleport-host-internal-ca")):
+                self.overrides = case
+                with self.assertRaises(panel.wizard.Rejected):
+                    panel.execute("review", self.fields)
+            self.overrides = {}
+            service = self.root / "objects/service"
+            body = json.loads(service.read_bytes())
+            for replacement in (dict(body, spec=dict(body["spec"], selector={"unsafe": "replacement"})),
+                                dict(body, metadata=dict(body["metadata"], annotations={}))):
+                service.write_text(json.dumps(replacement))
+                with self.assertRaises(panel.wizard.Rejected):
+                    panel.execute("review", self.fields)
+            service.write_text(json.dumps(body))
+            click("review")
+            self.assertIn("Проверено 4 из 9", ui.status.get())
+            click("apply", confirm=False)
+            self.assertIsNotNone(ui.approved)
+            tail = self.root / "objects/clusterrole"
+            tail.write_text("{}")
+            click("apply")
+            self.assertIsNone(ui.approved)
+            tail.unlink()
+            self.assertEqual(self.log.read_text().splitlines(), partial)
+            click("review")
+            click("apply")
+            self.assertIn("подтвердил", ui.status.get())
+            self.assertTrue(checkpoint.with_name("3.ack.json").is_file())
+            click("readback")
+            self.assertIn("подтвердил", ui.status.get())
+            self.assertEqual(self.log.read_text().splitlines(), partial + [
+                "challenge", "create endpointslice", "create serverstransport", "create ingress",
+                "create clusterrole", "create clusterrolebinding"])
 
     def test_wizard_uses_review_hash_only_for_apply(self):
         self.route_tools()

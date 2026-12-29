@@ -12,11 +12,13 @@ usage() {
     '  --host <exact-DNS> --backend-address <private-IPv4>' \
     '  --backend-ca-file <path> --ingress-class <name> --cluster-issuer <name>' \
     '  --allowed-ipv4-addresses <comma-list> [--allowed-ipv6-addresses <comma-list>]' \
-    '  [--kubernetes-group <name>] [--preserve-existing] [--reviewed-route-sha256 <sha256>]' >&2
+    '  [--kubernetes-group <name>] [--preserve-existing] [--reviewed-route-sha256 <sha256>]' \
+    '  [--route-checkpoint <private-attempt-directory>]' >&2
 }
 
 require_review=false
 reviewed=""
+checkpoint=""
 context=""
 mode=""
 host=""
@@ -31,6 +33,7 @@ while (($# > 0)); do
   case "$1" in
     --context) context=${2:-}; shift 2 ;;
     --preserve-existing) require_review=true; shift ;;
+    --route-checkpoint) checkpoint=${2:-}; [[ "$checkpoint" == /* ]] || fail 'invalid route checkpoint'; shift 2 ;;
     --reviewed-route-sha256) reviewed=${2:-}; shift 2 ;;
     --mode) mode=${2:-}; shift 2 ;;
     --host) host=${2:-}; shift 2 ;;
@@ -47,6 +50,7 @@ while (($# > 0)); do
 done
 
 case "$mode" in inventory|preflight|apply|readback) ;; *) fail 'mode is invalid' ;; esac
+[[ -z "$checkpoint" || ( "$mode" != inventory && "$require_review" == true ) ]] || fail 'invalid route checkpoint mode'
 [[ -n "$context" && "$(kubectl config current-context)" == "$context" ]] ||
   fail 'Kubernetes context mismatch'
 [[ "${context,,}" != *prod* && "${context,,}" != *production* ]] ||
@@ -71,6 +75,7 @@ if [[ "$mode" != inventory ]]; then
     fail 'Teleport backend CA file is invalid'
   openssl x509 -in "$backend_ca_file" -noout -checkend 2592000 >/dev/null ||
     fail 'Teleport backend CA certificate expires too soon'
+  ca_sha=$(sha256sum <"$backend_ca_file" | cut -d' ' -f1)
 fi
 for command_name in curl helm jq kubectl openssl python3 yq; do
   command -v "$command_name" >/dev/null 2>&1 || fail "$command_name is required"
@@ -100,6 +105,8 @@ binding_name=kodex-teleport-dev-observers
 # Один порядок для мастера, прямого запуска и удалённого стенда.
 # При неизвестном состоянии ничего не заменяем. Значения Secret не выводим.
 declare -A revisions
+declare -A positions
+completed=0
 identity_template='{{.metadata.uid}} {{.metadata.resourceVersion}} '
 identity_template+='{{if .metadata.deletionTimestamp}}retiring {{end}}'
 identity_template+='{{with .metadata.annotations}}{{if index . "meta.helm.sh/release-name"}}helm {{end}}{{end}}'
@@ -110,9 +117,10 @@ if [[ -n "$reviewed" ]]; then
 fi
 
 route_inventory() {
-  local completeness=${1:-partial} inventory object value uid revision managers previous
+  local completeness=${1:-partial} inventory object value uid revision managers previous index=0
   [[ "$(kubectl config current-context)" == "$context" ]] || fail 'Kubernetes context changed'
   inventory=""
+  rows=""
   for object in namespace/teleport \
       certificates.cert-manager.io/teleport-tls \
       secret/teleport-host-internal-ca \
@@ -159,9 +167,20 @@ route_inventory() {
       fi
     fi
     revisions[$object]=$value
+    positions[$object]=$index
+    index=$((index + 1))
+    rows+=${rows:+,}
+    if [[ -n "$value" ]]; then rows+="$uid:$revision"; else rows+="-"; fi
     inventory+="$object:$value;"
   done
   route_sha=$(printf '%s' "$inventory" | sha256sum | cut -d' ' -f1)
+}
+
+route_progress() {
+  [[ "$(sha256sum <"$backend_ca_file" | cut -d' ' -f1)" == "$ca_sha" ]] || fail 'backend CA changed'
+  if [[ -n "$checkpoint" ]]; then
+    completed=$(python3 -B "$script_directory/route-checkpoint.py" "$1" "$checkpoint" "$rows" "$ca_sha")
+  fi
 }
 
 if [[ "$mode" != readback ]]; then
@@ -171,6 +190,8 @@ if [[ "$mode" != readback ]]; then
     exit 0
   fi
   if [[ "$mode" == preflight ]]; then
+    route_progress measure
+    printf 'Kodex Teleport route baseline: %s %s %s\n' "$rows" "$ca_sha" "$completed"
     printf 'Kodex Teleport route identity: %s\n' "$route_sha"
     printf 'Kodex Teleport route preflight completed\n'
     exit 0
@@ -178,22 +199,40 @@ if [[ "$mode" != readback ]]; then
   if [[ "$require_review" == true ]]; then
     [[ "$reviewed" == "$route_sha" ]] || fail 'reviewed Teleport route inventory changed'
   fi
+  route_progress measure
+  ((completed < 9)) || fail 'completed publication requires readback'
   # Прямой apply фиксирует исходное состояние сам. Проверка ACME может занять минуты.
   before_challenge=$route_sha
   check_public_host
   route_inventory
   [[ "$before_challenge" == "$route_sha" ]] || fail 'Teleport route changed during ACME preflight'
+  route_progress seal
 fi
 
-publish() {
+write_object() {
   local object=$1 uid revision rest
+  shift
   if [[ -z "${revisions[$object]}" ]]; then
-    kubectl create --field-manager=kodex-teleport-route -f - >/dev/null
+    kubectl create --field-manager=kodex-teleport-route -f - "$@"
   else
     read -r uid revision rest <<<"${revisions[$object]}"
     REVIEWED_UID="$uid" REVIEWED_REVISION="$revision" yq -o=yaml \
       '.metadata.uid = strenv(REVIEWED_UID) | .metadata.resourceVersion = strenv(REVIEWED_REVISION)' - |
-      kubectl apply --server-side --field-manager=kodex-teleport-route -f - >/dev/null
+      kubectl apply --server-side --field-manager=kodex-teleport-route -f - "$@"
+  fi
+}
+
+publish() {
+  local object=$1
+  if [[ -z "$checkpoint" ]]; then
+    write_object "$object" >/dev/null
+  elif ((positions[$object] < completed)); then
+    cat >/dev/null
+  else
+    yq -o=json -I=0 '.' - |
+      python3 -B "$script_directory/route-checkpoint.py" intent "$checkpoint" "$object" "$ca_sha" |
+      write_object "$object" -o json |
+      python3 -B "$script_directory/route-checkpoint.py" ack "$checkpoint" "$object" "$ca_sha"
   fi
 }
 
@@ -303,7 +342,12 @@ fi
 # быть пустой. Для подтверждения требуются все объекты и стабильная версия
 # на протяжении сверки конфигурации и публичного входа.
 route_inventory complete
+route_progress complete
 before_readback=$route_sha
+kubectl -n "$namespace" get secret teleport-host-internal-ca -o json | jq -e \
+  --rawfile expected "$backend_ca_file" '
+    .type == "Opaque" and .data == {"ca.crt":($expected | @base64)}
+  ' >/dev/null || fail 'Teleport backend CA readback failed'
 kubectl -n "$namespace" get certificate "$certificate_name" -o json | jq -e \
   --arg host "$host" --arg issuer "$cluster_issuer" '
     .metadata.generation as $generation |
@@ -362,4 +406,5 @@ curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
   fail 'Teleport public GitHub authentication endpoint readback failed'
 route_inventory complete
 [[ "$before_readback" == "$route_sha" ]] || fail 'Teleport route changed during readback'
+[[ "$(sha256sum <"$backend_ca_file" | cut -d' ' -f1)" == "$ca_sha" ]] || fail 'backend CA changed'
 printf 'Kodex Teleport route bootstrap completed: %s\n' "$mode"

@@ -13,7 +13,7 @@ import subprocess
 
 import portable_wizard as wizard
 from portable_operation import (INVALID, OperationPanel, Review, Scope, UNRESOLVED, digest, invoke,
-                                perform, prior, reconcile, receipt, workspace)
+                                perform, prior, reconcile, receipt, unresolved_legacy, witness, workspace)
 from portable_release_steps import target
 
 STEPS = {"host": "Подготовить новый узел", "resume": "Продолжить подготовку узла",
@@ -23,7 +23,7 @@ ACTIONS = {"review": "Проверить", "apply": "Выполнить…", "re
 HINTS = {
     "host": "Только на свободном узле разработки от root. Сохраните резервный вход до проверки с другого рабочего места.",
     "resume": "Сначала сверьте результат. Выберите тот же план и журнал своей незавершённой установки. Сохраните резервный вход.",
-    "route": "На том же узле от root. Прежний выпуск Helm и чужие объекты блокируют изменение. Адреса через запятую.",
+    "route": "На том же узле от root. Helm и чужие объекты блокируют изменение. После сбоя сверьте результат, затем проверьте остаток в том же журнале.",
     "client": "Выполните на рабочем месте обычного пользователя. Заменяются только клиент и обёртка Kodex.",
     "login": "Выполните на рабочем месте обычного пользователя. После подтверждения завершите вход в браузере.",
 }
@@ -94,8 +94,20 @@ def bootstrap(kind, config, mode, args):
         return int(match[1]), match[2]
     if kind == "route" and mode == "preflight":
         match = re.fullmatch(r"Kodex Teleport route identity: ([0-9a-f]{64})", lines[-2])
-        check(match)
-        return match[1]
+        baseline = re.fullmatch(r"Kodex Teleport route baseline: ((?:-|[a-zA-Z0-9-]+:[0-9]+)"
+                                r"(?:,(?:-|[a-zA-Z0-9-]+:[0-9]+)){9}) ([a-f0-9]{64}) ([0-9])", lines[-3])
+        check(match and baseline)
+        return dict(inventory=match[1], rows=baseline[1], ca=baseline[2]), int(baseline[3])
+
+
+def route_checkpoint(folder, scope, identity, record):
+    check(record["action"] == "route" and record["evidence"] and not unresolved_legacy(folder, scope))
+    path = folder / ("teleport-route-" + record["attempt"])
+    plan = wizard.read_json(path / "plan.json")
+    check(plan.pop("attempt") == record["attempt"] and set(plan) == {"inventory", "rows", "ca"})
+    evidence = digest([str(scope), identity, plan])
+    check(record["evidence"] == witness(evidence))
+    return ["--route-checkpoint", str(path)], evidence, plan
 
 
 def server(step, action, fields, folder, approved):
@@ -141,20 +153,24 @@ def server(step, action, fields, folder, approved):
             check(wizard.namespace_uid(config, "kube-system") == uid and pins == [private(path) for path in files])
             verify_marker(config, uid)
 
-        def readback():
+        def readback(checkpoint=()):
             check_target()
             previous = prior(folder, scope) if original == "host" else None
             proof = ["--host-attempt", previous["attempt"]] if previous and previous["state"] in UNRESOLVED else []
             bootstrap("host", config, "readback", [*owner, *proof])
             if route:
                 check_dns(host, ipv4, ipv6)
-                bootstrap("route", config, "readback", route)
+                bootstrap("route", config, "readback", [*route, *checkpoint])
             check_target()
             return dict(uid=uid, host=host, step=step, revision=revision, group=GROUP, team=team, organization=org)
 
         if action == "readback":
             with wizard.lock_directory(folder):
-                reconcile(folder, scope, original, "VERIFIED", readback())
+                checkpoint, evidence = [], None
+                previous = prior(folder, scope)
+                if route and previous and previous["state"] in UNRESOLVED and previous["evidence"]:
+                    checkpoint, evidence, _ = route_checkpoint(folder, scope, identity, previous)
+                reconcile(folder, scope, original, "VERIFIED", readback(checkpoint), evidence=evidence)
                 return message + "\n" + receipt(folder, scope, STEPS)
 
         if step == "resume":
@@ -182,27 +198,59 @@ def server(step, action, fields, folder, approved):
 
         bootstrap("host", config, "readback" if route else "preflight", owner)
         # Отпечаток разрешает только запись. Сверка после неё читает новую опись.
-        publish_route = []
+        evidence = None
+        plan = None
         if route:
-            inventory = bootstrap("route", config, "preflight", route)
-            publish_route = [*route, "--reviewed-route-sha256", inventory]
-            change += "\nОпись до публикации " + inventory
+            with wizard.lock_directory(folder):
+                check_target()
+                previous = prior(folder, scope)
+                if previous and previous["state"] in UNRESOLVED:
+                    checkpoint, evidence, baseline = route_checkpoint(folder, scope, identity, previous)
+                    plan, count = bootstrap("route", config, "preflight", [*route, *checkpoint])
+                    check(plan["ca"] == baseline["ca"] and (count or plan == baseline))
+                    wizard.require(count < 9, "OPERATION_READBACK_REQUIRED")
+                    attempt = previous["attempt"]
+                    details = (f"{host} · {org}/{team}\nКластер {uid} · исходники {revision}\n{change}\n"
+                               f"Продолжение попытки {attempt}. Проверено {count} из 9. "
+                               f"После повторной проверки ACME будут записаны только оставшиеся объекты ({9-count}). "
+                               f"Текущая опись {plan['inventory']}")
+                    review = Review(step, details, (folder, identity, scope, pins, files, attempt, plan, count))
+                    if action == "review":
+                        return review
+                    check(approved == review)
+                    check_target()
+                    bootstrap("route", config, "apply", [*route, *checkpoint, "--reviewed-route-sha256", plan["inventory"]])
+                    check(reconcile(folder, scope, original, "VERIFIED", readback(checkpoint), evidence=evidence))
+                    return message + "\n" + receipt(folder, scope, STEPS)
+                plan, count = bootstrap("route", config, "preflight", route)
+                check(count == 0)
+                evidence = digest([str(scope), identity, plan])
+                change += "\nОпись до публикации " + plan["inventory"]
         review = Review(step, f"{host} · {org}/{team}\nКластер {uid} · исходники {revision}\n{change}",
-                        (folder, identity, scope, pins, files, tuple(publish_route)))
+                        (folder, identity, scope, pins, files, plan))
         if action == "review":
             return review
 
+        def prepare(attempt):
+            path = folder / ("teleport-route-" + attempt)
+            path.mkdir(mode=0o700)
+            wizard.write_json(path / "plan.json", dict(plan, attempt=attempt))
+            wizard.sync_directory(folder)
+
         def apply():
+            record = prior(folder, scope)
+            check(record and record["state"] == "STARTED" and record["action"] == step)
+            checkpoint = []
             if step == "host":
-                record = prior(folder, scope)
-                check(record and record["state"] == "STARTED" and record["action"] == step)
                 bootstrap(step, config, "apply", [*owner, "--host-attempt", record["attempt"]])
             else:
-                bootstrap(step, config, "apply", publish_route)
-            readback()
+                checkpoint, _, _ = route_checkpoint(folder, scope, identity, record)
+                bootstrap(step, config, "apply", [*route, *checkpoint, "--reviewed-route-sha256", plan["inventory"]])
+            readback(checkpoint)
             return message
 
-        return perform(folder, scope, review, approved, apply, validate=check_target)
+        return perform(folder, scope, review, approved, apply, validate=check_target,
+                       prepare=prepare if route else None, evidence=evidence)
 
 
 def client_lock():
