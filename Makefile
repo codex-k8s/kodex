@@ -254,6 +254,10 @@ test-worker-authority-projections:
 	@./scripts/tests/worker-authority-projections-test.sh
 
 # Опциональная интеграционная проверка с уже загруженными точными Docker-образами.
+.PHONY: test-mattermost-upgrade-peer
+test-mattermost-upgrade-peer: check-go-toolchain
+	@timeout --kill-after=20s 480s ./scripts/tests/mattermost-real-peer-test.sh --stored-queue
+
 .PHONY: test-mattermost-real-peer
 test-mattermost-real-peer: check-go-toolchain
 	@timeout --kill-after=20s 360s ./scripts/tests/mattermost-real-peer-test.sh

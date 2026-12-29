@@ -402,7 +402,7 @@ PROFILES.update({
         "Мастер → Вход и сеть → Доступ Teleport",
         "portable_teleport → infra/teleport/bootstrap-host.sh, bootstrap.sh и install-tsh-client.sh. Перед изменением узла remote-dev.sh teleport и up сверяют состав маршрута через bootstrap.sh --mode inventory",
         "Настольный. Подготовка нового узла и продолжение своей подтверждённой попытки через host-checkpoint.sh, сверка уже работающего хоста, привязка маршрута с проверкой UID и resourceVersion и восстановлением по route-checkpoint.py, клиент и вход GitHub. При обнаружении прежнего выпуска Helm установка останавливается без его удаления. SSH и права API проверяются независимо",
-        "test_portable_teleport.py, test_portable_teleport_resume.py, remote-disposable-cluster-contract-test.sh"),
+        "test_portable_teleport.py, test_portable_teleport_helm.py, test_portable_teleport_resume.py, remote-disposable-cluster-contract-test.sh"),
     "установка служб": ("Подготовить базовые службы и реестр первичной установки", "Оператор кластера и хранилища",
         "Мастер → Установка → Установка по компонентам → Службы доверия, Реестр образов",
         "install.sh trust и registry → infra/bootstrap-registry и infra/service-infrastructure", "Настольный. Параметры из закрытого файла, подтверждение и штатная проверка обеих служб",
@@ -579,7 +579,7 @@ PROFILES.update({
         "test_portable_change_delivery.py, telegram-resource-create.test.mjs, telegram-port-repair.test.mjs"),
     "сканер": release_step("Обновить службу проверки артефактов", "artifact-scanner-release.mjs",
         "Сканер артефактов",
-        "artifact-scanner-release.test.mjs, probe-artifact-antivirus.test.mjs"),
+        "artifact-scanner-release.test.mjs, probe-artifact-antivirus.test.mjs, test-scanner-rollout-api"),
     "доступ API": ("Сверить сетевые ограничения доступа к Kubernetes API и обновить адреса",
         "Оператор кластера с допуском владельца или оператор локального стенда", "Мастер → Вход и сеть → Доступ к API",
         "portable_api_access → kubernetes-api-egress.sh и reconcile-local-api-egress.mjs",
@@ -1898,8 +1898,9 @@ PAIRS = {
                              SETTINGS + "test_retired_release")),
     "канал": (RESULT, "Только подготовка ресурсов канала с комплектным входом, без переключения режима",
                  (SETTINGS + "test_channel", SETTINGS + "test_reject_profile")),
-    "копия базы": (RESULT, "Создание локальной копии и сверка архива, без веб-заявки и пробы из мастера",
-                     (ARCHIVE + "test_backup",)),
+    "копия базы": (RESULT, "Создание и сверка локальной копии, отказ при внешнем обработчике входа. Для CLI проверены смена файла подключения, запись во время снимка и восстановление PostgreSQL. Без веб-заявки и пробы из мастера",
+                     (ARCHIVE + "test_backup", ARCHIVE + "test_connection_refused", ARCHIVE + "test_changed_connection",
+                      ARCHIVE + "test_concurrent_commit")),
     "мастер": (RESULT, "План, отмена, отказ при смене кластера, проверка прав и сверка после обрыва в модели Kubernetes", (DELIVERY + "test_plan_external",)),
     "вход поставки": (RESULT, "Передача плана из мастера и текстового установщика, совпадение квитанций после обрыва в модели Kubernetes",
                        (DELIVERY + "test_plan_external",)),
@@ -1987,7 +1988,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.52.6", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.52.7", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
