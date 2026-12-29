@@ -167,7 +167,14 @@ for resource in fixture():
     resources.append(resource)
 for resource in resources:
     resource["metadata"].setdefault("labels", {})["app.kubernetes.io/part-of"] = "kodex"
+    if resource["kind"] in {"Deployment", "Job", "CronJob"}:
+        job = resource["spec"]["jobTemplate"] if resource["kind"] == "CronJob" else resource
+        for obj in (resource, job, job["spec"]["template"]):
+            obj.setdefault("metadata", {}).setdefault("labels", {})["kodex.dev/profile"] = "web-only"
 path.write_text(yaml.safe_dump_all(resources, sort_keys=False))
+job = next(obj for obj in resources if obj["kind"] == "Job")
+job["spec"]["template"]["metadata"]["labels"]["kodex.dev/profile"] = "web-with-mattermost"
+path.with_name("retired.yaml").write_text(yaml.safe_dump_all(resources, sort_keys=False))
 PYTHON
 
 cat >"$fake_bin/kubectl" <<'BASH'
@@ -436,6 +443,17 @@ export KODEX_TEST_DNS_A_ADDRESSES=203.0.113.10
 export KODEX_TEST_DNS_AAAA_ADDRESSES=
 export KODEX_PUBLIC_TLS_ALLOWED_IPV4_ADDRESSES=203.0.113.10
 export KODEX_PUBLIC_TLS_ALLOWED_IPV6_ADDRESSES=
+
+# Прямой apply получает готовый файл без проверок внешней оболочки.
+: >"$kubectl_log"
+if "$repository_root/tools/install/deploy-platform.sh" \
+  --context kodex-test --mode apply --render "$temporary_directory/retired.yaml" \
+  --public-tls-mode enabled >/dev/null 2>"$error_log"; then
+  fail 'apply accepted a retired Job template profile'
+fi
+require_rejection 'INSTALL_TARGET_PROFILE_REJECTED'
+[[ $(<"$kubectl_log") == 'mode=unset args=config current-context ' ]] ||
+  fail 'retired Job template profile reached Kubernetes'
 
 # Отказ на неверном профиле должен предшествовать всем операциям записи.
 for profile in ssh clamav; do

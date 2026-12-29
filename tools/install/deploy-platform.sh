@@ -175,6 +175,25 @@ if [[ "$mode" == apply ]]; then
       (.metadata.name | test("^kodex-bootstrap-upgrade-[a-f0-9]{24}$")))))' "$render_file" |
     jq -se 'length == 0' >/dev/null || fail 'prepared upgrade render requires verified completion receipt and upgrade mode'
 fi
+# Прямой вызов не проходит через portable-release.sh. Берём уже зафиксированный
+# снимок, не затрагивая исторические задания при обновлении или сверке.
+if [[ "$mode" == apply ]]; then
+  python3 -B - "$repository_root/tools/install" "$render_file" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+
+sys.path.insert(0, sys.argv[1])
+from deployment_profile import Rejected, require_web_only_target
+
+try:
+    resources = yaml.safe_load_all(Path(sys.argv[2]).read_bytes())
+    require_web_only_target(item for item in resources if item is not None)
+except (OSError, Rejected, yaml.YAMLError, ValueError):
+    raise SystemExit("INSTALL_TARGET_PROFILE_REJECTED") from None
+PY
+fi
 # Отдельный каталог нельзя применять поверх установленной встроенной политики без отдельного перехода.
 if [[ "$mode" != readback ]]; then
   catalog_delivery_target=$(yq -N -r '

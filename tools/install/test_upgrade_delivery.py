@@ -1194,7 +1194,7 @@ class PreparedRenderFreshGuardTests(unittest.TestCase):
             python.write_text('#!' + sys.executable + '\n' + r'''
 import hashlib, os, pathlib, stat, sys
 args = sys.argv[1:]
-path = pathlib.Path(args[args.index('--render') + 1])
+path = pathlib.Path(args[-1] if args[0:2] == ['-B', '-'] else args[args.index('--render') + 1])
 original = pathlib.Path(os.environ['TEST_ORIGINAL'])
 with open(os.environ['TEST_HELPER_CALLS'], 'a') as stream:
     stream.write(path.name + '\n')
