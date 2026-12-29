@@ -401,7 +401,7 @@ PROFILES.update({
         "Установщик на отдельном узле разработки и обычный пользователь на своём рабочем месте",
         "Мастер → Вход и сеть → Доступ Teleport",
         "portable_teleport → infra/teleport/bootstrap-host.sh, bootstrap.sh и install-tsh-client.sh. Перед изменением узла remote-dev.sh teleport и up сверяют состав маршрута через bootstrap.sh --mode inventory",
-        "Настольный. Подготовка нового узла и продолжение своей подтверждённой попытки через host-checkpoint.sh, привязка маршрута с проверкой UID и resourceVersion, клиент и вход GitHub. При обнаружении прежнего выпуска Helm установка останавливается без его удаления. SSH и права API проверяются независимо",
+        "Настольный. Подготовка нового узла и продолжение своей подтверждённой попытки через host-checkpoint.sh, сверка уже работающего хоста, привязка маршрута с проверкой UID и resourceVersion и восстановлением по route-checkpoint.py, клиент и вход GitHub. При обнаружении прежнего выпуска Helm установка останавливается без его удаления. SSH и права API проверяются независимо",
         "test_portable_teleport.py, test_portable_teleport_resume.py, remote-disposable-cluster-contract-test.sh"),
     "установка служб": ("Подготовить базовые службы и реестр первичной установки", "Оператор кластера и хранилища",
         "Мастер → Установка → Установка по компонентам → Службы доверия, Реестр образов",
@@ -1253,7 +1253,7 @@ def registered_paths():
     add("infra", {
         "GitHub и ARC": "arc/bootstrap.sh github/bootstrap-actions-policy.sh",
         "вход и сертификаты": "identity/bootstrap.sh",
-        "доступ к хосту": "teleport/bootstrap-host.sh teleport/bootstrap.sh teleport/host-checkpoint.sh",
+        "доступ к хосту": "teleport/bootstrap-host.sh teleport/bootstrap.sh teleport/host-checkpoint.sh teleport/route-checkpoint.py",
         "исполнитель входа": "public-ingress/edge-unit-worker.mjs",
         "контроль сборки": (
             "arc/job-started-owner-gate.sh arc/lib/registry-host.sh arc/render-helm-values.sh "
@@ -1987,7 +1987,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.52.3", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.52.4", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
