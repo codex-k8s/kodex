@@ -152,6 +152,47 @@ class KeyEquivalence(NetworkTools, unittest.TestCase):
         text = "".join(self.displayed) + "".join(path.read_text() for path in self.gui_dir.glob("operation-*.json"))
         self.assertFalse(base64.b64encode((self.gui_dir / "owner-private.key").read_bytes()).decode() in text)
 
+    def test_rotation_requires_acknowledged_source(self):
+        self.cluster()
+        guard = self.api / keys.draft.GUARD
+        first = guard.read_bytes()
+        second = self.cli_dir / "next-r2.json"
+        third = self.cli_dir / "next-r3.json"
+        generate = [str(self.root / "keys"), "rotate"]
+        bootstrap = [str(keys.wizard.ROOT / "tools/install/bootstrap-secret-drafts.sh"), "rotate", *self.target]
+        for revision, source, output in ((1, self.root / "initial.json", second), (2, second, third)):
+            keys.run([*generate, "--input-file", str(source), "--output-file", str(output),
+                      "--expected-revision", str(revision)])
+        keys.run([*bootstrap, "--keyring-file", str(second), "--expected-revision", "1"])
+        acknowledged = guard.read_bytes()
+
+        # Ответа брокера ещё нет. Новая проекция и обе копии уже существуют.
+        guard.write_bytes(first)
+        before = {p.name: p.read_bytes() for p in self.api.iterdir()}
+
+        def exercise():
+            self.fill("Каталог файлов и журнала", self.gui_dir)
+            self.fill("Файл для сверки или применения", third)
+            state = self.invoke("state")
+            self.assertIn("Совпадение не подтверждено", state)
+            self.assertIn("Брокер · ревизия 1", state)
+            self.assertIn("Проекция · ревизия 2", state)
+            self.assertEqual(self.invoke("prepare"), keys.FAILED)
+            self.assertEqual(self.invoke("rotate"), keys.FAILED)
+            self.assertFalse(any(self.gui_dir.iterdir()))
+
+        self.open(exercise)
+        self.assertTrue(before == {p.name: p.read_bytes() for p in self.api.iterdir()})
+        with self.assertRaises(keys.wizard.Rejected):
+            keys.run([*bootstrap, "--keyring-file", str(third), "--expected-revision", "2"])
+        self.assertTrue(before == {p.name: p.read_bytes() for p in self.api.iterdir()})
+
+        # Позднее подтверждение разрешает завершить сверку без повторной записи.
+        guard.write_bytes(acknowledged)
+        before[guard.name] = acknowledged
+        keys.run([*bootstrap, "--keyring-file", str(second), "--expected-revision", "1"])
+        self.assertTrue(before == {p.name: p.read_bytes() for p in self.api.iterdir()})
+
     def test_preserve_export_restore_and_unacknowledged_rotation(self):
         self.cluster()
         projection = self.api / keys.draft.KEYRING
