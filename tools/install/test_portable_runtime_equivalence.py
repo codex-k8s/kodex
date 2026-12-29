@@ -1,11 +1,14 @@
 """Штатное окно проверяет тот же план, что и автономный исполнитель, в сети без внешних адресов."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import socket
+import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -170,10 +173,10 @@ console.log(JSON.stringify({...result, invalid:check(invalid)}));
 """
 
 
-# Проверяется только граница запроса к BuildKit. Полученная программа сборки
-# не исполняется, загрузка исполняемого файла заменена проверкой отпечатка.
+# Для опубликованной ведомости воспроизводим положительные ответы. В режиме
+# native исполняем переданные скрипты и наблюдатель в одноразовом rootfs.
 DIAGNOSTIC = r'''#!/usr/bin/python3 -IS
-import hashlib, json, sys
+import hashlib, json, os, shutil, subprocess, sys
 from pathlib import Path
 base = Path(__file__).parent
 mode = (base / "mode").read_text()
@@ -191,10 +194,15 @@ if mode == "deny":
 if a == prefix + ["mktemp", "/tmp/inventory-probe-runner.XXXXXX"]:
     print(remote)
 elif a == ["cp", str(binary), pod + ":" + remote, "-c", "buildkitd"]:
+    if mode == "native":
+        shutil.copyfile(binary, remote)
     (base / "copied").write_text(hashlib.sha256(binary.read_bytes()).hexdigest())
 elif a == prefix + ["sha256sum", remote]:
-    print(("0" * 64 if mode == "changed" else (base / "copied").read_text()) + "  " + remote)
+    pin = hashlib.sha256(Path(remote).read_bytes()).hexdigest() if mode == "native" else (base / "copied").read_text()
+    print(("0" * 64 if mode == "changed" else pin) + "  " + remote)
 elif a == prefix + ["rm", "-f", remote]:
+    if mode == "native":
+        Path(remote).unlink()
     (base / "removed").touch()
 elif a == ["exec", "-i", pod, "-c", "buildkitd", "--", "/bin/sh", "-s", "--", "sha256:" + "a" * 64, remote]:
     script = sys.stdin.read()
@@ -204,11 +212,36 @@ elif a == ["exec", "-i", pod, "-c", "buildkitd", "--", "/bin/sh", "-s", "--", "s
         "image-tool-inventory" not in script or "JSON.stringify({" + projection + "})" not in script):
         sys.exit(2)
     (base / "received").write_text(a[-2])
+    if mode == "native":
+        env=dict(os.environ,KODEX_BUILDKIT_READINESS_FRONTEND_SHA256="f"*64)
+        sys.exit(subprocess.run(a[6:],input=script.encode(),env=env,timeout=22).returncode)
     print("nativeObserverExit=0")
     for item in json.loads((base / "observations").read_bytes()):
         print(json.dumps({key:item[key] for key in fields}))
 else:
     sys.exit(2)
+'''
+
+
+BUILDCTL = r'''#!/usr/bin/python3 -IS
+import os, shutil, subprocess, sys
+from pathlib import Path
+args = sys.argv[1:]
+work = Path(args[args.index("--local")+1].removeprefix("context="))
+assert work.parent == Path("/tmp") and args[-1] == "type=local,dest=" + str(work/"result")
+assert os.getenv("DOCKER_CONFIG") == "/var/run/secrets/kodex/buildkit/tls"
+assert args[args.index("--tlsservername")+1] == "kodex-buildkit.kodex-system.svc.cluster.local"
+dockerfile = (work/"Dockerfile").read_text().splitlines()
+assert dockerfile[0].endswith("/dockerfile@sha256:" + "f"*64)
+assert dockerfile[1].endswith("/agent-runner@sha256:" + "a"*64 + " AS rootfs")
+assert "RUN --network=none --mount=type=bind,from=rootfs,source=/,target=/image,readonly /bin/sh /tmp/probe.sh" in dockerfile
+for name in ("probe-runner","probe.sh"):
+    target = Path("/tmp") / name
+    shutil.copyfile(work/name, target)
+    target.chmod(0o555)
+subprocess.run(["/bin/sh","/tmp/probe.sh"],check=True,timeout=18)
+(work/"result").mkdir()
+shutil.copyfile("/tmp/result.txt", work/"result/result.txt")
 '''
 
 
@@ -228,13 +261,26 @@ def deployment(n, name):
 @unittest.skipUnless(os.environ.get("DISPLAY"), "Xvfb required")
 class RuntimeEquivalence(ObservationSandbox, unittest.TestCase):
     def test_inventory(self):
-        # В песочницу попадают только две функции интерфейса и их штатные данные, без установки пакетов.
-        source = runtime.wizard.ROOT / "services/staff/control-center/src"
-        mounts = ["--ro-bind", source / "shared/lib/verified-image-tools.ts", "/src/verified.ts",
+        app = runtime.wizard.ROOT / "services/staff/control-center"
+        source = app / "src"
+        mounts = ["--uid", "0", "--gid", "0", "--ro-bind", "/usr/bin/bash", "/image/usr/bin/bash",
+                  "--ro-bind", source / "shared/lib/verified-image-tools.ts", "/src/verified.ts",
                   "--ro-bind", source / "test-utils/image-inventory-fixture.ts", "/src/fixture.ts"]
-        for name in ("sha256sum", "cut"):
+        for name in ("node_modules", "package.json", "src", "tsconfig.json", "tsconfig.app.json",
+                     "tsconfig.node.json", "tsconfig.e2e.json", "vite.config.ts"):
+            mounts.extend(("--ro-bind", app / name, Path("/app") / name))
+        for name in "sha256sum cut mktemp cp cat timeout head od tr setpriv grep wc rm".split():
             mounts.extend(("--ro-bind", shutil.which(name), BASE / name))
-        self.sandbox(__file__, "inventory", DIAGNOSTIC, mounts, extra_files=("diagnostics/image-inventory-probe.sh",))
+        env = {k: os.environ[k] for k in ("PATH","HOME","GOCACHE","GOPATH","GOMODCACHE","TMPDIR") if k in os.environ}
+        env.update(GOENV="off", GOWORK="off", GOTOOLCHAIN="local", GOPROXY="off",
+                   CGO_ENABLED="0", GOMAXPROCS="1", GOMEMLIMIT="620MiB")
+        with tempfile.TemporaryDirectory() as tmp:
+            observer = Path(tmp, "observer")
+            subprocess.run(["go","build","-mod=readonly","-buildvcs=false","-p=1","-o",observer,"./cmd/agent-runner"],
+                           cwd=runtime.wizard.ROOT/"services/jobs/agent-runner", env=env, timeout=300, check=True)
+            mounts.extend(("--ro-bind", observer, "/src/observer"))
+            self.sandbox(__file__, "inventory", DIAGNOSTIC, mounts,
+                         extra_files=("diagnostics/image-inventory-probe.sh",), timeout=95)
 
     def inventory(self):
         # Представление наблюдений для карточки и выбора команд. Статус владельца задаёт макет.
@@ -270,6 +316,38 @@ class RuntimeEquivalence(ObservationSandbox, unittest.TestCase):
         self.cli(args, ok=False)
         self.assertTrue((BASE / "denied").exists())
         self.assertFalse((BASE / "received").exists())
+        self.mode("native")
+        self.assertEqual(os.geteuid(), 0)
+        binary.unlink()
+        shutil.copy("/src/observer", binary)
+        (BASE / "buildctl").write_text(BUILDCTL)
+        (BASE / "buildctl").chmod(0o700)
+        rows = self.cli(args).splitlines()
+        self.assertFalse(Path("/tmp/inventory-probe-runner.Fixture").exists())
+        self.assertEqual(rows[0], "nativeObserverExit=0")
+        self.assertRegex(rows[-1], r"^npmDiagnostic exit=[0-9]+ ")
+        manifest = json.loads(Path("/tmp/kodex-tool-inventory.json").read_bytes())
+        tools = manifest["tools"]
+        self.assertEqual(manifest["platform"], "linux/amd64")
+        self.assertEqual([json.loads(row) for row in rows[1:-1]], tools)
+        self.assertEqual(len(tools), 50)
+        # У namespace нет UID 10001, поэтому даже существующий bash не получает VERIFIED.
+        self.assertEqual([item["name"] for item in tools if item["status"] != "MISSING"], ["bash"])
+        self.assertEqual(tools[0]["status"], "PROBE_FAILED")
+        self.assertEqual(tools[0]["sha256"], hashlib.sha256(Path("/image/usr/bin/bash").read_bytes()).hexdigest())
+        # В API моделируем только привязку ведомости владельцем. Для карточки берём
+        # исходный файл наблюдателя, для сравнения — независимый публичный вывод CLI.
+        env = dict(PATH=str(BASE), HOME="/tmp", LANG="C.UTF-8", KODEX_DEV_CACHE_DIR="/tmp/vite",
+                   KODEX_TEST_INVENTORY_PAIR=json.dumps(tools), NO_COLOR="1", RAYON_NUM_THREADS="1")
+        rendered = subprocess.run(["node","node_modules/vitest/vitest.mjs","run","--maxWorkers=1","--no-cache",
+                                   "--configLoader","runner","src/features/role-images/RoleImageEditor.test.ts",
+                                   "-t","наблюдения платформы"], cwd="/app", env=env,
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=55)
+        self.safe((rendered.stdout+rendered.stderr).decode())
+        self.assertEqual(rendered.returncode, 0, rendered.stderr.decode()[:800])
+        line, = [row for row in rendered.stdout.decode().splitlines() if row.startswith("INVENTORY_PAIR ")]
+        self.assertEqual(json.loads(line.removeprefix("INVENTORY_PAIR ")), [
+            [item["name"],item["status"],item["sha256"]] for item in map(json.loads,rows[1:-1])])
 
     def test_queue(self):
         self.sandbox(__file__, "queue", CLIENT, release_files=("role-image-builder-writer-capability.json",),

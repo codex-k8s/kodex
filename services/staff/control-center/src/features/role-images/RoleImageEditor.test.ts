@@ -17,7 +17,10 @@ import type {
   RoleImageRecipe,
   RoleImagePromotionReceipt,
 } from "@/shared/api/generated/openapi/types.gen";
-import { unavailableInventoryFixture } from "@/test-utils/image-inventory-fixture";
+import {
+  unavailableInventoryFixture,
+  verifiedInventoryFixture,
+} from "@/test-utils/image-inventory-fixture";
 import { imageAdmissionFailureFixture } from "@/test-utils/image-admission-failure-fixture";
 import {
   currentRoleImageAdmissionFailure,
@@ -227,6 +230,55 @@ beforeEach(() => {
 const disposers: Array<() => void> = [];
 
 describe("источник сборки и программы ревизии", () => {
+  it("отображает наблюдения платформы и скрывает их при смене образа", async () => {
+    const inventory = verifiedInventoryFixture();
+    const input = process.env.KODEX_TEST_INVENTORY_PAIR;
+    if (input) inventory.platforms[0].tools = JSON.parse(input);
+    const image = artifact({ verifiedToolInventory: inventory });
+    const html = await summary(image, true);
+    const platform = html
+      .split("<details")
+      .map((part) => part.split("</details>")[0])
+      .find((part) => part.includes(inventory.platforms[0].platformDigest));
+    expect(platform).toContain(inventory.platforms[0].manifestSha256);
+    const observations = Array.from(
+      platform!.matchAll(/<li\b[^>]*>(.*?)<\/li>/gsu),
+      ([, row]) => {
+        const [name, sha256 = ""] = Array.from(
+          row.matchAll(/<code\b[^>]*>([^<]+)<\/code>/gu),
+          ([, value]) => value,
+        );
+        const status = row.includes(
+          i18n.global.t("roleImages.inventoryProbeMissing"),
+        )
+          ? "MISSING"
+          : row.includes(i18n.global.t("roleImages.inventoryProbeFailed"))
+            ? "PROBE_FAILED"
+            : "VERIFIED";
+        const tool = inventory.platforms[0].tools.find(
+          (item) => item.name === name,
+        );
+        if (status === "VERIFIED")
+          expect(row).toContain(`${tool?.version} · ${tool?.path}`);
+        return [name, status, sha256];
+      },
+    );
+    expect(observations).toEqual(
+      inventory.platforms[0].tools.map(({ name, status, sha256 }) => [
+        name,
+        status,
+        sha256,
+      ]),
+    );
+    const changed = await summary(
+      { ...image, manifestDigest: "1".repeat(64) },
+      true,
+    );
+    expect(changed).not.toContain(inventory.platforms[0].platformDigest);
+    expect(changed).toContain(i18n.global.t("roleImages.inventoryUnavailable"));
+    if (input) console.info("INVENTORY_PAIR " + JSON.stringify(observations));
+  });
+
   it("подписывает исходный и сгенерированный Dockerfile отдельно", async () => {
     const history = [
       {
