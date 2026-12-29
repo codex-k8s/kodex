@@ -1522,7 +1522,7 @@ test("две вкладки сохраняют проекты и деревья 
   expect(exceptions).toEqual([]);
 });
 
-for (const state of ["ACTIVE", "DISABLED"] as const) {
+for (const state of ["ACTIVE", "DISABLED", "EXPANDED"] as const) {
   test(`поздний ответ помощника не сдвигает нажатую ссылку сотрудника, ${state}`, async ({
     context,
     page,
@@ -1532,13 +1532,15 @@ for (const state of ["ACTIVE", "DISABLED"] as const) {
       "ACTIVITY",
     );
     const projectPath = `/projects/${alpha.project.ref}`;
+    let delayProfile = state !== "EXPANDED";
     let release!: () => void;
     const response = new Promise<void>((resolve) => {
       release = resolve;
     });
     await page.route(`**/api/v1${projectPath}/assistant`, async (route) => {
+      if (!delayProfile) return route.fallback();
       await response;
-      if (state === "ACTIVE") return route.fallback();
+      if (state !== "DISABLED") return route.fallback();
       await route.fulfill({
         json: {
           ref: `profile_${alpha.project.ref}`,
@@ -1557,6 +1559,18 @@ for (const state of ["ACTIVE", "DISABLED"] as const) {
       const sidebar = page.locator("#primary-navigation");
       await sidebar.getByRole("button", { name: "Чаты", exact: true }).click();
       const chat = sidebar.getByRole("navigation", { name: "Чаты" });
+      const dialogFilter = chat.getByRole("combobox", {
+        name: "Состояние диалогов",
+        exact: true,
+      });
+      if (state === "EXPANDED") {
+        await chat
+          .getByRole("button", { name: "Раскрыть: Помощник Альфа" })
+          .click();
+        await expect(dialogFilter).toBeVisible();
+        delayProfile = true;
+        await page.reload();
+      }
       const target = chat.getByRole("link", {
         name: coordinator.name,
         exact: true,
@@ -1581,15 +1595,16 @@ for (const state of ["ACTIVE", "DISABLED"] as const) {
       // Профиль приходит между нажатием и отпусканием в тех же координатах.
       await page.mouse.down();
       release();
-      if (state === "ACTIVE") await expect(assistant).toBeVisible();
-      else await expect(pending).toBeHidden();
+      await expect(pending).toBeHidden();
       const after = await target.boundingBox();
       await page.mouse.up();
+      expect(after?.y).toBe(before?.y);
       await expect(page).toHaveURL(
         `${projectPath}/runs/new?chat=1&targetType=AGENT&targetRef=${coordinator.ref}`,
       );
-      expect(after?.y).toBe(before?.y);
       await expect(pending).toHaveCount(0);
+      if (state !== "DISABLED") await expect(assistant).toBeVisible();
+      if (state === "EXPANDED") await expect(dialogFilter).toBeVisible();
       expect(launches).toHaveLength(0);
       expect(unexpected).toEqual([]);
     } finally {

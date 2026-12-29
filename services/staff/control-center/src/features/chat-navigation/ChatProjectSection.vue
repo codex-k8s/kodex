@@ -102,16 +102,23 @@ const {
   load,
 } = catalog;
 const { items: assistantItems, problem: assistantProblem } = assistants;
-const assistant = computed(() => assistantItems.value[0]);
-// Если профиля нет, оставляем только пустое место до конца нажатия.
-// Нативный клик остаётся на исходной ссылке, отпустить кнопку можно и вне неё.
+// До конца нажатия откладываем показ профиля и фильтрацию каталога.
+// Вкладка может восстановить раскрытую ветку с диалогами над ссылкой.
 const heldSlot = shallowRef<AbortController>();
+const assistant = computed(() =>
+  heldSlot.value ? undefined : assistantItems.value[0],
+);
 function releaseSlot() {
   heldSlot.value?.abort();
   heldSlot.value = undefined;
 }
 function holdSlot(event: PointerEvent) {
-  if (!event.isPrimary || event.button !== 0 || !assistants.loading.value)
+  if (
+    !event.isPrimary ||
+    event.button !== 0 ||
+    !assistants.loading.value ||
+    assistant.value
+  )
     return;
   releaseSlot();
   const controller = new AbortController();
@@ -290,6 +297,7 @@ const noTargets = computed(
     !workProblem.value &&
     !nextPageToken.value &&
     !assistants.loading.value &&
+    !heldSlot.value &&
     !assistantProblem.value &&
     !catalogProblem.value &&
     !cursor.value &&
