@@ -18,16 +18,23 @@ JOIN control_plane.runs run ON run.id=lease.run_id AND run.organization_id=lease
 CROSS JOIN LATERAL (
     SELECT node.ref AS node_ref,turn.ref AS turn_ref,
            (root.state IN ('QUEUED','RUNNING','WAITING_HUMAN') AND initiator.active
-               AND node.state IN ('QUEUED','RUNNING')) AS active
+               AND node.state IN ('QUEUED','RUNNING')
+               AND node.turn_id=revision.turn_id AND node.attempt=revision.attempt) AS active
     FROM control_plane.runs root
     JOIN control_plane.subjects initiator ON initiator.id=root.initiated_by AND initiator.organization_id=root.organization_id
     JOIN control_plane.run_nodes node ON node.id=lease.node_id AND node.organization_id=lease.organization_id
         AND node.run_id=run.id AND node.root_run_id=root.id AND node.agent_id=revision.agent_id
-        AND node.turn_id=revision.turn_id AND node.attempt=revision.attempt
     JOIN control_plane.session_turns turn ON turn.id=revision.turn_id AND turn.organization_id=lease.organization_id
         AND turn.run_id=run.id AND turn.session_id=run.session_id
     WHERE root.id=run.root_run_id AND root.organization_id=lease.organization_id
         AND root.root_run_id=root.id AND root.project_id=run.project_id AND root.initiated_by=run.initiated_by
+        -- Решение уже могло назначить узлу следующий ход. Завершившаяся
+        -- попытка подтверждает остановку только своего писателя. Для BIND
+        -- по-прежнему требуется текущий ход и попытка в признаке active.
+        AND ((node.turn_id=revision.turn_id AND node.attempt=revision.attempt)
+            OR (node.attempt>revision.attempt AND node.turn_id<>revision.turn_id
+                AND lease.state IN ('COMPLETED','EXPIRED','CANCELLED')
+                AND turn.state IN ('COMPLETED','FAILED','CANCELLED')))
     OFFSET 0
 ) execution
 CROSS JOIN LATERAL (

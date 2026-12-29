@@ -16,6 +16,7 @@ import (
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -117,6 +118,15 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		t.Fatal("grant explicit workspace authority", grantErr)
 	}
 	agent = *granted.Agent
+	if preMain == "text-review-before-release" {
+		grant, err := service.Execute(ctx, command.Command{Kind: command.ChangeAgentCapability, Principal: owner,
+			Mutation: value.Mutation{IdempotencyKey: "enable-text-review", ExpectedVersion: &agent.Version},
+			Payload:  command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: runtimecontract.TextReviewCapability, Enabled: true}})
+		if err != nil || grant.Agent == nil {
+			t.Fatal("grant text review", err)
+		}
+		agent = *grant.Agent
+	}
 	var waitingConnection string
 	if preMain == "gate-before-checkpoint" || preMain == "evicted-before-checkpoint" || preMain == "provider-before-checkpoint" || preMain == "lost-writer" {
 		connection := execute(command.CreateConnection, owner, "gate-connection", command.ConnectionInput{
@@ -232,6 +242,55 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		if err != nil || replay.Ref != queued.Ref || replay.Version != queued.Version || len(replay.Recipients) != 1 || replay.Recipients[0].State != "ACCEPTED" {
 			t.Fatal("startup timeout changed the queued request", err)
 		}
+		return
+	}
+	if preMain == "text-review-before-release" {
+		call := command.RunToolCallInput{
+			LeaseRef: payload.LeaseRef, Fence: payload.Fence, Generation: payload.Generation,
+			Tool: runtimecontract.TextReviewTool, CapabilityRef: runtimecontract.TextReviewCapability, CallRef: "tcl_review_early",
+			SafeParameters: map[string]any{"purpose": "Проверить поставку", "source": "CURRENT_FINAL"}, State: "RUNNING", Revision: 1,
+		}
+		execute(command.RecordRunToolCall, worker, "select-start", call)
+		call.State, call.SafeResult, call.Revision = "SUCCEEDED", "PENDING_FINAL", 2
+		execute(command.RecordRunToolCall, worker, "select-end", call)
+		answer := "Поставка к 14 часам."
+		execute(command.ReportExecutionProgress, worker, "reply", command.LeaseInput{
+			LeaseRef: payload.LeaseRef, Fence: payload.Fence, Generation: payload.Generation,
+			Message: &entity.RunMessage{Ref: "msg_review_early", Revision: 1, Text: answer, Phase: "FINAL"},
+		})
+		native := nativeCheckpointForClaimFixture(item)
+		native.WorkspaceRef, native.WorkspaceGeneration = binding.WorkspaceRef, binding.Generation
+		execute(command.CompleteExecution, worker, "complete", command.CompleteExecutionInput{
+			LeaseRef: payload.LeaseRef, Fence: payload.Fence, Generation: payload.Generation,
+			NativeSession: native, Usage: turnUsageFixture(), Success: true, ResultSummary: answer,
+		})
+		gates, _, _, err := service.ListOwnerGates(ctx, owner, query.Filter{ProjectRef: project.Ref, State: "OPEN"})
+		if err != nil || len(gates) != 1 {
+			t.Fatal("expected one open review", err)
+		}
+		gate := gates[0]
+		if _, err = service.Execute(ctx, command.Command{Kind: command.ResolveOwnerGate, Principal: owner,
+			Mutation: value.Mutation{IdempotencyKey: "early-decision", ExpectedVersion: &gate.Version},
+			Payload:  command.GateResolutionInput{GateRef: gate.Ref, Decision: "REQUEST_CHANGES", Comment: "Перенести на 16 часов."}}); err != nil {
+			t.Fatal("resolve review before writer release", err)
+		}
+		if _, err = service.Execute(ctx, command.Command{Kind: command.ObserveWorkspace, Principal: observer,
+			Mutation: value.Mutation{IdempotencyKey: "workspace-owner-bind"}, Payload: payload}); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatal("old writer must not bind to a new attempt", err)
+		}
+		joined, err := runtimecontract.EncodeWorkspaceQuiescence(runtimecontract.WorkspaceQuiescence{Schema: runtimecontract.WorkspaceQuiescenceSchema,
+			Scope: ack.Scope, WorkspaceRef: ack.WorkspaceRef, Generation: ack.Generation, Writer: ack.Writer, Joined: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		quiescent := payload
+		quiescent.Phase, quiescent.Quiescence = runtimecontract.WorkspaceObserveQuiescent, joined
+		execute(command.ObserveWorkspace, observer, "review-joined", quiescent)
+		released := payload
+		released.Phase, released.PodUID, released.PVCUID = runtimecontract.WorkspaceObserveReleased, "", ""
+		execute(command.ObserveWorkspace, observer, "review-released", released)
+		claimer := sessionArchivePrincipal(t, ctx, repository, "platform.session-archive.tasks.claim")
+		testWorkspaceCheckpointOwner(t, ctx, repository, service, pool, owner, claimer, binding, run.Ref, "RUNNING")
 		return
 	}
 	if preMain == "restored-documents" || preMain == "restored-changed" {

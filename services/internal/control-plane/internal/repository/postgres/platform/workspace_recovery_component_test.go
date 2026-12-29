@@ -20,6 +20,9 @@ import (
 // TestWorkspaceWriterRecoveryComponent interrupts the first bound turn by lease expiry or a controller report.
 // TestWorkspaceWriterRecoveryComponent прерывает первый ход после BIND по истечении аренды или по отчёту контроллера.
 func TestWorkspaceWriterRecoveryComponent(t *testing.T) {
+	t.Run("text_review_before_release", func(t *testing.T) {
+		runWorkspaceWriterOwnerComponent(t, false, "text-review-before-release")
+	})
 	t.Run("startup_timeout", func(t *testing.T) {
 		runWorkspaceWriterOwnerComponent(t, false, "startup-timeout")
 	})
