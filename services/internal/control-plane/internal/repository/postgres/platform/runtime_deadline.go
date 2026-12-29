@@ -318,7 +318,8 @@ func validateRuntimeCompletion(payload command.CompleteExecutionInput) error {
 		(runtimecontract.IsInitializationFailureSummary(payload.ResultSummary) && payload.SafeErrorCode != runtimecontract.InitializationFailureCode) {
 		return errs.ErrInvalid
 	}
-	if !payload.Usage.Valid() || payload.Success && payload.SafeErrorCode != "" || !payload.Success && !runtimeSafeErrorCode(payload.SafeErrorCode) {
+	physicalTimeout := payload.SafeErrorCode == "RUNTIME_TIMEOUT" && payload.ResultSummary == runtimeTimeoutSummary
+	if !payload.Usage.Valid() || payload.Success && payload.SafeErrorCode != "" || !payload.Success && !physicalTimeout && !runtimeSafeErrorCode(payload.SafeErrorCode) {
 		return errs.ErrInvalid
 	}
 	if payload.NativeSession != nil && payload.NativeSession.Validate() != nil {

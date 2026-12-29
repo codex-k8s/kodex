@@ -1,8 +1,9 @@
 -- name: runtime_claimexecution_expire_stale_leases :many
 WITH expired AS (
     UPDATE control_plane.runtime_leases
-    SET state='EXPIRED',updated_at=clock_timestamp()
-    WHERE organization_id=$1::uuid AND state='CLAIMED' AND expires_at<=clock_timestamp()
+    SET state='EXPIRED',updated_at=clock_timestamp(),expires_at=least(expires_at,clock_timestamp())
+    WHERE organization_id=$1::uuid AND state='CLAIMED'
+      AND (($2::text='' AND expires_at<=clock_timestamp()) OR ref=NULLIF($2::text,''))
     RETURNING node_id,run_id,ref
 ), server_nodes AS MATERIALIZED (
     SELECT n.id,n.run_id,root.id AS root_id
@@ -59,4 +60,5 @@ WITH expired AS (
 )
 SELECT expired.ref,COALESCE(run.project_id::text,''),run.ref
 FROM expired JOIN control_plane.runs run ON run.id=expired.run_id
+WHERE $2::text='' OR EXISTS (SELECT 1 FROM requeued WHERE requeued.id=expired.node_id AND requeued.run_id=expired.run_id)
 ORDER BY expired.ref;

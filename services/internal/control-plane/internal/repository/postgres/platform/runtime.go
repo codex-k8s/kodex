@@ -543,7 +543,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 	if err != nil {
 		return commandOutcome{}, err
 	}
-	expired, err := repository.expireRuntimeClaimLeases(ctx, tx, scope, input)
+	expired, err := repository.expireRuntimeClaimLeases(ctx, tx, scope, input, "")
 	if err != nil {
 		return commandOutcome{}, err
 	}
@@ -2231,6 +2231,12 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 	if rootAlreadyTerminal {
 		return commandOutcome{}, errs.ErrConflict
 	}
+	if interruptedGateCompletion(payload, stringMap(lease, "runID") == lockedRootID) {
+		outcome, handled, err := repository.pauseInterruptedGate(ctx, tx, scope, input, lease, payload, lockedRootState)
+		if err != nil || handled {
+			return outcome, err
+		}
+	}
 	if payload.Success && payload.NativeSession == nil {
 		if err := requireNativeCompletion(ctx, tx, scope, lease, payload.LeaseRef); err != nil {
 			return commandOutcome{}, err
@@ -2289,7 +2295,7 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 	nodeState, runState, turnState := "SUCCEEDED", "RUNNING", "COMPLETED"
 	if !payload.Success {
 		nodeState, runState, turnState = "FAILED", "FAILED", "FAILED"
-		if payload.SafeErrorCode == "RUNTIME_UNAVAILABLE" && payload.ResultSummary == "i18n:RUNTIME_INTERRUPTED" &&
+		if payload.SafeErrorCode == "RUNTIME_UNAVAILABLE" && payload.ResultSummary == runtimeInterruptedSummary &&
 			stringMap(lease, "runID") == lockedRootID && payload.PublicationRefusal == "" {
 			stopped, stopErr := tx.Exec(ctx, queryRuntimeConfirmedStop, pgx.StrictNamedArgs{
 				"organization_id": scope.organizationID, "root_run_id": lockedRootID,

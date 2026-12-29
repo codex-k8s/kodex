@@ -28,8 +28,8 @@ var (
 	//go:embed sql/runtime_capacity_wait.sql
 	queryRuntimeCapacityWait string
 
-	// queryRuntimeClaimexecutionExpireStaleLeases embeds tenant-scoped expiry of overdue CLAIMED leases and requeues their nodes only while run and root remain active, returning expired lease/run references; grant revocation and events require the owner transaction.
-	// queryRuntimeClaimexecutionExpireStaleLeases содержит истечение просроченных CLAIMED аренд организации и возврат узлов в очередь лишь при активных запуске и корне с возвратом ссылок аренд и запусков; отзыв разрешений и события обеспечивает транзакция владельца.
+	// queryRuntimeClaimexecutionExpireStaleLeases expires overdue tenant leases or the sole verified interrupted lease and returns affected references for auditing.
+	// queryRuntimeClaimexecutionExpireStaleLeases завершает просроченные аренды организации либо единственную проверенную прерванную аренду и возвращает ссылки для аудита.
 	//go:embed sql/runtime_claimexecution_expire_stale_leases.sql
 	queryRuntimeClaimexecutionExpireStaleLeases string
 	// queryRuntimeClaimExecutionSelectClaimableAgentExecutions embeds SKIP LOCKED queue selection with pinned credentials/configuration/admitted image, session ordering, workflow and artifact-snapshot metadata, and capacity prefilters; atomic account locking/recounting and grant creation remain separate owner steps.

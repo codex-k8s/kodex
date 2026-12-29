@@ -132,9 +132,15 @@ func TestWorkflowServerGateIsolationComponent(t *testing.T) {
 // TestWorkflowProviderInterruptionComponent останавливает модель до и после
 // решения и проверяет выдачу аренд и квитанций на границе тестовой интеграции.
 func TestWorkflowProviderInterruptionComponent(t *testing.T) {
-	for _, mode := range []string{"provider-before", "provider-after", "provider-rejected", "provider-revoked", "provider-invalid"} {
+	for _, mode := range []string{"pod-before", "pod-after", "provider-before", "provider-after", "provider-rejected", "provider-revoked", "provider-invalid"} {
 		t.Run(mode, func(t *testing.T) { runWorkflowEffectRejoinScenario(t, mode) })
 	}
+}
+
+// gateInterruptionFixture models the exact controller and runner error pairs with a settled native checkpoint.
+// gateInterruptionFixture передаёт точные пары ошибок контроллера и исполнителя с сохранённым снимком сессии.
+func gateInterruptionFixture(origin map[string]any, summary string) command.CompleteExecutionInput {
+	return command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(origin), LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"), Usage: turnUsageFixture(), SafeErrorCode: "RUNTIME_UNAVAILABLE", ResultSummary: summary}
 }
 
 // runWorkflowEffectRejoinScenario creates one isolated native graph; revocation is an owner command, never fixture SQL.
@@ -198,6 +204,9 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 		}
 	}
 	draft := entity.WorkflowVersion{ExecutionMode: "SERVER_DAG_V1", Name: "Receipt recovery", Purpose: "Сохранить эффект при исправлении обязательного файла.", CoordinatorAgentRef: manager.Ref, Concurrency: 2, TimeoutSeconds: 240, ResultSchema: map[string]any{}, Steps: []entity.WorkflowStep{{Key: "a", Position: 1, Name: "PR", AgentRef: writer.Ref, Instructions: "Создать PR и обязательный report.md; повторно не писать Git при восстановлении.", TimeoutSeconds: 120, RequiredCapabilityKeys: []string{runtimecontract.ArtifactCapability, "github.pull_request.create", "github.issue.comment.create"}, ResultRequirements: []entity.WorkflowResultRequirement{{Key: "pr", Kind: "PULL_REQUEST", Repository: "fixture/repository"}, {Key: "report", Kind: "ARTIFACT", FileName: "report.md", MediaType: "text/markdown"}}}}}
+	if mode == "pod-after" {
+		draft.TimeoutSeconds, draft.Steps[0].TimeoutSeconds = 12, 12
+	}
 	if bundle {
 		draft.Steps[0].RequiredCapabilityKeys = append(draft.Steps[0].RequiredCapabilityKeys, repositoryBundleOperation)
 	}
@@ -331,6 +340,38 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 		f.execute(command.ChangeIntegrationGrant, "effect-revoke", &connection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, AgentRef: writer.Ref, CapabilityKey: "github.pull_request.create", ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: false})
 	}
 	interrupted := strings.HasPrefix(mode, "provider-")
+	podStopped := strings.HasPrefix(mode, "pod-")
+	stopPod := func() {
+		completion := gateInterruptionFixture(origin, "i18n:RUNTIME_ENVIRONMENT_EVICTED")
+		if mode == "pod-after" {
+			completion.SafeErrorCode, completion.ResultSummary = "RUNTIME_TIMEOUT", runtimeTimeoutSummary
+		}
+		for range 2 {
+			f.execute(command.CompleteExecution, "effect-interrupt-physical", nil, completion)
+		}
+		p := readWorkflowGateExecutionProof(t, f, origin)
+		if p.lease != "EXPIRED" || p.node != "QUEUED" || p.receipts != 0 || p.models != 0 || len(f.claims("effect-still-pending")) != 0 {
+			t.Fatal("physical interruption lost the original execution or issued a fresh lease")
+		}
+	}
+	if mode == "pod-before" {
+		stopPod()
+	}
+	if mode == "pod-after" {
+		// Истёк срок, выданный контроллеру. У сервера ещё есть время после вычета паузы.
+		clock, err := runtimecontract.DecodeRuntimeExecutionDeadline(origin["executionDeadline"])
+		if err != nil || clock == nil || len(clock.Clocks) != 2 || !clock.EffectiveDeadlineAt.After(time.Now()) {
+			t.Fatal("expected live root and step clocks at gate creation", err)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("fixture expired before the physical deadline")
+		case <-time.After(time.Until(clock.EffectiveDeadlineAt) + 100*time.Millisecond):
+		}
+		if claims := f.claims("effect-after-physical-deadline"); len(claims) != 0 {
+			t.Fatal("physical deadline issued a model while waiting for the decision")
+		}
+	}
 	if interrupted && mode != "provider-after" {
 		stopModel()
 	}
@@ -345,6 +386,9 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 	}
 	if mode == "provider-after" {
 		stopModel()
+	}
+	if mode == "pod-after" {
+		stopPod()
 	}
 	gateway := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "integration-gateway", Operation: "platform.runtime.integrations.claim"}, "integration-gateway")
 	work, err := service.ClaimIntegrationInvocations(ctx, gateway, "effect-gateway", 1)
@@ -397,13 +441,21 @@ GROUP BY i.id`, stringMap(invocation, "invocationRef")).Scan(&generation, &event
 		}
 	}
 	declaration := `{"schema":"kodex.workflow-result.v1","results":[{"key":"pr","receiptRef":"` + receipt + `"},{"key":"report","source":{"kind":"CURRENT_COMPLETION"}}]}`
-	if mode == "same-node-new-generation" {
-		f.stopExpiredWorkflowWriters("effect-expired-writer", origin)
+	if mode == "same-node-new-generation" || podStopped {
+		if !podStopped {
+			f.stopExpiredWorkflowWriters("effect-expired-writer", origin)
+		}
 		fresh := f.claims("effect-expired-claim")
 		if len(fresh) != 1 || stringMap(fresh[0], "nodeRef") != stringMap(origin, "nodeRef") || stringMap(fresh[0], "runRef") != stringMap(origin, "runRef") || stringMap(fresh[0], "runtimeRevisionRef") == stringMap(origin, "runtimeRevisionRef") || stringMap(fresh[0], "leaseRef") == stringMap(origin, "leaseRef") || runtimeRevisionMapInt64(fresh[0], "generation") <= runtimeRevisionMapInt64(origin, "generation") {
 			t.Fatal("canonical expiry did not reclaim the same node with a fresh immutable execution")
 		}
 		retry := fresh[0]
+		if mode == "pod-after" {
+			clock, err := runtimecontract.DecodeRuntimeExecutionDeadline(retry["executionDeadline"])
+			if err != nil || clock == nil || len(clock.Clocks) != 2 || !clock.EffectiveDeadlineAt.After(time.Now()) {
+				t.Fatal("resumed workflow lost its remaining budget", err)
+			}
+		}
 		before := readProof()
 		rejoined, err := resolve(retry, "effect-generation-rejoin", "github.pull_request.create", input)
 		if err != nil || stringMap(rejoined, "receiptRef") != receipt || stringMap(rejoined, "invocationRef") != stringMap(invocation, "invocationRef") {

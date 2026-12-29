@@ -103,7 +103,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 	}
 	execute(t, command.ChangeIntegrationGrant, owner, "grant", &currentConnection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, CapabilityKey: "github.pull_request.review.create", AgentRef: agent.Ref, Enabled: true, ApprovalPolicy: "HUMAN_EACH_EFFECT"})
 	previousInvocation := ""
-	for _, decision := range []string{"APPROVE", "APPROVE_STOPPED", "APPROVE_THEN_STOPPED", "APPROVE_THEN_COMPLETE", "APPROVE_FAILED", "REJECT", "CANCEL", "CANCEL_WITH_PENDING_WRITE", "CANCEL_WITH_UNKNOWN_WRITE", "EMPTY_REJECT", "TERMINAL", "APPROVE_LONG_INLINE", "APPROVE_LARGE", "APPROVE_EARLY_ALIAS", "APPROVE_NEW_INTENT", "APPROVE_UNKNOWN_ALIAS", "EXPIRED_ALIAS"} {
+	for _, decision := range []string{"NO_GATE", "APPROVE_EVICTED", "APPROVE_THEN_TIMEOUT", "APPROVE_THEN_EXITED", "APPROVE_INTERRUPTED", "APPROVE_LATE_CHECKPOINT", "APPROVE", "APPROVE_STOPPED", "APPROVE_THEN_STOPPED", "APPROVE_THEN_COMPLETE", "APPROVE_FAILED", "REJECT", "CANCEL", "CANCEL_WITH_PENDING_WRITE", "CANCEL_WITH_UNKNOWN_WRITE", "EMPTY_REJECT", "TERMINAL", "APPROVE_LONG_INLINE", "APPROVE_LARGE", "APPROVE_EARLY_ALIAS", "APPROVE_NEW_INTENT", "APPROVE_UNKNOWN_ALIAS", "EXPIRED_ALIAS"} {
 		t.Run(decision, func(t *testing.T) {
 			run := execute(t, command.LaunchRun, owner, decision+"-run", nil, command.LaunchRunInput{ProjectRef: project.Ref, Title: "Feedback effect", Task: "Preserve canonical input", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
 			claimed := execute(t, command.ClaimExecution, worker, decision+"-origin", nil, command.LeaseInput{WorkloadInstance: "feedback-runtime", Limit: 1}).RuntimeItems
@@ -111,6 +111,14 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				t.Fatal("origin was not claimed")
 			}
 			origin := claimed[0]
+			if decision == "NO_GATE" {
+				completion := gateInterruptionFixture(origin, "i18n:RUNTIME_ENVIRONMENT_EVICTED")
+				result := execute(t, command.CompleteExecution, worker, decision+"-evicted", nil, completion)
+				if result.Run == nil || result.Run.State != "FAILED" || result.Run.SafeErrorCode != completion.SafeErrorCode {
+					t.Fatal("eviction without an outstanding approval requeued a turn")
+				}
+				return
+			}
 			request := map[string]string{"run_ref": run.Ref, "node_ref": stringMap(origin, "nodeRef"), "connection_ref": connection.Ref, "capability_key": "github.pull_request.review.create", "idempotency_key": "feedback-effect-" + decision}
 			bounded := map[string]any{"pull_request_number": 1, "sha": strings.Repeat("a", 40), "body": "Fixture review", "event": "COMMENT"}
 			invocation, err := service.ResolveIntegrationInvocation(ctx, worker, request, bounded)
@@ -199,15 +207,44 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				execute(t, command.CompleteExecution, worker, decision+"-complete-origin", nil, command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(origin), LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"), Success: true, ResultSummary: "Waiting for owner", Usage: turnUsageFixture()})
 			}
 			early := decision == "APPROVE_EARLY_ALIAS" || decision == "APPROVE_NEW_INTENT" || decision == "APPROVE_UNKNOWN_ALIAS"
-			stopped := decision == "APPROVE_STOPPED" || decision == "APPROVE_THEN_STOPPED"
+			interruption := map[string]string{
+				"APPROVE_EVICTED": "i18n:RUNTIME_ENVIRONMENT_EVICTED", "APPROVE_THEN_TIMEOUT": runtimeTimeoutSummary,
+				"APPROVE_THEN_EXITED": "i18n:RUNTIME_WORKLOAD_EXITED", "APPROVE_INTERRUPTED": runtimeInterruptedSummary,
+				"APPROVE_LATE_CHECKPOINT": "i18n:RUNTIME_PROVIDER_UNAVAILABLE",
+			}[decision]
+			stopped := decision == "APPROVE_STOPPED" || decision == "APPROVE_THEN_STOPPED" || interruption != ""
 			stopRuntime := func() {
 				f := &workflowRecoveryRegression{t: t, ctx: ctx, pool: pool, repository: r, service: service, owner: owner, worker: worker, runRef: run.Ref}
-				f.stopExpiredWorkflowWriters("feedback-stopped-"+decision, origin)
+				if interruption != "" {
+					completion := gateInterruptionFixture(origin, interruption)
+					if decision == "APPROVE_LATE_CHECKPOINT" {
+						completion.NativeSession, completion.SafeErrorCode = nil, "PROVIDER_UNAVAILABLE"
+					}
+					for range 2 {
+						result := execute(t, command.CompleteExecution, worker, decision+"-interruption", nil, completion)
+						if result.Run == nil || result.Run.SafeErrorCode != "" || result.Run.State == "FAILED" {
+							t.Fatal("physical interruption closed the active session")
+						}
+					}
+					if decision == "APPROVE_LATE_CHECKPOINT" {
+						pending, err := service.GetOwnerGate(ctx, owner, stringMap(invocation, "gateRef"))
+						if err != nil || pending.State != "OPEN" || len(f.claims("feedback-no-checkpoint")) != 0 {
+							t.Fatal("missing initial checkpoint dropped the approval or issued another writer", err)
+						}
+						completion.NativeSession = nativeCheckpointForClaimFixture(origin)
+						late := execute(t, command.CompleteExecution, worker, decision+"-late-checkpoint", nil, completion)
+						if late.Runtime["nativeCheckpointRecorded"] != true {
+							t.Fatal("late checkpoint was not saved while waiting")
+						}
+					}
+				} else {
+					f.stopExpiredWorkflowWriters("feedback-stopped-"+decision, origin)
+				}
 				if claims := f.claims("feedback-wait-decision-" + decision); len(claims) != 0 {
 					t.Fatal("stopped session resumed before the approved action settled")
 				}
 			}
-			if decision == "APPROVE_STOPPED" {
+			if stopped && !strings.HasPrefix(decision, "APPROVE_THEN_") {
 				stopRuntime()
 			} else if !early && !stopped && decision != "APPROVE_THEN_COMPLETE" {
 				completeOrigin()
@@ -294,7 +331,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				t.Fatal("owner gate lost exact decision")
 			}
 			execute(t, command.ResolveOwnerGate, owner, decision+"-resolve", &gate.Version, payload)
-			if decision == "APPROVE_THEN_STOPPED" {
+			if stopped && strings.HasPrefix(decision, "APPROVE_THEN_") {
 				stopRuntime()
 			} else if decision == "APPROVE_THEN_COMPLETE" {
 				completeOrigin()
