@@ -16,7 +16,12 @@ function fixture(t, createAgent = false, combined = false) {
   const directory = mkdtempSync(join(tmpdir(), 'email-agent-')); t.after(() => rmSync(directory, { recursive: true, force: true }));
   const repository = join(directory, 'repo'); const scripts = join(repository, 'tools/dev'); const release = join(repository, 'tools/release'); mkdirSync(scripts, { recursive: true }); mkdirSync(release, { recursive: true });
   for (const name of ['email-agent-acceptance.mjs', 'email-combined-acceptance.mjs', 'role-image-runtime-proof.mjs', 'email-agent-acceptance-fixture.mjs', 'role-image-acceptance.mjs', 'owner-session-client.mjs', 'owner-session-storage.mjs', 'runtime-workspace-acceptance.mjs', 'runtime-provider-catalog.mjs']) copyFileSync(new URL(name, import.meta.url), join(scripts, name));
-  for (const name of ['scoped-release.mjs', 'application-source.mjs', 'runtime-pod-observe.mjs', 'authority-executable-readback.mjs']) copyFileSync(new URL(`../release/${name}`, import.meta.url), join(release, name));
+  for (const name of ['scoped-release.mjs', 'application-source.mjs', 'runtime-pod-observe.mjs', 'authority-executable-readback.mjs', 'stable-inventory.mjs', 'portable-kubernetes-transport.mjs']) copyFileSync(new URL(`../release/${name}`, import.meta.url), join(release, name));
+  const ingress = join(repository, 'infra/public-ingress');
+  mkdirSync(ingress, { recursive: true });
+  for (const name of ['edge-plan.mjs', 'edge-model.mjs']) {
+    copyFileSync(new URL(`../../infra/public-ingress/${name}`, import.meta.url), join(ingress, name));
+  }
   const definitions = join(repository, 'contracts/integrations/v1/definitions'); mkdirSync(definitions, { recursive: true }); copyFileSync(new URL('../../contracts/integrations/v1/definitions/email.yaml', import.meta.url), join(definitions, 'email.yaml'));
   const git = (...args) => execFileSync('git', args, { cwd: repository, stdio: ['ignore', 'pipe', 'pipe'] });
   git('init', '--quiet'); git('add', '.'); git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Локальная оснастка');
