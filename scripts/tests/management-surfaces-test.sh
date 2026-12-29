@@ -241,17 +241,17 @@ if [[ "$arguments" =~ \ rollout\ status\ deployment/(oauth2-control-center|oauth
   exit 0
 fi
 if [[ "$arguments" == *' get deployment oauth2-'*' -o json '* ]]; then
-  role=kodex-owner
-  [[ "$arguments" != *' get deployment oauth2-headlamp '* ]] || role=admin
   if [[ "$arguments" == *' get deployment oauth2-grafana '* ]]; then
-    printf '%s\n' '{"spec":{"template":{"spec":{"hostAliases":[{"ip":"10.43.99.185","hostnames":["sso.example.test"]}],"containers":[{"name":"oauth2-proxy","args":["--whitelist-domain=grafana.example.test","--whitelist-domain=sso.example.test","--oidc-groups-claim=groups","--allowed-group=kodex-admins","--allowed-group=kodex-owners","--allowed-group=kodex-monitoring","--allowed-group=kodex-developers"]}]}}}}'
-  else
-    role_flags=$(jq -cn --arg role "$role" '["--allowed-role=" + $role]')
-    if [[ "$arguments" == *' get deployment oauth2-control-center '* ]]; then
-      role_flags=${FAKE_CONTROL_CENTER_ROLE_FLAGS:-'["--allowed-role=kodex-login","--allowed-role=kodex-owner"]'}
+    role_flags='["--whitelist-domain=grafana.example.test","--whitelist-domain=sso.example.test","--oidc-groups-claim=groups","--allowed-group=kodex-admins","--allowed-group=kodex-owners","--allowed-group=kodex-monitoring","--allowed-group=kodex-developers"]'
+    if [[ -n "${FAKE_GRAFANA_EXTRA:-}" ]]; then
+      role_flags=$(jq -c --arg field "$FAKE_GRAFANA_EXTRA" '. + [$field]' <<<"$role_flags")
     fi
-    printf '{"spec":{"template":{"spec":{"hostAliases":[{"ip":"10.43.99.185","hostnames":["sso.example.test"]}],"containers":[{"name":"oauth2-proxy","args":%s}]}}}}\n' "$role_flags"
+  elif [[ "$arguments" == *' get deployment oauth2-control-center '* ]]; then
+    role_flags=${FAKE_CONTROL_CENTER_ROLE_FLAGS:-'["--allowed-role=kodex-login","--allowed-role=kodex-owner"]'}
+  else
+    role_flags=${FAKE_HEADLAMP_ROLE_FLAGS:-'["--allowed-role=admin"]'}
   fi
+  printf '{"spec":{"template":{"spec":{"hostAliases":[{"ip":"10.43.99.185","hostnames":["sso.example.test"]}],"containers":[{"name":"oauth2-proxy","args":%s}]}}}}\n' "$role_flags"
   exit 0
 fi
 if [[ "$arguments" == *' get networkpolicy oauth2-'*'-exact-paths -o json '* ]]; then
@@ -370,6 +370,14 @@ for invalid_roles in \
   FAKE_CONTROL_CENTER_ROLE_FLAGS="$invalid_roles" expect_readback_rejected \
     kodex-headlamp-admin cluster-admin StatefulSet \
     'Control Center OAuth2 Proxy role gate mismatch' invalid-control-center-roles
+done
+for extra in --allowed-group=other --allowed-role=other --oidc-groups-claim=other --whitelist-domain=other.example.test; do
+  FAKE_GRAFANA_EXTRA="$extra" expect_readback_rejected \
+    kodex-headlamp-admin cluster-admin StatefulSet 'OAuth2 Proxy group gate mismatch' invalid-grafana-permissions
+done
+for roles in '["--allowed-role=admin","--allowed-role=other"]' '["--allowed-role=admin","--allowed-group=other"]'; do
+  FAKE_HEADLAMP_ROLE_FLAGS="$roles" expect_readback_rejected \
+    kodex-headlamp-admin cluster-admin StatefulSet 'OAuth2 Proxy role gate mismatch' invalid-headlamp-permissions
 done
 # Portable release не добавляет retry hot-reload; обе закрытые цепочки сохраняют OAuth2.
 FAKE_CONTROL_CENTER_CHAIN=kodex-system-oauth2-control-center-chain@kubernetescrd \

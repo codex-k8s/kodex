@@ -524,27 +524,23 @@ if [[ "$mode" == readback || "$mode" == reconcile ]]; then
         ["--allowed-group=kodex-admins", "--allowed-group=kodex-owners",
           "--allowed-group=kodex-monitoring", "--allowed-group=kodex-developers"] as $groups |
         any(.spec.template.spec.containers[];
-          . as $container |
           .name == "oauth2-proxy" and
-          (.args | index("--oidc-groups-claim=groups")) != null and
-          (.args | index($issuer_whitelist)) != null and
-          (.args | index($surface_whitelist)) != null and
-          all($groups[]; . as $group | ($container.args | index($group)) != null) and
-          all($container.args[]; startswith("--allowed-role=") | not)) and
+          ([.args[] | select(test("^--(allowed-group|allowed-role|oidc-groups-claim|whitelist-domain)(=|$)"))] | sort)
+            == (($groups + ["--oidc-groups-claim=groups",$issuer_whitelist,$surface_whitelist]) | sort)) and
         .spec.template.spec.hostAliases == [{ip:$oidc_ip, hostnames:[$oidc_host]}]
       ' >/dev/null || fail "OAuth2 Proxy group gate mismatch: $deployment"
     elif [[ "$deployment" == oauth2-control-center ]]; then
       kubectl -n "$namespace" get deployment "$deployment" -o json | jq -e \
         --arg role "--allowed-role=$role" --arg oidc_host "$oidc_host" --arg oidc_ip "$oidc_connect_ip" '
         any(.spec.template.spec.containers[]; .name == "oauth2-proxy" and
-          ([.args[] | select(startswith("--allowed-role="))] | sort) == (["--allowed-role=kodex-login",$role] | sort) and
-          all(.args[]; startswith("--allowed-group=") | not)) and
+          ([.args[] | select(test("^--allowed-(role|group)(=|$)"))] | sort) == (["--allowed-role=kodex-login",$role] | sort)) and
         .spec.template.spec.hostAliases == [{ip:$oidc_ip, hostnames:[$oidc_host]}]
       ' >/dev/null || fail "Control Center OAuth2 Proxy role gate mismatch: $deployment"
     else
       kubectl -n "$namespace" get deployment "$deployment" -o json | jq -e \
         --arg role "--allowed-role=$role" --arg oidc_host "$oidc_host" --arg oidc_ip "$oidc_connect_ip" '
-        any(.spec.template.spec.containers[]; .name == "oauth2-proxy" and (.args | index($role)) != null) and
+        any(.spec.template.spec.containers[]; .name == "oauth2-proxy" and
+          [.args[] | select(test("^--allowed-(role|group)(=|$)"))] == [$role]) and
         .spec.template.spec.hostAliases == [{ip:$oidc_ip, hostnames:[$oidc_host]}]
       ' >/dev/null || fail "OAuth2 Proxy role gate mismatch: $deployment"
     fi
