@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 import yaml
@@ -19,6 +20,16 @@ def fixture():
         else:spec['replicas']=2
         return {'apiVersion':'batch/v1'if kind=='Job'else'apps/v1','kind':kind,'metadata':{'name':name,'namespace':'kodex-system','labels':{'app.kubernetes.io/part-of':'kodex'}},'spec':spec}
     resources=[cm,*[workload('Job',name)for name in registry.MIGRATION_JOBS],workload('Deployment','internal-rpc-authority-publisher')]
+    return resources
+
+
+def web_only_fixture():
+    resources = fixture()
+    for obj in resources:
+        obj['metadata']['labels']['kodex.dev/profile'] = 'web-only'
+        if obj['kind'] in ('Deployment', 'Job'):
+            template = obj['spec']['template']
+            template.setdefault('metadata', {}).setdefault('labels', {})['kodex.dev/profile'] = 'web-only'
     return resources
 
 
@@ -50,6 +61,31 @@ class FakeState:
 
 
 class AuthorityRegistry(unittest.TestCase):
+    def test_preflight_validates_both_profiles_before_cluster_access(self):
+        for outdated in (None, 'render', 'previous-render'):
+            with self.subTest(outdated=outdated), tempfile.TemporaryDirectory() as directory:
+                argv = ['authority_registry.py', 'preflight-workloads', '--context', 'synthetic']
+                for name in ('render', 'previous-render'):
+                    resources = web_only_fixture()
+                    if name == outdated:
+                        resources[0]['metadata']['labels']['kodex.dev/profile'] = 'web-with-mattermost'
+                    path = Path(directory) / name
+                    path.write_text(yaml.safe_dump_all(resources))
+                    argv.extend(['--' + name, str(path)])
+                    if name == 'previous-render':
+                        argv.extend(['--previous-render-sha256', hashlib.sha256(path.read_bytes()).hexdigest()])
+                with patch('sys.argv', argv), patch('builtins.print'), patch.object(registry, 'State') as state, \
+                        patch.object(registry, 'verify_workload_resume', return_value={}) as resume:
+                    if outdated:
+                        with self.assertRaisesRegex(Rejected, 'INSTALL_TARGET_PROFILE_REJECTED'):
+                            registry.main()
+                        state.assert_not_called()
+                        resume.assert_not_called()
+                    else:
+                        registry.main()
+                        state.return_value.discover.assert_called_once_with(resources)
+                        resume.assert_called_once()
+
     def test_egress_secret_repair_requires_explicit_exact_delta(self):
         import test_egress_secret_access
         previous = registry.observability_profile.transform(registry.transform(fixture(), {'schema': 'kodex.authority-registry/v1', 'source_revision': 1}), True)

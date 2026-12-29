@@ -8,7 +8,7 @@ import json
 import os
 from pathlib import Path
 import yaml
-from deployment_profile import require, Rejected
+from deployment_profile import INSTALL_TARGET_PROFILE_REJECTED, require, require_web_only_target, Rejected
 from portable_state import State, verify_resource, verify_schemas, key
 import bootstrap_completion
 import release_materializer
@@ -369,12 +369,16 @@ def main():
         with os.fdopen(descriptor, 'w') as stream:yaml.safe_dump_all(result, stream, sort_keys=False)
     else:
         require(args.context, 'EXACT_CONTEXT_REQUIRED')
-        state = State(args.context);state.discover(resources)
+        require_web_only_target(resources, rejection=INSTALL_TARGET_PROFILE_REJECTED)
         if args.mode == 'preflight-workloads':
             require(args.previous_render is not None and args.previous_render.is_file() and not args.previous_render.is_symlink(), 'PREVIOUS_RENDER_REQUIRED')
             raw = args.previous_render.read_bytes()
             require(len(raw) <= 16 << 20 and hashlib.sha256(raw).hexdigest() == args.previous_render_sha256, 'PREVIOUS_RENDER_DIGEST_REQUIRED')
             previous = list(filter(None, yaml.safe_load_all(raw)))
+            require_web_only_target(previous, rejection=INSTALL_TARGET_PROFILE_REJECTED)
+        state = State(args.context)
+        state.discover(resources)
+        if args.mode == 'preflight-workloads':
             print(json.dumps(verify_workload_resume(state, resources, previous, args.buildkit_runtime_profile, args.repair_kubernetes_api_endpoints, args.clamav_mode, args.repair_egress_secret_access, component_image, completion, previous_component_image, args.provider_apparmor_profile, args.artifact_antivirus_mode, args.clamav_storage_profile, args.preserve_observability_profile, args.clamav_mirrors)))
         elif args.mode == 'verify-bootstrap':
             if completion is not None and completion['origin'] in bootstrap_completion.ORIGINS[2:]:

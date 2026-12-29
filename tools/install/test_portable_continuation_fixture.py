@@ -20,10 +20,10 @@ IMAGE = "registry.example.org/app@sha256:" + "a" * 64
 
 def resources():
     import authority_registry
-    from test_authority_registry import fixture
+    from test_authority_registry import web_only_fixture
     from test_portable_wizard import HEADS
 
-    result = authority_registry.transform(fixture(), {"schema": "kodex.authority-registry/v1", "source_revision": 1})
+    result = authority_registry.transform(web_only_fixture(), {"schema": "kodex.authority-registry/v1", "source_revision": 1})
     for item in result[1:]:
         item["spec"]["template"]["spec"]["containers"][0]["image"] = IMAGE
     publisher = result[-1]
