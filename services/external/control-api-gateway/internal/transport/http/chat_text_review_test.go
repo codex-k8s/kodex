@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
+	"github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -58,6 +60,42 @@ func TestChatTextReviewHTTPProjection(t *testing.T) {
 		review, _ := body["textReview"].(map[string]any)
 		if review["revision"] != float64(2) || review["sha256"] != gate.TextReview.Sha256 || (mode == "detail" && review["markdown"] != markdown) || (mode == "list" && review["markdown"] != nil) {
 			t.Fatalf("review %s changed the selector or bytes", mode)
+		}
+	}
+}
+
+// TestChatTextReviewFeedbackHTTP checks the Unicode limit in both directions and rejects an overlong comment before the owner RPC.
+// TestChatTextReviewFeedbackHTTP проверяет лимит символов Unicode в обоих направлениях и отклоняет слишком длинный комментарий до вызова владельца.
+func TestChatTextReviewFeedbackHTTP(t *testing.T) {
+	full := strings.Repeat("я📝", 1999) + "ж!"
+	for _, comment := range []string{full, full + "?", "invalid\x00comment"} {
+		gate := gateCatalogFixture().Gates[0]
+		gate.DecisionComment = full
+		gate.Decision = cp.OwnerGateDecision_OWNER_GATE_DECISION_REQUEST_CHANGES
+		gate.State = cp.OwnerGateState_OWNER_GATE_STATE_CHANGES_REQUESTED
+		client := &catalogRPCRecorder{response: &cp.ResolveOwnerGateResponse{Gate: gate}}
+		handler := generated.Handler(&Server{control: &controlplaneclient.Client{Command: cp.NewPlatformCommandServiceClient(client)}})
+		payload, err := json.Marshal(map[string]string{"decision": "REQUEST_CHANGES", "comment": comment})
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, managedTestRequest("POST", "/api/v1/owner-gates/"+gate.Ref+"/resolution", string(payload)))
+		if comment != full {
+			if recorder.Code != 400 || client.request != nil {
+				t.Fatalf("invalid decision comment reached RPC or returned HTTP %d", recorder.Code)
+			}
+			continue
+		}
+		request, ok := client.request.(*cp.ResolveOwnerGateRequest)
+		if recorder.Code != 200 || !ok || request.Comment != full || request.Decision != gate.Decision {
+			t.Fatalf("resolution lost the full Unicode comment, HTTP %d", recorder.Code)
+		}
+		var response struct {
+			Gate struct{ DecisionComment string }
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil || response.Gate.DecisionComment != full {
+			t.Fatal("response lost the full decision comment", err)
 		}
 	}
 }

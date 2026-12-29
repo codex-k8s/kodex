@@ -108,17 +108,31 @@ func TestChatTextReviewComponent(t *testing.T) {
 		if _, err := service.GetOwnerGate(ctx, owner, gate.Ref); !errors.Is(err, errs.ErrNotFound) {
 			t.Fatal("private proposal visible to another approver", err)
 		}
-		payload := command.GateResolutionInput{GateRef: gate.Ref, Decision: decision, Comment: "Сверить таблицу"}
+		comment := strings.Repeat("я📝", 1999) + "ж!"
+		if index == 1 {
+			comment = strings.Repeat("п", 1899) + "!"
+		}
+		payload := command.GateResolutionInput{GateRef: gate.Ref, Decision: decision, Comment: comment}
+		if index == 0 {
+			oversized := payload
+			oversized.Comment += "?"
+			if _, err := service.Execute(ctx, command.Command{Kind: command.ResolveOwnerGate, Principal: author, Mutation: value.Mutation{IdempotencyKey: "too-long-" + key, ExpectedVersion: &gate.Version}, Payload: oversized}); !errors.Is(err, errs.ErrInvalid) {
+				t.Fatal("oversized decision comment accepted", err)
+			}
+		}
 		if _, err := service.Execute(ctx, command.Command{Kind: command.ResolveOwnerGate, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "foreign-" + key, ExpectedVersion: &gate.Version}, Payload: payload}); !errors.Is(err, errs.ErrNotFound) {
 			t.Fatal("another approver resolved a private chat", err)
 		}
 		execute(command.ResolveOwnerGate, author, "decide-"+key, &gate.Version, payload)
 		execute(command.ResolveOwnerGate, author, "decide-"+key, &gate.Version, payload)
 		historical, err := service.GetOwnerGate(ctx, author, gate.Ref)
-		if err != nil || historical.Decision != decision || historical.TextReview == nil || historical.TextReview.Markdown != expected {
+		if err != nil || historical.Decision != decision || historical.DecisionComment != comment || historical.TextReview == nil || historical.TextReview.Markdown != expected {
 			t.Fatal("history did not retain the approved revision", err)
 		}
 		leases = claim("resume-" + key)
+		if len(leases) != 1 || stringMap(leases[0], "task") != chatTextReviewFeedback(gate.Ref, decision, gate.TextReview, comment) {
+			t.Fatal("resumed turn lost the decision or truncated the full comment")
+		}
 		if len(claim("no-duplicate-"+key)) != 0 {
 			t.Fatal("duplicate continuation")
 		}

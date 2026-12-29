@@ -3343,7 +3343,8 @@ func (repository *Repository) changeRun(ctx context.Context, tx pgx.Tx, scope sc
 // принадлежат транзакции caller.
 func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope scope, input command.Command) (commandOutcome, error) {
 	payload, ok := input.Payload.(command.GateResolutionInput)
-	if !ok || payload.GateRef == "" || input.Mutation.ExpectedVersion == nil {
+	if !ok || payload.GateRef == "" || input.Mutation.ExpectedVersion == nil ||
+		!utf8.ValidString(payload.Comment) || utf8.RuneCountInString(payload.Comment) > 4000 || strings.ContainsRune(payload.Comment, 0) {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	stateMap := map[string]string{"APPROVE": "APPROVED", "REJECT": "REJECTED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "CANCEL": "CANCELLED"}
@@ -3426,7 +3427,11 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 			return commandOutcome{}, errs.ErrConflict
 		}
 	}
-	if _, err := tx.Exec(ctx, queryCommandsResolvegateUpdateOwnerGatesStateDecisionDecisionComment, gateID, nextState, payload.Decision, truncate(payload.Comment, 2000), scope.actorID); err != nil {
+	decisionComment := truncate(payload.Comment, 2000)
+	if reviewJSON != nil {
+		decisionComment = payload.Comment
+	}
+	if _, err := tx.Exec(ctx, queryCommandsResolvegateUpdateOwnerGatesStateDecisionDecisionComment, gateID, nextState, payload.Decision, decisionComment, scope.actorID); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
 	if integrationInvocationID != "" && (payload.Decision == "REJECT" || payload.Decision == "CANCEL") {
@@ -3522,8 +3527,8 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 		}
 	}
 	if payload.Decision == "REQUEST_CHANGES" && legacyRework == nil || reviewJSON != nil {
-		comment := strings.TrimSpace(payload.Comment)
-		if comment == "" && payload.Decision == "REQUEST_CHANGES" {
+		comment := decisionComment
+		if strings.TrimSpace(comment) == "" && payload.Decision == "REQUEST_CHANGES" {
 			return commandOutcome{}, errs.ErrInvalid
 		}
 		if reviewJSON != nil {
@@ -3539,7 +3544,7 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 		}
 		var turnID string
 		if err := tx.QueryRow(ctx, queryCommandsResolvegateInsertChangeRequestTurn, turnRef, scope.organizationID,
-			sessionID, predecessorRunID, scope.actorRef, truncate(comment, 2000)).Scan(&turnID); err != nil {
+			sessionID, predecessorRunID, scope.actorRef, comment).Scan(&turnID); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}
 		if err := repository.attachSetToTurn(ctx, tx, scope, projectID, attachmentSet, turnID, "SESSION_TURN"); err != nil {
