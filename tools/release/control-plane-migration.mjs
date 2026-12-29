@@ -14,7 +14,7 @@ import { fingerprint } from './scoped-release.mjs';
 import {backupMigrationProfile,requiresBackupMaintenance} from './backup-migration-registry.mjs';
 import { inspectSource, planSourceChange } from './application-source.mjs';
 import { privateJournal } from '../dev/role-image-acceptance.mjs';
-import { planImmutableControlPlaneMigration, immutableMigrationExecution, runImmutableControlPlaneMigration, immutableMigrationProfile, isImmutableMigrationProfile } from './control-plane-immutable-migration.mjs';
+import { planImmutableControlPlaneMigration, immutableMigrationExecution, runImmutableControlPlaneMigration, immutableMigrationProfile, isImmutableMigrationProfile, migrationMarkerPatch } from './control-plane-immutable-migration.mjs';
 const ensure = (ok, code) => { if (!ok) throw new Error(code); };
 const namespace = 'kodex-system';
 const profiles = {
@@ -277,7 +277,8 @@ async function main() {
       const jobs = JSON.parse(kube(['-n',namespace,'get','jobs','-l','app.kubernetes.io/name=control-plane,app.kubernetes.io/component=migration','-o','json'])).items;
       ensure(jobs.every((j) => j.status?.conditions?.some((c) => ['Complete','Failed'].includes(c.type) && c.status === 'True')), 'MIGRATION_ALREADY_RUNNING');
       if (!reservations.length && !plan.anchor) {
-        const patch = [ {op:'test',path:'/metadata/uid',value:plan.beforeUID}, {op:'test',path:'/metadata/resourceVersion',value:plan.beforeResourceVersion}, {op:'add',path:'/metadata/annotations',value:{...(actual.metadata.annotations ?? {}),[annotation]:fingerprint(plan)}} ];
+        const patch = [ {op:'test',path:'/metadata/uid',value:plan.beforeUID}, {op:'test',path:'/metadata/resourceVersion',value:plan.beforeResourceVersion},
+          migrationMarkerPatch(actual.metadata, annotation, fingerprint(plan)) ];
         journal.append({type:'RESERVE_INTENT', beforeUID:plan.beforeUID, beforeResourceVersion:plan.beforeResourceVersion});
         try { const reserved = JSON.parse(kube(['-n',namespace,'patch','job','control-plane-migrate','--type=json','-p',JSON.stringify(patch),'-o','json'])); ensure(reserved.metadata.annotations?.[annotation] === fingerprint(plan), 'MIGRATION_RESERVATION_UNCONFIRMED'); journal.append({type:'RESERVE_ACK',resourceVersion:reserved.metadata.resourceVersion}); } catch(error) { journal.append({type:'UNKNOWN',code:error.message}); throw error; }
       }

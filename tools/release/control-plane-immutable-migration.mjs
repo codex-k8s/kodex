@@ -51,6 +51,15 @@ import { jiraCreateFieldsCatalog } from './jira-create-fields-catalog.gen.mjs';
 import { authorityProofCounterCatalog } from './authority-proof-counter-catalog.gen.mjs';
 
 const ensure = (ok, code) => { if (!ok) throw new Error(code); };
+
+// Под той же проверкой UID и версии записываем только хеш плана.
+// Прежние аннотации могут содержать полную конфигурацию установки.
+export function migrationMarkerPatch(metadata, key, digest) {
+  if (metadata.annotations == null) return {op:'add',path:'/metadata/annotations',value:{[key]:digest}};
+  ensure(typeof metadata.annotations === 'object' && !Array.isArray(metadata.annotations), 'MIGRATION_ANNOTATIONS_INVALID');
+  const token = key.replaceAll('~','~0').replaceAll('/','~1');
+  return {op:'add',path:`/metadata/annotations/${token}`,value:digest};
+}
 const namespace = 'kodex-system';
 const immutableProfiles = {
   [workflowFileProvenanceMigration.profile]: {anchorProfile:'portable',executionCommand:workflowFileProvenanceMigration.command,
@@ -992,7 +1001,7 @@ export async function runImmutableControlPlaneMigration(phase, options, io) {
         {op:'test',path:'/metadata/resourceVersion',value:state.actual.metadata.resourceVersion},
         {op:'test',path:'/spec/replicas',value:state.actual.spec.replicas},
         {op:'replace',path:'/spec/replicas',value:replicas},
-        {op:'add',path:'/metadata/annotations',value:{...(state.actual.metadata.annotations ?? {}),[annotation]:planSHA256}}];
+        migrationMarkerPatch(state.actual.metadata, annotation, planSHA256)];
       journal.append({type,resourceVersion:state.actual.metadata.resourceVersion});
       try { kube(['-n',namespace,'patch','deployment','control-plane','--type=json','-p',JSON.stringify(patch),'-o','json']); }
       catch(error) { journal.append({type:'UNKNOWN',step,code:error.message}); throw error; }

@@ -674,7 +674,14 @@ if(a.includes('patch')&&a.some(v=>v.startsWith('--patch-file='))){
 }else if(a.includes('patch')){
  const events=fs.readFileSync(journal,'utf8').trim().split('\\n').map(JSON.parse);if(!['STOP_INTENT','RESUME_INTENT'].includes(events.at(-1).type))fail();
  const p=JSON.parse(a[a.indexOf('-p')+1]);if(s.mode==='cas'||p[0].value!==s.deployment.metadata.uid||p[1].value!==s.deployment.metadata.resourceVersion)fail();
- if(p[2].value!==s.deployment.spec.replicas)fail();s.deployment.spec.replicas=p[3].value;s.deployment.metadata.annotations=p[4].value;
+ if(p[2].value!==s.deployment.spec.replicas)fail();s.deployment.spec.replicas=p[3].value;
+ if(p[4].op!=='add')fail();
+ if(p[4].path==='/metadata/annotations')s.deployment.metadata.annotations=p[4].value;
+ else {
+  const tokens=p[4].path.split('/');
+  if(tokens.length!==4||tokens[1]!=='metadata'||tokens[2]!=='annotations'||!s.deployment.metadata.annotations)fail();
+  s.deployment.metadata.annotations[tokens[3].replaceAll('~1','/').replaceAll('~0','~')]=p[4].value;
+ }
  s.deployment.metadata.resourceVersion=String(Number(s.deployment.metadata.resourceVersion)+1);s.deployment.metadata.generation++;
  s.deployment.status={observedGeneration:s.deployment.metadata.generation,...Object.fromEntries(['replicas','updatedReplicas','readyReplicas','availableReplicas'].map(key=>[key,p[3].value]))};
  if(s.mode==='stop-crash'&&p[3].value===0){save();process.kill(process.ppid,'SIGKILL');process.exit(1);}
@@ -770,13 +777,18 @@ test('public immutable CLI lost create ACK recovers readback without a second Jo
   assert.equal(f.read().calls.filter(a=>a.includes('create')).length,2);assert.match(readFileSync(f.evidence,'utf8'),/UNKNOWN/);
 });
 for(const step of ['stop','resume'])test(`public immutable CLI lost ${step} ACK is recovered without repeating PATCH`,t=>{
-  const f=cli(t);pass(f,'plan','PLANNED');pass(f,'check');
+  const f=cli(t), key='kubectl.kubernetes.io/last-applied-configuration';
+  f.edit(s=>{s.deployment.metadata.annotations={...s.deployment.metadata.annotations,[key]:'private-configuration'};});
+  pass(f,'plan','PLANNED');pass(f,'check');
   if(step==='resume'){pass(f,'stop','STOPPED');pass(f,'apply');}
   f.edit(s=>s.mode=step+'-lost-ack');assert.notEqual(f.run(step).status,0);
   pass(f,'inspect');
   pass(f,step,step==='stop'?'STOPPED':'RESUMED');
   if(step==='stop'){pass(f,'apply');pass(f,'resume','RESUMED');}
-  assert.equal(f.read().calls.filter(a=>a.includes('patch')).length,2);
+  const state=f.read();
+  assert.equal(state.calls.filter(a=>a.includes('patch')).length,2);
+  assert.equal(state.deployment.metadata.annotations[key],'private-configuration');
+  assert.doesNotMatch(JSON.stringify(state.calls)+readFileSync(f.evidence,'utf8'),/private-configuration/);
 });
 test('CAS rejection requires inspect before same-plan retry; foreign reservation cannot resume',t=>{
   const f=cli(t);pass(f,'plan','PLANNED');pass(f,'check');f.edit(s=>s.mode='cas');assert.notEqual(f.run('stop').status,0);
