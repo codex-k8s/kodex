@@ -88,6 +88,10 @@ SELECT
     -- В очереди до обновления могли сохраниться заголовок и ещё не согласованный результат.
     CASE WHEN claimed.capability_key='mattermost.gate_decisions'
          THEN jsonb_build_object('title', 'Control Center', 'context', gate.ref, 'gateRef', gate.ref)
+         WHEN claimed.capability_key='mattermost.notifications'
+         THEN jsonb_build_object('title',claimed.template_data->'title','state',claimed.template_data->'state')
+         WHEN claimed.capability_key='mattermost.result_mirror'
+         THEN jsonb_build_object('title',claimed.template_data->'title','result',claimed.template_data->'result')
          ELSE claimed.template_data END,
     claimed.lease_ref,
     claimed.fence,

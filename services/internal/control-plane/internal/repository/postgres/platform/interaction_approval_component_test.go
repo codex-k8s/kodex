@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -47,6 +48,12 @@ var interactionApprovalReadback string
 //
 //go:embed testdata/sql/interaction_approval_tamper.sql
 var interactionApprovalTamper string
+
+// interactionApprovalLegacy restores the historical extra fields on a pending terminal message.
+// interactionApprovalLegacy возвращает лишние поля прежней версии в ожидающее итоговое сообщение.
+//
+//go:embed testdata/sql/interaction_approval_legacy.sql
+var interactionApprovalLegacy string
 
 // testInteractionDeliveryApproval checks approval/rejection/cancellation, stale pins, revoked
 // grants and idempotent optional-delivery receipts without changing the succeeded core Run;
@@ -98,9 +105,20 @@ func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, reposito
 			}
 			var gateRef, gateState, deliveryRef, deliveryState, runState string
 			var runVersion, deliveryCount int64
+			var template []byte
+			field, expected := "result", "Synthetic bounded result"
+			if capability == "mattermost.notifications" {
+				field, expected = "state", "SUCCEEDED"
+			}
+			checkTemplate := func(data map[string]any) {
+				t.Helper()
+				if len(data) != 2 || data["title"] != "Synthetic delivery approval" || data[field] != expected {
+					t.Fatal("terminal delivery template differs from its approved scope")
+				}
+			}
 			readback := func() {
 				t.Helper()
-				if err := pool.QueryRow(ctx, interactionApprovalReadback, key+"_run", capability).Scan(&gateRef, &gateState, &deliveryRef, &deliveryState, &runState, &runVersion, &deliveryCount); err != nil {
+				if err := pool.QueryRow(ctx, interactionApprovalReadback, key+"_run", capability).Scan(&template, &gateRef, &gateState, &deliveryRef, &deliveryState, &runState, &runVersion, &deliveryCount); err != nil {
 					t.Fatal(err)
 				}
 				if runState != "SUCCEEDED" || deliveryCount != 1 {
@@ -108,6 +126,11 @@ func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, reposito
 				}
 			}
 			readback()
+			var queued map[string]any
+			if err := json.Unmarshal(template, &queued); err != nil {
+				t.Fatal(err)
+			}
+			checkTemplate(queued)
 			initialVersion := runVersion
 			if gateState != "OPEN" || deliveryState != "WAITING_APPROVAL" {
 				t.Fatal("terminal delivery skipped human approval")
@@ -253,6 +276,13 @@ func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, reposito
 			if runVersion != initialVersion {
 				t.Fatal("optional gate advanced core run version")
 			}
+			if decision == "APPROVE" {
+				// Reproduce a pending pre-upgrade delivery without changing its approved content.
+				// Воспроизводим старую очередь без изменения согласованного содержимого.
+				if _, err := pool.Exec(ctx, interactionApprovalLegacy, deliveryRef); err != nil {
+					t.Fatal(err)
+				}
+			}
 			checkProbeBlocked("approved delivery")
 			claim := claimForRun()
 			if decision != "APPROVE" {
@@ -264,6 +294,8 @@ func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, reposito
 			if claim == nil || claim["approvalGateRef"] != gateRef || claim["approvalGateVersion"] != gate.Version+1 {
 				t.Fatal("approved claim lost exact approval receipt")
 			}
+			data, _ := claim["templateData"].(map[string]any)
+			checkTemplate(data)
 			checkProbeBlocked("claimed delivery")
 			definition, err := integrationpackage.Parse(claim["definitionPackage"].([]byte))
 			if err != nil || definition.Digest != claim["definitionDigest"] {

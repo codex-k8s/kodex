@@ -6,7 +6,6 @@ MATTERMOST_RUN_RESULT:
   other: |-
     Kodex: result for “{{.title}}”
     {{.result}}
-    Files: {{.artifactCount}}
 MATTERMOST_GATE_REQUEST:
   other: |-
     Review request {{.gateRef}} in Control Center before replying.

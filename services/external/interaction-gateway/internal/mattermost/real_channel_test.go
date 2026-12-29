@@ -102,12 +102,15 @@ func (peer peerChannel) exercise(t *testing.T) {
 	deliver(ack, "Task accepted.")
 	t.Log("Inbound message verified over WSS, acknowledgement persisted in its thread")
 	mirror := claim("mattermost.result_mirror", "MATTERMOST_RUN_RESULT")
-	mirror.TemplateData, _ = structpb.NewStruct(map[string]any{"title": "Report", "result": "Synthetic result", "artifactCount": 0})
+	mirror.TemplateData, _ = structpb.NewStruct(map[string]any{"title": "Report", "result": "Synthetic result", "artifactCount": 17})
 	if _, err := adapter.Deliver(t.Context(), mirror); err == nil || !ConfirmedNoEffect(err) {
 		t.Fatal("unapproved result reached provider")
 	}
 	mirror.ApprovalGateRef, mirror.ApprovalGateVersion = "gate_mirror", 2
-	deliver(mirror, "Synthetic result\nFiles: 0")
+	mirrored := deliver(mirror, "Synthetic result")
+	if strings.Contains(peer.read(mirrored).Message, "Files:") {
+		t.Fatal("result mirror exposed the legacy file count")
+	}
 	t.Log("Result mirror required approval and persisted the expected message")
 	source.EnabledCapabilities = nil
 	source.ConnectionVersion++

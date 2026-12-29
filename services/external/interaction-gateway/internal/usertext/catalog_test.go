@@ -67,3 +67,27 @@ func TestGateNoticePrivacy(t *testing.T) {
 		}
 	}
 }
+
+// TestResultMirrorIgnoresFileMetadata limits channel output to the approved text,
+// even if a pending delivery from an earlier release carries a private file count.
+// TestResultMirrorIgnoresFileMetadata ограничивает публикацию согласованным текстом,
+// даже если в старой очереди сохранилось число закрытых файлов.
+func TestResultMirrorIgnoresFileMetadata(t *testing.T) {
+	t.Parallel()
+	catalog, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for locale, want := range map[string]string{
+		"ru-RU": "Kodex: результат «Report»\nSummary",
+		"en-US": "Kodex: result for “Report”\nSummary",
+	} {
+		data := map[string]any{"title": "Report", "result": "Summary", "artifactCount": 17}
+		for range 2 {
+			if got := catalog.Localize(locale, "MATTERMOST_RUN_RESULT", data); got != want {
+				t.Errorf("unexpected result mirror for %s: %q", locale, got)
+			}
+			delete(data, "artifactCount")
+		}
+	}
+}
