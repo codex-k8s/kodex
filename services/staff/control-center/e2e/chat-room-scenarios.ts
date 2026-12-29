@@ -6,6 +6,58 @@ import type {
   SendChatRoomMessageInput,
 } from "../src/shared/api/generated/openapi/types.gen";
 
+async function installRoomUpload(page: Page, projectRef: string) {
+  const calls = { uploads: 0, finalized: 0 };
+  await page.route("**/api/v1/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.slice("/api/v1".length);
+    const set = { ref: "aset_gallery", version: 1, state: "DRAFT" };
+    if (
+      path === "/projects/" + projectRef + "/artifacts" &&
+      request.method() === "POST"
+    ) {
+      calls.uploads++;
+      return route.fulfill({
+        json: {
+          ref: "artifact_pic_upload",
+          projectRef,
+          lifecycleState: "ACTIVE",
+          scanState: "CLEAN",
+        },
+      });
+    }
+    if (path === "/projects/" + projectRef + "/attachment-sets") {
+      expect(request.postDataJSON()).toEqual({ purpose: "RUN_INPUT" });
+      return route.fulfill({ json: set });
+    }
+    if (path === "/attachment-sets/" + set.ref + "/items/additions") {
+      expect(request.postDataJSON()).toEqual({
+        artifactRefs: ["artifact_pic_upload"],
+        insertAfterPosition: 0,
+      });
+      return route.fulfill({ json: { ...set, version: 2 } });
+    }
+    if (path === "/attachment-sets/" + set.ref + "/finalization") {
+      calls.finalized++;
+      expect(request.headers()["if-match"]).toBe('"2"');
+      return route.fulfill({
+        json: { ...set, version: 3, state: "FINALIZED" },
+      });
+    }
+    return route.fallback();
+  });
+  return calls;
+}
+
+function pinned(message: ChatRoomMessage) {
+  return {
+    ...message,
+    artifactRevisionRefs: Object.fromEntries(
+      message.artifacts.map((ref) => [ref, "rev_fixture"]),
+    ),
+  };
+}
+
 // Вторая сторона беседы дописывает историю во время чтения. Работа с моделью
 // заменена квитанцией, маршруты запуска помимо отправки сообщения запрещены.
 export async function chatRoomScenario(
@@ -158,7 +210,7 @@ export async function chatRoomScenario(
         return route.fulfill({
           json: {
             room,
-            items,
+            items: items.map(pinned),
             nextCursor:
               start + items.length < archive.length ? items.at(-1)?.ref : "",
           },
@@ -172,47 +224,20 @@ export async function chatRoomScenario(
       return route.fulfill({
         json: {
           room,
-          items: older
+          items: (older
             ? [galleryRevoked ? { ...original, artifacts: [] } : original]
-            : messages,
+            : messages
+          ).map(pinned),
           nextCursor: older ? "" : answer.ref,
         },
-      });
-    }
-    const set = { ref: "aset_gallery", version: 1, state: "DRAFT" };
-    if (
-      path === "/projects/" + projectRef + "/artifacts" &&
-      request.method() === "POST"
-    ) {
-      return route.fulfill({
-        json: {
-          ref: "artifact_pic_upload",
-          projectRef,
-          lifecycleState: "ACTIVE",
-          scanState: "CLEAN",
-        },
-      });
-    }
-    if (path === "/projects/" + projectRef + "/attachment-sets") {
-      expect(request.postDataJSON()).toEqual({ purpose: "RUN_INPUT" });
-      return route.fulfill({ json: set });
-    }
-    if (path === "/attachment-sets/" + set.ref + "/items/additions") {
-      expect(request.postDataJSON()).toEqual({
-        artifactRefs: ["artifact_pic_upload"],
-        insertAfterPosition: 0,
-      });
-      return route.fulfill({ json: { ...set, version: 2 } });
-    }
-    if (path === "/attachment-sets/" + set.ref + "/finalization") {
-      expect(request.headers()["if-match"]).toBe('"2"');
-      return route.fulfill({
-        json: { ...set, version: 3, state: "FINALIZED" },
       });
     }
     if (path.startsWith("/artifacts/artifact_pic_")) {
       const ref = path.split("/")[2] ?? "";
       if (path.endsWith("/content")) {
+        expect(path).toBe(
+          "/artifacts/" + ref + "/revisions/rev_fixture/content",
+        );
         previews++;
         if (ref === "artifact_pic_upload" && pauseOpening) {
           opening = true;
@@ -286,6 +311,7 @@ export async function chatRoomScenario(
     }
     return route.fallback();
   });
+  await installRoomUpload(page, projectRef);
   const path = "/projects/" + projectRef + "/runs";
   await page.setViewportSize({
     width,
@@ -696,5 +722,216 @@ export async function chatRoomScenario(
   );
   await expect(modal).toContainText("Беседа недоступна");
   await expect(modal.locator("article,textarea,img")).toHaveCount(0);
+  expect(unexpected).toEqual([]);
+}
+
+// Первый отказ относится только к запуску сотрудника. Второй закрывает
+// саму беседу. Пока ответ о членстве задержан, нельзя показывать историю.
+export async function chatRoomSendDenial(
+  page: Page,
+  status: 403 | 404,
+  agent: Agent,
+  userRef: string,
+) {
+  const unexpected: string[] = [];
+  const { projectRef } = agent;
+  const room: ChatRoom = {
+    ref: "room_access_check",
+    title: "Рабочая группа",
+    projectRef,
+    version: 1,
+    users: [{ ref: userRef, name: "Автор" }],
+    agents: [{ ref: agent.ref, name: agent.name }],
+    launchableAgentRefs: [agent.ref],
+    canManage: false,
+  };
+  const answer: ChatRoomMessage = {
+    ref: "message_assignment",
+    text: "Предварительный результат",
+    fromAgent: true,
+    authorRef: agent.ref,
+    authorName: agent.name,
+    state: "SUCCEEDED",
+    occurredAt: "2026-12-01T10:01:00Z",
+    replyRef: "",
+    mentions: [],
+    artifacts: [],
+  };
+  const history = [answer];
+  const draft = "Проверьте приложение";
+  const file = "приложение.png";
+  const sent: { body: SendChatRoomMessageInput; key: string }[] = [];
+  const denied = {
+    status,
+    json: {
+      status,
+      code: status === 403 ? "FORBIDDEN" : "NOT_FOUND",
+      retryable: false,
+    },
+  };
+  const endpoint = "/chat/rooms/" + room.ref;
+  let checking = false;
+  let release!: () => void;
+  const resume = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let roomDenied = false;
+  page.on("pageerror", (error) => unexpected.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error" && !message.text().includes(String(status)))
+      unexpected.push(message.text());
+  });
+  await page.route("**/api/v1/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.slice("/api/v1".length);
+    if (path === endpoint && request.method() === "GET") {
+      if (roomDenied) return route.fulfill(denied);
+      if (sent.length === 1) {
+        checking = true;
+        await resume;
+      }
+      return route.fulfill({
+        json: { room, items: history.map(pinned), nextCursor: "" },
+      });
+    }
+    if (path === endpoint + "/messages" && request.method() === "POST") {
+      expect(request.headers()["if-match"]).toBe('"1"');
+      const body = request.postDataJSON() as SendChatRoomMessageInput;
+      const key = request.headers()["idempotency-key"] ?? "";
+      sent.push({ body, key });
+      if (sent.length === 1) {
+        room.launchableAgentRefs = [];
+        return route.fulfill(denied);
+      }
+      if (sent.length === 2) {
+        expect(body).toEqual({
+          text: draft,
+          mentions: [],
+          attachmentSetRef: "aset_gallery",
+        });
+        history.unshift({
+          ...answer,
+          ref: "message_plain",
+          fromAgent: false,
+          authorRef: userRef,
+          authorName: "Автор",
+          text: draft,
+          state: "SENT",
+          artifacts: ["artifact_pic_upload"],
+        });
+        return route.fulfill({ json: { ref: "message_plain" } });
+      }
+      roomDenied = true;
+      return route.fulfill(denied);
+    }
+    if (path === "/artifacts/artifact_pic_upload") {
+      // История закрепляет rev_fixture. Поздняя редакция видна только
+      // в карточке и не должна подменять снимок из сообщения.
+      return route.fulfill({
+        json: {
+          ref: "artifact_pic_upload",
+          projectRef,
+          fileName: "другая-редакция.png",
+          currentRevisionRef: "rev_later",
+          previewAvailable: true,
+          nextActions: ["DOWNLOAD"],
+          mediaType: "image/png",
+        },
+      });
+    }
+    if (path.startsWith("/artifacts/artifact_pic_upload/")) {
+      unexpected.push("Запрошено содержимое другой редакции");
+      return route.fulfill(denied);
+    }
+    return route.fallback();
+  });
+  const uploads = await installRoomUpload(page, projectRef);
+  await page.setViewportSize(
+    status === 403 ? { width: 1440, height: 900 } : { width: 390, height: 844 },
+  );
+  await page.goto("/projects/" + projectRef + "/runs?chatRoom=" + room.ref);
+  const modal = page.getByRole("dialog").first();
+  const compose = modal.locator(".compose");
+  const input = compose.locator("textarea");
+  const row = modal.locator('[data-message="message_assignment"]');
+  const respond = row.locator(".respond");
+  const mention = compose.getByRole("button", {
+    name: "Упомянуть ИИ-сотрудника",
+  });
+  const option = compose.locator(".mention-options button");
+  const submit = compose.locator('button[type="submit"]');
+  await respond.click();
+  await input.fill(draft);
+  await mention.click();
+  await expect(option).toHaveText("@" + agent.name);
+  await option.click();
+  await compose.locator('input[type="file"]').setInputFiles({
+    name: file,
+    mimeType: "image/png",
+    buffer: Buffer.from([1]),
+  });
+  try {
+    await submit.click();
+    await expect.poll(() => checking).toBe(true);
+    await expect(row).toHaveCount(0);
+    await expect(modal.locator(".feed,.roster")).toHaveCount(0);
+    await expect(input).toBeAttached();
+    await expect(input).toBeHidden();
+  } finally {
+    release();
+  }
+  expect(sent[0]?.body).toEqual({
+    text: draft,
+    mentions: [agent.ref],
+    replyRef: answer.ref,
+    attachmentSetRef: "aset_gallery",
+  });
+  await expect(row).toContainText(answer.text);
+  await expect(respond).toBeDisabled();
+  await expect(respond).toContainText("нельзя поручить задачу");
+  await expect(input).toHaveValue(draft);
+  await expect(compose.getByText(file, { exact: true })).toBeVisible();
+  await expect(compose.locator(".problem-notice")).toBeVisible();
+  await expect(compose.locator(".quote")).toContainText(answer.text);
+  await expect(submit).toBeDisabled();
+  await input.press("Control+Enter");
+  await expect(compose.locator(".audience")).toContainText("Не все сотрудники");
+  expect(sent).toHaveLength(1);
+  // Снимаем оба способа адресации явно. Одного снятия недостаточно.
+  await compose
+    .locator(".picks button")
+    .filter({ hasText: "@" + agent.name })
+    .click();
+  await expect(submit).toBeDisabled();
+  await compose
+    .locator(".quote")
+    .getByRole("button", { name: "Отмена" })
+    .click();
+  await mention.click();
+  await expect(option).toBeDisabled();
+  await expect(option).toContainText("нельзя поручить задачу");
+  await mention.click();
+  await expect(compose.locator(".audience")).toContainText("без запуска ИИ");
+  await expect(input).toHaveValue(draft);
+  await submit.click();
+  const plain = modal.locator('[data-message="message_plain"]');
+  await expect(plain).toContainText(draft);
+  await expect(plain).toContainText("Файл недоступен");
+  await expect(plain.locator("img,.attachment")).toHaveCount(0);
+  await expect(plain).not.toContainText("другая-редакция.png");
+  await expect(input).toHaveValue("");
+  expect(uploads).toEqual({ uploads: 1, finalized: 1 });
+  expect(sent).toHaveLength(2);
+  expect(sent[0]?.key).toBeTruthy();
+  expect(sent[1]?.key).toBeTruthy();
+  expect(sent[1]?.key).not.toBe(sent[0]?.key);
+  await input.fill("Проверка доступа к беседе");
+  await submit.click();
+  await expect(modal).toContainText("Беседа недоступна");
+  await expect(modal.locator("article,textarea,.compose,.roster")).toHaveCount(
+    0,
+  );
+  expect(roomDenied).toBe(true);
+  expect(sent).toHaveLength(3);
   expect(unexpected).toEqual([]);
 }
