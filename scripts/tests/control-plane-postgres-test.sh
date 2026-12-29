@@ -656,9 +656,6 @@ fi
   # неизвестная схема не получает обхода либо fallback к старому профилю.
   schema_version=$(psql "postgresql://postgres@127.0.0.1:${port}/control_plane?sslmode=disable" --no-password -X -qAt -v ON_ERROR_STOP=1 \
     -c 'SELECT max(version_id) FILTER (WHERE is_applied) FROM public.goose_db_version')
-  if [[ "$ssh_current_schema_required" == true && "$schema_version" != 20261121000200 ]]; then
-    fail 'current SSH owner profile requires schema 051'
-  fi
   case "$schema_version" in
     20261124000100|20261125000100|20261125000200|20261125000300|20261201000100|20261202000100|20261202000200|20261202000300|20261202000400|20261202000500|20261202000600|20261202000700|20261202000800|20261203000100|20261204000100|20261204000200|20261204000300|20261205000100|20261205000200|20261205000300|20261205000400|20261206000100|20261209000100|20261209000300|20261209000400|20261209000500|20261209000600|20261209000700|20261209001000|20261209001100|20261209001200|20261209001300|20261209001400|20261210000100|20261210000200|20261214000100|20261217000100|20261217000300|20261217000400|20261218000100|20261218000200|20261222000100|20261222000200|20261222000300|20261222000400|20261222000500|20261222000600|20261222000700|20261223000100|20261224000100|20261224000200|20261228000100|20261228000200|20261228000250|20261228000300|20261228000400|20261229000100|20261229000200|20261230000100|20261230000200)
       schema_proof=workflow-file-provenance-migration-postcondition.sql
@@ -710,6 +707,12 @@ fi
     20261026001300) schema_proof=workflow-upstream-rework-migration-postcondition.sql; schema_verifier=validWorkflowUpstreamReworkMigrationPostcondition ;;
     *) fail 'unsupported current workflow schema target' ;;
   esac
+  # Текущий SSH-профиль требует полную историю и зарегистрированный снимок каталога.
+  # Исторические версии со своими проверками остаются только для отдельных профилей.
+  if [[ "$ssh_current_schema_required" == true ]]; then
+    [[ "$schema_verifier" == validateCurrentMigrationFixture && "$schema_version" == "${expected_history##*$'\n'}" ]] ||
+      fail 'current SSH owner profile requires the verified current schema'
+  fi
   psql "postgresql://postgres@127.0.0.1:${port}/control_plane?sslmode=disable" \
     --no-password -X -qAt -v ON_ERROR_STOP=1 \
     --file "$repository_root/tools/release/$schema_proof" | \
@@ -757,6 +760,7 @@ fi
         ? proof.database === "control_plane" && proof.readOnly === "on" &&
           proof.gooseVersion === Number(process.argv[3]) && proof.serverVersionNum === 180003 &&
           proof.backupQualification === "NONE" && proof.publicSequenceSafe === true &&
+          Object.hasOwn(fixtureCatalogs, proof.gooseVersion) &&
           proof.schemaCatalog?.catalogDigest === fixtureCatalogs[proof.gooseVersion]
         : Object.hasOwn(verifiers, process.argv[2]) && verifiers[process.argv[2]](proof);
       if (!valid) throw new Error(`Current workflow schema postcondition failed for ${proof.gooseVersion} (${proof.schemaCatalog?.catalogDigest ?? "no catalog"})`);

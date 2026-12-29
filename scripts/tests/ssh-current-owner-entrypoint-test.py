@@ -9,6 +9,8 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().with_name("control-plane-postgres-test.sh")
+MIGRATIONS = SCRIPT.parents[2] / "services/internal/control-plane/cmd/cli/migrations"
+HISTORY = ["0", *sorted(path.name.split("_", 1)[0] for path in MIGRATIONS.glob("*.sql"))]
 CURRENT = "--ssh-identity-owner-current"
 LEGACY = "--ssh-identity-owner-development"
 DRIVER = r'''#!/usr/bin/python3
@@ -49,8 +51,14 @@ elif name == 'docker':
               'mounts': [{'Type': 'tmpfs'}]}))
     elif a[0] not in ['stop', 'ps']: sys.exit(98)
 elif name == 'psql':
-    if '-c' in a and 'max(version_id)' in a[a.index('-c') + 1]: print(os.environ.get('SSH_SCHEMA_HEAD', '20261121000200'))
+    if '-c' in a and 'max(version_id)' in a[a.index('-c') + 1]: print(os.environ['SSH_SCHEMA_HEAD'])
+    elif '-c' in a and 'is_applied THEN version_id' in a[a.index('-c') + 1]: print(os.environ['SSH_HISTORY'])
     elif '-c' in a and 'skill_artifact_reference_count' in a[a.index('-c') + 1]: print('0')
+    elif '--file' in a and 'chat-pins-migration-postcondition' in a[a.index('--file') + 1]:
+        print(json.dumps({'database': 'control_plane', 'readOnly': 'on', 'gooseVersion': int(os.environ['SSH_SCHEMA_HEAD']),
+              'serverVersionNum': 180003, 'owner': 'control_plane_owner', 'primaryKey': 'PRIMARY KEY (organization_id, subject_id)',
+              'actorForeignKeys': 2, 'runtimeRead': True, 'runtimeInsert': True, 'runtimeUpdateList': True,
+              'runtimeUpdateAll': False, 'runtimeDelete': False, 'runtimeRewriteSubject': False, 'runtimeRewriteOrganization': False}))
     elif '--file' in a and 'migration-postcondition' in a[a.index('--file') + 1]: print('{}')
 elif name == 'node': sys.stdin.read()
 elif name != 'pg_isready': sys.exit(99)
@@ -74,7 +82,8 @@ class SSHCurrentEntrypointTest(unittest.TestCase):
 
     def run_profile(self, *args, **extra):
         env = {"PATH": f"{self.bin}:/usr/bin:/bin", "TMPDIR": str(self.temp),
-               "SSH_ENTRYPOINT_CALLS": str(self.log), "KODEX_TEST_POSTGRES_STORAGE": "ram"}
+               "SSH_ENTRYPOINT_CALLS": str(self.log), "KODEX_TEST_POSTGRES_STORAGE": "ram",
+               "SSH_SCHEMA_HEAD": HISTORY[-1], "SSH_HISTORY": "\n".join(HISTORY)}
         env.update(extra)
         result = subprocess.run(["bash", str(SCRIPT), *args], env=env,
                                 capture_output=True, timeout=15, check=False)
@@ -101,9 +110,18 @@ class SSHCurrentEntrypointTest(unittest.TestCase):
         self.assertFalse(any(c["args"][0] == "run" for c in go))
 
     def test_wrong_schema_fails_before_owner(self):
-        result, calls = self.run_profile(CURRENT, SSH_SCHEMA_HEAD="20261114170000")
+        for version in ("20261114170000", "20261121000200", HISTORY[-2]):
+            with self.subTest(version=version):
+                self.log.unlink(missing_ok=True)
+                result, calls = self.run_profile(CURRENT, SSH_SCHEMA_HEAD=version)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(b"requires the verified current schema", result.stderr)
+                self.assertFalse(any(c.get("nativeConsumerValid") for c in calls))
+
+    def test_incomplete_history_fails_even_with_current_head(self):
+        result, calls = self.run_profile(CURRENT, SSH_HISTORY="\n".join(HISTORY[1:]))
         self.assertEqual(result.returncode, 1)
-        self.assertIn(b"requires schema 051", result.stderr)
+        self.assertIn(b"migration history changed", result.stderr)
         self.assertFalse(any(c.get("nativeConsumerValid") for c in calls))
 
     def test_consumer_build_failure_never_starts_docker(self):
