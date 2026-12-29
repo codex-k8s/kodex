@@ -567,6 +567,24 @@ func semanticDigest(value any) string {
 	return hex.EncodeToString(digest[:])
 }
 
+// ProjectInputValues removes only a duplicate of the scheduled task from the platform input.
+// The flag indicates a projected copy. Otherwise the original input is returned untouched.
+// ProjectInputValues исключает из служебного ввода только повтор задания по расписанию.
+// Флаг отмечает созданную копию. Иначе возвращается исходный ввод без изменений.
+func ProjectInputValues(variables map[string]string, input any) (any, bool) {
+	values, _ := input.(map[string]any)
+	automation, _ := values["automation"].(map[string]any)
+	text, ok := automation["text"].(string)
+	if variables["automation.ref"] == "" || !ok || text != variables["automation.task"] {
+		return input, false
+	}
+	projected := maps.Clone(values)
+	metadata := maps.Clone(automation)
+	delete(metadata, "text")
+	projected["automation"] = metadata
+	return projected, true
+}
+
 // semanticValues projects data and published owner text. The presence of runtime.policy
 // distinguishes new v3 inputs from stored snapshots that need byte-exact historical rendering.
 // semanticValues выводит данные и опубликованный текст. Наличие runtime.policy отличает
@@ -629,17 +647,10 @@ func semanticValues(snapshot Snapshot, data map[string]any, effective []string, 
 	// Новый снимок содержит только структурные данные и опубликованный текст.
 	// Для исторических снимков сохраняем побайтовое воспроизведение старых правил.
 	if _, fresh := snapshot.Variables["runtime.policy"]; fresh {
-		// Данные расписания сохраняются в снимке и остаются доступны явным
-		// подстановкам. Служебный INPUT не копирует исходник задания ещё раз.
-		if snapshot.Variables["automation.ref"] != "" {
-			dataValues, _ := input["values"].(map[string]any)
-			automation, _ := dataValues["automation"].(map[string]any)
-			text, ok := automation["text"].(string)
-			if ok && text == snapshot.Variables["automation.task"] {
-				projected := maps.Clone(dataValues)
-				metadata := maps.Clone(automation)
-				delete(metadata, "text")
-				projected["automation"] = metadata
+		// В уведомлении об исходе уже есть очищенный ввод вместе с решением.
+		// Повторная проекция расписания потеряла бы квитанцию.
+		if snapshot.TargetKind != TargetSessionContinuation || snapshot.SemanticValues[SlotInput] == "" {
+			if projected, changed := ProjectInputValues(snapshot.Variables, input["values"]); changed {
 				values[SlotInput] = encode(projected)
 			}
 		}

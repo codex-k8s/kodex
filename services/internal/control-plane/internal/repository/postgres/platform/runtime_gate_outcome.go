@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	promptservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/prompt"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/jackc/pgx/v5"
 )
@@ -78,7 +79,8 @@ func bindResumedGateOutcomes(notice *entity.PromptMaterializationSnapshot, outco
 	if notice.ContextPin.WorkflowRef != "" {
 		guidance += " For a required workflow result, rejoin the exact successful effect with the same arguments to bind its existing receipt to this execution."
 	}
-	raw, err := json.Marshal(map[string]any{"input": input["values"], "integrationOutcomes": outcomes, "guidance": guidance})
+	projected, _ := promptservice.ProjectInputValues(notice.Variables, input["values"])
+	raw, err := json.Marshal(map[string]any{"input": projected, "integrationOutcomes": outcomes, "guidance": guidance})
 	if err != nil {
 		return errs.ErrConflict
 	}
