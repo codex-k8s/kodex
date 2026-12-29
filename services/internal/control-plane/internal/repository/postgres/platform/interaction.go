@@ -450,8 +450,14 @@ func (repository *Repository) acceptInteractionGateDecision(ctx context.Context,
 	if err != nil {
 		return commandOutcome{}, true, errs.ErrUnavailable
 	}
-	if payload.Decision != "" && (payload.GateRef != gateRef || payload.RunRef != runRef || payload.ExpectedGateVersion != gateVersion) {
-		return commandOutcome{}, true, errs.ErrVersionMismatch
+	if payload.Decision != "" {
+		// В исходном сообщении бота остаётся версия открытого вопроса. После
+		// закрытия ответ на неё может получить STALE, но не изменить решение.
+		expected := payload.ExpectedGateVersion
+		if payload.GateRef != gateRef || payload.RunRef != runRef || expected < 1 ||
+			expected > gateVersion || (gateState == "OPEN" && expected != gateVersion) {
+			return commandOutcome{}, true, errs.ErrVersionMismatch
+		}
 	}
 	if err := repository.requireAccess(ctx, tx, scope, "gate.resolve", entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "OWNER_GATE", ResourceRef: gateRef}); err != nil {
 		return commandOutcome{}, true, err

@@ -123,7 +123,7 @@ func TestSourceFingerprintIncludesImmutableConnectionAndCredential(t *testing.T)
 // TestRejectedSenderDoesNotDisconnectChannel keeps defined per-message rejections local but propagates authentication and availability failures.
 // RU: TestRejectedSenderDoesNotDisconnectChannel оставляет заданные отказы отдельному сообщению локальными, но передаёт ошибки аутентификации и доступности.
 func TestRejectedSenderDoesNotDisconnectChannel(t *testing.T) {
-	for _, code := range []codes.Code{codes.InvalidArgument, codes.PermissionDenied, codes.NotFound, codes.FailedPrecondition, codes.Unauthenticated, codes.Unavailable} {
+	for _, code := range []codes.Code{codes.InvalidArgument, codes.PermissionDenied, codes.NotFound, codes.FailedPrecondition, codes.Aborted, codes.Unauthenticated, codes.Unavailable} {
 		t.Run(code.String(), func(t *testing.T) {
 			calls := 0
 			control := messageControl{accept: func(_ context.Context, request *controlplanev1.AcceptInteractionMessageRequest) (*controlplanev1.AcceptInteractionMessageResponse, error) {
@@ -150,8 +150,8 @@ func TestRejectedSenderDoesNotDisconnectChannel(t *testing.T) {
 			manager.Reconcile(t.Context(), []*controlplanev1.InteractionSource{testSource("same")})
 			select {
 			case err := <-finished:
-				unavailable := code == codes.Unauthenticated || code == codes.Unavailable
-				if (err != nil) != unavailable || !unavailable && calls != 2 {
+				propagate := code == codes.Unauthenticated || code == codes.Unavailable || code == codes.Aborted
+				if (err != nil) != propagate || !propagate && calls != 2 {
 					t.Fatalf("calls=%d err=%v", calls, err)
 				}
 			case <-time.After(time.Second):
@@ -303,5 +303,44 @@ func TestSourcePassesVerifiedIdentityAndExactGateTuple(t *testing.T) {
 	defer cancel()
 	if err := manager.Close(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestStaleGateReplyKeepsSubscription verifies that a late decision consumes only its own event.
+// The same listener must immediately forward a new message with its original connection version.
+// RU: TestStaleGateReplyKeepsSubscription проверяет, что запоздалое решение завершает только
+// своё событие. Та же подписка сразу передаёт следующее сообщение с исходной версией подключения.
+func TestStaleGateReplyKeepsSubscription(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	control := messageControl{accept: func(_ context.Context, request *controlplanev1.AcceptInteractionMessageRequest) (*controlplanev1.AcceptInteractionMessageResponse, error) {
+		calls++
+		if request.GetMutation().GetExpectedVersion() != 19 {
+			t.Fatal("listener version changed")
+		}
+		if calls == 1 && request.GetExternalEventRef() == "late" && request.GetExpectedGateVersion() == 1 {
+			return &controlplanev1.AcceptInteractionMessageResponse{Outcome: controlplanev1.InteractionMessageOutcome_INTERACTION_MESSAGE_OUTCOME_STALE}, nil
+		}
+		if calls != 2 || request.GetExternalEventRef() != "next" || request.GetGateRef() != "" {
+			t.Fatal("unexpected message after stale gate reply")
+		}
+		return &controlplanev1.AcceptInteractionMessageResponse{Outcome: controlplanev1.InteractionMessageOutcome_INTERACTION_MESSAGE_OUTCOME_RUN_STARTED}, nil
+	}}
+	listener := listenFunc(func(ctx context.Context, _ *controlplanev1.InteractionSource, handler mattermost.MessageHandler) error {
+		defer cancel()
+		if err := handler(ctx, mattermost.Message{EventRef: "late", PostRef: "late", RootPostRef: "question", GateRef: "gate", GateVersion: 1, RunRef: "run", Decision: controlplanev1.OwnerGateDecision_OWNER_GATE_DECISION_APPROVE}); err != nil {
+			t.Fatalf("stale reply closed the listener: %v", err)
+		}
+		if err := handler(ctx, mattermost.Message{EventRef: "next", PostRef: "next", Text: "Next task"}); err != nil {
+			t.Fatalf("next message rejected: %v", err)
+		}
+		return nil
+	})
+	source := testSource("same")
+	source.EnabledCapabilities = append(source.EnabledCapabilities, "mattermost.gate_decisions")
+	newSourceManager(control, listener, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{RequestTimeout: time.Second}).run(ctx, source)
+	if calls != 2 {
+		t.Fatalf("expected two distinct events, got %d", calls)
 	}
 }
