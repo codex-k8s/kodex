@@ -14,6 +14,10 @@ export KODEX_TEST_MODEL_GATEWAY="$fixture_directory/model-gateway.test"
   cd "$repo_root/services/external/egress-gateway"
   env -u GOFLAGS GOENV=off GOWORK=off timeout 120s go test -c -o "$KODEX_TEST_MODEL_GATEWAY" ./internal/gateway
 )
+(
+  cd "$repo_root/services/internal/secret-broker"
+  env -u GOFLAGS GOENV=off GOWORK=off timeout 120s go test -count=1 -timeout=90s -run '^TestLocalCatalogThroughGateway$' ./internal/providercredential
+)
 export KODEX_TEST_TEMPLATE_WIRE_FIXTURE="$fixture_directory/materializations.json"
 (
   cd "$repo_root/services/internal/control-plane"

@@ -1,19 +1,18 @@
 package gateway
 
 import (
-	"encoding/json"
-	"encoding/pem"
-	"os"
-
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -350,9 +349,9 @@ func TestLocalModelResponseIsolation(t *testing.T) {
 	}
 }
 
-// TestLocalModelBridge serves only the native runner fixture until its parent closes stdin.
+// TestLocalModelBridge serves the broker or the native runner fixture until its parent closes stdin.
 // The ephemeral proxy grant and public CA are delivered over a private pipe, never the build log.
-// TestLocalModelBridge обслуживает проверку исполнителя до закрытия stdin родительским процессом.
+// TestLocalModelBridge обслуживает проверку брокера или исполнителя до закрытия stdin родительским процессом.
 // Одноразовый допуск и открытый сертификат передаются по каналу процесса, без вывода в журнал сборки.
 func TestLocalModelBridge(t *testing.T) {
 	if os.Getenv("KODEX_TEST_MODEL_ORIGIN") == "" {
@@ -360,20 +359,26 @@ func TestLocalModelBridge(t *testing.T) {
 	}
 	config := localModelConfig("192.168.10.50", runtimecontract.ModelAPIChatCompletions)
 	config.BaseURL = "http://192.168.10.50:8080/api/v1"
-	client, ca := pinnedModelClient(t, false, config, os.Getenv("KODEX_TEST_MODEL_ORIGIN"))
+	broker := os.Getenv("KODEX_TEST_MODEL_CLIENT") == "broker"
+	client, ca := pinnedModelClient(t, broker, config, os.Getenv("KODEX_TEST_MODEL_ORIGIN"))
 	transport := client.Transport.(*http.Transport)
 	proxy, err := transport.Proxy(nil)
 	if err != nil {
 		t.Fatal("test proxy unavailable")
 	}
-	h, _ := strings.CutPrefix(transport.ProxyConnectHeader.Get("Proxy-Authorization"), "Basic ")
-	token, err := base64.StdEncoding.DecodeString(h)
-	user, pass, ok := strings.Cut(string(token), ":")
-	if err != nil || !ok || pass == "" {
-		t.Fatal("missing test grant")
+	ready := map[string]any{"model": config.ProxyBaseURL(), "ca": string(ca)}
+	if broker {
+		ready["configuration"] = config
+	} else {
+		h, _ := strings.CutPrefix(transport.ProxyConnectHeader.Get("Proxy-Authorization"), "Basic ")
+		token, err := base64.StdEncoding.DecodeString(h)
+		user, pass, ok := strings.Cut(string(token), ":")
+		if err != nil || !ok || pass == "" {
+			t.Fatal("missing test grant")
+		}
+		proxy.User = url.UserPassword(user, pass)
 	}
-	proxy.User = url.UserPassword(user, pass)
-	ready := map[string]string{"model": config.ProxyBaseURL(), "proxy": proxy.String(), "ca": string(ca)}
+	ready["proxy"] = proxy.String()
 	if err := json.NewEncoder(os.Stdout).Encode(ready); err != nil {
 		t.Fatal("cannot start native model fixture")
 	}
