@@ -95,6 +95,7 @@ const personal = actors.map((actor) =>
 class Audience {
   included = true;
   download = true;
+  failNextPreview = false;
   errors: string[] = [];
   changes = 0;
 
@@ -105,6 +106,7 @@ class Audience {
     const isAuthor = actor === author;
     const mayRead = () => isAuthor || (actor === reader && this.included);
     const mayPreview = () => mayRead() && (isAuthor || this.download);
+    let failedPreview = "";
     const observed = { reads: 0, denied: 0, previews: 0, cards: 0 };
     const people = [author, reader].map(({ ref, displayName }) => ({
       ref,
@@ -252,6 +254,14 @@ class Audience {
           url.searchParams.get("purpose") === "PREVIEW"
         ) {
           observed.previews++;
+          if (this.failNextPreview) {
+            this.failNextPreview = false;
+            failedPreview = url.href;
+            return route.fulfill({
+              status: 503,
+              json: { status: 503, code: "UNAVAILABLE", retryable: false },
+            });
+          }
           return route.fulfill({ contentType: "image/png", body: image });
         }
       }
@@ -324,6 +334,14 @@ class Audience {
     );
     page.on("console", (entry) => {
       if (entry.type() !== "error") return;
+      if (
+        failedPreview &&
+        entry.location().url === failedPreview &&
+        entry.text().includes("503")
+      ) {
+        failedPreview = "";
+        return;
+      }
       if (
         entry.location().url === "https://kodex.test/api/v1" + roomPath &&
         entry.text().includes("404") &&
@@ -457,5 +475,48 @@ test("Четыре профиля, отзыв скачивания и исклю
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
+  expect(scope.errors).toEqual([]);
+});
+
+test("После сбоя просмотра повторная проверка вложения не открывает и не сохраняет оригинал", async ({
+  context,
+}) => {
+  const scope = new Audience();
+  const { page, observed } = await scope.open(context, 1);
+  const downloads: string[] = [];
+  page.on("download", (download) =>
+    downloads.push(download.suggestedFilename()),
+  );
+  const thumbnail = page.locator(".thumbnails button");
+  const previous = await thumbnail.locator("img").getAttribute("src");
+  if (!previous?.startsWith("blob:")) throw new Error("Missing preview URL");
+  scope.failNextPreview = true;
+  await thumbnail.click();
+  const retry = page.getByRole("button", { name: "Проверить вложение снова" });
+  await expect(retry).toBeVisible();
+  const reads = observed.reads;
+  await expect
+    .poll(() => observed.reads, { timeout: 15000 })
+    .toBeGreaterThan(reads);
+  await expect(page.locator(".original,.thumbnails")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(photo.fileName);
+  expect(observed.cards).toBe(1);
+  expect(observed.previews).toBe(2);
+
+  await retry.click();
+  await expect(thumbnail).toBeVisible();
+  await expect(thumbnail.locator("img")).not.toHaveAttribute("src", previous);
+  await expect(retry).toHaveCount(0);
+  await expect(page.locator(".original")).toHaveCount(0);
+  expect(observed.cards).toBe(2);
+  expect(observed.previews).toBe(3);
+  await thumbnail.click();
+  await expect(page.locator(".original")).toHaveAttribute(
+    "alt",
+    photo.fileName,
+  );
+  expect(observed.previews).toBe(4);
+  expect(downloads).toEqual([]);
+  expect(scope.changes).toBe(0);
   expect(scope.errors).toEqual([]);
 });

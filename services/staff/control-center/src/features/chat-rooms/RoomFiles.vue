@@ -25,7 +25,13 @@ const emit = defineEmits<{ layout: [] }>();
 // При переходе от одной миниатюры к сетке браузер может ограничить
 // scrollTop ещё до ResizeObserver. Восстанавливаем позицию после правки DOM.
 onUpdated(() => emit("layout"));
-type Item = { file?: Artifact; preview?: string; missing?: boolean };
+type Item = {
+  file?: Artifact;
+  preview?: string;
+  missing?: boolean;
+  retryRevision?: string;
+  loadingPreview?: boolean;
+};
 const items = ref<Item[]>([]);
 const images = computed(() => items.value.filter((item) => item.preview));
 const active = ref("");
@@ -41,16 +47,93 @@ function close() {
   active.value = "";
 }
 function accessDenied(error: unknown) {
-  return ["forbidden", "unauthorized", "not-found"].includes(
-    asProblem(error).kind,
+  const { kind, status } = asProblem(error);
+  return (
+    status === 401 || ["forbidden", "unauthorized", "not-found"].includes(kind)
   );
 }
-function discard(item: Item) {
+function retryRevision(error: unknown, revision: string | undefined) {
+  return !accessDenied(error) && asProblem(error).kind === "unavailable"
+    ? revision
+    : undefined;
+}
+function discard(item: Item, retry?: string) {
+  item.retryRevision = retry;
   if (item.preview === active.value) close();
   if (item.preview) URL.revokeObjectURL(item.preview);
   item.preview = undefined;
   item.file = undefined;
   item.missing = true;
+}
+async function loadItem(
+  item: Item,
+  ref: string,
+  owner: AbortSignal,
+  expected: string | undefined,
+  withImages: boolean,
+) {
+  let file: Artifact;
+  try {
+    file = await readProjectArtifact(props.projectRef, ref, owner);
+    owner.throwIfAborted();
+    // Не подменяем вложение новой версией даже при правах на обе.
+    if (
+      !file.nextActions.includes("DOWNLOAD") ||
+      ((props.revisions !== undefined || expected !== undefined) &&
+        (!expected || expected !== file.currentRevisionRef))
+    ) {
+      discard(item);
+      return;
+    }
+  } catch (error) {
+    if (!owner.aborted) discard(item, retryRevision(error, expected));
+    return;
+  }
+  // Ручная проверка может идти параллельно с первой загрузкой сообщения.
+  if (
+    withImages &&
+    file.previewAvailable &&
+    /^image\/(?:png|jpeg|webp|gif|avif)$/iu.test(file.mediaType) &&
+    items.value.filter((entry) => entry.preview || entry.loadingPreview)
+      .length < roomImageLimit
+  ) {
+    item.loadingPreview = true;
+    try {
+      const image = await readArtifactPreview(file, owner);
+      owner.throwIfAborted();
+      item.preview = URL.createObjectURL(image);
+    } catch (error) {
+      if (owner.aborted) return;
+      if (accessDenied(error)) {
+        discard(item);
+        return;
+      }
+      // При временном сбое просмотра остаётся отдельное скачивание с проверкой прав.
+      item.retryRevision = retryRevision(error, file.currentRevisionRef);
+    } finally {
+      item.loadingPreview = false;
+    }
+  }
+  // Вставляем карточку один раз. Временная кнопка с длинным именем
+  // меняла высоту ленты между получением метаданных и миниатюры.
+  item.file = file;
+}
+async function retry(item: Item, index: number) {
+  const ref = props.refs[index];
+  const expected = item.retryRevision;
+  if (
+    !ref ||
+    !expected ||
+    signal.aborted ||
+    items.value[index] !== item ||
+    (props.revisions !== undefined && props.revisions[ref] !== expected)
+  )
+    return;
+  // Повторяем только чтение карточки и миниатюры. Для открытия оригинала
+  // или сохранения файла пользователь отдельно выбирает это действие.
+  discard(item);
+  item.missing = false;
+  await loadItem(item, ref, signal, expected, true);
 }
 watch(
   () =>
@@ -78,42 +161,13 @@ watch(
         const item = items.value[n];
         const ref = props.refs[n];
         if (!item || !ref) continue;
-        let file: Artifact | undefined;
-        try {
-          file = await readProjectArtifact(props.projectRef, ref, task.signal);
-          task.signal.throwIfAborted();
-          // Пока загружалась карточка, у файла могла смениться редакция.
-          // Не подменяем вложение новой версией даже при правах на обе.
-          if (
-            !file.nextActions.includes("DOWNLOAD") ||
-            (props.revisions !== undefined &&
-              (!props.revisions[ref] ||
-                props.revisions[ref] !== file.currentRevisionRef))
-          ) {
-            discard(item);
-            continue;
-          }
-          if (
-            withImages &&
-            file.previewAvailable &&
-            /^image\/(?:png|jpeg|webp|gif|avif)$/iu.test(file.mediaType)
-          ) {
-            const image = await readArtifactPreview(file, task.signal);
-            task.signal.throwIfAborted();
-            item.preview = URL.createObjectURL(image);
-          }
-          // Вставляем карточку один раз. Временная кнопка с длинным именем
-          // меняла высоту ленты между получением метаданных и миниатюры.
-          item.file = file;
-        } catch (error) {
-          if (cancelled()) return;
-          if (!file || accessDenied(error)) {
-            discard(item);
-          } else {
-            // При временном сбое просмотра остаётся отдельное скачивание с проверкой прав.
-            item.file = file;
-          }
-        }
+        await loadItem(
+          item,
+          ref,
+          task.signal,
+          props.revisions?.[ref],
+          withImages,
+        );
       }
     };
     // В ответе сотрудника могут быть сотни файлов. Не запрашиваем
@@ -151,7 +205,7 @@ async function openImage(item: Item) {
     if (owner.aborted || item.file !== file || item.preview !== preview) return;
     if (attempt === selection) close();
     else if (!accessDenied(error)) return;
-    discard(item);
+    discard(item, retryRevision(error, file.currentRevisionRef));
   }
 }
 function step(direction: number) {
@@ -174,17 +228,19 @@ async function download(item: Item) {
   if (!item.file) return;
   const owner = signal;
   const file = item.file;
+  const isCurrent = () => !owner.aborted && item.file === file;
   try {
     const revision = await readArtifactRevision(
       file.ref,
       file.currentRevisionRef,
       owner,
     );
+    if (!isCurrent()) return;
     const bytes = await downloadRevisionContent(revision, "DOWNLOAD", owner);
-    if (!owner.aborted) downloadBlob(bytes, file.fileName);
-  } catch {
-    if (owner.aborted) return;
-    discard(item);
+    if (isCurrent()) downloadBlob(bytes, file.fileName);
+  } catch (error) {
+    if (!isCurrent()) return;
+    discard(item, retryRevision(error, file.currentRevisionRef));
   }
 }
 </script>
@@ -209,6 +265,15 @@ async function download(item: Item) {
         @click="download(item)"
       >
         <FileText :size="16" />{{ item.file.fileName }}<Download :size="16" />
+      </button>
+      <button
+        v-if="item.retryRevision"
+        type="button"
+        class="button attachment"
+        @click="retry(item, index)"
+      >
+        {{ labels.retryFile
+        }}<template v-if="items.length > 1"> · {{ index + 1 }}</template>
       </button>
       <span v-else-if="!item.file" class="muted">{{
         item.missing ? labels.noFile : $t("common.loading")

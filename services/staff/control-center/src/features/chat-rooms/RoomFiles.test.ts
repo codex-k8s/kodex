@@ -16,8 +16,8 @@ const preview = vi.hoisted(() => vi.fn<() => Promise<Blob>>());
 vi.mock("@/shared/api/artifact-preview", () => ({
   readArtifactPreview: preview,
 }));
-vi.mock("@/shared/api/artifact-revisions", () => ({
-  readProjectArtifact: (projectRef: string, ref: string) =>
+const { card, content, save } = vi.hoisted(() => ({
+  card: vi.fn((projectRef: string, ref: string) =>
     Promise.resolve({
       projectRef,
       ref,
@@ -27,20 +27,40 @@ vi.mock("@/shared/api/artifact-revisions", () => ({
       nextActions: ["DOWNLOAD"],
       mediaType: ref === "report" ? "application/pdf" : "image/png",
     }),
+  ),
+  content: vi.fn<() => Promise<Blob>>(),
+  save: vi.fn(),
 }));
+vi.mock("@/shared/api/artifact-revisions", () => ({
+  readProjectArtifact: card,
+  readArtifactRevision: (ref: string, revision: string) =>
+    Promise.resolve({ artifactRef: ref, ref: revision }),
+  downloadRevisionContent: content,
+}));
+vi.mock("@/shared/ui/download-blob", () => ({ downloadBlob: save }));
 
-type Item = { file?: { ref: string }; preview?: string; missing?: boolean };
+type Item = {
+  file?: { ref: string };
+  preview?: string;
+  missing?: boolean;
+  retryRevision?: string;
+};
 interface Gallery {
   items: Ref<Item[]>;
   images: Ref<Item[]>;
   current: Ref<Item | undefined>;
   openImage(item: Item): Promise<void>;
+  download(item: Item): Promise<void>;
+  retry(item: Item, index: number): Promise<void>;
 }
 let unmount: (() => void) | undefined;
 afterEach(() => {
   unmount?.();
   vi.unstubAllGlobals();
   preview.mockReset();
+  card.mockReset();
+  content.mockReset();
+  save.mockReset();
 });
 
 async function gallery() {
@@ -219,4 +239,158 @@ it("не показывает новую редакцию вместо отпр�
     "one",
     "three",
   ]);
+});
+
+it("после сбоя оригинала возвращает миниатюру только по просьбе пользователя и без открытия окна", async () => {
+  const { state, second, pending, delayed, props, revoke } = await gallery();
+  const old = second.preview;
+  card.mockClear();
+  preview.mockClear();
+  pending.reject({ status: 503, code: "UNAVAILABLE" });
+  await delayed;
+  expect(state.current.value).toBeUndefined();
+  expect(revoke).toHaveBeenCalledWith(old);
+  expect(second).toMatchObject({
+    retryRevision: "rev_two",
+    file: undefined,
+    preview: undefined,
+  });
+  props.refs = [...props.refs];
+  await nextTick();
+  expect(card).not.toHaveBeenCalled();
+  await Promise.all([state.retry(second, 1), state.retry(second, 1)]);
+  expect(card).toHaveBeenCalledExactlyOnceWith(
+    "project",
+    "two",
+    expect.any(AbortSignal),
+  );
+  expect(preview).toHaveBeenCalledTimes(1);
+  expect(second.preview).toMatch(/^blob:/);
+  expect(second.preview).not.toBe(old);
+  expect(state.current.value).toBeUndefined();
+  expect(content).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("проверка после сбоя скачивания не повторяет загрузку и сохранение", async () => {
+  const { state, second, pending, delayed } = await gallery();
+  pending.resolve(new Blob(["image"]));
+  await delayed;
+  content.mockRejectedValueOnce({ status: 503, code: "UNAVAILABLE" });
+  card.mockClear();
+  await state.download(second);
+  expect(second.retryRevision).toBe("rev_two");
+  expect(state.current.value).toBeUndefined();
+  await state.retry(second, 1);
+  expect(card).toHaveBeenCalledTimes(1);
+  expect(second.file?.ref).toBe("two");
+  expect(content).toHaveBeenCalledTimes(1);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("при сбое чтения карточки предлагает повтор, после отказа в доступе убирает его", async () => {
+  const { state, pending, delayed, props } = await gallery();
+  pending.resolve(new Blob(["image"]));
+  await delayed;
+  card.mockRejectedValueOnce({ status: 503, code: "UNAVAILABLE" });
+  props.refs = ["two"];
+  await vi.waitFor(() =>
+    expect(state.items.value[0]?.retryRevision).toBe("rev_two"),
+  );
+  const item = state.items.value[0];
+  if (!item) throw new Error("Missing failed card");
+  card.mockClear().mockRejectedValueOnce({ status: 403, code: "DENIED" });
+  await state.retry(item, 0);
+  expect(item.file).toBeUndefined();
+  expect(item.retryRevision).toBeUndefined();
+  expect(item.missing).toBe(true);
+  await state.retry(item, 0);
+  expect(card).toHaveBeenCalledTimes(1);
+});
+
+it.each(["changed", "revoked", "removed"])(
+  "не возвращает содержимое при изменении прав или редакции в ходе повтора — %s",
+  async (mode) => {
+    const { state, second, pending, delayed, props } = await gallery();
+    pending.reject({ status: 503, code: "UNAVAILABLE" });
+    await delayed;
+    expect(second.retryRevision).toBe("rev_two");
+    preview.mockClear();
+    const metadata = await card("project", "two");
+    const check = createDeferred<typeof metadata>();
+    card.mockReturnValueOnce(check.promise);
+    const retry = state.retry(second, 1);
+    if (mode === "removed") {
+      props.refs = [];
+      await nextTick();
+    }
+    check.resolve({
+      ...metadata,
+      currentRevisionRef: mode === "changed" ? "new_version" : "rev_two",
+      nextActions: mode === "revoked" ? [] : ["DOWNLOAD"],
+    });
+    await retry;
+    expect(second.file).toBeUndefined();
+    expect(second.preview).toBeUndefined();
+    expect(second.retryRevision).toBeUndefined();
+    expect(preview).not.toHaveBeenCalled();
+  },
+);
+
+it("повторный сбой миниатюры сохраняет возможность проверки и отдельное скачивание по свежей карточке", async () => {
+  const { state, second, pending, delayed } = await gallery();
+  pending.reject({ status: 503, code: "UNAVAILABLE" });
+  await delayed;
+  preview.mockRejectedValueOnce({ status: 503, code: "UNAVAILABLE" });
+  await state.retry(second, 1);
+  expect(second.file?.ref).toBe("two");
+  expect(second.preview).toBeUndefined();
+  expect(second.retryRevision).toBe("rev_two");
+  preview.mockRejectedValueOnce({ status: 403, code: "DENIED" });
+  await state.retry(second, 1);
+  expect(second.file).toBeUndefined();
+  expect(second.preview).toBeUndefined();
+  expect(second.retryRevision).toBeUndefined();
+  expect(content).not.toHaveBeenCalled();
+});
+
+it("при ручной проверке сохраняет предел в десять миниатюр на сообщение", async () => {
+  const { state, props, pending, delayed } = await gallery();
+  pending.resolve(new Blob(["previous"]));
+  await delayed;
+  preview.mockClear();
+  card.mockRejectedValueOnce({ status: 503, code: "UNAVAILABLE" });
+  props.refs = [
+    "one",
+    ...Array.from({ length: 10 }, (_, i) => "image-" + String(i)),
+  ];
+  Object.assign(
+    props.revisions,
+    Object.fromEntries(props.refs.map((ref) => [ref, "rev_" + ref])),
+  );
+  await vi.waitFor(() => expect(state.images.value).toHaveLength(10));
+  const failed = state.items.value[0];
+  if (!failed) throw new Error("Missing failed card");
+  expect(failed.retryRevision).toBe("rev_one");
+  await state.retry(failed, 0);
+  expect(failed.file?.ref).toBe("one");
+  expect(failed.preview).toBeUndefined();
+  expect(failed.retryRevision).toBeUndefined();
+  expect(state.images.value).toHaveLength(10);
+  expect(preview).toHaveBeenCalledTimes(10);
+});
+
+it("не сохраняет опоздавшие данные скачивания после отказа в доступе", async () => {
+  const { state, second, pending, delayed } = await gallery();
+  const response = createDeferred<Blob>();
+  content.mockReturnValueOnce(response.promise);
+  const saving = state.download(second);
+  await vi.waitFor(() => expect(content).toHaveBeenCalledTimes(1));
+  pending.reject({ status: 403, code: "DENIED" });
+  await delayed;
+  response.resolve(new Blob(["previous"]));
+  await saving;
+  expect(save).not.toHaveBeenCalled();
+  expect(second.file).toBeUndefined();
+  expect(second.retryRevision).toBeUndefined();
 });
