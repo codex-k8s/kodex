@@ -612,10 +612,12 @@ if [[ "$mode" == readback || "$mode" == reconcile ]]; then
       }]
     ' >/dev/null || fail 'Headlamp cluster-admin binding mismatch'
   else
-    ! kubectl -n platform-admin get deployment kodex-headlamp >/dev/null 2>&1 ||
-      fail 'excluded Headlamp deployment is still installed'
-    ! kubectl get clusterrolebinding kodex-headlamp-admin >/dev/null 2>&1 ||
-      fail 'excluded Headlamp cluster-admin binding is still installed'
+    excluded=$(kubectl -n platform-admin get deployment kodex-headlamp --ignore-not-found -o name) ||
+      fail 'cannot verify absence of excluded Headlamp deployment'
+    [[ -z "$excluded" ]] || fail 'excluded Headlamp deployment is still installed'
+    excluded=$(kubectl get clusterrolebinding kodex-headlamp-admin --ignore-not-found -o name) ||
+      fail 'cannot verify absence of excluded Headlamp cluster-admin binding'
+    [[ -z "$excluded" ]] || fail 'excluded Headlamp cluster-admin binding is still installed'
   fi
   if [[ "$include_grafana" == true ]]; then
     kubectl -n observability rollout status statefulset/kodex-monitoring-grafana --timeout=3m >/dev/null || fail 'Grafana rollout failed'
