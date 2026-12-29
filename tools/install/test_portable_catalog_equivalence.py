@@ -159,7 +159,8 @@ class MemoryRepository(RepositoryReader):
     def do_PUT(self):
         size = int(self.headers.get("Content-Length", "-1"))
         if (self.server.denied or not 0 < size <= 16 << 20 or self.headers.get("If-None-Match") != "*"
-                or not (self.key == LOCK or self.key.startswith(PREFIX + "/backups/"))):
+                or not (self.key == LOCK or self.key.startswith(PREFIX + "/backups/")
+                        or self.key in getattr(self.server, "restore_intents", ()))):
             self.send_error(403)
             return
         if self.key in self.server.objects:

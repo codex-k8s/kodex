@@ -7,12 +7,15 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import portable_backup_run as run
 import portable_drill as panel
+import test_portable_catalog_equivalence as catalog
 from test_portable_gui import descendants
 from test_portable_observations_equivalence import BASE, CONFIG, ObservationSandbox
 
@@ -22,11 +25,9 @@ SOURCE = "deploy/k8s/base/platform-state/"
 CLUSTER = "eecf7cd0-b13d-4782-941d-81327283ba08"
 TARGET = "kodex-qa-restore-fixture"
 JOB_UID = "10000000-0000-4000-8000-000000000008"
-BACKUP = "20261010T102030Z-" + "c" * 16
 PREFIX = "qa-1830-fixture"
 REVISION = "sha256:" + "d" * 64
-DESTINATION = "sha256:" + "e" * 64
-MANIFEST = "sha256:" + "f" * 64
+PROJECTION = Path("/var/run/secrets/kodex/backup-controller/restore")
 
 # Этот клиент не умеет исполнять переданную команду и читает только данные текущей пробы.
 CLIENT = r'''#!/usr/bin/python3 -IS
@@ -87,7 +88,11 @@ if a[0] == "--kubeconfig":
     if mode == "replace":
         (root / "replaced").touch()
         doc["metadata"]["uid"] = "10000000-0000-4000-8000-000000000009"
-    doc["status"] = pre["status"]
+    doc["spec"].update(completions=1, parallelism=1, suspend=False, completionMode="NonIndexed")
+    if mode == "parallel":
+        (root / "parallel").touch()
+        doc["spec"]["parallelism"] = 2
+    doc["status"] = pre["status"] if (root / "completed").exists() else dict(active=1)
     emit(doc)
 
 verify(Path(os.environ["KUBECONFIG"]))
@@ -237,7 +242,28 @@ class RecoveryEquivalence(ObservationSandbox, unittest.TestCase):
             path = ROOT / name
             self.assertTrue(path.is_file() and path.resolve() == path)
             mounts.extend(("--ro-bind", path, Path("/src") / name))
-        self.sandbox(__file__, case, CLIENT, mounts)
+        if case == "reader":
+            return self.sandbox(__file__, case, CLIENT, mounts)
+        # Утилиты и адреса пробы доступны только в изоляции. Внешний
+        # kubectl не монтируется, файловая система целей живёт в tmpfs.
+        with tempfile.TemporaryDirectory() as work:
+            local = Path(work)
+            catalog.panel.targets.build_controller(local / "controller")
+            hosts = "127.0.0.1 localhost " + catalog.SERVICE + " " + " ".join(catalog.DATABASE_HOSTS)
+            (local / "hosts").write_text(hosts + "\n")
+            (local / "passwd").write_text(f"fixture:x:{os.getuid()}:{os.getgid()}::/tmp:/bin/sh\n")
+            mounts.extend(("--ro-bind", local / "hosts", "/etc/hosts", "--ro-bind", local / "passwd", "/etc/passwd",
+                           "--tmpfs", "/etc/ssl", "--tmpfs", "/var", "--tmpfs", "/work",
+                           "--ro-bind", local / "controller", catalog.BINARY))
+            root = Path(shutil.which("initdb") or "/usr/lib/postgresql/18/bin/initdb").resolve().parents[4]
+            self.assertTrue((root / "lib/postgresql/18/bin/initdb").is_file(), "PostgreSQL 18 required")
+            if root != Path("/usr"):
+                for item in ("lib/postgresql/18", "share/postgresql"):
+                    mounts.extend(("--ro-bind", root / item, "/pg/usr/" + item))
+                if (root.parent / "libs").is_dir():
+                    for lib in ("libicudata.so.76", "libicui18n.so.76", "libicuuc.so.76", "libxml2.so.2"):
+                        mounts.extend(("--ro-bind", root.parent / "libs" / lib, "/pg/libs/" + lib))
+            self.sandbox(__file__, case, CLIENT, mounts, timeout=110)
 
     def test_reader(self):
         self.isolated("reader", [SOURCE + "postgresql/reconcile-runtime-credentials.sh",
@@ -438,18 +464,123 @@ class RecoveryEquivalence(ObservationSandbox, unittest.TestCase):
         self.assertEqual([item["key"] for volume in pod["volumes"] if "secret" in volume
                           for item in volume["secret"]["items"]], ["kodex_backup_reader", "admin-password"])
 
+    def sql(self, database, query):
+        return subprocess.run(["psql", "-XAt", "-v", "ON_ERROR_STOP=1", "-U", "fixture", "-h", "/tmp",
+                               "-d", database], input=query, text=True, capture_output=True, check=True,
+                              timeout=10).stdout.strip()
+
+    def controller(self, command, env, *, ok=True):
+        environment = dict(PATH=os.environ["PATH"], HOME="/tmp", AWS_EC2_METADATA_DISABLED="true", GOMAXPROCS="1")
+        result = subprocess.run([catalog.BINARY, command], env={**environment, **env}, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=20)
+        self.assertTrue(catalog.PRIVATE.encode() not in result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0 if ok else 1, command)
+        if result.stdout and ok:
+            return json.loads(result.stdout)
+
+    def source(self, fixture):
+        # Утилиты PostgreSQL работают с единственным сервером на loopback
+        # в изоляции. Роль модели Kubernetes остаётся у закрытого клиента.
+        self.assertEqual(socket.if_nameindex(), [(1, "lo")])
+        self.assertEqual(Path.cwd(), Path("/src"))
+        os.environ["PATH"] = f"{BASE}:/pg/usr/lib/postgresql/18/bin:/usr/lib/postgresql/18/bin:/usr/bin:/bin"
+        if Path("/pg/libs").is_dir():
+            os.environ["LD_LIBRARY_PATH"] = "/pg/libs"
+        self.assertEqual(Path(shutil.which("kubectl")), BASE / "kubectl")
+        os.chdir("/tmp")
+        fixture.case = "create"
+        fixture.start_fixture()
+        fixture.postgres()
+        fixture.setup_targets()
+        os.chdir(ROOT)
+        fixture.server.objects.clear()
+        fixture.server.source = True
+        fixture.server.restore_intents = {PREFIX + "/restores/qa-restore-" + suffix + "/intent.json"
+                                          for suffix in ("direct", "fixture")}
+        self.sql("postgres", "CREATE TABLE checkpoint_row (id int PRIMARY KEY, label text); "
+                 "INSERT INTO checkpoint_row VALUES (7, 'before-copy');")
+        source = dict(name="control-plane", host="127.0.0.1", port=5432, database="postgres",
+                      user="fixture", password=catalog.PRIVATE, tlsMode="verify-full", tlsServerName="127.0.0.1",
+                      caFile="/etc/ssl/certs/ca-certificates.crt", schemaKind="declared", declaredSchemaVersion="v1")
+        destination = json.loads(catalog.REPOSITORY.read_bytes())["destination"]
+        store = dict(destination, name="service", bucket="fixture-source", prefix="empty")
+        credentials = catalog.REPOSITORY.with_name("credentials.json")
+        credentials.write_bytes(catalog.encode(dict(schemaVersion=1, databases=[source], objectStores=[store],
+                                                     destination=destination)))
+        credentials.chmod(0o400)
+        extra = dict(BACKUP_CONTROLLER_CREDENTIALS_FILE=str(credentials),
+                     BACKUP_CONTROLLER_RELEASE_REVISION=REVISION)
+        review = fixture.console("inspect-backup-policy", extra=extra)
+        result = fixture.console("backup-reviewed", extra=dict(extra, BACKUP_CONTROLLER_REVIEWED_RETENTION_SHA256=review["digest"]))
+        self.sql("postgres", "UPDATE checkpoint_row SET label='after-copy';")
+        PROJECTION.mkdir(parents=True)
+        shutil.copyfile(catalog.REPOSITORY, PROJECTION / "repository.json").chmod(0o400)
+        backup = result["backupId"]
+        self.repository = dict(DEPLOYMENT_ENVIRONMENT="staging", BACKUP_CONTROLLER_REPOSITORY_PREFIX=PREFIX,
+                               BACKUP_CONTROLLER_RELEASE_REVISION=REVISION,
+                               BACKUP_CONTROLLER_REPOSITORY_CREDENTIALS_FILE=str(PROJECTION / "repository.json"))
+        meta = self.controller("inspect-backup", dict(self.repository, BACKUP_CONTROLLER_BACKUP_ID=backup))
+        self.assertEqual(meta["backupId"], backup)
+        return backup, catalog.digest((meta["manifestSha256"] + "\n" + meta["manifestVersion"]).encode())
+
+    def targets(self, database):
+        target = json.loads(catalog.TARGETS.read_bytes())
+        target["databases"][0]["database"] = database
+        path = PROJECTION / "targets.json"
+        path.unlink(missing_ok=True)
+        path.write_bytes(catalog.encode(target))
+        path.chmod(0o400)
+        return self.controller("fingerprint-targets", self.repository)["targetSetSha256"]
+
+    def restored(self, database, backup, target, suffix):
+        proof = self.controller("inspect-restore-drill", dict(
+            self.repository, BACKUP_CONTROLLER_BACKUP_ID=backup, BACKUP_CONTROLLER_RESTORE_ID="qa-restore-" + suffix,
+            BACKUP_CONTROLLER_EXPECTED_APPROVAL_ID="qa-approval-" + suffix,
+            BACKUP_CONTROLLER_EXPECTED_TARGET_SHA256=target))
+        self.assertEqual(proof["targetSetSha256"], target)
+        self.assertEqual(proof["approvalId"], "qa-approval-" + suffix)
+        self.assertEqual(proof["restoreId"], "qa-restore-" + suffix)
+        self.assertEqual(proof["backup"]["backupId"], backup)
+        self.assertEqual((proof["databaseCount"], proof["objectCount"]), (1, 0))
+        self.assertEqual(self.sql(database, "SELECT id, label FROM checkpoint_row;"), "7|before-copy")
+        self.assertEqual(self.sql("postgres", "SELECT id, label FROM checkpoint_row;"), "7|after-copy")
+        return proof["backup"]
+
     def restore(self):
+        fixture = catalog.CatalogEquivalence()
+        try:
+            # Идентификатор репозитория берём из шаблона реальной пробы.
+            with patch.object(catalog, "PREFIX", PREFIX), patch.object(catalog, "LOCK", PREFIX + "/locks/controller.json"):
+                self.restore_window(fixture)
+        finally:
+            fixture.doCleanups()
+
+    def restore_window(self, fixture):
         from tkinter import Text
         self.actions = run.ACTIONS
         cli = [sys.executable, "-B", ROOT / "tools/dev/scoped_backup_drill.py"]
+        backup, manifest = self.source(fixture)
         expires = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        approval = PROJECTION / "approval.json"
+        direct = self.targets("cli_restore")
+        self.cli(cli + ["render-approval", "--run", "direct", "--backup-id", backup, "--target-sha", direct,
+                        "--expires-at", expires, "--output", BASE / "direct"])
+        approval.write_text(json.loads((BASE / "direct").read_bytes())["stringData"]["approval.json"])
+        approval.chmod(0o400)
+        self.controller("restore-drill", self.repository)
+        expected = self.restored("cli_restore", backup, direct, "direct")
+        approval.unlink()
+        destination = self.targets("gui_restore")
+        self.assertNotEqual(destination, direct)
         self.cli(cli + ["render-restore", "--run", "fixture", "--image",
                         "registry.local.kodex/kodex/backup-controller@" + REVISION, "--prefix", PREFIX,
                         "--output", BASE / "render"])
-        self.cli(cli + ["render-approval", "--run", "fixture", "--backup-id", BACKUP, "--target-sha", DESTINATION,
+        self.cli(cli + ["render-approval", "--run", "fixture", "--backup-id", backup, "--target-sha", destination,
                         "--expires-at", expires, "--output", BASE / "approval"])
         grant = json.loads((BASE / "approval").read_bytes())
         raw = grant.pop("stringData")["approval.json"]
+        approval.write_text(raw)
+        approval.chmod(0o400)
         grant["data"] = {"approval.json": base64.b64encode(raw.encode()).decode()}
         grant["metadata"].update(uid="10000000-0000-4000-8000-000000000005", resourceVersion="50")
         self.save("grant", grant)
@@ -459,6 +590,10 @@ class RecoveryEquivalence(ObservationSandbox, unittest.TestCase):
         self.namespaces[TARGET] = namespace
         self.save("namespaces", self.namespaces)
         pre = rendered["preflightJob"]
+        pre_container, = pre["spec"]["template"]["spec"]["containers"]
+        self.assertEqual(pre_container["args"], ["preflight-restore"])
+        pre_env = {item["name"]: item["value"] for item in pre_container["env"]}
+        self.assertEqual(self.controller("preflight-restore", pre_env), {"state": "EMPTY_TARGETS_READY"})
         pre["metadata"]["uid"] = "10000000-0000-4000-8000-000000000007"
         pre["status"] = dict(succeeded=1, conditions=[dict(type="Complete", status="True")])
         self.save("preflight", pre)
@@ -475,22 +610,22 @@ class RecoveryEquivalence(ObservationSandbox, unittest.TestCase):
             self.fill("Префикс копий", PREFIX)
             self.fill("Контекст", panel.CONTEXT)
             self.fill("Kubeconfig оператора", CONFIG)
-            self.fill("ID копии", BACKUP)
+            self.fill("ID копии", backup)
             self.fill("ID пробы", "qa-restore-fixture")
             self.fill("ID допуска", "qa-approval-fixture")
-            self.fill("SHA-256 целей", DESTINATION)
-            self.fill("SHA-256 версии манифеста", MANIFEST)
+            self.fill("SHA-256 целей", destination)
+            self.fill("SHA-256 версии манифеста", manifest)
             self.mode("overpowered")
             self.safe(self.operation("review"))
             self.assertTrue((BASE / "overpowered").exists())
             self.assertTrue(self.button("apply").instate(("disabled",)))
             self.mode("normal")
             review = self.operation("review")
-            for key in (BACKUP, PREFIX, TARGET, namespace["metadata"]["uid"], template["metadata"]["name"],
+            for key in (backup, PREFIX, TARGET, namespace["metadata"]["uid"], template["metadata"]["name"],
                         "qa-approval-fixture", expires):
                 self.assertIn(key, review)
             preview = next(w for w in descendants(self.frame) if isinstance(w, Text)).get("1.0", "end")
-            for pin in (REVISION, MANIFEST, DESTINATION):
+            for pin in (REVISION, manifest, destination):
                 self.assertIn(pin, preview)
             self.operation("apply", "cancel")
             self.assertFalse(submitted.exists())
@@ -514,19 +649,46 @@ class RecoveryEquivalence(ObservationSandbox, unittest.TestCase):
             container = template["spec"]["template"]["spec"]["containers"][0]
             self.assertEqual(container["args"], ["restore-drill"])
             container["args"] = ["restore-drill-reviewed"]
-            for key, value in (("BACKUP_ID", BACKUP), ("RESTORE_ID", "qa-restore-fixture"),
-                               ("EXPECTED_APPROVAL_ID", "qa-approval-fixture"), ("EXPECTED_TARGET_SHA256", DESTINATION),
-                               ("REVIEWED_MANIFEST_SHA256", MANIFEST), ("EXPECTED_APPROVAL_EXPIRY", expires)):
+            for key, value in (("BACKUP_ID", backup), ("RESTORE_ID", "qa-restore-fixture"),
+                               ("EXPECTED_APPROVAL_ID", "qa-approval-fixture"), ("EXPECTED_TARGET_SHA256", destination),
+                               ("REVIEWED_MANIFEST_SHA256", manifest), ("EXPECTED_APPROVAL_EXPIRY", expires)):
                 container["env"].append(dict(name="BACKUP_CONTROLLER_" + key, value=value))
             self.assertEqual(job, template)
+            self.assertIn("ещё не завершено", self.operation("receipt"))
+            # Команда фиксирована, а поля окружения и их состав уже сверены
+            # с шаблоном, допуском и выбором оператора из настоящего окна.
+            actual, = job["spec"]["template"]["spec"]["containers"]
+            env = {item["name"]: item["value"] for item in actual["env"]}
+            self.assertEqual(len(env), len(actual["env"]))
+            before = fixture.server.objects.copy()
+            self.controller("restore-drill-reviewed", dict(env, BACKUP_CONTROLLER_REVIEWED_MANIFEST_SHA256=REVISION), ok=False)
+            self.assertTrue(fixture.server.objects == before)
+            self.assertEqual(self.controller("preflight-restore", pre_env), {"state": "EMPTY_TARGETS_READY"})
+            self.controller("restore-drill-reviewed", env)
+            self.assertEqual(self.restored("gui_restore", backup, destination, "fixture"), expected)
+            saved = fixture.server.objects.copy()
+            self.assertTrue(fixture.server.restore_intents.issubset(saved))
+            fixture.server.calls.clear()
+            self.controller("restore-drill-reviewed", env)
+            self.assertTrue(fixture.server.objects == saved)
+            self.assertEqual([(method, key) for method, key, *_ in fixture.server.calls
+                              if method not in ("GET", "HEAD")], [("PUT", catalog.LOCK), ("DELETE", catalog.LOCK)])
+            self.assertEqual(self.restored("gui_restore", backup, destination, "fixture"), expected)
+            (BASE / "completed").touch()
             self.mode("replace")
             self.assertNotIn("Проба завершена", self.operation("receipt"))
             self.assertTrue((BASE / "replaced").exists())
+            self.mode("parallel")
+            self.assertNotIn("Проба завершена", self.operation("receipt"))
+            self.assertTrue((BASE / "parallel").exists())
+            self.assertFalse(list(self.directory.glob("*.resolution.json")))
             self.mode("normal")
             verified = self.operation("receipt")
             self.assertIn("Проба завершена", verified)
             self.assertIn(JOB_UID, verified)
             self.assertIn("подтвердил завершение", self.operation("receipt"))
+            self.assertNotIn("Создать одно задание", self.operation("review"))
+            self.assertTrue(self.button("apply").instate(("disabled",)))
 
         self.window("Копирование и хранение в S3", drive)
 

@@ -66,7 +66,7 @@ def complete(job):
     status = job.get("status", {})
     conditions = {row["type"] for row in status.get("conditions", []) if row["status"] == "True"}
     return ("Complete" in conditions and "Failed" not in conditions and status.get("succeeded") == 1
-            and not status.get("failed") and not status.get("active"))
+            and not status.get("failed") and not status.get("active") and not status.get("terminating"))
 
 
 def contains(actual, expected):
@@ -84,6 +84,10 @@ def check_job(job, expected):
     metadata = expected["metadata"]
     uid = checked_uid(job, "Job", metadata["name"], metadata["namespace"])
     wizard.require(contains(job, expected), INVALID)
+    # Эти поля появляются после обработки шаблона API. Не принимаем
+    # параллельный запуск или изменение условий завершения одноразовой пробы.
+    defaults = dict(parallelism=1, completions=1, suspend=False, completionMode="NonIndexed")
+    wizard.require(contains({**defaults, **job["spec"]}, defaults), INVALID)
     pod = job["spec"]["template"]["spec"]
     wizard.require(not any(pod.get(key) for key in ("hostNetwork", "hostPID", "hostIPC"))
                    and not pod["containers"][0].get("command") and not pod["containers"][0].get("envFrom"), INVALID)

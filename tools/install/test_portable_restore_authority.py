@@ -97,6 +97,25 @@ class RestoreJobTest(DesktopFixture):
         self.assertIn("подтвердил завершение", panel.execute("receipt", self.fields))
         self.assertEqual(1, len(self.creates))
 
+    def test_single_attempt_and_pod_boundary_apply_to_both_jobs(self):
+        for key in ("preflightJob", "restoreJob"):
+            expected = self.render[key]
+            actual = deepcopy(expected)
+            actual["metadata"]["uid"] = UID
+            actual["spec"].update(completions=1, parallelism=1, suspend=False, completionMode="NonIndexed")
+            self.assertEqual(service.check_job(actual, expected), UID)
+            for name, value in (("parallelism", 2), ("completions", 2), ("completionMode", "Indexed"),
+                                ("suspend", True), ("initContainers", [{"name": "unexpected"}])):
+                with self.subTest(job=key, field=name):
+                    changed = deepcopy(actual)
+                    spec = changed["spec"]
+                    if name == "initContainers":
+                        spec = spec["template"]["spec"]
+                    spec[name] = value
+                    with self.assertRaises(panel.wizard.Rejected):
+                        service.check_job(changed, expected)
+        self.assertFalse(service.complete({"status": dict(COMPLETE, terminating=1)}))
+
     def test_lost_create_ack_and_foreign_claim(self):
         plan = panel.execute("review", self.fields)
         self.lost = True
