@@ -117,7 +117,7 @@ trap cleanup EXIT
 read_secret_key() {
   local secret_name=$1 key=$2 output_file=$3
   kubectl -n "$namespace" get secret "$secret_name" -o "jsonpath={.data['${key//./\\.}']}" |
-    base64 -d >"$output_file"
+    base64 -d >"$output_file" || fail "Keycloak secret read failed: $secret_name/$key"
   [[ -s "$output_file" && ! -L "$output_file" ]] || fail "Keycloak secret key is absent: $secret_name/$key"
   chmod 0600 "$output_file"
 }
@@ -174,6 +174,7 @@ grafana_access_groups=(
 )
 groups_mapper_config='{"claim.name":"groups","full.path":"false","multivalued":"true","access.token.claim":"true","id.token.claim":"true","userinfo.token.claim":"true","introspection.token.claim":"true"}'
 
+# Вызов напрямую сохраняет статус чтения. Пароль остаётся в приватном файле до передачи через stdin.
 read_initial_password() {
   local key=$1 label=$2
   local path="$temporary_directory/$key"
@@ -181,7 +182,6 @@ read_initial_password() {
   local value
   value=$(read_single_line_secret "$path" "$label")
   [[ ${#value} -ge 20 ]] || fail "$label is too short"
-  printf '%s' "$value"
 }
 
 # stdin принадлежит приватному протоколу: две строки credentials, затем тело.
@@ -493,12 +493,11 @@ if [[ "$mode" == apply ]]; then
   admin_count=$(keycloak_request get users -r master -q "username=$admin_username" |
     jq -r --arg username "$admin_username" '[.[] | select(.username == $username)] | length')
   if [[ "$admin_count" == 0 ]]; then
-    admin_initial_password=$(read_initial_password admin-initial-password 'permanent administrator initial password')
+    read_initial_password admin-initial-password 'permanent administrator initial password'
     keycloak_request create users -r master -s "username=$admin_username" -s enabled=true \
       -s "firstName=$admin_username" -s lastName=Administrator -s 'requiredActions=[]' >/dev/null
     keycloak_private_request client password "$temporary_directory/admin-initial-password" \
       set-password -r master --username "$admin_username" >/dev/null
-    unset admin_initial_password
   elif [[ "$admin_count" != 1 ]]; then
     fail 'Keycloak administrator identity is ambiguous'
   fi
@@ -614,13 +613,12 @@ if [[ "$mode" == apply ]]; then
   owner_count=$(keycloak_request get users -r "$realm" -q "username=$owner_username" |
     jq -r --arg username "$owner_username" '[.[] | select(.username == $username)] | length')
   if [[ "$owner_count" == 0 ]]; then
-    owner_password=$(read_initial_password owner-initial-password 'owner initial password')
+    read_initial_password owner-initial-password 'owner initial password'
     keycloak_request create users -r "$realm" -s "username=$owner_username" -s enabled=true \
       -s "email=$owner_email" -s emailVerified=true -s "firstName=$owner_username" \
       -s lastName=Owner -s 'requiredActions=[]' >/dev/null
     keycloak_private_request client password "$temporary_directory/owner-initial-password" \
       set-password -r "$realm" --username "$owner_username" >/dev/null
-    unset owner_password
   elif [[ "$owner_count" != 1 ]]; then
     fail 'owner identity is ambiguous'
   fi
@@ -746,8 +744,10 @@ bootstrap_count=$(keycloak_request get users -r master -q "username=$bootstrap_a
 
 if [[ "$mode" == retire-initial-passwords ]]; then
   kubectl -n "$namespace" delete secret "$initial_password_secret" --ignore-not-found >/dev/null
-  ! kubectl -n "$namespace" get secret "$initial_password_secret" >/dev/null 2>&1 ||
-    fail 'Keycloak initial password Secret still exists'
+  # Ошибка чтения после удаления не подтверждает отсутствие Secret.
+  remaining=$(kubectl -n "$namespace" get secret "$initial_password_secret" --ignore-not-found -o name 2>/dev/null) ||
+    fail 'cannot verify absence of Keycloak initial password Secret'
+  [[ -z "$remaining" ]] || fail 'Keycloak initial password Secret still exists'
 fi
 
 unset bootstrap_admin_password admin_client_secret

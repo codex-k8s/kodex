@@ -69,6 +69,74 @@ if args[:2] != ["config", "credentials"] and os.getenv("FAIL_REQUEST") == "1":
         self.assertEqual(records[0]["password"], "synthetic-auth-secret")
         self.assertEqual(records[1]["password"], "synthetic-new-password")
 
+    def test_initial_password_requires_successful_read_even_with_complete_stdout(self):
+        # Подстановка команды в Bash может отключить errexit внутри функции.
+        # Одинаковые байты поступают с успешным и неуспешным статусом чтения.
+        source = Path(__file__).with_name("configure-keycloak.sh").read_text()
+        functions = []
+        for name in ("fail", "read_secret_key", "read_single_line_secret", "read_initial_password"):
+            start = source.index(name + "() {")
+            functions.append(source[start:source.index("\n}", start)+2])
+        stub = r"""
+set -euo pipefail
+namespace=identity
+initial_password_secret=test-passwords
+temporary_directory=$PWD
+kubectl() {
+  printf 'synthetic-private-initial-password' | base64
+  return "$status"
+}
+"""
+        for field in ("admin-initial-password", "owner-initial-password"):
+            call, = [line for line in source.splitlines() if "read_initial_password " + field in line]
+            for status in (0, 1):
+                with self.subTest(field=field, status=status), tempfile.TemporaryDirectory() as root:
+                    result = subprocess.run(["/bin/bash"], input=(stub + "\n".join([*functions, call])).encode(),
+                                            cwd=root, env={"PATH": "/usr/bin:/bin", "status": str(status)},
+                                            capture_output=True, timeout=3)
+                    self.assertEqual(result.returncode == 0, status == 0)
+                    self.assertTrue(b"synthetic-private" not in result.stdout + result.stderr)
+
+    def test_retirement_requires_confirmed_absence(self):
+        # Запускаем финальную фазу штатного скрипта после проверок realm и ролей.
+        # PATH пуст, из Kubernetes доступны только две операции имитатора.
+        script = Path(__file__).with_name("configure-keycloak.sh").read_text()
+        start = script.index('if [[ "$mode" == retire-initial-passwords ]]; then')
+        stub = r"""
+set -euo pipefail
+mode=retire-initial-passwords
+namespace=identity
+initial_password_secret=test-passwords
+fail() { printf '%s\n' "$1" >&2; exit 1; }
+kubectl() {
+  case "$*" in
+    "-n identity delete secret test-passwords --ignore-not-found")
+      echo delete
+      [[ "$result" != delete-denied ]]
+      ;;
+    "-n identity get secret test-passwords"|"-n identity get secret test-passwords --ignore-not-found -o name")
+      case "$result" in
+        denied) echo private-diagnostic >&2; return 1 ;;
+        present) echo secret/test-passwords ;;
+        absent) [[ "$*" == *" --ignore-not-found -o name" ]] ;;
+      esac
+      ;;
+    *) exit 2 ;;
+  esac
+}
+"""
+        for outcome in ("denied", "present", "absent", "delete-denied"):
+            with self.subTest(outcome=outcome):
+                check = subprocess.run(["/bin/bash"], input=(stub + script[start:]).encode(),
+                                       capture_output=True, timeout=3, env={"PATH": "/nonexistent", "result": outcome})
+                self.assertEqual(check.returncode == 0, outcome == "absent")
+                self.assertEqual(b"Keycloak bootstrap completed" in check.stdout, outcome == "absent")
+                self.assertNotIn(b"private-diagnostic", check.stderr)
+                if outcome == "denied":
+                    self.assertIn(b"cannot verify absence", check.stderr)
+                elif outcome == "present":
+                    self.assertIn(b"Secret still exists", check.stderr)
+
     def test_failure_also_removes_auth_cache_and_input(self):
         self.run_request("client", "json", '{"secret":"synthetic-body-secret"}', fail=True)
 
