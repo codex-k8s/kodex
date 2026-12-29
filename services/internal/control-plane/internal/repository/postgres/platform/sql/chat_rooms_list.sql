@@ -15,7 +15,7 @@ CROSS JOIN LATERAL (
                    JOIN control_plane.instruction_versions i ON i.id=b.instruction_id AND i.agent_id=a.id AND i.state='PUBLISHED'
                    WHERE b.organization_id=a.organization_id AND b.agent_id=a.id)
                AND control_plane.catalog_resource_visible(r.organization_id,@actor_id::uuid,'agent.launch','AGENT',
-                   a.id,a.project_id,a.created_by,jsonb_build_object('PROJECT',a.project_id::text),statement_timestamp(),false)
+                   a.id,a.project_id,a.created_by,jsonb_build_object('PROJECT',a.project_id::text),statement_timestamp())
            ), ARRAY[]::text[]) AS launchable
     FROM unnest(r.agent_refs) WITH ORDINALITY AS e(ref,pos)
     LEFT JOIN control_plane.agents a ON a.organization_id=r.organization_id AND a.project_id=r.project_id

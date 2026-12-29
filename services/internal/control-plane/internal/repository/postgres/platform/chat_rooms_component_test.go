@@ -376,7 +376,29 @@ func TestChatRoomsComponent(t *testing.T) {
 	if _, err := service.SendChatRoomMessage(ctx, reader, mutation("human-only"), room.Ref, "For everyone", "", nil, ""); err != nil {
 		t.Fatalf("human message requires no agent authority: %v", err)
 	}
-
+	execute(command.AddPlatformMembership, owner, "reader-platform", nil, command.PlatformMembershipInput{UserRef: readerRef, Role: "MEMBER", Active: true})
+	membership := execute(command.AddMembership, owner, "reader-launch", nil, command.MembershipInput{
+		ProjectRef: project.Ref, UserRef: readerRef, Permissions: []string{"VIEW", "LAUNCH_RUNS"}, Active: true,
+	}).Membership
+	granted, err := service.ReadChatRoom(ctx, reader, room.Ref, "")
+	if err != nil || len(granted.Room.LaunchableAgentRefs) != 2 || !slices.Contains(granted.Room.LaunchableAgentRefs, agent.Ref) {
+		t.Fatalf("project launch permission missing in chat: %v, %d recipients", err, len(granted.Room.LaunchableAgentRefs))
+	}
+	version = int64(granted.Room.Version)
+	if _, err := service.SendChatRoomMessage(ctx, reader, mutation("granted-launch"), room.Ref, "Check order", "", []string{agent.Ref}, ""); err != nil {
+		t.Fatalf("project launch permission rejected: %v", err)
+	}
+	execute(command.RemoveMembership, owner, "reader-revoke", &membership.Version, command.MembershipInput{
+		ProjectRef: project.Ref, MembershipRef: membership.Ref,
+	})
+	revoked, err := service.ReadChatRoom(ctx, reader, room.Ref, "")
+	if err != nil || len(revoked.Room.LaunchableAgentRefs) != 0 || len(revoked.Room.Agents) != 2 {
+		t.Fatalf("revoked project launch permission still applies: %v", err)
+	}
+	version = int64(revoked.Room.Version)
+	if _, err := service.SendChatRoomMessage(ctx, reader, mutation("revoked-launch"), room.Ref, "Check again", "", []string{agent.Ref}, ""); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("mention must recheck revoked launch authority: %v", err)
+	}
 }
 
 // TestRoomTask preserves a complete user request even when quoting a long multiline answer.
