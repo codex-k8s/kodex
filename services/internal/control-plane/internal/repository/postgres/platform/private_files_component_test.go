@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/objectstorage/objectstoragetest"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
@@ -464,6 +466,166 @@ func TestPrivateFilesComponent(t *testing.T) {
 			}
 		}
 	})
+	t.Run("private versions and trash", func(t *testing.T) {
+		checkPrivateFileTrash(t, ctx, repository, service, project, agent.Ref, actors)
+	})
+}
+
+// checkPrivateFileTrash exercises all ordered pairs of authors and other project actors.
+// The fixture advances four independent files to identically named heads before deleting
+// them together. Only the matching author may see a trash row or restore its history.
+// checkPrivateFileTrash проверяет все упорядоченные пары авторов и других участников.
+// В тестовой базе четыре разных файла получают одноимённые вторые версии и одновременно
+// попадают в корзину. Строку корзины и восстановленную историю видит только автор.
+func checkPrivateFileTrash(t *testing.T, ctx context.Context, r *Repository, service *platformservice.Service, project, agent string, actors []value.Principal) {
+	t.Helper()
+	store := &fileOwnerCountStore{VersionedStore: objectstoragetest.NewVersioned()}
+	original := r.objects
+	r.objects = store
+	defer func() { r.objects = original }()
+	execute := newComponentCommandExecutor(t, ctx, service, "private-trash-")
+	deleted := make([]entity.Artifact, len(actors))
+	first := make([]entity.Artifact, len(actors))
+	cursors := make([]string, len(actors))
+	for i, author := range actors {
+		key := fmt.Sprintf("private-source-%d", i)
+		file, err := service.UploadArtifact(ctx, author, value.Mutation{IdempotencyKey: key}, platformrepo.ArtifactUpload{
+			ProjectRef: project, FileName: key + ".txt", MediaType: "text/plain", SizeBytes: int64(len(key)), Reader: strings.NewReader(key),
+		})
+		if err != nil {
+			t.Fatalf("private upload author=%d: %v", i, err)
+		}
+		first[i] = file
+		advanceFileOwnerFixtureHead(t, ctx, r, store, resolvedComponentScope(t, ctx, r, author), file, key+"-updated")
+		head, err := service.GetArtifact(ctx, author, file.Ref)
+		if err != nil || head.Revision != 2 || head.CurrentRevisionRef == file.CurrentRevisionRef {
+			t.Fatalf("second private revision author=%d: %v", i, err)
+		}
+		page, total, next, err := service.ListArtifactRevisions(ctx, author, file.Ref, query.Page{Size: 1})
+		if err != nil || total != 2 || len(page) != 1 || page[0].Ref != head.CurrentRevisionRef || next == "" {
+			t.Fatalf("private revision page author=%d: %v", i, err)
+		}
+		cursors[i] = next
+		impact, err := service.GetArtifactImpact(ctx, author, file.Ref, "DELETE")
+		if err != nil || !impact.Permitted {
+			t.Fatalf("private deletion impact author=%d: %v", i, err)
+		}
+		for j, reader := range actors {
+			if j == i {
+				continue
+			}
+			checkHiddenFileHistory(t, ctx, service, reader, head, file.CurrentRevisionRef, next)
+			for _, version := range []int64{head.Version, file.Version} {
+				mutation := value.Mutation{ExpectedVersion: &version, IdempotencyKey: fmt.Sprintf("deny-delete-%d-%d-%d", i, j, version)}
+				result, err := service.Execute(ctx, command.Command{Kind: command.DeleteArtifact, Principal: reader, Mutation: mutation,
+					Payload: command.ArtifactLifecycleInput{ArtifactRef: file.Ref, ImpactDigest: impact.Digest}})
+				if !errors.Is(err, errs.ErrNotFound) || result.Artifact != nil {
+					t.Fatalf("foreign delete author=%d reader=%d version=%d: %v", i, j, version, err)
+				}
+				mutation.IdempotencyKey = fmt.Sprintf("deny-bind-%d-%d-%d", i, j, version)
+				result, err = service.Execute(ctx, command.Command{Kind: command.ChangeArtifactBinding, Principal: reader, Mutation: mutation,
+					Payload: command.ArtifactBindingInput{ArtifactRef: file.Ref, AgentRef: agent, Enabled: true}})
+				if !errors.Is(err, errs.ErrNotFound) || result.Artifact != nil {
+					t.Fatalf("foreign binding author=%d reader=%d version=%d: %v", i, j, version, err)
+				}
+			}
+		}
+		deleted[i] = *execute(command.DeleteArtifact, author, key, &head.Version,
+			command.ArtifactLifecycleInput{ArtifactRef: file.Ref, ImpactDigest: impact.Digest}).Artifact
+	}
+	for i, author := range actors {
+		filter := query.Filter{ProjectRef: project, Query: deleted[i].FileName, State: "DELETED", Page: query.Page{Size: 1}}
+		page, total, next, err := service.ListArtifacts(ctx, author, filter)
+		if err != nil || total != 1 || next != "" || len(page) != 1 || page[0].Ref != deleted[i].Ref || page[0].LifecycleState != "DELETED" {
+			t.Fatalf("private trash author=%d total=%d: %v", i, total, err)
+		}
+	}
+	for i, file := range deleted {
+		impact, err := service.GetArtifactImpact(ctx, actors[i], file.Ref, "PURGE")
+		if err != nil || !impact.Permitted {
+			t.Fatalf("private purge impact author=%d: %v", i, err)
+		}
+		for j, reader := range actors {
+			if j == i {
+				continue
+			}
+			checkHiddenFileHistory(t, ctx, service, reader, file, first[i].CurrentRevisionRef, cursors[i])
+			for _, version := range []int64{file.Version, file.Version - 1} {
+				mutation := value.Mutation{ExpectedVersion: &version, IdempotencyKey: fmt.Sprintf("deny-restore-%d-%d-%d", i, j, version)}
+				result, err := service.Execute(ctx, command.Command{Kind: command.RestoreArtifact, Principal: reader, Mutation: mutation,
+					Payload: command.ArtifactLifecycleInput{ArtifactRef: file.Ref}})
+				if !errors.Is(err, errs.ErrNotFound) || result.Artifact != nil {
+					t.Fatalf("foreign restore author=%d reader=%d version=%d: %v", i, j, version, err)
+				}
+				mutation.IdempotencyKey = fmt.Sprintf("deny-purge-%d-%d-%d", i, j, version)
+				if state, err := service.PurgeArtifact(ctx, reader, mutation, file.Ref, impact.Digest); !errors.Is(err, errs.ErrNotFound) || state != "" {
+					t.Fatalf("foreign purge author=%d reader=%d version=%d: %v", i, j, version, err)
+				}
+			}
+		}
+		restored := execute(command.RestoreArtifact, actors[i], fmt.Sprintf("restore-%d", i), &file.Version, command.ArtifactLifecycleInput{ArtifactRef: file.Ref}).Artifact
+		if restored.LifecycleState != "ACTIVE" || restored.Version != file.Version+1 || store.deletes.Load() != 0 {
+			t.Fatalf("foreign mutations affected private artifact author=%d", i)
+		}
+		for _, revision := range []entity.Artifact{first[i], *restored} {
+			body, err := service.DownloadArtifactRevision(ctx, actors[i], file.Ref, revision.CurrentRevisionRef, "DOWNLOAD")
+			if err != nil || body.Reader == nil {
+				t.Fatalf("restored private revision author=%d: %v", i, err)
+			}
+			data, err := io.ReadAll(body.Reader)
+			if body.Reader.Close() != nil || err != nil || fmt.Sprintf("sha256:%x", sha256.Sum256(data)) != revision.Digest {
+				t.Fatalf("restored private bytes author=%d revision=%d", i, revision.Revision)
+			}
+		}
+	}
+}
+
+// checkHiddenFileHistory requires empty metadata, history and grants for a known private ID,
+// including the original revision, the current head and the author's real continuation cursor.
+// checkHiddenFileHistory требует пустых метаданных, истории и допусков по известному личному ID,
+// включая исходную ревизию, текущую версию и настоящий курсор следующей страницы автора.
+func checkHiddenFileHistory(t *testing.T, ctx context.Context, service *platformservice.Service, reader value.Principal, file entity.Artifact, first, cursor string) {
+	t.Helper()
+	if item, err := service.GetArtifact(ctx, reader, file.Ref); !errors.Is(err, errs.ErrNotFound) || !reflect.ValueOf(item).IsZero() {
+		t.Fatalf("foreign file metadata state=%s: %v", file.LifecycleState, err)
+	}
+	for _, action := range []string{"DELETE", "PURGE"} {
+		if impact, err := service.GetArtifactImpact(ctx, reader, file.Ref, action); !errors.Is(err, errs.ErrNotFound) || !reflect.ValueOf(impact).IsZero() {
+			t.Fatalf("foreign %s impact state=%s: %v", action, file.LifecycleState, err)
+		}
+	}
+	for _, token := range []string{"", cursor} {
+		want := errs.ErrNotFound
+		if token != "" {
+			want = errs.ErrInvalid
+		}
+		page, total, next, err := service.ListArtifactRevisions(ctx, reader, file.Ref, query.Page{Size: 1, Token: token})
+		if !errors.Is(err, want) || len(page) != 0 || total != 0 || next != "" {
+			t.Fatalf("foreign history state=%s cursor=%t: %v", file.LifecycleState, token != "", err)
+		}
+	}
+	for _, ref := range []string{"", first, file.CurrentRevisionRef} {
+		if ref != "" {
+			if item, err := service.GetArtifactRevision(ctx, reader, file.Ref, ref); !errors.Is(err, errs.ErrNotFound) || item != (entity.ArtifactRevision{}) {
+				t.Fatalf("foreign revision metadata state=%s: %v", file.LifecycleState, err)
+			}
+		}
+		for _, purpose := range []string{"DOWNLOAD", "PREVIEW"} {
+			var body platformrepo.ArtifactDownload
+			var err error
+			if ref == "" {
+				body, err = service.DownloadArtifact(ctx, reader, file.Ref, purpose)
+			} else {
+				body, err = service.DownloadArtifactRevision(ctx, reader, file.Ref, ref, purpose)
+			}
+			if body.Reader != nil {
+				body.Reader.Close()
+			}
+			if !errors.Is(err, errs.ErrNotFound) || !reflect.ValueOf(body).IsZero() {
+				t.Fatalf("foreign %s state=%s pinned=%t: %v", purpose, file.LifecycleState, ref != "", err)
+			}
+		}
+	}
 }
 
 // archivePrivateFileSession advances only the idle clock, then uses the real snapshot and PVC
