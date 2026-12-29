@@ -262,9 +262,13 @@ def update(state, plan, sha, path, request, fence):
     observed = log['observed']
     provider = rollout.target_provider(plan)
     if provider['base_url'].startswith('http://'):
-        verify_network(plan)
-        require(rollout.request_for_plan(state, plan, sha) == request, 'PROVIDER_PUBLICATION_PREIMAGE_DRIFT')
-        lan.ensure_policy(state, provider, rollout.NAMESPACE, fence)
+        try:
+            verify_network(plan)
+            require(rollout.request_for_plan(state, plan, sha) == request, 'PROVIDER_PUBLICATION_PREIMAGE_DRIFT')
+            lan.ensure_policy(state, provider, rollout.NAMESPACE, fence)
+        except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as error:
+            progress(state, plan, sha, request, 'RECOVERY_REQUIRED', review.failure(error))
+            raise
     if observed and receipt['state'] == 'AWAITING_READBACK':
         # Первая смена проекции тоже требует подтверждения, даже когда раньше сверили только сам каталог.
         waiting = log['intent']['step'] if log['intent'] else observed[-1]
