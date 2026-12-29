@@ -1972,6 +1972,11 @@ func (repository *Repository) claimOrdinaryIntegrationInvocationsTx(ctx context.
 			break
 		}
 	}
+	if !sshLane && len(result) < int(limit) {
+		if err := repository.settleStoppedInvocationsTx(ctx, tx, scope, principal.CallerWorkload, route); err != nil {
+			return nil, err
+		}
+	}
 	return result, nil
 }
 

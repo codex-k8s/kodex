@@ -50,10 +50,12 @@ func assertPersonalConfluenceResourcePermission(t *testing.T, ctx context.Contex
 	}
 }
 
+// TestWorkflowConfluencePersonalGateComponent checks personal admission and read-only reconciliation
+// after provider failure in a real server workflow with a synthetic Confluence endpoint.
 // TestWorkflowConfluencePersonalGateComponent проверяет реальный серверный допуск, решение
 // владельца, личную учётную запись и рабочую выдачу. Внешний провайдер здесь синтетический.
 func TestWorkflowConfluencePersonalGateComponent(t *testing.T) {
-	for _, mode := range []confluenceTestExecution{confluenceWorkflowWrite, confluenceWorkflowFailureAtGate} {
+	for _, mode := range []confluenceTestExecution{confluenceWorkflowWrite, confluenceWorkflowFailureAtGate, confluenceWorkflowApproveAfterFailure, confluenceWorkflowApproveAfterCompletion} {
 		t.Run(string(mode), func(t *testing.T) {
 			assertWorkflowConfluencePersonalGate(t, mode)
 		})
@@ -68,6 +70,12 @@ const (
 	confluenceAgentWrite            confluenceTestExecution = "agent-write"
 	confluenceWorkflowWrite         confluenceTestExecution = "workflow-write"
 	confluenceWorkflowFailureAtGate confluenceTestExecution = "workflow-failure-at-gate"
+	// confluenceWorkflowApproveAfterFailure exercises a single dispatch after a provider failure.
+	// confluenceWorkflowApproveAfterFailure проверяет однократную выдачу после отказа провайдера.
+	confluenceWorkflowApproveAfterFailure confluenceTestExecution = "workflow-approve-after-failure"
+	// confluenceWorkflowApproveAfterCompletion resumes a finished physical turn after approval.
+	// confluenceWorkflowApproveAfterCompletion продолжает завершённый физический ход после согласования.
+	confluenceWorkflowApproveAfterCompletion confluenceTestExecution = "workflow-approve-after-completion"
 )
 
 // assertWorkflowConfluencePersonalGate creates an isolated native workflow for each completion path.
@@ -219,7 +227,15 @@ WHERE invocation.ref=$1`, stringMap(invocation, "invocationRef"))
 	if err != nil {
 		t.Fatal("read synthetic page update Gate", err)
 	}
-	if mode == confluenceWorkflowFailureAtGate {
+	if mode == confluenceWorkflowApproveAfterCompletion {
+		lease := leases[0]
+		execute(command.CompleteExecution, worker, "runtime-waiting", nil, command.CompleteExecutionInput{
+			NativeSession: nativeCheckpointForClaimFixture(lease),
+			LeaseRef:      stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"),
+			Success: true, ResultSummary: "Waiting for the approved page", Usage: turnUsageFixture(),
+		})
+	}
+	if mode == confluenceWorkflowFailureAtGate || mode == confluenceWorkflowApproveAfterFailure {
 		lease := leases[0]
 		completion := execute(command.CompleteExecution, worker, "runtime-failed", nil, command.CompleteExecutionInput{
 			LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"),
@@ -232,6 +248,8 @@ JOIN control_plane.run_nodes node ON node.id=invocation.node_id AND node.organiz
 WHERE invocation.ref=$1`, stringMap(invocation, "invocationRef")).Scan(&reason, &state, &nodeState); err != nil || reason != "EXECUTION_FAILED" || state != "WAITING_APPROVAL" || nodeState != "FAILED" {
 			t.Fatalf("terminal failure lost its recovery journal or changed the unapproved effect: reason=%q state=%q node=%q runtime=%v error=%v", reason, state, nodeState, completion.Runtime, err)
 		}
+	}
+	if mode == confluenceWorkflowFailureAtGate {
 		execute(command.ResolveOwnerGate, owner, "reject-unstarted", &gate.Version, command.GateResolutionInput{
 			GateRef: gate.Ref, Decision: "REJECT", Comment: "Discard the unstarted synthetic effect.",
 		})
@@ -263,6 +281,33 @@ WHERE invocation.ref=$1`, stringMap(invocation, "invocationRef")).Scan(&reason, 
 	if scenario.operation == "confluence.page.update" {
 		assertPersonalServerReadRecovery(t, ctx, repository, service, workers, gateway, work[0], request, current.Credential.Ref, "confluence-page:101", map[string]any{"id": "101", "title": "Synthetic page", "version": 3, "status": "current"})
 	}
+	if mode == confluenceWorkflowApproveAfterFailure || mode == confluenceWorkflowApproveAfterCompletion {
+		if stringMap(work[0], "workMode") != "EXECUTE" || request.Generation != 1 {
+			t.Fatal("expected the first and only external write")
+		}
+		assertPersonalServerReadRecovery(t, ctx, repository, service, workers, gateway, work[0], request, current.Credential.Ref, "confluence-page:102", map[string]any{"id": "102", "title": "Synthetic workflow child", "version": 1, "status": "current"})
+		if extra, err := service.ClaimIntegrationInvocations(ctx, gateway, request.WorkloadInstance, 1); err != nil || len(extra) != 0 {
+			t.Fatal("confirmed personal write was offered again", err)
+		}
+		claims := execute(command.ClaimExecution, worker, "resume-runtime", nil, command.LeaseInput{WorkloadInstance: "synthetic-resume-runtime", Limit: 1}).RuntimeItems
+		expectedStep := "author"
+		if mode == confluenceWorkflowApproveAfterFailure {
+			expectedStep = "workflow.coordinator.exception.1"
+		}
+		var step string
+		if len(claims) != 1 || repository.pool.QueryRow(ctx, `SELECT workflow_step_key FROM control_plane.run_nodes WHERE ref=$1`, stringMap(claims[0], "nodeRef")).Scan(&step) != nil || step != expectedStep || stringMap(claims[0], "runtimeRevisionRef") == stringMap(leases[0], "runtimeRevisionRef") {
+			t.Fatalf("no fresh execution after confirmed write: step=%q claims=%d", step, len(claims))
+		}
+		if mode == confluenceWorkflowApproveAfterCompletion {
+			lease := claims[0]
+			execute(command.CompleteExecution, worker, "runtime-report", nil, withCompletionFiles(command.CompleteExecutionInput{
+				NativeSession: nativeCheckpointForClaimFixture(lease),
+				LeaseRef:      stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"),
+				Success: true, Usage: turnUsageFixture(),
+				ResultSummary: `{"schema":"kodex.workflow-result.v1","results":[{"key":"report","source":{"kind":"CURRENT_COMPLETION"}}]}`,
+			}, []completionFileFixture{workflowCaptureProgressArtifact("report.md", []byte("Создание страницы подтверждено сверкой.\n"))}))
+		}
+	}
 	retained, err := service.GetPersonalIntegrationCredential(ctx, owner, connection.Ref)
 	if err != nil || retained.State != "READY" || retained.Version != current.Version || slices.Contains(retained.VerifiedCapabilities, scenario.operation) {
 		t.Fatal("object denial poisoned key readiness or fabricated global WRITE", err)
@@ -270,6 +315,12 @@ WHERE invocation.ref=$1`, stringMap(invocation, "invocationRef")).Scan(&reason, 
 	fresh, err := service.GetRun(ctx, owner, run.Ref)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if mode == confluenceWorkflowApproveAfterCompletion {
+		if fresh.State != "SUCCEEDED" {
+			t.Fatalf("workflow did not finish after reporting the confirmed write: state=%s", fresh.State)
+		}
+		return
 	}
 	execute(command.CancelRun, owner, "cancel", &fresh.Version, command.RunCommandInput{RunRef: run.Ref})
 }

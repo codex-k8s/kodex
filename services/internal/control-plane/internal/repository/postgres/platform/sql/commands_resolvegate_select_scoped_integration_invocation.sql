@@ -19,7 +19,24 @@ WHERE i.id=$1::uuid AND i.organization_id=$2::uuid AND i.state='WAITING_APPROVAL
   AND (gate.scope_kind='PROJECT' OR (gate.scope_kind='ORGANIZATION'
        AND control_plane.owned_organization_assistant_run(gate.organization_id,r.root_run_id)))
   AND gate.root_run_id=root.id AND gate.state='OPEN'
-  AND root.state='WAITING_HUMAN' AND n.state IN ('RUNNING','SUCCEEDED')
+  AND root.state='WAITING_HUMAN' AND (n.state IN ('RUNNING','SUCCEEDED') OR (
+      n.state='QUEUED' AND n.finished_at IS NULL AND n.type='AGENT_EXECUTION'
+      AND n.run_id=r.id AND n.root_run_id=root.id AND n.organization_id=i.organization_id
+      AND r.id=root.id AND root.target_type='AGENT' AND root.workflow_version_id IS NULL
+      AND r.organization_id=i.organization_id AND i.approval_policy='HUMAN_SCOPED'
+      AND EXISTS (
+          SELECT 1 FROM control_plane.runtime_revisions revision
+          JOIN control_plane.runtime_leases expired ON expired.runtime_revision_id=revision.id
+              AND expired.organization_id=i.organization_id AND expired.run_id=r.id AND expired.node_id=n.id
+              AND expired.generation=revision.generation AND expired.input_digest=revision.input_digest
+              AND expired.state='EXPIRED' AND expired.expires_at<=clock_timestamp()
+          WHERE revision.organization_id=i.organization_id AND revision.project_id=r.project_id
+              AND revision.node_id=n.id AND revision.run_id=r.id AND revision.root_run_id=root.id
+              AND revision.session_id=r.session_id AND revision.turn_id=n.turn_id AND revision.agent_id=n.agent_id
+              AND revision.attempt=n.attempt AND revision.safe_snapshot->>'runtimeProvider'='opencode'
+              AND NOT EXISTS (SELECT 1 FROM control_plane.runtime_revisions latest
+                  WHERE latest.node_id=n.id AND latest.generation>revision.generation)
+      )))
   AND c.enabled AND ((c.credential_policy='PROJECT_SHARED' AND c.state='CONNECTED')
       OR (c.credential_policy='INITIATOR_REQUIRED' AND control_plane.integration_connection_configuration_ready(c.id)))
   AND d.enabled AND d.adapter_readiness='READY'

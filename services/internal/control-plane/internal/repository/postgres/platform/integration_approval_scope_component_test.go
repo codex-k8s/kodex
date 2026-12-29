@@ -299,13 +299,9 @@ func testScopedIntegrationApproval(t *testing.T, ctx context.Context, repository
 		t.Fatal("view-only scoped membership is missing", err)
 	}
 	viewer := resolvedTestPrincipal(t, ctx, repository, viewerInput, "control-api-gateway")
-	viewerGate, err := service.GetOwnerGate(ctx, viewer, gate.Ref)
-	if err != nil {
-		t.Fatal("view-only scoped gate read failed", err)
-	}
-	assertEffectPreview(viewerGate, false)
-	if len(viewerGate.NextActions) != 0 {
-		t.Fatal("view-only scoped gate gained decision actions")
+	viewer.Permission = "platform.query.owner-gates.get"
+	if _, err := service.GetOwnerGate(ctx, viewer, gate.Ref); !errors.Is(err, domainerrs.ErrNotFound) {
+		t.Fatal("project viewer could discover a private chat approval", err)
 	}
 	preview, ok := gate.IntegrationIntent.EffectPreview["approvalScope"].(map[string]any)
 	if !ok {
@@ -350,8 +346,11 @@ func testScopedIntegrationApproval(t *testing.T, ctx context.Context, repository
 	}
 	gateVersion := int64(1)
 	var consentSelection *command.IntegrationApprovalSelection
+	f := &workflowRecoveryRegression{t: t, ctx: ctx, pool: pool, repository: repository, service: service, owner: owner, worker: runtimeWorker, runRef: run.Run.Ref}
 	if configurable {
 		consentSelection = &command.IntegrationApprovalSelection{DurationSeconds: 600, MaxEffects: 100, Lifetime: "INITIATOR_RESOURCE"}
+	} else {
+		f.stopExpiredWorkflowWriters("scoped-before-decision", execution.RuntimeItems[0])
 	}
 	approved, err := service.Execute(ctx, command.Command{Kind: command.ResolveOwnerGate, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "scoped-approve", ExpectedVersion: &gateVersion},
@@ -365,11 +364,9 @@ func testScopedIntegrationApproval(t *testing.T, ctx context.Context, repository
 		t.Fatal("terminal scoped history revived decision actions", err)
 	}
 	assertEffectPreview(historical, true)
-	viewerHistorical, err := service.GetOwnerGate(ctx, viewer, gate.Ref)
-	if err != nil {
-		t.Fatal("view-only terminal scoped history read failed", err)
+	if _, err := service.GetOwnerGate(ctx, viewer, gate.Ref); !errors.Is(err, domainerrs.ErrNotFound) {
+		t.Fatal("project viewer could discover private chat approval history", err)
 	}
-	assertEffectPreview(viewerHistorical, false)
 	var persistedGates, leakedGates int64
 	if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE position($2 in safe_delta::text)>0)
 FROM control_plane.run_events WHERE gate_ref=$1`, gate.Ref, privatePreviewValue).Scan(&persistedGates, &leakedGates); err != nil || persistedGates < 2 || leakedGates != 0 {
@@ -426,6 +423,13 @@ FROM control_plane.outbox_events WHERE ordering_key=$1`, "run:"+run.Run.Ref, pri
 		}
 	}
 	completeFailure("scoped-first-complete", firstClaim[0])
+	if !configurable {
+		resumed := f.claims("scoped-after-decision")
+		if len(resumed) != 1 || stringMap(resumed[0], "nodeRef") != stringMap(execution.RuntimeItems[0], "nodeRef") ||
+			runtimeRevisionMapInt64(resumed[0], "generation") <= runtimeRevisionMapInt64(execution.RuntimeItems[0], "generation") {
+			t.Fatal("scoped approval did not resume the original session at a fresh generation")
+		}
+	}
 	second, err := call("scoped-second", "UPDATE", "second")
 	if err != nil || stringMap(second, "state") != "READY" || stringMap(second, "gateRef") != "" ||
 		stringMap(second, "invocationRef") == stringMap(first, "invocationRef") {

@@ -117,6 +117,24 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		t.Fatal("grant explicit workspace authority", grantErr)
 	}
 	agent = *granted.Agent
+	var waitingConnection string
+	if preMain == "gate-before-checkpoint" {
+		connection := execute(command.CreateConnection, owner, "gate-connection", command.ConnectionInput{
+			DefinitionKey: "synthetic", Name: "Workspace journal", PublicConfiguration: map[string]any{"journal": "workspace"},
+		}).Connection
+		var version int64
+		if err := pool.QueryRow(ctx, bootstrapComponentConnectIntegrationQuery, connection.Ref).Scan(&version); err != nil {
+			t.Fatal("connect synthetic workspace journal", err)
+		}
+		if _, err := service.Execute(ctx, command.Command{Kind: command.ChangeIntegrationGrant, Principal: owner,
+			Mutation: value.Mutation{IdempotencyKey: "workspace-journal-grant", ExpectedVersion: &version},
+			Payload: command.IntegrationGrantInput{ApprovalPolicy: "HUMAN_EACH_EFFECT", ConnectionRef: connection.Ref,
+				CapabilityKey: "synthetic.journal.write", AgentRef: agent.Ref, Enabled: true},
+		}); err != nil {
+			t.Fatal("grant synthetic workspace journal", err)
+		}
+		waitingConnection = connection.Ref
+	}
 	if preMain == "snapshot-exhausted" {
 		delegation, err := service.Execute(ctx, command.Command{Kind: command.ChangeAgentCapability, Principal: owner,
 			Mutation: value.Mutation{IdempotencyKey: "snapshot-delegation", ExpectedVersion: &agent.Version},
@@ -259,8 +277,8 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		testWorkspaceRestoreOwner(t, ctx, repository, service, pool, owner, worker, observer, binding, payload, target, execute, preMain)
 		return
 	}
-	if preMain == "expired-before-checkpoint" {
-		testExpiredWorkspaceWriter(t, ctx, repository, service, pool, owner, worker, observer, payload, ack, item, binding, *run, execute)
+	if preMain == "expired-before-checkpoint" || waitingConnection != "" {
+		testExpiredWorkspaceWriter(t, ctx, repository, service, pool, owner, worker, observer, payload, ack, item, binding, *run, execute, waitingConnection)
 		return
 	}
 	if preMain != "" && preMain != "snapshot-exhausted" {

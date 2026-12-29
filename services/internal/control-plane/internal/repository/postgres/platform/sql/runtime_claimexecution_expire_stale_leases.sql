@@ -31,6 +31,17 @@ WITH expired AS (
         AND ((physical.state IN ('QUEUED','RUNNING') AND root.state IN ('QUEUED','RUNNING') AND NOT EXISTS (
                 SELECT 1 FROM control_plane.workflow_versions server_version
                 WHERE server_version.id=root.workflow_version_id AND server_version.spec->>'ExecutionMode'='SERVER_DAG_V1'))
+            -- В одиночной сессии root и physical совпадают. Сохраняем очередь до
+            -- решения, не возвращая модель и не снимая блокировку предыдущего writer.
+            OR (physical.id=root.id AND root.state='WAITING_HUMAN' AND root.target_type='AGENT'
+                AND root.workflow_version_id IS NULL AND root.organization_id=$1::uuid
+                AND n.organization_id=root.organization_id AND n.root_run_id=root.id AND e.run_id=root.id
+                AND n.type='AGENT_EXECUTION' AND n.state='RUNNING' AND n.finished_at IS NULL
+                AND EXISTS (SELECT 1 FROM control_plane.owner_gates gate
+                    JOIN control_plane.integration_invocations invocation ON invocation.id=gate.integration_invocation_id
+                        AND invocation.organization_id=root.organization_id AND invocation.node_id=n.id AND invocation.run_id=root.id
+                    WHERE gate.organization_id=root.organization_id AND gate.root_run_id=root.id
+                        AND gate.state='OPEN' AND invocation.state='WAITING_APPROVAL'))
             OR (physical.state IN ('QUEUED','RUNNING','WAITING_HUMAN') AND EXISTS (SELECT 1 FROM server_nodes assigned WHERE assigned.id=n.id))
             OR control_plane.legacy_rework_execution_assigned(n.organization_id,n.id))
     RETURNING n.id,n.run_id

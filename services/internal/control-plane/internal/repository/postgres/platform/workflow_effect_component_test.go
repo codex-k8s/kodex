@@ -132,7 +132,7 @@ func TestWorkflowServerGateIsolationComponent(t *testing.T) {
 // TestWorkflowProviderInterruptionComponent останавливает модель до и после
 // решения и проверяет выдачу аренд и квитанций на границе тестовой интеграции.
 func TestWorkflowProviderInterruptionComponent(t *testing.T) {
-	for _, mode := range []string{"provider-before", "provider-after", "provider-rejected", "provider-revoked"} {
+	for _, mode := range []string{"provider-before", "provider-after", "provider-rejected", "provider-revoked", "provider-invalid"} {
 		t.Run(mode, func(t *testing.T) { runWorkflowEffectRejoinScenario(t, mode) })
 	}
 }
@@ -314,9 +314,13 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 	}
 	assertOwnerGateApprovalConsequence(t, gate, false, true)
 	stopModel := func() {
+		code := "PROVIDER_UNAVAILABLE"
+		if mode == "provider-invalid" {
+			code = "PROVIDER_TOOL_INVALID"
+		}
 		f.execute(command.CompleteExecution, "effect-interrupt-provider", nil, command.CompleteExecutionInput{
 			LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"),
-			SafeErrorCode: "PROVIDER_UNAVAILABLE", ResultSummary: "i18n:RUNTIME_PROVIDER_UNAVAILABLE",
+			SafeErrorCode: code, ResultSummary: "i18n:RUNTIME_" + code,
 		})
 	}
 	revokeGrant := func() {
@@ -344,10 +348,22 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 	}
 	gateway := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "integration-gateway", Operation: "platform.runtime.integrations.claim"}, "integration-gateway")
 	work, err := service.ClaimIntegrationInvocations(ctx, gateway, "effect-gateway", 1)
-	if mode == "provider-rejected" || mode == "provider-revoked" {
+	if mode == "provider-rejected" || mode == "provider-revoked" || mode == "provider-invalid" {
 		p := readWorkflowGateExecutionProof(t, f, origin)
 		if err != nil || len(work) != 0 || p.receipts != 0 {
 			t.Fatal("unapproved or revoked effect issued work or a receipt")
+		}
+		if mode != "provider-rejected" {
+			state, err := service.GetIntegrationInvocation(ctx, worker, stringMap(invocation, "invocationRef"))
+			if err != nil || stringMap(state, "state") != "FAILED" || stringMap(state, "safeErrorCode") != "INTEGRATION_NOT_STARTED" || stringMap(state, "effectReceiptRef") != "" {
+				t.Fatal("approved but inadmissible effect was not closed without a receipt", err)
+			}
+			if again, err := service.ClaimIntegrationInvocations(ctx, gateway, "effect-retry-denied", 1); err != nil || len(again) != 0 {
+				t.Fatal("unstarted terminal effect issued work", err)
+			}
+			if next := f.claims("effect-denied-manager"); len(next) != 1 || stringMap(next[0], "agentRef") != manager.Ref {
+				t.Fatal("denied write did not release the recovery manager")
+			}
 		}
 		return
 	}

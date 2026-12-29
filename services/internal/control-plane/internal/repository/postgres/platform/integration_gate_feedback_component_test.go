@@ -103,7 +103,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 	}
 	execute(t, command.ChangeIntegrationGrant, owner, "grant", &currentConnection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, CapabilityKey: "github.pull_request.review.create", AgentRef: agent.Ref, Enabled: true, ApprovalPolicy: "HUMAN_EACH_EFFECT"})
 	previousInvocation := ""
-	for _, decision := range []string{"APPROVE", "APPROVE_FAILED", "REJECT", "CANCEL", "CANCEL_WITH_PENDING_WRITE", "CANCEL_WITH_UNKNOWN_WRITE", "EMPTY_REJECT", "TERMINAL", "APPROVE_LONG_INLINE", "APPROVE_LARGE", "APPROVE_EARLY_ALIAS", "APPROVE_NEW_INTENT", "APPROVE_UNKNOWN_ALIAS", "EXPIRED_ALIAS"} {
+	for _, decision := range []string{"APPROVE", "APPROVE_STOPPED", "APPROVE_THEN_STOPPED", "APPROVE_THEN_COMPLETE", "APPROVE_FAILED", "REJECT", "CANCEL", "CANCEL_WITH_PENDING_WRITE", "CANCEL_WITH_UNKNOWN_WRITE", "EMPTY_REJECT", "TERMINAL", "APPROVE_LONG_INLINE", "APPROVE_LARGE", "APPROVE_EARLY_ALIAS", "APPROVE_NEW_INTENT", "APPROVE_UNKNOWN_ALIAS", "EXPIRED_ALIAS"} {
 		t.Run(decision, func(t *testing.T) {
 			run := execute(t, command.LaunchRun, owner, decision+"-run", nil, command.LaunchRunInput{ProjectRef: project.Ref, Title: "Feedback effect", Task: "Preserve canonical input", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
 			claimed := execute(t, command.ClaimExecution, worker, decision+"-origin", nil, command.LeaseInput{WorkloadInstance: "feedback-runtime", Limit: 1}).RuntimeItems
@@ -199,7 +199,17 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				execute(t, command.CompleteExecution, worker, decision+"-complete-origin", nil, command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(origin), LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"), Success: true, ResultSummary: "Waiting for owner", Usage: turnUsageFixture()})
 			}
 			early := decision == "APPROVE_EARLY_ALIAS" || decision == "APPROVE_NEW_INTENT" || decision == "APPROVE_UNKNOWN_ALIAS"
-			if !early {
+			stopped := decision == "APPROVE_STOPPED" || decision == "APPROVE_THEN_STOPPED"
+			stopRuntime := func() {
+				f := &workflowRecoveryRegression{t: t, ctx: ctx, pool: pool, repository: r, service: service, owner: owner, worker: worker, runRef: run.Ref}
+				f.stopExpiredWorkflowWriters("feedback-stopped-"+decision, origin)
+				if claims := f.claims("feedback-wait-decision-" + decision); len(claims) != 0 {
+					t.Fatal("stopped session resumed before the approved action settled")
+				}
+			}
+			if decision == "APPROVE_STOPPED" {
+				stopRuntime()
+			} else if !early && !stopped && decision != "APPROVE_THEN_COMPLETE" {
 				completeOrigin()
 			}
 			gate, err := service.GetOwnerGate(ctx, owner, stringMap(invocation, "gateRef"))
@@ -284,6 +294,11 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				t.Fatal("owner gate lost exact decision")
 			}
 			execute(t, command.ResolveOwnerGate, owner, decision+"-resolve", &gate.Version, payload)
+			if decision == "APPROVE_THEN_STOPPED" {
+				stopRuntime()
+			} else if decision == "APPROVE_THEN_COMPLETE" {
+				completeOrigin()
+			}
 			if strings.HasPrefix(decision, "CANCEL_WITH_") {
 				secondGate, err := service.GetOwnerGate(ctx, owner, stringMap(pendingWrite, "gateRef"))
 				if err != nil {
@@ -384,6 +399,22 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				}
 				execute(t, command.CompleteIntegrationInvocation, gateway, decision+"-effect", nil, completion)
 				execute(t, command.CompleteIntegrationInvocation, gateway, decision+"-effect", nil, completion)
+				if stopped {
+					if extra, err := service.ClaimIntegrationInvocations(ctx, gateway, "feedback-stopped-check", 1); err != nil || len(extra) != 0 {
+						t.Fatal("stopped session received a second external lease", err)
+					}
+					resumed := execute(t, command.ClaimExecution, worker, decision+"-resume", nil, command.LeaseInput{WorkloadInstance: "feedback-runtime", Limit: 1}).RuntimeItems
+					if len(resumed) != 1 || stringMap(resumed[0], "nodeRef") != stringMap(origin, "nodeRef") || runtimeRevisionMapInt64(resumed[0], "generation") <= runtimeRevisionMapInt64(origin, "generation") {
+						t.Fatal("stopped ordinary session did not resume at a fresh generation")
+					}
+					origin = resumed[0]
+					completeOrigin()
+					current, err := service.GetRun(ctx, owner, run.Ref)
+					if err != nil || current.State != "SUCCEEDED" {
+						t.Fatal("resumed session did not finish its original run", err)
+					}
+					return
+				}
 			} else {
 				work, err := service.ClaimIntegrationInvocations(ctx, gateway, "feedback-gateway", 1)
 				if err != nil || len(work) != 0 {
