@@ -155,7 +155,7 @@ class BetaReleaseTest(unittest.TestCase):
         self.assertEqual(snapshot.read_bytes(), selection.snapshot)
 
         # «Собрать манифест обновления» сохраняет прежние задания bootstrap.
-        # Единственное новое задание миграции выполняет три шага по порядку.
+        # Единственное новое задание применяет четыре миграции в порядке их версий.
         upgrade = release.upgrade
         old, new, *_ = bootstrap.fixture(previous.control_plane, target.control_plane)
         fields = dict(step=delivery.STEPS['prepare'], schema='С резервированием', directory=str(fixture.root))

@@ -6,8 +6,10 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
+	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/libs/go/repositorybundle"
 	"github.com/codex-k8s/kodex/libs/go/sshcompose"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
@@ -218,6 +220,20 @@ func workflowEffectSlotForProfile(profile string, step entity.WorkflowStep, depe
 	return key, nil
 }
 
+// workflowDeclaredEffectSlot resolves writes explicitly declared by a published step before matching typed result requirements.
+// workflowDeclaredEffectSlot определяет явно назначенную запись опубликованного этапа до проверки требований к типам результатов.
+func workflowDeclaredEffectSlot(step entity.WorkflowStep, definitionKey, operation, approvalPolicy string, resourceScope, canonicalInput []byte) (string, error) {
+	if definitionKey == "synthetic" {
+		if operation != "synthetic.journal.write" || approvalPolicy != string(integrationpackage.ApprovalHumanEachEffect) || !slices.Contains(step.RequiredCapabilityKeys, operation) {
+			return "", errs.ErrForbidden
+		}
+		// Reusing the slot makes a changed payload or grant conflict with the original intent.
+		// Один слот не позволяет выдать изменённые аргументы или разрешение за новое действие.
+		return operation, nil
+	}
+	return workflowConfluenceSlot(step, definitionKey, operation, approvalPolicy, resourceScope, canonicalInput)
+}
+
 // admitWorkflowEffectTx admits only published SERVER writes and rejoins a previous known success without creating any native work.
 // admitWorkflowEffectTx допускает только published SERVER WRITE и повторно читает прежний успех без новой native работы.
 func (repository *Repository) admitWorkflowEffectTx(ctx context.Context, tx pgx.Tx, current scope, rootID string, input map[string]string, definitionKey, operation, grantRef string, grantVersion int64, definitionDigest, scopeDigest, approvalPolicy string, resourceScope, canonicalInput, semanticInput []byte) (*workflowEffectAdmission, map[string]any, error) {
@@ -246,7 +262,7 @@ func (repository *Repository) admitWorkflowEffectTx(ctx context.Context, tx pgx.
 	if decodeStrict(rawStep, &step) != nil || decodeStrict(rawInputs, &dependencies) != nil || decodeStrict(rawIntents, &intents) != nil || decodeStrict(rawRejoins, &rejoins) != nil || len(intents) > limit || rejoinCount > limit {
 		return nil, nil, errs.ErrConflict
 	}
-	intent.ResultKey, err = workflowConfluenceSlot(step, definitionKey, operation, approvalPolicy, resourceScope, canonicalInput)
+	intent.ResultKey, err = workflowDeclaredEffectSlot(step, definitionKey, operation, approvalPolicy, resourceScope, canonicalInput)
 	if err == nil && intent.ResultKey == "" {
 		intent.ResultKey, err = workflowEffectSlotForProfile(evidenceProfile, step, dependencies, operation, resourceScope, canonicalInput)
 	}
