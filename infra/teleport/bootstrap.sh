@@ -53,6 +53,13 @@ case "$mode" in inventory|preflight|apply|readback) ;; *) fail 'mode is invalid'
 [[ -z "$checkpoint" || ( "$mode" != inventory && "$require_review" == true ) ]] || fail 'invalid route checkpoint mode'
 [[ -n "$context" && "$(kubectl config current-context)" == "$context" ]] ||
   fail 'Kubernetes context mismatch'
+# Helm должен проверять ту же цель и личность, что и kubectl.
+unset -v "${!HELM_KUBE@}" HELM_DRIVER_SQL_CONNECTION_STRING
+export HELM_KUBECONTEXT="$context"
+case "${HELM_DRIVER:-secret}" in
+  secret|secrets|configmap|configmaps) ;;
+  *) fail 'unsupported Helm storage requires separate review' ;;
+esac
 [[ "${context,,}" != *prod* && "${context,,}" != *production* ]] ||
   fail 'production context is forbidden'
 for dns_name in "$host" "$ingress_class" "$cluster_issuer"; do
@@ -83,7 +90,7 @@ done
 
 # В Helm 4 список без фильтров состояния охватывает все статусы. Helm 3
 # при том же вызове может скрыть незавершённый или удалённый выпуск.
-helm_version=$(helm version --short) || fail 'Helm 4 version check failed'
+helm_version=$(helm version --short 2>/dev/null) || fail 'Helm 4 version check failed'
 [[ "$helm_version" =~ ^v4\.[0-9]+\.[0-9]+(\+[A-Za-z0-9.-]+)?$ ]] || fail 'Helm 4 is required'
 
 script_directory=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -117,7 +124,7 @@ if [[ -n "$reviewed" ]]; then
 fi
 
 route_inventory() {
-  local completeness=${1:-partial} inventory object value uid revision managers previous index=0
+  local completeness=${1:-partial} inventory object value uid revision managers previous history index=0
   [[ "$(kubectl config current-context)" == "$context" ]] || fail 'Kubernetes context changed'
   inventory=""
   rows=""
@@ -147,8 +154,13 @@ route_inventory() {
       [[ " $managers " != *' retiring '* && " $managers " != *' helm '* ]] ||
         fail 'retiring or Helm-owned route object requires separate review'
       if [[ "$object" == namespace/teleport ]]; then
-        helm --namespace "$namespace" list --filter '^teleport$' -o json |
+        helm --namespace "$namespace" list --filter '^teleport$' -o json 2>/dev/null |
           jq -e '. == []' >/dev/null || fail 'existing Helm release requires separate review'
+        # Helm пропускает повреждённые записи и читает только одно хранилище.
+        # Для обоих хранилищ достаточно наличия имени записи этого выпуска.
+        history=$(kubectl -n "$namespace" get secrets,configmaps -l owner=helm,name=teleport -o name 2>/dev/null) ||
+          fail 'Helm release inventory unavailable'
+        [[ -z "$history" ]] || fail 'existing Helm release requires separate review'
         kubectl -n "$namespace" get deployment,statefulset,service,ingress -l app.kubernetes.io/instance=teleport -o json |
           jq -e '.items == []' >/dev/null || fail 'legacy Teleport objects require separate review'
       fi

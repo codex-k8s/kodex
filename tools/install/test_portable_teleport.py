@@ -34,6 +34,9 @@ class TeleportFixture(DesktopFixture):
         mode = command[2]
         name = "host" if command[0].endswith("bootstrap-host.sh") else "route"
         self.assertIn("--new-host-only" if name == "host" else "--preserve-existing", command)
+        if mode == "inventory":
+            self.assertEqual(name, "route")
+            return (self.inventory + "\n").encode()
         if mode == "preflight":
             inventory = (f"Kodex Teleport route baseline: -,-,-,-,-,-,-,-,-,- {'a'*64} 0\n"
                          f"Kodex Teleport route identity: {self.inventory}\n") if name == "route" else ""
@@ -210,13 +213,15 @@ class RouteShellTest(TeleportFixture):
         self.tool("tools/dev/preflight-public-hosts.sh", 'echo challenge >>"$SEEN"; exit "${ACME_EXIT:-91}"')
         for tool in ("openssl", "curl", "yq"):
             self.tool(tool, "exit 0")
-        self.tool("helm", '''case "$*" in
+        self.tool("helm", '''[[ "$HELM_KUBECONTEXT" == default && -z "${HELM_KUBEAPISERVER:-}" ]] || exit 81
+case "$*" in
   "version --short") echo "${HELM_VERSION:-v4.2.4+g1234567}"; exit "${VERSION_EXIT:-0}" ;;
   "--namespace teleport list --filter ^teleport$ -o json") echo "$RELEASE"; exit "${HELM_EXIT:-0}" ;;
   *) echo forbidden-helm >>"$SEEN"; exit 80 ;;
 esac''')
         self.tool("kubectl", '''case "$*" in
   "config current-context") echo default ;;
+  *"get secrets,configmaps -l owner=helm,name=teleport -o name") echo "${HISTORY:-}"; exit "${HISTORY_EXIT:-0}" ;;
   *"get deployment,statefulset,service,ingress "*) echo "$LEGACY" ;;
   *"get namespace/teleport "*)
     if [[ -s "$SEEN" ]]; then
@@ -276,6 +281,7 @@ esac''')
 
     def test_direct_command_preserves_helm_and_foreign_objects_before_challenge(self):
         for case in (dict(RELEASE='[{"name":"teleport"}]'), dict(HELM_EXIT="1"),
+                     dict(HISTORY="secret/sh.helm.release.v1.teleport.v1"), dict(HISTORY_EXIT="1"),
                      dict(LEGACY='{"items":[{}]}'), dict(MANAGER="unknown"),
                      dict(MANAGER="route helm"), dict(MANAGER="route retiring")):
             for mode in ("inventory", "preflight", "apply"):
@@ -311,6 +317,7 @@ echo '{"auth":{"type":"github"}}'""")
 if [[ "$1" == -n ]]; then shift 2; fi
 case "$*" in
   "config current-context") echo default ;;
+  "get secrets,configmaps -l owner=helm,name=teleport -o name") echo "${HISTORY:-}"; exit "${HISTORY_EXIT:-0}" ;;
   "get deployment,statefulset,service,ingress "*) echo "$LEGACY" ;;
   "get "*" --show-managed-fields=true "*)
     kind=${2%%/*}
@@ -460,6 +467,39 @@ esac''')
             self.assertIn("подтвердил", panel.execute("readback", self.fields))
             self.assertEqual(self.log.read_text().splitlines(), writes)
 
+    def test_wizard_checks_history_before_host_and_continuation(self):
+        self.overrides = {}
+        self.route_calls = []
+        resume = self.fields | dict(step=panel.STEPS["resume"])
+        root = self.window()
+        with self.host():
+            plan = panel.execute("review", self.fields)
+            self.overrides = dict(REVISION="2")
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("apply", self.fields, plan)
+            self.overrides = dict(HISTORY="configmap/sh.helm.release.v1.teleport.v1")
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("apply", self.fields, plan)
+            self.assertFalse(any("apply" in cmd for cmd in self.calls))
+            self.overrides = {}
+            self.failure = True
+            with self.assertRaises(TimeoutError):
+                panel.execute("apply", self.fields, plan)
+            for fields in (self.fields, resume):
+                ui = panel.TeleportPanel(root)
+                for name, value in fields.items():
+                    ui.values[name].set(value)
+                self.overrides = dict(RELEASE='[{"name":"teleport"}]')
+                self.route_calls.clear()
+                ui.action_buttons["review"].invoke()
+                self.idle(ui)
+                self.assertIsNone(ui.approved)
+                self.assertEqual(self.route_calls, [("inventory", 1)])
+                ui.close()
+            self.assertEqual(len([cmd for cmd in self.calls if "apply" in cmd]), 1)
+            self.assertIn("подтвердил", panel.execute("readback", self.fields))
+            self.assertFalse(self.log.exists())
+
     def test_preexisting_route_does_not_confirm_partial_update_or_accept_changed_remainder(self):
         self.route_tools()
         self.assertEqual(self.call("apply", direct=True, ACME_EXIT="0").returncode, 0)
@@ -523,6 +563,12 @@ esac''')
             self.assertNotIn("подтвердил", ui.status.get())
             with self.assertRaises(panel.wizard.Rejected):
                 panel.execute("apply", self.fields, original)
+            for case in (dict(HISTORY="configmap/sh.helm.release.v1.teleport.v1"), dict(HISTORY_EXIT="1")):
+                self.overrides = case
+                click("review")
+                self.assertIsNone(ui.approved)
+                self.assertEqual(self.route_calls[-1], ("preflight", 1))
+                self.assertEqual(self.log.read_text().splitlines(), partial)
             for case in (dict(RELEASE='[{"name":"teleport"}]'), dict(FOREIGN="service/teleport-host"),
                          dict(MISSING="service/teleport-host"), dict(MISSING="secret/teleport-host-internal-ca")):
                 self.overrides = case

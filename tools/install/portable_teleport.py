@@ -86,6 +86,9 @@ def bootstrap(kind, config, mode, args):
     raw = invoke([str(wizard.ROOT / "infra/teleport" / file), "--mode", mode, *args], 1200,
                  kubeconfig=config["kubeconfig"])
     lines = raw.decode().strip().splitlines()
+    if kind == "route" and mode == "inventory":
+        check(len(lines) == 1 and wizard.HEX.fullmatch(lines[0]))
+        return lines[0]
     suffix = "preflight completed" if mode == "preflight" else "bootstrap completed: " + mode
     check(lines[-1] == f"Kodex Teleport {kind} {suffix}")
     if kind == "host" and mode == "preflight" and "--resume-host" in args:
@@ -131,6 +134,8 @@ def server(step, action, fields, folder, approved):
         owner = [*common, "--new-host-only", "--kube-cluster-name", "kodex-dev", "--kubeconfig", config["kubeconfig"],
                  "--ssh-login", LOGIN, "--github-organization", org, "--github-team", team,
                  "--github-client-id-file", str(files[0]), "--github-client-secret-file", str(files[1])]
+        inventory_args = [*common, "--preserve-existing", "--context", config["context"], "--backend-ca-file", str(CA),
+                          "--ingress-class", "traefik", "--cluster-issuer", "letsencrypt-production"]
         route = []
         message = "Проверены служба Teleport, учётная запись, роль GitHub, кластер и сертификат узла."
         change = ("Будут созданы служба от root, сертификат и пользователь kodex-teleport с заблокированным паролем. "
@@ -139,9 +144,7 @@ def server(step, action, fields, folder, approved):
             ipv4 = address_list(fields["ipv4"], 4)
             ipv6 = address_list(fields["ipv6"], 6) if fields["ipv6"] else ""
             check_dns(host, ipv4, ipv6)
-            route = [*common, "--preserve-existing", "--context", config["context"], "--backend-ca-file", str(CA),
-                     "--ingress-class", "traefik", "--cluster-issuer", "letsencrypt-production",
-                     "--allowed-ipv4-addresses", ipv4, "--allowed-ipv6-addresses", ipv6]
+            route = [*inventory_args, "--allowed-ipv4-addresses", ipv4, "--allowed-ipv6-addresses", ipv6]
             change = (f"Публичный HTTPS, сертификат, маршрут Traefik и роль диагностики Kubernetes для {GROUP}. "
                       f"Адреса {ipv4} {ipv6}. Сохраняется прежний выпуск. Проверка ACME создаст временные объекты "
                       "в kodex-acme-preflight и передаст имя сервера в letsdebug.net, check-host.net и при необходимости tcpdata.com.")
@@ -173,11 +176,21 @@ def server(step, action, fields, folder, approved):
                 reconcile(folder, scope, original, "VERIFIED", readback(checkpoint), evidence=evidence)
                 return message + "\n" + receipt(folder, scope, STEPS)
 
+        # Как в remote-dev.sh, до настройки хоста нужна опись даже без сертификата.
+        # Она связывает подтверждение с маршрутом, сохраняя адрес прежнего журнала.
+        def host_inventory():
+            return bootstrap("route", config, "inventory", inventory_args)
+
+        def validate_host():
+            check(route_hash == host_inventory())
+            check_target()
+
         if step == "resume":
             with wizard.lock_directory(folder):
                 previous = prior(folder, scope)
                 check(previous and previous["action"] == original and previous["state"] in UNRESOLVED)
                 check_target()
+                route_hash = host_inventory()
                 attempt = previous["attempt"]
                 continuation = [*owner, "--host-attempt", attempt, "--resume-host"]
                 stage, seal = bootstrap("host", config, "preflight", continuation)
@@ -186,16 +199,20 @@ def server(step, action, fields, folder, approved):
                              "создать роль доступа", "подключить команду GitHub")
                 details = (f"{host} · {org}/{team}\nКластер {uid} · исходники {revision}\n"
                            f"Продолжение попытки {attempt}. Осталось " + ", ".join(remaining[stage:]) +
-                           ". Прежние шаги не заменяются. После подключения команда получит доступ к узлу.")
-                review = Review(step, details, (folder, identity, scope, pins, files, attempt, stage, seal))
+                           ". Прежние шаги не заменяются. После подключения команда получит доступ к узлу."
+                           f"\nОпись маршрута {route_hash}")
+                review = Review(step, details, (folder, identity, scope, pins, files, attempt, stage, seal, route_hash))
                 if action == "review":
                     return review
                 check(approved == review)
-                check_target()
+                validate_host()
                 bootstrap("host", config, "apply", [*continuation, "--reviewed-host-sha256", seal])
                 check(reconcile(folder, scope, original, "VERIFIED", readback()))
                 return message + "\n" + receipt(folder, scope, STEPS)
 
+        route_hash = None if route else host_inventory()
+        if route_hash:
+            change += "\nОпись маршрута " + route_hash
         bootstrap("host", config, "readback" if route else "preflight", owner)
         # Отпечаток разрешает только запись. Сверка после неё читает новую опись.
         evidence = None
@@ -227,7 +244,7 @@ def server(step, action, fields, folder, approved):
                 evidence = digest([str(scope), identity, plan])
                 change += "\nОпись до публикации " + plan["inventory"]
         review = Review(step, f"{host} · {org}/{team}\nКластер {uid} · исходники {revision}\n{change}",
-                        (folder, identity, scope, pins, files, plan))
+                        (folder, identity, scope, pins, files, plan if route else route_hash))
         if action == "review":
             return review
 
@@ -249,7 +266,7 @@ def server(step, action, fields, folder, approved):
             readback(checkpoint)
             return message
 
-        return perform(folder, scope, review, approved, apply, validate=check_target,
+        return perform(folder, scope, review, approved, apply, validate=check_target if route else validate_host,
                        prepare=prepare if route else None, evidence=evidence)
 
 

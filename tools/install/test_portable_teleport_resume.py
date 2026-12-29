@@ -12,6 +12,34 @@ from test_portable_teleport import TeleportFixture
 class ResumeTest(TeleportFixture):
     phase = 1
 
+    def test_inventory_must_still_match_after_host_preflight(self):
+        invoke = self.fake
+        changed = False
+
+        def mutate(command, *args, **kwargs):
+            nonlocal changed
+            result = invoke(command, *args, **kwargs)
+            if "preflight" in command:
+                changed = True
+            if "inventory" in command and changed:
+                return ("a" * 64 + "\n").encode()
+            return result
+
+        resume = self.fields | dict(step=panel.STEPS["resume"])
+        for fields, expected in ((self.fields, 0), (resume, 1)):
+            with self.host():
+                plan = panel.execute("review", fields)
+            changed = False
+            with patch.object(self, "fake", side_effect=mutate), self.host(), self.assertRaises(panel.wizard.Rejected):
+                panel.execute("apply", fields, plan)
+            self.assertTrue(changed)
+            self.assertEqual(len([c for c in self.calls if "apply" in c]), expected)
+            if not expected:
+                self.failure = True
+                with self.host(), self.assertRaises(TimeoutError):
+                    panel.execute("apply", fields, plan)
+                self.failure = False
+
     def fake(self, command, *args, **kwargs):
         if "--resume-host" in command and "preflight" in command:
             self.calls.append(command)
@@ -382,7 +410,7 @@ esac''')
 
     def test_gui_recovers_the_real_shell_attempt_in_the_same_journal(self):
         def run(command, *args, **kwargs):
-            if command[0] == "git":
+            if command[0] == "git" or "inventory" in command:
                 return super(HostFixture, self).fake(command, *args, **kwargs)
             self.assertIn("--new-host-only", command)
             self.assertTrue(command[0].endswith("/bootstrap-host.sh"))
