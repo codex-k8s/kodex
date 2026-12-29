@@ -6,9 +6,18 @@ import { describe, expect, it, vi } from "vitest";
 
 import { i18n } from "@/app/i18n";
 import RunTranscript from "@/features/runs/RunTranscript.vue";
-import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  Artifact,
+  RunEvent,
+  RunNode,
+} from "@/shared/api/generated/openapi/types.gen";
+import {
+  runActivityFixture,
+  runActivityNodeFixture,
+} from "@/test-utils/run-activity-fixture";
 import { chatAgentAvatarLookup } from "@/shared/lib/avatar";
 import {
+  buildRunTranscriptItems,
   executionKey,
   type RunActivityItem,
 } from "@/features/runs/run-activity";
@@ -2057,6 +2066,143 @@ describe("RunTranscript: компактная работа", () => {
     turnNumber: 1,
     attempt: 1,
   };
+  const timeout = "Истекло время выполнения запуска";
+  function timeoutEvents(): RunEvent[] {
+    const finishedAt = "2026-12-29T19:28:37.334291Z";
+    const run = {
+      ...runActivityFixture({
+        activitySummary: timeout,
+        lastEventSequence: 18,
+      }),
+      version: 4,
+      state: "FAILED" as const,
+      safeErrorCode: "RUNTIME_TIMEOUT",
+      finishedAt,
+    };
+    const nodes = [
+      ["AGENT_EXECUTION", "Подготовить черновик", "FAILED"],
+      ["ROOT_PROCESS", "Учебный процесс", "FAILED"],
+      ["AGENT_EXECUTION", "Выдать отчёт", "CANCELLED"],
+    ] as const;
+    return [14, 15, 16, 17, 18].map((sequence, index) => {
+      const step = nodes[index];
+      const node: RunNode | undefined = step && {
+        ...runActivityNodeFixture(index === 0 ? "run_child" : run.ref),
+        ref: "nod_" + String(sequence),
+        type: step[0],
+        displayName: step[1],
+        state: step[2],
+        safeErrorCode: run.safeErrorCode,
+        finishedAt,
+      };
+      return {
+        ref: "evt_" + String(sequence),
+        runRef: run.ref,
+        sequence,
+        graphRevision: sequence + 3,
+        run: {
+          ...run,
+          graphRevision: sequence + 3,
+          lastEventSequence: sequence,
+        },
+        summary: timeout,
+        messageKind: "STATE",
+        runState: "FAILED",
+        type: node ? "NODE_STATE_CHANGED" : "RUN_STATE_CHANGED",
+        nodeRef: node?.ref,
+        nodeState: node?.state,
+        node,
+        execution:
+          node?.state === "FAILED"
+            ? { ...execution, nodeRef: node.ref, runRef: node.runRef }
+            : undefined,
+        occurredAt: new Date(
+          Date.parse(finishedAt) + 100 * index,
+        ).toISOString(),
+      };
+    });
+  }
+  function renderFailure(events: RunEvent[], debug = false) {
+    const items = buildRunTranscriptItems(events, { platform: "Kodex" });
+    return renderToString(
+      createSSRApp({
+        render: () =>
+          h(RunTranscript, {
+            items,
+            conversation: true,
+            workflow: true,
+            chronological: true,
+            debug,
+          }),
+      }).use(i18n),
+    );
+  }
+  it("оставляет одну причину тайм-аута и раскрывает статусы трёх узлов, включая отменённый без исполнителя", async () => {
+    const events = timeoutEvents();
+    const html = await renderFailure(events);
+    expect(html.split(timeout).length - 1).toBe(1);
+    const details = html.match(
+      /<details class="run-transcript__failure-nodes"[^>]*>([\s\S]*?)<\/details>/u,
+    )?.[1];
+    expect(details).toContain("Затронутые узлы (3)");
+    expect(details).toMatch(/Подготовить черновик.*Ошибка/u);
+    expect(details).toMatch(/Учебный процесс.*Ошибка/u);
+    expect(details).toMatch(/Выдать отчёт.*Отменён/u);
+    const debug = await renderFailure(events, true);
+    expect(debug).not.toContain("run-transcript__failure-nodes");
+    expect(debug.match(/class="run-activity-item__content"/gu)).toHaveLength(5);
+  });
+  it("не объединяет разные причины, редакции, независимые отказы или разрыв истории", async () => {
+    const events = timeoutEvents();
+    const [, root, dependent] = events;
+    if (!root?.node || !dependent?.node) throw new Error("Missing test nodes");
+    for (const change of [
+      { summary: "Иная причина" },
+      { runRef: "run_other", run: { ...root.run, ref: "run_other" } },
+      { run: { ...root.run, version: 5 } },
+      {
+        run: {
+          ...root.run,
+          finishedAt: "2026-12-29T19:28:37.334292Z",
+        },
+      },
+      {
+        run: {
+          ...root.run,
+          safeErrorCode: "PROVIDER_UNAVAILABLE",
+        },
+      },
+      {
+        node: {
+          ...root.node,
+          safeErrorCode: "PROVIDER_UNAVAILABLE",
+        },
+      },
+      { messageKind: "FINAL_MESSAGE" },
+      { progress: "Отдельное пояснение" },
+      { sequence: 34 },
+      { graphRevision: 34 },
+    ] satisfies Partial<RunEvent>[]) {
+      const html = await renderFailure(
+        events.map((event) =>
+          event === root ? { ...event, ...change } : event,
+        ),
+      );
+      expect(html).not.toContain("run-transcript__failure-nodes");
+      expect(html.match(/class="run-activity-item__content"/gu)).toHaveLength(
+        5,
+      );
+    }
+    const secondFailure: RunEvent = {
+      ...dependent,
+      nodeState: "FAILED",
+      node: { ...dependent.node, state: "FAILED" },
+    };
+    const html = await renderFailure(
+      events.map((event) => (event === dependent ? secondFailure : event)),
+    );
+    expect(html.split(timeout).length - 1).toBe(5);
+  });
   function progress(
     id: string,
     changes: Partial<RunActivityItem> = {},

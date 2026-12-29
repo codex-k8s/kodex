@@ -27,6 +27,7 @@ import {
   configurationCatalogKinds,
 } from "./configuration-catalog-activity";
 import { isServiceArtifact } from "./run-artifacts";
+import { groupFailureCascades } from "./run-failure-cascade";
 
 import {
   ArrowDown,
@@ -888,7 +889,7 @@ const sections = computed(() =>
       items: (typeof displayItems.value)[number][];
       tools: boolean;
     }[] = [];
-    const entries = props.chronological
+    const ordered = props.chronological
       ? [...displayItems.value].sort(
           (left, right) =>
             Date.parse(left.occurredAt) - Date.parse(right.occurredAt) ||
@@ -896,6 +897,10 @@ const sections = computed(() =>
             left.id.localeCompare(right.id),
         )
       : displayItems.value.filter((entry) => entry.historical === historical);
+    const entries =
+      props.conversation && !props.debug
+        ? groupFailureCascades(ordered)
+        : ordered;
     for (const item of entries) {
       const last = groups.at(-1);
       if (
@@ -2000,6 +2005,27 @@ function time(value: string): string {
                       :content="item.summary ?? ''"
                       class="run-activity-item__message"
                     />
+                    <details
+                      v-if="item.affectedNodes"
+                      class="run-transcript__failure-nodes"
+                    >
+                      <summary>
+                        {{
+                          $t("runs.affectedNodes", {
+                            count: item.affectedNodes.length,
+                          })
+                        }}
+                      </summary>
+                      <ol>
+                        <li v-for="node in item.affectedNodes" :key="node.ref">
+                          {{
+                            node.displayName ||
+                            $t(`runs.nodeTypes.${node.type}`)
+                          }}
+                          <StatusBadge :state="node.state" />
+                        </li>
+                      </ol>
+                    </details>
                     <div
                       v-if="item.requestFailures?.length"
                       class="model-request-failure"
@@ -2517,15 +2543,20 @@ small {
   cursor: pointer;
   line-height: 32px;
 }
-.run-transcript__service-history {
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 0.75rem;
+.run-transcript__failure-nodes {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
 }
+.run-transcript__failure-nodes ol,
 .run-transcript__service-history ol {
   display: grid;
   gap: 4px;
   padding-left: 18px;
+}
+.run-transcript__service-history {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.75rem;
 }
 .run-transcript__tool-group {
   box-sizing: border-box;

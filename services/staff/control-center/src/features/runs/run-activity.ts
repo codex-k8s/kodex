@@ -1,5 +1,10 @@
 import { preparationProgressKey } from "./runtime-text";
 import {
+  failureTransition,
+  type AffectedNode,
+  type FailureTransition,
+} from "./run-failure-cascade";
+import {
   validModelMeasurement,
   validModelRequestStatus,
 } from "@/shared/api/model-measurement";
@@ -25,6 +30,8 @@ export type PresentedRunEvent = RunEvent & {
 };
 
 export interface RunActivityItem {
+  failureTransition?: FailureTransition;
+  affectedNodes?: readonly AffectedNode[];
   graphFailure?: { runRef: string; version: number; code?: string };
   modelRequestStatus?: RunEvent["modelRequestStatus"];
   modelMeasurement?: RunEvent["modelMeasurement"];
@@ -831,6 +838,7 @@ export function buildRunTranscriptItems(
       revision,
       historical: !scope,
       eventType: event.type,
+      failureTransition: failureTransition(event),
       childInstruction:
         event.actor?.kind === "AGENT" &&
         event.messageKind === "USER_MESSAGE" &&

@@ -3506,6 +3506,7 @@ const ru = {
       confirming: "срок истёк, ждём подтверждения",
     },
     serviceProgress: "Этапы выполнения: {count}",
+    affectedNodes: "Затронутые узлы ({count})",
     transcriptTurn: "Ход {turn} · попытка {attempt}",
     messagePhases: {
       USER: "Задание",
@@ -10101,6 +10102,7 @@ const en = {
       confirming: "deadline reached, awaiting confirmation",
     },
     serviceProgress: "Execution steps: {count}",
+    affectedNodes: "Affected nodes ({count})",
     transcriptTurn: "Turn {turn} · attempt {attempt}",
     messagePhases: { USER: "Task", COMMENTARY: "Progress", FINAL: "Answer" },
     runtimeProgress: {
