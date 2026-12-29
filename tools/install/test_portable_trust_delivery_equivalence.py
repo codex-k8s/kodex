@@ -52,17 +52,23 @@ if "watch" in fixture:
     if a == ["logs","job/"+job,"-n",ns,"-c","migrate"]:
         from datetime import datetime, timezone
         emit(dict(version=1,observedAt=datetime.now(timezone.utc).isoformat()))
-    if a[:-1] == ["patch","deployment",d["metadata"]["name"],"-n",ns,"--type=json","-p"]:
+    if a[:-1] == ["patch","deployment",d["metadata"]["name"],"-n",ns,"--type=json","--patch-file"]:
         permission()
-        if patch.exists() or json.loads(a[-1]) != [
+        path=Path(a[-1])
+        if (path.stat().st_mode & 0o777 != 0o600 or path.stat().st_nlink != 1
+                or path.parent.stat().st_mode & 0o777 != 0o700):
+            fail()
+        if patch.exists() or json.loads(path.read_bytes()) != [
             dict(op="test",path="/metadata/uid",value=d["metadata"]["uid"]),
             dict(op="test",path="/metadata/resourceVersion",value=d["metadata"]["resourceVersion"]),
             dict(op="test",path="/spec",value=d["spec"]),
             dict(op="replace",path="/spec",value=fixture["after"]),
         ]:
             fail()
-        patch.write_text(a[-1])
+        (root/"temporary").write_text(str(path.parent))
+        patch.write_bytes(path.read_bytes())
         if mode == "lost":
+            print("private-diagnostic", file=sys.stderr)
             sys.exit(7)
         emit("patched")
     if patch.exists():
@@ -285,6 +291,8 @@ class DeliveryEquivalence(DesktopPair, unittest.TestCase):
             self.fill("Имя задания проверки свежести", WATCH)
 
     def sidecar_journal(self, path, plan):
+        self.assertFalse(Path((BASE / "temporary").read_text()).exists())
+        self.safe(path.read_text())
         rows = [json.loads(row) for row in path.read_text().splitlines()]
         self.assertEqual([row["status"] for row in rows], ["INTENT", "UNKNOWN"])
         for row in rows:

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {existsSync,mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -49,11 +49,21 @@ let out;if(a[0]==='config')out='default';
 else if(a[0]==='get'&&a[1]==='deployments,replicasets,pods')out=JSON.stringify({items:[s.listed,s.pod]});
 else if(a[0]==='get'&&a[1]==='pod'&&a[2]===s.pod.metadata.name)out=JSON.stringify(s.pod);
 else if(a[0]==='get'){if(a[1]==='namespace')out=JSON.stringify({metadata:{uid:'namespace',labels:{'kodex.dev/environment':'staging'}}});else if(a[1]==='configmap')out=JSON.stringify(s.registry);else if(a[1]==='deployment')out=JSON.stringify(a[2]==='internal-rpc-authority-publisher'?s.publisher:s.deployment);else process.exit(81);}
-else if(a[0]==='patch'){const patch=JSON.parse(a[a.indexOf('-p')+1]);for(const t of patch.filter(x=>x.op==='test')){const actual=t.path.split('/').slice(1).reduce((x,k)=>x[k],s.deployment);if(JSON.stringify(actual)!==JSON.stringify(t.value))process.exit(82);}s.deployment.spec=patch.at(-1).value;s.deployment.metadata.resourceVersion='5';s.patches++;fs.writeFileSync(p,JSON.stringify(s));process.exit(83);}else process.exit(84);process.stdout.write(out);
+else if(a[0]==='patch'){
+ const path=require('node:path'),file=a.at(-1),folder=path.dirname(file);
+ if(a.at(-2)!=='--patch-file'||a.includes('-p')||a.some(arg=>arg.includes('internal-rpc-authority-issuer')))process.exit(95);
+ const entry=fs.lstatSync(file),parent=fs.lstatSync(folder);
+ if(!entry.isFile()||entry.nlink!==1||(entry.mode&0o777)!==0o600||!parent.isDirectory()||(parent.mode&0o777)!==0o700)process.exit(96);
+ s.patchFolder=folder;
+ const patch=JSON.parse(fs.readFileSync(file,'utf8'));
+ process.stderr.write('private-kubectl-diagnostic');
+ for(const t of patch.filter(x=>x.op==='test')){const actual=t.path.split('/').slice(1).reduce((x,k)=>x[k],s.deployment);if(JSON.stringify(actual)!==JSON.stringify(t.value))process.exit(82);}s.deployment.spec=patch.at(-1).value;s.deployment.metadata.resourceVersion='5';s.patches++;fs.writeFileSync(p,JSON.stringify(s));process.exit(83);}else process.exit(84);process.stdout.write(out);
 `,{mode:0o755});
   const cli=(...args)=>spawnSync(process.execPath,[fileURLToPath(new URL('./authority-reader-recovery.mjs',import.meta.url)),...args,'--context','default'],{encoding:'utf8',env:{...process.env,PATH:bin+':'+process.env.PATH,READER_TEST_STATE:stateFile},timeout:30000});
   let r=cli('plan','--manifest',join(dir,'manifest.json'),'--rotation-plan',join(dir,'rotation.json'),'--capability',join(dir,'capability.json'),'--output',plan);assert.equal(r.status,0,r.stderr);
   r=cli('apply','--plan',plan,'--evidence',evidence,'--confirm','RECOVER-STAGING-AUTHORITY-READERS');assert.equal(r.status,0,r.stderr);assert.equal(JSON.parse(r.stdout).targets[0].state,'AFTER');assert.equal(JSON.parse(r.stdout).targets[0].binariesVerified,false);
+  assert.equal(existsSync(JSON.parse(readFileSync(stateFile)).patchFolder),false);
+  assert.doesNotMatch(r.stdout+r.stderr+readFileSync(evidence,'utf8'),/private-kubectl-diagnostic/);
   assert.equal(JSON.parse(readFileSync(stateFile)).patches,1);assert.deepEqual(readFileSync(evidence,'utf8').trim().split('\n').map(l=>JSON.parse(l).status),['INTENT','TARGET_INTENT','UNKNOWN','APPLIED']);
   r=cli('observe','--plan',plan,'--evidence',evidence);assert.equal(r.status,0,r.stderr);assert.equal(JSON.parse(readFileSync(stateFile)).patches,1);
   r=cli('apply','--plan',plan,'--evidence',evidence,'--confirm','RECOVER-STAGING-AUTHORITY-READERS');assert.equal(r.status,1);assert.equal(JSON.parse(readFileSync(stateFile)).patches,1);

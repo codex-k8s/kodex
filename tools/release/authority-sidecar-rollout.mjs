@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, openSync, writeSync, fsyncSync, closeSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fingerprint } from './scoped-release.mjs';
+import { fingerprint, withPrivatePatchFile } from './scoped-release.mjs';
 import {workloadPods} from '../dev/component-manifest.mjs';
 import { inspectSource } from './application-source.mjs';
 
@@ -179,7 +179,7 @@ async function main(args) {
    const patch=command==='rollback'?rollbackSidecars(current,target):[{op:'test',path:'/metadata/uid',value:target.uid},{op:'test',path:'/metadata/resourceVersion',value:target.resourceVersion},{op:'test',path:'/spec',value:target.before},{op:'replace',path:'/spec',value:target.after}];
    if(command==='apply')requireValue(current.metadata.uid===target.uid&&current.metadata.resourceVersion===target.resourceVersion&&fingerprint(current.spec)===fingerprint(target.before),'SIDECAR_PLAN_DRIFT');
    evidence({status:'INTENT',operation:command,target:target.name});
-   try{kube('patch','deployment',target.name,'-n',namespace,'--type=json','-p',JSON.stringify(patch));}catch{evidence({status:'UNKNOWN',operation:command,target:target.name});}
+   try{withPrivatePatchFile(patch,path=>kube('patch','deployment',target.name,'-n',namespace,'--type=json','--patch-file',path));}catch{evidence({status:'UNKNOWN',operation:command,target:target.name});}
    const changed=get('deployment',target.name),expected=command==='rollback'?target.before:target.after;
    requireValue(changed.metadata.uid===target.uid&&fingerprint(changed.spec)===fingerprint(expected),'SIDECAR_PATCH_READBACK_FAILED');evidence({status:'APPLIED',target:target.name});
   }

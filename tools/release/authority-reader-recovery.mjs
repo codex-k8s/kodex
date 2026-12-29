@@ -3,7 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync,writeFileSync,openSync,writeSync,fsyncSync,closeSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {fingerprint} from './scoped-release.mjs';
+import {fingerprint,withPrivatePatchFile} from './scoped-release.mjs';
 import {planRecoverySidecars,validateReaderRecovery,verifySidecarExecutables} from './authority-sidecar-rollout.mjs';
 
 const namespace='kodex-system';
@@ -49,7 +49,7 @@ export async function main(args){
      const checked=planRecoverySidecars(current,target.request,plan.rotation,publisher,registry,plan.capability);
      requireValue(fingerprint(checked.after)===fingerprint(target.after)&&target.recoveryOnly===true,'READER_RECOVERY_SCOPE_CHANGED');
      record({status:'TARGET_INTENT',name:target.name,uid:target.uid});
-     try{kube('patch','deployment',target.name,'-n',namespace,'--type=json','-p',JSON.stringify(patch));}
+     try{withPrivatePatchFile(patch,path=>kube('patch','deployment',target.name,'-n',namespace,'--type=json','--patch-file',path));}
      catch{record({status:'UNKNOWN',name:target.name});}
      const actual=get('deployment',target.name);
      requireValue(actual.metadata.uid===target.uid&&fingerprint(actual.spec)===fingerprint(target.after),'READER_RECOVERY_PATCH_NOT_CONFIRMED');
