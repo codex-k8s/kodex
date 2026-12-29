@@ -166,8 +166,8 @@ PROFILES.update({
     "получение выпуска": ("Получить подписанные файлы выпуска на узле установки",
         "Оператор ОС с доверенной поставкой, доступом к GitHub и своим каталогом 0700. Доступ к кластеру не требуется",
         "Администрирование → Обновления для сравнения. Мастер → Выпуск → Проверить выпуск, Сохранить комплект, Сверить сохранённый",
-        "install.sh --signed-release и portable_release_acquisition.py → check-update.mjs acquire",
-        "Настольный. Точный тег, загрузка с GitHub или местные файлы, повторное чтение. В мастере только ключ издателя из поставки",
+        "install.sh --signed-release → check-update.mjs acquire. Мастер portable_release_acquisition.py → check-update.mjs review",
+        "Настольный. Точный тег, загрузка с GitHub или местные файлы, повторное чтение. В мастере только ключ издателя из поставки. Прежний профиль доступен для проверки истории, для новой установки принимается только web-only",
         "test_portable_release_acquisition.py, test_portable_desktop.py, update-release-source.test.mjs, update-manifest.test.mjs"),
     "подготовка обновления": ("Подготовить кандидата обновления и проверить квитанцию и файл фиксации версий",
         "organization.manage для всей организации. Запись на узле требует прав оператора, доверенного ключа и приватного каталога",
@@ -964,7 +964,7 @@ MODE_PROFILES = {
     },
     UPDATE: {
         "подпись выпуска": ("prepare",),
-        "получение выпуска": ("acquire",),
+        "получение выпуска": ("acquire", "review"),
         "подготовка обновления": ("stage", "verify-stage"),
         "проверка выпуска в браузере": ("verify",),
         "поиск выпуска": ("discover", "select", "poll", "record", "status"),
@@ -1985,7 +1985,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.52.1", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.52.2", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "

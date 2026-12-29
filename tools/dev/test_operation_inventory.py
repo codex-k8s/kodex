@@ -358,6 +358,7 @@ class RepositoryInventoryTest(unittest.TestCase):
         source = "tools/install/portable_release_acquisition.py"
         acquire = self.entries[UPDATE, "acquire"]
         self.assertEqual(acquire, "получение выпуска")
+        self.assertEqual(self.entries[UPDATE, "review"], acquire)
         self.assertEqual(self.entries["install.sh", "--signed-release"], acquire)
         for action in ("release-review", "release-save", "release-readback"):
             self.assertEqual(self.entries[source, action], acquire)
