@@ -518,3 +518,31 @@ func TestMayBindRestoredTurnModel(t *testing.T) {
 		}
 	}
 }
+
+// TestLocalModelWindowMaterialization checks the limit actually passed to OpenCode.
+// TestLocalModelWindowMaterialization проверяет лимит, передаваемый в OpenCode.
+func TestLocalModelWindowMaterialization(t *testing.T) {
+	input := openCodeInputFixture()
+	provider := input.ModelProvider
+	provider.RouteKind = "DIRECT"
+	provider.API = runtimecontract.ModelAPIChatCompletions
+	provider.Models = []runtimecontract.ModelProviderModel{}
+	provider.AddressCIDRs = []string{"192.168.10.50/32"}
+	provider.BaseURL = "http://192.168.10.50:8080/v1"
+	input.ConfigOverlay = "[context.local_windows]\n\"opencode-test-gateway/model-a\" = 262144\n\"opencode-test-gateway/model-b\" = 131072"
+	for id, want := range map[string]float64{"model-a": 262144, "model-b": 131072, "unknown": 8192} {
+		input.Model = id
+		raw, err := OpenCodeConfiguration(input, "http://127.0.0.1:12345/mcp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result map[string]any
+		if err := json.Unmarshal(raw, &result); err != nil {
+			t.Fatal(err)
+		}
+		limits := result["providers"].(map[string]any)[provider.ProviderID].(map[string]any)["models"].(map[string]any)[id].(map[string]any)["limit"].(map[string]any)
+		if limits["context"] != want || limits["output"] != float64(1024) {
+			t.Fatal("wrong native limits", limits)
+		}
+	}
+}

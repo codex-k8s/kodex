@@ -15037,6 +15037,7 @@ components:
                 context.auto_compaction,
                 context.prune,
                 context.window_tokens,
+                context.local_windows,
                 cache.optimization,
                 cache.reuse_scope,
                 cache.no_reuse,
@@ -18862,9 +18863,9 @@ components:
         manifestSha256: { type: string, pattern: "^[a-f0-9]{64}$" }
         inputFeatures:
           type: array
-          maxItems: 1
+          maxItems: 2
           uniqueItems: true
-          items: { type: string, enum: [context.window_tokens] }
+          items: { type: string, enum: [context.window_tokens, context.local_windows] }
         tools:
           type: array
           minItems: 50

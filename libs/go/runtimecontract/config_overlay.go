@@ -57,9 +57,10 @@ type ConfigOverlay struct {
 // OverlayContext holds native switches and an optional lower-only window within the unchanged model catalog.
 // OverlayContext хранит штатные переключатели и необязательное уменьшенное окно в пределах неизменяемого каталога модели.
 type OverlayContext struct {
-	AutoCompaction *bool  `toml:"auto_compaction,omitempty" json:"autoCompaction,omitempty"`
-	Prune          *bool  `toml:"prune,omitempty" json:"prune,omitempty"`
-	WindowTokens   *int64 `toml:"window_tokens,omitempty" json:"windowTokens,omitempty"`
+	LocalWindows   map[string]int64 `toml:"local_windows,omitempty" json:"localWindows,omitempty"`
+	AutoCompaction *bool            `toml:"auto_compaction,omitempty" json:"autoCompaction,omitempty"`
+	Prune          *bool            `toml:"prune,omitempty" json:"prune,omitempty"`
+	WindowTokens   *int64           `toml:"window_tokens,omitempty" json:"windowTokens,omitempty"`
 }
 
 // OverlayCache expresses intent only; route qualification, secret namespaces and mandatory policy stay server-owned.

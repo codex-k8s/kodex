@@ -1179,6 +1179,7 @@ onBeforeUnmount(reset);
           :schema="view.overlaySchema"
           :disabled="!canEdit || busy"
           :hide-thinking-budget="runtimeDirty || catalogPinsChanged"
+          :local-selection="`${view.configuration.provider}/${view.configuration.model}`"
           @update:content="updateOverlay"
         />
         <CodeEditorSurface

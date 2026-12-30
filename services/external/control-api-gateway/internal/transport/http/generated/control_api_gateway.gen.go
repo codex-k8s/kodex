@@ -1545,6 +1545,7 @@ const (
 	ConfigOverlayFieldKeyCacheRequired             ConfigOverlayFieldKey = "cache.required"
 	ConfigOverlayFieldKeyCacheReuseScope           ConfigOverlayFieldKey = "cache.reuse_scope"
 	ConfigOverlayFieldKeyContextAutoCompaction     ConfigOverlayFieldKey = "context.auto_compaction"
+	ConfigOverlayFieldKeyContextLocalWindows       ConfigOverlayFieldKey = "context.local_windows"
 	ConfigOverlayFieldKeyContextPrune              ConfigOverlayFieldKey = "context.prune"
 	ConfigOverlayFieldKeyContextWindowTokens       ConfigOverlayFieldKey = "context.window_tokens"
 	ConfigOverlayFieldKeyModelReasoningEffort      ConfigOverlayFieldKey = "model_reasoning_effort"
@@ -1565,6 +1566,8 @@ func (e ConfigOverlayFieldKey) Valid() bool {
 	case ConfigOverlayFieldKeyCacheReuseScope:
 		return true
 	case ConfigOverlayFieldKeyContextAutoCompaction:
+		return true
+	case ConfigOverlayFieldKeyContextLocalWindows:
 		return true
 	case ConfigOverlayFieldKeyContextPrune:
 		return true
@@ -2343,12 +2346,15 @@ func (e ImageAdmissionRiskAction) Valid() bool {
 
 // Defines values for ImagePlatformToolInventoryInputFeatures.
 const (
+	ImagePlatformToolInventoryInputFeaturesContextLocalWindows ImagePlatformToolInventoryInputFeatures = "context.local_windows"
 	ImagePlatformToolInventoryInputFeaturesContextWindowTokens ImagePlatformToolInventoryInputFeatures = "context.window_tokens"
 )
 
 // Valid indicates whether the value is a known member of the ImagePlatformToolInventoryInputFeatures enum.
 func (e ImagePlatformToolInventoryInputFeatures) Valid() bool {
 	switch e {
+	case ImagePlatformToolInventoryInputFeaturesContextLocalWindows:
+		return true
 	case ImagePlatformToolInventoryInputFeaturesContextWindowTokens:
 		return true
 	default:

@@ -1708,7 +1708,7 @@ export type ConfigOverlayDiagnostic = {
 };
 
 export type ConfigOverlayField = {
-    key: 'model_reasoning_effort' | 'model_thinking_budget_tokens' | 'context.auto_compaction' | 'context.prune' | 'context.window_tokens' | 'cache.optimization' | 'cache.reuse_scope' | 'cache.no_reuse' | 'cache.no_store' | 'cache.required';
+    key: 'model_reasoning_effort' | 'model_thinking_budget_tokens' | 'context.auto_compaction' | 'context.prune' | 'context.window_tokens' | 'context.local_windows' | 'cache.optimization' | 'cache.reuse_scope' | 'cache.no_reuse' | 'cache.no_store' | 'cache.required';
     valueType: 'string' | 'boolean' | 'integer';
     allowedValues: Array<string>;
     defaultValue: string;
@@ -3472,7 +3472,7 @@ export type ImagePlatformToolInventory = {
     platform: 'linux/amd64' | 'linux/arm64';
     platformDigest: string;
     manifestSha256: string;
-    inputFeatures?: Array<'context.window_tokens'>;
+    inputFeatures?: Array<'context.window_tokens' | 'context.local_windows'>;
     tools: [
         ImageToolObservation,
         ImageToolObservation,

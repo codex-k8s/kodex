@@ -81,10 +81,35 @@ export function changeOverlayEffort(
     effort,
   );
 }
+const localWindows = "context.local_windows";
+function validLocalKey(key: string) {
+  return /^opencode-[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\/[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u.test(
+    key,
+  );
+}
+function checkLocalWindows(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("Local windows table required");
+  const entries = Object.entries(value);
+  if (
+    !entries.length ||
+    entries.length > 128 ||
+    entries.some(
+      ([key, n]) =>
+        !validLocalKey(key) ||
+        typeof n !== "number" ||
+        !Number.isSafeInteger(n) ||
+        n < 1025 ||
+        n > 2000000,
+    )
+  )
+    throw new Error("Invalid local window");
+}
 export function overlayPreference(
   content: string,
   schema: ConfigOverlaySchema,
   key: string,
+  selection?: string,
 ): string | undefined {
   try {
     const field = schema.fields.find((item) => item.key === key);
@@ -95,6 +120,11 @@ export function overlayPreference(
       if (!value || typeof value !== "object" || Array.isArray(value))
         return undefined;
       value = (value as Record<string, unknown>)[part];
+    }
+    if (key === localWindows && value !== undefined) {
+      if (!selection || !validLocalKey(selection)) return undefined;
+      checkLocalWindows(value);
+      value = (value as Record<string, unknown>)[selection];
     }
     if (value === undefined) return "";
     return validPreference(field, value) ? String(value) : undefined;
@@ -107,6 +137,7 @@ export function changeOverlayPreference(
   schema: ConfigOverlaySchema,
   key: string,
   value: string,
+  selection?: string,
 ): string {
   const field = schema.fields.find((item) => item.key === key);
   if (
@@ -123,6 +154,11 @@ export function changeOverlayPreference(
       throw new Error("Overlay field is invalid");
     for (const [key, item] of Object.entries(value)) {
       const path = prefix + key;
+      if (prefix === "context." && key === "local_windows") {
+        checkLocalWindows(item);
+        continue;
+      }
+      if (path === localWindows) throw new Error("Invalid local table");
       if (path === field?.key) continue;
       const descriptor = schema.fields.find((entry) => entry.key === path);
       if (descriptor) {
@@ -146,6 +182,18 @@ export function changeOverlayPreference(
     if (!table || typeof table !== "object" || Array.isArray(table))
       throw new Error("Overlay field is invalid");
     target = table as typeof parsed;
+  }
+  if (key === localWindows) {
+    if (!selection || !validLocalKey(selection))
+      throw new Error("Invalid local model");
+    const windows = { ...(target[leaf] as Record<string, number> | undefined) };
+    if (value) windows[selection] = Number(value);
+    else Reflect.deleteProperty(windows, selection);
+    if (Object.keys(windows).length) {
+      checkLocalWindows(windows);
+      target[leaf] = windows;
+    } else Reflect.deleteProperty(target, leaf);
+    return stringify(parsed);
   }
   if (value)
     target[leaf] =
