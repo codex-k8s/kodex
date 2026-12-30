@@ -349,6 +349,8 @@ export const previewReasons = [
   "MISSING_FIELD",
   "INVALID_TYPE",
   "OVERSIZE",
+  "INVALID_INPUT",
+  "NUMBER_PRECISION",
 ] as const;
 export interface RuleDecision {
   key: string;

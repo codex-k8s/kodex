@@ -95,11 +95,29 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, p value.Principal, 
 	if err != nil {
 		return nil, err
 	}
+	return previewAutomationDecisions(d, clean)
+}
+
+// previewAutomationDecisions binds each selected projection by key and checks the same numeric
+// transport boundary as launch. Outbound webhooks carry JSON directly and keep exact decimals.
+// previewAutomationDecisions находит выбранные цели по ключу и сверяет точность так же, как при
+// запуске. Исходящие вебхуки передают JSON напрямую и сохраняют исходные десятичные значения.
+func previewAutomationDecisions(d automation.Definition, clean []byte) ([]automation.Decision, error) {
 	decisions, err := d.Routing.Evaluate(clean)
 	if err != nil {
 		return nil, errs.ErrInvalid
 	}
+	local := make(map[string]bool, len(d.Targets))
+	for _, target := range d.Targets {
+		local[target.Key] = target.Kind == "AGENT" || target.Kind == "WORKFLOW"
+	}
 	for i, decision := range decisions {
+		if decision.Reason == "SELECTED" && local[decision.Key] {
+			if _, reason := automation.LaunchInput(decision.Input); reason != "" {
+				decisions[i] = automation.Decision{Key: decision.Key, Reason: reason}
+				continue
+			}
+		}
 		if len(decision.Input) > 0 {
 			decisions[i].Input, err = previewProjection(decision.Input)
 			if err != nil {

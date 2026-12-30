@@ -106,6 +106,24 @@ describe("Команды правил", () => {
       code: "AUTOMATION_READBACK_MISMATCH",
     });
   });
+  it("показывает потерю точности, сохраняя исходные байты примера", async () => {
+    const sample = '{"amount":9007199254740993}';
+    const issue = { key: "main", reason: "NUMBER_PRECISION" };
+    sdk.previewAutomationRule.mockResolvedValue(
+      response({ decisions: [issue] }),
+    );
+    const [decision] = await previewRule(
+      "project_report",
+      ruleForm(),
+      sample,
+      new AbortController().signal,
+    );
+    expect(decision).toMatchObject(issue);
+    expect(decision.inputJson).toBeUndefined();
+    expect(sdk.previewAutomationRule.mock.lastCall?.[0]).toMatchObject({
+      body: { sampleJson: sample },
+    });
+  });
   it("игнорирует подмену ветки при предварительном просмотре", async () => {
     sdk.previewAutomationRule.mockResolvedValue(
       response({ decisions: [{ key: "other", reason: "SELECTED" }] }),
