@@ -157,19 +157,28 @@ updated: 2026-12-30
 
 [Пакет jira-server-dc 1.6.0](../../contracts/integrations/v1/definitions/jira-server-dc.yaml) · 11 операций.
 
+Здесь и у Confluence Server/DC «Контракт» относится к локальным тестам,
+«Стенд» — к действиям через сотрудника в локальном проекте на тестовых
+серверах. Отдельно учтены [квитанции](beta4-atlassian.md#сверка-квитанций).
+«Отказ» и «Повтор» отражают только проделанные на стенде сценарии.
+Для чтения повтор означает повторное получение того же объекта или списка.
+При [потере ответа](beta4-atlassian.md#потеря-ответа-при-изменении-описания)
+история Jira отставала от времени редакции на 1 мс. Автоматическая сверка
+оставила результат неизвестным без второй записи.
+
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
-| `jira.identity.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.project.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.search` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.description.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.comment.write` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.comment.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.comment.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.transition.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.transition.apply` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
+| `jira.identity.read` | READ | PASS | PASS | NOT RUN | NOT RUN | [Отчёт](beta4-atlassian.md#jira-server) |
+| `jira.project.read` | READ | PASS | PASS | NOT RUN | NOT RUN | [Отчёт](beta4-atlassian.md#jira-server) |
+| `jira.issue.search` | READ | PASS | PASS | NOT RUN | NOT RUN | [Отчёт](beta4-atlassian.md#jira-server) |
+| `jira.issue.read` | READ | PASS | PASS | PASS | PASS | [Отчёт](beta4-atlassian.md#jira-server) |
+| `jira.issue.description.update` | WRITE | PASS | PASS | PASS | UNKNOWN | [Отчёт](beta4-atlassian.md#jira-server) |
+| `jira.issue.create` | WRITE | PASS | PASS | PASS | PASS | [Отчёт](beta4-atlassian.md#jira-server) |
+| `jira.issue.comment.write` | WRITE | PASS | PASS | NOT RUN | NOT RUN | [Отчёт](beta4-atlassian.md#jira-server) |
+| `jira.issue.comment.list` | READ | PASS | PASS | NOT RUN | NOT RUN | [Отчёт](beta4-atlassian.md#jira-server) |
+| `jira.issue.comment.read` | READ | PASS | PASS | NOT RUN | NOT RUN | [Отчёт](beta4-atlassian.md#jira-server) |
+| `jira.issue.transition.list` | READ | PASS | PASS | NOT RUN | NOT RUN | [Отчёт](beta4-atlassian.md#jira-server) |
+| `jira.issue.transition.apply` | WRITE | PASS | PASS | NOT RUN | NOT RUN | [Отчёт](beta4-atlassian.md#jira-server) |
 
 ## Confluence Server / Data Center
 
@@ -177,16 +186,16 @@ updated: 2026-12-30
 
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
-| `confluence.page.comment.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.comment.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.comment.inline.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.comment.reply` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.identity.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.space.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.search` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
+| `confluence.page.comment.list` | READ | PASS | PASS | NOT RUN | PASS | [Отчёт](beta4-atlassian.md#confluence-server) |
+| `confluence.page.comment.create` | WRITE | PASS | PASS | NOT RUN | NOT RUN | [Отчёт](beta4-atlassian.md#confluence-server) |
+| `confluence.page.comment.inline.create` | WRITE | PASS | PASS | PASS | NOT RUN | [Отчёт](beta4-atlassian.md#confluence-server) |
+| `confluence.page.comment.reply` | WRITE | PASS | PASS | NOT RUN | NOT RUN | [Отчёт](beta4-atlassian.md#confluence-server) |
+| `confluence.identity.read` | READ | PASS | PASS | NOT RUN | NOT RUN | [Отчёт](beta4-atlassian.md#confluence-server) |
+| `confluence.space.read` | READ | PASS | PASS | NOT RUN | PASS | [Отчёт](beta4-atlassian.md#confluence-server) |
+| `confluence.page.search` | READ | PASS | PASS | NOT RUN | NOT RUN | [Отчёт](beta4-atlassian.md#confluence-server) |
+| `confluence.page.read` | READ | PASS | PASS | NOT RUN | PASS | [Отчёт](beta4-atlassian.md#confluence-server) |
+| `confluence.page.create` | WRITE | PASS | PASS | NOT RUN | NOT RUN | [Отчёт](beta4-atlassian.md#confluence-server) |
+| `confluence.page.update` | WRITE | PASS | PASS | NOT RUN | NOT RUN | [Отчёт](beta4-atlassian.md#confluence-server) |
 
 ## Jira
 
