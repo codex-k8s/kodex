@@ -284,6 +284,30 @@ JOIN control_plane.integration_invocations invocation ON invocation.id=pin.invoc
 	if work, err := service.ClaimIntegrationInvocations(ctx, gateway, "personal-jira-gateway", 1); err != nil || len(work) != 0 {
 		t.Fatal("rejected Jira update was claimed", err)
 	}
+	revoked, err := service.ResolveIntegrationInvocation(ctx, worker, map[string]string{
+		"run_ref": run.Ref, "node_ref": stringMap(leases[0], "nodeRef"), "connection_ref": connection.Ref,
+		"capability_key": integrationpackage.JiraDescriptionUpdate, "idempotency_key": "jira-revoked-proposal",
+	}, map[string]any{"issue_key": "DEMO-1", "source_receipt_ref": receipt, "description_wiki": "Check current permission"})
+	if err != nil || stringMap(revoked, "state") != "WAITING_APPROVAL" {
+		t.Fatal("new Jira proposal did not require a separate decision", err)
+	}
+	gate, err = service.GetOwnerGate(ctx, owner, stringMap(revoked, "gateRef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	execute(command.ResolveOwnerGate, owner, "approve-before-revocation", &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"})
+	execute(command.ChangeIntegrationGrant, owner, "revoke-before-claim", &connection.Version, command.IntegrationGrantInput{
+		ConnectionRef: connection.Ref, AgentRef: agent.Ref, CapabilityKey: integrationpackage.JiraDescriptionUpdate, ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: false,
+	})
+	for range 2 {
+		if work, err := service.ClaimIntegrationInvocations(ctx, gateway, "personal-jira-gateway", 1); err != nil || len(work) != 0 {
+			t.Fatal("revoked Jira grant admitted a write", err)
+		}
+	}
+	closed, err := service.GetIntegrationInvocation(ctx, gateway, stringMap(revoked, "invocationRef"))
+	if err != nil || stringMap(closed, "state") != "FAILED" || stringMap(closed, "safeErrorCode") != integrationNotStarted || stringMap(closed, "effectReceiptRef") != "" {
+		t.Fatal("revoked Jira write did not settle without an effect", err)
+	}
 	retained, err := service.GetPersonalIntegrationCredential(ctx, owner, connection.Ref)
 	if err != nil || retained.State != "READY" || retained.Version != current.Version || !slices.Equal(retained.VerifiedCapabilities, current.VerifiedCapabilities) {
 		t.Fatal("Jira object denial changed key readiness or global permission proofs", err)
