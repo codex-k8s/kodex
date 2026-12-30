@@ -13,6 +13,7 @@ const props = defineProps<{
   schema: ConfigOverlaySchema;
   disabled: boolean;
   hideThinkingBudget?: boolean;
+  localSelection?: string;
 }>();
 const emit = defineEmits<{ "update:content": [value: string] }>();
 const prefix = useId();
@@ -24,12 +25,16 @@ const copy: Readonly<Record<string, string>> = {
   "context.auto_compaction": "compaction",
   "context.prune": "prune",
   "context.window_tokens": "window",
+  "context.local_windows": "localWindow",
   "cache.optimization": "optimization",
   "cache.reuse_scope": "reuseScope",
   "cache.no_reuse": "noReuse",
   "cache.no_store": "noStore",
   "cache.required": "required",
 };
+const hasLocalWindow = computed(() =>
+  props.schema.fields.some((item) => item.key === "context.local_windows"),
+);
 const preferences = computed(() =>
   props.schema.fields
     .filter(
@@ -40,13 +45,26 @@ const preferences = computed(() =>
     )
     .map((field) => ({
       field,
-      draft: overlayPreference(props.content, props.schema, field.key),
+      draft: overlayPreference(
+        props.content,
+        props.schema,
+        field.key,
+        props.localSelection,
+      ),
       published: overlayPreference(
         props.publishedContent,
         props.schema,
         field.key,
+        props.localSelection,
       ),
-    })),
+    }))
+    .filter(
+      ({ field, draft, published }) =>
+        field.key !== "context.window_tokens" ||
+        !hasLocalWindow.value ||
+        draft !== "" ||
+        published !== "",
+    ),
 );
 
 const showThinkingBudget = computed(() =>
@@ -131,6 +149,7 @@ function setPreference(key: string, requested: string) {
       props.schema,
       key,
       requested,
+      props.localSelection,
     );
     invalid.value = undefined;
     emit("update:content", value);
@@ -171,9 +190,12 @@ function setPreference(key: string, requested: string) {
       :key="field.key"
       class="execution-preferences__field"
     >
-      <label :for="`${prefix}-${field.key}`">{{
-        description(field, "label")
-      }}</label>
+      <label :for="`${prefix}-${field.key}`"
+        >{{ description(field, "label")
+        }}<template v-if="field.key === 'context.local_windows'">
+          · {{ localSelection }}</template
+        ></label
+      >
       <div
         v-if="field.valueType === 'integer'"
         class="execution-preferences__reset"
@@ -236,6 +258,7 @@ function setPreference(key: string, requested: string) {
       <small
         v-if="
           field.key === 'context.window_tokens' &&
+          !hasLocalWindow &&
           field.defaultValue &&
           draft !== undefined
         "
@@ -272,7 +295,16 @@ function setPreference(key: string, requested: string) {
               ? "runtimeOverlay.publishedInherited"
               : "runtimeOverlay.publishedValue",
             {
-              value: displayValue(field, published),
+              value: displayValue(
+                field,
+                field.key === "context.local_windows" && published === ""
+                  ? overlayPreference(
+                      props.publishedContent,
+                      props.schema,
+                      "context.window_tokens",
+                    )
+                  : published,
+              ),
             },
           )
         }}</small>
@@ -280,7 +312,9 @@ function setPreference(key: string, requested: string) {
       <small v-if="invalid === field.key || draft === undefined" role="alert">
         {{
           $t(
-            field.key === thinkingBudgetKey && draft !== undefined
+            (field.key === thinkingBudgetKey ||
+              field.key === "context.local_windows") &&
+              draft !== undefined
               ? "runtimeOverlay.thinkingBudgetInvalid"
               : "runtimeOverlay.repairPreferences",
           )

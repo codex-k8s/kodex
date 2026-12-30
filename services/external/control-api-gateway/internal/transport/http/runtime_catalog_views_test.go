@@ -431,3 +431,20 @@ func TestRuntimeCatalogNonReasoningPreservesEmptyDefault(t *testing.T) {
 		t.Fatalf("empty server default lost: %v", err)
 	}
 }
+
+// TestLocalWindowSchema binds the optional dynamic field to its exact bounds.
+// TestLocalWindowSchema проверяет точные границы настройки локальной модели.
+func TestLocalWindowSchema(t *testing.T) {
+	schema := runtimeContextFixture().OverlaySchema
+	field := &cp.ConfigOverlayField{Key: "context.local_windows", ValueType: "integer", Minimum: 1025, Maximum: 2000000, DefaultValue: "8192"}
+	schema.Fields = append(schema.Fields, field)
+	resignRuntimeOverlayFixture(t, schema)
+	if !validOverlaySchema(schema) {
+		t.Fatal("valid local window rejected")
+	}
+	field.Minimum = 1
+	resignRuntimeOverlayFixture(t, schema)
+	if validOverlaySchema(schema) {
+		t.Fatal("invalid local minimum accepted")
+	}
+}

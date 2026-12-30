@@ -77,13 +77,18 @@ func validOverlaySchema(schema *cp.ConfigOverlaySchema) bool {
 	canonical := canonicalOverlaySchema{MaximumBytes: schema.MaximumBytes, Fields: []canonicalOverlayField{}}
 	seen := map[string]bool{}
 	for _, field := range schema.Fields {
-		if field == nil || seen[field.Key] || !slices.Contains([]string{"model_reasoning_effort", runtimecontract.ModelThinkingBudgetOverlayKey, "context.auto_compaction", "context.prune", "context.window_tokens", "cache.optimization", "cache.reuse_scope", "cache.no_reuse", "cache.no_store", "cache.required"}, field.Key) || len(field.AllowedValues) > 16 || !safeOverlayText(field.Description, 512) || !safeOverlayText(field.Completion, 256) || !safeOverlayText(field.Hover, 1024) {
+		if field == nil || seen[field.Key] || !slices.Contains([]string{"model_reasoning_effort", runtimecontract.ModelThinkingBudgetOverlayKey, "context.auto_compaction", "context.prune", "context.window_tokens", runtimecontract.LocalWindowsInputFeature, "cache.optimization", "cache.reuse_scope", "cache.no_reuse", "cache.no_store", "cache.required"}, field.Key) || len(field.AllowedValues) > 16 || !safeOverlayText(field.Description, 512) || !safeOverlayText(field.Completion, 256) || !safeOverlayText(field.Hover, 1024) {
 			return false
 		}
 		seen[field.Key] = true
 		budget := field.Key == runtimecontract.ModelThinkingBudgetOverlayKey
-		integer := field.Key == "context.window_tokens" || budget
-		if budget {
+		localWindow := field.Key == runtimecontract.LocalWindowsInputFeature
+		integer := field.Key == "context.window_tokens" || budget || localWindow
+		if localWindow {
+			if field.ValueType != "integer" || len(field.AllowedValues) != 0 || field.Minimum != runtimecontract.LocalOutputLimit+1 || field.Maximum != runtimecontract.MaximumModelContextWindowTokens || field.DefaultValue != strconv.Itoa(runtimecontract.LocalFallbackWindow) {
+				return false
+			}
+		} else if budget {
 			if field.ValueType != "integer" || len(field.AllowedValues) != 0 || field.Minimum != runtimecontract.MinimumMessagesThinkingBudgetTokens ||
 				field.Maximum < field.Minimum || field.Maximum > runtimecontract.MaximumMessagesThinkingBudgetTokens ||
 				field.DefaultValue != strconv.FormatInt(field.Maximum, 10) {
@@ -123,7 +128,8 @@ func validOverlaySchema(schema *cp.ConfigOverlaySchema) bool {
 		}
 		canonical.Fields = append(canonical.Fields, canonicalOverlayField{field.Key, field.ValueType, append([]string{}, field.AllowedValues...), field.DefaultValue, field.Description, field.Completion, field.Hover, field.Minimum, field.Maximum})
 	}
-	if (len(seen) == 10) != seen[runtimecontract.ModelThinkingBudgetOverlayKey] {
+	budget, localWindow := seen[runtimecontract.ModelThinkingBudgetOverlayKey], seen[runtimecontract.LocalWindowsInputFeature]
+	if (budget && localWindow) || (len(seen) == 10) != (budget || localWindow) {
 		return false
 	}
 	raw, err := json.Marshal(canonical)
@@ -151,7 +157,7 @@ func validOverlayDiagnostic(diagnostic *cp.ConfigOverlayDiagnostic) bool {
 	if diagnostic == nil || diagnostic.Line < 0 || diagnostic.Line > 65537 || diagnostic.Column < 0 || diagnostic.Column > 65537 {
 		return false
 	}
-	if diagnostic.Key != "" && !slices.Contains([]string{"model_reasoning_effort", runtimecontract.ModelThinkingBudgetOverlayKey, "context.auto_compaction", "context.prune", "context.window_tokens", "cache.optimization", "cache.reuse_scope", "cache.no_reuse", "cache.no_store", "cache.required", "model", "model_provider", "model_providers", "api_key", "approval_policy", "sandbox_mode", "permissions", "mcp_servers", "shell_environment_policy", "cli_auth_credentials_store"}, diagnostic.Key) {
+	if diagnostic.Key != "" && !slices.Contains([]string{"model_reasoning_effort", runtimecontract.ModelThinkingBudgetOverlayKey, "context.auto_compaction", "context.prune", "context.window_tokens", runtimecontract.LocalWindowsInputFeature, "cache.optimization", "cache.reuse_scope", "cache.no_reuse", "cache.no_store", "cache.required", "model", "model_provider", "model_providers", "api_key", "approval_policy", "sandbox_mode", "permissions", "mcp_servers", "shell_environment_policy", "cli_auth_credentials_store"}, diagnostic.Key) {
 		return false
 	}
 	switch diagnostic.Code {

@@ -158,3 +158,18 @@ func TestImageInputFeaturesBindExactCanonicalManifest(t *testing.T) {
 		}
 	}
 }
+
+// TestLocalWindowInventory requires both the legacy and the scoped feature in canonical order.
+// TestLocalWindowInventory проверяет совместимость старых и новых деклараций образа.
+func TestLocalWindowInventory(t *testing.T) {
+	inv := inventoryFixture()
+	p := &inv.Platforms[0]
+	for _, features := range [][]string{{ContextWindowInputFeature}, {ContextWindowInputFeature, LocalWindowsInputFeature}, {LocalWindowsInputFeature}, {LocalWindowsInputFeature, ContextWindowInputFeature}} {
+		p.Manifest.InputFeatures = features
+		raw, _ := json.Marshal(p.Manifest)
+		p.ManifestSHA256 = ImageInventorySHA256(raw)
+		if inv.SupportsInputFeature(LocalWindowsInputFeature) != (len(features) == 2 && features[0] == ContextWindowInputFeature) {
+			t.Fatal("invalid feature admission", features)
+		}
+	}
+}

@@ -116,6 +116,9 @@ func OverlaySchemaForModel(efforts []string, defaultEffort string, model ModelPr
 			fields[index].DefaultValue = strconv.Itoa(model.ContextWindowTokens)
 		}
 	}
+	if model.localDefinition != "" {
+		fields = append(fields, localWindowField(model))
+	}
 	if budget := model.ThinkingBudgetTokens; budget != nil {
 		fields = append(fields, thinkingBudgetOverlayField(int64(*budget), strconv.Itoa(int(*budget))))
 	}
@@ -215,6 +218,13 @@ func diagnoseConfigOverlay(raw string, efforts []string, fields []ConfigOverlayF
 			}
 			primitive := values[key]
 			path := prefix + key
+			if prefix == "context." && key == "local_windows" {
+				var value any
+				if metadata.PrimitiveDecode(primitive, &value) != nil || !validLocalWindows(value) {
+					diagnostics = append(diagnostics, ConfigOverlayDiagnostic{Code: OverlayValueInvalid, Message: "Overlay value is not allowed"})
+				}
+				continue
+			}
 			if slices.Contains([]string{"context", "cache"}, path) {
 				var nested map[string]toml.Primitive
 				if metadata.PrimitiveDecode(primitive, &nested) == nil {
@@ -225,7 +235,7 @@ func diagnoseConfigOverlay(raw string, efforts []string, fields []ConfigOverlayF
 			code, message := OverlayKeyForbidden, "Overlay key is not allowed"
 			safeKey := ""
 			for _, field := range fields {
-				if path != field.Key {
+				if path != field.Key || path == LocalWindowsInputFeature {
 					continue
 				}
 				safeKey = path

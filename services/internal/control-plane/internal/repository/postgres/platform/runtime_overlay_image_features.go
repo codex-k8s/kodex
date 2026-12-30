@@ -32,7 +32,7 @@ func requireRuntimeOverlayImageFeature(ctx context.Context, tx pgx.Tx, organizat
 	if err != nil {
 		return errs.ErrConflict
 	}
-	if parsed.Context == nil || parsed.Context.WindowTokens == nil {
+	if parsed.Context == nil || (parsed.Context.WindowTokens == nil && len(parsed.Context.LocalWindows) == 0) {
 		return nil
 	}
 	if artifactRef == "" || imageDigest == "" {
@@ -45,7 +45,11 @@ func requireRuntimeOverlayImageFeature(ctx context.Context, tx pgx.Tx, organizat
 		}
 		return errs.ErrUnavailable
 	}
-	if artifact.ManifestDigest != imageDigest || artifact.AdmissionVerdict != "ACCEPTED" || artifact.PromotionState != "PROMOTED" || artifact.SignatureIdentity == "platform-owned-bootstrap" || !artifact.ToolInventory.SupportsInputFeature(runtimecontract.ContextWindowInputFeature) {
+	feature := runtimecontract.ContextWindowInputFeature
+	if len(parsed.Context.LocalWindows) > 0 {
+		feature = runtimecontract.LocalWindowsInputFeature
+	}
+	if artifact.ManifestDigest != imageDigest || artifact.AdmissionVerdict != "ACCEPTED" || artifact.PromotionState != "PROMOTED" || artifact.SignatureIdentity == "platform-owned-bootstrap" || !artifact.ToolInventory.SupportsInputFeature(feature) {
 		return errContextWindowImageUnsupported
 	}
 	return nil
@@ -60,7 +64,7 @@ func requireCurrentRuntimeOverlayImageFeature(ctx context.Context, tx pgx.Tx, or
 	if err != nil {
 		return errs.ErrConflict
 	}
-	if parsed.Context == nil || parsed.Context.WindowTokens == nil {
+	if parsed.Context == nil || (parsed.Context.WindowTokens == nil && len(parsed.Context.LocalWindows) == 0) {
 		return nil
 	}
 	var artifactRef, digest string

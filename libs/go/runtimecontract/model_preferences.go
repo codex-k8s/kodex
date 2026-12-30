@@ -31,6 +31,11 @@ func (model ModelProviderModel) ResolveRuntimeContext(raw string) (RuntimeModelC
 			}
 			result.WindowTokens = int(*value)
 		}
+		if model.localDefinition != "" {
+			if window, ok := overlay.Context.LocalWindows[model.localDefinition+"/"+model.ID]; ok {
+				result.WindowTokens = int(window)
+			}
+		}
 		if overlay.Context.AutoCompaction != nil {
 			result.AutoCompaction = *overlay.Context.AutoCompaction
 		}

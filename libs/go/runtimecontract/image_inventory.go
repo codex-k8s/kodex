@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"slices"
 )
 
 // ImageInventorySchema identifies the observed tool manifest for one image platform.
@@ -141,7 +142,7 @@ func (manifest ImageToolManifest) Validate() error {
 		(manifest.Platform != "linux/amd64" && manifest.Platform != "linux/arm64") || len(manifest.Tools) != len(ImageToolProbes()) {
 		return errImageInventory
 	}
-	if len(manifest.InputFeatures) > 1 || len(manifest.InputFeatures) == 1 && manifest.InputFeatures[0] != ContextWindowInputFeature {
+	if len(manifest.InputFeatures) > 0 && !slices.Equal(manifest.InputFeatures, []string{ContextWindowInputFeature}) && !slices.Equal(manifest.InputFeatures, []string{ContextWindowInputFeature, LocalWindowsInputFeature}) {
 		return errImageInventory
 	}
 	for index, probe := range ImageToolProbes() {
@@ -245,11 +246,11 @@ func decodeImageInventory(raw []byte, value any) error {
 // SupportsInputFeature требует корректный неизменяемый inventory и поддержку на каждой допущенной платформе.
 // Отсутствие означает историческую неподдержку; версии инструментов и декларации рецепта её не создают.
 func (inventory *ImageToolInventory) SupportsInputFeature(feature string) bool {
-	if inventory == nil || feature != ContextWindowInputFeature || inventory.Validate() != nil {
+	if inventory == nil || (feature != ContextWindowInputFeature && feature != LocalWindowsInputFeature) || inventory.Validate() != nil {
 		return false
 	}
 	for _, platform := range inventory.Platforms {
-		if len(platform.Manifest.InputFeatures) != 1 || platform.Manifest.InputFeatures[0] != feature {
+		if !slices.Contains(platform.Manifest.InputFeatures, feature) {
 			return false
 		}
 	}

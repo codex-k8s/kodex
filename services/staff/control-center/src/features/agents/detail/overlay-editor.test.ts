@@ -209,3 +209,45 @@ it("целое окно уменьшает только выбранное по�
     ).toBeUndefined();
   }
 });
+
+it("разделяет окна локальных моделей и сохраняет их при правке общих настроек", () => {
+  const key = "context.local_windows";
+  const selected = "opencode-local/org/model.1";
+  const other = "opencode-local/m2";
+  const local: typeof schema = {
+    ...schema,
+    fields: [
+      ...schema.fields,
+      {
+        key,
+        valueType: "integer",
+        minimum: 1025,
+        maximum: 2000000,
+        defaultValue: "8192",
+        description: "",
+        completion: "",
+        hover: "",
+        allowedValues: [],
+      },
+    ],
+  };
+  const a = changeOverlayPreference("", local, key, "262144", selected);
+  const b = changeOverlayPreference(a, local, key, "131072", other);
+  const c = changeOverlayPreference(b, schema, "context.prune", "true");
+  expect(overlayPreference(c, local, key, selected)).toBe("262144");
+  expect(overlayPreference(c, local, key, other)).toBe("131072");
+  expect(overlayPreference(c, local, key, "opencode-other/org/model.1")).toBe(
+    "",
+  );
+  expect(() => changeOverlayPreference(c, local, key, "1024", other)).toThrow();
+  expect(() =>
+    changeOverlayPreference(c, local, key, "2000001", other),
+  ).toThrow();
+  const reset = changeOverlayPreference(c, local, key, "", selected);
+  expect(parse(reset)).toEqual({
+    context: { prune: true, local_windows: { [other]: 131072 } },
+  });
+  expect(parse(changeOverlayPreference(reset, local, key, "", other))).toEqual({
+    context: { prune: true },
+  });
+});
