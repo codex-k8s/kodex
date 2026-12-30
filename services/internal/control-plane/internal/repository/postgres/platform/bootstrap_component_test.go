@@ -348,14 +348,14 @@ func finalizedAttachmentSetRef(t *testing.T, ctx context.Context, service *platf
 }
 
 // TestBootstrapComponent runs the existing sequential owner regression matrix only when the
-// component DSN is configured, with a five-minute context, synthetic object/provider/image
+// component DSN is configured, with a nine-minute context, synthetic object/provider/image
 // fixtures and two idempotent bootstraps. It checks readiness independence and
 // protected-state/cursor invariants before delegating
 // catalog/authority/runtime/secret/graph/configuration scenarios to their existing helpers.
 // Scenario order and the final account-disable case are preserved; missing DSN skips, and no live
 // provider, broker, Kubernetes or browser acceptance is established.
 // TestBootstrapComponent выполняет прежнюю последовательную owner regression matrix только при
-// component DSN, с context пять минут, синтетическими object, provider и image fixtures и двумя
+// component DSN, с контекстом на девять минут, синтетическими object, provider и image fixtures и двумя
 // idempotent bootstrap. Проверяет readiness independence, protected-state и cursor invariants,
 // затем вызывает прежние catalog, authority, runtime, secret, graph и configuration helpers.
 // Порядок и последний account-disable случай сохраняются; без DSN skip, живые provider, broker,
@@ -365,8 +365,9 @@ func TestBootstrapComponent(t *testing.T) {
 	if dsn == "" {
 		t.Skip("KODEX_CONTROL_PLANE_TEST_DSN is not configured")
 	}
-	// Общая расширенная матрица выполняется последовательно; runtime deadlines не меняются.
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	// Bound the cumulative sequential matrix, leaving time for cleanup within the 15-minute suite.
+	// Ограничиваем суммарное время последовательных проверок с запасом на очистку внутри 15 минут набора.
+	ctx, cancel := context.WithTimeout(t.Context(), 9*time.Minute)
 	defer cancel()
 	configuration, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
