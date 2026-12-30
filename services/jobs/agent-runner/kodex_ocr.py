@@ -294,6 +294,23 @@ def workbook(path, rows, flagged, words):
         checked.close()
 
 
+def share_checked_workbook(path):
+    # В рабочей области команду и выдачу выполняют разные UID.
+    # Даём группе чтение только проверенной книги перед её появлением в work.
+    writer = (10002, 29000)
+    if (os.geteuid(), os.getegid()) != writer:
+        return
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or (info.st_uid, info.st_gid) != writer):
+            raise Rejected("INVALID_OUTPUT_FILE")
+        os.fchmod(fd, 0o640)
+    finally:
+        os.close(fd)
+
+
 def run(args):
     started = time.monotonic()
     if Path(args.output).name != args.output or not args.output.endswith(".xlsx"):
@@ -312,7 +329,8 @@ def run(args):
             tempfile.tempdir = os.path.abspath(scratch)
             path = Path(scratch) / "checked.xlsx"
             workbook(path, rows, flagged, words)
-            os.link(path, args.output)
+            share_checked_workbook(path)
+            os.link(path, args.output, follow_symlinks=False)
         finally:
             tempfile.tempdir = previous
     return {"rows": len(rows), "columns": len(rows[0]), "words": len(words),

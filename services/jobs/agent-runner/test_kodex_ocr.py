@@ -4,6 +4,9 @@ import argparse
 import json
 import os
 from pathlib import Path
+import stat
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -136,6 +139,25 @@ class OCRTests(unittest.TestCase):
                             ("shortcut", "INVALID_INPUT_PATH"), ("folder/bad", "INVALID_INPUT_PATH")):
             with self.subTest(path=path), self.assertRaisesRegex(ocr.Rejected, error):
                 ocr.read_copy(path)
+
+    def test_cli_output_permissions(self):
+        sample([["Сумма 12600 рублей"]]).save("лист.png")
+        target = Path("заказ.xlsx")
+        # Запускаем точку входа с её закрытой umask, как в образе команд.
+        command = [sys.executable, "-I", str(Path(ocr.__file__).resolve()), "лист.png",
+                   target.name, "--layout", "text", "--language", "rus"]
+        subprocess.run(command, check=True, capture_output=True, timeout=35)
+        info = target.lstat()
+        self.assertTrue(stat.S_ISREG(info.st_mode))
+        self.assertEqual(info.st_nlink, 1)
+        role = (os.geteuid(), os.getegid()) == (10002, 29000)
+        self.assertEqual(stat.S_IMODE(info.st_mode), 0o640 if role else 0o600)
+        self.assertEqual(set(os.listdir()), {"лист.png", target.name})
+        result = target.read_bytes()
+        duplicate = subprocess.run(command, capture_output=True, timeout=10)
+        self.assertEqual(duplicate.returncode, 2)
+        self.assertIn(b"OUTPUT_EXISTS", duplicate.stderr)
+        self.assertEqual(target.read_bytes(), result)
 
     def test_repeat(self):
         Path("output.xlsx").write_bytes(b"keep")
