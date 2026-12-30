@@ -7,9 +7,26 @@ const props = defineProps<{
   continuation: boolean;
   disabled: boolean;
 }>();
-const active = computed(() => props.choices?.find((item) => item.current));
+// Нумеруем совпадающие подписи в порядке публикации до переноса текущей модели.
+const options = computed(() => {
+  const counts = new Map<string, number>();
+  const entries = (props.choices ?? []).map(
+    ({ ref, current, model, provider }) => {
+      const label = `${model} · ${provider}`;
+      const ordinal = (counts.get(label) ?? 0) + 1;
+      counts.set(label, ordinal);
+      return { ref, current, label, ordinal };
+    },
+  );
+  return entries.map(({ ref, current, label, ordinal }) => ({
+    ref,
+    current,
+    label: counts.get(label) === 1 ? label : `(${String(ordinal)}) ${label}`,
+  }));
+});
+const active = computed(() => options.value.find((item) => item.current));
 const alternatives = computed(() =>
-  props.choices?.filter((item) => !item.current || item.ref === selected.value),
+  options.value.filter((item) => !item.current || item.ref === selected.value),
 );
 const stale = computed(
   () =>
@@ -26,12 +43,7 @@ const stale = computed(
       <option value="">
         {{
           active
-            ? active.model +
-              " · " +
-              active.provider +
-              " (" +
-              $t("runs.keepModel") +
-              ")"
+            ? `${active.label} (${$t("runs.keepModel")})`
             : $t(continuation ? "runs.keepModel" : "runs.autoModel")
         }}
       </option>
@@ -43,7 +55,7 @@ const stale = computed(
         :key="choice.ref"
         :value="choice.ref"
       >
-        {{ choice.model }} · {{ choice.provider }}
+        {{ choice.label }}
       </option>
     </select>
     <small v-if="stale" role="alert">{{ $t("runs.chooseAgain") }}</small>
