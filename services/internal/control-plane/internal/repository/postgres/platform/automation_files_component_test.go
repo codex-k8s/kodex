@@ -1,0 +1,234 @@
+package platform
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value/automation"
+)
+
+// testAutomationFileEvent reads the native terminal event in an isolated component database.
+// testAutomationFileEvent читает реальное событие завершения в отдельной базе теста.
+//
+//go:embed testdata/sql/automation_files__event.sql
+var testAutomationFileEvent string
+
+// testAutomationFileDelivered replaces the external receiver only in this isolated test.
+// testAutomationFileDelivered заменяет внешнего получателя только в этом изолированном тесте.
+//
+//go:embed testdata/sql/automation_files__delivered.sql
+var testAutomationFileDelivered string
+
+// testAutomationFileRevision creates a distinct immutable version without rewriting the issued original.
+// testAutomationFileRevision создаёт отдельную неизменяемую версию без изменения выданного оригинала.
+//
+//go:embed testdata/sql/automation_files__revision.sql
+var testAutomationFileRevision string
+
+// fileVerifier compares the exact identity and envelope handed to the secret owner without using any credentials.
+// fileVerifier сверяет идентичность и сообщение для владельца ключей без использования реквизитов.
+type fileVerifier struct{ expected string }
+
+// VerifyAutomation implements only an exact fixture comparison and never authenticates real signatures.
+// VerifyAutomation выполняет только проверку тестовой строки и не удостоверяет настоящие подписи.
+func (v fileVerifier) VerifyAutomation(_ context.Context, rev entity.IntegrationCredentialRevision, message, signature []byte) (bool, error) {
+	return rev.Ref == "receiver-fixture" && string(message) == v.expected && bytes.Equal(signature, make([]byte, 32)), nil
+}
+
+// TestAutomationFilesComponent launches and completes a native run before selecting published originals, binding a local input,
+// and checking receiver and access revocation with a synthetic delivery outcome.
+// TestAutomationFilesComponent запускает и завершает реальный запуск, выбирает опубликованные оригиналы,
+// привязывает местный ввод и проверяет отзыв доступа при синтетическом исходе доставки.
+func TestAutomationFilesComponent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	r, svc, owner, worker, _ := newReadyAssistantComponentService(t, ctx, pool)
+	if err := r.ConfigureInteractionPublicOrigin("https://hooks.example.test"); err != nil {
+		t.Fatal(err)
+	}
+	execute := newComponentCommandExecutor(t, ctx, svc, "automation-files-")
+	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Files", Language: "ru"}).Project
+	agent := createLifecycleAgent(t, ctx, svc, owner, project.Ref, "producer", "Исполнитель")
+	enabled := execute(command.ChangeAgentCapability, owner, "enable", &agent.Version, command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true}).Agent
+	s, tx := openComponentScopeTransaction(t, ctx, r, owner)
+	defer tx.Rollback(ctx)
+	s.authorityProjectID = mustProjectID(ctx, tx, s.organizationID, project.Ref)
+	receiver, err := r.changeReceiver(ctx, tx, s, command.Command{Kind: command.CreateAutomationReceiver}, command.AutomationInput{
+		Receiver: &entity.AutomationReceiver{Name: "Example", Origin: "https://receiver.example.test", Path: "/hook", AuthScheme: "HMAC_SHA256"},
+		Signing:  &entity.IntegrationCredentialRevision{Ref: "receiver-fixture"}})
+	if err != nil {
+		t.Fatal("receiver", err)
+	}
+	target := automation.Target{Key: "files", Kind: "WEBHOOK", ConnectionRef: receiver.Ref, ConnectionVersion: receiver.Version, Files: []automation.File{{Path: "reports", Mode: "LINK", Required: true}, {Path: "small.md", Mode: "INLINE", Required: true}}}
+	def := automation.Definition{Name: "Files", MaxConcurrent: 1, MaxAttempts: 1, Source: automation.Source{Kind: "RUN_FINISHED", TargetType: "AGENT", TargetRef: enabled.Ref, TargetVersion: enabled.Version, Outcomes: []string{"SUCCEEDED"}},
+		Routing: automation.Routing{Mode: "FIRST", Branches: []automation.Branch{{Key: target.Key}}}, Targets: []automation.Target{target}}
+	rule, err := r.newAutomationRule(ctx, tx, s, &def)
+	if err != nil {
+		t.Fatal("draft", err)
+	}
+	_, err = r.changeRule(ctx, tx, s, command.Command{Kind: command.PublishAutomationRule, Mutation: value.Mutation{ExpectedVersion: &rule.Version}}, command.AutomationInput{RuleRef: rule.Ref})
+	if err != nil {
+		t.Fatal("publication", err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	run := execute(command.LaunchRun, owner, "start", nil, command.LaunchRunInput{ProjectRef: project.Ref, Task: "Produce public results", Target: entity.RunTarget{Type: "AGENT", Ref: enabled.Ref}}).Run
+	lease := execute(command.ClaimExecution, worker, "claim", nil, command.LeaseInput{WorkloadInstance: "automation-files", Limit: 1}).RuntimeItems[0]
+	body := bytes.Repeat([]byte("report. "), 65540)
+	report := workflowCaptureProgressArtifact("report.md", body)
+	report.FolderPath = "reports/2026"
+	files := []completionFileFixture{report, workflowCaptureProgressArtifact("small.md", []byte("tiny")), workflowCaptureProgressArtifact("hidden.md", []byte("private"))}
+	execute(command.CompleteExecution, worker, "complete", nil, withCompletionFiles(command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease),
+		LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: "done"}, files))
+	tx, err = pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	var eventID string
+	if err = tx.QueryRow(ctx, testAutomationFileEvent, run.Ref).Scan(&eventID); err != nil {
+		t.Fatal("event", err)
+	}
+	payload, pins, err := r.prepareAutomationFiles(ctx, tx, s, project.Ref, run.Ref, "delivery_1", target, []byte(`{"ticket":false}`))
+	if err != nil {
+		t.Fatal("prepare", err)
+	}
+	var outputs struct {
+		Files []automationOutput `json:"files"`
+	}
+	var pinned []automationPin
+	if json.Unmarshal(payload, &outputs) != nil || json.Unmarshal(pins, &pinned) != nil || len(pinned) != 2 || len(outputs.Files) != 2 || outputs.Files[0].Path != "reports/2026/report.md" || outputs.Files[0].URL != r.interactionPublicOrigin+"/api/v1/hooks/files/delivery_1/"+pinned[0].Link || outputs.Files[1].Content == nil || *outputs.Files[1].Content != base64.StdEncoding.EncodeToString([]byte("tiny")) || bytes.Contains(payload, []byte("hidden")) {
+		t.Fatal("unexpected output")
+	}
+	if err = r.checkAutomationFiles(ctx, tx, s, project.Ref, run.Ref, pins); err != nil {
+		t.Fatal("recheck", err)
+	}
+	local := automation.Target{Kind: "AGENT", Files: target.Files}
+	_, localPins, err := r.prepareAutomationFiles(ctx, tx, s, project.Ref, run.Ref, "", local, []byte("{}"))
+	if err != nil {
+		t.Fatal("local", err)
+	}
+	set, err := r.automationAttachmentSet(ctx, tx, s, project.Ref, run.Ref, localPins)
+	if err != nil {
+		t.Fatal("local set", err)
+	}
+	if sealed, e := r.resolveFinalizedAttachmentSet(ctx, tx, s, s.authorityProjectID, set, "RUN_INPUT", false); e != nil || sealed.ItemCount != 2 {
+		t.Fatal("invalid finalized set", e)
+	}
+	if err = writeAutomation(ctx, tx, automationAddBranch, "action_1234", eventID, target.Key, target.Kind, target.ConnectionRef, target.ConnectionVersion, "QUEUED", "", "delivery_1", payload, pins); err != nil {
+		t.Fatal("enqueue", err)
+	}
+	if err = writeAutomation(ctx, tx, automationRouteEvent, eventID, "ROUTED", ""); err != nil {
+		t.Fatal("routing", err)
+	}
+	if err = writeAutomation(ctx, tx, testAutomationFileDelivered, "delivery_1"); err != nil {
+		t.Fatal("outcome", err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	principal := interactionDeliveryFixturePrincipal(t, ctx, r, "platform.interactions.automations.download")
+	stamp := time.Now().Unix()
+	req := value.AutomationFileRequest{DeliveryID: "delivery_1", FileRef: pinned[0].Link, Offset: 524285, Limit: 15, Signature: value.AutomationSignature{DeliveryID: "delivery_1", TimestampSeconds: stamp, Origin: r.interactionPublicOrigin, Signature: make([]byte, 32)}}
+	r.ConfigureAutomationVerifier(fileVerifier{expected: "v1\n" + strconv.FormatInt(stamp, 10) + "\ndelivery_1\n" + outputs.Files[0].URL + "\n" + `{"offset":524285,"limit":15}`})
+	download := func(request value.AutomationFileRequest, success bool) {
+		t.Helper()
+		part, e := svc.DownloadAutomationFile(ctx, principal, request)
+		if success && (e != nil || !bytes.Equal(part.Content, body[524285:524300]) || part.Size != int64(len(body)) || part.SHA256 != report.SHA256) || !success && (e == nil || len(part.Content) != 0) {
+			t.Fatalf("download success=%t error=%v", success, e)
+		}
+	}
+	download(req, true)
+	forged := req
+	forged.Offset++
+	download(forged, false)
+	forged = req
+	forged.FileRef = "foreign_file_123"
+	download(forged, false)
+	reader := contextProjectReader(t, ctx, r, svc, owner, project.Ref, "AUTOMATION_FILES")
+	actor, err := r.ResolvePrincipal(ctx, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := receiptAccessBinding(t, ctx, svc, owner, actor.ActorID, "automation-files-reader", []string{"agent.view", "agent.launch", "run.view", "artifact.upload", "artifact.view", "artifact.download", "artifact.bind"}, entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref})
+	readerScope, readTx := openComponentScopeTransaction(t, ctx, r, reader)
+	defer readTx.Rollback(ctx)
+	readerScope.authorityProjectID = s.authorityProjectID
+	if e := r.checkAutomationFiles(ctx, readTx, readerScope, project.Ref, run.Ref, pins); !errors.Is(e, errs.ErrNotFound) {
+		t.Fatal("other private source exposed", e)
+	}
+	if err = readTx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	private := execute(command.LaunchRun, reader, "reader-start", nil, command.LaunchRunInput{ProjectRef: project.Ref, Task: "Produce a report", Target: entity.RunTarget{Type: "AGENT", Ref: enabled.Ref}}).Run
+	lease = execute(command.ClaimExecution, worker, "reader-claim", nil, command.LeaseInput{WorkloadInstance: "automation-files", Limit: 1}).RuntimeItems[0]
+	execute(command.CompleteExecution, worker, "reader-complete", nil, withCompletionFiles(command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease),
+		LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: "done"}, files))
+	readTx, err = pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readTx.Rollback(ctx)
+	_, readerPins, err := r.prepareAutomationFiles(ctx, readTx, readerScope, project.Ref, private.Ref, "delivery_3", target, []byte("{}"))
+	if err != nil {
+		t.Fatal("reader original", err)
+	}
+	if err = r.checkAutomationFiles(ctx, readTx, readerScope, project.Ref, private.Ref, readerPins); err != nil {
+		t.Fatal("reader permission", err)
+	}
+	if err = readTx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	execute(command.RevokeAccessBinding, owner, "reader-revoke", &binding.Version, command.AccessBindingInput{BindingRef: binding.Ref})
+	readTx, err = pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readTx.Rollback(ctx)
+	if err = r.checkAutomationFiles(ctx, readTx, readerScope, project.Ref, private.Ref, readerPins); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatal("revoked permission", err)
+	}
+	if err = readTx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pinned[0].Revision++
+	tx, err = pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err = writeAutomation(ctx, tx, testAutomationFileRevision, pinned[0].Ref, "CLEAN"); err != nil {
+		t.Fatal("hidden version", err)
+	}
+	if err = r.checkAutomationFiles(ctx, tx, s, project.Ref, run.Ref, asJSON(pinned)); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatal("foreign revision admitted", err)
+	}
+	if err = writeAutomation(ctx, tx, testAutomationFileRevision, pinned[1].Ref, "QUARANTINED"); err != nil {
+		t.Fatal("quarantine", err)
+	}
+	if _, _, err = r.prepareAutomationFiles(ctx, tx, s, project.Ref, run.Ref, "delivery_2", target, []byte("{}")); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatal("quarantined version admitted", err)
+	}
+	if err = writeAutomation(ctx, tx, automationToggleReceiver, s.organizationID, s.authorityProjectID, receiver.Ref, false, receiver.Version); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	download(req, false)
+}

@@ -28,8 +28,18 @@ paths:
         x-max-body-bytes: 262144
         content:
           application/json:
-            schema: {type: object, additionalProperties: true}
-            example: {ticket: {number: "000042", urgent: false}}
+            schema:
+              type: object
+              required: [eventType]
+              additionalProperties: true
+              properties:
+                eventType:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  x-max-bytes: 128
+                  description: До 128 байт UTF-8. Без начальных и конечных пробелов, переводов строк и нулевого байта.
+            example: {eventType: ticket.created, ticket: {number: "000042", urgent: false}}
       responses:
         '202':
           description: Событие записано или подтверждён повтор прежних байтов с тем же идентификатором.
