@@ -5424,6 +5424,45 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/runs/{runRef}/nodes/{nodeRef}/retry:
+    parameters:
+      - { $ref: "#/components/parameters/RunRef" }
+      - name: nodeRef
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/OpaqueRef" }
+    get:
+      tags: [Runs]
+      operationId: getRunNodeRetry
+      summary: Проверить возможность повторить выбранный ход координатора
+      responses:
+        "200":
+          description: Текущее состояние узла без резервирования попытки
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunNodeRetry" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [Runs]
+      operationId: retryRunNode
+      summary: Повторить один ход после проверки прежних действий
+      description: If-Match относится к версии выбранного узла. История предыдущей попытки сохраняется.
+      parameters:
+        - { $ref: "#/components/parameters/IfMatch" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RetryRunNodeInput" }
+      responses:
+        "200":
+          description: Граф после постановки одного хода в очередь
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunWorkspace" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/runs/{runRef}/commands:
     post:
       tags: [Runs]
@@ -20986,6 +21025,26 @@ components:
         attachmentSetRef: { $ref: "#/components/schemas/OpaqueRef" }
         sessionRef: { $ref: "#/components/schemas/OpaqueRef" }
         notificationSelection: { $ref: "#/components/schemas/RunNotificationSelection" }
+    RunNodeRetry:
+      type: object
+      additionalProperties: false
+      required: [runRef, nodeRef, nodeVersion, failurePhase, effectState, retryDisposition, allowed]
+      properties:
+        runRef: { $ref: "#/components/schemas/OpaqueRef" }
+        nodeRef: { $ref: "#/components/schemas/OpaqueRef" }
+        nodeVersion: { type: integer, format: int64, minimum: 1 }
+        failurePhase: { type: string, enum: [UNKNOWN, BEFORE_TURN_SUBMISSION] }
+        effectState: { type: string, enum: [UNKNOWN, NONE] }
+        retryDisposition: { type: string, enum: [REVIEW_REQUIRED, AUTO_SAFE, BLOCKED] }
+        allowed: { type: boolean }
+    RetryRunNodeInput:
+      type: object
+      additionalProperties: false
+      required: [effectsReviewed]
+      properties:
+        effectsReviewed:
+          type: boolean
+          description: Подтверждение сверки прошлых действий и возможных последствий.
     RunCommand:
       type: object
       additionalProperties: false

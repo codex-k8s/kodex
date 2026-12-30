@@ -13,7 +13,7 @@ import { inspectSource } from "./application-source.mjs";
 import { validateRotationPolicy } from "./authority-rotation-transition.mjs";
 import { readAuthorityPolicyEnvironment, renderAuthorityPolicyEnvironment, verifyAuthorityPolicyEnvironmentReadback } from "./authority-policy-environment.mjs";
 import { telegramPolicyTransition } from './authority-telegram-transition.mjs';
-import { runtimeInspectionAuthorityTransition, searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,workflowAuthorityTransition,roomsAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition, runtimeWebReadAuthorityTransition, usesImmutableCatalogProjection, workChatAuthorityTransition } from './authority-work-chat-transition.mjs';
+import { runtimeInspectionAuthorityTransition, searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,nodeRetryAuthorityTransition,workflowAuthorityTransition,roomsAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition, runtimeWebReadAuthorityTransition, usesImmutableCatalogProjection, workChatAuthorityTransition } from './authority-work-chat-transition.mjs';
 import { catalogPolicyTransition, validateCatalogPolicy, isPortableAuthorityTransition, validateAuthorityPolicy, readAuthorityPrivateJSON, readCatalogTarget, catalogKubeconfig, verifyCatalogTransition, readCatalogMaintenance, verifyCatalogAdmission, openCatalogProjectionJournal, validateCatalogProjectionEvents, readAuthorityPrivateText, parseAuthorityPrivateJSON, writeAuthorityPrivatePlan } from './authority-catalog-transition.mjs';
 
 const namespace="kodex-system";
@@ -29,6 +29,7 @@ const immutableProjectionIssues={
   [providerRouteRegistrationAuthorityTransition]:'2512',
   [searchAndRouteAuthorityTransition]:'2532',
   [routeDecisionAuthorityTransition]:'2530',
+  [nodeRetryAuthorityTransition]:'1016',
   [workflowAuthorityTransition]:'2593',
   [roomsAuthorityTransition]:'2576',
   [sharingAuthorityTransition]:'2544',
@@ -328,6 +329,7 @@ async function catalogProjectionMain(command,options,{source,revision,kubeconfig
     process.stdout.write(JSON.stringify({status:'APPLIED',target:'control-plane',policySHA256:plan.renderedPolicySHA256})+'\n');return;
   }
   const confirmation=transitionProfile===searchAndRouteAuthorityTransition?'APPLY-SEARCH-AND-ROUTES-PROJECTION'
+      :transitionProfile===nodeRetryAuthorityTransition?'APPLY-NODE-RETRY-PROJECTION'
       :transitionProfile===workflowAuthorityTransition?'APPLY-WORKFLOWS-PROJECTION'
       :transitionProfile===roomsAuthorityTransition?'APPLY-ROOMS-PROJECTION'
       :transitionProfile===sharingAuthorityTransition?'APPLY-SHARING-PROJECTION'

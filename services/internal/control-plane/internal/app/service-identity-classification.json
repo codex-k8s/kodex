@@ -1073,6 +1073,11 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.command.runs.node.retry",
+      "source_binding_sha256": "6326293ccf6ce1689829efb154da54ca0511f11482df1328ff9b26fd5e15f59e",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
       "operation_id": "platform.command.runs.retry",
       "source_binding_sha256": "b5156fc6780d9a6f8b42f2bfb232c8c7780e90265bf56cc78cae5b6eb5fe2262",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
@@ -2240,6 +2245,11 @@
     {
       "operation_id": "platform.query.runs.get",
       "source_binding_sha256": "db0c93397d26a48a40427d208364193d4e38675ea05b78f66cb1930fb22bfa79",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.runs.node-retry.get",
+      "source_binding_sha256": "fcec420f8a718e3e193b6c9e8a89673c13d7c964c09ef90a317a0719520aa706",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {

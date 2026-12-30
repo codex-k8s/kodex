@@ -111,6 +111,10 @@ const searchServicesPolicyRevision uint64 = 126
 // routeDecisionPolicyRevision связывает два решения пользователя с разными защищёнными RPC.
 const routeDecisionPolicyRevision uint64 = 127
 
+// nodeRetryPolicyRevision permits only the inspection and explicit retry of one coordinator node.
+// nodeRetryPolicyRevision разрешает проверку и явный повтор одного узла координатора.
+const nodeRetryPolicyRevision uint64 = 133
+
 // workflowPolicyRevision introduces owner-fenced delivery of terminal workflow results.
 // workflowPolicyRevision добавляет доставку результатов завершённых процессов с проверкой аренды владельцем.
 const workflowPolicyRevision uint64 = 132
@@ -210,12 +214,12 @@ func main() {
 	output := flag.String("output", "", "path to the resulting authority-policy.json")
 	oidcIssuer := flag.String("oidc-issuer", "", "exact OIDC issuer for this installation")
 	oidcAudience := flag.String("oidc-audience", "kodex-control-api", "exact Control Center OIDC audience")
-	policyRevision := flag.Uint64("policy-revision", workflowPolicyRevision, "version of the authority policy to generate")
+	policyRevision := flag.Uint64("policy-revision", nodeRetryPolicyRevision, "version of the authority policy to generate")
 	flag.Parse()
 	if *output == "" || *oidcIssuer == "" || *oidcAudience == "" {
 		fatal("output path, OIDC issuer and audience are required")
 	}
-	if *policyRevision < predecessorPolicyRevision || *policyRevision > workflowPolicyRevision {
+	if *policyRevision < predecessorPolicyRevision || *policyRevision > nodeRetryPolicyRevision {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
@@ -225,6 +229,10 @@ func main() {
 	promotionOperations := controlplaneclient.ImagePromotionOperations()
 	runtimeOperations := controlplaneclient.RuntimeOperations()
 	integrationOperations := controlplaneclient.IntegrationGatewayOperations()
+	if *policyRevision < nodeRetryPolicyRevision {
+		delete(gatewayOperations, "platform.command.runs.node.retry")
+		delete(gatewayOperations, "platform.query.runs.node-retry.get")
+	}
 	if *policyRevision < workflowPolicyRevision {
 		for _, operations := range []map[string]string{gatewayOperations, interactionOperations} {
 			for operationID := range operations {

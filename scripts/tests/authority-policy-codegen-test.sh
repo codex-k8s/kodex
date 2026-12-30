@@ -62,7 +62,7 @@ jq -e '
     "platform.provider-credentials.readiness.check"
   ];
   .v == 1 and .policy.default_decision == "DENY" and
-  .policy_revision == 132 and .policy.authority_abi_version == 2 and
+  .policy_revision == 133 and .policy.authority_abi_version == 2 and
   ([
     .policy.operation_bindings[] |
     select(.full_method | startswith("/controlplane.v1.PersonalEmailMailboxService/"))
@@ -860,7 +860,7 @@ jq -e --slurpfile predecessor "$sharing_candidate" '
 workflow_candidate="$temporary_directory/authority-policy-132.json"
 (
   cd -- "$repository_root/libs/go/controlplaneclient"
-  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$workflow_candidate" \
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --policy-revision 132 --output "$workflow_candidate" \
     --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
 )
 jq -e --slurpfile predecessor "$rooms_candidate" '
@@ -931,6 +931,30 @@ jq -e --slurpfile predecessor "$rooms_candidate" '
     .policy.operation_bindings |= map(select(.operation_id as $id | $ids | index($id) == null)) |
     .policy.authority_proof_producers[].allowed_operation_ids -= $ids) == $predecessor[0])
 ' "$workflow_candidate" >/dev/null || fail 'workflow policy changes a predecessor binding'
-cmp -s "$workflow_candidate" "$canonical" || fail 'generated revision 132 differs from the canonical publisher file'
+node_retry_candidate="$temporary_directory/authority-policy-133.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$node_retry_candidate" \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile previous "$workflow_candidate" '
+  ["platform.command.runs.node.retry","platform.query.runs.node-retry.get"] as $ids |
+  .policy_revision == 133 and
+  ([.policy.operation_bindings[] | select(.operation_id as $id | $ids | index($id))] as $new |
+   ($new|map(.operation_id)|sort) == $ids and all($new[];
+     .caller_workload_id == "control-api-gateway" and .target_workload_id == "control-plane" and
+     .authority_proof_producer_id == "control-plane.oidc" and .permission == .operation_id and
+     .authority_sources == ["OIDC_SESSION","DOMAIN_STATE"] and .project_required == false and
+     (if .operation_id==$ids[0] then
+       .full_method=="/controlplane.v1.PlatformCommandService/RetryRunNode" and
+       .request_profile=={mode:"UNARY_PROTO_SHA256",resource:"FORBIDDEN",version:"REQUIRED",attempt:"FORBIDDEN",idempotency:"REQUIRED"}
+      else
+       .full_method=="/controlplane.v1.PlatformQueryService/GetRunNodeRetry" and
+       .request_profile=={mode:"UNARY_PROTO_SHA256",resource:"REQUIRED",version:"FORBIDDEN",attempt:"FORBIDDEN",idempotency:"FORBIDDEN"}
+      end))) and
+  ((.policy_revision=132 | .policy.operation_bindings |= map(select(.operation_id as $id | $ids | index($id)==null)) |
+    .policy.authority_proof_producers[].allowed_operation_ids -= $ids) == $previous[0])
+' "$node_retry_candidate" >/dev/null || fail 'node retry policy changes a predecessor binding'
+cmp -s "$node_retry_candidate" "$canonical" || fail 'generated revision 133 differs from the canonical publisher file'
 
 printf 'Authority policy codegen tests passed\n'

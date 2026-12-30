@@ -4179,6 +4179,23 @@ export type RunInput = {
     notificationSelection?: RunNotificationSelection;
 };
 
+export type RunNodeRetry = {
+    runRef: OpaqueRef;
+    nodeRef: OpaqueRef;
+    nodeVersion: number;
+    failurePhase: 'UNKNOWN' | 'BEFORE_TURN_SUBMISSION';
+    effectState: 'UNKNOWN' | 'NONE';
+    retryDisposition: 'REVIEW_REQUIRED' | 'AUTO_SAFE' | 'BLOCKED';
+    allowed: boolean;
+};
+
+export type RetryRunNodeInput = {
+    /**
+     * Подтверждение сверки прошлых действий и возможных последствий.
+     */
+    effectsReviewed: boolean;
+};
+
 export type RunCommand = {
     action: 'CANCEL' | 'RETRY';
     reason?: string;
@@ -14588,6 +14605,67 @@ export type ListRunEventsResponses = {
 };
 
 export type ListRunEventsResponse = ListRunEventsResponses[keyof ListRunEventsResponses];
+
+export type GetRunNodeRetryData = {
+    body?: never;
+    path: {
+        runRef: OpaqueRef;
+        nodeRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/runs/{runRef}/nodes/{nodeRef}/retry';
+};
+
+export type GetRunNodeRetryErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type GetRunNodeRetryError = GetRunNodeRetryErrors[keyof GetRunNodeRetryErrors];
+
+export type GetRunNodeRetryResponses = {
+    /**
+     * Текущее состояние узла без резервирования попытки
+     */
+    200: RunNodeRetry;
+};
+
+export type GetRunNodeRetryResponse = GetRunNodeRetryResponses[keyof GetRunNodeRetryResponses];
+
+export type RetryRunNodeData = {
+    body: RetryRunNodeInput;
+    headers: {
+        'If-Match': string;
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        runRef: OpaqueRef;
+        nodeRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/runs/{runRef}/nodes/{nodeRef}/retry';
+};
+
+export type RetryRunNodeErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type RetryRunNodeError = RetryRunNodeErrors[keyof RetryRunNodeErrors];
+
+export type RetryRunNodeResponses = {
+    /**
+     * Граф после постановки одного хода в очередь
+     */
+    200: RunWorkspace;
+};
+
+export type RetryRunNodeResponse = RetryRunNodeResponses[keyof RetryRunNodeResponses];
 
 export type CommandRunData = {
     body: RunCommand;

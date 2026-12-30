@@ -10573,6 +10573,63 @@ func (e RunNodeType) Valid() bool {
 	}
 }
 
+// Defines values for RunNodeRetryEffectState.
+const (
+	RunNodeRetryEffectStateNONE    RunNodeRetryEffectState = "NONE"
+	RunNodeRetryEffectStateUNKNOWN RunNodeRetryEffectState = "UNKNOWN"
+)
+
+// Valid indicates whether the value is a known member of the RunNodeRetryEffectState enum.
+func (e RunNodeRetryEffectState) Valid() bool {
+	switch e {
+	case RunNodeRetryEffectStateNONE:
+		return true
+	case RunNodeRetryEffectStateUNKNOWN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunNodeRetryFailurePhase.
+const (
+	RunNodeRetryFailurePhaseBEFORETURNSUBMISSION RunNodeRetryFailurePhase = "BEFORE_TURN_SUBMISSION"
+	RunNodeRetryFailurePhaseUNKNOWN              RunNodeRetryFailurePhase = "UNKNOWN"
+)
+
+// Valid indicates whether the value is a known member of the RunNodeRetryFailurePhase enum.
+func (e RunNodeRetryFailurePhase) Valid() bool {
+	switch e {
+	case RunNodeRetryFailurePhaseBEFORETURNSUBMISSION:
+		return true
+	case RunNodeRetryFailurePhaseUNKNOWN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunNodeRetryRetryDisposition.
+const (
+	RunNodeRetryRetryDispositionAUTOSAFE       RunNodeRetryRetryDisposition = "AUTO_SAFE"
+	RunNodeRetryRetryDispositionBLOCKED        RunNodeRetryRetryDisposition = "BLOCKED"
+	RunNodeRetryRetryDispositionREVIEWREQUIRED RunNodeRetryRetryDisposition = "REVIEW_REQUIRED"
+)
+
+// Valid indicates whether the value is a known member of the RunNodeRetryRetryDisposition enum.
+func (e RunNodeRetryRetryDisposition) Valid() bool {
+	switch e {
+	case RunNodeRetryRetryDispositionAUTOSAFE:
+		return true
+	case RunNodeRetryRetryDispositionBLOCKED:
+		return true
+	case RunNodeRetryRetryDispositionREVIEWREQUIRED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunNotificationChannelKind.
 const (
 	RunNotificationChannelKindMATTERMOST RunNotificationChannelKind = "MATTERMOST"
@@ -13602,28 +13659,28 @@ func (e WorkflowAcceptedResultVerdict) Valid() bool {
 
 // Defines values for WorkflowAttemptResultEffectiveState.
 const (
-	BLOCKED         WorkflowAttemptResultEffectiveState = "BLOCKED"
-	CURRENT         WorkflowAttemptResultEffectiveState = "CURRENT"
-	HISTORICAL      WorkflowAttemptResultEffectiveState = "HISTORICAL"
-	REWORKPENDING   WorkflowAttemptResultEffectiveState = "REWORK_PENDING"
-	STALEDEPENDENCY WorkflowAttemptResultEffectiveState = "STALE_DEPENDENCY"
-	WAITINGOWNER    WorkflowAttemptResultEffectiveState = "WAITING_OWNER"
+	WorkflowAttemptResultEffectiveStateBLOCKED         WorkflowAttemptResultEffectiveState = "BLOCKED"
+	WorkflowAttemptResultEffectiveStateCURRENT         WorkflowAttemptResultEffectiveState = "CURRENT"
+	WorkflowAttemptResultEffectiveStateHISTORICAL      WorkflowAttemptResultEffectiveState = "HISTORICAL"
+	WorkflowAttemptResultEffectiveStateREWORKPENDING   WorkflowAttemptResultEffectiveState = "REWORK_PENDING"
+	WorkflowAttemptResultEffectiveStateSTALEDEPENDENCY WorkflowAttemptResultEffectiveState = "STALE_DEPENDENCY"
+	WorkflowAttemptResultEffectiveStateWAITINGOWNER    WorkflowAttemptResultEffectiveState = "WAITING_OWNER"
 )
 
 // Valid indicates whether the value is a known member of the WorkflowAttemptResultEffectiveState enum.
 func (e WorkflowAttemptResultEffectiveState) Valid() bool {
 	switch e {
-	case BLOCKED:
+	case WorkflowAttemptResultEffectiveStateBLOCKED:
 		return true
-	case CURRENT:
+	case WorkflowAttemptResultEffectiveStateCURRENT:
 		return true
-	case HISTORICAL:
+	case WorkflowAttemptResultEffectiveStateHISTORICAL:
 		return true
-	case REWORKPENDING:
+	case WorkflowAttemptResultEffectiveStateREWORKPENDING:
 		return true
-	case STALEDEPENDENCY:
+	case WorkflowAttemptResultEffectiveStateSTALEDEPENDENCY:
 		return true
-	case WAITINGOWNER:
+	case WorkflowAttemptResultEffectiveStateWAITINGOWNER:
 		return true
 	default:
 		return false
@@ -21156,6 +21213,12 @@ type RestoreScheduleInput struct {
 	Name string `json:"name"`
 }
 
+// RetryRunNodeInput defines model for RetryRunNodeInput.
+type RetryRunNodeInput struct {
+	// EffectsReviewed Подтверждение сверки прошлых действий и возможных последствий.
+	EffectsReviewed bool `json:"effectsReviewed"`
+}
+
 // RevisionImpactItem defines model for RevisionImpactItem.
 type RevisionImpactItem struct {
 	BindingRef      OpaqueRef                      `json:"bindingRef"`
@@ -21964,6 +22027,26 @@ type RunNodeState string
 
 // RunNodeType defines model for RunNode.Type.
 type RunNodeType string
+
+// RunNodeRetry defines model for RunNodeRetry.
+type RunNodeRetry struct {
+	Allowed          bool                         `json:"allowed"`
+	EffectState      RunNodeRetryEffectState      `json:"effectState"`
+	FailurePhase     RunNodeRetryFailurePhase     `json:"failurePhase"`
+	NodeRef          OpaqueRef                    `json:"nodeRef"`
+	NodeVersion      int64                        `json:"nodeVersion"`
+	RetryDisposition RunNodeRetryRetryDisposition `json:"retryDisposition"`
+	RunRef           OpaqueRef                    `json:"runRef"`
+}
+
+// RunNodeRetryEffectState defines model for RunNodeRetry.EffectState.
+type RunNodeRetryEffectState string
+
+// RunNodeRetryFailurePhase defines model for RunNodeRetry.FailurePhase.
+type RunNodeRetryFailurePhase string
+
+// RunNodeRetryRetryDisposition defines model for RunNodeRetry.RetryDisposition.
+type RunNodeRetryRetryDisposition string
 
 // RunNotificationChannel defines model for RunNotificationChannel.
 type RunNotificationChannel struct {
@@ -27170,6 +27253,13 @@ type ListManagedKubernetesToolsParams struct {
 	PageToken *string `form:"pageToken,omitempty" json:"pageToken,omitempty"`
 }
 
+// RetryRunNodeParams defines parameters for RetryRunNode.
+type RetryRunNodeParams struct {
+	IfMatch        IfMatch        `json:"If-Match"`
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
 // GetRuntimeRevisionDiffParams defines parameters for GetRuntimeRevisionDiff.
 type GetRuntimeRevisionDiffParams struct {
 	// CurrentRevisionRef Точная сохранённая ревизия Run; без параметра сервер выбирает последнюю.
@@ -28188,6 +28278,9 @@ type SendWorkMessageJSONRequestBody SendWorkMessageJSONBody
 
 // PreflightWorkMessageAttachmentsJSONRequestBody defines body for PreflightWorkMessageAttachments for application/json ContentType.
 type PreflightWorkMessageAttachmentsJSONRequestBody PreflightWorkMessageAttachmentsJSONBody
+
+// RetryRunNodeJSONRequestBody defines body for RetryRunNode for application/json ContentType.
+type RetryRunNodeJSONRequestBody = RetryRunNodeInput
 
 // SaveRuntimeEnvironmentDraftJSONRequestBody defines body for SaveRuntimeEnvironmentDraft for application/json ContentType.
 type SaveRuntimeEnvironmentDraftJSONRequestBody = RuntimeEnvironmentDraftSpecification
@@ -30964,6 +31057,12 @@ type ServerInterface interface {
 
 	// (GET /api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-tools)
 	ListManagedKubernetesTools(w http.ResponseWriter, r *http.Request, runRef RunRef, nodeRef OpaqueRef, params ListManagedKubernetesToolsParams)
+	// Проверить возможность повторить выбранный ход координатора
+	// (GET /api/v1/runs/{runRef}/nodes/{nodeRef}/retry)
+	GetRunNodeRetry(w http.ResponseWriter, r *http.Request, runRef RunRef, nodeRef OpaqueRef)
+	// Повторить один ход после проверки прежних действий
+	// (POST /api/v1/runs/{runRef}/nodes/{nodeRef}/retry)
+	RetryRunNode(w http.ResponseWriter, r *http.Request, runRef RunRef, nodeRef OpaqueRef, params RetryRunNodeParams)
 
 	// (GET /api/v1/runs/{runRef}/runtime-revision-diff)
 	GetRuntimeRevisionDiff(w http.ResponseWriter, r *http.Request, runRef RunRef, params GetRuntimeRevisionDiffParams)
@@ -64262,6 +64361,162 @@ func (siw *ServerInterfaceWrapper) ListManagedKubernetesTools(w http.ResponseWri
 	handler.ServeHTTP(w, r)
 }
 
+// GetRunNodeRetry operation middleware
+func (siw *ServerInterfaceWrapper) GetRunNodeRetry(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "runRef" -------------
+	var runRef RunRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "runRef", r.PathValue("runRef"), &runRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "runRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "nodeRef" -------------
+	var nodeRef OpaqueRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nodeRef", r.PathValue("nodeRef"), &nodeRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nodeRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRunNodeRetry(w, r, runRef, nodeRef)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RetryRunNode operation middleware
+func (siw *ServerInterfaceWrapper) RetryRunNode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "runRef" -------------
+	var runRef RunRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "runRef", r.PathValue("runRef"), &runRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "runRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "nodeRef" -------------
+	var nodeRef OpaqueRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nodeRef", r.PathValue("nodeRef"), &nodeRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nodeRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RetryRunNodeParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RetryRunNode(w, r, runRef, nodeRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetRuntimeRevisionDiff operation middleware
 func (siw *ServerInterfaceWrapper) GetRuntimeRevisionDiff(w http.ResponseWriter, r *http.Request) {
 
@@ -71682,6 +71937,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-captures", wrapper.ListManagedKubernetesCaptures)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-stream-inputs", wrapper.ListManagedKubernetesStreamInputs)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-tools", wrapper.ListManagedKubernetesTools)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/retry", wrapper.GetRunNodeRetry)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/retry", wrapper.RetryRunNode)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/runtime-revision-diff", wrapper.GetRuntimeRevisionDiff)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/runtime-environment-drafts/{draftRef}", wrapper.DiscardRuntimeEnvironmentDraft)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runtime-environment-drafts/{draftRef}", wrapper.GetRuntimeEnvironmentDraft)

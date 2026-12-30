@@ -14,6 +14,8 @@ export const providerRouteRegistrationAuthorityTransition = 'PROVIDER_ROUTE_REGI
 export const searchServicesAuthorityTransition = 'SEARCH_SERVICES_125_126';
 export const searchAndRouteAuthorityTransition = 'SEARCH_AND_ROUTE_DECISIONS_125_127';
 export const routeDecisionAuthorityTransition = 'PROVIDER_ROUTE_DECISION_126_127';
+export const nodeRetryAuthorityTransition = 'NODE_RETRY_132_133';
+const nodeRetryOperations = new Set(['platform.command.runs.node.retry', 'platform.query.runs.node-retry.get']);
 export const workflowAuthorityTransition = 'WORKFLOWS_131_132';
 const workflowOperations = new Set([
   'platform.command.automations.actions.retry',
@@ -97,9 +99,11 @@ const catalogSources = {
   129: {sha256:'a7677b38aaca37e3b90e9fbf00c58140c8ec36b7088098b63d09980fe208e7f3'},
   130: {sha256:'c88725cc506ae4ee285eee041130faf3c0fb6c79bb5716eccccb0774a1225d59'},
   131: {sha256:'f48b922a64597a5530852d00c046922317077c773bf18ae953a25afb1fb58b3b'},
-  132: {sha256:'fca3fcb0fc8dc8d5b5df65262a3e4d4af8448dcde76f207a42d5bbdd5cadecf5', path:catalogPath},
+  132: {sha256:'fca3fcb0fc8dc8d5b5df65262a3e4d4af8448dcde76f207a42d5bbdd5cadecf5'},
+  133: {sha256:'25fe41e24446106f4b4c56ebd51055c44bcb3d3a99e5d9ce5cd2552750f777c0', path:catalogPath},
 };
 const transitions = {
+  [nodeRetryAuthorityTransition]: {predecessor:132, desired:133},
   [workflowAuthorityTransition]: {predecessor:131, desired:132},
   [roomsAuthorityTransition]: {predecessor:130, desired:131},
   [sharingAuthorityTransition]: {predecessor:129, desired:130},
@@ -149,6 +153,8 @@ export function workChatPolicySource(role, profile = workChatAuthorityTransition
     raw=stripPolicyOperations(workChatPolicySource('desired',runtimeInspectionAuthorityTransition).raw,121,runtimeInspectionOperations);
   }else if(revision===123){
     raw=stripPolicyOperations(workChatPolicySource('desired',runtimeWebReadAuthorityTransition).raw,123,new Set([runtimeWebReadOperation]));
+  }else if(revision===132){
+    raw=stripPolicyOperations(workChatPolicySource('desired',nodeRetryAuthorityTransition).raw,132,nodeRetryOperations);
   }else if(revision===131){
     raw=stripPolicyOperations(workChatPolicySource('desired',workflowAuthorityTransition).raw,131,workflowOperations);
   }else if(revision===130){

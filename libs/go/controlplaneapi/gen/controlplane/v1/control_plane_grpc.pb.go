@@ -70,6 +70,7 @@ const (
 	PlatformQueryService_GetChatShare_FullMethodName                                  = "/controlplane.v1.PlatformQueryService/GetChatShare"
 	PlatformQueryService_ListChatPins_FullMethodName                                  = "/controlplane.v1.PlatformQueryService/ListChatPins"
 	PlatformQueryService_ListWorkMessages_FullMethodName                              = "/controlplane.v1.PlatformQueryService/ListWorkMessages"
+	PlatformQueryService_GetRunNodeRetry_FullMethodName                               = "/controlplane.v1.PlatformQueryService/GetRunNodeRetry"
 	PlatformQueryService_GetRun_FullMethodName                                        = "/controlplane.v1.PlatformQueryService/GetRun"
 	PlatformQueryService_GetRunGraph_FullMethodName                                   = "/controlplane.v1.PlatformQueryService/GetRunGraph"
 	PlatformQueryService_ListRunEvents_FullMethodName                                 = "/controlplane.v1.PlatformQueryService/ListRunEvents"
@@ -205,6 +206,7 @@ type PlatformQueryServiceClient interface {
 	GetChatShare(ctx context.Context, in *GetChatShareRequest, opts ...grpc.CallOption) (*GetChatShareResponse, error)
 	ListChatPins(ctx context.Context, in *ListChatPinsRequest, opts ...grpc.CallOption) (*ListChatPinsResponse, error)
 	ListWorkMessages(ctx context.Context, in *ListWorkMessagesRequest, opts ...grpc.CallOption) (*ListWorkMessagesResponse, error)
+	GetRunNodeRetry(ctx context.Context, in *GetRunNodeRetryRequest, opts ...grpc.CallOption) (*GetRunNodeRetryResponse, error)
 	GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error)
 	GetRunGraph(ctx context.Context, in *GetRunGraphRequest, opts ...grpc.CallOption) (*GetRunGraphResponse, error)
 	ListRunEvents(ctx context.Context, in *ListRunEventsRequest, opts ...grpc.CallOption) (*ListRunEventsResponse, error)
@@ -796,6 +798,16 @@ func (c *platformQueryServiceClient) ListWorkMessages(ctx context.Context, in *L
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListWorkMessagesResponse)
 	err := c.cc.Invoke(ctx, PlatformQueryService_ListWorkMessages_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformQueryServiceClient) GetRunNodeRetry(ctx context.Context, in *GetRunNodeRetryRequest, opts ...grpc.CallOption) (*GetRunNodeRetryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetRunNodeRetryResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_GetRunNodeRetry_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1610,6 +1622,7 @@ type PlatformQueryServiceServer interface {
 	GetChatShare(context.Context, *GetChatShareRequest) (*GetChatShareResponse, error)
 	ListChatPins(context.Context, *ListChatPinsRequest) (*ListChatPinsResponse, error)
 	ListWorkMessages(context.Context, *ListWorkMessagesRequest) (*ListWorkMessagesResponse, error)
+	GetRunNodeRetry(context.Context, *GetRunNodeRetryRequest) (*GetRunNodeRetryResponse, error)
 	GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error)
 	GetRunGraph(context.Context, *GetRunGraphRequest) (*GetRunGraphResponse, error)
 	ListRunEvents(context.Context, *ListRunEventsRequest) (*ListRunEventsResponse, error)
@@ -1849,6 +1862,9 @@ func (UnimplementedPlatformQueryServiceServer) ListChatPins(context.Context, *Li
 }
 func (UnimplementedPlatformQueryServiceServer) ListWorkMessages(context.Context, *ListWorkMessagesRequest) (*ListWorkMessagesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListWorkMessages not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) GetRunNodeRetry(context.Context, *GetRunNodeRetryRequest) (*GetRunNodeRetryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRunNodeRetry not implemented")
 }
 func (UnimplementedPlatformQueryServiceServer) GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRun not implemented")
@@ -3010,6 +3026,24 @@ func _PlatformQueryService_ListWorkMessages_Handler(srv interface{}, ctx context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(PlatformQueryServiceServer).ListWorkMessages(ctx, req.(*ListWorkMessagesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformQueryService_GetRunNodeRetry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetRunNodeRetryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).GetRunNodeRetry(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_GetRunNodeRetry_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).GetRunNodeRetry(ctx, req.(*GetRunNodeRetryRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -4576,6 +4610,10 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _PlatformQueryService_ListWorkMessages_Handler,
 		},
 		{
+			MethodName: "GetRunNodeRetry",
+			Handler:    _PlatformQueryService_GetRunNodeRetry_Handler,
+		},
+		{
 			MethodName: "GetRun",
 			Handler:    _PlatformQueryService_GetRun_Handler,
 		},
@@ -4994,6 +5032,7 @@ const (
 	PlatformCommandService_LaunchRun_FullMethodName                                  = "/controlplane.v1.PlatformCommandService/LaunchRun"
 	PlatformCommandService_AddSessionTurn_FullMethodName                             = "/controlplane.v1.PlatformCommandService/AddSessionTurn"
 	PlatformCommandService_CancelRun_FullMethodName                                  = "/controlplane.v1.PlatformCommandService/CancelRun"
+	PlatformCommandService_RetryRunNode_FullMethodName                               = "/controlplane.v1.PlatformCommandService/RetryRunNode"
 	PlatformCommandService_RetryRun_FullMethodName                                   = "/controlplane.v1.PlatformCommandService/RetryRun"
 	PlatformCommandService_ResolveOwnerGate_FullMethodName                           = "/controlplane.v1.PlatformCommandService/ResolveOwnerGate"
 	PlatformCommandService_RevokeIntegrationApprovalConsent_FullMethodName           = "/controlplane.v1.PlatformCommandService/RevokeIntegrationApprovalConsent"
@@ -5227,6 +5266,7 @@ type PlatformCommandServiceClient interface {
 	LaunchRun(ctx context.Context, in *LaunchRunRequest, opts ...grpc.CallOption) (*LaunchRunResponse, error)
 	AddSessionTurn(ctx context.Context, in *AddSessionTurnRequest, opts ...grpc.CallOption) (*AddSessionTurnResponse, error)
 	CancelRun(ctx context.Context, in *CancelRunRequest, opts ...grpc.CallOption) (*CancelRunResponse, error)
+	RetryRunNode(ctx context.Context, in *RetryRunNodeRequest, opts ...grpc.CallOption) (*RetryRunNodeResponse, error)
 	RetryRun(ctx context.Context, in *RetryRunRequest, opts ...grpc.CallOption) (*RetryRunResponse, error)
 	ResolveOwnerGate(ctx context.Context, in *ResolveOwnerGateRequest, opts ...grpc.CallOption) (*ResolveOwnerGateResponse, error)
 	RevokeIntegrationApprovalConsent(ctx context.Context, in *RevokeIntegrationApprovalConsentRequest, opts ...grpc.CallOption) (*RevokeIntegrationApprovalConsentResponse, error)
@@ -6474,6 +6514,16 @@ func (c *platformCommandServiceClient) CancelRun(ctx context.Context, in *Cancel
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CancelRunResponse)
 	err := c.cc.Invoke(ctx, PlatformCommandService_CancelRun_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) RetryRunNode(ctx context.Context, in *RetryRunNodeRequest, opts ...grpc.CallOption) (*RetryRunNodeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RetryRunNodeResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_RetryRunNode_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -7728,6 +7778,7 @@ type PlatformCommandServiceServer interface {
 	LaunchRun(context.Context, *LaunchRunRequest) (*LaunchRunResponse, error)
 	AddSessionTurn(context.Context, *AddSessionTurnRequest) (*AddSessionTurnResponse, error)
 	CancelRun(context.Context, *CancelRunRequest) (*CancelRunResponse, error)
+	RetryRunNode(context.Context, *RetryRunNodeRequest) (*RetryRunNodeResponse, error)
 	RetryRun(context.Context, *RetryRunRequest) (*RetryRunResponse, error)
 	ResolveOwnerGate(context.Context, *ResolveOwnerGateRequest) (*ResolveOwnerGateResponse, error)
 	RevokeIntegrationApprovalConsent(context.Context, *RevokeIntegrationApprovalConsentRequest) (*RevokeIntegrationApprovalConsentResponse, error)
@@ -8189,6 +8240,9 @@ func (UnimplementedPlatformCommandServiceServer) AddSessionTurn(context.Context,
 }
 func (UnimplementedPlatformCommandServiceServer) CancelRun(context.Context, *CancelRunRequest) (*CancelRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CancelRun not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) RetryRunNode(context.Context, *RetryRunNodeRequest) (*RetryRunNodeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetryRunNode not implemented")
 }
 func (UnimplementedPlatformCommandServiceServer) RetryRun(context.Context, *RetryRunRequest) (*RetryRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RetryRun not implemented")
@@ -10572,6 +10626,24 @@ func _PlatformCommandService_CancelRun_Handler(srv interface{}, ctx context.Cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(PlatformCommandServiceServer).CancelRun(ctx, req.(*CancelRunRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_RetryRunNode_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RetryRunNodeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).RetryRunNode(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_RetryRunNode_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).RetryRunNode(ctx, req.(*RetryRunNodeRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -12967,6 +13039,10 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CancelRun",
 			Handler:    _PlatformCommandService_CancelRun_Handler,
+		},
+		{
+			MethodName: "RetryRunNode",
+			Handler:    _PlatformCommandService_RetryRunNode_Handler,
 		},
 		{
 			MethodName: "RetryRun",

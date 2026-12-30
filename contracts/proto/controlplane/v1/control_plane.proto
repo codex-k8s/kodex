@@ -74,6 +74,7 @@ service PlatformQueryService {
   rpc GetChatShare(GetChatShareRequest) returns (GetChatShareResponse);
   rpc ListChatPins(ListChatPinsRequest) returns (ListChatPinsResponse);
   rpc ListWorkMessages(ListWorkMessagesRequest) returns (ListWorkMessagesResponse);
+  rpc GetRunNodeRetry(GetRunNodeRetryRequest) returns (GetRunNodeRetryResponse);
   rpc GetRun(GetRunRequest) returns (GetRunResponse);
   rpc GetRunGraph(GetRunGraphRequest) returns (GetRunGraphResponse);
   rpc ListRunEvents(ListRunEventsRequest) returns (ListRunEventsResponse);
@@ -271,6 +272,7 @@ service PlatformCommandService {
   rpc LaunchRun(LaunchRunRequest) returns (LaunchRunResponse);
   rpc AddSessionTurn(AddSessionTurnRequest) returns (AddSessionTurnResponse);
   rpc CancelRun(CancelRunRequest) returns (CancelRunResponse);
+  rpc RetryRunNode(RetryRunNodeRequest) returns (RetryRunNodeResponse);
   rpc RetryRun(RetryRunRequest) returns (RetryRunResponse);
   rpc ResolveOwnerGate(ResolveOwnerGateRequest) returns (ResolveOwnerGateResponse);
   rpc RevokeIntegrationApprovalConsent(RevokeIntegrationApprovalConsentRequest) returns (RevokeIntegrationApprovalConsentResponse);
@@ -3498,6 +3500,32 @@ message CancelRunResponse {
   Run run = 1;
   RunGraph graph = 2;
 }
+// Текущий допуск применяется только к выбранному продолжению. Сам ответ не является разрешением.
+message GetRunNodeRetryRequest {
+  string run_ref = 1;
+  string node_ref = 2;
+}
+message GetRunNodeRetryResponse {
+  string run_ref = 1;
+  string node_ref = 2;
+  int64 node_version = 3;
+  string failure_phase = 4;
+  string effect_state = 5;
+  string retry_disposition = 6;
+  bool allowed = 7;
+}
+
+message RetryRunNodeRequest {
+  MutationContext mutation = 1;
+  string run_ref = 2;
+  string node_ref = 3;
+  bool effects_reviewed = 4;
+}
+message RetryRunNodeResponse {
+  Run run = 1;
+  RunGraph graph = 2;
+}
+
 message RetryRunRequest {
   MutationContext mutation = 1;
   string run_ref = 2;
@@ -5051,6 +5079,10 @@ message CompleteExecutionManifest {
   reserved 10 to 13;
   reserved "codex_session_id", "codex_archive_relative_path", "codex_archive_sha256", "codex_archive_size_bytes";
   NativeSessionCheckpoint native_session = 14;
+  // Пустая тройка сохраняет совместимость, но не разрешает автоматический повтор.
+  string failure_phase = 15;
+  string effect_state = 16;
+  string retry_disposition = 17;
 }
 message CompleteExecutionResponse {
   Run run = 1;
