@@ -84,12 +84,15 @@ func checkBeta4Upgrade(t *testing.T, mode, target string) {
 			t.Fatal(err)
 		}
 		version := int64(expected["version"].(float64))
-		preserve := (name == "git_workflow" || name == "git_transfer") && index < len(chain)
+		preserve := (name == "git_workflow" || name == "git_transfer" || name == "coordinator_retry") && index < len(chain)
 		functions := `control_plane.guard_workflow_effect_records(),
 			control_plane.workflow_receipt_effect_proof(uuid,uuid,uuid,uuid,uuid,text),
 			control_plane.workflow_receipt_lineage_proof(uuid,uuid,uuid,uuid,uuid,text)`
 		if name == "git_transfer" {
 			functions = "control_plane.integration_policy_legacy_capabilities(text,text,text,text,text)"
+		}
+		if name == "coordinator_retry" {
+			functions = "control_plane.runtime_received_result_artifacts(uuid,uuid)"
 		}
 		if preserve {
 			if _, err := observer.Exec(ctx, "CREATE ROLE git_workflow_fixture NOLOGIN; GRANT EXECUTE ON FUNCTION "+functions+" TO git_workflow_fixture"); err != nil {
@@ -101,16 +104,16 @@ func checkBeta4Upgrade(t *testing.T, mode, target string) {
 		}
 		if preserve {
 			want := 3
-			if name == "git_transfer" {
+			if name == "git_transfer" || name == "coordinator_retry" {
 				want = 1
 			}
 			var count int
 			if err := observer.QueryRow(ctx, `
 				SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) acl
 				WHERE p.pronamespace='control_plane'::regnamespace
-				  AND p.proname IN ('guard_workflow_effect_records','workflow_receipt_effect_proof','workflow_receipt_lineage_proof','integration_policy_legacy_capabilities')
+				  AND p.proname IN ('guard_workflow_effect_records','workflow_receipt_effect_proof','workflow_receipt_lineage_proof','integration_policy_legacy_capabilities','runtime_received_result_artifacts')
 				  AND acl.grantee=(SELECT oid FROM pg_roles WHERE rolname='git_workflow_fixture') AND acl.privilege_type='EXECUTE'`).Scan(&count); err != nil || count != want {
-				t.Fatal("Git migration lost user grants", name, count, want, err)
+				t.Fatal("migration lost user grants", name, count, want, err)
 			}
 			if _, err := observer.Exec(ctx, "REVOKE EXECUTE ON FUNCTION "+functions+" FROM git_workflow_fixture; DROP ROLE git_workflow_fixture"); err != nil {
 				t.Fatal(err)

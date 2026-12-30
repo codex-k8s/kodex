@@ -47,6 +47,38 @@ CREATE TABLE control_plane.coordinator_failures (
 );
 REVOKE ALL ON control_plane.coordinator_failures FROM PUBLIC,control_plane_runtime;
 GRANT SELECT,INSERT ON control_plane.coordinator_failures TO control_plane_runtime;
+-- Каталог координатора наследует только точные квитанции того же сотрудника.
+-- REPLACE сохраняет владельца и пользовательские разрешения действующей функции.
+-- +goose StatementBegin
+DO $retry$
+DECLARE
+    receiver constant regprocedure := 'control_plane.runtime_received_result_artifacts(uuid,uuid)'::regprocedure;
+    anchor constant text := $anchor$continuation.type='CONTINUES'$anchor$;
+    definition text;
+BEGIN
+    IF (SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE oid=receiver) IS DISTINCT FROM '5ea7c9169332a39f73b1cfaedfea03014b781849f7fe787682f6eaa49c8a6640' THEN
+        RAISE EXCEPTION 'coordinator result history predecessor changed';
+    END IF;
+    definition := pg_get_functiondef(receiver);
+    IF (length(definition)-length(replace(definition,anchor,'')))/length(anchor) <> 1 THEN
+        RAISE EXCEPTION 'coordinator result history anchor changed';
+    END IF;
+    EXECUTE replace(definition,anchor,$next$(continuation.type='CONTINUES' OR (
+          continuation.type='RETRY_OF' AND EXISTS (
+            SELECT 1 FROM control_plane.coordinator_failures failure
+            JOIN control_plane.run_nodes prior ON prior.id=failure.node_id
+            JOIN control_plane.run_nodes fresh ON fresh.parent_node_id=prior.id
+              AND fresh.id=continuation.target_node_id AND fresh.organization_id=p_tenant
+              AND fresh.root_run_id=prior.root_run_id AND fresh.run_id=prior.run_id AND fresh.agent_id=prior.agent_id
+              AND fresh.attempt=prior.attempt+1 AND fresh.workflow_step_key='workflow.coordinator.continue.'||fresh.attempt::text
+            WHERE prior.id=continuation.source_node_id AND prior.organization_id=p_tenant
+              AND prior.root_run_id=prior.run_id AND prior.state='FAILED'
+              AND prior.workflow_step_key='workflow.coordinator.continue.'||prior.attempt::text
+              AND failure.retry_disposition IN ('REVIEW_REQUIRED','AUTO_SAFE')
+          )
+        ))$next$);
+END $retry$;
+-- +goose StatementEnd
 RESET ROLE;
 
 -- +goose Down
