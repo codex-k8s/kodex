@@ -83,8 +83,8 @@ func projectProjectCards(ctx context.Context, runner queryRunner, current scope,
 	for rows.Next() {
 		var ref string
 		var card entity.Project
-		var canCreateAssistant, manage, launch, members, upload, createSecret bool
-		if err := rows.Scan(&ref, &card.AgentCount, &card.WorkflowCount, &card.ActiveRunCount, &card.PendingGateCount, &card.LastActivityAt, &card.IntegrationState, &canCreateAssistant, &manage, &launch, &members, &upload, &createSecret); err != nil {
+		var canCreateAssistant, manage, schedules, integrations, launch, members, upload, createSecret bool
+		if err := rows.Scan(&ref, &card.AgentCount, &card.WorkflowCount, &card.ActiveRunCount, &card.PendingGateCount, &card.LastActivityAt, &card.IntegrationState, &canCreateAssistant, &manage, &schedules, &integrations, &launch, &members, &upload, &createSecret); err != nil {
 			return errs.ErrUnavailable
 		}
 		item, ok := byRef[ref]
@@ -100,11 +100,10 @@ func projectProjectCards(ctx context.Context, runner queryRunner, current scope,
 		if launch {
 			item.NextActions = append(item.NextActions, "CREATE_RUN")
 		}
-		if manage {
+		if schedules {
 			item.NextActions = append(item.NextActions, "CREATE_SCHEDULE")
 		}
-		privileged := current.role == "OWNER" || current.role == "ADMINISTRATOR"
-		if privileged {
+		if integrations {
 			item.NextActions = append(item.NextActions, "MANAGE_INTEGRATIONS")
 		}
 		if members {
@@ -116,7 +115,7 @@ func projectProjectCards(ctx context.Context, runner queryRunner, current scope,
 		if upload {
 			item.NextActions = append(item.NextActions, "UPLOAD_ARTIFACT")
 		}
-		if privileged {
+		if current.role == "OWNER" || current.role == "ADMINISTRATOR" {
 			item.NextActions = append(item.NextActions, "DELETE")
 		}
 		if canCreateAssistant {

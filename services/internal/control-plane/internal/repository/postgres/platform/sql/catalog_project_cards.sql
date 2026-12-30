@@ -62,6 +62,11 @@ SELECT p.ref,
            WHERE profile.organization_id=p.organization_id AND profile.project_id=p.id
        ) AND p.can_manage,
        p.can_manage,
+       -- Для создания нет экземпляра или владельца. Проверяем класс ресурсов в этом проекте.
+       control_plane.catalog_resource_visible(p.organization_id,@actor_id::uuid,'schedule.manage',
+           'SCHEDULE',NULL,p.id,NULL,'{}'::jsonb,statement_timestamp()),
+       control_plane.catalog_resource_visible(p.organization_id,@actor_id::uuid,'integration.manage',
+           'INTEGRATION',NULL,p.id,NULL,'{}'::jsonb,statement_timestamp()),
        EXISTS (
            SELECT 1 FROM visible v
            WHERE v.project_id=p.id AND v.kind IN ('AGENT','WORKFLOW')

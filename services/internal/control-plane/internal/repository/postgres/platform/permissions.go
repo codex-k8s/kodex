@@ -678,15 +678,21 @@ func (repository *Repository) commandAccessTarget(ctx context.Context, tx pgx.Tx
 			if payload.ProjectRef == "" || current.authorityProjectID == "" {
 				return "", resolvedAccessTarget{}, errs.ErrForbidden
 			}
-			if input.Kind == command.RestoreSchedule {
-				target := entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "PROJECT", ResourceRef: payload.ProjectRef, ProjectRef: payload.ProjectRef}
-				if err := repository.requireAccess(ctx, tx, current, "project.manage", target); err != nil {
-					return "", resolvedAccessTarget{}, err
-				}
-			}
 		}
-		if input.Kind == command.CreateSchedule {
-			return repository.resolveCommandTarget(ctx, tx, current, "project.manage", "PROJECT", payload.ProjectRef, payload.ProjectRef)
+		if input.Kind == command.CreateSchedule || input.Kind == command.RestoreSchedule {
+			if payload.ProjectRef == "" {
+				return "", resolvedAccessTarget{}, errs.ErrInvalid
+			}
+			target, err := repository.resolveAccessQueryTarget(ctx, tx, current, entity.AccessScope{
+				Kind: "RESOURCE_KIND", ResourceKind: "SCHEDULE", ProjectRef: payload.ProjectRef,
+			})
+			if err != nil || input.Kind == command.CreateSchedule {
+				return "schedule.manage", target, err
+			}
+			// Копия требует доступа как к классу расписаний, так и к конкретной записи архива.
+			if err := repository.requireAccess(ctx, tx, current, "schedule.manage", target); err != nil {
+				return "", resolvedAccessTarget{}, err
+			}
 		}
 		return repository.resolveCommandTarget(ctx, tx, current, "schedule.manage", "SCHEDULE", payload.Ref, payload.ProjectRef)
 	case command.ProviderAccountInput:
