@@ -1,3 +1,4 @@
+import { unzipSync } from "fflate";
 import { legacyExcelPage } from "./legacy-excel";
 import * as codepages from "xlsx/dist/cpexcel.full.mjs";
 import {
@@ -86,6 +87,37 @@ const compoundFile = CFB as {
   ): Parameters<typeof readBinaryWordText>[0];
 };
 
+// SheetJS при cellStyles принудительно включает sheetStubs. В ODS это
+// разворачивает повторяющиеся пустые диапазоны, в XLS создаёт пустые ячейки.
+// Проверяем только каталог ZIP без распаковки. Маркеры OpenDocument имеют
+// приоритет так же, как при выборе обработчика книги в SheetJS.
+function isXmlWorkbook(bytes: Uint8Array): boolean {
+  if (
+    bytes[0] !== 0x50 ||
+    bytes[1] !== 0x4b ||
+    bytes[2] !== 3 ||
+    bytes[3] !== 4
+  )
+    return false;
+  const markers = { workbook: false, types: false, other: false };
+  unzipSync(bytes, {
+    filter: ({ name }) => {
+      const key = name.toLowerCase().replaceAll("\\", "/");
+      if (key === "xl/workbook.xml") markers.workbook = true;
+      if (key === "[content_types].xml") markers.types = true;
+      if (
+        key === "meta-inf/manifest.xml" ||
+        key === "objectdata.xml" ||
+        key === "index/document.iwa" ||
+        key === "xl/workbook.bin"
+      )
+        markers.other = true;
+      return false;
+    },
+  });
+  return markers.types && markers.workbook && !markers.other;
+}
+
 function preview(request: OfficePreviewRequest): OfficePreviewResult {
   if (request.kind === "doc") {
     const container = compoundFile.read(new Uint8Array(request.bytes), {
@@ -121,7 +153,7 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
       type: "array",
       cellFormula: false,
       cellHTML: false,
-      cellStyles: true,
+      cellStyles: isXmlWorkbook(bytes),
       bookVBA: false,
       bookDeps: false,
       dense: true,
