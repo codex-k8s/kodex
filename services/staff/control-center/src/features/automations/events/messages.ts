@@ -139,6 +139,26 @@ export const eventRuleMessages = {
       MISSING_FIELD: "Нет обязательного поля",
       INVALID_TYPE: "Тип значения не совпадает",
       OVERSIZE: "Результат превышает допустимый размер",
+      NUMBER_PRECISION:
+        "Число потеряет точность при запуске. Передайте точное значение строкой и выберите строковый тип поля.",
+      QUEUE_EXPIRED: "Истекли 24 часа ожидания запуска",
+      REVISION_RETIRED: "Версия правила больше не действует",
+      DEPTH_LIMIT: "Достигнут предел глубины цепочки",
+      DESCENDANT_LIMIT: "Достигнут предел запусков в цепочке",
+      CYCLE_DETECTED: "Цепочка вернулась к прежней цели",
+      CONCURRENCY_LIMIT: "Ожидание свободного места для запуска",
+      RATE_LIMIT: "Достигнут предел частоты запусков",
+      SOURCE_CHANGED: "Исходный запуск изменился",
+      INVALID_RULE: "Не удалось проверить версию правила",
+      INVALID_INPUT: "Проверьте размер и состав входных данных",
+      LAUNCH_UNAVAILABLE: "Сервис запуска временно недоступен",
+      LAUNCH_REJECTED:
+        "Не удалось запустить цель. Проверьте её настройки и обязательные поля.",
+      LAUNCH_MISMATCH: "Не удалось подтвердить версию цели или входные данные",
+      SOURCE_UNAVAILABLE: "Нет доступа к источнику или правилу",
+      TARGET_UNAVAILABLE:
+        "Цель недоступна. Проверьте версию и права на запуск.",
+      FILES_UNAVAILABLE: "Не удалось передать файлы результата",
     },
     saveDraft: "Сохранить черновик",
     incomingSample:
@@ -418,6 +438,26 @@ export const eventRuleMessages = {
       MISSING_FIELD: "Missing required field",
       INVALID_TYPE: "Type mismatch",
       OVERSIZE: "Output exceeds size limit",
+      NUMBER_PRECISION:
+        "This number would lose precision. Send the exact value as a string and use a string field.",
+      QUEUE_EXPIRED: "The 24-hour wait for launch expired",
+      REVISION_RETIRED: "This rule version is no longer active",
+      DEPTH_LIMIT: "Chain depth limit reached",
+      DESCENDANT_LIMIT: "Chain run limit reached",
+      CYCLE_DETECTED: "The chain returned to an earlier target",
+      CONCURRENCY_LIMIT: "Waiting for a concurrent run slot",
+      RATE_LIMIT: "Run rate limit reached",
+      SOURCE_CHANGED: "The source run changed",
+      INVALID_RULE: "Rule version verification failed",
+      INVALID_INPUT: "Check input size and fields",
+      LAUNCH_UNAVAILABLE: "The launch service is temporarily unavailable",
+      LAUNCH_REJECTED:
+        "Launch rejected. Check target settings and required fields.",
+      LAUNCH_MISMATCH: "Could not verify the target version or input",
+      SOURCE_UNAVAILABLE: "No access to the source or rule",
+      TARGET_UNAVAILABLE:
+        "Target unavailable. Check its version and launch permissions.",
+      FILES_UNAVAILABLE: "Result files could not be transferred",
     },
     saveDraft: "Save draft",
     incomingSample:

@@ -128,7 +128,7 @@ describe("Автоматизация событий", () => {
               {
                 attempt: 1,
                 outcome: "FAILED",
-                code: "BAD_REQUEST",
+                code: "NUMBER_PRECISION",
                 httpStatus: 400,
                 createdAt: "2026-01-01T10:00:00Z",
               },
@@ -147,6 +147,7 @@ describe("Автоматизация событий", () => {
         }),
       );
       expect(view).toContain("HTTP 400");
+      expect(view).toContain("Передайте точное значение строкой");
       expect(view).toContain(eventRuleMessages.ru.child);
       expect(view.includes(eventRuleMessages.ru.command.RETRY)).toBe(allowed);
       expect(view.includes(eventRuleMessages.ru.command.REPROCESS)).toBe(
