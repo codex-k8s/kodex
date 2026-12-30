@@ -58,6 +58,9 @@ func (f *pdlcGitHub) serve(r *http.Request) (*http.Response, error) {
 		if item == nil {
 			return reply([]any{})
 		}
+		if f.fault == "null-page" {
+			return reply(nil)
+		}
 		if f.fault == "foreign-actor" {
 			item["user"] = map[string]any{"id": 999}
 		}
@@ -194,11 +197,11 @@ func TestGitHubPDLCUnprovenResult(t *testing.T) {
 		faults           []string
 		input            func(string) map[string]any
 	}{
-		{"github.issue.create", "support", []string{"edited", "renamed", "duplicate", "duplicate-page", "foreign-scope", "foreign-actor"}, func(string) map[string]any { return map[string]any{"title": "CSV", "body": "Update guide"} }},
-		{"github.pull_request.comment.create", "support", []string{"edited", "duplicate", "duplicate-page", "foreign-scope", "foreign-actor"}, func(string) map[string]any {
+		{"github.issue.create", "support", []string{"edited", "renamed", "duplicate", "duplicate-page", "null-page", "foreign-scope", "foreign-actor"}, func(string) map[string]any { return map[string]any{"title": "CSV", "body": "Update guide"} }},
+		{"github.pull_request.comment.create", "support", []string{"edited", "duplicate", "duplicate-page", "null-page", "foreign-scope", "foreign-actor"}, func(string) map[string]any {
 			return map[string]any{"pull_request_number": 1, "body": "Import ID as text."}
 		}},
-		{"github.issue.comment.create", "support", []string{"edited", "duplicate", "duplicate-page", "foreign-scope", "foreign-actor"}, func(string) map[string]any { return map[string]any{"issue_number": 1, "body": "Import ID as text."} }},
+		{"github.issue.comment.create", "support", []string{"edited", "duplicate", "duplicate-page", "null-page", "foreign-scope", "foreign-actor"}, func(string) map[string]any { return map[string]any{"issue_number": 1, "body": "Import ID as text."} }},
 		{"github.pull_request.merge", "manager", []string{"missing-status", "not-merged", "bad-sha"}, func(sha string) map[string]any {
 			return map[string]any{"pull_request_number": 3, "sha": sha, "merge_method": "squash"}
 		}},

@@ -94,7 +94,9 @@ func uniqueGitHubMarker[T any](ctx context.Context, capability integrationpackag
 			}
 			return nil, err
 		}
-		if len(items) > 100 {
+		// Only an array can prove absence. The SDK decodes a JSON null page as a nil slice.
+		// Только массив доказывает отсутствие записи. SDK декодирует страницу JSON null как nil.
+		if items == nil || len(items) > 100 {
 			break
 		}
 		for _, item := range items {
