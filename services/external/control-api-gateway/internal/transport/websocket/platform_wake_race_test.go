@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
@@ -94,6 +95,202 @@ func platformWakeRaceFrames(c *platformWakeRaceRecorder) []any {
 		values = append(values, (<-c.frames).value)
 	}
 	return values
+}
+
+// TestHeartbeatDelayedRunWake reproduces a committed RUN change reaching the gateway 200 ms
+// after its cursor. Only an unchanged second owner read and fresh catalog may produce the delta.
+// TestHeartbeatDelayedRunWake воспроизводит приход сигнала RUN через 200 мс после фиксации
+// курсора. Для дельты нужны повторная сверка той же позиции и новое чтение каталога у владельца.
+func TestHeartbeatDelayedRunWake(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, c := heartbeatRunBatchFixture(t)
+		c.current = 8
+		clear(m.runs)
+		start := time.Now()
+		time.AfterFunc(200*time.Millisecond, func() {
+			m.enqueuePlatformSignal(queuedCatalogWake("RUN", 8))
+		})
+		if !m.heartbeat(start) {
+			t.Fatal("delayed run wake closed the session")
+		}
+		frames := platformWakeRaceFrames(&c.platformWakeRaceRecorder)
+		if len(frames) != 2 {
+			t.Fatalf("delayed wake frames=%d", len(frames))
+		}
+		if m.platformCursor != 8 || c.catalogReads != 1 || c.cursorReads != 2 || time.Since(start) != 200*time.Millisecond {
+			t.Fatalf("delayed wake: first=%T frames=%d cursor=%d reads=%d catalogs=%d elapsed=%v", frames[0], len(frames), m.platformCursor, c.cursorReads, c.catalogReads, time.Since(start))
+		}
+		if delta, ok := frames[0].(generated.PlatformSnapshotEnvelope); !ok || delta.Cursor != 8 || delta.Kind != "RUN" || delta.Mode != "DELTA" {
+			t.Fatal("missing protected run projection")
+		}
+		if heartbeat, ok := frames[1].(generated.StreamHeartbeatEnvelope); !ok || heartbeat.Cursor != 8 {
+			t.Fatal("heartbeat did not confirm the applied delta")
+		}
+	})
+}
+
+// TestHeartbeatDelayedWakeBoundaries requires a second, monotone owner read before using a wake.
+// TestHeartbeatDelayedWakeBoundaries требует повторного чтения у владельца без отката курсора до использования сигнала.
+func TestHeartbeatDelayedWakeBoundaries(t *testing.T) {
+	for _, scenario := range []string{"lost", "membership", "advanced", "rollback", "other_organization", "timeout", "denied", "catalog_denied", "future", "other_project"} {
+		t.Run(scenario, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m, c := heartbeatRunBatchFixture(t)
+				c.current = 8
+				clear(m.runs)
+				signal := queuedCatalogWake("RUN", 8)
+				switch scenario {
+				case "other_project":
+					signal.ProjectRef = "prj_other0001"
+				case "membership":
+					signal = queuedCatalogWake("MEMBERSHIP", 8)
+				case "future":
+					signal.Sequence = 9
+				}
+				c.beforeInvoke = func(ctx context.Context, response any) error {
+					if _, ok := response.(*cp.GetPlatformEventCursorResponse); ok && c.cursorReads == 1 {
+						if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > heartbeatWakeTimeout {
+							t.Fatal("unbounded cursor recheck")
+						}
+						switch scenario {
+						case "advanced":
+							c.current = 9
+						case "rollback":
+							c.current = 7
+						case "other_organization":
+							c.organization = "org_other0001"
+						case "timeout":
+							<-ctx.Done()
+						case "denied":
+							c.cursorError = status.Error(codes.PermissionDenied, "synthetic cursor denial")
+						case "catalog_denied":
+							c.denyCatalog = true
+						}
+					}
+					return nil
+				}
+				start := time.Now()
+				wait := 200 * time.Millisecond
+				if scenario == "lost" {
+					wait = 300 * time.Millisecond
+				} else {
+					time.AfterFunc(wait, func() { m.enqueuePlatformSignal(signal) })
+				}
+				if scenario == "timeout" {
+					wait += heartbeatWakeTimeout
+				}
+				if !m.heartbeat(start) || c.cursorReads != 2 || time.Since(start) != wait {
+					t.Fatalf("cursor recheck: reads=%d elapsed=%v", c.cursorReads, time.Since(start))
+				}
+				frames := platformWakeRaceFrames(&c.platformWakeRaceRecorder)
+				if len(frames) == 0 || c.runReads != 0 || (scenario != "catalog_denied" && c.catalogReads != 0) {
+					t.Fatal("unexpected data read or missing recovery frame")
+				}
+				switch scenario {
+				case "rollback", "other_organization", "timeout", "denied", "future":
+					problem, ok := frames[0].(generated.StreamProblemEnvelope)
+					if !ok || problem.Code != "PLATFORM_UNAVAILABLE" || len(frames) != 1 || m.platformAvailable || m.platformCursor != 7 {
+						t.Fatal("failed owner check admitted state or advanced the cursor")
+					}
+					return
+				case "catalog_denied", "other_project":
+					cursor, ok := frames[0].(generated.PlatformCursorEnvelope)
+					if !ok || cursor.Cursor != 8 || cursor.ProjectRef != nil || (scenario == "catalog_denied" && c.catalogReads != 1) {
+						t.Fatal("ineligible run did not use a freshly checked, opaque cursor")
+					}
+				default:
+					resync, ok := frames[0].(generated.PlatformResyncEnvelope)
+					if !ok || resync.Cursor != c.current || resync.Reason != "AUTHORITATIVE_READ_REQUIRED" {
+						t.Fatal("lost, ambiguous or authority wake did not trigger recovery")
+					}
+				}
+				if len(frames) != 2 || m.platformCursor != c.current {
+					t.Fatal("unexpected projection after wake recovery")
+				}
+				if heartbeat, ok := frames[1].(generated.StreamHeartbeatEnvelope); !ok || heartbeat.Cursor != c.current {
+					t.Fatal("unconfirmed heartbeat position")
+				}
+			})
+		})
+	}
+}
+
+// TestHeartbeatDelayedRunRevoked closes both catalog and registered-root reads on a global delayed wake.
+// TestHeartbeatDelayedRunRevoked проверяет отказ каталога и уже открытого запуска при запоздалом общем сигнале.
+func TestHeartbeatDelayedRunRevoked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, c := heartbeatRunBatchFixture(t)
+		c.current = 8
+		c.beforeInvoke = func(_ context.Context, response any) error {
+			switch response.(type) {
+			case *cp.GetPlatformEventCursorResponse:
+				if c.cursorReads == 1 {
+					c.denyCatalog = true
+				}
+			case *cp.GetRunGraphResponse:
+				return status.Error(codes.PermissionDenied, "synthetic root denial")
+			}
+			return nil
+		}
+		time.AfterFunc(200*time.Millisecond, func() {
+			m.enqueuePlatformSignal(platformSignal{Sequence: 8, Kind: "RUN", EventName: "RUN_CHANGED"})
+		})
+		if !m.heartbeat(time.Now()) || c.cursorReads != 2 || c.catalogReads != 1 || c.runReads != 1 || c.eventReads != 0 || m.runs["run_root0001"].available {
+			t.Fatal("revoked run did not require a fresh authorized snapshot")
+		}
+		frames := platformWakeRaceFrames(&c.platformWakeRaceRecorder)
+		if len(frames) != 3 {
+			t.Fatal("unexpected frames for revoked run")
+		}
+		cursor, cursorOK := frames[0].(generated.PlatformCursorEnvelope)
+		denial, denied := frames[1].(generated.StreamProblemEnvelope)
+		heartbeat, alive := frames[2].(generated.StreamHeartbeatEnvelope)
+		if !cursorOK || cursor.Cursor != 8 || cursor.ProjectRef != nil || !denied || denial.Code != "RUN_UNAVAILABLE" || !alive || heartbeat.StreamKind != "PLATFORM" {
+			t.Fatal("revocation exposed a projection or kept the run alive")
+		}
+	})
+}
+
+// TestHeartbeatWakeWaitStopsWithSession forbids owner work or projection after cancellation, expiry or overload during the wait.
+// TestHeartbeatWakeWaitStopsWithSession запрещает чтение и проекцию после отмены, истечения сеанса либо перегрузки во время ожидания.
+func TestHeartbeatWakeWaitStopsWithSession(t *testing.T) {
+	for _, scenario := range []string{"cancel", "expiry", "overflow"} {
+		t.Run(scenario, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m, c := heartbeatRunBatchFixture(t)
+				c.current = 8
+				start := time.Now()
+				ctx, cancel := context.WithCancel(m.ctx)
+				m.ctx = ctx
+				defer cancel()
+				switch scenario {
+				case "expiry":
+					m.expiresAt = start.Add(100 * time.Millisecond)
+				case "cancel":
+					time.AfterFunc(100*time.Millisecond, cancel)
+				case "overflow":
+					time.AfterFunc(100*time.Millisecond, m.signalOverflow)
+				}
+				if m.heartbeat(start) || c.cursorReads != 1 || m.platformCursor != 7 || c.catalogReads != 0 || c.runReads != 0 {
+					t.Fatal("closed session performed a read or advanced")
+				}
+				frames := platformWakeRaceFrames(&c.platformWakeRaceRecorder)
+				if scenario == "cancel" {
+					if len(frames) != 0 {
+						t.Fatal("canceled session leaked data")
+					}
+					return
+				}
+				if len(frames) != 1 {
+					t.Fatal("missing terminal frame")
+				}
+				problem, ok := frames[0].(generated.SessionProblemEnvelope)
+				if !ok || (scenario == "expiry" && problem.Code != "SESSION_EXPIRED") || (scenario == "overflow" && problem.Code != "BACKPRESSURE_EXCEEDED") {
+					t.Fatal("missing session termination reason")
+				}
+			})
+		})
+	}
 }
 
 // TestInstallationMaintenanceWakeUsesCursorOnly checks the installation boundary and projects one committed wake without reading or sending platform records.
