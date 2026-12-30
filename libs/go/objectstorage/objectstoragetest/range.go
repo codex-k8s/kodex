@@ -15,7 +15,16 @@ import (
 // ReadRange возвращает owned exact slice лишь при совпадении всех immutable source pins.
 // Fixture проверяет slice bytes, но не доказывает durability либо actor authorization.
 func (store *Store) ReadRange(ctx context.Context, input objectstorage.RangeRead) ([]byte, error) {
-	if ctx == nil || input.Validate() != nil {
+	if input.Validate() != nil {
+		return nil, objectstorage.ErrInvalid
+	}
+	return store.ReadVerifiedPart(ctx, input)
+}
+
+// ReadVerifiedPart checks the larger transfer budget without weakening version, size or digest checks.
+// ReadVerifiedPart проверяет увеличенный предел передачи с сохранением проверок версии, размера и дайджеста.
+func (store *Store) ReadVerifiedPart(ctx context.Context, input objectstorage.RangeRead) ([]byte, error) {
+	if ctx == nil || input.ValidatePart() != nil {
 		return nil, objectstorage.ErrInvalid
 	}
 	if store == nil || ctx.Err() != nil {
@@ -46,7 +55,16 @@ func (store *Store) ReadRange(ctx context.Context, input objectstorage.RangeRead
 // ReadRange выбирает exact retained version под fixture lock и копирует лишь bounded slice.
 // Новый object того же key не меняет admitted source; remote durability не доказывается.
 func (store *VersionedStore) ReadRange(ctx context.Context, input objectstorage.RangeRead) ([]byte, error) {
-	if ctx == nil || input.Validate() != nil {
+	if input.Validate() != nil {
+		return nil, objectstorage.ErrInvalid
+	}
+	return store.ReadVerifiedPart(ctx, input)
+}
+
+// ReadVerifiedPart checks the larger transfer budget without weakening version, size or digest checks.
+// ReadVerifiedPart проверяет увеличенный предел передачи с сохранением проверок версии, размера и дайджеста.
+func (store *VersionedStore) ReadVerifiedPart(ctx context.Context, input objectstorage.RangeRead) ([]byte, error) {
+	if ctx == nil || input.ValidatePart() != nil {
 		return nil, objectstorage.ErrInvalid
 	}
 	if store == nil || ctx.Err() != nil {

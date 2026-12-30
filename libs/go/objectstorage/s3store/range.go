@@ -25,7 +25,16 @@ const maximumRangeDuration = 5 * time.Second
 // Ignored/malformed ranges, drift source pins, truncated/extra bytes, corruption и expiry
 // закрываются без bytes; SDK делает одну attempt, response body закрывается на всех путях.
 func (store *Store) ReadRange(ctx context.Context, input objectstorage.RangeRead) ([]byte, error) {
-	if input.Validate() != nil || ctx == nil {
+	if input.Validate() != nil {
+		return nil, objectstorage.ErrInvalid
+	}
+	return store.ReadVerifiedPart(ctx, input)
+}
+
+// ReadVerifiedPart checks the larger transfer budget without weakening version, size or digest checks.
+// ReadVerifiedPart проверяет увеличенный предел передачи с сохранением проверок версии, размера и дайджеста.
+func (store *Store) ReadVerifiedPart(ctx context.Context, input objectstorage.RangeRead) ([]byte, error) {
+	if input.ValidatePart() != nil || ctx == nil {
 		return nil, objectstorage.ErrInvalid
 	}
 	if store == nil || store.client == nil || store.bucket == "" || ctx.Err() != nil {
