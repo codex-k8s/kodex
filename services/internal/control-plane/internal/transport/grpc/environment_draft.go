@@ -174,6 +174,8 @@ func castEnvironmentDraft(input *entity.RuntimeEnvironmentDraft) *controlplanev1
 				ImagePullSeconds:           resources.ImagePullSeconds,
 				WorkspaceInitSeconds:       resources.WorkspaceInitSeconds,
 				ModelRequestSeconds:        resources.ModelRequestSeconds,
+				ModelFirstDeltaSeconds:     resources.ModelFirstDeltaSeconds,
+				ModelIdleSeconds:           resources.ModelIdleSeconds,
 				ToolSeconds:                resources.ToolSeconds,
 				CommandSeconds:             resources.CommandSeconds,
 				StopSeconds:                resources.StopSeconds,

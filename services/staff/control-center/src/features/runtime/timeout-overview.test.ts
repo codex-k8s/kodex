@@ -66,6 +66,25 @@ describe("Обзор таймаутов", () => {
       }
     },
   );
+  it.each(["ru", "en"])(
+    "различает общую длительность, первый фрагмент и простой по умолчанию в %s",
+    (locale) => {
+      const rows = timeoutGroups(locale, sample())
+        .flatMap((group) => group.rows)
+        .filter((row) => row.setting?.startsWith("model"));
+      expect(rows.map((row) => row.value)).toEqual(
+        [900, 180, 120].map(
+          (value) =>
+            String(value) +
+            (locale === "ru" ? " с · по умолчанию" : " s · default"),
+        ),
+      );
+      for (const row of rows.slice(1))
+        expect(row.help).toContain(
+          locale === "ru" ? "запроса и хода" : "request and turn",
+        );
+    },
+  );
   it("сверяет окружение, версию, опубликованную редакцию, дайджест и время чтения", () => {
     const { environment, readiness } = sample();
     expect(matchesTimeoutSnapshot(environment, readiness)).toBe(true);
@@ -378,6 +397,8 @@ it("выбирает точные единицы для многодневной
     turnSeconds: 259200,
     imagePreparationSeconds: 3600,
     modelRequestSeconds: 3599,
+    modelFirstDeltaSeconds: 180,
+    modelIdleSeconds: 7,
   });
   const app = createSSRApp(RuntimeEnvironmentPolicyFields, {
     policy,
@@ -389,6 +410,8 @@ it("выбирает точные единицы для многодневной
     ["turnSeconds", 3, 86400],
     ["imagePreparationSeconds", 1, 3600],
     ["modelRequestSeconds", 3599, 1],
+    ["modelFirstDeltaSeconds", 3, 60],
+    ["modelIdleSeconds", 7, 1],
   ] as const) {
     const row = html
       .split('name="runtime-timeout-' + field + '"')[1]

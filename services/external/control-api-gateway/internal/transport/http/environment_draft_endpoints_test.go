@@ -392,6 +392,8 @@ func TestEnvironmentDraftPolicyKeepsTypedResourceAndNetworkSettings(t *testing.T
 	input.Resources.ImagePullSeconds = proto.Int64(25)
 	input.Resources.WorkspaceInitSeconds = proto.Int64(22)
 	input.Resources.ModelRequestSeconds = proto.Int64(360)
+	input.Resources.ModelFirstDeltaSeconds = proto.Int64(1)
+	input.Resources.ModelIdleSeconds = proto.Int64(604800)
 	input.Resources.ToolSeconds = proto.Int64(57)
 	input.Resources.CommandSeconds = proto.Int64(38)
 	input.Resources.StopSeconds = proto.Int64(4)
@@ -422,6 +424,16 @@ func TestEnvironmentDraftPolicyKeepsTypedResourceAndNetworkSettings(t *testing.T
 	expected.MemoryRequestMib = 4096
 	if !valid || !proto.Equal(sparse, defaulted) || !proto.Equal(sparse.Resources, expected) {
 		t.Fatal("draft round trip lost optional stage timeouts")
+	}
+	for _, field := range []**int64{&defaultedView.Resources.ModelFirstDeltaSeconds, &defaultedView.Resources.ModelIdleSeconds} {
+		saved := *field
+		for _, invalid := range []int64{0, 604801} {
+			*field = &invalid
+			if _, ok := runtimeEnvironmentPolicyInput(*defaultedView); ok {
+				t.Fatal("stream timeout outside the public range was accepted")
+			}
+		}
+		*field = saved
 	}
 	zero := int64(0)
 	defaultedView.Resources.ToolSeconds = &zero
@@ -470,7 +482,7 @@ func TestEnvironmentDraftRejectsUnknownPolicyEnumBeforeRPC(t *testing.T) {
 // JSON.
 func TestRuntimeEnvironmentReadbackUsesOpenAPIEnums(t *testing.T) {
 	policy := &controlplanev1.RuntimeEnvironmentPolicy{
-		Resources: &controlplanev1.RuntimeResourcePolicy{},
+		Resources: &controlplanev1.RuntimeResourcePolicy{ModelFirstDeltaSeconds: proto.Int64(45), ModelIdleSeconds: proto.Int64(10)},
 		Volumes:   []*controlplanev1.RuntimeVolume{{Name: "scratch", Kind: controlplanev1.RuntimeVolumeKind_RUNTIME_VOLUME_KIND_EPHEMERAL_DISK}},
 		Network: &controlplanev1.RuntimeNetworkPolicy{
 			Egress: []*controlplanev1.RuntimeNetworkEgress{{
@@ -498,6 +510,9 @@ func TestRuntimeEnvironmentReadbackUsesOpenAPIEnums(t *testing.T) {
 		t.Fatal("runtime environment enum was not normalized to OpenAPI")
 	}
 	encoded, _ := json.Marshal(value)
+	if !strings.Contains(string(encoded), `"modelFirstDeltaSeconds":45`) || !strings.Contains(string(encoded), `"modelIdleSeconds":10`) || strings.Contains(string(encoded), `"modelRequestSeconds":`) {
+		t.Fatal("published model timeouts changed in HTTP readback")
+	}
 	for _, forbidden := range []string{"RUNTIME_VOLUME_KIND_", "RUNTIME_NETWORK_DESTINATION_", "RUNTIME_NETWORK_PROTOCOL_", "RUNTIME_WEB_ACCESS_MODE_", "RUNTIME_KUBERNETES_ACCESS_KIND_"} {
 		if strings.Contains(string(encoded), forbidden) {
 			t.Fatalf("Proto enum prefix leaked to HTTP readback: %s", forbidden)

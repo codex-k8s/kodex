@@ -21,6 +21,8 @@ func (policy RuntimeResourcePolicy) stageTimeouts() []stageTimeout {
 		{"image-pull-seconds-v1", policy.ImagePullSeconds, 5, 300},
 		{"workspace-init-seconds-v1", policy.WorkspaceInitSeconds, 5, 300},
 		{"model-request-seconds-v1", policy.ModelRequestSeconds, 5, MaximumRuntimeStageSeconds},
+		{"model-first-delta-seconds-v1", policy.ModelFirstDeltaSeconds, 1, MaximumRuntimeStageSeconds},
+		{"model-idle-seconds-v1", policy.ModelIdleSeconds, 1, MaximumRuntimeStageSeconds},
 		{"tool-seconds-v1", policy.ToolSeconds, 2, 60},
 		{"command-seconds-v1", policy.CommandSeconds, 1, 45},
 		{"stop-seconds-v1", policy.StopSeconds, 1, 10},

@@ -536,6 +536,13 @@ func TestEnvironmentRevisionSchemaIsExactAndSecretValueFree(t *testing.T) {
 	if policyFields["managedWorkspace"].(map[string]any)["type"] != "boolean" || slices.Contains(policy["required"].([]string), "managedWorkspace") {
 		t.Fatal("optional workspace flag became mandatory or untyped")
 	}
+	resources := policyFields["resources"].(map[string]any)
+	for _, field := range []string{"modelFirstDeltaSeconds", "modelIdleSeconds"} {
+		duration := resources["properties"].(map[string]any)[field].(map[string]any)
+		if duration["type"] != "integer" || duration["minimum"] != 1 || duration["maximum"] != runtimecontract.MaximumRuntimeStageSeconds || slices.Contains(resources["required"].([]string), field) {
+			t.Fatalf("unexpected stream timeout schema for %s", field)
+		}
+	}
 	webAccessFields := policyFields["webAccess"].(map[string]any)["properties"].(map[string]any)
 	ruleFields := webAccessFields["rules"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
 	httpMethods := ruleFields["httpMethods"].(map[string]any)

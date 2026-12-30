@@ -421,6 +421,8 @@ func TestProjectWorkspacePolicyScopeAndDraft(t *testing.T) {
 	}
 	policy.Resources.WorkspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: runtimecontract.WorkspaceCommandsDenylist, DeniedCommands: []string{"wget", "curl"}}
 	policy.Resources.WorkspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{MaxBytes: 4096, MaxFiles: 24}
+	first, idle := int64(1), int64(604800)
+	policy.Resources.ModelFirstDeltaSeconds, policy.Resources.ModelIdleSeconds = &first, &idle
 	policy, err = runtimecontract.NormalizeRuntimeEnvironmentPolicy(policy)
 	if err != nil {
 		t.Fatal(err)
@@ -435,7 +437,7 @@ func TestProjectWorkspacePolicyScopeAndDraft(t *testing.T) {
 	}
 	actual, valid := assistantEnvironmentPolicy(map[string]any{"policy": input})
 	if !valid || actual.ResourcesDigest != policy.ResourcesDigest || !reflect.DeepEqual(actual.Resources, policy.Resources) {
-		t.Fatal("draft lost workspace limits or command restrictions")
+		t.Fatal("draft lost workspace limits, command restrictions or model timeouts")
 	}
 	input["managedWorkspace"] = false
 	if _, valid := assistantEnvironmentPolicy(map[string]any{"policy": input}); valid {

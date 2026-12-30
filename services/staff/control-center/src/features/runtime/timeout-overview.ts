@@ -72,6 +72,12 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
       : unknown;
   const baseline = (value: number) =>
     seconds(value) + text(" · базовый манифест", " · base manifest");
+  const modelDefault = (value: number) =>
+    seconds(value) + text(" · по умолчанию", " · default");
+  const modelWaitNote = text(
+    " Ожидание ограничено оставшимся временем запроса и хода.",
+    " The remaining request and turn time cap the wait.",
+  );
   const installationNote = text(
     " Действующее значение не передаётся. Проверьте параметр в ConfigMap компонента.",
     " The current value is unavailable. Check the component ConfigMap.",
@@ -236,17 +242,34 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
           "Workflow.timeoutSeconds · WorkflowStep.timeoutSeconds · approvalTimeoutSeconds",
         ),
         row(
-          text("Ответ модели", "Model response"),
-          configured(
-            "modelRequestSeconds",
-            text("В пределах хода", "Within the turn"),
-          ),
+          text("Одно обращение к модели", "One model request"),
+          configured("modelRequestSeconds", modelDefault(900)),
           text(
-            "Каждый запрос к модели получает свой срок в пределах хода. Провайдер может завершить поток раньше.",
-            "Each model request has its own limit within the turn. The provider may close the stream sooner.",
+            "Общий срок запроса ограничен оставшимся временем хода. Поступление фрагментов не продлевает запрос.",
+            "The remaining turn time limits the whole request. Incoming fragments do not extend it.",
           ),
-          "policy.resources.modelRequestSeconds · agent-runner · RunnerInput.BoundExecutionDeadline",
+          "policy.resources.modelRequestSeconds · agent-runner · modelRequestLimits · RunnerInput.BoundExecutionDeadline",
           "modelRequestSeconds",
+        ),
+        row(
+          text("Ожидание первого фрагмента", "Wait for the first fragment"),
+          configured("modelFirstDeltaSeconds", modelDefault(180)),
+          text(
+            "Первый фрагмент текста, рассуждения или аргументов инструмента завершает ожидание. Заголовки и служебные сообщения не учитываются.",
+            "The first text, reasoning or tool argument fragment ends the wait. Headers and keepalives do not count.",
+          ) + modelWaitNote,
+          "policy.resources.modelFirstDeltaSeconds · agent-runner · modelRequestLimits",
+          "modelFirstDeltaSeconds",
+        ),
+        row(
+          text("Пауза между фрагментами", "Pause between fragments"),
+          configured("modelIdleSeconds", modelDefault(120)),
+          text(
+            "После каждого фрагмента текста, рассуждения или аргументов инструмента отсчёт начинается заново. Служебные сообщения его не меняют.",
+            "Each text, reasoning or tool argument fragment restarts this timer. Keepalives do not affect it.",
+          ) + modelWaitNote,
+          "policy.resources.modelIdleSeconds · agent-runner · modelRequestLimits",
+          "modelIdleSeconds",
         ),
         row(
           text("Синхронный инструмент MCP", "Synchronous MCP tool"),

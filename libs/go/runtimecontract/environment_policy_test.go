@@ -324,6 +324,21 @@ func TestManagedWorkspacePolicyIsExplicitAndDigestBound(t *testing.T) {
 	}
 }
 
+// TestModelStreamDefaultsPreserveResourceDigests pins pre-existing implicit and explicit request policies.
+// TestModelStreamDefaultsPreserveResourceDigests закрепляет хеши прежних политик с явным сроком запроса и без него.
+func TestModelStreamDefaultsPreserveResourceDigests(t *testing.T) {
+	policy := DefaultRuntimeEnvironmentPolicy()
+	if policy.ResourcesDigest != "5cc6a50ed6896a06cea6acf2149f22c3d37fb52b6ef75f6305375d1bdde483b6" || policy.Resources.ModelFirstDeltaSeconds != nil || policy.Resources.ModelIdleSeconds != nil {
+		t.Fatal("default stream limits changed the historical policy")
+	}
+	request := int64(90)
+	policy.Resources.ModelRequestSeconds = &request
+	normalized, err := NormalizeRuntimeEnvironmentPolicy(policy)
+	if err != nil || normalized.ResourcesDigest != "2dbbaee4473d8de78e6afc1d39c8d46e532c2ae3ac37bb8c2d421d067ca8b11d" {
+		t.Fatal("request-only policy digest changed", err)
+	}
+}
+
 // TestRuntimeResourceTimeouts binds independent, bounded timeouts to a version without retaining caller pointers.
 // TestRuntimeResourceTimeouts закрепляет сроки в версии и исключает изменение значений через переданные указатели.
 func TestRuntimeResourceTimeouts(t *testing.T) {
@@ -336,6 +351,8 @@ func TestRuntimeResourceTimeouts(t *testing.T) {
 		{&policy.Resources.ImagePullSeconds, 5, 300},
 		{&policy.Resources.WorkspaceInitSeconds, 5, 300},
 		{&policy.Resources.ModelRequestSeconds, 5, 604800},
+		{&policy.Resources.ModelFirstDeltaSeconds, 1, 604800},
+		{&policy.Resources.ModelIdleSeconds, 1, 604800},
 		{&policy.Resources.ToolSeconds, 2, 60},
 		{&policy.Resources.CommandSeconds, 1, 45},
 		{&policy.Resources.StopSeconds, 1, 10},

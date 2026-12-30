@@ -39,10 +39,15 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
+const executionStart = runtimeTimeoutFields.indexOf("turnSeconds");
+const completionStart = runtimeTimeoutFields.indexOf("resultTransferSeconds");
 const timeoutGroups = [
-  { key: "startup", fields: runtimeTimeoutFields.slice(0, 4) },
-  { key: "execution", fields: runtimeTimeoutFields.slice(4, 8) },
-  { key: "completion", fields: runtimeTimeoutFields.slice(8) },
+  { key: "startup", fields: runtimeTimeoutFields.slice(0, executionStart) },
+  {
+    key: "execution",
+    fields: runtimeTimeoutFields.slice(executionStart, completionStart),
+  },
+  { key: "completion", fields: runtimeTimeoutFields.slice(completionStart) },
 ];
 const props = withDefaults(
   defineProps<{
@@ -766,6 +771,9 @@ function changeWebRule(index: number, event: Event): void {
           :resources="effectiveResources"
           editing
         />
+        <p v-if="group.key === 'execution'">
+          {{ $t("runtime.modelTimeoutsHelp") }}
+        </p>
         <div class="resource-grid timeout-grid">
           <RuntimeTimeoutField
             v-for="key in group.fields"
