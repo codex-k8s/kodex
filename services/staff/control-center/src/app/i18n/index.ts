@@ -279,6 +279,10 @@ const ru = {
         label: "Сокращение результатов инструментов",
         help: "OpenCode сокращает старые результаты инструментов в контексте. Исходные записи остаются в истории и аудите.",
       },
+      localWindow: {
+        label: "Окно локальной модели",
+        help: "Задайте размер контекста загруженного экземпляра в токенах (1 025–2 000 000). Настройка действует только для указанной пары провайдера и модели. Сброс возвращает общее окно или 8 192 токена.",
+      },
       window: {
         label: "Окно контекста",
         help: "Целевое окно для автоматического сжатия, в токенах. Сброс применяет значение маршрута, указанное ниже.",
@@ -6896,6 +6900,10 @@ const en = {
       prune: {
         label: "Trimming tool results",
         help: "OpenCode trims older tool results in context. The original records stay in history and audit.",
+      },
+      localWindow: {
+        label: "Local model window",
+        help: "Enter the loaded instance context in tokens (1,025–2,000,000). Only this provider and model use the override. Reset restores the shared window or 8,192 tokens.",
       },
       window: {
         label: "Context window",

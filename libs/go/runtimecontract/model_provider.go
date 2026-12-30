@@ -60,6 +60,9 @@ type ModelProviderConfiguration struct {
 // ModelProviderModel задаёт разрешённый alias и консервативные пределы запросов владельца установки.
 // Эти пределы не доказывают возможности upstream, квоту или размер контекста модели.
 type ModelProviderModel struct {
+	// localDefinition is set only by dynamic resolution, never by serialized model data.
+	// localDefinition задаёт только динамическое разрешение, поле отсутствует в данных каталога.
+	localDefinition     string
 	ID                  string `json:"id"`
 	ContextWindowTokens int    `json:"context_window_tokens"`
 	MaximumOutputTokens int    `json:"maximum_output_tokens"`
@@ -196,11 +199,12 @@ func (config ModelProviderConfiguration) Digest() (string, error) {
 func (config ModelProviderConfiguration) Model(id string) (ModelProviderModel, bool) {
 	for _, model := range config.Models {
 		if model.ID == id {
+			model.localDefinition = ""
 			return model, true
 		}
 	}
 	if len(config.Models) == 0 && config.Models != nil && IsLocalModelProviderURL(config.BaseURL) && ValidModelProviderModelID(id) {
-		return ModelProviderModel{ID: id, ContextWindowTokens: 8192, MaximumOutputTokens: 1024}, true
+		return ModelProviderModel{localDefinition: config.DefinitionKey(), ID: id, ContextWindowTokens: LocalFallbackWindow, MaximumOutputTokens: LocalOutputLimit}, true
 	}
 	return ModelProviderModel{}, false
 }

@@ -202,3 +202,38 @@ it("бюджет недоступен без утверждённых грани
   pending.change(thinkingBudgetKey, "");
   expect(parse(pending.props.content)).toEqual({});
 });
+
+it("показывает окно опубликованной модели и не предлагает два поля для одной настройки", async () => {
+  const localSelection = "opencode-local/team/model.1";
+  const config: ConfigOverlaySchema = {
+    ...schema,
+    fields: [
+      ...schema.fields,
+      {
+        key: "context.local_windows",
+        valueType: "integer",
+        minimum: 1025,
+        maximum: 2000000,
+        defaultValue: "8192",
+        description: "",
+        completion: "",
+        hover: "",
+        allowedValues: [],
+      },
+    ],
+  };
+  const html = await renderToString(
+    createSSRApp(Component, {
+      content:
+        '[context.local_windows]\n"opencode-local/team/model.1" = 262144',
+      publishedContent: "",
+      schema: config,
+      disabled: false,
+      localSelection,
+    }).use(i18n),
+  );
+  expect(html).toContain(localSelection);
+  expect(html).toContain("Окно локальной модели");
+  expect(html).toContain('value="262144"');
+  expect(html).not.toContain("context.window_tokens");
+});
