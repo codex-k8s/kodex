@@ -1989,6 +1989,9 @@ type MaintenanceModeInput struct {
 // транспортный ответ: каждая граница выбирает типизированное представление, а Duplicate не разрешает
 // повторить эффект.
 type Result struct {
+	AutomationRule     *entity.AutomationRule     `json:",omitempty"`
+	AutomationEvent    *entity.AutomationEvent    `json:",omitempty"`
+	AutomationReceiver *entity.AutomationReceiver `json:",omitempty"`
 	// ImagePreparation delivers exact queued work without creating a runtime lease.
 	// ImagePreparation доставляет точную работу из очереди без выдачи аренды выполнения.
 	ImagePreparation *runtimecontract.RuntimeImagePreparationWork `json:"-"`

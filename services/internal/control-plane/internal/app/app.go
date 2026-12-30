@@ -237,6 +237,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	if err != nil {
 		return startupFailure(stageConstructIntegrationCredentialMaterializer, err)
 	}
+	repository.ConfigureAutomationVerifier(credentialMaterializer)
 	searchStore, err := searchservices.InCluster(config.KubernetesAPITimeout)
 	if err != nil {
 		return errors.New("configure search services client")

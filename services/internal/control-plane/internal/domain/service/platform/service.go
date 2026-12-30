@@ -1593,6 +1593,9 @@ func (service *Service) Execute(ctx context.Context, input command.Command) (com
 // executeResolved requires a known kind and nonnil payload, checks assistant-turn content, assigns mutation operation and a bounded credential-specific intent shape, then validates mutation. It protects the system assistant and exact scheduler operations before repository execution; the closed kind list is not a replacement for command-specific owner authorization.
 // executeResolved требует известный вид и ненулевой payload, проверяет содержимое хода помощника, назначает операцию изменения и специальную ограниченную форму намерения для реквизитов, затем проверяет изменение. До исполнения в репозитории защищает системного помощника и точные операции планировщика; закрытый список видов не заменяет авторизацию конкретной команды владельцем.
 func (service *Service) executeResolved(ctx context.Context, input command.Command) (command.Result, error) {
+	if op := command.AutomationPermission(input.Kind); op != "" && (input.Principal.CallerWorkload != "control-api-gateway" || input.Principal.Permission != op || input.Principal.ProjectRef == "") {
+		return command.Result{}, errs.ErrForbidden
+	}
 	if !knownCommand(input.Kind) || input.Payload == nil {
 		return command.Result{}, errs.ErrInvalid
 	}
@@ -1610,6 +1613,12 @@ func (service *Service) executeResolved(ctx context.Context, input command.Comma
 	}
 	input.Mutation.Operation = "controlplane." + strings.ToLower(string(input.Kind))
 	intentPayload := input.Payload
+	if a, ok := input.Payload.(command.AutomationInput); ok {
+		// Изменение ресурса Kubernetes из-за другой записи не меняет намерение оператора.
+		a.Signing = automationIntentCredential(a.Signing)
+		a.Bearer = automationIntentCredential(a.Bearer)
+		intentPayload = a
+	}
 	if input.Kind == command.ConfigureEmailCredential {
 		payload, ok := input.Payload.(command.EmailCredentialInput)
 		if !ok {
@@ -1854,6 +1863,9 @@ func (service *Service) ClaimInteractionDeliveries(ctx context.Context, p value.
 // knownCommand recognizes only the explicit supported command kinds across several closed groups; unknown values return false. Membership does not validate payload shape, caller authority or lifecycle preconditions, which are enforced by subsequent command paths.
 // knownCommand распознаёт только явно поддерживаемые виды команд в нескольких закрытых группах; неизвестные значения дают false. Вхождение не проверяет форму payload, полномочия вызывающего или предусловия жизненного цикла — это проверяют последующие пути команд.
 func knownCommand(kind command.Kind) bool {
+	if command.AutomationPermission(kind) != "" {
+		return true
+	}
 	if kind == command.TestPersonalIntegrationCredential || kind == command.CompletePersonalIntegrationCredentialTest {
 		return true
 	}

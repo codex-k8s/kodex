@@ -55,6 +55,7 @@ const (
 type Repository struct {
 	sshIdentityUploadEndpoint       *value.SSHIdentityUploadEndpoint
 	interactionPublicOrigin         string
+	automationVerifier              platformrepo.AutomationVerifier
 	modelMeasurementObserver        func(runtimecontract.ModelMeasurement)
 	sshComposeSigningKey            []byte
 	pool                            *pgxpool.Pool
