@@ -2138,6 +2138,8 @@ const ru = {
     alternativeAccount: "Резерв и выбор модели",
     alternativeAccountHelp:
       "Если основная модель недоступна при запуске, сотрудник проверит резервные модели по порядку. Пользователь может выбрать разрешённую модель перед запуском и между ходами. При явном выборе автоматической замены нет.",
+    choiceManagedByAdmin:
+      "Список моделей для выбора в чате настроен. Изменить настройки модели может владелец или администратор.",
     selectionMode: "Когда использовать",
     primarySelectable: "Разрешить пользователю выбирать основную модель",
     extraModel: "Дополнительная модель",
@@ -8920,6 +8922,8 @@ const en = {
     alternativeAccount: "Fallbacks and model selection",
     alternativeAccountHelp:
       "When the primary model is unavailable at launch, fallback models are checked in order. Users can choose allowed models at launch and between turns. Explicit choices have no automatic fallback.",
+    choiceManagedByAdmin:
+      "Model selection is enabled for this chat. Only an owner or administrator can change the model settings.",
     selectionMode: "When to use",
     primarySelectable: "Let users select the primary model",
     extraModel: "Additional model",

@@ -97,6 +97,14 @@ const managesSharedAccounts = computed(() =>
 const serverMessage = useServerMessage();
 const copy = computed(() => agentDetailCopy(locale.value));
 const view = ref<AgentRuntimeConfigurationView>();
+const canEditRuntime = computed(
+  () =>
+    props.canEdit &&
+    (managesSharedAccounts.value ||
+      !view.value?.configuration.providerPolicy.accountCandidates.some(
+        (candidate) => candidate.selectionMode !== undefined,
+      )),
+);
 const runtimes = ref<RuntimeSelection[]>([]);
 const loading = ref(false);
 const busy = ref(false);
@@ -344,7 +352,7 @@ const effortOptions = computed(() =>
 );
 function chooseEffort(event: Event): void {
   if (
-    !props.canEdit ||
+    !canEditRuntime.value ||
     busy.value ||
     !view.value ||
     !(event.target instanceof HTMLSelectElement)
@@ -458,7 +466,7 @@ function pickerValue(
 }
 
 function chooseProvider(value: string | null | readonly string[]): void {
-  if (busy.value || !props.canEdit) return;
+  if (busy.value || !canEditRuntime.value) return;
   const provider = pickerValue(value);
   if (!provider) return;
   const previousProvider = selectedProvider.value;
@@ -474,7 +482,7 @@ function chooseProvider(value: string | null | readonly string[]): void {
 }
 
 function chooseModel(value: string | null | readonly string[]): void {
-  if (busy.value || !props.canEdit) return;
+  if (busy.value || !canEditRuntime.value) return;
   const model = pickerValue(value);
   if (!model || !selectedRuntime.value) return;
   form.model = model;
@@ -482,7 +490,7 @@ function chooseModel(value: string | null | readonly string[]): void {
 }
 
 function chooseRuntime(value: string | null | readonly string[]): void {
-  if (busy.value || !props.canEdit) return;
+  if (busy.value || !canEditRuntime.value) return;
   const runtimeRef = pickerValue(value);
   const selected = availableRuntimes.value.find(
     (item) => item.ref === runtimeRef,
@@ -494,7 +502,7 @@ function chooseRuntime(value: string | null | readonly string[]): void {
 }
 
 function chooseProviderPolicy(event: Event): void {
-  if (busy.value || !props.canEdit) return;
+  if (busy.value || !canEditRuntime.value) return;
   const target = event.currentTarget;
   const value = target instanceof HTMLSelectElement ? target.value : undefined;
   if (!value || !isProviderPolicyMode(value)) return;
@@ -506,7 +514,7 @@ function chooseProviderPolicy(event: Event): void {
 function addAlternative(): void {
   if (
     busy.value ||
-    !props.canEdit ||
+    !canEditRuntime.value ||
     form.providerPolicyMode !== "FIXED" ||
     extras.value.length >= 31
   )
@@ -529,7 +537,7 @@ function editRoute(index: number, offset: -1 | 0 | 1): void {
   if (
     !route ||
     busy.value ||
-    !props.canEdit ||
+    !canEditRuntime.value ||
     (offset && !extras.value[index + offset])
   )
     return;
@@ -600,7 +608,7 @@ async function saveRuntime(): Promise<void> {
   const current = view.value;
   if (
     !current ||
-    !props.canEdit ||
+    !canEditRuntime.value ||
     (!runtimeDirty.value && !catalogPinsChanged.value) ||
     !runtimeAccountReady.value ||
     !alternativeReady.value
@@ -706,7 +714,10 @@ onBeforeUnmount(reset);
             "
           />
         </div>
-        <div v-if="canEdit" class="runtime-panel__selectors">
+        <p v-if="canEdit && !canEditRuntime">
+          {{ $t("runtime.choiceManagedByAdmin") }}
+        </p>
+        <div v-if="canEditRuntime" class="runtime-panel__selectors">
           <label class="field">
             <span>{{ $t("agents.provider") }}</span>
             <AsyncEntityPicker
@@ -715,7 +726,7 @@ onBeforeUnmount(reset);
               :load-page="loadProviderPage"
               :placeholder="copy.runtime.chooseProvider"
               :search-placeholder="copy.runtime.searchProvider"
-              :disabled="!canEdit || busy || providers.length === 0"
+              :disabled="!canEditRuntime || busy || providers.length === 0"
               @update:model-value="chooseProvider"
             />
           </label>
@@ -727,7 +738,7 @@ onBeforeUnmount(reset);
               name="personal-provider-model"
               maxlength="128"
               :aria-label="$t('agents.model')"
-              :disabled="!canEdit || busy"
+              :disabled="!canEditRuntime || busy"
             />
             <ProviderModelSelector
               v-else
@@ -736,7 +747,7 @@ onBeforeUnmount(reset);
               :account-refs="
                 form.providerAccounts.map((account) => account.accountRef)
               "
-              :disabled="!canEdit || busy"
+              :disabled="!canEditRuntime || busy"
               :return-to="route.fullPath"
               @update:model-value="chooseModel"
               @availability-change="modelAvailable = $event"
@@ -752,7 +763,7 @@ onBeforeUnmount(reset);
                 :aria-label="$t('runtimeOverlay.effort')"
                 :value="selectedEffort"
                 :disabled="
-                  !canEdit ||
+                  !canEditRuntime ||
                   busy ||
                   selectedEffort === undefined ||
                   !effortField
@@ -807,7 +818,9 @@ onBeforeUnmount(reset);
               :load-page="loadRuntimePage"
               :placeholder="copy.runtime.chooseProfile"
               :search-placeholder="copy.runtime.searchProfile"
-              :disabled="!canEdit || busy || matchingRuntimes.length === 0"
+              :disabled="
+                !canEditRuntime || busy || matchingRuntimes.length === 0
+              "
               @update:model-value="chooseRuntime"
             />
           </label>
@@ -817,7 +830,7 @@ onBeforeUnmount(reset);
               :id="providerPolicyModeId"
               name="agent-runtime-provider-policy"
               :value="form.providerPolicyMode"
-              :disabled="!canEdit || busy"
+              :disabled="!canEditRuntime || busy"
               @change="chooseProviderPolicy"
             >
               <option
@@ -832,7 +845,7 @@ onBeforeUnmount(reset);
           </label>
         </div>
         <dl class="runtime-panel__summary">
-          <template v-if="!canEdit">
+          <template v-if="!canEditRuntime">
             <div>
               <dt>{{ $t("agents.provider") }}</dt>
               <dd>{{ selectedProvider || $t("common.noData") }}</dd>
@@ -918,7 +931,10 @@ onBeforeUnmount(reset);
             {{ $t("providers.personalTitle") }}
           </RouterLink>
         </section>
-        <section v-else-if="canEdit" class="runtime-panel__account-capability">
+        <section
+          v-else-if="canEditRuntime"
+          class="runtime-panel__account-capability"
+        >
           <div class="runtime-panel__account-heading">
             <div>
               <strong>{{ $t("runtime.accounts") }}</strong>
@@ -960,13 +976,13 @@ onBeforeUnmount(reset);
             :definition-key="selectedProvider"
             :policy-mode="form.providerPolicyMode"
             :usage-context="providerUsageContext"
-            :disabled="!canEdit || busy"
+            :disabled="!canEditRuntime || busy"
             @eligibility-state-change="providerAccountEligibility = $event"
             @submission-allowed-change="providerSubmissionAllowed = $event"
           />
         </section>
         <section
-          v-if="form.providerPolicyMode === 'FIXED' && canEdit"
+          v-if="form.providerPolicyMode === 'FIXED' && canEditRuntime"
           class="runtime-panel__account-capability"
         >
           <div class="runtime-panel__account-heading">
@@ -1037,7 +1053,7 @@ onBeforeUnmount(reset);
               :agent-ref="agentRef"
               :runtimes="availableRuntimes"
               :reasoning-effort="providerUsageContext.reasoningEffort"
-              :disabled="!canEdit || busy"
+              :disabled="!canEditRuntime || busy"
               @update:model-value="
                 row.form = $event;
                 row.candidate = undefined;
@@ -1058,7 +1074,7 @@ onBeforeUnmount(reset);
             {{ $t("runtime.alternativeDistinctAccount") }}
           </p>
         </section>
-        <div v-if="canEdit" class="runtime-panel__actions">
+        <div v-if="canEditRuntime" class="runtime-panel__actions">
           <span v-if="runtimeDirty">{{ $t("states.DRAFT") }}</span>
           <span v-else-if="catalogPinsChanged" role="status">{{
             copy.runtime.catalogChangedHelp

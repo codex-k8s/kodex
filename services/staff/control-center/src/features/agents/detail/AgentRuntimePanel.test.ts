@@ -55,6 +55,7 @@ interface State {
   modelAvailable: Ref<boolean>;
   providerAccountEligibility: Ref<string>;
   providerSubmissionAllowed: Ref<boolean>;
+  canEditRuntime: Ref<boolean>;
   busy: Ref<boolean>;
   load(): Promise<void>;
   reset(): void;
@@ -94,6 +95,39 @@ beforeEach(() => {
   api.loadRuntimeCatalog.mockResolvedValue([]);
 });
 describe("runtime editor: сохранение независимых черновиков", () => {
+  it.each(["BOTH", "MANUAL"] as const)(
+    "не даёт редактору без роли администратора снять выбор %s",
+    async (mode) => {
+      const current = runtimeView();
+      if (mode === "MANUAL") {
+        current.configuration.providerPolicy.accountCandidates.push({
+          accountRef: "account-two",
+          runtimeProfileRef: "profile-two",
+          model: "model-two",
+          weight: 1,
+          selectionMode: mode,
+          defaultReasoningEffort: "high",
+        });
+      } else {
+        current.configuration.providerPolicy.accountCandidates = [
+          {
+            accountRef: "account-one",
+            weight: 1,
+            selectionMode: mode,
+            defaultReasoningEffort: "high",
+          },
+        ];
+      }
+      api.loadAgentRuntime.mockResolvedValue(current);
+      const state = await panel();
+      expect(state.canEditRuntime.value).toBe(false);
+      state.form.providerPolicyMode = "PERSONAL";
+      await state.saveRuntime();
+      expect(api.saveAgentRuntime).not.toHaveBeenCalled();
+      state.updateOverlay("updated");
+      expect(state.overlayContent.value).toBe("updated");
+    },
+  );
   it("требует повторной проверки после изменения схемы перед публикацией", async () => {
     const state = await panel();
     const current = runtimeView();
