@@ -194,6 +194,10 @@ func testPublicAccessQueryScopes(t *testing.T, ctx context.Context, repository *
 		}
 		execute(command.RevokeAccessBinding, owner, "revoke", &binding.Version, command.AccessBindingInput{BindingRef: binding.Ref})
 		checkOverview(0)
+		t.Run("historical version can only narrow binding conditions", func(t *testing.T) {
+			testHistoricalBindingConditions(t, ctx, service, owner, subjectRef, scope)
+		})
+		checkOverview(0)
 	})
 	candidateInput := platformrepo.ProofPrincipalInput{ExternalActorID: "20000000-0000-4000-8000-000000009330", ExternalTenantID: ownerInput.ExternalTenantID, ExternalDisplayName: "Public query viewer", CallerWorkload: "control-api-gateway", Operation: ownerInput.Operation}
 	if _, err := repository.ResolveProofAuthority(ctx, candidateInput); !errors.Is(err, domainerrs.ErrForbidden) {
@@ -389,4 +393,62 @@ func testPublicAccessQueryScopes(t *testing.T, ctx context.Context, repository *
 			}
 		}
 	})
+}
+
+// testHistoricalBindingConditions checks edits after publication of a new role revision.
+// Expired grants cannot be revived, active grants can be narrowed, and revocation stays available.
+// testHistoricalBindingConditions проверяет изменение привязок после выпуска новой версии роли.
+// Истёкшие права нельзя вернуть, действующие можно сузить, отзыв остаётся доступен.
+func testHistoricalBindingConditions(t *testing.T, ctx context.Context, service *platformservice.Service, owner value.Principal, subjectRef string, scope entity.AccessScope) {
+	t.Helper()
+	execute := newComponentCommandExecutor(t, ctx, service, "historical-binding-")
+	role := createRoleImageAccessRole(t, ctx, service, owner, "historical-binding-role", "Ограниченный доступ", []string{"run.cancel.own"}, []string{"PROJECT"})
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	start, expired, end := now.Add(-time.Hour), now.Add(-time.Second), now.Add(time.Hour)
+	bind := func(key string, until time.Time) *entity.AccessBinding {
+		t.Helper()
+		return execute(command.CreateAccessBinding, owner, key, nil, command.AccessBindingInput{
+			SubjectKind: "USER", SubjectRef: subjectRef, RoleVersionRef: role.CurrentVersion.Ref, Scope: scope,
+			Conditions: entity.AccessConditions{ValidFrom: &start, ValidUntil: &until, RequireOwner: true},
+		}).AccessBinding
+	}
+	// The validator tolerates one minute of clock skew, so no sleeps or direct database changes are needed.
+	// Проверка допускает минутное расхождение часов, поэтому ожидание и прямая запись в базу не нужны.
+	past := bind("expired", expired)
+	active := bind("active", end)
+	latest := execute(command.CreateAccessRoleVersion, owner, "revision", &role.Version, command.AccessRoleInput{
+		RoleRef: role.Ref, Name: "Новая версия", PermissionKeys: []string{"run.cancel.own"}, AllowedScopes: []string{"PROJECT"},
+	}).AccessRole
+	deny := func(key string, binding *entity.AccessBinding, conditions entity.AccessConditions) {
+		t.Helper()
+		result, err := service.Execute(ctx, command.Command{Kind: command.ChangeAccessBinding, Principal: owner,
+			Mutation: value.Mutation{ExpectedVersion: &binding.Version, IdempotencyKey: "historical-binding-deny-" + key},
+			Payload:  command.AccessBindingInput{BindingRef: binding.Ref, RoleVersionRef: role.CurrentVersion.Ref, Scope: scope, Conditions: conditions},
+		})
+		if !errors.Is(err, domainerrs.ErrVersionMismatch) || result.AccessBinding != nil {
+			t.Fatalf("widened historical grant %s: %v", key, err)
+		}
+	}
+	deny("remove-expiry", past, entity.AccessConditions{ValidFrom: &start, RequireOwner: true})
+	deny("extend-expiry", past, entity.AccessConditions{ValidFrom: &start, ValidUntil: &end, RequireOwner: true})
+	deny("remove-start", active, entity.AccessConditions{ValidUntil: &end, RequireOwner: true})
+	deny("remove-owner", active, entity.AccessConditions{ValidFrom: &start, ValidUntil: &end})
+	narrowFrom, narrowUntil := now.Add(-time.Minute), now.Add(time.Minute)
+	narrowed := execute(command.ChangeAccessBinding, owner, "narrow", &active.Version, command.AccessBindingInput{
+		BindingRef: active.Ref, RoleVersionRef: role.CurrentVersion.Ref, Scope: scope,
+		Conditions: entity.AccessConditions{ValidFrom: &narrowFrom, ValidUntil: &narrowUntil, RequireOwner: true},
+	}).AccessBinding
+	if narrowed.Version != active.Version+1 || narrowed.RoleVersion.Ref != role.CurrentVersion.Ref ||
+		!narrowed.Conditions.RequireOwner || narrowed.Conditions.ValidFrom == nil || !narrowed.Conditions.ValidFrom.Equal(narrowFrom) ||
+		narrowed.Conditions.ValidUntil == nil || !narrowed.Conditions.ValidUntil.Equal(narrowUntil) {
+		t.Fatal("narrow edit changed pin or conditions")
+	}
+	execute(command.RevokeAccessBinding, owner, "revoke", &narrowed.Version, command.AccessBindingInput{BindingRef: narrowed.Ref})
+	renewed := execute(command.ChangeAccessBinding, owner, "renew", &past.Version, command.AccessBindingInput{
+		BindingRef: past.Ref, RoleVersionRef: latest.CurrentVersion.Ref, Scope: scope,
+	}).AccessBinding
+	if renewed.RoleVersion.Ref != latest.CurrentVersion.Ref || renewed.Conditions.ValidUntil != nil {
+		t.Fatal("explicit renewal did not use latest revision")
+	}
+	execute(command.RevokeAccessBinding, owner, "revoke-renewal", &renewed.Version, command.AccessBindingInput{BindingRef: renewed.Ref})
 }

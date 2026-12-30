@@ -1286,9 +1286,11 @@ func (repository *Repository) changeAccessBinding(ctx context.Context, tx pgx.Tx
 	} else if payload.BindingRef != "" {
 		return commandOutcome{}, errs.ErrInvalid
 	}
-	preservePin := input.Kind == command.ChangeAccessBinding && existing.RoleVersion.Ref == payload.RoleVersionRef &&
+	preservePin := input.Kind == command.ChangeAccessBinding && existing.Version == *input.Mutation.ExpectedVersion &&
+		existing.RoleVersion.Ref == payload.RoleVersionRef &&
 		existing.Scope.Kind == payload.Scope.Kind && existing.Scope.ProjectRef == payload.Scope.ProjectRef &&
-		existing.Scope.ResourceKind == payload.Scope.ResourceKind && existing.Scope.ResourceRef == payload.Scope.ResourceRef
+		existing.Scope.ResourceKind == payload.Scope.ResourceKind && existing.Scope.ResourceRef == payload.Scope.ResourceRef &&
+		preservesBindingConditions(existing.Conditions, payload.Conditions)
 	roleVersionID, roleVersion, err := repository.resolveAssignableRoleVersion(ctx, tx, current, payload.RoleVersionRef, preservePin)
 	if err != nil {
 		return commandOutcome{}, err
@@ -1360,6 +1362,22 @@ func lockOwnerGrantAuthority(ctx context.Context, tx pgx.Tx, current scope) erro
 		return errs.ErrUnavailable
 	}
 	return nil
+}
+
+// preservesBindingConditions allows an edit of a pinned revision only within the prior time
+// window and without relaxing ownership. Missing bounds are open. ValidateBinding separately
+// checks that the proposed interval and owner condition are valid for the role.
+// preservesBindingConditions разрешает изменение закреплённой версии только в прежних временных
+// пределах и без ослабления условия владельца. Отсутствие границы означает открытый интервал.
+// ValidateBinding отдельно проверяет допустимость интервала и условия владельца для роли.
+func preservesBindingConditions(previous, proposed entity.AccessConditions) bool {
+	if previous.ValidFrom != nil && (proposed.ValidFrom == nil || proposed.ValidFrom.Before(*previous.ValidFrom)) {
+		return false
+	}
+	if previous.ValidUntil != nil && (proposed.ValidUntil == nil || proposed.ValidUntil.After(*previous.ValidUntil)) {
+		return false
+	}
+	return !previous.RequireOwner || proposed.RequireOwner
 }
 
 // resolveAssignableRoleVersion verifies the exact tenant revision before a grant.
