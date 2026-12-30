@@ -222,11 +222,12 @@ func main() {
 	builderOperations := controlplaneclient.RoleImageBuilderOperations()
 	admissionOperations := controlplaneclient.ImageAdmissionOperations()
 	promotionOperations := controlplaneclient.ImagePromotionOperations()
+	runtimeOperations := controlplaneclient.RuntimeOperations()
 	integrationOperations := controlplaneclient.IntegrationGatewayOperations()
 	if *policyRevision < workflowPolicyRevision {
-		for _, operations := range []map[string]string{integrationOperations, builderOperations, admissionOperations, promotionOperations} {
+		for _, operations := range []map[string]string{integrationOperations, runtimeOperations, builderOperations, admissionOperations, promotionOperations} {
 			for operationID := range operations {
-				if strings.HasPrefix(operationID, "platform.application-releases.") {
+				if strings.HasPrefix(operationID, "platform.application-releases.") || strings.HasPrefix(operationID, "platform.workspace-git.") {
 					delete(operations, operationID)
 				}
 			}
@@ -273,7 +274,6 @@ func main() {
 	if *policyRevision < artifactScanningPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.SetArtifactScanningOperation)
 	}
-	runtimeOperations := controlplaneclient.RuntimeOperations()
 	if *policyRevision < runtimeWebReadPolicyRevision {
 		delete(runtimeOperations, controlplaneclient.AuthorizeRuntimeWebReadOperation)
 	}
@@ -606,10 +606,11 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 	if operationID == "platform.command.provider-accounts.queued-work.cancel" || operationID == "platform.command.provider-accounts.concurrency.set" {
 		return requestProfile{Mode: mode, Resource: "REQUIRED", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
 	}
-	if strings.HasPrefix(operationID, "platform.application-releases.") {
+	if strings.HasPrefix(operationID, "platform.application-releases.") || strings.HasPrefix(operationID, "platform.workspace-git.") {
 		idempotency := "FORBIDDEN"
 		switch operationID {
-		case "platform.application-releases.source.register", "platform.application-releases.build.complete",
+		case "platform.workspace-git.fetch.stage", "platform.workspace-git.push.stage",
+			"platform.application-releases.source.register", "platform.application-releases.build.complete",
 			"platform.application-releases.admission.complete", "platform.application-releases.promotion.authorize",
 			"platform.application-releases.promotion.complete":
 			idempotency = "REQUIRED"

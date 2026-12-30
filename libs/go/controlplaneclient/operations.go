@@ -790,6 +790,8 @@ func RuntimeOperations() map[string]string {
 		"platform.runtime.warm.reconcile":                      controlplanev1.RuntimeWorkService_ReconcileWarmRuntime_FullMethodName,
 		"platform.runtime.warm.report":                         controlplanev1.RuntimeWorkService_ReportWarmRuntime_FullMethodName,
 		"platform.runtime.integration.resolve":                 controlplanev1.RuntimeWorkService_ResolveIntegrationInvocation_FullMethodName,
+		"platform.workspace-git.push.stage":                    controlplanev1.RuntimeWorkService_StageWorkspaceGitPush_FullMethodName,
+		"platform.workspace-git.fetch.read":                    controlplanev1.RuntimeWorkService_ReadWorkspaceGitFetch_FullMethodName,
 		"platform.runtime.integration.get":                     controlplanev1.RuntimeWorkService_GetIntegrationInvocation_FullMethodName,
 	}
 }
@@ -914,6 +916,8 @@ func IntegrationGatewayOperations() map[string]string {
 		"platform.runtime.integration-definition.get":     controlplanev1.RuntimeWorkService_GetIntegrationConnectionDefinitionConfiguration_FullMethodName,
 		"platform.runtime.integration-tests.claim":        controlplanev1.RuntimeWorkService_ClaimIntegrationConnectionTests_FullMethodName,
 		"platform.runtime.integration-tests.complete":     controlplanev1.RuntimeWorkService_CompleteIntegrationConnectionTest_FullMethodName,
+		"platform.workspace-git.push.read":                controlplanev1.RuntimeWorkService_ReadWorkspaceGitPush_FullMethodName,
+		"platform.workspace-git.fetch.stage":              controlplanev1.RuntimeWorkService_StageWorkspaceGitFetch_FullMethodName,
 		"platform.runtime.integrations.claim":             controlplanev1.RuntimeWorkService_ClaimIntegrationInvocations_FullMethodName,
 		"platform.runtime.ssh-compose.claim":              controlplanev1.RuntimeWorkService_ClaimSSHComposeInvocations_FullMethodName,
 		"platform.runtime.ssh-compose.renew":              controlplanev1.RuntimeWorkService_RenewSSHComposeInvocation_FullMethodName,

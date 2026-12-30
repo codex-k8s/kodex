@@ -2944,6 +2944,26 @@
       "actor_mode": "SERVICE_OWNER_RESOLVED"
     },
     {
+      "operation_id": "platform.workspace-git.fetch.read",
+      "source_binding_sha256": "ce7047507928a09e650f5f6d9490fdebff9d93c3311def201fd69c8906a24306",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.workspace-git.fetch.stage",
+      "source_binding_sha256": "037967837cc0189d551bc6aa3e2043511eb429bf4fbf0895106a1fdf817c5698",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.workspace-git.push.read",
+      "source_binding_sha256": "ef65c1e84cbd6d4ef01de6ff31ad1ccbdd5a345251abd2733b95e0cd91305d18",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.workspace-git.push.stage",
+      "source_binding_sha256": "f00befa3daef9de917e4d30fd527b66151a5f0e6664950729ac6c930dbcaa85d",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
       "operation_id": "platform.workspace-volumes.tasks.claim",
       "source_binding_sha256": "e5a05c41d98a8c5363925f24652931b5b1d4cd33a09be83aa47391252a44b721",
       "actor_mode": "SERVICE_OWNER_RESOLVED"

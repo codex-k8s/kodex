@@ -490,6 +490,12 @@ service RuntimeWorkService {
   // payload consumer и разрешает её по opaque Connection ref внутри tenant.
   rpc GetIntegrationConnectionDefinitionConfiguration(GetIntegrationConnectionDefinitionConfigurationRequest) returns (GetIntegrationConnectionDefinitionConfigurationResponse);
   rpc CompleteIntegrationConnectionTest(CompleteIntegrationConnectionTestRequest) returns (CompleteIntegrationConnectionTestResponse);
+  // Части пакетов Git передаются только владельцу. Полномочия каждого
+  // направления различаются и не следуют из владения ссылкой на пакет.
+  rpc StageWorkspaceGitPush(StageWorkspaceGitPushRequest) returns (StageWorkspaceGitPushResponse);
+  rpc ReadWorkspaceGitPush(ReadWorkspaceGitPushRequest) returns (ReadWorkspaceGitPushResponse);
+  rpc StageWorkspaceGitFetch(StageWorkspaceGitFetchRequest) returns (StageWorkspaceGitFetchResponse);
+  rpc ReadWorkspaceGitFetch(ReadWorkspaceGitFetchRequest) returns (ReadWorkspaceGitFetchResponse);
   rpc ResolveIntegrationInvocation(ResolveIntegrationInvocationRequest) returns (ResolveIntegrationInvocationResponse);
   rpc ClaimIntegrationInvocations(ClaimIntegrationInvocationsRequest) returns (ClaimIntegrationInvocationsResponse);
   // Отдельная очередь сохраняет короткий бюджет остальных adapters.
@@ -11686,4 +11692,75 @@ message RunModelChoice {
   string provider = 2;
   string model = 3;
   bool current = 4;
+}
+
+// Исполнитель не выбирает организацию, владельца проекта или хранилище.
+// Текущая аренда определяет запуск, ход, попытку и версию разрешений.
+message WorkspaceGitExecution {
+  string lease_ref = 1;
+  string fence = 2;
+  int64 generation = 3;
+  string grant_ref = 4;
+}
+
+message WorkspaceGitInvocation {
+  string invocation_ref = 1;
+  string lease_ref = 2;
+  string fence = 3;
+  int64 generation = 4;
+  string workload_instance = 5;
+}
+
+// Смещение всегда кратно 512 КиБ. Последняя часть может быть короче.
+message WorkspaceGitPart {
+  int64 offset = 1;
+  int64 total_bytes = 2;
+  string bundle_sha256 = 3;
+  string part_sha256 = 4;
+  bytes content = 5;
+}
+
+message StageWorkspaceGitPushRequest {
+  MutationContext mutation = 1;
+  WorkspaceGitExecution execution = 2;
+  WorkspaceGitPart part = 3;
+  // Дайджест канонического входа push без самих байтов и ссылки на них.
+  string target_sha256 = 4;
+}
+
+message StageWorkspaceGitPushResponse {
+  string bundle_ref = 1;
+  int64 next_offset = 2;
+}
+
+message ReadWorkspaceGitPushRequest {
+  WorkspaceGitInvocation invocation = 1;
+  string bundle_ref = 2;
+  int64 offset = 3;
+}
+
+message ReadWorkspaceGitPushResponse {
+  WorkspaceGitPart part = 1;
+}
+
+message StageWorkspaceGitFetchRequest {
+  MutationContext mutation = 1;
+  WorkspaceGitInvocation invocation = 2;
+  WorkspaceGitPart part = 3;
+}
+
+message StageWorkspaceGitFetchResponse {
+  string bundle_ref = 1;
+  int64 next_offset = 2;
+}
+
+message ReadWorkspaceGitFetchRequest {
+  WorkspaceGitExecution execution = 1;
+  string invocation_ref = 2;
+  string bundle_ref = 3;
+  int64 offset = 4;
+}
+
+message ReadWorkspaceGitFetchResponse {
+  WorkspaceGitPart part = 1;
 }

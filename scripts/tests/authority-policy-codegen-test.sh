@@ -865,6 +865,10 @@ workflow_candidate="$temporary_directory/authority-policy-132.json"
 )
 jq -e --slurpfile predecessor "$rooms_candidate" '
   {
+    "platform.workspace-git.push.stage":["runtime-controller", "REQUIRED"],
+    "platform.workspace-git.push.read":["integration-gateway", "FORBIDDEN"],
+    "platform.workspace-git.fetch.stage":["integration-gateway", "REQUIRED"],
+    "platform.workspace-git.fetch.read":["runtime-controller", "FORBIDDEN"],
     "platform.application-releases.source.register":["integration-gateway", "REQUIRED"],
     "platform.application-releases.receipt.read":["integration-gateway", "FORBIDDEN"],
     "platform.application-releases.build.claim":["role-image-builder", "FORBIDDEN"],

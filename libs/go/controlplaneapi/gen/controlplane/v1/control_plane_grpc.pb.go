@@ -14783,6 +14783,10 @@ const (
 	RuntimeWorkService_ClaimIntegrationConnectionTests_FullMethodName                 = "/controlplane.v1.RuntimeWorkService/ClaimIntegrationConnectionTests"
 	RuntimeWorkService_GetIntegrationConnectionDefinitionConfiguration_FullMethodName = "/controlplane.v1.RuntimeWorkService/GetIntegrationConnectionDefinitionConfiguration"
 	RuntimeWorkService_CompleteIntegrationConnectionTest_FullMethodName               = "/controlplane.v1.RuntimeWorkService/CompleteIntegrationConnectionTest"
+	RuntimeWorkService_StageWorkspaceGitPush_FullMethodName                           = "/controlplane.v1.RuntimeWorkService/StageWorkspaceGitPush"
+	RuntimeWorkService_ReadWorkspaceGitPush_FullMethodName                            = "/controlplane.v1.RuntimeWorkService/ReadWorkspaceGitPush"
+	RuntimeWorkService_StageWorkspaceGitFetch_FullMethodName                          = "/controlplane.v1.RuntimeWorkService/StageWorkspaceGitFetch"
+	RuntimeWorkService_ReadWorkspaceGitFetch_FullMethodName                           = "/controlplane.v1.RuntimeWorkService/ReadWorkspaceGitFetch"
 	RuntimeWorkService_ResolveIntegrationInvocation_FullMethodName                    = "/controlplane.v1.RuntimeWorkService/ResolveIntegrationInvocation"
 	RuntimeWorkService_ClaimIntegrationInvocations_FullMethodName                     = "/controlplane.v1.RuntimeWorkService/ClaimIntegrationInvocations"
 	RuntimeWorkService_ClaimSSHComposeInvocations_FullMethodName                      = "/controlplane.v1.RuntimeWorkService/ClaimSSHComposeInvocations"
@@ -14849,6 +14853,12 @@ type RuntimeWorkServiceClient interface {
 	// payload consumer и разрешает её по opaque Connection ref внутри tenant.
 	GetIntegrationConnectionDefinitionConfiguration(ctx context.Context, in *GetIntegrationConnectionDefinitionConfigurationRequest, opts ...grpc.CallOption) (*GetIntegrationConnectionDefinitionConfigurationResponse, error)
 	CompleteIntegrationConnectionTest(ctx context.Context, in *CompleteIntegrationConnectionTestRequest, opts ...grpc.CallOption) (*CompleteIntegrationConnectionTestResponse, error)
+	// Части пакетов Git передаются только владельцу. Полномочия каждого
+	// направления различаются и не следуют из владения ссылкой на пакет.
+	StageWorkspaceGitPush(ctx context.Context, in *StageWorkspaceGitPushRequest, opts ...grpc.CallOption) (*StageWorkspaceGitPushResponse, error)
+	ReadWorkspaceGitPush(ctx context.Context, in *ReadWorkspaceGitPushRequest, opts ...grpc.CallOption) (*ReadWorkspaceGitPushResponse, error)
+	StageWorkspaceGitFetch(ctx context.Context, in *StageWorkspaceGitFetchRequest, opts ...grpc.CallOption) (*StageWorkspaceGitFetchResponse, error)
+	ReadWorkspaceGitFetch(ctx context.Context, in *ReadWorkspaceGitFetchRequest, opts ...grpc.CallOption) (*ReadWorkspaceGitFetchResponse, error)
 	ResolveIntegrationInvocation(ctx context.Context, in *ResolveIntegrationInvocationRequest, opts ...grpc.CallOption) (*ResolveIntegrationInvocationResponse, error)
 	ClaimIntegrationInvocations(ctx context.Context, in *ClaimIntegrationInvocationsRequest, opts ...grpc.CallOption) (*ClaimIntegrationInvocationsResponse, error)
 	// Отдельная очередь сохраняет короткий бюджет остальных adapters.
@@ -15269,6 +15279,46 @@ func (c *runtimeWorkServiceClient) CompleteIntegrationConnectionTest(ctx context
 	return out, nil
 }
 
+func (c *runtimeWorkServiceClient) StageWorkspaceGitPush(ctx context.Context, in *StageWorkspaceGitPushRequest, opts ...grpc.CallOption) (*StageWorkspaceGitPushResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StageWorkspaceGitPushResponse)
+	err := c.cc.Invoke(ctx, RuntimeWorkService_StageWorkspaceGitPush_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeWorkServiceClient) ReadWorkspaceGitPush(ctx context.Context, in *ReadWorkspaceGitPushRequest, opts ...grpc.CallOption) (*ReadWorkspaceGitPushResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadWorkspaceGitPushResponse)
+	err := c.cc.Invoke(ctx, RuntimeWorkService_ReadWorkspaceGitPush_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeWorkServiceClient) StageWorkspaceGitFetch(ctx context.Context, in *StageWorkspaceGitFetchRequest, opts ...grpc.CallOption) (*StageWorkspaceGitFetchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StageWorkspaceGitFetchResponse)
+	err := c.cc.Invoke(ctx, RuntimeWorkService_StageWorkspaceGitFetch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeWorkServiceClient) ReadWorkspaceGitFetch(ctx context.Context, in *ReadWorkspaceGitFetchRequest, opts ...grpc.CallOption) (*ReadWorkspaceGitFetchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadWorkspaceGitFetchResponse)
+	err := c.cc.Invoke(ctx, RuntimeWorkService_ReadWorkspaceGitFetch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *runtimeWorkServiceClient) ResolveIntegrationInvocation(ctx context.Context, in *ResolveIntegrationInvocationRequest, opts ...grpc.CallOption) (*ResolveIntegrationInvocationResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ResolveIntegrationInvocationResponse)
@@ -15387,6 +15437,12 @@ type RuntimeWorkServiceServer interface {
 	// payload consumer и разрешает её по opaque Connection ref внутри tenant.
 	GetIntegrationConnectionDefinitionConfiguration(context.Context, *GetIntegrationConnectionDefinitionConfigurationRequest) (*GetIntegrationConnectionDefinitionConfigurationResponse, error)
 	CompleteIntegrationConnectionTest(context.Context, *CompleteIntegrationConnectionTestRequest) (*CompleteIntegrationConnectionTestResponse, error)
+	// Части пакетов Git передаются только владельцу. Полномочия каждого
+	// направления различаются и не следуют из владения ссылкой на пакет.
+	StageWorkspaceGitPush(context.Context, *StageWorkspaceGitPushRequest) (*StageWorkspaceGitPushResponse, error)
+	ReadWorkspaceGitPush(context.Context, *ReadWorkspaceGitPushRequest) (*ReadWorkspaceGitPushResponse, error)
+	StageWorkspaceGitFetch(context.Context, *StageWorkspaceGitFetchRequest) (*StageWorkspaceGitFetchResponse, error)
+	ReadWorkspaceGitFetch(context.Context, *ReadWorkspaceGitFetchRequest) (*ReadWorkspaceGitFetchResponse, error)
 	ResolveIntegrationInvocation(context.Context, *ResolveIntegrationInvocationRequest) (*ResolveIntegrationInvocationResponse, error)
 	ClaimIntegrationInvocations(context.Context, *ClaimIntegrationInvocationsRequest) (*ClaimIntegrationInvocationsResponse, error)
 	// Отдельная очередь сохраняет короткий бюджет остальных adapters.
@@ -15521,6 +15577,18 @@ func (UnimplementedRuntimeWorkServiceServer) GetIntegrationConnectionDefinitionC
 }
 func (UnimplementedRuntimeWorkServiceServer) CompleteIntegrationConnectionTest(context.Context, *CompleteIntegrationConnectionTestRequest) (*CompleteIntegrationConnectionTestResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CompleteIntegrationConnectionTest not implemented")
+}
+func (UnimplementedRuntimeWorkServiceServer) StageWorkspaceGitPush(context.Context, *StageWorkspaceGitPushRequest) (*StageWorkspaceGitPushResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StageWorkspaceGitPush not implemented")
+}
+func (UnimplementedRuntimeWorkServiceServer) ReadWorkspaceGitPush(context.Context, *ReadWorkspaceGitPushRequest) (*ReadWorkspaceGitPushResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReadWorkspaceGitPush not implemented")
+}
+func (UnimplementedRuntimeWorkServiceServer) StageWorkspaceGitFetch(context.Context, *StageWorkspaceGitFetchRequest) (*StageWorkspaceGitFetchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StageWorkspaceGitFetch not implemented")
+}
+func (UnimplementedRuntimeWorkServiceServer) ReadWorkspaceGitFetch(context.Context, *ReadWorkspaceGitFetchRequest) (*ReadWorkspaceGitFetchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReadWorkspaceGitFetch not implemented")
 }
 func (UnimplementedRuntimeWorkServiceServer) ResolveIntegrationInvocation(context.Context, *ResolveIntegrationInvocationRequest) (*ResolveIntegrationInvocationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveIntegrationInvocation not implemented")
@@ -16245,6 +16313,78 @@ func _RuntimeWorkService_CompleteIntegrationConnectionTest_Handler(srv interface
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RuntimeWorkService_StageWorkspaceGitPush_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StageWorkspaceGitPushRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeWorkServiceServer).StageWorkspaceGitPush(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeWorkService_StageWorkspaceGitPush_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeWorkServiceServer).StageWorkspaceGitPush(ctx, req.(*StageWorkspaceGitPushRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeWorkService_ReadWorkspaceGitPush_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadWorkspaceGitPushRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeWorkServiceServer).ReadWorkspaceGitPush(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeWorkService_ReadWorkspaceGitPush_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeWorkServiceServer).ReadWorkspaceGitPush(ctx, req.(*ReadWorkspaceGitPushRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeWorkService_StageWorkspaceGitFetch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StageWorkspaceGitFetchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeWorkServiceServer).StageWorkspaceGitFetch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeWorkService_StageWorkspaceGitFetch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeWorkServiceServer).StageWorkspaceGitFetch(ctx, req.(*StageWorkspaceGitFetchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeWorkService_ReadWorkspaceGitFetch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadWorkspaceGitFetchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeWorkServiceServer).ReadWorkspaceGitFetch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeWorkService_ReadWorkspaceGitFetch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeWorkServiceServer).ReadWorkspaceGitFetch(ctx, req.(*ReadWorkspaceGitFetchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RuntimeWorkService_ResolveIntegrationInvocation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ResolveIntegrationInvocationRequest)
 	if err := dec(in); err != nil {
@@ -16507,6 +16647,22 @@ var RuntimeWorkService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CompleteIntegrationConnectionTest",
 			Handler:    _RuntimeWorkService_CompleteIntegrationConnectionTest_Handler,
+		},
+		{
+			MethodName: "StageWorkspaceGitPush",
+			Handler:    _RuntimeWorkService_StageWorkspaceGitPush_Handler,
+		},
+		{
+			MethodName: "ReadWorkspaceGitPush",
+			Handler:    _RuntimeWorkService_ReadWorkspaceGitPush_Handler,
+		},
+		{
+			MethodName: "StageWorkspaceGitFetch",
+			Handler:    _RuntimeWorkService_StageWorkspaceGitFetch_Handler,
+		},
+		{
+			MethodName: "ReadWorkspaceGitFetch",
+			Handler:    _RuntimeWorkService_ReadWorkspaceGitFetch_Handler,
 		},
 		{
 			MethodName: "ResolveIntegrationInvocation",
