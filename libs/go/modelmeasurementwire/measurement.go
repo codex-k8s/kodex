@@ -20,6 +20,10 @@ func ToProto(value *runtimecontract.ModelMeasurement) *controlplanev1.ModelMeasu
 	if value.TTFTMS != nil {
 		result.TtftMs = new(*value.TTFTMS)
 	}
+	result.CancelSource = value.CancelSource
+	if value.MaxGapMS != nil {
+		result.MaxGapMs = new(*value.MaxGapMS)
+	}
 	if usage := value.Usage; usage != nil {
 		result.Usage = &controlplanev1.TokenUsage{Completeness: controlplanev1.UsageCompleteness(usage.Completeness), TotalTokens: usage.TotalTokens, InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CachedInputTokens: usage.CachedInputTokens, CacheWriteInputTokens: usage.CacheWriteInputTokens, ReasoningOutputTokens: usage.ReasoningOutputTokens, ModelContextWindow: usage.ModelContextWindow}
 	}
@@ -38,6 +42,10 @@ func FromProto(value *controlplanev1.ModelMeasurement) *runtimecontract.ModelMea
 	}
 	if value.TtftMs != nil {
 		result.TTFTMS = new(*value.TtftMs)
+	}
+	result.CancelSource = value.CancelSource
+	if value.MaxGapMs != nil {
+		result.MaxGapMS = new(*value.MaxGapMs)
 	}
 	if usage := value.Usage; usage != nil {
 		result.Usage = &runtimecontract.TokenUsage{Completeness: runtimecontract.UsageCompleteness(usage.Completeness), TotalTokens: usage.TotalTokens, InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CachedInputTokens: usage.CachedInputTokens, CacheWriteInputTokens: usage.CacheWriteInputTokens, ReasoningOutputTokens: usage.ReasoningOutputTokens, ModelContextWindow: usage.ModelContextWindow}

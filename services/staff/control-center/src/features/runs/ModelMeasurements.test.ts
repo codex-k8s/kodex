@@ -125,7 +125,22 @@ it("связывает только подтверждённый сбой зап
     completeness: "PARTIAL",
     durationMs: 123,
     ttftMs: 45,
+    maxGapMs: 78,
   } as const;
+  expect(validModelMeasurement({ ...failed, maxGapMs: 79 })).toBe(false);
+  expect(validModelMeasurement({ ...failed, ttftMs: undefined })).toBe(false);
+  expect(validModelMeasurement({ ...failed, cancelSource: "SDK" })).toBe(false);
+  expect(validModelMeasurement({ ...failed, failure: "IDLE_TIMEOUT" })).toBe(
+    true,
+  );
+  expect(
+    validModelMeasurement({
+      ...failed,
+      failure: undefined,
+      outcome: "CANCELLED",
+      cancelSource: "CONSUMER",
+    }),
+  ).toBe(true);
   const event = { ...item, id: "request", modelMeasurement: failed };
   const other = {
     ...item,
@@ -202,4 +217,6 @@ it("связывает только подтверждённый сбой зап
   expect(html).toContain(i18n.global.t("modelMeasurements.started"));
   expect(html).not.toContain("PRIVATE_MARKER");
   expect(html).not.toContain("№2");
+  expect(html).toContain(i18n.global.t("modelMeasurements.gap"));
+  expect(html).toContain("78");
 });

@@ -18,6 +18,14 @@ func TestModelMeasurementKeepsTransportAndNativeAccountingSeparate(t *testing.T)
 		}
 	}
 	for name, mutate := range map[string]func(*ModelMeasurement){
+		"gap longer than stream": func(m *ModelMeasurement) { m.MaxGapMS = new(int64(84)) },
+		"gap without delta":      func(m *ModelMeasurement) { m.Completeness = "PARTIAL"; m.TTFTMS = nil; m.MaxGapMS = new(int64(12)) },
+		"completed cancellation": func(m *ModelMeasurement) { m.CancelSource = "SDK" },
+		"invented cancellation": func(m *ModelMeasurement) {
+			m.Outcome = "CANCELLED"
+			m.Completeness = "PARTIAL"
+			m.CancelSource = "USER"
+		},
 		"missing TTFT":            func(m *ModelMeasurement) { m.TTFTMS = nil },
 		"negative duration":       func(m *ModelMeasurement) { m.DurationMS = new(int64(-1)) },
 		"TTFT after completion":   func(m *ModelMeasurement) { m.TTFTMS = new(int64(124)) },

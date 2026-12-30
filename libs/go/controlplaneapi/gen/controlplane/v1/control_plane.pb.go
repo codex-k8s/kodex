@@ -13395,7 +13395,10 @@ type ModelMeasurement struct {
 	TtftMs       *int64                 `protobuf:"varint,7,opt,name=ttft_ms,json=ttftMs,proto3,oneof" json:"ttft_ms,omitempty"`
 	Usage        *TokenUsage            `protobuf:"bytes,8,opt,name=usage,proto3" json:"usage,omitempty"`
 	// Закрытая категория отказа транспорта. Не даёт полномочий на повтор запроса.
-	Failure       string `protobuf:"bytes,9,opt,name=failure,proto3" json:"failure,omitempty"`
+	Failure string `protobuf:"bytes,9,opt,name=failure,proto3" json:"failure,omitempty"`
+	// Самая длинная пауза после первой дельты. Причина отмены видна только на наблюдаемой границе.
+	MaxGapMs      *int64 `protobuf:"varint,10,opt,name=max_gap_ms,json=maxGapMs,proto3,oneof" json:"max_gap_ms,omitempty"`
+	CancelSource  string `protobuf:"bytes,11,opt,name=cancel_source,json=cancelSource,proto3" json:"cancel_source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -13489,6 +13492,20 @@ func (x *ModelMeasurement) GetUsage() *TokenUsage {
 func (x *ModelMeasurement) GetFailure() string {
 	if x != nil {
 		return x.Failure
+	}
+	return ""
+}
+
+func (x *ModelMeasurement) GetMaxGapMs() int64 {
+	if x != nil && x.MaxGapMs != nil {
+		return *x.MaxGapMs
+	}
+	return 0
+}
+
+func (x *ModelMeasurement) GetCancelSource() string {
+	if x != nil {
+		return x.CancelSource
 	}
 	return ""
 }
@@ -65359,6 +65376,8 @@ type RuntimeResourcePolicy struct {
 	ImagePullSeconds           *int64                       `protobuf:"varint,12,opt,name=image_pull_seconds,json=imagePullSeconds,proto3,oneof" json:"image_pull_seconds,omitempty"`
 	WorkspaceInitSeconds       *int64                       `protobuf:"varint,13,opt,name=workspace_init_seconds,json=workspaceInitSeconds,proto3,oneof" json:"workspace_init_seconds,omitempty"`
 	ModelRequestSeconds        *int64                       `protobuf:"varint,14,opt,name=model_request_seconds,json=modelRequestSeconds,proto3,oneof" json:"model_request_seconds,omitempty"`
+	ModelFirstDeltaSeconds     *int64                       `protobuf:"varint,23,opt,name=model_first_delta_seconds,json=modelFirstDeltaSeconds,proto3,oneof" json:"model_first_delta_seconds,omitempty"`
+	ModelIdleSeconds           *int64                       `protobuf:"varint,24,opt,name=model_idle_seconds,json=modelIdleSeconds,proto3,oneof" json:"model_idle_seconds,omitempty"`
 	ToolSeconds                *int64                       `protobuf:"varint,15,opt,name=tool_seconds,json=toolSeconds,proto3,oneof" json:"tool_seconds,omitempty"`
 	CommandSeconds             *int64                       `protobuf:"varint,16,opt,name=command_seconds,json=commandSeconds,proto3,oneof" json:"command_seconds,omitempty"`
 	StopSeconds                *int64                       `protobuf:"varint,17,opt,name=stop_seconds,json=stopSeconds,proto3,oneof" json:"stop_seconds,omitempty"`
@@ -65475,6 +65494,20 @@ func (x *RuntimeResourcePolicy) GetModelRequestSeconds() int64 {
 	return 0
 }
 
+func (x *RuntimeResourcePolicy) GetModelFirstDeltaSeconds() int64 {
+	if x != nil && x.ModelFirstDeltaSeconds != nil {
+		return *x.ModelFirstDeltaSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicy) GetModelIdleSeconds() int64 {
+	if x != nil && x.ModelIdleSeconds != nil {
+		return *x.ModelIdleSeconds
+	}
+	return 0
+}
+
 func (x *RuntimeResourcePolicy) GetToolSeconds() int64 {
 	if x != nil && x.ToolSeconds != nil {
 		return *x.ToolSeconds
@@ -65578,6 +65611,8 @@ type RuntimeResourcePolicyInput struct {
 	ImagePullSeconds           *int64                       `protobuf:"varint,12,opt,name=image_pull_seconds,json=imagePullSeconds,proto3,oneof" json:"image_pull_seconds,omitempty"`
 	WorkspaceInitSeconds       *int64                       `protobuf:"varint,13,opt,name=workspace_init_seconds,json=workspaceInitSeconds,proto3,oneof" json:"workspace_init_seconds,omitempty"`
 	ModelRequestSeconds        *int64                       `protobuf:"varint,14,opt,name=model_request_seconds,json=modelRequestSeconds,proto3,oneof" json:"model_request_seconds,omitempty"`
+	ModelFirstDeltaSeconds     *int64                       `protobuf:"varint,23,opt,name=model_first_delta_seconds,json=modelFirstDeltaSeconds,proto3,oneof" json:"model_first_delta_seconds,omitempty"`
+	ModelIdleSeconds           *int64                       `protobuf:"varint,24,opt,name=model_idle_seconds,json=modelIdleSeconds,proto3,oneof" json:"model_idle_seconds,omitempty"`
 	ToolSeconds                *int64                       `protobuf:"varint,15,opt,name=tool_seconds,json=toolSeconds,proto3,oneof" json:"tool_seconds,omitempty"`
 	CommandSeconds             *int64                       `protobuf:"varint,16,opt,name=command_seconds,json=commandSeconds,proto3,oneof" json:"command_seconds,omitempty"`
 	StopSeconds                *int64                       `protobuf:"varint,17,opt,name=stop_seconds,json=stopSeconds,proto3,oneof" json:"stop_seconds,omitempty"`
@@ -65726,6 +65761,20 @@ func (x *RuntimeResourcePolicyInput) GetWorkspaceInitSeconds() int64 {
 func (x *RuntimeResourcePolicyInput) GetModelRequestSeconds() int64 {
 	if x != nil && x.ModelRequestSeconds != nil {
 		return *x.ModelRequestSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicyInput) GetModelFirstDeltaSeconds() int64 {
+	if x != nil && x.ModelFirstDeltaSeconds != nil {
+		return *x.ModelFirstDeltaSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicyInput) GetModelIdleSeconds() int64 {
+	if x != nil && x.ModelIdleSeconds != nil {
+		return *x.ModelIdleSeconds
 	}
 	return 0
 }
@@ -106512,7 +106561,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x05state\x18\x01 \x01(\tR\x05state\x12'\n" +
 	"\x0fmeasurement_ref\x18\x02 \x01(\tR\x0emeasurementRef\x12\x16\n" +
 	"\x06amount\x18\x03 \x01(\tR\x06amount\x12\x1a\n" +
-	"\bcurrency\x18\x04 \x01(\tR\bcurrency\"\xbd\x02\n" +
+	"\bcurrency\x18\x04 \x01(\tR\bcurrency\"\x94\x03\n" +
 	"\x10ModelMeasurement\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x14\n" +
@@ -106523,10 +106572,15 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"durationMs\x88\x01\x01\x12\x1c\n" +
 	"\attft_ms\x18\a \x01(\x03H\x01R\x06ttftMs\x88\x01\x01\x121\n" +
 	"\x05usage\x18\b \x01(\v2\x1b.controlplane.v1.TokenUsageR\x05usage\x12\x18\n" +
-	"\afailure\x18\t \x01(\tR\afailureB\x0e\n" +
+	"\afailure\x18\t \x01(\tR\afailure\x12!\n" +
+	"\n" +
+	"max_gap_ms\x18\n" +
+	" \x01(\x03H\x02R\bmaxGapMs\x88\x01\x01\x12#\n" +
+	"\rcancel_source\x18\v \x01(\tR\fcancelSourceB\x0e\n" +
 	"\f_duration_msB\n" +
 	"\n" +
-	"\b_ttft_ms\"\xbe\x01\n" +
+	"\b_ttft_msB\r\n" +
+	"\v_max_gap_ms\"\xbe\x01\n" +
 	"\x11RunEventExecution\x12\x17\n" +
 	"\arun_ref\x18\x01 \x01(\tR\x06runRef\x12\x19\n" +
 	"\bnode_ref\x18\x02 \x01(\tR\anodeRef\x12\x1f\n" +
@@ -111237,7 +111291,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x05image\x18\b \x01(\v2(.controlplane.v1.RuntimeEnvironmentImageR\x05image\x12=\n" +
 	"\x05tools\x18\t \x03(\v2'.controlplane.v1.RuntimeEnvironmentToolR\x05tools\x12A\n" +
 	"\x06policy\x18\n" +
-	" \x01(\v2).controlplane.v1.RuntimeEnvironmentPolicyR\x06policy\"\xb9\f\n" +
+	" \x01(\v2).controlplane.v1.RuntimeEnvironmentPolicyR\x06policy\"\xe1\r\n" +
 	"\x15RuntimeResourcePolicy\x12R\n" +
 	"\x10workspace_limits\x18\a \x01(\v2'.controlplane.v1.RuntimeWorkspaceLimitsR\x0fworkspaceLimits\x12X\n" +
 	"\x12workspace_commands\x18\b \x01(\v2).controlplane.v1.RuntimeWorkspaceCommandsR\x11workspaceCommands\x12a\n" +
@@ -111249,14 +111303,16 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\fturn_seconds\x18\v \x01(\x03H\x02R\vturnSeconds\x88\x01\x01\x121\n" +
 	"\x12image_pull_seconds\x18\f \x01(\x03H\x03R\x10imagePullSeconds\x88\x01\x01\x129\n" +
 	"\x16workspace_init_seconds\x18\r \x01(\x03H\x04R\x14workspaceInitSeconds\x88\x01\x01\x127\n" +
-	"\x15model_request_seconds\x18\x0e \x01(\x03H\x05R\x13modelRequestSeconds\x88\x01\x01\x12&\n" +
-	"\ftool_seconds\x18\x0f \x01(\x03H\x06R\vtoolSeconds\x88\x01\x01\x12,\n" +
-	"\x0fcommand_seconds\x18\x10 \x01(\x03H\aR\x0ecommandSeconds\x88\x01\x01\x12&\n" +
-	"\fstop_seconds\x18\x11 \x01(\x03H\bR\vstopSeconds\x88\x01\x01\x122\n" +
-	"\x12checkpoint_seconds\x18\x12 \x01(\x03H\tR\x11checkpointSeconds\x88\x01\x01\x12;\n" +
-	"\x17result_transfer_seconds\x18\x13 \x01(\x03H\n" +
-	"R\x15resultTransferSeconds\x88\x01\x01\x12;\n" +
-	"\x17terminal_report_seconds\x18\x14 \x01(\x03H\vR\x15terminalReportSeconds\x88\x01\x01\x12*\n" +
+	"\x15model_request_seconds\x18\x0e \x01(\x03H\x05R\x13modelRequestSeconds\x88\x01\x01\x12>\n" +
+	"\x19model_first_delta_seconds\x18\x17 \x01(\x03H\x06R\x16modelFirstDeltaSeconds\x88\x01\x01\x121\n" +
+	"\x12model_idle_seconds\x18\x18 \x01(\x03H\aR\x10modelIdleSeconds\x88\x01\x01\x12&\n" +
+	"\ftool_seconds\x18\x0f \x01(\x03H\bR\vtoolSeconds\x88\x01\x01\x12,\n" +
+	"\x0fcommand_seconds\x18\x10 \x01(\x03H\tR\x0ecommandSeconds\x88\x01\x01\x12&\n" +
+	"\fstop_seconds\x18\x11 \x01(\x03H\n" +
+	"R\vstopSeconds\x88\x01\x01\x122\n" +
+	"\x12checkpoint_seconds\x18\x12 \x01(\x03H\vR\x11checkpointSeconds\x88\x01\x01\x12;\n" +
+	"\x17result_transfer_seconds\x18\x13 \x01(\x03H\fR\x15resultTransferSeconds\x88\x01\x01\x12;\n" +
+	"\x17terminal_report_seconds\x18\x14 \x01(\x03H\rR\x15terminalReportSeconds\x88\x01\x01\x12*\n" +
 	"\x11cpu_request_milli\x18\x01 \x01(\x03R\x0fcpuRequestMilli\x12&\n" +
 	"\x0fcpu_limit_milli\x18\x02 \x01(\x03R\rcpuLimitMilli\x12,\n" +
 	"\x12memory_request_mib\x18\x03 \x01(\x03R\x10memoryRequestMib\x12(\n" +
@@ -111268,13 +111324,15 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\r_turn_secondsB\x15\n" +
 	"\x13_image_pull_secondsB\x19\n" +
 	"\x17_workspace_init_secondsB\x18\n" +
-	"\x16_model_request_secondsB\x0f\n" +
+	"\x16_model_request_secondsB\x1c\n" +
+	"\x1a_model_first_delta_secondsB\x15\n" +
+	"\x13_model_idle_secondsB\x0f\n" +
 	"\r_tool_secondsB\x12\n" +
 	"\x10_command_secondsB\x0f\n" +
 	"\r_stop_secondsB\x15\n" +
 	"\x13_checkpoint_secondsB\x1a\n" +
 	"\x18_result_transfer_secondsB\x1a\n" +
-	"\x18_terminal_report_seconds\"\xf4\r\n" +
+	"\x18_terminal_report_seconds\"\x9c\x0f\n" +
 	"\x1aRuntimeResourcePolicyInput\x12/\n" +
 	"\x11cpu_request_milli\x18\x01 \x01(\x03H\x00R\x0fcpuRequestMilli\x88\x01\x01\x12+\n" +
 	"\x0fcpu_limit_milli\x18\x02 \x01(\x03H\x01R\rcpuLimitMilli\x88\x01\x01\x121\n" +
@@ -111293,13 +111351,15 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x12image_pull_seconds\x18\f \x01(\x03H\tR\x10imagePullSeconds\x88\x01\x01\x129\n" +
 	"\x16workspace_init_seconds\x18\r \x01(\x03H\n" +
 	"R\x14workspaceInitSeconds\x88\x01\x01\x127\n" +
-	"\x15model_request_seconds\x18\x0e \x01(\x03H\vR\x13modelRequestSeconds\x88\x01\x01\x12&\n" +
-	"\ftool_seconds\x18\x0f \x01(\x03H\fR\vtoolSeconds\x88\x01\x01\x12,\n" +
-	"\x0fcommand_seconds\x18\x10 \x01(\x03H\rR\x0ecommandSeconds\x88\x01\x01\x12&\n" +
-	"\fstop_seconds\x18\x11 \x01(\x03H\x0eR\vstopSeconds\x88\x01\x01\x122\n" +
-	"\x12checkpoint_seconds\x18\x12 \x01(\x03H\x0fR\x11checkpointSeconds\x88\x01\x01\x12;\n" +
-	"\x17result_transfer_seconds\x18\x13 \x01(\x03H\x10R\x15resultTransferSeconds\x88\x01\x01\x12;\n" +
-	"\x17terminal_report_seconds\x18\x14 \x01(\x03H\x11R\x15terminalReportSeconds\x88\x01\x01B\x14\n" +
+	"\x15model_request_seconds\x18\x0e \x01(\x03H\vR\x13modelRequestSeconds\x88\x01\x01\x12>\n" +
+	"\x19model_first_delta_seconds\x18\x17 \x01(\x03H\fR\x16modelFirstDeltaSeconds\x88\x01\x01\x121\n" +
+	"\x12model_idle_seconds\x18\x18 \x01(\x03H\rR\x10modelIdleSeconds\x88\x01\x01\x12&\n" +
+	"\ftool_seconds\x18\x0f \x01(\x03H\x0eR\vtoolSeconds\x88\x01\x01\x12,\n" +
+	"\x0fcommand_seconds\x18\x10 \x01(\x03H\x0fR\x0ecommandSeconds\x88\x01\x01\x12&\n" +
+	"\fstop_seconds\x18\x11 \x01(\x03H\x10R\vstopSeconds\x88\x01\x01\x122\n" +
+	"\x12checkpoint_seconds\x18\x12 \x01(\x03H\x11R\x11checkpointSeconds\x88\x01\x01\x12;\n" +
+	"\x17result_transfer_seconds\x18\x13 \x01(\x03H\x12R\x15resultTransferSeconds\x88\x01\x01\x12;\n" +
+	"\x17terminal_report_seconds\x18\x14 \x01(\x03H\x13R\x15terminalReportSeconds\x88\x01\x01B\x14\n" +
 	"\x12_cpu_request_milliB\x12\n" +
 	"\x10_cpu_limit_milliB\x15\n" +
 	"\x13_memory_request_mibB\x13\n" +
@@ -111311,7 +111371,9 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\r_turn_secondsB\x15\n" +
 	"\x13_image_pull_secondsB\x19\n" +
 	"\x17_workspace_init_secondsB\x18\n" +
-	"\x16_model_request_secondsB\x0f\n" +
+	"\x16_model_request_secondsB\x1c\n" +
+	"\x1a_model_first_delta_secondsB\x15\n" +
+	"\x13_model_idle_secondsB\x0f\n" +
 	"\r_tool_secondsB\x12\n" +
 	"\x10_command_secondsB\x0f\n" +
 	"\r_stop_secondsB\x15\n" +

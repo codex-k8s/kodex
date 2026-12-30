@@ -22,6 +22,8 @@ export function validModelMeasurement(
           "completeness",
           "durationMs",
           "ttftMs",
+          "maxGapMs",
+          "cancelSource",
           "usage",
         ].includes(key),
     ) ||
@@ -31,7 +33,7 @@ export function validModelMeasurement(
     (value.failure !== undefined && source !== "HTTP_REQUEST")
   )
     return false;
-  for (const duration of [value.durationMs, value.ttftMs])
+  for (const duration of [value.durationMs, value.ttftMs, value.maxGapMs])
     if (
       duration !== undefined &&
       (!Number.isSafeInteger(duration) || duration < 0 || duration > 604800000)
@@ -40,6 +42,20 @@ export function validModelMeasurement(
   if (
     value.ttftMs !== undefined &&
     (value.durationMs === undefined || value.ttftMs > value.durationMs)
+  )
+    return false;
+  if (
+    value.maxGapMs !== undefined &&
+    (value.ttftMs === undefined ||
+      value.durationMs === undefined ||
+      value.maxGapMs > value.durationMs - value.ttftMs)
+  )
+    return false;
+  if (
+    value.cancelSource !== undefined &&
+    (source !== "HTTP_REQUEST" ||
+      value.outcome !== "CANCELLED" ||
+      !["SDK", "CONSUMER"].includes(value.cancelSource))
   )
     return false;
   if (source === "HTTP_REQUEST") {
@@ -105,6 +121,10 @@ function validRequestFields(
           "SERVER",
           "REQUEST",
           "TIMEOUT",
+          "FIRST_DELTA_TIMEOUT",
+          "IDLE_TIMEOUT",
+          "REQUEST_TIMEOUT",
+          "TURN_DEADLINE",
           "TRANSPORT",
           "STREAM_CLOSED",
           "STREAM_INVALID",

@@ -15563,6 +15563,8 @@ components:
         imagePullSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
         workspaceInitSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
         modelRequestSeconds: { type: integer, format: int64, minimum: 5, maximum: 604800 }
+        modelFirstDeltaSeconds: { type: integer, format: int64, minimum: 1, maximum: 604800 }
+        modelIdleSeconds: { type: integer, format: int64, minimum: 1, maximum: 604800 }
         toolSeconds: { type: integer, format: int64, minimum: 2, maximum: 60 }
         commandSeconds: { type: integer, format: int64, minimum: 1, maximum: 45 }
         stopSeconds: { type: integer, format: int64, minimum: 1, maximum: 10 }
@@ -15647,6 +15649,8 @@ components:
         imagePullSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
         workspaceInitSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
         modelRequestSeconds: { type: integer, format: int64, minimum: 5, maximum: 604800 }
+        modelFirstDeltaSeconds: { type: integer, format: int64, minimum: 1, maximum: 604800 }
+        modelIdleSeconds: { type: integer, format: int64, minimum: 1, maximum: 604800 }
         toolSeconds: { type: integer, format: int64, minimum: 2, maximum: 60 }
         commandSeconds: { type: integer, format: int64, minimum: 1, maximum: 45 }
         stopSeconds: { type: integer, format: int64, minimum: 1, maximum: 10 }
@@ -20083,6 +20087,8 @@ components:
         durationMs:
           { type: integer, format: int64, minimum: 0, maximum: 604800000 }
         ttftMs: { type: integer, format: int64, minimum: 0, maximum: 604800000 }
+        maxGapMs: { type: integer, format: int64, minimum: 0, maximum: 604800000 }
+        cancelSource: { type: string, enum: [SDK, CONSUMER] }
         usage: { $ref: "#/components/schemas/TokenUsage" }
     ModelMeasurementSource:
       type: string
@@ -20092,7 +20098,7 @@ components:
       enum: [NORMAL, COMPACTION, AUXILIARY]
     ModelMeasurementFailure:
       type: string
-      enum: [AUTH, RATE_LIMIT, SERVER, REQUEST, TIMEOUT, TRANSPORT, STREAM_CLOSED, STREAM_INVALID, PROVIDER_ERROR, UNKNOWN]
+      enum: [AUTH, RATE_LIMIT, SERVER, REQUEST, TIMEOUT, FIRST_DELTA_TIMEOUT, IDLE_TIMEOUT, REQUEST_TIMEOUT, TURN_DEADLINE, TRANSPORT, STREAM_CLOSED, STREAM_INVALID, PROVIDER_ERROR, UNKNOWN]
     ModelMeasurementOutcome:
       type: string
       enum: [COMPLETED, FAILED, CANCELLED]

@@ -11,5 +11,7 @@ type ModelMeasurement struct {
 	Completeness ModelMeasurementCompleteness `json:"completeness"`
 	DurationMs   *int64                       `json:"durationMs,omitempty"`
 	TtftMs       *int64                       `json:"ttftMs,omitempty"`
+	MaxGapMs     *int64                       `json:"maxGapMs,omitempty"`
+	CancelSource *string                      `json:"cancelSource,omitempty"`
 	Usage        *TokenUsage                  `json:"usage,omitempty"`
 }

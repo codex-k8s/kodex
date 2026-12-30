@@ -10,7 +10,8 @@ import (
 // TestRoundTripPreservesUnknownAndIndependentCopies исключает превращение отсутствующего timing в ноль и изменение квитанций через caller alias.
 func TestRoundTripPreservesUnknownAndIndependentCopies(t *testing.T) {
 	for _, value := range []runtimecontract.ModelMeasurement{
-		{Ref: "request_fixture01", Source: "HTTP_REQUEST", Phase: "NORMAL", Outcome: "COMPLETED", Completeness: "COMPLETE", DurationMS: new(int64(100)), TTFTMS: new(int64(0))},
+		{Ref: "request_fixture01", Source: "HTTP_REQUEST", Phase: "NORMAL", Outcome: "COMPLETED", Completeness: "COMPLETE", DurationMS: new(int64(100)), TTFTMS: new(int64(0)), MaxGapMS: new(int64(90))},
+		{Ref: "request_fixture02", Source: "HTTP_REQUEST", Phase: "NORMAL", Outcome: "CANCELLED", Completeness: "PARTIAL", DurationMS: new(int64(100)), CancelSource: "SDK"},
 		{Ref: "step_fixture01", Source: "NATIVE_STEP", Phase: "COMPACTION", Outcome: "COMPLETED", Completeness: "PARTIAL", Usage: &runtimecontract.TokenUsage{Completeness: runtimecontract.UsagePartial, InputTokens: 20, OutputTokens: 5, TotalTokens: 25, CacheWriteInputTokens: 10}},
 	} {
 		wire := ToProto(&value)
@@ -22,6 +23,12 @@ func TestRoundTripPreservesUnknownAndIndependentCopies(t *testing.T) {
 			*wire.DurationMs = 999
 			if *result.DurationMS != 100 || *value.DurationMS != 100 {
 				t.Fatal("timing alias retained")
+			}
+		}
+		if wire.MaxGapMs != nil {
+			*wire.MaxGapMs = 0
+			if *result.MaxGapMS != 90 || *value.MaxGapMS != 90 {
+				t.Fatal("gap alias retained")
 			}
 		}
 		if wire.Usage != nil {
