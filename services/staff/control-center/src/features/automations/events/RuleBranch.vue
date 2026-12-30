@@ -35,6 +35,7 @@ const mode = computed({
 function destination(event: Event) {
   const kind = (event.target as HTMLSelectElement).value;
   if (kind !== "WEBHOOK" && kind !== "WORKFLOW" && kind !== "AGENT") return;
+  if (kind === "WEBHOOK" && !props.supportFiles) return;
   branch.value = {
     ...branch.value,
     kind,
@@ -126,7 +127,9 @@ function mapInputs(inputs: SourceTarget["inputs"]) {
         <span>{{ $t("eventRules.action") }}</span>
         <select :value="branch.kind" @change="destination">
           <option
-            v-for="kind in ['AGENT', 'WORKFLOW', 'WEBHOOK']"
+            v-for="kind in supportFiles
+              ? ['AGENT', 'WORKFLOW', 'WEBHOOK']
+              : ['AGENT', 'WORKFLOW']"
             :key="kind"
             :value="kind"
           >

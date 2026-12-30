@@ -129,7 +129,10 @@ export function validRuleKey(key: string): boolean {
 
 // Распознаём только имена путей. Пример остаётся в исходном виде, без
 // округления сумм, удаления повторных ключей или подстановки переменных.
-export function samplePaths(text: string): string[] | undefined {
+export function samplePaths(
+  text: string,
+  acceptedTypes?: string[],
+): string[] | undefined {
   if (!text.trim() || byteLength(text) > maxDocumentSize) return;
   let sample: unknown;
   try {
@@ -138,6 +141,14 @@ export function samplePaths(text: string): string[] | undefined {
     return;
   }
   if (!sample || typeof sample !== "object" || Array.isArray(sample)) return;
+  if (
+    acceptedTypes &&
+    (!("eventType" in sample) ||
+      typeof sample.eventType !== "string" ||
+      !sample.eventType ||
+      !acceptedTypes.includes(sample.eventType))
+  )
+    return;
   const paths: string[] = [];
   function append(value: unknown, base: string, depth: number) {
     if (!value || typeof value !== "object" || depth >= pointerDepth) return;
@@ -305,6 +316,10 @@ export function eventTypes(text: string): string[] {
 export function validateRule(rule: RuleForm) {
   if (!rule.name.trim()) return "name";
   if (rule.source === "WEBHOOK") {
+    if (
+      rule.branches.some((item) => item.kind === "WEBHOOK" || item.files.length)
+    )
+      return "webhookDestination";
     const types = eventTypes(rule.eventTypes);
     if (types.some((type) => !type) || new Set(types).size !== types.length)
       return "events";
@@ -342,14 +357,17 @@ export interface RuleDecision {
   inputJson?: string;
 }
 
-export function exampleEvent(source: RuleForm["source"]) {
+export function exampleEvent(
+  source: RuleForm["source"],
+  type = "ticket.created",
+) {
   const request = {
     request: { id: "001", amount: 1500, priority: "normal", approved: false },
     items: [{ name: "A", sum: 1500 }],
   };
   return JSON.stringify(
     source === "WEBHOOK"
-      ? request
+      ? { eventType: type, ...request }
       : {
           state: "SUCCEEDED",
           input: request,

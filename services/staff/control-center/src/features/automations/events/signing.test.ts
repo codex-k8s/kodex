@@ -39,11 +39,22 @@ describe("Подключение получателя", () => {
     expect(result?.signingKey.length).toBe(32);
     expect(result?.bearerToken?.length).toBe(12);
     expect([valid.value, token.value]).toEqual(["", ""]);
+    expect(
+      takeSigningMaterial(input(2048, "я"), input(4096, "z")),
+    ).toBeDefined();
+    expect(
+      takeSigningMaterial(input(32, "x"), input(1, "a._~+/-==")),
+    ).toBeDefined();
     for (const [signing, bearer] of [
       [input(31, "x"), input(20, "y")],
       [input(32, "x"), input(32, "x")],
       [input(32, "x"), input(40, " ")],
-      [input(32, "x"), input(8193, "y")],
+      [input(32, "x"), input(4097, "y")],
+      [input(4097, "x"), input(1, "b")],
+      [input(2049, "я"), input(32, "y")],
+      ...["a=b", "a:b", "=", "Ж", ""].map(
+        (value) => [input(32, "x"), input(1, value)] as const,
+      ),
     ] as const) {
       expect(takeSigningMaterial(signing, bearer)).toBeUndefined();
       expect([signing.value, bearer.value]).toEqual(["", ""]);

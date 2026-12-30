@@ -9,6 +9,7 @@ import RuleBranch from "./RuleBranch.vue";
 import RuleTargetPicker from "./RuleTargetPicker.vue";
 import {
   addBranch,
+  eventTypes,
   exampleEvent,
   maxBranches,
   newRule,
@@ -40,7 +41,10 @@ const listId = prefix + "-paths";
 const initial = JSON.stringify(props.initial ?? newRule());
 const form = reactive(JSON.parse(initial) as RuleForm);
 const sample = ref("");
-const paths = computed(() => samplePaths(sample.value));
+const types = computed(() =>
+  form.source === "WEBHOOK" ? eventTypes(form.eventTypes) : undefined,
+);
+const paths = computed(() => samplePaths(sample.value, types.value));
 const error = computed(
   () =>
     validateRule(form) ??
@@ -148,7 +152,16 @@ function switchSource(event: Event) {
   if (kind !== "WEBHOOK" && kind !== "RUN_FINISHED") return;
   form.source = kind;
   sample.value = "";
-  if (kind === "WEBHOOK") for (const branch of form.branches) branch.files = [];
+  if (kind === "WEBHOOK")
+    for (const branch of form.branches) {
+      branch.files = [];
+      if (branch.kind === "WEBHOOK") {
+        branch.kind = "AGENT";
+        branch.target = newTarget();
+        branch.connectionRef = "";
+        branch.connectionVersion = undefined;
+      }
+    }
 }
 </script>
 <template>
@@ -196,7 +209,7 @@ function switchSource(event: Event) {
             <input
               v-model="form.eventTypes"
               required
-              placeholder="request.created, request.updated"
+              placeholder="ticket.created, ticket.updated"
             />
           </label>
           <small>{{ t("eventRules.sourceHint") }}</small>
@@ -285,12 +298,18 @@ function switchSource(event: Event) {
           type="button"
           class="button"
           :disabled="!!sample"
-          @click="sample = exampleEvent(form.source)"
+          @click="sample = exampleEvent(form.source, types?.[0] || undefined)"
         >
           {{ t("eventRules.preset") }}
         </button>
         <p v-if="sampleError" class="field-error" role="alert">
-          {{ t("eventRules.previewRequired") }}
+          {{
+            t(
+              form.source === "WEBHOOK"
+                ? "eventRules.incomingSample"
+                : "eventRules.previewRequired",
+            )
+          }}
         </p>
         <datalist :id="listId">
           <option v-for="path in paths" :key="path" :value="path" />

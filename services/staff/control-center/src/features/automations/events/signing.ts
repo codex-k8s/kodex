@@ -40,12 +40,13 @@ export function takeSigningMaterial(
   const bearerToken = bearer?.value;
   signing.value = "";
   if (bearer) bearer.value = "";
-  if (signingKey.trim() !== signingKey || byteLength(signingKey) < 32) return;
+  const size = byteLength(signingKey);
+  if (signingKey.trim() !== signingKey || size < 32 || size > 4096) return;
   if (
     bearer &&
     (!bearerToken ||
-      /\s/.test(bearerToken) ||
-      byteLength(bearerToken) > 8192 ||
+      !/^[A-Za-z0-9._~+/-]+=*$/.test(bearerToken) ||
+      byteLength(bearerToken) > 4096 ||
       signingKey === bearerToken)
   )
     return;

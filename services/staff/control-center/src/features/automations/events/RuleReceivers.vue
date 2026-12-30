@@ -18,14 +18,17 @@ defineEmits<{
 }>();
 const { t } = useI18n();
 function tests(item: AutomationReceiver) {
-  if (!item.enabled || !item.nextActions.includes("TEST")) return [];
-  return (
-    props.selected?.currentRevision?.rule.targets.filter(
-      (target) =>
-        target.kind === "WEBHOOK" &&
-        target.connectionRef === item.ref &&
-        target.connectionVersion === item.version,
-    ) ?? []
+  if (
+    props.selected?.currentRevision?.rule.source.kind !== "RUN_FINISHED" ||
+    !item.enabled ||
+    !item.nextActions.includes("TEST")
+  )
+    return [];
+  return props.selected.currentRevision.rule.targets.filter(
+    (target) =>
+      target.kind === "WEBHOOK" &&
+      target.connectionRef === item.ref &&
+      target.connectionVersion === item.version,
   );
 }
 </script>

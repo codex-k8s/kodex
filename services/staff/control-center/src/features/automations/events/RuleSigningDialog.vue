@@ -157,7 +157,6 @@ function close() {
           type="password"
           autocomplete="new-password"
           spellcheck="false"
-          maxlength="8192"
           required
         />
       </label>

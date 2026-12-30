@@ -183,6 +183,40 @@ describe("Редактор событий", () => {
     ];
     expect(validateBranches([branch])).toBeUndefined();
   });
+  it("проверяет тип события в корне и исключает пересылку входящего запроса", () => {
+    expect(samplePaths(exampleEvent("WEBHOOK"), ["ticket.created"])).toContain(
+      "/eventType",
+    );
+    expect(
+      samplePaths(exampleEvent("WEBHOOK", "ticket.changed"), [
+        "ticket.created",
+      ]),
+    ).toBeUndefined();
+    expect(
+      samplePaths('{"data":{"eventType":"ticket.created"}}', [
+        "ticket.created",
+      ]),
+    ).toBeUndefined();
+    const form = newRule();
+    form.name = "Поддержка";
+    form.eventTypes = "ticket.created";
+    form.branches = [
+      {
+        ...agentBranch(),
+        kind: "WEBHOOK",
+        connectionRef: "receiver",
+        connectionVersion: 3,
+      },
+    ];
+    expect(validateRule(form)).toBe("webhookDestination");
+    form.branches = [
+      {
+        ...agentBranch(),
+        files: [{ path: "a.csv", mode: "LINK", required: true }],
+      },
+    ];
+    expect(validateRule(form)).toBe("webhookDestination");
+  });
   it("требует версии цели, конечного состояния, лимитов и отдельных получателей", () => {
     const rule = {
       ...newRule(),

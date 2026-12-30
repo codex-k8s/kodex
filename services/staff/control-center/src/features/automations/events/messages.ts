@@ -14,7 +14,7 @@ export const eventRuleMessages = {
     finished: "Завершение запуска",
     eventTypes: "Типы событий через запятую",
     sourceHint:
-      "Подлинность отправителя проверяется по подписи HMAC-SHA256 и времени запроса. Для адреса нужен отдельный ключ.",
+      "В корне JSON передайте поле eventType со значением из списка, например ticket.created. Отправитель подтверждается подписью HMAC-SHA256 и временем запроса. Для адреса нужен отдельный ключ.",
     sourceTarget: "Чей результат обработать",
     sourceKind: "Источник результата",
     agent: "Сотрудник",
@@ -129,6 +129,8 @@ export const eventRuleMessages = {
       source: "Укажите источник и хотя бы один финальный статус.",
       limits: "Укажите положительные целые значения лимитов.",
       task: "Введите задание для каждого выбранного сотрудника.",
+      webhookDestination:
+        "Входящий вебхук может запускать сотрудника или процесс. Файлы и отправка получателю доступны после завершения запуска.",
     },
     reason: {
       SELECTED: "Ветка выбрана",
@@ -139,6 +141,8 @@ export const eventRuleMessages = {
       OVERSIZE: "Результат превышает допустимый размер",
     },
     saveDraft: "Сохранить черновик",
+    incomingSample:
+      "Введите объект JSON до 256 КиБ с полем eventType из списка типов событий на верхнем уровне.",
     changedConnection:
       "Получатель изменился или недоступен. Выберите доступную версию заново.",
     rotateKey: "Сменить ключ",
@@ -154,7 +158,7 @@ export const eventRuleMessages = {
     signingKey: "Ключ подписи HMAC-SHA256",
     bearer: "Отдельный токен Bearer",
     signingHint:
-      "Ключ подписи должен занимать не менее 32 байт. Поля очищаются перед отправкой. При отказе введите значения повторно.",
+      "Длина ключа подписи — от 32 до 4096 байт. Если используется Bearer, его токен должен соответствовать RFC 6750 и занимать от 1 до 4096 байт. После отправки поля очищаются.",
     invalid: {
       address: "Проверьте название, адрес HTTPS и путь получателя.",
       key: "Проверьте длину ключа и пробелы. Токен Bearer должен отличаться от ключа.",
@@ -291,7 +295,7 @@ export const eventRuleMessages = {
     finished: "Run completion",
     eventTypes: "Comma-separated event types",
     sourceHint:
-      "The sender is verified using an HMAC-SHA256 signature and timestamp. Use a separate key for this endpoint.",
+      "Set the top-level eventType to a listed type, for example ticket.created. Verification uses HMAC-SHA256 and the request timestamp. Use a separate key for this endpoint.",
     sourceTarget: "Source of results",
     sourceKind: "Source type",
     agent: "Employee",
@@ -404,6 +408,8 @@ export const eventRuleMessages = {
       source: "Select a source and at least one final status.",
       limits: "Enter positive integer limits.",
       task: "Enter a task for each selected employee.",
+      webhookDestination:
+        "Incoming webhooks can launch an employee or process. Files and external delivery require a completed run.",
     },
     reason: {
       SELECTED: "Selected",
@@ -414,6 +420,8 @@ export const eventRuleMessages = {
       OVERSIZE: "Output exceeds size limit",
     },
     saveDraft: "Save draft",
+    incomingSample:
+      "Enter a JSON object up to 256 KiB with a listed eventType at the top level.",
     changedConnection:
       "The recipient changed or is unavailable. Select an available version again.",
     rotateKey: "Rotate key",
@@ -429,7 +437,7 @@ export const eventRuleMessages = {
     signingKey: "HMAC-SHA256 signing key",
     bearer: "Separate Bearer token",
     signingHint:
-      "Use at least 32 bytes for the signing key. These fields are cleared before submission. Enter the values again if the request fails.",
+      "Use a 32–4096 byte signing key. Bearer tokens must conform to RFC 6750 and be 1–4096 bytes long. The fields are cleared on submission.",
     invalid: {
       address: "Check the name, HTTPS origin and receiver path.",
       key: "Check key length and whitespace. The Bearer token must differ from the signing key.",
