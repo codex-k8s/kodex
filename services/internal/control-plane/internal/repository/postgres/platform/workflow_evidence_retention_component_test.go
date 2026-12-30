@@ -32,8 +32,8 @@ var queryWorkflowEvidenceRetentionProof string
 //go:embed testdata/sql/workflow_evidence_head_lock.sql
 var queryWorkflowEvidenceHeadLock string
 
-// queryWorkflowEvidenceDeadlineWait reads the actual immutable root deadline rather than changing its clock.
-// queryWorkflowEvidenceDeadlineWait читает actual immutable root deadline, не изменяя часы исполнения.
+// queryWorkflowEvidenceDeadlineWait adds the observed decision pauses to the fixed deadline without changing the execution clock.
+// queryWorkflowEvidenceDeadlineWait учитывает паузы на согласование сверх исходного срока корня, не изменяя часы исполнения.
 //
 //go:embed testdata/sql/workflow_evidence_deadline_wait.sql
 var queryWorkflowEvidenceDeadlineWait string
@@ -198,7 +198,8 @@ func (fixture *workflowEvidenceNativeFixture) checkIssueRetention(mode string, l
 	}
 	if strings.HasSuffix(mode, "unknown-expiry") {
 		var remaining int64
-		if err := admin.QueryRow(f.ctx, queryWorkflowEvidenceDeadlineWait, f.runRef).Scan(&remaining); err != nil || remaining < 0 || remaining > 50000 {
+		var paused bool
+		if err := admin.QueryRow(f.ctx, queryWorkflowEvidenceDeadlineWait, f.runRef).Scan(&remaining, &paused); err != nil || !paused || remaining < 0 || remaining > 50000 {
 			f.t.Fatal("actual bounded evidence deadline unavailable")
 		}
 		timer := time.NewTimer(time.Duration(remaining+100) * time.Millisecond)
