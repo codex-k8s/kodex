@@ -126,7 +126,7 @@ func TestGitHubMetadataCreateRetryAndUpdateStayInsideRepository(t *testing.T) {
 			if storedBody == "" {
 				_, _ = writer.Write([]byte(`[]`))
 			} else {
-				_ = json.NewEncoder(writer).Encode([]map[string]any{{"id": 77, "number": 3, "title": "created", "body": storedBody, "state": "open"}})
+				_ = json.NewEncoder(writer).Encode([]map[string]any{{"id": 77, "number": 3, "title": "created", "body": storedBody, "state": "open", "repository_url": "http://" + request.Host + "/repos/acme/repo"}})
 			}
 		case request.Method == http.MethodPost && request.URL.Path == "/repos/acme/repo/issues":
 			var input struct {
@@ -135,7 +135,7 @@ func TestGitHubMetadataCreateRetryAndUpdateStayInsideRepository(t *testing.T) {
 			_ = json.NewDecoder(request.Body).Decode(&input)
 			storedBody = input.Body
 			createCalls++
-			_, _ = writer.Write([]byte(`{"id":77,"number":3,"title":"created","state":"open"}`))
+			_ = json.NewEncoder(writer).Encode(map[string]any{"id": 77, "number": 3, "title": "created", "state": "open", "body": storedBody, "repository_url": "http://" + request.Host + "/repos/acme/repo"})
 		case request.Method == http.MethodPatch && request.URL.Path == "/repos/acme/repo/issues/3":
 			updateCalls++
 			_, _ = writer.Write([]byte(`{"id":77,"number":3,"title":"updated","state":"closed"}`))
@@ -489,7 +489,13 @@ func invocationFixtureDefinition(t *testing.T, definition integrationpackage.Pac
 // RU: Grant, lease и execution идентификаторы — синтетические тестовые данные, а не owner-авторизация либо замена одобренного живого вызова.
 func invocationRequest(t *testing.T, definition integrationpackage.Package, capabilityKey string, input map[string]any, credential *CredentialRevision) Request {
 	t.Helper()
-	definition = invocationFixtureDefinition(t, definition, capabilityKey)
+	return pinnedInvocationRequest(t, invocationFixtureDefinition(t, definition, capabilityKey), capabilityKey, input, credential)
+}
+
+// pinnedInvocationRequest keeps the supplied package version, including current resource selectors.
+// pinnedInvocationRequest сохраняет переданную версию пакета и её обязательные селекторы ресурсов.
+func pinnedInvocationRequest(t *testing.T, definition integrationpackage.Package, capabilityKey string, input map[string]any, credential *CredentialRevision) Request {
+	t.Helper()
 	capability, ok := definition.Capability(capabilityKey)
 	if !ok {
 		t.Fatal("capability is missing")

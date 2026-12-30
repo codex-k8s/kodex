@@ -9,6 +9,7 @@ import shlex
 import shutil
 import stat
 import subprocess
+import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -125,21 +126,39 @@ class BetaReleaseTest(unittest.TestCase):
         self.assertEqual(receipt['currentTag'], 'v0.1.0-prealpha.11')
 
     def test_prealpha_11_to_beta_1_requires_signed_forward_upgrade(self):
+        self.check_signed_transition(
+            'v0.1.0-prealpha.11', 20261229000100, 'v0.1.0-beta.1', 20261230000400,
+            (20261230000400, 20261230000500),
+            [(20261229000200, 'wait_for_human'), (20261230000100, 'chat_text_review'),
+             (20261230000200, 'jira_description'), (20261230000300, 'continuation_revision'),
+             (20261230000400, 'workflow_journal_effect')])
+
+    def test_beta_1_to_beta_2_requires_signed_forward_upgrade(self):
+        self.check_signed_transition(
+            'v0.1.0-beta.1', 20261230000400, 'v0.1.0-beta.2', 20261230000500,
+            (20261230000500,), [(20261230000500, 'model_choice')])
+
+    def check_signed_transition(self, source_tag, source_version, target_tag, target_version, master_steps, migrations):
         # Оба комплекта подписаны одним тестовым издателем. Снимок воспроизводит
         # подтверждённую исходную версию, а не схему выбранного обновления.
-        fixture = SignedFixture(self, 'v0.1.0-prealpha.11')
-        fixture.sign_schema(20261229000100)
+        fixture = SignedFixture(self, source_tag)
+        fixture.sign_schema(source_version)
         previous = release.execute('release-review', fixture.local())
         before = json.loads(previous.assets['release-lock.json'])['schema_heads']
         snapshot = fixture.root / 'installation-release.json'
         snapshot.write_text(json.dumps(dict(profile=previous.profile, tag=previous.tag, schemaHeads=before)))
         snapshot.chmod(0o600)
-        fixture.sign_schema(20261230000400, tag='v0.1.0-beta.1', revision='b' * 40)
+        fixture.sign_schema(target_version, tag=target_tag, revision='b' * 40)
         review = release.execute('release-review', fixture.fields)
         target = release.execute('release-save', fixture.fields, review)
         after = json.loads(target.assets['release-lock.json'])['schema_heads']
-        self.assertEqual(after, before | {'control-plane': 20261230000400})
-        self.assertEqual(release.schema_steps(previous.control_plane), (target.control_plane,))
+        self.assertEqual((previous.tag, target.tag), (source_tag, target_tag))
+        self.assertEqual(before, {'control-plane': source_version, 'internal-rpc-authority': 20261115000200,
+                                  'email-bridge': 20260905000200})
+        self.assertEqual(after, before | {'control-plane': target_version})
+        # Подсказка ведёт к схеме работающего мастера. Конкретный комплект разрешает только первый шаг.
+        self.assertEqual(release.schema_steps(previous.control_plane), master_steps)
+        self.assertEqual(master_steps[0], target.control_plane)
 
         selection = release.prepare_selection(target, str(snapshot))
         self.assertEqual(selection.channel, 'rc')
@@ -155,25 +174,31 @@ class BetaReleaseTest(unittest.TestCase):
         self.assertEqual(snapshot.read_bytes(), selection.snapshot)
 
         # «Собрать манифест обновления» сохраняет прежние задания bootstrap.
-        # Единственное новое задание применяет пять миграций в порядке их версий.
-        upgrade = release.upgrade
+        # Новое задание применяет только миграции выбранного комплекта в порядке их версий.
         old, new, *_ = bootstrap.fixture(previous.control_plane, target.control_plane)
-        fields = dict(step=delivery.STEPS['prepare'], schema='С резервированием', directory=str(fixture.root))
+        for schema in delivery.SCHEMAS:
+            with self.subTest(schema=schema), tempfile.TemporaryDirectory(dir=fixture.root) as work:
+                self.check_prepared_upgrade(Path(work), schema, old, new, previous, target, before, after, migrations)
+
+    def check_prepared_upgrade(self, directory, schema, old, new, previous, target, before, after, migrations):
+        upgrade = release.upgrade
+        fields = dict(step=delivery.STEPS['prepare'], schema=schema, directory=str(directory))
         for key, resources, signed, heads in (('previous', old, previous, before), ('target', new, target, after)):
             data = upgrade.installation(resources)
             self.assertEqual(data['source.sha'], signed.revision)
             data.update({'schema-heads.json': json.dumps(heads), 'release-lock.sha256': signed.lock})
-            path = fixture.root / (key + '.yaml')
+            path = directory / (key + '.yaml')
             upgrade.write_new(path, upgrade.render_bytes(resources))
             fields[key] = str(path)
         plan = delivery.execute('review', fields)
-        self.assertIn('20261229000100 → 20261230000400', plan.details)
+        self.assertIn(f'{previous.control_plane} → {target.control_plane}', plan.details)
         delivery.execute('apply', fields, plan)
-        output, = fixture.root.glob('upgrade-*.yaml')
+        output, = directory.glob('upgrade-*.yaml')
         self.assertIn(wizard.checksum(output.read_bytes()), delivery.execute('receipt', fields))
         prepared = upgrade.decode_render(output.read_bytes())
         profile, _ = upgrade.render_profile(prepared)
         self.assertEqual(profile['schema'], upgrade.SCHEMA)
+        self.assertEqual(profile['schema_profile'], delivery.SCHEMAS[schema])
         self.assertEqual((profile['from_schema_heads'], profile['to_schema_heads']), (before, after))
         jobs = upgrade.completion.desired_jobs(prepared)
         self.assertEqual(jobs[upgrade.MIGRATION]['spec']['backoffLimit'], 0)
@@ -184,12 +209,11 @@ class BetaReleaseTest(unittest.TestCase):
             self.assertEqual(jobs[name], prior_jobs[name])
         steps = [(version, name) for version, name, _ in release.rehearsal.MIGRATIONS
                  if previous.control_plane < version <= target.control_plane]
-        self.assertEqual(steps, [(20261229000200, 'wait_for_human'), (20261230000100, 'chat_text_review'),
-                                 (20261230000200, 'jira_description'), (20261230000300, 'continuation_revision'),
-                                 (20261230000400, 'workflow_journal_effect')])
-        for version, _ in steps:
+        self.assertEqual(steps, migrations)
+        for version in [previous.control_plane, *(step[0] for step in steps)]:
             with self.subTest(version=version), patch.dict(upgrade.EXACT_CATALOG_PROOFS):
                 del upgrade.EXACT_CATALOG_PROOFS[version]
+                self.assertIsNone(release.schema_steps(previous.control_plane))
                 with self.assertRaisesRegex(upgrade.Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
                     delivery.execute('review', fields)
 
@@ -200,7 +224,7 @@ class SchemaGuideTest(unittest.TestCase):
         expected = (
             20261217000100, 20261217000300, 20261217000400, 20261218000100,
             20261218000200, 20261222000100, 20261222000200, 20261222000300,
-            20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100, 20261224000200, 20261229000100, 20261230000400,
+            20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100, 20261224000200, 20261229000100, 20261230000400, 20261230000500,
         )
         self.assertEqual(release.schema_steps(source), expected)
         upgrade = release.upgrade
@@ -229,9 +253,10 @@ class SchemaGuideTest(unittest.TestCase):
             (20261224000200, 'Прямой переход запрещён'),
             (20261228000300, 'Прямой переход запрещён'),
             (20261228000400, 'Прямой переход запрещён'),
-            (20261229000100, 'одного шага'),
-            (20261230000300, 'одного шага'),
-            (20261230000400, 'совпадает'),
+            (20261229000100, 'Прямой переход запрещён'),
+            (20261230000300, 'Прямой переход запрещён'),
+            (20261230000400, 'одного шага'),
+            (20261230000500, 'совпадает'),
             (20261217000200, 'путь к схеме мастера не найден'),
             (release.upgrade.CURRENT_IMAGE_SCHEMA + 1, 'Не выполняйте откат'),
         ):
@@ -248,27 +273,31 @@ class SchemaGuideTest(unittest.TestCase):
                 if source == 20261223000100:
                     self.assertIn('20261224000100 → 20261224000200', details)
                     self.assertIn('129 → 130', details)
-                    self.assertEqual(release.schema_steps(source), (20261224000200, 20261229000100, 20261230000400))
+                    self.assertEqual(release.schema_steps(source), (20261224000200, 20261229000100, 20261230000400, 20261230000500))
                 if source == 20261224000200:
                     self.assertIn('130 → 131', details)
                     self.assertIn('выдача результатов', details)
-                    self.assertEqual(release.schema_steps(source), (20261229000100, 20261230000400))
+                    self.assertEqual(release.schema_steps(source), (20261229000100, 20261230000400, 20261230000500))
                 if source == 20261228000300:
                     self.assertNotIn('130 → 131', details)
                     self.assertIn('выдачу результатов', details)
-                    self.assertEqual(release.schema_steps(source), (20261228000400, 20261229000100, 20261230000400))
-                self.assertEqual('в тестовом журнале' in details, bool(release.schema_steps(source)))
+                    self.assertEqual(release.schema_steps(source), (20261228000400, 20261229000100, 20261230000400, 20261230000500))
+                self.assertEqual('в тестовом журнале' in details, 20261230000400 in (release.schema_steps(source) or ()))
+                self.assertEqual('выбора модели на следующий ход' in details,
+                                 20261230000500 in (release.schema_steps(source) or ()))
+                if source == 20261230000400:
+                    self.assertEqual(release.schema_steps(source), (20261230000500,))
                 if source == 20261230000300:
                     self.assertNotIn('история продолжения', details)
-                    self.assertEqual(release.schema_steps(source), (20261230000400,))
+                    self.assertEqual(release.schema_steps(source), (20261230000400, 20261230000500))
                 if source == 20261229000100:
                     self.assertIn('ожидания решения человека', details)
-                    self.assertEqual(release.schema_steps(source), (20261230000400,))
+                    self.assertEqual(release.schema_steps(source), (20261230000400, 20261230000500))
                 if source == 20261228000400:
                     self.assertIn('локальные модели по HTTP', details)
-                    self.assertEqual(release.schema_steps(source), (20261229000100, 20261230000400))
+                    self.assertEqual(release.schema_steps(source), (20261229000100, 20261230000400, 20261230000500))
                 self.assertIn('Установка и политика RPC не проверялись', details)
-                self.assertEqual('Наличие комплектов не проверялось' in details, source in (20261214000100, 20261223000100, 20261224000100, 20261224000200, 20261228000300, 20261228000400))
+                self.assertEqual('Наличие комплектов не проверялось' in details, source in (20261214000100, 20261223000100, 20261224000100, 20261224000200, 20261228000300, 20261228000400, 20261229000100, 20261230000300))
                 self.assertEqual('Если действует политика RPC 125' in details, source == 20261214000100)
                 self.assertEqual('Пробное восстановление' in details, source not in release.rehearsal.RESTORED)
                 self.assertEqual(list(fixture.output.iterdir()), [])

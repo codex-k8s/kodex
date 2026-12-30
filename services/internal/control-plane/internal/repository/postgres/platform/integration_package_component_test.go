@@ -17,7 +17,7 @@ import (
 
 // exercisePinnedPackage checks the actual private test claim against the published package and completes it once.
 // exercisePinnedPackage сверяет пакет из задания проверки с опубликованной ревизией и однократно завершает задание.
-func exercisePinnedPackage(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner value.Principal, connectionRef string, published command.Result, origin string) (entity.IntegrationConnection, integrationpackage.Package) {
+func exercisePinnedPackage(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner value.Principal, connectionRef string, published command.Result, origin string, gateway *gitCatalogGateway) (entity.IntegrationConnection, integrationpackage.Package) {
 	t.Helper()
 	connection, err := service.GetIntegrationConnection(ctx, owner, connectionRef)
 	if err != nil || connection.DefinitionDigest != published.ManagedRevision.Digest || connection.State != "NOT_CONNECTED" {
@@ -54,6 +54,9 @@ func exercisePinnedPackage(t *testing.T, ctx context.Context, repository *Reposi
 	if !ok || err != nil || claimed.Digest != definition.Digest || claimed.Metadata.Origin != origin {
 		t.Fatalf("private claim lost exact package: %v", err)
 	}
+	if gateway != nil {
+		gateway.verifyHealth(t, found)
+	}
 	completed, err := service.Execute(ctx, command.Command{Kind: command.CompleteConnectionTest, Principal: worker,
 		Mutation: value.Mutation{IdempotencyKey: "managed-package-test-complete-" + connectionRef}, Payload: command.IntegrationConnectionTestInput{
 			TestRef: found["testRef"].(string), LeaseRef: found["leaseRef"].(string), Fence: found["fence"].(string),
@@ -71,7 +74,7 @@ func exercisePinnedPackage(t *testing.T, ctx context.Context, repository *Reposi
 // допустимые привязки учётных данных.
 func testManagedIntegrationPackageExecution(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner value.Principal, connectionRef string, published command.Result) {
 	t.Helper()
-	connected, definition := exercisePinnedPackage(t, ctx, repository, service, owner, connectionRef, published, "UI")
+	connected, definition := exercisePinnedPackage(t, ctx, repository, service, owner, connectionRef, published, "UI", nil)
 	testManagedRuntimeCapabilityAuthority(t, ctx, repository, service, owner, connected, definition)
 	// Перепривязка не вправе наследовать Secret descriptor прежней ревизии,
 	// даже если новый пакет пока не требует credential.

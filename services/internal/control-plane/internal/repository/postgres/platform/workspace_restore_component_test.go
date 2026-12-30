@@ -13,19 +13,67 @@ import (
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// workspaceModelSwitch runs the pre-main scenario with a new account after the first checkpoint.
+// workspaceModelSwitch выбирает другой аккаунт после первого снимка до проверки остановки.
+const workspaceModelSwitch = "restored-model-switch"
+
+// workspaceAlternativeModel belongs exclusively to the second synthetic provider.
+// workspaceAlternativeModel доступна только через второго тестового провайдера.
+const workspaceAlternativeModel = "vendor/alternative"
+
+// workspaceAlternativeAccount is the separate shared account in newTwoRouteProviderFixture.
+// workspaceAlternativeAccount указывает на отдельный общий аккаунт в newTwoRouteProviderFixture.
+const workspaceAlternativeAccount = "pacc_secondcatalog"
+
+// workspaceAlternativeChoice publishes a manual route and requests a fresh choice as the original initiator.
+// workspaceAlternativeChoice публикует ручной маршрут и получает актуальный вариант от имени исходного инициатора.
+func workspaceAlternativeChoice(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner value.Principal, projectRef string, target entity.RunTarget) string {
+	t.Helper()
+	view, err := service.GetAgentRuntimeConfiguration(ctx, owner, target.Ref)
+	if err != nil || len(view.Configuration.ProviderPolicy.AccountCandidates) != 1 {
+		t.Fatal("expected a single initial route", err)
+	}
+	first, second := repository.modelProviderCatalog.Providers[0], repository.modelProviderCatalog.Providers[1]
+	accounts := []entity.ProviderAccountCandidate{
+		{AccountRef: view.Configuration.ProviderPolicy.AccountCandidates[0].AccountRef, Weight: 1, ProviderDefinitionKey: first.DefinitionKey()},
+		{AccountRef: workspaceAlternativeAccount, Weight: 1, SelectionMode: manualModelChoice, ProviderDefinitionKey: second.DefinitionKey(),
+			RuntimeProfileRef: modelProviderProfileKey(second, workspaceAlternativeModel), Model: workspaceAlternativeModel},
+	}
+	for i, account := range accounts {
+		catalog, err := service.ListModelCatalog(ctx, owner, account.ProviderDefinitionKey, account.AccountRef, query.Filter{})
+		if err != nil {
+			t.Fatal("load current workspace model catalog", err)
+		}
+		accounts[i].CatalogRevision, accounts[i].CatalogDigest = catalog.Revision, catalog.Digest
+	}
+	_, err = service.Execute(ctx, command.Command{Kind: command.PublishAgentRuntimeConfig, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "restore-dual-route", ExpectedVersion: &view.AgentVersion},
+		Payload: command.AgentRuntimeConfigurationInput{AgentRef: target.Ref, RuntimeProfileRef: view.Configuration.RuntimeProfileRef,
+			Model: view.Configuration.Model, ProviderPolicyMode: "FIXED", ProviderAccounts: accounts}})
+	if err != nil {
+		t.Fatal("publish workspace alternative", err)
+	}
+	available, err := service.GetRunAttachmentEligibility(ctx, owner, projectRef, target, "")
+	if err != nil || len(available.ModelChoices) != 1 || available.ModelChoices[0].Model != workspaceAlternativeModel || available.ModelChoices[0].Ref == "" {
+		t.Fatal("missing explicit workspace choice", err)
+	}
+	return available.ModelChoices[0].Ref
+}
+
 // launchWorkspaceContinuation reuses the owner's exact key across the shutdown and restore boundary.
 // launchWorkspaceContinuation сохраняет ключ владельца на границе остановки и восстановления.
 func launchWorkspaceContinuation(execute func(command.Kind, value.Principal, string, any) command.Result,
-	owner value.Principal, previous *runtimecontract.WorkspaceStorageBinding, target entity.RunTarget,
+	owner value.Principal, previous *runtimecontract.WorkspaceStorageBinding, target entity.RunTarget, choice string,
 ) *entity.Run {
 	return execute(command.LaunchRun, owner, "restore-launch", command.LaunchRunInput{
 		ProjectRef: previous.Scope.ProjectRef, SessionRef: previous.Scope.SessionRef, Title: "Продолжить работу с файлами",
-		Task: "Проверить сохранённый сервис", Target: target}).Run
+		Task: "Проверить сохранённый сервис", Target: target, ModelChoiceRef: choice}).Run
 }
 
 // testWorkspaceRestoreOwner runs a new same-session model request through the exact accepted source checkpoint.
@@ -37,7 +85,11 @@ func testWorkspaceRestoreOwner(t *testing.T, ctx context.Context, repository *Re
 	execute func(command.Kind, value.Principal, string, any) command.Result, scenario string,
 ) {
 	t.Helper()
-	run := launchWorkspaceContinuation(execute, owner, previous, target)
+	choice := ""
+	if scenario == workspaceModelSwitch {
+		choice = workspaceAlternativeChoice(t, ctx, repository, service, owner, previous.Scope.ProjectRef, target)
+	}
+	run := launchWorkspaceContinuation(execute, owner, previous, target, choice)
 	if run == nil || run.SessionRef != previous.Scope.SessionRef {
 		t.Fatal("restore request did not retain exact session")
 	}
@@ -135,6 +187,10 @@ func testWorkspaceRestoreOwner(t *testing.T, ctx context.Context, repository *Re
 	if unboundProfile {
 		claimed, run = testWorkspaceUnboundResumeOwner(t, ctx, service, pool, owner, worker, observer, claimed, run, binding, execute)
 	}
+	if scenario == workspaceModelSwitch && (stringMap(claimed.RuntimeItems[0], "providerAccountRef") != workspaceAlternativeAccount ||
+		stringMap(claimed.RuntimeItems[0], "runtimeModel") != workspaceAlternativeModel) {
+		t.Fatal("restored writer did not use the explicitly selected account and model")
+	}
 	newBind := oldBind
 	newBind.LeaseRef, newBind.Fence = stringMap(claimed.RuntimeItems[0], "leaseRef"), stringMap(claimed.RuntimeItems[0], "fence")
 	newBind.Generation, newBind.RuntimeRevisionDigest = runtimeRevisionMapInt64(claimed.RuntimeItems[0], "generation"), stringMap(claimed.RuntimeItems[0], "revisionDigest")
@@ -187,7 +243,7 @@ func testWorkspaceResumeAfterTimeout(t *testing.T, ctx context.Context, reposito
 	if changedTree {
 		return
 	}
-	if scenario == "restored-documents" {
+	if scenario == "restored-documents" || scenario == workspaceModelSwitch {
 		if !t.Run("two_consecutive_stops", func(t *testing.T) {
 			first := item
 			prior := tree
@@ -217,7 +273,7 @@ func testWorkspaceResumeAfterTimeout(t *testing.T, ctx context.Context, reposito
 				stringMap(item, "leaseRef") == bind.LeaseRef || stringMap(item, "revisionDigest") == bind.RuntimeRevisionDigest {
 				t.Fatal("second stop lost its terminal result or reused execution authority", err)
 			}
-			testWorkspaceResumeLineage(t, ctx, repository, owner, prior, tree, item)
+			testWorkspaceResumeLineage(t, ctx, repository, owner, prior, tree, item, scenario == workspaceModelSwitch)
 		}) {
 			return
 		}
@@ -309,7 +365,7 @@ func claimWorkspaceAfterTimeout(t *testing.T, ctx context.Context, repository *R
 // testWorkspaceResumeLineage блокирует исходный экспорт и сверяет выдачу и отказ на настоящих
 // записях архива владельца. Сохранённые квитанции при отрицательных проверках не меняются.
 func testWorkspaceResumeLineage(t *testing.T, ctx context.Context, repository *Repository, owner value.Principal,
-	prior, tree *runtimecontract.WorkspaceStorageBinding, item map[string]any,
+	prior, tree *runtimecontract.WorkspaceStorageBinding, item map[string]any, switched bool,
 ) {
 	t.Helper()
 	principal, err := repository.ResolvePrincipal(ctx, owner)
@@ -321,13 +377,20 @@ func testWorkspaceResumeLineage(t *testing.T, ctx context.Context, repository *R
 		t.Fatal("open lineage read", err)
 	}
 	defer tx.Rollback(ctx)
-	var state, account string
+	var state, account, origin string
 	var raw, previous []byte
-	var held bool
+	var held, changed bool
 	if err := tx.QueryRow(ctx, queryNativeSessionSource, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "session_ref": tree.Scope.SessionRef,
-	}).Scan(&state, &raw, &held, &account, &previous); err != nil || state != "LIVE" || !held || account != stringMap(item, "providerAccountRef") {
+		"profile": stringMap(item, "runtimeKey"), "model": stringMap(item, "runtimeModel"), "agent_ref": stringMap(item, "agentRef"),
+	}).Scan(&state, &raw, &held, &account, &previous, &changed, &origin); err != nil || state != "LIVE" || !held || origin == "" || account != stringMap(item, "providerAccountRef") {
 		t.Fatal("missing locked native predecessor", err)
+	}
+	if changed != switched || (origin != account) != switched {
+		t.Fatal("native source and active route do not match the authorized switch")
+	}
+	if switched && (account != workspaceAlternativeAccount || stringMap(item, "runtimeModel") != workspaceAlternativeModel) {
+		t.Fatal("pre-main stop changed the selected provider route")
 	}
 	original, err := runtimecontract.DecodeNativeSessionCheckpoint(raw)
 	if err != nil || original.WorkspaceGeneration != tree.Generation-3 || original.Generation != 1 {

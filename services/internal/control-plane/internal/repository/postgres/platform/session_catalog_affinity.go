@@ -52,6 +52,7 @@ var queryRuntimeCatalogReadSessionBinding string
 // после configuration changes. Это DB snapshot, а не current account eligibility или transferable
 // execution grant.
 type sessionCatalogBinding struct {
+	UserSelected                             bool
 	CatalogRevision, CatalogDigest, Provider string
 	PolicyID, PolicyRef, PolicyDigest        string
 	OriginalProfile, OriginalModel           string
@@ -59,15 +60,17 @@ type sessionCatalogBinding struct {
 	Models                                   []platformrepo.ProviderModelCatalogRecord
 }
 
-// bindSessionModelCatalog locks the session account, reads current agent configuration, requires
-// exactly one matching configured candidate and validates its live catalog eligibility. Every
-// returned model must be available before inserting one catalog/model binding. Errors leave all
-// writes to caller rollback; this helper neither authorizes the actor nor commits.
-// bindSessionModelCatalog блокирует session account, читает current agent configuration, требует
-// ровно одного matching configured candidate и проверяет live catalog eligibility. Все returned
-// models должны быть available до вставки одного catalog/model binding. При ошибке writes остаются
-// caller rollback; helper не авторизует actor и не выполняет commit.
+// bindSessionModelCatalog pins the initial route chosen by the system before executing a session.
+// bindSessionModelCatalog закрепляет начальный маршрут системы перед исполнением сессии.
 func bindSessionModelCatalog(ctx context.Context, tx pgx.Tx, organizationID, sessionID, agentRef string) error {
+	return bindChosenSessionCatalog(ctx, tx, organizationID, sessionID, agentRef, nil, "")
+}
+
+// bindChosenSessionCatalog appends a catalog binding at the locked session's next turn. Automatic
+// selection skips opt-in-only routes, even if they share the same provider account.
+// bindChosenSessionCatalog добавляет привязку каталога со следующего хода заблокированной сессии.
+// Автоматический выбор пропускает ручные варианты даже на той же учётной записи.
+func bindChosenSessionCatalog(ctx context.Context, tx pgx.Tx, organizationID, sessionID, agentRef string, requested *entity.ProviderAccountCandidate, actorID string) error {
 	var accountRef string
 	var personal bool
 	if err := tx.QueryRow(ctx, queryRuntimeCatalogSessionAccount, sessionID, organizationID).Scan(&accountRef, &personal); err != nil {
@@ -80,22 +83,50 @@ func bindSessionModelCatalog(ctx context.Context, tx pgx.Tx, organizationID, ses
 	if err := requireCurrentRuntimeOverlayImageFeature(ctx, tx, organizationID, agentRef, overlay); err != nil {
 		return err
 	}
-	selected := []entity.ProviderAccountCandidate{}
-	for _, candidate := range configuration.ProviderPolicy.AccountCandidates {
-		if candidate.AccountRef == accountRef {
-			selected = append(selected, candidate)
+	candidates := configuration.ProviderPolicy.AccountCandidates
+	if requested != nil {
+		if personal || !manualRouteAllowed(*requested) || configuration.ProviderPolicy.Mode != "FIXED" {
+			return errs.ErrConflict
 		}
+		accountRef = requested.AccountRef
+		candidates = []entity.ProviderAccountCandidate{*requested}
+	} else if personal && configuration.ProviderPolicy.Mode == "PERSONAL" {
+		candidates = []entity.ProviderAccountCandidate{{AccountRef: accountRef, Weight: 1}}
 	}
-	if personal && configuration.ProviderPolicy.Mode == "PERSONAL" {
-		selected = []entity.ProviderAccountCandidate{{AccountRef: accountRef, Weight: 1}}
+	var selected entity.ProviderAccountCandidate
+	for _, candidate := range candidates {
+		if candidate.AccountRef != accountRef || requested == nil && candidate.SelectionMode == manualModelChoice {
+			continue
+		}
+		if requested == nil && configuration.ProviderPolicy.Mode == "FIXED" {
+			// Preflight returns an account, which may have several automatic routes.
+			// Lock the exact enabled profile before pinning this candidate's model.
+			// Предварительный выбор возвращает аккаунт с одним или несколькими маршрутами.
+			// Перед закреплением модели блокируем её точный действующий профиль.
+			provider, _, profile := configuredModelRoute(configuration, candidate)
+			var accountID string
+			if err := tx.QueryRow(ctx, queryManualAccount, organizationID, accountRef, provider, profile).Scan(&accountID); errors.Is(err, pgx.ErrNoRows) {
+				continue
+			} else if err != nil {
+				return errs.ErrUnavailable
+			}
+		}
+		if _, _, checkErr := validateRuntimeCatalogCandidates(ctx, tx, scope{organizationID: organizationID}, configuration.Provider, configuration.Model, overlay, []entity.ProviderAccountCandidate{candidate}, false); checkErr != nil {
+			if requested == nil && continuationIneligible(checkErr) {
+				continue
+			}
+			return checkErr
+		}
+		selected = candidate
+		break
 	}
-	if len(selected) != 1 {
+	if selected.AccountRef == "" {
 		return errs.ErrConflict
 	}
-	if _, _, err := validateRuntimeCatalogCandidates(ctx, tx, scope{organizationID: organizationID}, configuration.Provider, configuration.Model, overlay, selected, false); err != nil {
-		return err
+	provider, modelID, profile := configuredModelRoute(configuration, selected)
+	if requested == nil && !hasAlternativeModelRoute(configuration) {
+		profile, modelID = "", ""
 	}
-	provider, _, _ := configuredModelRoute(configuration, selected[0])
 	catalog, err := readModelCatalogTx(ctx, tx, scope{organizationID: organizationID}, provider, accountRef)
 	if err != nil {
 		return err
@@ -110,7 +141,7 @@ func bindSessionModelCatalog(ctx context.Context, tx pgx.Tx, organizationID, ses
 			IsDefault: model.IsDefault, ReasoningQualificationSHA256: model.ReasoningQualificationSHA256,
 		})
 	}
-	result, err := tx.Exec(ctx, queryRuntimeCatalogBindSession, sessionID, organizationID, agentRef, catalog.Revision, catalog.Digest, asJSON(models))
+	result, err := tx.Exec(ctx, queryRuntimeCatalogBindSession, sessionID, organizationID, agentRef, catalog.Revision, catalog.Digest, asJSON(models), accountRef, profile, modelID, requested != nil, actorID)
 	if err != nil {
 		return errs.ErrUnavailable
 	}
@@ -131,7 +162,7 @@ func readSessionModelCatalog(ctx context.Context, tx pgx.Tx, organizationID, ses
 	var raw []byte
 	if err := tx.QueryRow(ctx, queryRuntimeCatalogReadSessionBinding, sessionID, organizationID, accountRef).Scan(
 		&binding.CatalogRevision, &binding.CatalogDigest, &raw, &binding.Provider, &binding.PolicyID,
-		&binding.PolicyRef, &binding.PolicyVersion, &binding.PolicyDigest, &binding.OriginalProfile, &binding.OriginalModel); err != nil {
+		&binding.PolicyRef, &binding.PolicyVersion, &binding.PolicyDigest, &binding.OriginalProfile, &binding.OriginalModel, &binding.UserSelected); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return binding, errs.ErrConflict
 		}
@@ -197,11 +228,11 @@ func configuredModelRoute(configuration entity.AgentRuntimeConfiguration, candid
 	return configuration.Provider, configuration.Model, configuration.RuntimeProfileRef
 }
 
-// hasAlternativeModelRoute distinguishes an ordered primary and reserve pair from legacy shared-model policies.
-// hasAlternativeModelRoute отличает основную и резервную запись от прежних политик с общей моделью.
+// hasAlternativeModelRoute distinguishes an ordered list of routes from legacy shared-model policies.
+// hasAlternativeModelRoute отличает упорядоченные маршруты от прежних политик с общей моделью.
 func hasAlternativeModelRoute(configuration entity.AgentRuntimeConfiguration) bool {
 	candidates := configuration.ProviderPolicy.AccountCandidates
-	return len(candidates) == 2 && candidates[1].RuntimeProfileRef != ""
+	return len(candidates) >= 2 && candidates[1].RuntimeProfileRef != ""
 }
 
 // resolveSessionModelCatalogCandidate prefers exactly one configured account match; only when
@@ -215,10 +246,26 @@ func hasAlternativeModelRoute(configuration entity.AgentRuntimeConfiguration) bo
 func resolveSessionModelCatalogCandidate(accountRef string, configuration entity.AgentRuntimeConfiguration, binding sessionCatalogBinding) (entity.ProviderAccountCandidate, *sessionCatalogBinding, error) {
 	selected := []entity.ProviderAccountCandidate{}
 	var retained *sessionCatalogBinding
-	for _, candidate := range configuration.ProviderPolicy.AccountCandidates {
-		if candidate.AccountRef == accountRef {
-			selected = append(selected, candidate)
+	candidates := configuration.ProviderPolicy.AccountCandidates
+	// Для прежней привязки без профиля основной аккаунт сохраняет основной маршрут.
+	if binding.OriginalProfile == "" && hasAlternativeModelRoute(configuration) && candidates[0].AccountRef == accountRef {
+		candidates = candidates[:1]
+	}
+	for _, candidate := range candidates {
+		if candidate.AccountRef != accountRef {
+			continue
 		}
+		provider, model, profile := configuredModelRoute(configuration, candidate)
+		if binding.OriginalProfile != "" && (model != binding.OriginalModel || profile != binding.OriginalProfile || provider != binding.Provider) {
+			continue
+		}
+		if binding.UserSelected && !manualRouteAllowed(candidate) || !binding.UserSelected && candidate.SelectionMode == manualModelChoice {
+			continue
+		}
+		selected = append(selected, candidate)
+	}
+	if len(selected) == 0 && (binding.UserSelected || binding.OriginalProfile != "" && configuration.ProviderPolicy.Mode != "PERSONAL") {
+		return entity.ProviderAccountCandidate{}, nil, errs.ErrConflict
 	}
 	if len(selected) == 0 && binding.Provider == configuration.Provider {
 		for _, model := range binding.Models {

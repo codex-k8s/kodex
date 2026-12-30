@@ -27,7 +27,12 @@ WHERE node.organization_id = @organization_id::uuid
             AND revision.organization_id=lease.organization_id AND revision.session_id=session.id
             AND revision.node_id=node.id AND revision.run_id=run.id AND revision.root_run_id=root.id
             AND revision.project_id=run.project_id AND revision.agent_id=node.agent_id
-            AND revision.turn_id=node.turn_id AND revision.provider_account_id=storage.provider_account_id
+            AND revision.turn_id=node.turn_id AND revision.provider_account_id=COALESCE((
+     SELECT binding.provider_account_id FROM control_plane.session_turns turn
+     JOIN LATERAL control_plane.session_model_binding(turn.organization_id,turn.session_id,turn.turn_number) binding ON true
+     WHERE turn.id=revision.turn_id AND turn.session_id=revision.session_id
+       AND turn.organization_id=revision.organization_id AND turn.run_id=revision.run_id
+   ),storage.provider_account_id)
             AND revision.generation=lease.generation AND revision.input_digest=lease.input_digest
           JOIN control_plane.session_workspace_storage workspace ON workspace.writer_lease_id=lease.id
             AND workspace.organization_id=session.organization_id AND workspace.session_id=session.id

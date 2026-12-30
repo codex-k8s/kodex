@@ -1,5 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
+import { agentDetailCopy } from "./copy";
+import {
+  localOptionPage,
+  runtimeProfileOptions,
+  selectedOrUnavailable,
+} from "./runtime-options";
 import { ProviderAccountSelector } from "@/features/providers";
 import ProviderModelSelector from "@/features/providers/ProviderModelSelector.vue";
 import type { ModelSelection } from "@/features/providers/model-catalog";
@@ -19,6 +27,26 @@ const props = defineProps<{
 const emit = defineEmits<{
   "candidate-change": [candidate: ProviderAccountCandidateInput | undefined];
 }>();
+const { locale } = useI18n();
+const copy = computed(() => agentDetailCopy(locale.value).runtime);
+const options = computed(() => runtimeProfileOptions(props.runtimes));
+const selectedProfile = computed(() =>
+  selectedOrUnavailable(
+    form.value.runtimeProfileRef,
+    options.value,
+    copy.value.unavailableSelection,
+  ),
+);
+function loadProfiles(
+  query: string,
+  cursor?: string,
+  _signal?: AbortSignal,
+  pageSize = 20,
+) {
+  return Promise.resolve(
+    localOptionPage(options.value, query, cursor, pageSize),
+  );
+}
 const selection = ref<ModelSelection>();
 const accountAllowed = ref(false);
 const runtime = computed(() =>
@@ -67,10 +95,14 @@ watch(
   { immediate: true },
 );
 
-function chooseProfile(event: Event): void {
-  const target = event.target;
-  if (props.disabled || !(target instanceof HTMLSelectElement)) return;
-  const profile = props.runtimes.find((item) => item.ref === target.value);
+function chooseProfile(value: string | null | readonly string[]): void {
+  if (
+    props.disabled ||
+    typeof value !== "string" ||
+    value === form.value.runtimeProfileRef
+  )
+    return;
+  const profile = props.runtimes.find((item) => item.ref === value);
   if (!profile?.ready) return;
   form.value = {
     runtimeProfileRef: profile.ref,
@@ -85,22 +117,15 @@ function chooseProfile(event: Event): void {
   <div class="field">
     <label>
       <span>{{ $t("runtime.alternativeProfile") }}</span>
-      <select
-        :value="form.runtimeProfileRef"
-        :disabled="disabled"
-        @change="chooseProfile"
-      >
-        <option v-if="!runtime" :value="form.runtimeProfileRef" disabled>
-          {{ form.runtimeProfileRef }}
-        </option>
-        <option
-          v-for="profile in runtimes"
-          :key="profile.ref"
-          :value="profile.ref"
-        >
-          {{ profile.name }} · {{ profile.provider }}
-        </option>
-      </select>
+      <AsyncEntityPicker
+        :model-value="form.runtimeProfileRef"
+        :selected="selectedProfile"
+        :load-page="loadProfiles"
+        :placeholder="copy.chooseProfile"
+        :search-placeholder="copy.searchProfile"
+        :disabled="disabled || !runtimes.length"
+        @update:model-value="chooseProfile"
+      />
     </label>
     <ProviderAccountSelector
       :model-value="form.providerAccounts"

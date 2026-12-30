@@ -68,8 +68,47 @@ func (client *Client) OpenV2Session(ctx context.Context, session V2Session) erro
 // ReadV2Session checks the restored binding without enabling a cold start on missing state.
 // ReadV2Session проверяет восстановленную привязку без права создать пустую сессию.
 func (client *Client) ReadV2Session(ctx context.Context, expected V2Session, location string) error {
-	if !nativeSessionPattern.MatchString(expected.ID) {
-		return ErrProtocol
+	matches, err := client.matchV2Session(ctx, expected, location)
+	if err != nil {
+		return err
+	}
+	if !matches {
+		return ErrCheckpoint
+	}
+	return nil
+}
+
+// BindV2TurnModel applies only the current revision's model to a settled, restored session.
+// The server is private to this lease. Never replay a model write or send a prompt on uncertain readback.
+// BindV2TurnModel применяет модель текущей ревизии к восстановленной сессии без ожидающей работы.
+// Сервер принадлежит одной аренде. Не повторяем запись и не отправляем запрос при неопределённом итоге.
+func (client *Client) BindV2TurnModel(ctx context.Context, expected V2Session, location string) error {
+	matches, err := client.matchV2Session(ctx, expected, location)
+	if err != nil || matches {
+		return err
+	}
+	if err := client.WaitIdle(ctx, expected.ID); err != nil {
+		return err
+	}
+	pending, err := client.ReadV2PendingWorkIDs(ctx, expected.ID)
+	if err != nil {
+		return err
+	}
+	if len(pending) != 0 {
+		return ErrCheckpoint
+	}
+	if err := client.noContent(ctx, http.MethodPost, "/api/session/"+expected.ID+"/model", map[string]any{"model": expected.Model}); err != nil {
+		return err
+	}
+	return client.ReadV2Session(ctx, expected, location)
+}
+
+// matchV2Session distinguishes a valid model difference from missing or foreign checkpoint state.
+// matchV2Session отличает смену модели от отсутствующего или чужого состояния сессии.
+func (client *Client) matchV2Session(ctx context.Context, expected V2Session, location string) (bool, error) {
+	if !nativeSessionPattern.MatchString(expected.ID) || location == "" ||
+		!runtimecontract.ValidModelProviderModelID(expected.Model.ProviderID) || !runtimecontract.ValidModelProviderModelID(expected.Model.ID) {
+		return false, ErrProtocol
 	}
 	var result struct {
 		Data struct {
@@ -78,12 +117,13 @@ func (client *Client) ReadV2Session(ctx context.Context, expected V2Session, loc
 		} `json:"data"`
 	}
 	if err := client.call(ctx, http.MethodGet, "/api/session/"+expected.ID, nil, &result); err != nil {
-		return err
+		return false, err
 	}
-	if result.Data.ID != expected.ID || result.Data.Model != expected.Model || result.Data.Location.Directory != location {
-		return ErrCheckpoint
+	if result.Data.ID != expected.ID || result.Data.Location.Directory != location ||
+		!runtimecontract.ValidModelProviderModelID(result.Data.Model.ProviderID) || !runtimecontract.ValidModelProviderModelID(result.Data.Model.ID) {
+		return false, ErrCheckpoint
 	}
-	return nil
+	return result.Data.Model == expected.Model, nil
 }
 
 // readV2Usage reads the settled cumulative counters of one authorized native session.

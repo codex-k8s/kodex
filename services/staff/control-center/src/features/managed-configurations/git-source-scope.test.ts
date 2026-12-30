@@ -46,6 +46,19 @@ describe("область источника Git перед чтением пак
       "gitSource.explicitScope",
     );
   });
+  it("допускает только область отдельного проекта GitLab", () => {
+    const project = { scope_kind: "PROJECT", project_path: "team/packages" };
+    expect(check(project, "team/packages", "gitlab")).toBeUndefined();
+    for (const scope_kind of ["GROUP", "INSTANCE"]) {
+      expect(check({ scope_kind }, "team/packages", "gitlab")).toBe(
+        "packageFile.gitlabProjectRequired",
+      );
+      expect(check({ ...project, scope_kind }, "team/packages", "gitlab")).toBe(
+        "packageFile.gitlabProjectRequired",
+      );
+    }
+    expect(check({}, "team/packages", "gitlab")).toBeUndefined();
+  });
   it("не объявляет отсутствие доступа при неполной проекции", () => {
     expect(check({})).toBeUndefined();
     expect(check({ owner: {}, repository: "app" })).toBeUndefined();

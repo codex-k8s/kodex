@@ -9,7 +9,12 @@ SELECT session.id,session.organization_id,session.project_id,session.provider_ac
 FROM control_plane.sessions session
 JOIN control_plane.runtime_revisions revision ON revision.id=@runtime_revision_id::uuid
  AND revision.organization_id=session.organization_id AND revision.session_id=session.id
- AND revision.provider_account_id=session.provider_account_id
+ AND revision.provider_account_id=COALESCE((
+     SELECT binding.provider_account_id FROM control_plane.session_turns turn
+     JOIN LATERAL control_plane.session_model_binding(turn.organization_id,turn.session_id,turn.turn_number) binding ON true
+     WHERE turn.id=revision.turn_id AND turn.session_id=revision.session_id
+       AND turn.organization_id=revision.organization_id AND turn.run_id=revision.run_id
+   ),session.provider_account_id)
 JOIN control_plane.runtime_leases lease ON lease.ref=@lease_ref AND lease.runtime_revision_id=revision.id
  AND lease.organization_id=session.organization_id AND lease.state='CLAIMED'
 WHERE session.id=@session_id::uuid AND session.organization_id=@organization_id::uuid

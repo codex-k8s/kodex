@@ -82,6 +82,45 @@ func sourceResponseInvalid() error {
 	return sourceFailure(cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_RESPONSE_INVALID)
 }
 
+// sourceHTTPFailure classifies a failed provider response without retaining its body.
+// sourceHTTPFailure определяет причину отказа провайдера без сохранения тела ответа.
+func sourceHTTPFailure(status int) error {
+	switch status {
+	case http.StatusUnauthorized:
+		return sourceFailure(cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_CREDENTIAL_REJECTED)
+	case http.StatusForbidden:
+		return sourceFailure(cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_ACCESS_DENIED)
+	case http.StatusNotFound:
+		return sourceFailure(cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_NOT_FOUND)
+	default:
+		return sourceFailure(cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_UNAVAILABLE)
+	}
+}
+
+// sourcePermissionFailure preserves terminal GitHub access failures before a file is requested.
+// Only the closed error categories reach the owner. Transport and throttling failures remain retryable.
+// sourcePermissionFailure сохраняет окончательные отказы доступа GitHub до запроса файла.
+// Владелец получает только известные категории ошибок. Сбои транспорта и ограничения частоты допускают повтор.
+func sourcePermissionFailure(err error) error {
+	var failure *SafeError
+	if !errors.As(err, &failure) || failure.Transient || failure.Code == "INTEGRATION_RATE_LIMITED" {
+		return err
+	}
+	if failure.ProviderHTTPStatus != 0 {
+		return sourceHTTPFailure(failure.ProviderHTTPStatus)
+	}
+	switch failure.Code {
+	case "INTEGRATION_REQUEST_REJECTED":
+		return sourceFailure(cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_ACCESS_DENIED)
+	case "INTEGRATION_CREDENTIAL_UNAVAILABLE":
+		return sourceFailure(cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_CREDENTIAL_REJECTED)
+	case "INTEGRATION_RESPONSE_INVALID":
+		return sourceResponseInvalid()
+	default:
+		return err
+	}
+}
+
 // ReadConfigurationSource validates the claimed source, bounds its deadline by capability and lease, then reads only GitHub or GitLab through the pinned credential.
 // RU: ReadConfigurationSource проверяет назначенный источник, ограничивает срок capability и арендой, затем читает только GitHub либо GitLab с закреплённым credential.
 // It clears credential bytes and rejected content, returning accepted bytes only with a canonical commit, size check and freshly computed SHA-256.
@@ -109,7 +148,7 @@ func (adapter *Adapter) ReadConfigurationSource(ctx context.Context, work *cp.Ma
 	}
 	if definition.Spec.Adapter == "GITHUB" {
 		if err := adapter.requireNativeGitHubPermission(ctx, request, definition, configuration, work.GetRepositoryRef(), "github.repository.content.read"); err != nil {
-			return ConfigurationSourceResult{}, err
+			return ConfigurationSourceResult{}, sourcePermissionFailure(err)
 		}
 	}
 	credential, err := adapter.readCredential(ctx, request.Credential)
@@ -228,7 +267,7 @@ type configurationSourceReader struct {
 // RU: get выполняет один GET внутри выбранного base endpoint, сохраняя escaped path/query и фиксированные auth/accept заголовки без прикладного повтора.
 // It maps closed status failures, closes obtained bodies and rejects empty, oversized or unreadable responses; new work retries belong to the owner.
 // RU: Функция классифицирует статусы, закрывает полученное body и отклоняет пустой, слишком большой либо нечитаемый ответ; новые work-повторы назначает владелец.
-func (reader configurationSourceReader) get(ctx context.Context, client *http.Client, base *url.URL, path string, query url.Values, accept string) ([]byte, error) {
+func (reader configurationSourceReader) get(ctx context.Context, provider string, base *url.URL, path string, query url.Values, accept string) ([]byte, error) {
 	endpoint := *base
 	escaped := strings.TrimSuffix(endpoint.EscapedPath(), "/") + path
 	decoded, err := url.PathUnescape(escaped)
@@ -242,7 +281,16 @@ func (reader configurationSourceReader) get(ctx context.Context, client *http.Cl
 	}
 	request.Header.Set("Authorization", "Bearer "+string(reader.credential))
 	request.Header.Set("Accept", accept)
-	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	var client *http.Client
+	switch provider {
+	case "GITHUB":
+		request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+		client = reader.adapter.githubHTTPClient
+	case "GITLAB":
+		client = reader.adapter.providerHTTPClient
+	default:
+		return nil, sourceResponseInvalid()
+	}
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, sourceFailure(cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_UNAVAILABLE)
@@ -251,16 +299,11 @@ func (reader configurationSourceReader) get(ctx context.Context, client *http.Cl
 		return nil, sourceResponseInvalid()
 	}
 	defer response.Body.Close()
-	switch response.StatusCode {
-	case http.StatusOK:
-	case http.StatusUnauthorized:
-		return nil, sourceFailure(cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_CREDENTIAL_REJECTED)
-	case http.StatusForbidden:
-		return nil, sourceFailure(cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_ACCESS_DENIED)
-	case http.StatusNotFound:
-		return nil, sourceFailure(cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_NOT_FOUND)
-	default:
+	if provider == "GITHUB" && githubHTTPRateLimited(response) {
 		return nil, sourceFailure(cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_UNAVAILABLE)
+	}
+	if response.StatusCode != http.StatusOK {
+		return nil, sourceHTTPFailure(response.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, maximumSourceResponseBytes+1))
 	if err != nil || len(raw) < 1 || len(raw) > maximumSourceResponseBytes {

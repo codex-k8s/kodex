@@ -2142,10 +2142,18 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 	}
 	personalSubjectID := interactiveModelAccountSubject(source, scope.actorID)
 	sessionRef := payload.SessionRef
-	var sessionID string
+	var sessionID, providerAccountID string
+	var requested *entity.ProviderAccountCandidate
+	if payload.ModelChoiceRef != "" && (source != "CONTROL_CENTER" || payload.Target.Type != "AGENT" || payload.ExpectedAgentRuntimeConfigurationRef != "" || reuseAttachmentSnapshot) {
+		return commandOutcome{}, errs.ErrInvalid
+	}
 	if sessionRef == "" {
 		sessionRef, _ = newRef("ses")
-		providerAccountID, err := repository.preflightModelAccountsForLaunch(ctx, tx, scope.organizationID, targetAgentRefs, personalSubjectID)
+		if payload.ModelChoiceRef != "" {
+			providerAccountID, requested, err = resolveManualModelChoice(ctx, tx, scope, payload.Target.Ref, payload.ModelChoiceRef)
+		} else {
+			providerAccountID, err = repository.preflightModelAccountsForLaunch(ctx, tx, scope.organizationID, targetAgentRefs, personalSubjectID)
+		}
 		if err != nil {
 			return commandOutcome{}, err
 		}
@@ -2165,7 +2173,7 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		if err := tx.QueryRow(ctx, queryCommandsLaunchrunInsertSessionsRefProjectIdTargetRef, sessionRef, scope.organizationID, projectID, payload.Target.Type, payload.Target.Ref, providerAccountID, scope.actorID).Scan(&sessionID); err != nil {
 			return commandOutcome{}, fmt.Errorf("insert run session: %w", errs.ErrUnavailable)
 		}
-		if err := bindSessionModelCatalog(ctx, tx, scope.organizationID, sessionID, targetAgentRefs[0]); err != nil {
+		if err := bindChosenSessionCatalog(ctx, tx, scope.organizationID, sessionID, targetAgentRefs[0], requested, scope.actorID); err != nil {
 			return commandOutcome{}, err
 		}
 	} else {
@@ -2176,6 +2184,15 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 			return commandOutcome{}, fmt.Errorf("lock continuation session: %w", errs.ErrUnavailable)
 		}
 		if err := checkLockedContinuationSession(ctx, tx, scope.organizationID, sessionID); err != nil {
+			return commandOutcome{}, err
+		}
+	}
+	if payload.SessionRef != "" && payload.ModelChoiceRef != "" {
+		_, requested, err = resolveManualModelChoice(ctx, tx, scope, payload.Target.Ref, payload.ModelChoiceRef)
+		if err != nil {
+			return commandOutcome{}, err
+		}
+		if err = bindChosenSessionCatalog(ctx, tx, scope.organizationID, sessionID, payload.Target.Ref, requested, scope.actorID); err != nil {
 			return commandOutcome{}, err
 		}
 	}
@@ -3021,7 +3038,7 @@ func (repository *Repository) addSessionTurn(ctx context.Context, tx pgx.Tx, sco
 	if err != nil {
 		return commandOutcome{}, err
 	}
-	launch := command.LaunchRunInput{ProjectRef: projectRef, Title: "i18n:SESSION_CONTINUATION", Task: payload.Task, SessionRef: payload.SessionRef, Source: "CONTROL_CENTER", Target: entity.RunTarget{Type: targetType, Ref: targetRef}, AttachmentSetRef: payload.AttachmentSetRef, AttachmentPurpose: "SESSION_TURN", Notifications: payload.Notifications}
+	launch := command.LaunchRunInput{ModelChoiceRef: payload.ModelChoiceRef, ProjectRef: projectRef, Title: "i18n:SESSION_CONTINUATION", Task: payload.Task, SessionRef: payload.SessionRef, Source: "CONTROL_CENTER", Target: entity.RunTarget{Type: targetType, Ref: targetRef}, AttachmentSetRef: payload.AttachmentSetRef, AttachmentPurpose: "SESSION_TURN", Notifications: payload.Notifications}
 	nested := input
 	nested.Kind = command.LaunchRun
 	nested.Payload = launch

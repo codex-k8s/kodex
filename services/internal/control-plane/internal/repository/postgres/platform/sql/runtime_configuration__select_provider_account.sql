@@ -24,6 +24,7 @@ JOIN control_plane.runtime_profiles profile
 LEFT JOIN LATERAL (SELECT count(*)::bigint AS active_sessions FROM control_plane.sessions session
   WHERE session.provider_account_id=account.id AND session.state='ACTIVE') usage ON true
 WHERE agent.organization_id=$1::uuid AND agent.ref=$2 AND agent.enabled AND agent.state='READY'
+  AND candidate.value->>'selectionMode' IS DISTINCT FROM 'MANUAL'
 ORDER BY CASE policy.mode WHEN 'FIXED' THEN candidate.precedence::numeric
   WHEN 'LEAST_USED' THEN usage.active_sessions::numeric
   WHEN 'WEIGHTED' THEN usage.active_sessions::numeric/GREATEST((candidate.value->>'weight')::numeric,1)

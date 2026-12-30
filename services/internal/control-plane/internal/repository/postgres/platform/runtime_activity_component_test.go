@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"slices"
@@ -167,6 +168,7 @@ func verifyRuntimeActivity(t *testing.T, source string) {
 		t.Fatal("initiator lost command output", err)
 	}
 	verifyDiagnosticRoleChange(t, ctx, r, service, owner, project.Ref, run.Ref, source == "")
+	verifyDiagnosticExpiry(t, ctx, r, service, owner, run.Ref)
 	message := entity.RunMessage{Ref: "msg_activity_commentary", Phase: "COMMENTARY", Revision: 1, Text: "Проверяю текущую задачу.\n" + strings.Repeat("Длинный опубликованный текст. ", 200), Source: entity.MessageSource{Origin: "CALLBACK_CONTINUATION"}}
 	lease.Message = &message
 	beforeMessage := counts()
@@ -440,6 +442,52 @@ func TestChatModelRequestStatus(t *testing.T) {
 		projectChatEvent(&event)
 		if event.ModelRequestStatus != nil {
 			t.Fatal("status without execution")
+		}
+	}
+}
+
+// queryExpiredInputFixture ages a copy of the exact request without modifying the original parts.
+// queryExpiredInputFixture создаёт просроченную копию выбранного запроса без изменения исходных частей.
+//
+//go:embed testdata/sql/model_input_expiry_fixture.sql
+var queryExpiredInputFixture string
+
+// queryInputRetentionCounts distinguishes logical expiry from physical cleanup in one test run.
+// queryInputRetentionCounts отличает истечение срока от удаления данных в одном тестовом запуске.
+//
+//go:embed testdata/sql/model_input_expiry_counts.sql
+var queryInputRetentionCounts string
+
+// verifyDiagnosticExpiry checks that expired content cannot be listed or reconstructed from a
+// runtime revision even before cleanup. The current two-part request must survive both sweeps.
+// verifyDiagnosticExpiry проверяет, что ещё до очистки истёкший запрос нельзя увидеть в списке
+// или восстановить из редакции исполнения. Обе части действующего запроса должны пережить две очистки.
+func verifyDiagnosticExpiry(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner value.Principal, runRef string) {
+	t.Helper()
+	expired := "request_" + strings.Repeat("e", 48)
+	if tag, err := repository.pool.Exec(ctx, queryExpiredInputFixture, runRef, diagnosticFixtureRequestRef, expired); err != nil || tag.RowsAffected() != 2 {
+		t.Fatal("failed to prepare expired diagnostic parts", err)
+	}
+	owner.CredentialAuthenticatedAt = time.Now().UTC()
+	owner.CredentialACR = "component-interactive"
+	owner.CredentialAMR = []string{"pwd"}
+	list, err := service.GetRunModelInputs(ctx, owner, query.ModelInputFilter{RunRef: runRef})
+	if err != nil || len(list.Items) != 1 || list.Items[0].RequestRef != diagnosticFixtureRequestRef || list.HasMore || len(list.Part) != 0 {
+		t.Fatal("expired diagnostic appeared in the request list", err)
+	}
+	for _, formed := range []bool{false, true} {
+		response, err := service.GetRunModelInputs(ctx, owner, query.ModelInputFilter{RunRef: runRef, RequestRef: expired, Formed: formed})
+		if !errors.Is(err, errs.ErrNotFound) || response.Selected != nil || len(response.Part) != 0 {
+			t.Fatalf("expired input returned before cleanup (formed=%t): %v", formed, err)
+		}
+	}
+	for range 2 {
+		if err := repository.CleanupExpiredModelInputSnapshots(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var current, stale int
+		if err := repository.pool.QueryRow(ctx, queryInputRetentionCounts, runRef, diagnosticFixtureRequestRef, expired).Scan(&current, &stale); err != nil || current != 2 || stale != 0 {
+			t.Fatalf("cleanup kept %d active and %d expired diagnostic parts: %v", current, stale, err)
 		}
 	}
 }

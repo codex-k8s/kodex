@@ -173,7 +173,7 @@ class BackupTest(unittest.TestCase):
         versions = [
             20261218000200, 20261222000100, 20261222000200, 20261222000300,
             20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100, 20261224000100, 20261224000200,
-            20261228000100, 20261228000200, 20261228000250, 20261228000300, 20261228000400, 20261229000100, 20261229000200, 20261230000100, 20261230000200, 20261230000300, 20261230000400,
+            20261228000100, 20261228000200, 20261228000250, 20261228000300, 20261228000400, 20261229000100, 20261229000200, 20261230000100, 20261230000200, 20261230000300, 20261230000400, 20261230000500,
         ]
         old, private, *_, predecessor, new = versions
         for changes in [
@@ -218,6 +218,15 @@ class BackupTest(unittest.TestCase):
         ) as query:
             with self.assertRaises(wizard.Rejected):
                 rehearsal.trial(query)
+        # Отсутствие эталона блокирует пробу до отправки DDL даже для одной миграции.
+        answers = [proof(predecessor), counts]
+        for missing in (predecessor, new):
+            with self.subTest(missing=missing), patch.dict(rehearsal.upgrade.EXACT_CATALOG_PROOFS):
+                del rehearsal.upgrade.EXACT_CATALOG_PROOFS[missing]
+                with patch.object(rehearsal, 'docker', side_effect=answers) as query:
+                    with self.assertRaises(wizard.Rejected):
+                        rehearsal.trial(query)
+                    self.assertLessEqual(query.call_count, 2)
         changed = (*rehearsal.MIGRATIONS[:-1], (new, rehearsal.MIGRATIONS[-1][1], '0' * 64))
         with patch.object(rehearsal, 'MIGRATIONS', changed), patch.object(
             rehearsal, 'docker', side_effect=[proof(predecessor), counts]

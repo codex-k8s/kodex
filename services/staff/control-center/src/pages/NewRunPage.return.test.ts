@@ -37,12 +37,19 @@ vi.mock("@/features/telegram-notifications/mattermost-api", () => ({
 }));
 
 interface FormState {
-  form: { task: string; targetRef: string };
+  form: { task: string; title: string; targetRef: string };
+  selectedArtifactItems: Ref<{ ref: string }[]>;
+  inputContext(): string;
+  setSessionMode(mode: "NEW" | "CONTINUE"): void;
+  selectSession(run: Run): void;
   attachmentComposer: Ref<{ finalize(): Promise<string>; clear(): void }>;
   attachmentState: Ref<{ folderMap?: string; count: number }>;
   folderTask: Ref<string | undefined>;
   imageReviewRequired: Ref<boolean>;
-  attachmentEligibility: Ref<{ eligible: boolean } | undefined>;
+  modelChoice: Ref<string>;
+  attachmentEligibility: Ref<
+    { eligible: boolean; modelChoices?: { ref: string }[] } | undefined
+  >;
   canSubmit: Ref<boolean>;
   submit(): Promise<void>;
 }
@@ -60,6 +67,9 @@ it.each([
   "unknown",
   "stale",
   "folder",
+  "model-choice",
+  "retry-model-with-file",
+  "continuation-drafts",
   "folder-revoked",
   "folder-stale",
   "folder-missing",
@@ -115,7 +125,9 @@ it.each([
       ],
     });
     const path =
-      "/projects/prj_fixture/runs/new?chat=1&targetType=AGENT&targetRef=agt_fixture";
+      change === "continuation-drafts"
+        ? "/projects/prj_fixture/runs/new?targetType=AGENT&targetRef=agt_fixture"
+        : "/projects/prj_fixture/runs/new?chat=1&targetType=AGENT&targetRef=agt_fixture";
     await router.push(path);
     let form!: FormState;
     const mount = () => {
@@ -147,6 +159,50 @@ it.each([
     };
     const before = mount();
     form.form.task = "Черновик до входа";
+    const model = "choice_" + "1".repeat(64);
+    const attachment = {
+      finalize: () => Promise.resolve("aset_final"),
+      clear: vi.fn(),
+    };
+    const resume = vi.spyOn(platform, "continueSession");
+    const previous = { ref: "run_first", sessionRef: "ses_first" } as Run;
+    const second = { ref: "run_second", sessionRef: "ses_second" } as Run;
+    if (change === "continuation-drafts") {
+      await vi.waitFor(() => expect(form.canSubmit.value).toBe(true));
+      checkEligibility.mockResolvedValue({
+        eligible: true,
+        modelChoices: [{ ref: model }],
+      });
+      form.form.title = "Новая работа";
+      form.setSessionMode("CONTINUE");
+      form.selectSession(previous);
+      expect(form.form.title).toBe("");
+      expect(form.form.task).toBe("");
+      form.form.task = "Продолжение первой работы";
+      form.modelChoice.value = model;
+      await vi.waitFor(() => expect(form.canSubmit.value).toBe(true));
+      resume.mockRejectedValueOnce(new Error("Lost response"));
+      await form.submit();
+      expect(resume).toHaveBeenCalledOnce();
+      expect(resume.mock.calls[0]?.[2]).toBeTruthy();
+    }
+    if (change === "retry-model-with-file") {
+      await vi.waitFor(() => expect(form.canSubmit.value).toBe(true));
+      const eligibility = { eligible: true, modelChoices: [{ ref: model }] };
+      checkEligibility.mockResolvedValue(eligibility);
+      form.attachmentEligibility.value = eligibility;
+      form.modelChoice.value = model;
+      form.attachmentComposer.value = attachment;
+      launch.mockRejectedValueOnce(new Error("Lost response"));
+      await form.submit();
+      expect(launch).toHaveBeenCalledOnce();
+      expect(launch.mock.calls[0]?.[0]).toMatchObject({
+        modelChoiceRef: model,
+        attachmentSetRef: "aset_final",
+      });
+      expect(launch.mock.calls[0]?.[1]).toBeTruthy();
+      expect(attachment.clear).not.toHaveBeenCalled();
+    }
     recordLoginReturnPath(storage, {
       state: "fresh",
       path: path + "&code=ignored",
@@ -164,7 +220,77 @@ it.each([
     try {
       await vi.waitFor(() => expect(form.canSubmit.value).toBe(true));
       expect(form.form.task).toBe("Черновик до входа");
+      if (change === "continuation-drafts") {
+        expect(form.form.title).toBe("Новая работа");
+        expect(form.modelChoice.value).toBe("");
+        expect(launch).not.toHaveBeenCalled();
+        expect(resume).toHaveBeenCalledOnce();
+        form.setSessionMode("CONTINUE");
+        form.selectSession(second);
+        expect(form.form.task).toBe("");
+        expect(form.modelChoice.value).toBe("");
+        form.form.task = "Продолжение второй работы";
+        resume.mockRejectedValueOnce(new Error("Lost response"));
+        await form.submit();
+        expect(resume.mock.calls[1]?.[0]).toBe(second.sessionRef);
+        expect(resume.mock.calls[1]?.[2]).not.toBe(resume.mock.calls[0]?.[2]);
+        form.attachmentComposer.value = attachment;
+        const secondInput = form.inputContext();
+        form.selectedArtifactItems.value = [{ ref: "art_second" }];
+        form.selectSession(previous);
+        expect(form.inputContext()).not.toBe(secondInput);
+        expect(attachment.clear).not.toHaveBeenCalled();
+        expect(form.selectedArtifactItems.value).toEqual([]);
+        form.attachmentComposer.value = {
+          finalize: () => Promise.resolve(""),
+          clear: vi.fn(),
+        };
+        expect(form.form.task).toBe("Продолжение первой работы");
+        expect(form.modelChoice.value).toBe(model);
+        await vi.waitFor(() => expect(form.canSubmit.value).toBe(true));
+        const delayed = createDeferred<Run>();
+        resume.mockReturnValueOnce(delayed.promise);
+        const retry = form.submit();
+        await vi.waitFor(() => expect(resume).toHaveBeenCalledTimes(3));
+        expect(resume.mock.calls[2]).toEqual(resume.mock.calls[0]);
+        form.setSessionMode("NEW");
+        delayed.resolve(previous);
+        await retry;
+        expect(router.currentRoute.value.name).toBe("new-run");
+        expect(form.form.task).toBe("Черновик до входа");
+        expect(form.form.title).toBe("Новая работа");
+        return;
+      }
+      if (change === "retry-model-with-file") {
+        expect(form.modelChoice.value).toBe(model);
+        expect(launch).toHaveBeenCalledOnce();
+        form.attachmentComposer.value = attachment;
+        await form.submit();
+        expect(launch).toHaveBeenCalledTimes(2);
+        expect(launch.mock.calls[1]).toEqual(launch.mock.calls[0]);
+        expect(attachment.clear).toHaveBeenCalledOnce();
+        expect(form.modelChoice.value).toBe("");
+        expect(form.form.task).toBe("");
+        return;
+      }
       expect(launch).not.toHaveBeenCalled();
+      if (change === "model-choice") {
+        const ref = "choice_" + "1".repeat(64);
+        form.attachmentEligibility.value = {
+          eligible: false,
+          modelChoices: [{ ref }],
+        };
+        form.modelChoice.value = "unavailable";
+        await form.submit();
+        expect(launch).not.toHaveBeenCalled();
+        form.modelChoice.value = ref;
+        await form.submit();
+        expect(launch).toHaveBeenCalledOnce();
+        expect(launch.mock.calls[0]?.[0]).toMatchObject({
+          modelChoiceRef: ref,
+        });
+        return;
+      }
       if (change.startsWith("folder")) {
         await vi.waitFor(() =>
           expect(form.folderTask.value).toBe("Черновик до входа"),

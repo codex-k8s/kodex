@@ -4,7 +4,7 @@ SELECT run.ref, run.version, session.id::text, session.ref, project.id::text, pr
 FROM control_plane.runs run
 JOIN control_plane.sessions session ON session.id = run.session_id
 JOIN control_plane.projects project ON project.id = session.project_id
-JOIN control_plane.provider_accounts account ON account.id = session.provider_account_id
+JOIN control_plane.provider_accounts account ON account.id = COALESCE((SELECT provider_account_id FROM control_plane.session_model_binding(session.organization_id,session.id)), session.provider_account_id)
 WHERE run.organization_id = @organization_id::uuid AND run.ref = ANY(@run_refs::text[])
   AND session.state = 'ACTIVE'
   AND NOT control_plane.session_workspace_snapshot_failed(session.organization_id, session.project_id, session.id)

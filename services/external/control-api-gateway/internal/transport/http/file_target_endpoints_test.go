@@ -85,3 +85,35 @@ func TestRunAttachmentEligibilityHTTPChecksExactTarget(t *testing.T) {
 		})
 	}
 }
+
+// TestModelChoicesPreserveAgentScope checks that a file refusal does not erase the agent's allowed
+// models, while an ambiguous current selection or an account identifier cannot cross the gateway.
+// TestModelChoicesPreserveAgentScope сохраняет доступные модели при запрете вложений и отклоняет
+// двусмысленную текущую модель или идентификатор аккаунта вместо ссылки выбора.
+func TestModelChoicesPreserveAgentScope(t *testing.T) {
+	one := &cp.RunModelChoice{Ref: "choice_" + strings.Repeat("a", 64), Provider: "opencode-primary", Model: "provider/model-1", Current: true}
+	two := &cp.RunModelChoice{Ref: "choice_" + strings.Repeat("b", 64), Provider: "opencode-primary", Model: "provider/model-2"}
+	view := &cp.GetRunAttachmentEligibilityResponse{ProjectRef: "prj_fixture01", Target: targetProto("AGENT", "agt_fixture01"),
+		RunRef: "run_fixture01", RunVersion: 2, Reason: cp.RunAttachmentEligibilityReason_RUN_ATTACHMENT_ELIGIBILITY_REASON_AGENT_CAPABILITY_REQUIRED,
+		Digest: strings.Repeat("a", 64), EvaluatedAt: timestamppb.New(time.Unix(1000, 0)), ModelChoices: []*cp.RunModelChoice{one, two}}
+	read := func() bool {
+		result, ok := runAttachmentEligibilityView(view, "prj_fixture01", "AGENT", "agt_fixture01", view.RunRef)
+		return ok && result.ModelChoices != nil && len(*result.ModelChoices) == 2 && !result.Eligible
+	}
+	if !read() {
+		t.Fatal("unrelated attachment refusal hid model choices")
+	}
+	two.Current = true
+	if read() {
+		t.Fatal("ambiguous model choice")
+	}
+	two.Current = false
+	two.Ref = one.Ref
+	if read() {
+		t.Fatal("duplicate choice")
+	}
+	two.Ref = "pacc_fixture01"
+	if read() {
+		t.Fatal("account leaked instead of an opaque choice")
+	}
+}

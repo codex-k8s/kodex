@@ -75,6 +75,7 @@ import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { runPath } from "@/shared/routes";
 import { idempotencyKey } from "@/shared/api/mutation";
 import { tabOwnerKey, tabString, useTabValue } from "@/shared/lib/tab-state";
+import RunModelSelector from "@/features/new-run/components/RunModelSelector.vue";
 import ChatComposer from "@/shared/ui/ChatComposer.vue";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import AsyncState from "@/shared/ui/AsyncState.vue";
@@ -125,23 +126,36 @@ const launchContext = () =>
     route.query.targetRef,
     chatLaunch.value,
   ]);
+const sessionMode = ref<"NEW" | "CONTINUE">("NEW");
+const selectedSession = ref<Run>();
+// Новый запуск сохраняет прежний ключ, по которому чат передаёт черновик.
+// Текст и ключ повтора продолжения восстанавливаем только для выбранного запуска.
+const draftContext = () =>
+  sessionMode.value === "NEW"
+    ? launchContext()
+    : JSON.stringify([
+        launchContext(),
+        sessionMode.value,
+        selectedSession.value?.sessionRef,
+        selectedSession.value?.ref,
+      ]);
 const draftTask = useTabValue(
   launchOwner,
-  launchContext,
+  draftContext,
   "launch-task",
   "",
   tabString,
 );
 const draftTitle = useTabValue(
   launchOwner,
-  launchContext,
+  draftContext,
   "launch-title",
   "",
   tabString,
 );
 const launchReceipt = useTabValue(
   launchOwner,
-  launchContext,
+  draftContext,
   "launch-intent",
   { input: "", key: "" },
   (value) => {
@@ -297,9 +311,7 @@ const canManageNotifications = computed(
 );
 const busy = ref(false);
 const problem = ref<AppProblem>();
-const sessionMode = ref<"NEW" | "CONTINUE">("NEW");
 const selectedArtifactItems = ref<Artifact[]>([]);
-const selectedSession = ref<Run>();
 const attachmentComposer = ref<AttachmentComposerHandle>();
 const attachmentHeading = ref<HTMLElement>();
 const chatMessageField = ref<{ focus: () => void }>();
@@ -498,6 +510,15 @@ const attachmentPurpose = computed<AttachmentSetPurpose>(() => {
   if (sessionMode.value === "CONTINUE") return "SESSION_TURN";
   return form.targetType === "WORKFLOW" ? "WORKFLOW_INPUT" : "RUN_INPUT";
 });
+const inputContext = () =>
+  JSON.stringify([draftContext(), form.targetType, form.targetRef]);
+const modelChoice = useTabValue(
+  launchOwner,
+  inputContext,
+  "launch-model-choice",
+  "",
+  tabString,
+);
 const attachmentEligibility = ref<RunAttachmentEligibility>();
 const attachmentEligibilityBusy = ref(false);
 const attachmentEligibilityProblem = ref<AppProblem>();
@@ -614,6 +635,10 @@ const workflowInputValid = computed(() => {
 const canSubmit = computed(
   () =>
     Boolean(canLaunch.value) &&
+    (!modelChoice.value ||
+      attachmentEligibility.value?.modelChoices?.some(
+        (item) => item.ref === modelChoice.value,
+      ) === true) &&
     !savedNotificationChoiceUnavailable.value &&
     realtime.platformState.state === "live" &&
     Boolean(selectedTarget.value) &&
@@ -710,6 +735,14 @@ function clearInputFiles(): void {
   filePickerOpen.value = false;
 }
 
+// Для другой цели создаётся отдельный загрузчик с ключом черновика.
+// При размонтировании он очищает локальные данные, сохраняя ссылки во вкладке.
+function detachInputFiles(): void {
+  selectedArtifactItems.value = [];
+  filePickerOpen.value = false;
+}
+watch(inputContext, detachInputFiles, { flush: "sync" });
+
 async function removeUnavailableInputFiles(): Promise<void> {
   clearInputFiles();
   await nextTick();
@@ -718,8 +751,7 @@ async function removeUnavailableInputFiles(): Promise<void> {
 }
 
 function resetTargetContext(): void {
-  if (!chatLaunch.value) clearInputFiles();
-  else selectedArtifactItems.value = [];
+  detachInputFiles();
   selectedSession.value = undefined;
   sessionMode.value = "NEW";
   form.sessionRef = "";
@@ -819,13 +851,16 @@ async function submit(): Promise<void> {
     return;
   const generation = loadGeneration;
   const imageContext = imageContextVersion;
+  const modelChoiceRef = modelChoice.value;
   const anchor = launchContext();
+  const draft = draftContext();
   const owner = launchOwner();
-  const current = () =>
+  const samePage = () =>
     generation === loadGeneration &&
     anchor === launchContext() &&
     !!owner &&
     owner === launchOwner();
+  const current = () => samePage() && draft === draftContext();
   const exactProject = projectRef.value;
   const targetType = form.targetType;
   const targetRef = form.targetRef;
@@ -866,6 +901,7 @@ async function submit(): Promise<void> {
           imageContext !== imageContextVersion)) ||
       (attachmentSetRef && !targetSupportsFiles.value) ||
       savedNotificationChoiceUnavailable.value ||
+      modelChoiceRef !== modelChoice.value ||
       targetRef !== form.targetRef ||
       targetType !== form.targetType
     )
@@ -875,6 +911,7 @@ async function submit(): Promise<void> {
       selectedNotificationRefs.value,
     );
     const attachmentsAndNotifications = {
+      ...(modelChoiceRef ? { modelChoiceRef } : {}),
       ...(attachmentSetRef ? { attachmentSetRef } : {}),
       ...(notificationSelection ? { notificationSelection } : {}),
     };
@@ -905,6 +942,11 @@ async function submit(): Promise<void> {
       : await platform.launch(submission, key);
     if (!current()) return;
     clearInputFiles();
+    if (
+      imageContext === imageContextVersion &&
+      modelChoice.value === modelChoiceRef
+    )
+      modelChoice.value = "";
     launchReceipt.value = { input: "", key: "" };
     if (form.title.trim() === title) form.title = "";
     if (form.task.trim() === authorText) form.task = "";
@@ -917,11 +959,13 @@ async function submit(): Promise<void> {
   } catch (error) {
     if (current()) {
       const failure = asProblem(error);
+      if (modelChoiceRef && failure.status === 409)
+        attachmentEligibilityReload.value++;
       if (!requiresImageReview(failure) || imageContext === imageContextVersion)
         problem.value = failure;
     }
   } finally {
-    if (current()) busy.value = false;
+    if (samePage()) busy.value = false;
   }
 }
 
@@ -1407,6 +1451,13 @@ watch(
                 </div>
               </section>
 
+              <RunModelSelector
+                v-if="!chatLaunch"
+                v-model="modelChoice"
+                :choices="attachmentEligibility?.modelChoices"
+                :disabled="busy || attachmentEligibilityBusy"
+                :continuation="sessionMode === 'CONTINUE'"
+              />
               <section
                 v-if="!chatLaunch"
                 class="panel new-run-section new-run-section--notifications"
@@ -1515,7 +1566,9 @@ watch(
               <AttachmentComposer
                 v-show="targetSupportsFiles"
                 ref="attachmentComposer"
-                :key="launchContext()"
+                :key="inputContext()"
+                :draft-owner="launchOwner()"
+                :draft-context="inputContext()"
                 :purpose="attachmentPurpose"
                 :project-ref="projectRef"
                 :external-selections="attachmentSelections"
@@ -1708,6 +1761,12 @@ watch(
             send-type="submit"
           >
             <template #context>
+              <RunModelSelector
+                v-model="modelChoice"
+                :choices="attachmentEligibility?.modelChoices"
+                :disabled="busy || attachmentEligibilityBusy"
+                :continuation="sessionMode === 'CONTINUE'"
+              />
               <NewRunNotificationChannels
                 v-if="notificationChannels?.length"
                 :key="launchContext()"

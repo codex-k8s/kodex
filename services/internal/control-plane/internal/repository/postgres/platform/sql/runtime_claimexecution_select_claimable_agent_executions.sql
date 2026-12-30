@@ -630,8 +630,10 @@ LEFT JOIN control_plane.session_storage session_storage ON session_storage.sessi
 LEFT JOIN control_plane.session_workspace_storage workspace_storage ON workspace_storage.session_id=s.id
     AND workspace_storage.organization_id=r.organization_id AND workspace_storage.project_id=r.project_id
     AND workspace_storage.agent_id=n.agent_id
+LEFT JOIN control_plane.session_turns t ON t.id = n.turn_id
+LEFT JOIN LATERAL control_plane.session_model_binding(s.organization_id,s.id,COALESCE(t.turn_number,1)) route_pin ON true
 JOIN control_plane.provider_accounts pa
-  ON pa.id = s.provider_account_id
+  ON pa.id = COALESCE(route_pin.provider_account_id, s.provider_account_id)
  AND pa.organization_id = r.organization_id
  AND pa.state = 'AUTHORIZED'
  AND pa.enabled
@@ -656,9 +658,15 @@ JOIN control_plane.agent_runtime_config_versions runtime_config ON runtime_confi
 JOIN control_plane.provider_account_policy_versions provider_policy ON provider_policy.id = runtime_config.provider_account_policy_id
  AND (provider_policy.mode = 'PERSONAL') = (pa.personal_owner_subject_id IS NOT NULL)
 LEFT JOIN LATERAL (
-    SELECT candidate->>'runtimeProfileRef' AS profile, candidate->>'providerDefinitionKey' AS provider, candidate->>'model' AS model
+    SELECT route_pin.fixed_profile AS profile, pa.definition_key AS provider, route_pin.fixed_model AS model
+    WHERE route_pin.fixed_model IS NOT NULL
+    UNION ALL
+    SELECT candidate->>'runtimeProfileRef', candidate->>'providerDefinitionKey', candidate->>'model'
     FROM jsonb_array_elements(provider_policy.account_candidates) candidate
-    WHERE candidate->>'accountRef'=pa.ref AND candidate ? 'runtimeProfileRef'
+    WHERE route_pin.fixed_model IS NULL AND candidate->>'accountRef'=pa.ref AND candidate ? 'runtimeProfileRef'
+      AND candidate->>'selectionMode' IS DISTINCT FROM 'MANUAL'
+      AND provider_policy.account_candidates->0->>'accountRef'<>pa.ref
+    LIMIT 1
 ) provider_route ON true
 JOIN control_plane.agent_config_overlay_versions config_overlay ON config_overlay.id = a.current_config_overlay_id AND config_overlay.state = 'PUBLISHED'
 JOIN control_plane.agent_runtime_environment_bindings environment_binding ON environment_binding.agent_id = a.id
@@ -709,7 +717,6 @@ JOIN LATERAL (
     LIMIT 1
 ) iv ON true
 LEFT JOIN control_plane.assistant_runtime ar ON ar.agent_id = a.id
-LEFT JOIN control_plane.session_turns t ON t.id = n.turn_id
 LEFT JOIN control_plane.attachment_sets input_attachment_set
   ON input_attachment_set.id = COALESCE(t.attachment_set_id, root.input_attachment_set_id)
 LEFT JOIN LATERAL (

@@ -8116,6 +8116,42 @@ func (e ProviderAccountBlockerKind) Valid() bool {
 	}
 }
 
+// Defines values for ProviderAccountCandidateSelectionMode.
+const (
+	ProviderAccountCandidateSelectionModeBOTH   ProviderAccountCandidateSelectionMode = "BOTH"
+	ProviderAccountCandidateSelectionModeMANUAL ProviderAccountCandidateSelectionMode = "MANUAL"
+)
+
+// Valid indicates whether the value is a known member of the ProviderAccountCandidateSelectionMode enum.
+func (e ProviderAccountCandidateSelectionMode) Valid() bool {
+	switch e {
+	case ProviderAccountCandidateSelectionModeBOTH:
+		return true
+	case ProviderAccountCandidateSelectionModeMANUAL:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderAccountCandidateInputSelectionMode.
+const (
+	ProviderAccountCandidateInputSelectionModeBOTH   ProviderAccountCandidateInputSelectionMode = "BOTH"
+	ProviderAccountCandidateInputSelectionModeMANUAL ProviderAccountCandidateInputSelectionMode = "MANUAL"
+)
+
+// Valid indicates whether the value is a known member of the ProviderAccountCandidateInputSelectionMode enum.
+func (e ProviderAccountCandidateInputSelectionMode) Valid() bool {
+	switch e {
+	case ProviderAccountCandidateInputSelectionModeBOTH:
+		return true
+	case ProviderAccountCandidateInputSelectionModeMANUAL:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProviderAccountDeletionSafeReason.
 const (
 	ACCOUNTDELETED              ProviderAccountDeletionSafeReason = "ACCOUNT_DELETED"
@@ -10636,6 +10672,7 @@ const (
 	RuntimeModelSelectionReasonPERSONAL           RuntimeModelSelectionReason = "PERSONAL"
 	RuntimeModelSelectionReasonPRIMARY            RuntimeModelSelectionReason = "PRIMARY"
 	RuntimeModelSelectionReasonPRIMARYUNAVAILABLE RuntimeModelSelectionReason = "PRIMARY_UNAVAILABLE"
+	RuntimeModelSelectionReasonUSERCHOICE         RuntimeModelSelectionReason = "USER_CHOICE"
 	RuntimeModelSelectionReasonWEIGHTED           RuntimeModelSelectionReason = "WEIGHTED"
 )
 
@@ -10649,6 +10686,8 @@ func (e RuntimeModelSelectionReason) Valid() bool {
 	case RuntimeModelSelectionReasonPRIMARY:
 		return true
 	case RuntimeModelSelectionReasonPRIMARYUNAVAILABLE:
+		return true
+	case RuntimeModelSelectionReasonUSERCHOICE:
 		return true
 	case RuntimeModelSelectionReasonWEIGHTED:
 		return true
@@ -20031,15 +20070,19 @@ type ProviderAccountBlockerPage struct {
 
 // ProviderAccountCandidate defines model for ProviderAccountCandidate.
 type ProviderAccountCandidate struct {
-	AccountRef             OpaqueRef  `json:"accountRef"`
-	CatalogDigest          *string    `json:"catalogDigest,omitempty"`
-	CatalogRevision        *string    `json:"catalogRevision,omitempty"`
-	DefaultReasoningEffort string     `json:"defaultReasoningEffort"`
-	Model                  *string    `json:"model,omitempty"`
-	ProviderDefinitionKey  *string    `json:"providerDefinitionKey,omitempty"`
-	RuntimeProfileRef      *OpaqueRef `json:"runtimeProfileRef,omitempty"`
-	Weight                 int        `json:"weight"`
+	AccountRef             OpaqueRef                              `json:"accountRef"`
+	CatalogDigest          *string                                `json:"catalogDigest,omitempty"`
+	CatalogRevision        *string                                `json:"catalogRevision,omitempty"`
+	DefaultReasoningEffort string                                 `json:"defaultReasoningEffort"`
+	Model                  *string                                `json:"model,omitempty"`
+	ProviderDefinitionKey  *string                                `json:"providerDefinitionKey,omitempty"`
+	RuntimeProfileRef      *OpaqueRef                             `json:"runtimeProfileRef,omitempty"`
+	SelectionMode          *ProviderAccountCandidateSelectionMode `json:"selectionMode,omitempty"`
+	Weight                 int                                    `json:"weight"`
 }
+
+// ProviderAccountCandidateSelectionMode defines model for ProviderAccountCandidate.SelectionMode.
+type ProviderAccountCandidateSelectionMode string
 
 // ProviderAccountCandidateInput defines model for ProviderAccountCandidateInput.
 type ProviderAccountCandidateInput struct {
@@ -20051,10 +20094,14 @@ type ProviderAccountCandidateInput struct {
 	Model                 *string `json:"model,omitempty"`
 	ProviderDefinitionKey string  `json:"providerDefinitionKey"`
 
-	// RuntimeProfileRef Отдельный профиль второго аккаунта в политике FIXED.
-	RuntimeProfileRef *OpaqueRef `json:"runtimeProfileRef,omitempty"`
-	Weight            int        `json:"weight"`
+	// RuntimeProfileRef Профиль дополнительной модели в политике FIXED.
+	RuntimeProfileRef *OpaqueRef                                  `json:"runtimeProfileRef,omitempty"`
+	SelectionMode     *ProviderAccountCandidateInputSelectionMode `json:"selectionMode,omitempty"`
+	Weight            int                                         `json:"weight"`
 }
+
+// ProviderAccountCandidateInputSelectionMode defines model for ProviderAccountCandidateInput.SelectionMode.
+type ProviderAccountCandidateInputSelectionMode string
 
 // ProviderAccountConcurrencyInput defines model for ProviderAccountConcurrencyInput.
 type ProviderAccountConcurrencyInput struct {
@@ -21153,6 +21200,7 @@ type RunAttachmentEligibility struct {
 	Digest             string                             `json:"digest"`
 	Eligible           bool                               `json:"eligible"`
 	EvaluatedAt        Timestamp                          `json:"evaluatedAt"`
+	ModelChoices       *[]RunModelChoice                  `json:"modelChoices,omitempty"`
 	ProjectRef         OpaqueRef                          `json:"projectRef"`
 	Reason             RunAttachmentEligibilityReason     `json:"reason"`
 	RunRef             *OpaqueRef                         `json:"runRef,omitempty"`
@@ -21331,6 +21379,7 @@ type RunInput struct {
 	// ExpectedWorkflowRevisionRef Опубликованная редакция схемы, показанная человеку при запуске Процесса.
 	ExpectedWorkflowRevisionRef *OpaqueRef                `json:"expectedWorkflowRevisionRef,omitempty"`
 	Input                       *map[string]interface{}   `json:"input,omitempty"`
+	ModelChoiceRef              *string                   `json:"modelChoiceRef,omitempty"`
 	NotificationSelection       *RunNotificationSelection `json:"notificationSelection,omitempty"`
 	ProjectRef                  OpaqueRef                 `json:"projectRef"`
 	SessionRef                  *OpaqueRef                `json:"sessionRef,omitempty"`
@@ -21354,6 +21403,14 @@ type RunMessage struct {
 
 // RunMessagePhase defines model for RunMessage.Phase.
 type RunMessagePhase string
+
+// RunModelChoice defines model for RunModelChoice.
+type RunModelChoice struct {
+	Current  bool   `json:"current"`
+	Model    string `json:"model"`
+	Provider string `json:"provider"`
+	Ref      string `json:"ref"`
+}
 
 // RunNode defines model for RunNode.
 type RunNode struct {
@@ -23200,6 +23257,7 @@ type TrashedProjectPage struct {
 // TurnInput defines model for TurnInput.
 type TurnInput struct {
 	AttachmentSetRef      *OpaqueRef                `json:"attachmentSetRef,omitempty"`
+	ModelChoiceRef        *string                   `json:"modelChoiceRef,omitempty"`
 	NodeRef               *OpaqueRef                `json:"nodeRef,omitempty"`
 	NotificationSelection *RunNotificationSelection `json:"notificationSelection,omitempty"`
 	RunRef                OpaqueRef                 `json:"runRef"`

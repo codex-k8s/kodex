@@ -6,6 +6,11 @@ import { useRoute } from "vue-router";
 import { usePlatformStore } from "@/features/platform/store";
 
 import CodeEditorSurface from "@/features/agents/detail/CodeEditorSurface.vue";
+import {
+  localOptionPage,
+  runtimeProfileOptions,
+  selectedOrUnavailable,
+} from "./runtime-options";
 import AgentAlternativeModelAccount from "./AgentAlternativeModelAccount.vue";
 import OverlayExecutionPreferences from "./OverlayExecutionPreferences.vue";
 import OverlayHistoryPanel from "./OverlayHistoryPanel.vue";
@@ -92,6 +97,14 @@ const managesSharedAccounts = computed(() =>
 const serverMessage = useServerMessage();
 const copy = computed(() => agentDetailCopy(locale.value));
 const view = ref<AgentRuntimeConfigurationView>();
+const canEditRuntime = computed(
+  () =>
+    props.canEdit &&
+    (managesSharedAccounts.value ||
+      !view.value?.configuration.providerPolicy.accountCandidates.some(
+        (candidate) => candidate.selectionMode !== undefined,
+      )),
+);
 const runtimes = ref<RuntimeSelection[]>([]);
 const loading = ref(false);
 const busy = ref(false);
@@ -111,22 +124,28 @@ const form = reactive<RuntimeForm>({
   providerPolicyMode: "FIXED",
   providerAccounts: [],
 });
-const alternative = ref<RuntimeForm>();
-const alternativeCandidate = ref<ProviderAccountCandidateInput>();
-const alternativeAccountDuplicate = computed(() =>
-  Boolean(
-    alternative.value?.providerAccounts.some((account) =>
-      form.providerAccounts.some(
-        (primary) => primary.accountRef === account.accountRef,
-      ),
+type ExtraRoute = {
+  key: number;
+  form: RuntimeForm;
+  mode: "AUTO" | "BOTH" | "MANUAL";
+  candidate?: ProviderAccountCandidateInput;
+};
+let routeKey = 0;
+const extras = ref<ExtraRoute[]>([]);
+const primarySelectable = ref(false);
+const alternativeAccountDuplicate = computed(() => {
+  const keys = [form, ...extras.value.map((row) => row.form)].flatMap((route) =>
+    route.providerAccounts.map((account) =>
+      JSON.stringify([account.accountRef, route.model]),
     ),
-  ),
-);
+  );
+  return new Set(keys).size !== keys.length;
+});
 const alternativeReady = computed(
   () =>
     form.providerPolicyMode !== "FIXED" ||
-    !alternative.value ||
-    Boolean(alternativeCandidate.value && !alternativeAccountDuplicate.value),
+    (!alternativeAccountDuplicate.value &&
+      extras.value.every((row) => row.candidate)),
 );
 const providerPolicyModes = [
   "FIXED",
@@ -181,13 +200,8 @@ const providerOptions = computed<AsyncEntityOption[]>(() =>
     };
   }),
 );
-const runtimeOptions = computed<AsyncEntityOption[]>(() =>
-  matchingRuntimes.value.map((runtime) => ({
-    ref: runtime.ref,
-    title: runtime.name,
-    description: `${runtime.provider} · ${runtime.model}`,
-    meta: runtime.revision,
-  })),
+const runtimeOptions = computed(() =>
+  runtimeProfileOptions(matchingRuntimes.value),
 );
 const selectedProviderOption = computed(() =>
   selectedOrUnavailable(
@@ -203,27 +217,57 @@ const selectedRuntimeOption = computed(() =>
     copy.value.runtime.unavailableSelection,
   ),
 );
+function sameRoute(left: RuntimeForm, right: RuntimeForm): boolean {
+  return (
+    left.runtimeProfileRef === right.runtimeProfileRef &&
+    left.model === right.model &&
+    left.providerPolicyMode === right.providerPolicyMode &&
+    left.providerAccounts.length === right.providerAccounts.length &&
+    left.providerAccounts.every(({ accountRef, weight }, index) => {
+      const account = right.providerAccounts[index];
+      return account?.accountRef === accountRef && account.weight === weight;
+    })
+  );
+}
+
 const runtimeDirty = computed(() => {
   const current = view.value?.configuration;
   if (!current) return false;
+  const accounts = current.providerPolicy.accountCandidates;
+  if (
+    !sameRoute(form, {
+      runtimeProfileRef: current.runtimeProfileRef,
+      model: current.model,
+      providerPolicyMode: current.providerPolicy.mode,
+      providerAccounts: accounts.filter((item) => !item.runtimeProfileRef),
+    })
+  )
+    return true;
+  if (form.providerPolicyMode !== "FIXED") return false;
+  const saved = savedAlternatives(accounts);
   return (
-    form.runtimeProfileRef !== current.runtimeProfileRef ||
-    form.model !== current.model ||
-    form.providerPolicyMode !== current.providerPolicy.mode ||
-    JSON.stringify(form.providerAccounts) !==
-      JSON.stringify(
-        runtimeCandidates(
-          current.providerPolicy.accountCandidates.filter(
-            (item) => !item.runtimeProfileRef,
-          ),
-        ),
-      ) ||
-    JSON.stringify(
-      form.providerPolicyMode === "FIXED" ? alternative.value : undefined,
-    ) !==
-      JSON.stringify(savedAlternative(current.providerPolicy.accountCandidates))
+    primarySelectable.value !== (accounts[0]?.selectionMode === "BOTH") ||
+    extras.value.length !== saved.length ||
+    extras.value.some(({ form, mode }, index) => {
+      const route = saved[index];
+      return !route || mode !== route.mode || !sameRoute(form, route.form);
+    })
   );
 });
+function pinsDiffer(
+  saved: ProviderAccountCandidate,
+  latest: Pick<
+    ProviderAccountCandidate,
+    "catalogRevision" | "catalogDigest" | "providerDefinitionKey"
+  >,
+): boolean {
+  return (
+    saved.catalogRevision !== latest.catalogRevision ||
+    saved.catalogDigest !== latest.catalogDigest ||
+    saved.providerDefinitionKey !== latest.providerDefinitionKey
+  );
+}
+
 const catalogPinsChanged = computed(() => {
   const current = view.value?.configuration;
   const selection = modelSelection.value;
@@ -236,17 +280,31 @@ const catalogPinsChanged = computed(() => {
     selection.accounts.length !== form.providerAccounts.length
   )
     return false;
-  return current.providerPolicy.accountCandidates.some((candidate) => {
+  const accounts = current.providerPolicy.accountCandidates;
+  const alternatives = accounts.filter(
+    (item) => item.runtimeProfileRef && item.model,
+  );
+  const primaryChanged = accounts.some((candidate) => {
+    if (candidate.runtimeProfileRef) return false;
     const latest = selection.accounts.find(
       (account) => account.accountRef === candidate.accountRef,
     );
-    return (
-      latest &&
-      (candidate.catalogRevision !== latest.catalogRevision ||
-        candidate.catalogDigest !== latest.catalogDigest ||
-        candidate.providerDefinitionKey !== latest.providerDefinitionKey)
-    );
+    return latest && pinsDiffer(candidate, latest);
   });
+  return (
+    primaryChanged ||
+    extras.value.some(({ candidate }, index) => {
+      const saved = alternatives[index];
+      return (
+        saved &&
+        candidate &&
+        saved.accountRef === candidate.accountRef &&
+        saved.runtimeProfileRef === candidate.runtimeProfileRef &&
+        saved.model === candidate.model &&
+        pinsDiffer(saved, candidate)
+      );
+    })
+  );
 });
 const overlayDirty = computed(
   () =>
@@ -332,7 +390,7 @@ const effortOptions = computed(() =>
 );
 function chooseEffort(event: Event): void {
   if (
-    !props.canEdit ||
+    !canEditRuntime.value ||
     busy.value ||
     !view.value ||
     !(event.target instanceof HTMLSelectElement)
@@ -375,19 +433,23 @@ function notify(state: "APPLIED" | "DRAFT" | "RUNNING" | "FAILED"): void {
   emit("apply-state", state, copy.value.runtime.title, "next-turn");
 }
 
-function savedAlternative(
+function savedAlternatives(
   accounts: readonly ProviderAccountCandidate[],
-): RuntimeForm | undefined {
-  const candidate = accounts.find(
-    (item) => item.runtimeProfileRef && item.model,
-  );
-  if (!candidate?.runtimeProfileRef || !candidate.model) return undefined;
-  return {
-    runtimeProfileRef: candidate.runtimeProfileRef,
-    model: candidate.model,
-    providerPolicyMode: "FIXED",
-    providerAccounts: runtimeCandidates([candidate]),
-  };
+): Pick<ExtraRoute, "form" | "mode">[] {
+  return accounts.flatMap((candidate) => {
+    if (!candidate.runtimeProfileRef || !candidate.model) return [];
+    return [
+      {
+        mode: candidate.selectionMode ?? "AUTO",
+        form: {
+          runtimeProfileRef: candidate.runtimeProfileRef,
+          model: candidate.model,
+          providerPolicyMode: "FIXED",
+          providerAccounts: runtimeCandidates([candidate]),
+        },
+      },
+    ];
+  });
 }
 
 function sync(preserveRuntime = false, preserveOverlay = false): void {
@@ -401,55 +463,16 @@ function sync(preserveRuntime = false, preserveOverlay = false): void {
     form.providerAccounts = runtimeCandidates(
       accounts.filter((item) => !item.runtimeProfileRef),
     );
-    alternative.value = savedAlternative(accounts);
-    alternativeCandidate.value = undefined;
+    primarySelectable.value = accounts[0]?.selectionMode === "BOTH";
+    extras.value = savedAlternatives(accounts).map((route) => ({
+      ...route,
+      key: ++routeKey,
+    }));
   }
   if (!preserveOverlay)
     overlayContent.value =
       value.draftOverlay?.content ?? value.publishedOverlay.content;
   notify(runtimeDirty.value || overlayDirty.value ? "DRAFT" : "APPLIED");
-}
-
-function selectedOrUnavailable(
-  ref: string,
-  options: readonly AsyncEntityOption[],
-  unavailable: string,
-): AsyncEntityOption | undefined {
-  if (!ref) return undefined;
-  return (
-    options.find((item) => item.ref === ref) ?? {
-      ref,
-      title: ref,
-      description: unavailable,
-      disabled: true,
-    }
-  );
-}
-
-function localOptionPage(
-  options: readonly AsyncEntityOption[],
-  query: string,
-  cursor?: string,
-  pageSize = 20,
-): AsyncEntityOptionPage {
-  const normalized = query.trim().toLocaleLowerCase();
-  const filtered = normalized
-    ? options.filter((item) =>
-        [item.title, item.description, item.meta]
-          .filter(Boolean)
-          .some((value) => value?.toLocaleLowerCase().includes(normalized)),
-      )
-    : [...options];
-  const offset = Number.parseInt(cursor ?? "0", 10);
-  const safeOffset = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
-  const items = filtered.slice(safeOffset, safeOffset + pageSize);
-  const nextOffset = safeOffset + items.length;
-  return {
-    items,
-    ...(nextOffset < filtered.length
-      ? { nextPageToken: String(nextOffset) }
-      : {}),
-  };
 }
 
 function loadProviderPage(
@@ -481,7 +504,7 @@ function pickerValue(
 }
 
 function chooseProvider(value: string | null | readonly string[]): void {
-  if (busy.value || !props.canEdit) return;
+  if (busy.value || !canEditRuntime.value) return;
   const provider = pickerValue(value);
   if (!provider) return;
   const previousProvider = selectedProvider.value;
@@ -497,7 +520,7 @@ function chooseProvider(value: string | null | readonly string[]): void {
 }
 
 function chooseModel(value: string | null | readonly string[]): void {
-  if (busy.value || !props.canEdit) return;
+  if (busy.value || !canEditRuntime.value) return;
   const model = pickerValue(value);
   if (!model || !selectedRuntime.value) return;
   form.model = model;
@@ -505,7 +528,7 @@ function chooseModel(value: string | null | readonly string[]): void {
 }
 
 function chooseRuntime(value: string | null | readonly string[]): void {
-  if (busy.value || !props.canEdit) return;
+  if (busy.value || !canEditRuntime.value) return;
   const runtimeRef = pickerValue(value);
   const selected = availableRuntimes.value.find(
     (item) => item.ref === runtimeRef,
@@ -517,7 +540,7 @@ function chooseRuntime(value: string | null | readonly string[]): void {
 }
 
 function chooseProviderPolicy(event: Event): void {
-  if (busy.value || !props.canEdit) return;
+  if (busy.value || !canEditRuntime.value) return;
   const target = event.currentTarget;
   const value = target instanceof HTMLSelectElement ? target.value : undefined;
   if (!value || !isProviderPolicyMode(value)) return;
@@ -526,18 +549,38 @@ function chooseProviderPolicy(event: Event): void {
   notify(runtimeDirty.value ? "DRAFT" : "APPLIED");
 }
 
-function toggleAlternative(): void {
-  if (busy.value || !props.canEdit || form.providerPolicyMode !== "FIXED")
+function addAlternative(): void {
+  if (
+    busy.value ||
+    !canEditRuntime.value ||
+    form.providerPolicyMode !== "FIXED" ||
+    extras.value.length >= 31
+  )
     return;
-  alternative.value = alternative.value
-    ? undefined
-    : {
-        runtimeProfileRef: form.runtimeProfileRef,
-        model: form.model,
-        providerPolicyMode: "FIXED",
-        providerAccounts: [],
-      };
-  alternativeCandidate.value = undefined;
+  extras.value.push({
+    key: ++routeKey,
+    mode: "AUTO",
+    form: {
+      runtimeProfileRef: form.runtimeProfileRef,
+      model: form.model,
+      providerPolicyMode: "FIXED",
+      providerAccounts: [],
+    },
+  });
+  notify("DRAFT");
+}
+
+function editRoute(index: number, offset: -1 | 0 | 1): void {
+  const route = extras.value[index];
+  if (
+    !route ||
+    busy.value ||
+    !canEditRuntime.value ||
+    (offset && !extras.value[index + offset])
+  )
+    return;
+  extras.value.splice(index, 1);
+  if (offset) extras.value.splice(index + offset, 0, route);
   notify(runtimeDirty.value ? "DRAFT" : "APPLIED");
 }
 
@@ -603,7 +646,7 @@ async function saveRuntime(): Promise<void> {
   const current = view.value;
   if (
     !current ||
-    !props.canEdit ||
+    !canEditRuntime.value ||
     (!runtimeDirty.value && !catalogPinsChanged.value) ||
     !runtimeAccountReady.value ||
     !alternativeReady.value
@@ -613,12 +656,17 @@ async function saveRuntime(): Promise<void> {
     const input = personalPolicy.value
       ? { ...form, model: form.model.trim(), providerAccounts: [] }
       : pinnedRuntimeInput(form, modelSelection.value, selectedProvider.value);
-    if (
-      form.providerPolicyMode === "FIXED" &&
-      alternative.value &&
-      alternativeCandidate.value
-    ) {
-      input.providerAccounts.push(alternativeCandidate.value);
+    if (input.providerPolicyMode === "FIXED") {
+      const primary = input.providerAccounts[0];
+      if (primary && primarySelectable.value) primary.selectionMode = "BOTH";
+      for (const route of extras.value) {
+        if (!route.candidate)
+          throw new Error("Missing model catalog selection");
+        input.providerAccounts.push({
+          ...route.candidate,
+          ...(route.mode === "AUTO" ? {} : { selectionMode: route.mode }),
+        });
+      }
     }
     return saveAgentRuntime(props.agentRef, input, current.agentVersion);
   }, "RUNTIME");
@@ -704,7 +752,10 @@ onBeforeUnmount(reset);
             "
           />
         </div>
-        <div v-if="canEdit" class="runtime-panel__selectors">
+        <p v-if="canEdit && !canEditRuntime">
+          {{ $t("runtime.choiceManagedByAdmin") }}
+        </p>
+        <div v-if="canEditRuntime" class="runtime-panel__selectors">
           <label class="field">
             <span>{{ $t("agents.provider") }}</span>
             <AsyncEntityPicker
@@ -713,7 +764,7 @@ onBeforeUnmount(reset);
               :load-page="loadProviderPage"
               :placeholder="copy.runtime.chooseProvider"
               :search-placeholder="copy.runtime.searchProvider"
-              :disabled="!canEdit || busy || providers.length === 0"
+              :disabled="!canEditRuntime || busy || providers.length === 0"
               @update:model-value="chooseProvider"
             />
           </label>
@@ -725,7 +776,7 @@ onBeforeUnmount(reset);
               name="personal-provider-model"
               maxlength="128"
               :aria-label="$t('agents.model')"
-              :disabled="!canEdit || busy"
+              :disabled="!canEditRuntime || busy"
             />
             <ProviderModelSelector
               v-else
@@ -734,7 +785,7 @@ onBeforeUnmount(reset);
               :account-refs="
                 form.providerAccounts.map((account) => account.accountRef)
               "
-              :disabled="!canEdit || busy"
+              :disabled="!canEditRuntime || busy"
               :return-to="route.fullPath"
               @update:model-value="chooseModel"
               @availability-change="modelAvailable = $event"
@@ -750,7 +801,7 @@ onBeforeUnmount(reset);
                 :aria-label="$t('runtimeOverlay.effort')"
                 :value="selectedEffort"
                 :disabled="
-                  !canEdit ||
+                  !canEditRuntime ||
                   busy ||
                   selectedEffort === undefined ||
                   !effortField
@@ -805,7 +856,9 @@ onBeforeUnmount(reset);
               :load-page="loadRuntimePage"
               :placeholder="copy.runtime.chooseProfile"
               :search-placeholder="copy.runtime.searchProfile"
-              :disabled="!canEdit || busy || matchingRuntimes.length === 0"
+              :disabled="
+                !canEditRuntime || busy || matchingRuntimes.length === 0
+              "
               @update:model-value="chooseRuntime"
             />
           </label>
@@ -815,7 +868,7 @@ onBeforeUnmount(reset);
               :id="providerPolicyModeId"
               name="agent-runtime-provider-policy"
               :value="form.providerPolicyMode"
-              :disabled="!canEdit || busy"
+              :disabled="!canEditRuntime || busy"
               @change="chooseProviderPolicy"
             >
               <option
@@ -830,7 +883,7 @@ onBeforeUnmount(reset);
           </label>
         </div>
         <dl class="runtime-panel__summary">
-          <template v-if="!canEdit">
+          <template v-if="!canEditRuntime">
             <div>
               <dt>{{ $t("agents.provider") }}</dt>
               <dd>{{ selectedProvider || $t("common.noData") }}</dd>
@@ -916,7 +969,10 @@ onBeforeUnmount(reset);
             {{ $t("providers.personalTitle") }}
           </RouterLink>
         </section>
-        <section v-else-if="canEdit" class="runtime-panel__account-capability">
+        <section
+          v-else-if="canEditRuntime"
+          class="runtime-panel__account-capability"
+        >
           <div class="runtime-panel__account-heading">
             <div>
               <strong>{{ $t("runtime.accounts") }}</strong>
@@ -958,13 +1014,13 @@ onBeforeUnmount(reset);
             :definition-key="selectedProvider"
             :policy-mode="form.providerPolicyMode"
             :usage-context="providerUsageContext"
-            :disabled="!canEdit || busy"
+            :disabled="!canEditRuntime || busy"
             @eligibility-state-change="providerAccountEligibility = $event"
             @submission-allowed-change="providerSubmissionAllowed = $event"
           />
         </section>
         <section
-          v-if="form.providerPolicyMode === 'FIXED' && canEdit"
+          v-if="form.providerPolicyMode === 'FIXED' && canEditRuntime"
           class="runtime-panel__account-capability"
         >
           <div class="runtime-panel__account-heading">
@@ -972,41 +1028,91 @@ onBeforeUnmount(reset);
               <strong>{{ $t("runtime.alternativeAccount") }}</strong>
               <p>{{ $t("runtime.alternativeAccountHelp") }}</p>
             </div>
-            <button
-              v-if="canEdit"
-              type="button"
-              class="button button--secondary"
-              :disabled="busy"
-              @click="toggleAlternative"
-            >
-              {{
-                $t(
-                  alternative
-                    ? "runtime.removeAlternative"
-                    : "runtime.addAlternative",
-                )
-              }}
-            </button>
           </div>
-          <AgentAlternativeModelAccount
-            v-if="alternative"
-            :model-value="alternative"
-            :agent-ref="agentRef"
-            :runtimes="availableRuntimes"
-            :reasoning-effort="providerUsageContext.reasoningEffort"
-            :disabled="!canEdit || busy"
-            @update:model-value="
-              alternative = $event;
-              alternativeCandidate = undefined;
-              notify('DRAFT');
-            "
-            @candidate-change="alternativeCandidate = $event"
-          />
+          <label v-if="managesSharedAccounts">
+            <input
+              v-model="primarySelectable"
+              type="checkbox"
+              :disabled="busy"
+              @change="notify(runtimeDirty ? 'DRAFT' : 'APPLIED')"
+            />
+            {{ $t("runtime.primarySelectable") }}
+          </label>
+          <fieldset
+            v-for="(row, index) in extras"
+            :key="row.key"
+            class="runtime-panel__account-capability"
+          >
+            <legend>{{ $t("runtime.extraModel") }} {{ index + 1 }}</legend>
+            <div class="runtime-panel__account-heading">
+              <label v-if="managesSharedAccounts" class="field">
+                <span>{{ $t("runtime.selectionMode") }}</span>
+                <select
+                  v-model="row.mode"
+                  :disabled="busy"
+                  @change="notify(runtimeDirty ? 'DRAFT' : 'APPLIED')"
+                >
+                  <option value="AUTO">{{ $t("runtime.fallbackOnly") }}</option>
+                  <option value="BOTH">
+                    {{ $t("runtime.fallbackSelectable") }}
+                  </option>
+                  <option value="MANUAL">{{ $t("runtime.manualOnly") }}</option>
+                </select>
+              </label>
+              <button
+                v-if="extras.length > 1"
+                type="button"
+                class="button button--secondary"
+                :disabled="busy || index === 0"
+                @click="editRoute(index, -1)"
+              >
+                {{ $t("runtime.moveEarlier") }}
+              </button>
+              <button
+                v-if="extras.length > 1"
+                type="button"
+                class="button button--secondary"
+                :disabled="busy || index + 1 === extras.length"
+                @click="editRoute(index, 1)"
+              >
+                {{ $t("runtime.moveLater") }}
+              </button>
+              <button
+                type="button"
+                class="button button--secondary"
+                :disabled="busy"
+                @click="editRoute(index, 0)"
+              >
+                {{ $t("runtime.removeAlternative") }}
+              </button>
+            </div>
+            <AgentAlternativeModelAccount
+              :model-value="row.form"
+              :agent-ref="agentRef"
+              :runtimes="availableRuntimes"
+              :reasoning-effort="providerUsageContext.reasoningEffort"
+              :disabled="!canEditRuntime || busy"
+              @update:model-value="
+                row.form = $event;
+                row.candidate = undefined;
+                notify('DRAFT');
+              "
+              @candidate-change="row.candidate = $event"
+            />
+          </fieldset>
+          <button
+            type="button"
+            class="button button--secondary"
+            :disabled="busy || extras.length >= 31"
+            @click="addAlternative"
+          >
+            {{ $t("runtime.addAlternative") }}
+          </button>
           <p v-if="alternativeAccountDuplicate" role="status">
             {{ $t("runtime.alternativeDistinctAccount") }}
           </p>
         </section>
-        <div v-if="canEdit" class="runtime-panel__actions">
+        <div v-if="canEditRuntime" class="runtime-panel__actions">
           <span v-if="runtimeDirty">{{ $t("states.DRAFT") }}</span>
           <span v-else-if="catalogPinsChanged" role="status">{{
             copy.runtime.catalogChangedHelp

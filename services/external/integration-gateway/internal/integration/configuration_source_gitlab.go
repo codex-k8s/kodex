@@ -135,7 +135,7 @@ func (reader configurationSourceReader) gitLabSourceBlob(ctx context.Context, ba
 // gitLabSourceJSON reads one bounded GitLab JSON response through the shared source boundary and clears raw bytes after typed decoding.
 // RU: gitLabSourceJSON читает один ограниченный GitLab JSON-ответ через общую source-границу и очищает сырые байты после типизированного разбора.
 func (reader configurationSourceReader) gitLabSourceJSON(ctx context.Context, base *url.URL, path string, query url.Values, target any) error {
-	raw, err := reader.get(ctx, reader.adapter.providerHTTPClient, base, path, query, "application/json")
+	raw, err := reader.get(ctx, "GITLAB", base, path, query, "application/json")
 	if err != nil {
 		return err
 	}

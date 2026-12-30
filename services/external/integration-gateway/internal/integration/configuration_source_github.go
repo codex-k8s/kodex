@@ -20,7 +20,7 @@ import (
 func (reader configurationSourceReader) readGitHub(ctx context.Context, configuration map[string]string, work *cp.ManagedConfigurationSourceWork) (ConfigurationSourceResult, error) {
 	base := reader.adapter.githubBaseURL
 	root := "/repos/" + url.PathEscape(configuration["owner"]) + "/" + url.PathEscape(configuration["repository"])
-	raw, err := reader.get(ctx, reader.adapter.githubHTTPClient, base, root+"/commits/"+url.PathEscape(work.GetRefName()), nil, "application/vnd.github.v3.sha")
+	raw, err := reader.get(ctx, "GITHUB", base, root+"/commits/"+url.PathEscape(work.GetRefName()), nil, "application/vnd.github.v3.sha")
 	if err != nil {
 		return ConfigurationSourceResult{}, err
 	}
@@ -140,7 +140,7 @@ func (reader configurationSourceReader) readGitHub(ctx context.Context, configur
 // Unknown object fields remain allowed by json.Unmarshal; subsequent exact provenance checks are still mandatory.
 // RU: json.Unmarshal допускает неизвестные поля объекта; последующие точные provenance-проверки остаются обязательными.
 func (reader configurationSourceReader) githubJSON(ctx context.Context, base *url.URL, path string, query url.Values, target any) error {
-	raw, err := reader.get(ctx, reader.adapter.githubHTTPClient, base, path, query, "application/vnd.github+json")
+	raw, err := reader.get(ctx, "GITHUB", base, path, query, "application/vnd.github+json")
 	if err != nil {
 		return err
 	}

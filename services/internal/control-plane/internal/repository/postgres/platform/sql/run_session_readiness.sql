@@ -6,7 +6,7 @@ SELECT session.ref, COALESCE(storage.state, 'UNTRACKED'), COALESCE(storage.nativ
            JOIN control_plane.provider_credential_revisions credential
              ON credential.id = account.current_credential_revision_id
             AND credential.organization_id = run.organization_id
-           WHERE account.id = session.provider_account_id
+           WHERE account.id = COALESCE((SELECT provider_account_id FROM control_plane.session_model_binding(session.organization_id,session.id)), session.provider_account_id)
              AND account.organization_id = run.organization_id
              AND account.state = 'AUTHORIZED' AND account.enabled
        ),

@@ -41,7 +41,7 @@ const awaitingRead = ref(false);
 const problem = ref<AppProblem>();
 const pending = ref<GitSourceAttempt>();
 type GitOption = AsyncEntityOption & {
-  repositories?: string[];
+  repositoryScope?: ReturnType<typeof gitSourceScope>;
   unavailable?: string;
 };
 const selected = ref<GitOption>();
@@ -65,7 +65,7 @@ const selectedGitHubPackage = computed(
 const selectionIssue = computed(
   () =>
     selected.value?.unavailable ??
-    gitSourceRestriction(selected.value?.repositories, repository.value),
+    gitSourceRestriction(selected.value?.repositoryScope, repository.value),
 );
 function selectPackage(packagePath: string): void {
   if (!usesPreview.value || locked.value || props.disabled) return;
@@ -228,7 +228,7 @@ onBeforeUnmount(() => {
 });
 function connectionOption(item: IntegrationConnection): GitOption {
   const provider = item.definitionKey;
-  const repositories = usesPreview.value ? gitSourceScope(item) : undefined;
+  const repositoryScope = usesPreview.value ? gitSourceScope(item) : undefined;
   let unavailable: string | undefined;
   if (selectedGitHubPackage.value && provider !== "github") {
     unavailable = "gitSource.requiresGitHub";
@@ -246,7 +246,7 @@ function connectionOption(item: IntegrationConnection): GitOption {
     unavailable = "gitSource.connectionUnavailable";
   }
   const issue =
-    unavailable ?? gitSourceRestriction(repositories, repository.value);
+    unavailable ?? gitSourceRestriction(repositoryScope, repository.value);
   return {
     ref: item.ref,
     title: item.name,
@@ -256,7 +256,7 @@ function connectionOption(item: IntegrationConnection): GitOption {
         : provider === "gitlab"
           ? "GitLab"
           : provider,
-    repositories,
+    repositoryScope,
     unavailable,
     disabled: !!issue,
     disabledReason: issue && t(issue),

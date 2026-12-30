@@ -37,6 +37,9 @@ func TestWorkspacePreMainWriterOwnerComponent(t *testing.T) {
 	t.Run("resume_after_timeout_with_documents", func(t *testing.T) {
 		runWorkspaceWriterOwnerComponent(t, false, "restored-documents")
 	})
+	t.Run("resume_after_switching_account", func(t *testing.T) {
+		runWorkspaceWriterOwnerComponent(t, false, workspaceModelSwitch)
+	})
 	t.Run("reject_changed_archive_after_timeout", func(t *testing.T) {
 		runWorkspaceWriterOwnerComponent(t, false, "restored-changed")
 	})
@@ -69,9 +72,15 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		t.Fatal("open workspace owner fixture", err)
 	}
 	defer pool.Close()
-	repository := newConfiguredAssistantComponentRepository(t, pool, "gpt-5")
-	if preMain == "restored-documents" || preMain == "restored-changed" {
-		configureComponentArtifactScanner(t, repository)
+	var repository *Repository
+	restoreDocuments := preMain == "restored-documents" || preMain == "restored-changed" || preMain == workspaceModelSwitch
+	if preMain == workspaceModelSwitch {
+		repository, _ = newTwoRouteProviderFixture(t, ctx, pool, workspaceAlternativeModel)
+	} else {
+		repository = newConfiguredAssistantComponentRepository(t, pool, "gpt-5")
+		if restoreDocuments {
+			configureComponentArtifactScanner(t, repository)
+		}
 	}
 	configuration := repository.roleImages
 	configuration.RoleRuntimeContractRevision = runtimecontract.WorkspaceStorageRuntimeContractRevision
@@ -85,7 +94,17 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 	if err := repository.Ready(ctx); err != nil {
 		t.Fatal("workspace owner schema is not ready", err)
 	}
-	seedObservedCatalogFixture(t, ctx, repository)
+	if preMain == workspaceModelSwitch {
+		seedObservedCatalogFixture(t, ctx, repository, func(observation *port.ProviderModelCatalogObservation) {
+			model := repository.defaultRuntimeModel
+			if observation.AccountRef == workspaceAlternativeAccount {
+				model = workspaceAlternativeModel
+			}
+			observation.Models = []port.ProviderModelCatalogRecord{{ID: model}}
+		})
+	} else {
+		seedObservedCatalogFixture(t, ctx, repository)
+	}
 	service, err := platformservice.New(repository)
 	if err != nil {
 		t.Fatal("construct workspace owner service", err)
@@ -162,7 +181,7 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 	}
 	launch := command.LaunchRunInput{ProjectRef: project.Ref,
 		Title: "Сохранить рабочие исходники", Task: "Подготовить небольшой сервис", Target: target}
-	if preMain == "restored-documents" || preMain == "restored-changed" {
+	if restoreDocuments {
 		launch.AttachmentSetRef = workspaceDocumentPair(t, ctx, service, owner, project.Ref)
 	}
 	run := execute(command.LaunchRun, owner, "launch", launch).Run
@@ -293,7 +312,7 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		testWorkspaceCheckpointOwner(t, ctx, repository, service, pool, owner, claimer, binding, run.Ref, "RUNNING")
 		return
 	}
-	if preMain == "restored-documents" || preMain == "restored-changed" {
+	if restoreDocuments {
 		native := nativeCheckpointForClaimFixture(item)
 		native.WorkspaceRef, native.WorkspaceGeneration = binding.WorkspaceRef, binding.Generation
 		joined, err := runtimecontract.EncodeWorkspaceQuiescence(runtimecontract.WorkspaceQuiescence{Schema: runtimecontract.WorkspaceQuiescenceSchema,
@@ -313,7 +332,7 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 			t.Fatal("failed to complete first request with two documents")
 		}
 		if earlyContinuation {
-			next := launchWorkspaceContinuation(execute, owner, binding, target)
+			next := launchWorkspaceContinuation(execute, owner, binding, target, "")
 			if next == nil || next.Ref == run.Ref {
 				t.Fatal("expected a separate continuation")
 			}

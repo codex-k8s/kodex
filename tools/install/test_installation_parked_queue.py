@@ -139,7 +139,7 @@ class ObservationTests(unittest.TestCase):
 
 
 class InstallerTests(unittest.TestCase):
-    def installer_fixture(self, directory, *, interruption='', desktop_environment=None):
+    def installer_fixture(self, directory, *, interruption='', desktop_environment=None, signed=None):
         source = Path(__file__).resolve().parent
         installer = directory / 'tools' / 'install'
         installer.mkdir(parents=True)
@@ -280,6 +280,12 @@ elif script not in {
         log = directory / 'calls.log'
         preimage = directory / 'preimage'
         render_body = 'kind: ConfigMap\n'
+        selection = {}
+        if signed is not None:
+            # Настоящий комплект и исходный рендер мастера проходят проверку до эмулятора кластера.
+            (directory / 'tools' / 'release').symlink_to(source.parent / 'release', target_is_directory=True)
+            render_body = Path(signed['render']).read_text()
+            selection = {key: signed[key] for key in ('signed_tag', 'signed_bundle', 'source_profile', 'source_profile_sha256')}
         if interruption == 'image-patch-timeout':
             from test_portable_state import image_update
             render_body = json.dumps(image_update()[0])
@@ -343,7 +349,7 @@ elif script not in {
             if wizard_upgrade:
                 import portable_wizard as wizard
                 config = dict(context="synthetic-context", render=str(render),
-                              render_sha256=render_sha, kubeconfig=str(kubeconfig))
+                              render_sha256=render_sha, kubeconfig=str(kubeconfig), **selection)
                 target = dict(clusterUID=SCOPE["cluster_uid"], namespaceUID=SCOPE["namespace_uid"])
                 command = wizard.installation_command(
                     config, "queue-upgrade", directory, target=target,
@@ -354,7 +360,7 @@ elif script not in {
             if wizard_readback:
                 import portable_wizard as wizard
                 config = dict(context="synthetic-context", render=str(preimage / "candidate-render.yaml"),
-                              render_sha256=render_sha, kubeconfig=str(kubeconfig))
+                              render_sha256=render_sha, kubeconfig=str(kubeconfig), **selection)
                 target = dict(clusterUID=SCOPE["cluster_uid"], namespaceUID=SCOPE["namespace_uid"])
                 command = wizard.installation_command(config, "upgrade-readback", directory, target=target)
                 self.assertEqual(command[1:4], ["--portable-release", "--mode", "readback"])
@@ -362,7 +368,7 @@ elif script not in {
             before = len(log.read_text().splitlines()) if log.exists() else 0
             result = subprocess.run(
                 [*arguments, *extra], env=environment | {'QUEUE_FIXTURE_FAIL_CHECK': str(fail_check)},
-                capture_output=True, text=True, timeout=12,
+                capture_output=True, text=True, timeout=45 if signed else 12,
             )
             after = log.read_text().splitlines() if log.exists() else []
             return result, after[before:]

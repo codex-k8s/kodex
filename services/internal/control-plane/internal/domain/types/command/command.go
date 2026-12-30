@@ -1375,6 +1375,7 @@ type RunNotificationSelection struct {
 // и структурированный ввод, а также ожидаемую опубликованную редакцию процесса или среды сотрудника.
 // Владелец сверяет ссылку в области проекта и назначает actor и root ownership вне payload.
 type LaunchRunInput struct {
+	ModelChoiceRef                                                                                string `json:",omitempty"`
 	ProjectRef, Title, TitleSource, Task, SessionRef, Source, AttachmentSetRef, AttachmentPurpose string
 	ExpectedWorkflowRevisionRef                                                                   string `json:",omitempty"`
 	ExpectedAgentRuntimeConfigurationRef                                                          string `json:",omitempty"`
@@ -1388,6 +1389,7 @@ type LaunchRunInput struct {
 // SessionTurnInput закрепляет новую задачу и вложения с точными сессией, запуском, узлом и ожидаемым
 // хешем контекста; завершённый ход на месте не редактирует.
 type SessionTurnInput struct {
+	ModelChoiceRef                                      string `json:",omitempty"`
 	SessionRef, RunRef, NodeRef, Task, AttachmentSetRef string
 	ExpectedPromptContextDigest                         string
 	Notifications                                       *RunNotificationSelection `json:",omitempty"`

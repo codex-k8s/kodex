@@ -575,6 +575,24 @@ async function installChatNavigationFixture(
         "/api/v1/organization/agents": { items: [continuationAgent], total: 1 },
         [`/api/v1/agents/${continuationAgent.ref}`]: continuationAgent,
         [`/api/v1/runs/${continuationRun.ref}`]: continuationRun,
+        [`/api/v1/runs/${continuationRun.ref}/runtime-revision-diff`]: {
+          current: {
+            ref: "revision_user_choice",
+            runRef: continuationRun.ref,
+            sessionRef: continuationRun.sessionRef,
+            version: 1,
+            attempt: 1,
+            revisionDigest: "2".repeat(64),
+            createdAt: "2026-12-30T06:35:12Z",
+            selection: {
+              accountRef: "pacc_primary",
+              providerDefinitionKey: "first",
+              model: "primary",
+              reason: "USER_CHOICE",
+            },
+          },
+          changes: [],
+        },
         [`/api/v1/runs/${continuationRun.ref}/graph`]: {
           run: continuationRun,
           graph: continuationGraph,
@@ -596,6 +614,20 @@ async function installChatNavigationFixture(
           runVersion: continuationRun.version,
           targetType: continuationRun.target.type,
           targetRef: continuationRun.target.ref,
+          modelChoices: [
+            {
+              ref: "choice_" + "1".repeat(64),
+              model: "primary",
+              provider: "first",
+              current: true,
+            },
+            {
+              ref: "choice_" + "2".repeat(64),
+              model: "alternative",
+              provider: "second",
+              current: false,
+            },
+          ],
           eligible: false,
           reason: "AGENT_CAPABILITY_REQUIRED",
           digest: "0".repeat(64),
@@ -2391,6 +2423,75 @@ test("файл и папка открываются в чате без поте�
   expect(unexpected).toEqual([]);
 });
 
+test("выбор модели следующего хода доступен без права на вложения и передаётся один раз", async ({
+  context,
+  page,
+}) => {
+  const { unexpected, continuedTurns } = await installChatNavigationFixture(
+    context,
+    "CONTINUATION",
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(
+    `/projects/${alpha.project.ref}/runs/${alpha.run.ref}?chat=1`,
+  );
+  const model = page.getByRole("combobox", { name: "Модель следующего хода" });
+  await expect(model).toHaveValue("");
+  await expect(model.locator("option:checked")).toContainText(
+    "primary · first",
+  );
+  await page.getByRole("button", { name: "Маршрут модели" }).click();
+  const history = page.getByRole("dialog", { name: "Маршрут модели" });
+  await expect(history).toContainText("Модель выбрал пользователь.");
+  await expect(history).toContainText("first · primary");
+  await page.keyboard.press("Escape");
+  await expect(history).toHaveCount(0);
+  await model.selectOption({ label: "alternative · second" });
+  await page
+    .getByRole("textbox", { name: "Дополнительное задание" })
+    .fill("Продолжи с тем же файлом");
+  await page.reload();
+  await expect(model).toHaveValue("choice_" + "2".repeat(64));
+  await expect(
+    page.getByRole("textbox", { name: "Дополнительное задание" }),
+  ).toHaveValue("Продолжи с тем же файлом");
+  expect(continuedTurns).toHaveLength(0);
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  await expect
+    .poll(() => continuedTurns.map((turn) => turn.modelChoiceRef))
+    .toEqual(["choice_" + "2".repeat(64)]);
+  expect(unexpected).toEqual([]);
+});
+
+test("участник выбирает модель без доступа к истории служебных ревизий", async ({
+  context,
+  page,
+}) => {
+  const { unexpected } = await installChatNavigationFixture(
+    context,
+    "CONTINUATION",
+  );
+  await page.route("**/api/v1/bootstrap", (route) =>
+    route.fulfill({
+      json: { ...bootstrap, platformRole: "MEMBER" },
+      headers: { ETag: '"1"' },
+    }),
+  );
+  await page.goto(
+    `/projects/${alpha.project.ref}/runs/${alpha.run.ref}?chat=1`,
+  );
+  const model = page.getByRole("combobox", { name: "Модель следующего хода" });
+  await expect(model).toBeEnabled();
+  await model.selectOption({ label: "alternative · second" });
+  await expect(
+    page.getByRole("button", { name: "Маршрут модели" }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Режим отладки" })).toHaveCount(
+    0,
+  );
+  expect(unexpected).toEqual([]);
+});
+
 test("после отзыва каналов чат скрывает список и не отправляет сохранённые ссылки", async ({
   context,
   page,
@@ -2426,6 +2527,7 @@ test("после отзыва каналов чат скрывает списо�
   await expect
     .poll(() => continuedTurns[0]?.notificationSelection)
     .toEqual({ channelRefs: [], explicitPersonal: true });
+  expect(continuedTurns[0]).not.toHaveProperty("modelChoiceRef");
   expect(unexpected).toEqual([]);
 });
 

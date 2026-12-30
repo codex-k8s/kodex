@@ -1542,7 +1542,15 @@ export type ArtifactBindingTargetPage = {
     evaluatedAt: Timestamp;
 };
 
+export type RunModelChoice = {
+    ref: string;
+    provider: string;
+    model: string;
+    current: boolean;
+};
+
 export type RunAttachmentEligibility = {
+    modelChoices?: Array<RunModelChoice>;
     projectRef: OpaqueRef;
     targetType: 'AGENT' | 'WORKFLOW';
     targetRef: OpaqueRef;
@@ -1608,6 +1616,7 @@ export type AgentPage = {
 };
 
 export type ProviderAccountCandidate = {
+    selectionMode?: 'BOTH' | 'MANUAL';
     accountRef: OpaqueRef;
     weight: number;
     catalogRevision?: string;
@@ -1619,13 +1628,14 @@ export type ProviderAccountCandidate = {
 };
 
 export type ProviderAccountCandidateInput = {
+    selectionMode?: 'BOTH' | 'MANUAL';
     accountRef: OpaqueRef;
     weight: number;
     catalogRevision: string;
     catalogDigest: string;
     providerDefinitionKey: string;
     /**
-     * Отдельный профиль второго аккаунта в политике FIXED.
+     * Профиль дополнительной модели в политике FIXED.
      */
     runtimeProfileRef?: OpaqueRef;
     /**
@@ -4152,7 +4162,7 @@ export type RuntimeModelSelection = {
     accountRef: string;
     providerDefinitionKey: string;
     model: string;
-    reason: 'PRIMARY' | 'PRIMARY_UNAVAILABLE' | 'PERSONAL' | 'LEAST_USED' | 'WEIGHTED';
+    reason: 'PRIMARY' | 'PRIMARY_UNAVAILABLE' | 'PERSONAL' | 'LEAST_USED' | 'WEIGHTED' | 'USER_CHOICE';
 };
 
 /**
@@ -4192,6 +4202,7 @@ export type RunWorkspace = {
 };
 
 export type RunInput = {
+    modelChoiceRef?: string;
     projectRef: OpaqueRef;
     targetRef: OpaqueRef;
     targetType: 'AGENT' | 'WORKFLOW';
@@ -4219,6 +4230,7 @@ export type RunCommand = {
 };
 
 export type TurnInput = {
+    modelChoiceRef?: string;
     runRef: OpaqueRef;
     nodeRef?: OpaqueRef;
     task: string;

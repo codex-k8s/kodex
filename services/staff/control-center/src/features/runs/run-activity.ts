@@ -36,6 +36,7 @@ export interface RunActivityItem {
   modelRequestStatus?: RunEvent["modelRequestStatus"];
   modelMeasurement?: RunEvent["modelMeasurement"];
   modelCostEstimate?: RunEvent["modelCostEstimate"];
+  modelCostOccurredAt?: string;
   id: string;
   kind: "initiator" | "agent" | "tool" | "system";
   actor: string;
@@ -670,6 +671,17 @@ function textReviewPresentation(
   return { pair, decision, receipt: false, comment: gate.decisionComment };
 }
 
+// После ответа модели сервер ещё может отклонить публикацию или отменить ход.
+function collapsibleFinal(event: RunEvent) {
+  return (
+    !event.message &&
+    event.messageKind === "FINAL_MESSAGE" &&
+    ![event.nodeState, event.runState].some(
+      (state) => state === "FAILED" || state === "CANCELLED",
+    )
+  );
+}
+
 export function buildRunTranscriptItems(
   events: readonly RunEvent[],
   context: ActivityContext = {},
@@ -682,12 +694,24 @@ export function buildRunTranscriptItems(
     string,
     { item: RunActivityItem; sequence: number } | null
   >();
-  const finalScopes = new Set(
-    events
-      .filter((event) => publishedRunMessage(event)?.phase === "FINAL")
-      .map((event) => executionKey(event.execution))
-      .filter(Boolean),
-  );
+  // Полный ответ и оценка приходят разными событиями одного выполнения.
+  // При свёртке итога сохраняем цену и время расчёта отдельно от времени ответа.
+  const finalScopes = new Set<string>();
+  const completedCosts = new Map<string, RunEvent>();
+  for (const event of events) {
+    if (event.message?.phase !== "FINAL" && !event.modelCostEstimate) continue;
+    const scope = executionKey(event.execution);
+    if (!scope || isRedactedRunHistoryEvent(event)) continue;
+    if (publishedRunMessage(event)?.phase === "FINAL") finalScopes.add(scope);
+    if (
+      event.type === "TURN_COMPLETED" &&
+      event.modelCostEstimate &&
+      event.runRef === event.run.ref &&
+      event.nodeRef === event.execution?.nodeRef &&
+      collapsibleFinal(event)
+    )
+      completedCosts.set(scope, event);
+  }
   for (const event of [...events].sort(
     (left, right) =>
       left.sequence - right.sequence || left.ref.localeCompare(right.ref),
@@ -705,16 +729,23 @@ export function buildRunTranscriptItems(
     if (
       scope &&
       !failedDelegation &&
-      !event.message &&
-      event.messageKind === "FINAL_MESSAGE" &&
-      // После ответа модели сервер ещё может отклонить публикацию или отменить ход.
-      ![event.nodeState, event.runState].some(
-        (state) => state === "FAILED" || state === "CANCELLED",
-      ) &&
+      collapsibleFinal(event) &&
       finalScopes.has(scope)
     )
       continue;
     const message = publishedRunMessage(event);
+    let costReceipt =
+      scope && event.type === "TURN_COMPLETED" ? event : undefined;
+    if (scope && message?.phase === "FINAL") {
+      const completed = completedCosts.get(scope);
+      if (
+        completed &&
+        completed.runRef === event.runRef &&
+        completed.nodeRef === event.nodeRef &&
+        event.run.ref === event.runRef
+      )
+        costReceipt = completed;
+    }
     const callback = message?.source.origin === "CALLBACK_CONTINUATION";
     const tool =
       scope &&
@@ -863,10 +894,10 @@ export function buildRunTranscriptItems(
         validModelMeasurement(event.modelMeasurement)
           ? event.modelMeasurement
           : undefined,
-      modelCostEstimate:
-        scope && event.type === "TURN_COMPLETED"
-          ? event.modelCostEstimate
-          : undefined,
+      modelCostEstimate: costReceipt?.modelCostEstimate,
+      modelCostOccurredAt: costReceipt?.modelCostEstimate
+        ? costReceipt.occurredAt
+        : undefined,
       artifactRef: event.artifactRef,
       artifact: event.artifact,
       execution: scope ? event.execution : undefined,

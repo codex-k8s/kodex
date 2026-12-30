@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  version: 1.4.0
+  version: 1.5.0
   description: Самостоятельно описанный ограниченный контракт по официальной документации;
     это не полный официальный OpenAPI и не grant.
   title: Jira Server / Data Center — ограниченный REST v2
@@ -75,6 +75,9 @@ components:
           type: object
           description: Журнал из expand=changelog для сверки при потере ответа.
           properties:
+            startAt: {type: integer}
+            total: {type: integer}
+            maxResults: {type: integer}
             histories:
               type: array
               items:
@@ -98,6 +101,8 @@ components:
                       properties:
                         field: {type: string}
                         fieldtype: {type: string}
+                        fromString: {type: string, nullable: true}
+                        toString: {type: string, nullable: true}
         id:
           type: string
           minLength: 1

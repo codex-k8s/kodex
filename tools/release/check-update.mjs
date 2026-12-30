@@ -108,6 +108,8 @@ function readInstallation(path) {
 function verificationOptions(required, args, optional = []) {
   const values = options(required, args, [...optional, "public-key", "signer-sha256", "source-profile"]);
   const profile = readSourceProfile(values, readBoundedFile);
+  if (values["source-profile-sha256"] !== undefined && values["source-profile-sha256"] !== profile?.profileSHA256)
+    throw new Error("UPDATE_SOURCE_CHANGED");
   if (profile) return { ...values, profile, "signer-sha256": profile.signerSHA256 };
   if ((values["public-key"] === undefined) !== (values["signer-sha256"] === undefined))
     throw new Error("UPDATE_SIGNER_REJECTED");
@@ -116,6 +118,22 @@ function verificationOptions(required, args, optional = []) {
     "signer-sha256": publisherKeySHA256,
     ...values,
   };
+}
+
+// Если установщику передан каталог stage, смена профиля отменяет прежний
+// выбор и при повторном получении. Квитанция не заменяет проверку подписи.
+function assertStagedSource(values, manifest, files) {
+  const directory = values.bundle ?? values.directory ?? (values.manifest && dirname(values.manifest));
+  if (directory === undefined || values["stage-sha256"] !== undefined) return;
+  const path = join(directory, "stage-receipt.json");
+  if (!lstatSync(path, { throwIfNoEntry: false })) return;
+  const receipt = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readBoundedFile(path, updateManifestLimit, true)));
+  const { tag, sourceSHA, releaseLockSHA256 } = manifest;
+  if (receipt?.schema !== "kodex.update-stage/v1" || receipt.signerSHA256 !== values["signer-sha256"] ||
+      receipt.sourceProfileSHA256 !== values.profile?.profileSHA256 ||
+      !isDeepStrictEqual(receipt.candidate, { tag, sourceSHA, releaseLockSHA256 }) ||
+      receipt.manifestSHA256 !== hash(files.bytes) || receipt.signatureSHA256 !== hash(files.signature))
+    throw new Error("UPDATE_STAGE_RECEIPT_MISMATCH");
 }
 
 function verifyRelease(values, source, files) {
@@ -129,6 +147,7 @@ function verifyRelease(values, source, files) {
     observedSourceSHA: source.sourceSHA,
   });
   validateReleaseLock(releaseLock, manifest);
+  assertStagedSource(values, manifest, files);
   if (values.profile) {
     assertSourceRegistry(values.profile, JSON.parse(releaseLock));
     values.profile.assertCurrent();
@@ -523,7 +542,7 @@ function verifyStagedRelease(values) {
 
 function main([command, ...args]) {
   if (command === "acquire" || command === "review") {
-    return acquireRelease(verificationOptions(["tag", "output-parent"], args, ["bundle"]));
+    return acquireRelease(verificationOptions(["tag", "output-parent"], args, ["bundle", "source-profile-sha256"]));
   }
   if (command === "prepare") {
     return prepareRelease(options(["tag", "release-lock", "release-lock-sha256", "private-key", "signer-sha256", "output-parent"], args, ["repository"]));
@@ -559,7 +578,7 @@ function main([command, ...args]) {
     return { tag: latestUpdateTag(tags, values.channel) ?? null };
   }
   if (command === "verify") {
-    return checkLocalFiles(verificationOptions(["manifest", "signature", "tag", "source-sha", "release-lock", "installed"], args));
+    return checkLocalFiles(verificationOptions(["manifest", "signature", "tag", "source-sha", "release-lock", "installed"], args, ["directory", "source-profile-sha256"]));
   }
   throw new Error("UPDATE_COMMAND_REJECTED");
 }

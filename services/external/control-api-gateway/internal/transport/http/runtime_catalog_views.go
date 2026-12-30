@@ -242,6 +242,9 @@ func validateRuntimeCatalogMessage(message protoreflect.Message, depth int) erro
 			return invalidRuntimeCatalogView("provider_registration_fingerprint")
 		}
 	case *cp.ProviderAccountCandidate:
+		if item.SelectionMode != "" && item.SelectionMode != "MANUAL" && item.SelectionMode != "BOTH" {
+			return invalidRuntimeCatalogView("provider_account_candidate")
+		}
 		unpinned := item.CatalogRevision == "" && item.CatalogDigest == "" && item.ProviderDefinitionKey == ""
 		if !unpinned && (!validManagedDigest(item.CatalogDigest) || item.CatalogRevision != "mcat_"+item.CatalogDigest || !modelProviderKey.MatchString(item.ProviderDefinitionKey)) || item.DefaultReasoningEffort != "" && (!runtimeEffortPattern.MatchString(item.DefaultReasoningEffort) || unpinned) {
 			return invalidRuntimeCatalogView("provider_account_candidate")

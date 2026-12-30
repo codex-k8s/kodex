@@ -92,6 +92,8 @@ func (repository *Repository) GetRunAttachmentEligibility(ctx context.Context, p
 	if err := repository.authorizeCommand(ctx, tx, current, launch); err != nil {
 		return result, err
 	}
+	var routeAccount string
+	var routeBinding sessionCatalogBinding
 	parts := []any{current.organizationID, current.actorID, current.authorityProjectID, projectRef, target.Type, target.Ref, runRef}
 	authority, err := repository.capabilityAuthority(ctx, tx, current, projectRef, "")
 	if err != nil {
@@ -124,6 +126,7 @@ func (repository *Repository) GetRunAttachmentEligibility(ctx context.Context, p
 			if err != nil {
 				return result, err
 			}
+			routeAccount, routeBinding = candidate.AccountRef, binding
 			parts = append(parts, binding)
 		}
 	}
@@ -172,6 +175,15 @@ func (repository *Repository) GetRunAttachmentEligibility(ctx context.Context, p
 	if result.Reason == "" {
 		result.Reason = fileTargetAvailable
 		result.Eligible = true
+	}
+	if target.Type == "AGENT" && len(refs) == 1 && (runRef == "" || routeAccount != "") {
+		result.ModelChoices, err = availableModelChoices(ctx, tx, current, target.Ref, routeAccount, routeBinding)
+		if err != nil {
+			return result, err
+		}
+		if len(result.ModelChoices) > 0 {
+			parts = append(parts, result.ModelChoices)
+		}
 	}
 	parts = append(parts, result.Reason)
 	result.Digest, result.EvaluatedAt = jsonValueDigest(parts), time.Now().UTC()

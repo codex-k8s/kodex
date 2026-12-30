@@ -23,7 +23,7 @@ import (
 // exact deployment acceptance и read-only recovery без SSH, Docker либо модели.
 // Synthetic provider completions проверяют owner boundary, но не live health.
 func TestSSHComposeWorkflowComponent(t *testing.T) {
-	for _, mode := range []string{"accepted-deployment", "origin-first", "origin-source-revoked", "known-success-rejoin", "unknown-readonly", "source-acl-revoked"} {
+	for _, mode := range []string{"pdlc-publication", "accepted-deployment", "origin-first", "origin-source-revoked", "known-success-rejoin", "unknown-readonly", "source-acl-revoked"} {
 		t.Run(mode, func(t *testing.T) { testSSHComposeWorkflow(t, mode) })
 	}
 }
@@ -43,8 +43,8 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	agents := map[string]entity.Agent{}
 	for _, key := range []string{"a", "b", "c"} {
 		agent := createLifecycleAgent(t, f.ctx, f.service, f.owner, f.projectRef, "ssh-workflow-"+key, "SSH workflow "+key)
-		if key == "c" {
-			agent = *f.execute(command.ChangeAgentCapability, "ssh-artifact", &agent.Version, command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true}).Agent
+		if key == "c" || (key == "a" && mode == "pdlc-publication") {
+			agent = *f.execute(command.ChangeAgentCapability, "ssh-artifact-"+key, &agent.Version, command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true}).Agent
 		}
 		agents[key] = agent
 		f.agents[key] = agent.Ref
@@ -90,6 +90,10 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		{Key: "b", Position: 2, Name: "Merge", AgentRef: agents["b"].Ref, Instructions: "Merge only accepted PR", TimeoutSeconds: 120, DependsOn: []string{"a"}, RequiredCapabilityKeys: []string{"github.pull_request.merge"}, ResultRequirements: []entity.WorkflowResultRequirement{{Key: "merge", Kind: "INTEGRATION_RECEIPT", Repository: target.Repository, SubjectStepKey: "a", Operation: "github.pull_request.merge"}}},
 		{Key: "c", Position: 3, Name: "Deploy", AgentRef: agents["c"].Ref, Instructions: "Deploy exact accepted merge once and report its receipt", TimeoutSeconds: 120, DependsOn: []string{"b"}, RequiredCapabilityKeys: []string{runtimecontract.ArtifactCapability, "github.commit.read", "github.repository.content.list", "github.repository.content.read", "ssh.compose.inspect", "ssh.compose.deploy", "ssh.compose.status"}, ResultRequirements: []entity.WorkflowResultRequirement{{Key: "deployment", Kind: "DEPLOYMENT", Repository: target.Repository, SubjectStepKey: "b", Operation: "ssh.compose.deploy", TargetRef: target.Ref}, {Key: "report", Kind: "ARTIFACT", FileName: "report.md", MediaType: "text/markdown"}}},
 	}}
+	var chain *pdlcPublication
+	if mode == "pdlc-publication" {
+		chain = preparePDLCPublication(f, fixture, github, &draft)
+	}
 	workflow := f.execute(command.CreateWorkflow, "ssh-create", nil, command.WorkflowInput{ProjectRef: f.projectRef, Name: draft.Name, Purpose: draft.Purpose, CoordinatorAgentRef: manager.Ref, Draft: &draft}).Workflow
 	workflow = f.execute(command.ValidateWorkflow, "ssh-validate", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref}).Workflow
 	workflow = f.execute(command.PublishWorkflow, "ssh-publish", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref}).Workflow
@@ -106,8 +110,12 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		}
 		launchActor, sourceBinding, targetBindings = fixture.sourceActor(t, github.Ref, targetRefs...)
 	}
-	launched := fixture.execute(t, launchActor, command.LaunchRun, "ssh-launch", nil, command.LaunchRunInput{ProjectRef: f.projectRef, Task: "Complete immutable SSH release", Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}})
-	f.runRef = launched.Run.Ref
+	if chain != nil {
+		chain.launch(workflow.Ref)
+	} else {
+		launched := fixture.execute(t, launchActor, command.LaunchRun, "ssh-launch", nil, command.LaunchRunInput{ProjectRef: f.projectRef, Task: "Complete immutable SSH release", Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}})
+		f.runRef = launched.Run.Ref
+	}
 	claim := func(key, step string) map[string]any {
 		t.Helper()
 		items := f.claims(key)
@@ -142,7 +150,11 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		f.execute(command.CompleteExecution, key, nil, payload)
 	}
 	author := claim("ssh-author", "a")
-	pr := resolve(author, github.Ref, "github.pull_request.create", "ssh-pr", map[string]any{"title": "SSH release", "head": "qa-ssh", "base": "main", "draft": false})
+	proposal := map[string]any{"title": "SSH release", "head": "qa-ssh", "base": "main", "draft": false}
+	if chain != nil {
+		proposal["title"], proposal["body"] = "CSV guide", chain.task
+	}
+	pr := resolve(author, github.Ref, "github.pull_request.create", "ssh-pr", proposal)
 	approve(pr, "ssh-pr-approve")
 	gitWorker := fixture.principal(t, "integration-gateway", "platform.runtime.integrations.claim")
 	gitClaim := func() map[string]any {
@@ -156,10 +168,22 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	sha := strings.Repeat("a", 40)
 	receipt := completeSSHFixtureInvocation(t, fixture, gitWorker, gitClaim(), `{"number":7,"state":"open","sha":"`+sha+`","draft":false}`, "github-pull:7", false)
 	completeModel("ssh-author-complete", author, `{"schema":"kodex.workflow-result.v1","results":[{"key":"pr","receiptRef":"`+receipt+`"}]}`, false)
+	if chain != nil {
+		chain.verify(author, sha, receipt)
+	}
 	merger := claim("ssh-merger", "b")
 	merge := resolve(merger, github.Ref, "github.pull_request.merge", "ssh-merge", map[string]any{"pull_request_number": 7, "sha": sha, "merge_method": "merge"})
+	if items, err := f.service.ClaimIntegrationInvocations(f.ctx, gitWorker, "git-before-merge-gate", 1); err != nil || len(items) != 0 {
+		t.Fatal("pull request approval also authorized merge")
+	}
 	approve(merge, "ssh-merge-approve")
+	if chain != nil {
+		sha = strings.Repeat("d", 40)
+	}
 	mergeReceipt := completeSSHFixtureInvocation(t, fixture, gitWorker, gitClaim(), `{"merged":true,"sha":"`+sha+`"}`, "github-pull:7", false)
+	if items, err := f.service.ClaimIntegrationInvocations(f.ctx, gitWorker, "git-after-merge-receipt", 1); err != nil || len(items) != 0 {
+		t.Fatal("merge receipt did not prevent redelivery")
+	}
 	completeModel("ssh-merger-complete", merger, `{"schema":"kodex.workflow-result.v1","results":[{"key":"merge","receiptRef":"`+mergeReceipt+`"}]}`, false)
 	sre := claim("ssh-sre", "c")
 	inspector := resolve(sre, connection.Ref, "ssh.compose.inspect", "ssh-inspect", map[string]any{"merge_invocation_ref": stringMap(merge, "invocationRef")})
@@ -291,7 +315,11 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 			t.Fatal("native asynchronous continuation omitted owner receipt locator")
 		}
 	}
-	completeModel("ssh-deployment-result", sre, declaration, mode != "known-success-rejoin")
+	if chain != nil {
+		chain.report(sre, declaration, mergeReceipt, deploymentReceipt, sha, target.RuntimeImage)
+	} else {
+		completeModel("ssh-deployment-result", sre, declaration, mode != "known-success-rejoin")
+	}
 	if mode == "known-success-rejoin" {
 		rejected := f.read()
 		if len(rejected.episodes) != 1 || rejected.episodes[0].Reason != workflowArtifactRequired {
@@ -334,6 +362,9 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	}
 	if accepted.ReceiptRef != deploymentReceipt || accepted.HeadSHA != sha || accepted.TargetRef != target.Ref || accepted.BundleSHA256 != bundle || !accepted.HealthOK {
 		t.Fatal("accepted deployment lost immutable native receipt pins")
+	}
+	if chain != nil {
+		chain.publish(accepted)
 	}
 }
 

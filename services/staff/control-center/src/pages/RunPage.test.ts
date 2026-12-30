@@ -498,7 +498,7 @@ describe("RunPage runtime presentation", () => {
       /runSessionStorageBlocker\(\s*activityTarget.value,\s*platform.bootstrap\?\.organizationRef/,
     );
     expect(source).toMatch(
-      /!canContinueDirectly\s*\|\|\s*!turnAttachmentState.ready/,
+      /!canContinueDirectly\s*\|\|\s*choiceStale\s*\|\|\s*!turnAttachmentState.ready/,
     );
   });
   it("разделяет lifecycle и outcome и не показывает сырые runtime данные", async () => {

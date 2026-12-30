@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
@@ -12,6 +12,7 @@ import type {
   AsyncEntityOptionPage,
 } from "@/shared/ui/async-entity-picker";
 import {
+  accountCatalogCurrent,
   accountSnapshotAvailable,
   loadModelCatalog,
   resolveAccountModel,
@@ -52,24 +53,39 @@ const catalogCaption = computed(() => {
   const date = catalogDate(dates[0], locale.value);
   return date ? t("providers.catalogAsOf", { date }) : "";
 });
-const expired = ref(false);
-let expiryTimer: ReturnType<typeof setTimeout> | undefined;
-onBeforeUnmount(() => clearTimeout(expiryTimer));
+const checkedAt = ref(Date.now());
+const refreshVersion = ref(0);
+const renewal = ref(0);
+function catalogState(snapshot: AccountModelSnapshot) {
+  const status = snapshot.catalogStatus;
+  return status.state === "READY" &&
+    !accountCatalogCurrent(status, checkedAt.value)
+    ? "EXPIRED"
+    : status.state;
+}
 const resolving = ref(false);
 const problem = ref<AppProblem>();
 const accounts = computed(() => [...new Set(props.accountRefs)].sort());
 const scopeKey = computed(() =>
-  JSON.stringify([props.definitionKey, accounts.value]),
+  JSON.stringify([props.definitionKey, accounts.value, refreshVersion.value]),
 );
+const canRefresh = computed(() =>
+  Boolean(props.modelValue && props.definitionKey && accounts.value.length),
+);
+function refreshModel(): void {
+  if (canRefresh.value && !props.disabled && !resolving.value)
+    refreshVersion.value++;
+}
 const available = computed(
   () =>
     accounts.value.length > 0 &&
-    !expired.value &&
     models.value.length === accounts.value.length &&
     models.value.every(
       (model, index) =>
         model.accountRef === accounts.value[index] &&
-        accountSnapshotAvailable(model),
+        model.providerDefinitionKey === props.definitionKey &&
+        model.model?.id === props.modelValue &&
+        accountSnapshotAvailable(model, checkedAt.value),
     ),
 );
 const selected = computed<AsyncEntityOption | undefined>(() =>
@@ -89,24 +105,28 @@ const selected = computed<AsyncEntityOption | undefined>(() =>
     : undefined,
 );
 watch(
-  () => [scopeKey.value, props.modelValue],
-  async (_value, _previous, cleanup) => {
+  [scopeKey, () => props.modelValue, renewal],
+  async ([scope, id], previous, cleanup) => {
+    // Новому выбору и явной проверке положено одно продление. Ответ продления
+    // не запускает следующий запрос, даже если его срок совсем короткий.
+    const mayRenew = scope !== previous[0] || id !== previous[1];
     const controller = new AbortController();
-    cleanup(() => controller.abort());
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    cleanup(() => {
+      controller.abort();
+      clearTimeout(expiryTimer);
+    });
     models.value = [];
-    clearTimeout(expiryTimer);
-    expired.value = false;
     problem.value = undefined;
     emit("availability-change", false);
     emit("selection-change", undefined);
-    if (!props.modelValue || !props.definitionKey || !accounts.value.length) {
+    if (!canRefresh.value) {
       resolving.value = false;
       return;
     }
     resolving.value = true;
     const key = props.definitionKey;
     const refs = accounts.value;
-    const id = props.modelValue;
     try {
       const values = await Promise.all(
         refs.map((account) =>
@@ -114,6 +134,7 @@ watch(
         ),
       );
       if (controller.signal.aborted) return;
+      checkedAt.value = Date.now();
       models.value = values;
       emit("availability-change", available.value);
       emit(
@@ -128,14 +149,25 @@ watch(
             Date.parse(value.catalogStatus.expiresAt ?? ""),
           ),
         );
-        expiryTimer = setTimeout(
-          () => {
-            expired.value = true;
-            emit("availability-change", false);
-            emit("selection-change", undefined);
-          },
-          Math.min(2_147_483_647, Math.max(0, deadline - Date.now())),
-        );
+        function expire(): void {
+          if (controller.signal.aborted) return;
+          const now = Date.now();
+          if (deadline > now) {
+            expiryTimer = setTimeout(
+              expire,
+              Math.min(2_147_483_647, deadline - now),
+            );
+            return;
+          }
+          if (mayRenew && !props.disabled) {
+            renewal.value++;
+            return;
+          }
+          checkedAt.value = now;
+          emit("availability-change", false);
+          emit("selection-change", undefined);
+        }
+        expire();
       }
     } catch (error) {
       if (!controller.signal.aborted) problem.value = asProblem(error);
@@ -203,8 +235,9 @@ async function loadPage(
   };
 }
 function choose(value: string | null | readonly string[]): void {
-  if (!props.disabled && typeof value === "string")
-    emit("update:modelValue", value);
+  if (props.disabled || typeof value !== "string") return;
+  if (value === props.modelValue) refreshModel();
+  else emit("update:modelValue", value);
 }
 </script>
 <template>
@@ -240,11 +273,11 @@ function choose(value: string | null | readonly string[]): void {
     <small v-if="catalogCaption">{{ catalogCaption }}</small>
     <small
       v-for="snapshot in models.filter(
-        (item) => expired || item.catalogStatus.state !== 'READY',
+        (item) => catalogState(item) !== 'READY',
       )"
       :key="snapshot.accountRef"
     >
-      {{ catalogLabels[expired ? "EXPIRED" : snapshot.catalogStatus.state] }}
+      {{ catalogLabels[catalogState(snapshot)] }}
       <span
         v-if="
           snapshot.catalogStatus.failure &&
@@ -257,6 +290,19 @@ function choose(value: string | null | readonly string[]): void {
     <small v-if="!problem && modelValue && !resolving && !available">{{
       $t("providers.modelUnavailable")
     }}</small>
+    <button
+      v-if="canRefresh && !available && !disabled"
+      type="button"
+      class="button button--ghost"
+      :disabled="resolving"
+      @click="refreshModel"
+    >
+      {{
+        resolving
+          ? $t("common.loading")
+          : $t("modelDiscovery.offer.refreshAdmission")
+      }}
+    </button>
   </div>
 </template>
 <style scoped>

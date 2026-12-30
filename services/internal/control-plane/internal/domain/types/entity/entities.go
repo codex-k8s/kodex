@@ -111,6 +111,7 @@ type RuntimeSelection struct {
 // возможностей модели и необязательными данными провайдера и reasoning; вес и ссылка не доказывают
 // текущую допустимость аккаунта.
 type ProviderAccountCandidate struct {
+	SelectionMode          string `json:"selectionMode,omitempty"`
 	AccountRef             string `json:"accountRef"`
 	Weight                 int32  `json:"weight"`
 	RuntimeProfileRef      string `json:"runtimeProfileRef,omitempty"`

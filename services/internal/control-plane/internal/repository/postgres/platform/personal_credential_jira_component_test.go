@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,12 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5/pgconn"
 )
+
+// queryJiraDescriptionRecoveryProof reads only receipt cardinality and safe audit evidence for the original Jira effect.
+// queryJiraDescriptionRecoveryProof читает только число квитанций и признак безопасной записи аудита исходного действия Jira.
+//
+//go:embed testdata/sql/jira_description_recovery_proof.sql
+var queryJiraDescriptionRecoveryProof string
 
 // TestJiraDescriptionComponent exercises per-effect Jira approval, read receipts and one-time execution in an isolated project.
 // TestJiraDescriptionComponent проверяет согласование Jira, квитанции чтения и единственное исполнение в отдельном проекте.
@@ -244,6 +251,11 @@ JOIN control_plane.integration_invocations invocation ON invocation.id=pin.invoc
 		}
 		if operation == integrationpackage.JiraDescriptionUpdate {
 			assertPersonalServerReadRecovery(t, ctx, repository, service, workers, gateway, work[0], request, current.Credential.Ref, "jira-description:123", map[string]any{"issue_key": "DEMO-1", "issue_id": "123", "updated": "2026-12-29T11:03:00.000+0400", "description_sha256": strings.Repeat("b", 64)})
+			var receipts, audits int
+			var safe bool
+			if err := repository.pool.QueryRow(ctx, queryJiraDescriptionRecoveryProof, request.InvocationRef, stringMap(work[0], "effectKey"), "jira-description:123").Scan(&receipts, &audits, &safe); err != nil || receipts != 1 || audits != 3 || !safe {
+				t.Fatalf("Jira recovery evidence mismatch: receipts=%d audits=%d safe=%t error=%v", receipts, audits, safe, err != nil)
+			}
 			continue
 		}
 		if operation == "jira.issue.create" || operation == "jira.issue.comment.write" {
@@ -283,6 +295,30 @@ JOIN control_plane.integration_invocations invocation ON invocation.id=pin.invoc
 	}
 	if work, err := service.ClaimIntegrationInvocations(ctx, gateway, "personal-jira-gateway", 1); err != nil || len(work) != 0 {
 		t.Fatal("rejected Jira update was claimed", err)
+	}
+	revoked, err := service.ResolveIntegrationInvocation(ctx, worker, map[string]string{
+		"run_ref": run.Ref, "node_ref": stringMap(leases[0], "nodeRef"), "connection_ref": connection.Ref,
+		"capability_key": integrationpackage.JiraDescriptionUpdate, "idempotency_key": "jira-revoked-proposal",
+	}, map[string]any{"issue_key": "DEMO-1", "source_receipt_ref": receipt, "description_wiki": "Check current permission"})
+	if err != nil || stringMap(revoked, "state") != "WAITING_APPROVAL" {
+		t.Fatal("new Jira proposal did not require a separate decision", err)
+	}
+	gate, err = service.GetOwnerGate(ctx, owner, stringMap(revoked, "gateRef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	execute(command.ResolveOwnerGate, owner, "approve-before-revocation", &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"})
+	execute(command.ChangeIntegrationGrant, owner, "revoke-before-claim", &connection.Version, command.IntegrationGrantInput{
+		ConnectionRef: connection.Ref, AgentRef: agent.Ref, CapabilityKey: integrationpackage.JiraDescriptionUpdate, ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: false,
+	})
+	for range 2 {
+		if work, err := service.ClaimIntegrationInvocations(ctx, gateway, "personal-jira-gateway", 1); err != nil || len(work) != 0 {
+			t.Fatal("revoked Jira grant admitted a write", err)
+		}
+	}
+	closed, err := service.GetIntegrationInvocation(ctx, gateway, stringMap(revoked, "invocationRef"))
+	if err != nil || stringMap(closed, "state") != "FAILED" || stringMap(closed, "safeErrorCode") != integrationNotStarted || stringMap(closed, "effectReceiptRef") != "" {
+		t.Fatal("revoked Jira write did not settle without an effect", err)
 	}
 	retained, err := service.GetPersonalIntegrationCredential(ctx, owner, connection.Ref)
 	if err != nil || retained.State != "READY" || retained.Version != current.Version || !slices.Equal(retained.VerifiedCapabilities, current.VerifiedCapabilities) {

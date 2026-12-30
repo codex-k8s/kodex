@@ -8,6 +8,7 @@ mode=""
 signed_tag=""
 signed_bundle=""
 source_profile=()
+source_profile_sha=""
 context=""
 kubeconfig=""
 expected_cluster_uid=""
@@ -60,6 +61,7 @@ while (($#)); do
     --require-model-readiness) require_model_readiness=true; shift ;;
     --mode) mode="${2:-}"; shift 2 ;;
     --signed-tag) [[ -n "${2:-}" ]] || fail 'signed release tag is required'; signed_tag="$2"; shift 2 ;;
+    --source-profile-sha256) [[ "${2:-}" =~ ^[0-9a-f]{64}$ && -z "$source_profile_sha" ]] || fail 'one exact release source digest is required'; source_profile_sha="$2"; shift 2 ;;
     --source-profile) [[ "${2:-}" == /* && ${#source_profile[@]} -eq 0 ]] || fail 'one absolute release source profile is required'; source_profile=(--source-profile "$2"); shift 2 ;;
     --signed-bundle) [[ -n "${2:-}" ]] || fail 'signed release bundle is required'; signed_bundle="$2"; shift 2 ;;
     --context) context="${2:-}"; shift 2 ;;
@@ -100,7 +102,7 @@ while (($#)); do
       printf '%s\n' '  [--kubeconfig <absolute-file> --migration-adoption-dossier <absolute-private-json>; migrated-schema adoption]'
       printf '%s\n' '  [--assistant-readback-transport api-proxy|port-forward; default api-proxy]'
       printf '%s\n' '  [--require-model-readiness; readback after provider authorization in a deferred profile]'
-      printf '%s\n' '  [--signed-tag <tag> --signed-bundle <private-directory> [--source-profile <private-json>]; verify publisher and render before applying]'
+      printf '%s\n' '  [--signed-tag <tag> --signed-bundle <private-directory> [--source-profile <private-json> [--source-profile-sha256 <64-hex>]]; verify publisher and render before applying]'
       printf '%s\n' '  [--expected-cluster-uid <kube-system UID>; checks the target before each phase]'
       printf '%s\n' '  [--expected-installation-namespace <kodex-system UID|absent>; absent only for apply]'
       printf '%s\n' '  [--parked-queue-receipt <private-json> --parked-queue-sha256 <64-hex>; guarded same-schema upgrade/readback]'
@@ -212,6 +214,10 @@ temporary=$(mktemp -d)
 trap 'rm -rf -- "$temporary"' EXIT
 cp -- "$render" "$temporary/render.yaml"
 [[ "$(sha256sum "$temporary/render.yaml" | awk '{print $1}')" == "$expected_sha" ]] || fail 'render digest mismatch'
+if [[ -n "$source_profile_sha" ]]; then
+  [[ ${#source_profile[@]} -gt 0 ]] || fail 'release source digest requires a source profile'
+  source_profile+=(--source-profile-sha256 "$source_profile_sha")
+fi
 if [[ -n "$signed_tag$signed_bundle" || ${#source_profile[@]} -gt 0 ]]; then
   [[ -n "$signed_tag" && "$signed_bundle" == /* && -z "$component_image_profile" ]] || fail 'exact signed release bundle and tag are required'
   node "$root/tools/release/check-update.mjs" acquire --tag="$signed_tag" \

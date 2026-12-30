@@ -4,8 +4,8 @@ title: Опциональные Server/DC-профили Jira и Confluence
 type: operations
 status: approved
 owner: backend
-version: 1.3.1
-updated: 2026-12-29
+version: 1.3.2
+updated: 2026-12-30
 ---
 
 # Опциональный Server/DC
@@ -37,7 +37,7 @@ scope, risk, Human Gate, output и retry policy; shipped registry генерир
 
 | Definition | Операции и provider endpoints |
 | --- | --- |
-| `jira-server-dc` | `identity.read`: GET `/rest/api/2/myself`; `project.read`: GET `/rest/api/2/project/{key}`; `issue.search`: GET `/rest/api/2/search`; `issue.read`: GET `/rest/api/2/issue/{key}`; `issue.create`: POST `/rest/api/2/issue`; `issue.comment.list/write`: GET/POST `/rest/api/2/issue/{key}/comment`; `issue.comment.read`: GET `/rest/api/2/issue/{key}/comment/{id}`; `issue.transition.list/apply`: GET/POST `/rest/api/2/issue/{key}/transitions` |
+| `jira-server-dc` | `identity.read`: GET `/rest/api/2/myself`; `project.read`: GET `/rest/api/2/project/{key}`; `issue.search`: GET `/rest/api/2/search`; `issue.read`: GET `/rest/api/2/issue/{key}`; `issue.description.update`: GET `/rest/api/2/mypermissions`, GET `/rest/api/2/issue/{key}/editmeta`, PUT `/rest/api/2/issue/{id}` и повторное чтение; `issue.create`: POST `/rest/api/2/issue`; `issue.comment.list/write`: GET/POST `/rest/api/2/issue/{key}/comment`; `issue.comment.read`: GET `/rest/api/2/issue/{key}/comment/{id}`; `issue.transition.list/apply`: GET/POST `/rest/api/2/issue/{key}/transitions` |
 | `confluence-server-dc` | `identity.read`: GET `/rest/api/user/current`; `space.read`: GET `/rest/api/space/{key}`; `page.search`: GET `/rest/api/content`; `page.read`: GET `/rest/api/content/{id}`; `page.create` и `page.comment.create`: POST `/rest/api/content` с типизированными вариантами; `page.update`: PUT `/rest/api/content/{id}`; `page.comment.list`: GET `/rest/api/content/{id}/child/comment` |
 
 Все operation keys имеют соответствующий префикс `jira.` либо `confluence.`.
@@ -130,7 +130,7 @@ owner state. Изменение/нормализация marker провайде
 ## Согласование описания Jira Server/DC
 
 Для [#2537](https://github.com/codex-k8s/kodex/issues/2537) используется
-профиль OpenAPI `1.4.0` по [Jira 9.12.8 REST v2](https://docs.atlassian.com/software/jira/docs/api/REST/9.12.8/).
+профиль OpenAPI `1.5.0` по [Jira 9.12.8 REST v2](https://docs.atlassian.com/software/jira/docs/api/REST/9.12.8/).
 Миграция `20261230000200` сохраняет старые наборы прав. Новому подключению
 с конкретным `project_key` администратор явно задаёт `description_renderer=WIKI`
 и `description_limit` в единицах UTF-16 после проверки редактора и предела
@@ -149,6 +149,17 @@ owner state. Изменение/нормализация marker провайде
 | Исполнение | После одобрения действуют штатные проверки полномочий, выдачи задания и допуска к ключу. Шлюз вновь проверяет `EDIT_ISSUES`, `editmeta`, проект, ключ, числовой ID, `updated`, текст и его исходный SHA-256. При расхождении запись не начинается. Для новой редакции нужны повторное чтение и отдельное согласование. |
 | Запись и квитанция | Единственный `PUT /issue/{id}` содержит только `fields.description` и служебную метку в `historyMetadata`. Метка не вставляется в текст. После ответа шлюз читает задачу повторно и сверяет новую редакцию. Сервис сохраняет квитанцию с ключом эффекта, ID, временем и SHA-256, фиксирует завершение в журнале и возвращает результат инициатору. |
 | Потеря ответа | `RECOVER_READ_ONLY` делает только GET. Требуется более новая редакция с точным текстом и ровно одна запись в `expand=changelog` с тем же автором из `/myself`, изменением только описания и меткой `kodex.jira.description.v1` с тем же `extraData.effectKey`. Если Jira не сохраняет или не отдаёт метку, результат остаётся `UNKNOWN`. До сверки вручную повторять запись нельзя. |
+
+При сверке потерянного ответа шлюз проверяет полноту истории. Начало
+`startAt` должно быть нулевым, а `total` — совпадать с числом элементов
+`histories`. Если указан `maxResults`, он не может быть меньше этого числа.
+Время помеченной правки должно быть позже исходной редакции и не позже
+редакции контрольного чтения. В записи обязательны исходное значение
+`fromString` и результат `toString`. Допустим явный `null` в значении
+пустого исходного описания. При сравнении переводов строк CRLF и LF
+равнозначны. Неполная страница, отсутствие данных, дубликат метки
+или несовпадение любого текста оставляют результат неизвестным.
+Сверьте историю с владельцем проекта. Не отправляйте ещё один PUT.
 
 При подготовке изменения шлюз записывает в квитанцию чтения
 `provider_effect_ref=jira-description-source:<ключ задачи>:<предел UTF-16>`.

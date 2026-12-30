@@ -486,3 +486,35 @@ func TestOpenCodeModelRequestDeadline(t *testing.T) {
 		}
 	}
 }
+
+// TestMayBindRestoredTurnModel keeps cold starts, assistants and accepted inbox work on the strict
+// session path, even if an incomplete lease contains a model.
+// TestMayBindRestoredTurnModel сохраняет строгую привязку при первом запуске, для помощников
+// и принятых сообщений, даже если в неполной аренде указана модель.
+func TestMayBindRestoredTurnModel(t *testing.T) {
+	input := model.Input{
+		Mode: runtimecontract.RunnerModeTurn, AssistantScope: runtimecontract.AssistantScopeNone,
+		NativeSession: &runtimecontract.NativeSessionCheckpoint{}, RootInitiatorRef: "actor",
+		ProjectRef: "project", TurnRef: "turn",
+	}
+	if !mayBindRestoredTurnModel(input) {
+		t.Fatal("ordinary restored turn cannot select its leased model")
+	}
+	for name, modify := range map[string]func(*model.Input){
+		"cold":              func(i *model.Input) { i.NativeSession = nil },
+		"warm":              func(i *model.Input) { i.Mode = runtimecontract.RunnerModeWarm },
+		"system assistant":  func(i *model.Input) { i.AssistantScope = runtimecontract.AssistantScopeSystem },
+		"project assistant": func(i *model.Input) { i.AssistantScope = runtimecontract.AssistantScopeProject },
+		"unscoped profile":  func(i *model.Input) { i.AssistantProfileRef = "other" },
+		"inbox":             func(i *model.Input) { i.WorkMessagePump = true },
+		"unknown actor":     func(i *model.Input) { i.RootInitiatorRef = "" },
+		"unknown project":   func(i *model.Input) { i.ProjectRef = "" },
+		"unknown turn":      func(i *model.Input) { i.TurnRef = "" },
+	} {
+		candidate := input
+		modify(&candidate)
+		if mayBindRestoredTurnModel(candidate) {
+			t.Errorf("%s unexpectedly permits a model switch", name)
+		}
+	}
+}

@@ -199,6 +199,8 @@ async function page(
   vi.spyOn(platform, "loadArtifacts").mockResolvedValue();
   interface SetupState {
     turn: Ref<string>;
+    modelChoice: Ref<string>;
+    choiceStale: Ref<boolean>;
     debugMode: Ref<boolean>;
     chatDebug: Ref<boolean>;
     canChooseRecipients: Ref<boolean>;
@@ -1346,6 +1348,35 @@ it("не отправляет continuation после смены Run во вре
   await saving;
   expect(send).not.toHaveBeenCalled();
   expect(state.turn.value).toBe("Новый контекст");
+});
+
+it("не заменяет отозванную модель автоматически и связывает новый выбор со следующим ходом", async () => {
+  const { state, send, realtime } = await page();
+  state.openActivity();
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+  state.turn.value = "Проверь таблицу";
+  state.modelChoice.value = "choice_" + "a".repeat(64);
+  await state.continueRun();
+  expect(send).not.toHaveBeenCalled();
+  const ref = "choice_" + "b".repeat(64);
+  loadAttachmentEligibility.mockResolvedValue({
+    eligible: false,
+    runVersion: 1,
+    modelChoices: [
+      { ref, model: "next-model", provider: "published", current: false },
+    ],
+  });
+  realtime.platformSequence++;
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(false));
+  expect(state.choiceStale.value).toBe(true);
+  expect(state.turn.value).toBe("Проверь таблицу");
+  state.modelChoice.value = ref;
+  await state.continueRun();
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0]?.[1]).toMatchObject({
+    modelChoiceRef: ref,
+    task: "Проверь таблицу",
+  });
 });
 
 it("после 429 позволяет повторить проверку файлов без отправки черновика", async () => {

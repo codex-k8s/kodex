@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -508,6 +509,40 @@ func runtimeExecutionProvider(definitionKey string) (string, error) {
 	}
 }
 
+// queryRevokedModelChoices locks queued direct turns whose explicitly selected account
+// is no longer authorized. No credential material is read on the failure path.
+// queryRevokedModelChoices блокирует ожидающие ходы прямого чата, для которых выбранный
+// аккаунт утратил допуск. При отказе реквизиты подключения не читаются.
+//
+//go:embed sql/runtime_claim__select_revoked_model_choices.sql
+var queryRevokedModelChoices string
+
+// failRevokedModelChoices closes a bounded set of direct chat roots before lease selection.
+// The ordinary claim query cannot see a revoked account with no current credential.
+// failRevokedModelChoices завершает ограниченную группу прямых чатов до выдачи аренды.
+// Обычная выборка для исполнения не видит отозванный аккаунт без действующих реквизитов.
+func (repository *Repository) failRevokedModelChoices(ctx context.Context, tx pgx.Tx, current scope, input command.Command, limit int32) ([]claimableExecution, error) {
+	rows, err := tx.Query(ctx, queryRevokedModelChoices, pgx.StrictNamedArgs{"organization_id": current.organizationID, "limit": limit})
+	if err != nil {
+		return nil, errs.ErrUnavailable
+	}
+	candidates, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (claimableExecution, error) {
+		var item claimableExecution
+		err := row.Scan(&item.nodeID, &item.rootRunID, &item.runRef, &item.projectID, &item.projectRef)
+		item.runID = item.rootRunID
+		return item, err
+	})
+	if err != nil {
+		return nil, errs.ErrUnavailable
+	}
+	for _, item := range candidates {
+		if err := repository.failRuntimeCandidateGraph(ctx, tx, current, input, item); err != nil {
+			return nil, err
+		}
+	}
+	return candidates, nil
+}
+
 // claimExecution validates a bounded batch/workload, reconciles expired leases/storage/deadlines,
 // closes candidate rows and locks provider capacities in sorted order. Each candidate savepoint
 // rechecks origin/authority/catalog/prompt/MCP/session eligibility and validates pinned
@@ -566,6 +601,11 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		return commandOutcome{}, err
 	}
 	terminalStorage = append(terminalStorage, preparationFailures...)
+	revoked, err := repository.failRevokedModelChoices(ctx, tx, scope, input, payload.Limit)
+	if err != nil {
+		return commandOutcome{}, err
+	}
+	terminalStorage = append(terminalStorage, revoked...)
 	if err := repository.recoverIdleWorkMessages(ctx, tx, scope, payload.Limit); err != nil {
 		return commandOutcome{}, err
 	}
@@ -752,17 +792,22 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			if !originAllowed {
 				return commandOutcome{}, errs.ErrForbidden
 			}
-			// A continuation or a replacement lease in a direct chat requires current launch authority.
-			// A denied claim closes the graph through the existing eligibility failure path.
-			// Продолжение личного чата и повторная выдача аренды требуют действующего права запуска.
-			// Отказ завершает граф через штатную обработку утраты доступа.
-			if candidate.runID == candidate.rootRunID && candidate.projectID != "" && candidate.source == "CONTROL_CENTER" &&
-				candidate.workflowRef == "" && candidate.stableKey == "" && (candidate.turnNumber > 1 || candidate.generation > 1) {
+			// Every direct chat lease requires current launch authority, even the first one
+			// without a persistent workspace or attachments.
+			// Каждая аренда прямого чата требует действующего права запуска, включая первую
+			// без постоянного рабочего каталога и вложений.
+			directChat := candidate.runID == candidate.rootRunID && candidate.projectID != "" && candidate.source == "CONTROL_CENTER" &&
+				candidate.workflowRef == "" && candidate.stableKey == ""
+			if directChat {
 				initiator := scope
 				initiator.actorRef = candidate.initiatorRef
 				if err := repository.requireAccess(ctx, tx, initiator, "agent.launch", entity.AccessScope{
 					Kind: "RESOURCE_INSTANCE", ResourceKind: "AGENT", ResourceRef: candidate.agentRef, ProjectRef: candidate.projectRef,
 				}); err != nil {
+					if candidate.turnNumber == 1 && candidate.generation == 1 {
+						eligibilityStage = "launch_authority"
+						return commandOutcome{}, err
+					}
 					eligibilityStage = "continuation"
 					return commandOutcome{}, runtimeEligibilityDiagnostic(runtimeReasonSessionResume, err)
 				}
@@ -786,18 +831,37 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 				return commandOutcome{}, err
 			}
 			eligibilityStage = "runtime_catalog"
-			configuration, _, err := readRuntimeCatalogConfiguration(ctx, tx, scope.organizationID, candidate.agentRef, candidate.runtimeConfigID)
+			configID := candidate.runtimeConfigID
+			if directChat {
+				// После блокировки сотрудника читаем актуальную публикацию. Если она успела
+				// смениться после выборки, следующий вызов заново проверит весь маршрут.
+				configID = ""
+			}
+			configuration, _, err := readRuntimeCatalogConfiguration(ctx, tx, scope.organizationID, candidate.agentRef, configID)
 			if err != nil {
 				return commandOutcome{}, err
+			}
+			if directChat && configuration.Ref != candidate.runtimeConfigRef {
+				return commandOutcome{}, nil
 			}
 			eligibilityStage = "session_catalog"
 			verifiedCandidate, retainedPolicy, err := checkedSessionModelCatalog(ctx, tx, scope.organizationID, candidate.sessionID, candidate.providerAccountRef, configuration, candidate.configOverlay)
 			if err != nil {
 				return commandOutcome{}, err
 			}
-			provider, model, _ := configuredModelRoute(configuration, verifiedCandidate)
+			provider, model, profile := configuredModelRoute(configuration, verifiedCandidate)
 			if model != candidate.model || provider != candidate.provider {
 				return commandOutcome{}, errs.ErrConflict
+			}
+			if configuration.ProviderPolicy.Mode == "FIXED" {
+				var accountID string
+				err := tx.QueryRow(ctx, queryManualAccount, scope.organizationID, verifiedCandidate.AccountRef, provider, profile).Scan(&accountID)
+				if errors.Is(err, pgx.ErrNoRows) || err == nil && accountID != candidate.providerAccountID {
+					return commandOutcome{}, errs.ErrConflict
+				}
+				if err != nil {
+					return commandOutcome{}, errs.ErrUnavailable
+				}
 			}
 			if retainedPolicy != nil {
 				candidate.providerPolicyID, candidate.providerPolicyRef, candidate.providerPolicyVersion, candidate.providerPolicyDigest = retainedPolicy.PolicyID, retainedPolicy.PolicyRef, retainedPolicy.PolicyVersion, retainedPolicy.PolicyDigest

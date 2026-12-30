@@ -106,6 +106,9 @@ func TestConfigurationSourceReadsExactCommitAndRegularBlob(t *testing.T) {
 					if request.Method != http.MethodGet || request.Header.Get("Authorization") != "Bearer source-fixture-token" {
 						t.Fatal("source provider authority changed")
 					}
+					if (request.Header.Get("X-GitHub-Api-Version") != "") != (provider == "github") {
+						t.Fatal("source request sent an incorrect provider-specific version header")
+					}
 					status := http.StatusOK
 					if mode == "unauthorized" {
 						status = http.StatusUnauthorized

@@ -4,11 +4,11 @@ WITH latest AS MATERIALIZED (
            run.ref, run.version, run.created_at, session.organization_id,
            session.id AS session_id, session.ref AS session_ref,
            project.id AS project_id, project.ref AS project_ref,
-           session.target_type, session.target_ref, session.provider_account_id,
+           session.target_type, session.target_ref, account.id AS provider_account_id,
            account.ref AS account_ref, run.input AS run_input
     FROM control_plane.sessions session
     JOIN control_plane.projects project ON project.id = session.project_id
-    JOIN control_plane.provider_accounts account ON account.id = session.provider_account_id
+    JOIN control_plane.provider_accounts account ON account.id = COALESCE((SELECT provider_account_id FROM control_plane.session_model_binding(session.organization_id,session.id)), session.provider_account_id)
     JOIN control_plane.runs run ON run.session_id = session.id
       AND run.target_type = session.target_type AND run.target_ref = session.target_ref
     WHERE session.organization_id = @organization_id::uuid
@@ -99,7 +99,10 @@ WITH latest AS MATERIALIZED (
            binding.catalog_revision, binding.catalog_digest, binding.models,
            account.definition_key AS binding_provider,
            binding_policy.id::text AS binding_policy_id, binding_policy.ref AS binding_policy_ref,
-           binding_policy.version_number AS binding_policy_version, binding_policy.digest AS binding_policy_digest
+           binding_policy.version_number AS binding_policy_version, binding_policy.digest AS binding_policy_digest,
+           config.runtime_profile_key, policy.mode,
+           COALESCE(binding.fixed_profile, route.value->>'runtimeProfileRef', original.runtime_profile_key) AS fixed_profile,
+           COALESCE(binding.fixed_model, route.value->>'model', original.model) AS fixed_model, binding.user_selected
     FROM latest
     JOIN ready_targets target
       ON target.organization_id = latest.organization_id AND target.project_id = latest.project_id
@@ -112,7 +115,7 @@ WITH latest AS MATERIALIZED (
       ON config.id = configuration_agent.current_runtime_config_id
     JOIN control_plane.provider_account_policy_versions policy ON policy.id = config.provider_account_policy_id
     JOIN control_plane.agent_config_overlay_versions overlay ON overlay.id = configuration_agent.current_config_overlay_id
-    JOIN control_plane.session_model_catalog_bindings binding
+    JOIN LATERAL control_plane.session_model_binding(latest.organization_id, latest.session_id) binding
       ON binding.session_id = latest.session_id AND binding.organization_id = latest.organization_id
      AND binding.provider_account_id = latest.provider_account_id
     JOIN control_plane.provider_accounts account
@@ -120,12 +123,20 @@ WITH latest AS MATERIALIZED (
     JOIN control_plane.provider_account_policy_versions binding_policy
       ON binding_policy.id = binding.provider_account_policy_id
      AND binding_policy.organization_id = binding.organization_id
+    LEFT JOIN control_plane.agent_runtime_config_versions original ON original.agent_id=binding_policy.agent_id
+      AND original.version_number=binding_policy.version_number AND original.provider_account_policy_id=binding_policy.id
+      AND (binding_policy.mode='PERSONAL' OR (binding_policy.mode='FIXED' AND (binding_policy.account_candidates->1) ? 'runtimeProfileRef'))
+    LEFT JOIN LATERAL (
+      SELECT candidate AS value FROM jsonb_array_elements(binding_policy.account_candidates) candidate
+      WHERE candidate->>'accountRef'=account.ref AND binding.fixed_model IS NULL
+    ) route ON original.id IS NOT NULL
 )
 SELECT ref, version, created_at, session_id::text, session_ref, project_id::text, project_ref,
        target_type, target_ref, account_ref, run_input, target_spec, agent_refs,
        provider, model, account_candidates, overlay,
        catalog_revision, catalog_digest, models, binding_provider,
-       binding_policy_id, binding_policy_ref, binding_policy_version, binding_policy_digest
+       binding_policy_id, binding_policy_ref, binding_policy_version, binding_policy_digest,
+       runtime_profile_key, mode, COALESCE(fixed_profile,''), COALESCE(fixed_model,''), user_selected
 FROM prepared
 ORDER BY created_at DESC, ref DESC
 LIMIT @limit;

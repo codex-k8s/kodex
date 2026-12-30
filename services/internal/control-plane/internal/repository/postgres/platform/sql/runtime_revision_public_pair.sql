@@ -39,11 +39,16 @@ SELECT revision.ref, revision.generation, run.ref, session.ref,
        CASE
          WHEN policy.mode = 'PERSONAL' AND account.personal_owner_subject_id IS NOT NULL THEN 'PERSONAL'
          WHEN account.personal_owner_subject_id IS NOT NULL THEN ''
+         WHEN policy.mode = 'FIXED' AND binding.user_selected
+           AND binding.fixed_model=revision.model AND binding.fixed_profile=revision.runtime_profile_key THEN 'USER_CHOICE'
+         WHEN policy.mode = 'FIXED' AND EXISTS (
+           SELECT 1 FROM jsonb_array_elements(policy.account_candidates) candidate
+           WHERE candidate->>'accountRef'=account.ref AND candidate->>'model'=revision.model
+             AND candidate->>'runtimeProfileRef'=revision.runtime_profile_key
+             AND candidate->>'providerDefinitionKey'=account.definition_key
+             AND candidate->>'selectionMode' IS DISTINCT FROM 'MANUAL'
+         ) THEN 'PRIMARY_UNAVAILABLE'
          WHEN policy.mode = 'FIXED' AND policy.account_candidates->0->>'accountRef' = account.ref THEN 'PRIMARY'
-         WHEN policy.mode = 'FIXED' AND policy.account_candidates->1->>'accountRef' = account.ref
-           AND policy.account_candidates->1->>'providerDefinitionKey' = account.definition_key
-           AND policy.account_candidates->1->>'runtimeProfileRef' = revision.runtime_profile_key
-           AND policy.account_candidates->1->>'model' = revision.model THEN 'PRIMARY_UNAVAILABLE'
          WHEN policy.mode IN ('WEIGHTED', 'LEAST_USED') AND EXISTS (
            SELECT 1 FROM jsonb_array_elements(policy.account_candidates) candidate
            WHERE candidate->>'accountRef' = account.ref
@@ -55,7 +60,7 @@ JOIN control_plane.runtime_revisions revision ON revision.id = selected.id
 JOIN control_plane.runs run ON run.id = revision.run_id
 JOIN control_plane.sessions session ON session.id = revision.session_id
 LEFT JOIN control_plane.session_turns turn ON turn.id = revision.turn_id
-LEFT JOIN control_plane.session_model_catalog_bindings binding
+LEFT JOIN LATERAL control_plane.session_model_binding(session.organization_id, session.id, COALESCE(turn.turn_number,1)) binding
   ON binding.organization_id = revision.organization_id AND binding.session_id = revision.session_id
  AND binding.provider_account_id = revision.provider_account_id
 LEFT JOIN control_plane.provider_accounts account

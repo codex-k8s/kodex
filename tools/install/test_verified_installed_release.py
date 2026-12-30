@@ -140,6 +140,23 @@ class VerifiedInstalledReleaseTest(unittest.TestCase):
         release = load_verified_release(str(self.evidence), None)
         self.assertEqual(release.snapshot["tag"], tag)
         self.assets.chmod(0o700)
+        # Проверяем исходный каталог и при чтении через временную копию.
+        for field in ("sourceProfile", "publicKey", "gitTokenFile"):
+            with self.subTest(untrusted=field):
+                inside = self.assets / field
+                inside.touch(mode=0o600)
+                altered = dict(profile)
+                operator = inside if field == "sourceProfile" else self.root / f"source-{field}.json"
+                if field != "sourceProfile":
+                    inside.write_bytes(self.public.read_bytes() if field == "publicKey" else b"fixture")
+                    altered[field] = str(inside)
+                    operator.touch(mode=0o600)
+                operator.write_text(json.dumps(altered))
+                self.evidence.write_text(json.dumps(dict(evidence, sourceProfile=str(operator))))
+                with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_SIGNED_PACKAGE_REJECTED$"):
+                    load_verified_release(str(self.evidence), None)
+            inside.unlink()
+        self.evidence.write_text(json.dumps(dict(evidence, sourceProfile=str(source))))
         for file in self.assets.iterdir():
             file.chmod(0o600)
         shim = self.root / "offline.mjs"
@@ -254,6 +271,61 @@ globalThis.fetch = async (url) => {
         for fresh in (False, True):
             with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_PROFILE_MISMATCH$"):
                 verify_acquired_render(self.render, receipt, fresh=fresh)
+
+    def test_signed_job_requires_the_image_of_its_own_component(self):
+        for name, component in (("control-plane-migrate", "control-plane"),
+                                ("control-plane-broker-bootstrap", "control-plane"),
+                                ("internal-rpc-authority-migrate", "internal-rpc-authority"),
+                                ("email-bridge-migration", "email-bridge-migration"),
+                                ("release-artifact-materializer", "image-admission"),
+                                ("release-materializer-" + SOURCE, "image-admission")):
+            job = deepcopy(self.resources[1])
+            job["kind"], job["metadata"]["name"] = "Job", name
+            main, = job["spec"]["template"]["spec"]["containers"]
+            for mode in ("planned", "fresh"):
+                with self.subTest(job=name, mode=mode):
+                    main["image"] = self.ref(component)
+                    verify_release_images([*self.resources, job], self.lock, **{mode: True})
+                    main["image"] = self.ref("runtime-controller")
+                    with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_LOCKED_IMAGE_MISMATCH$"):
+                        verify_release_images([*self.resources, job], self.lock, **{mode: True})
+
+    def test_planned_release_recognizes_only_preserved_bootstrap_jobs(self):
+        import bootstrap_upgrade as upgrade
+        import release_materializer
+        from test_bootstrap_upgrade import fixture
+
+        for mode, source, target in (
+            ("forward", upgrade.WORKFLOW_JOURNAL_EFFECT_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA),
+            ("images", upgrade.MODEL_CHOICE_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA),
+            ("adoption", upgrade.WORKFLOW_FILE_PROVENANCE_SCHEMA, upgrade.WORKFLOW_FILE_PROVENANCE_SCHEMA),
+        ):
+            with self.subTest(mode=mode):
+                _, new, before, _, profile = fixture(source, target)
+                if source == target:
+                    profile.update(schema=upgrade.IMAGE_SCHEMA, upgrade_kind=upgrade.IMAGE_KIND)
+                job = upgrade.completion.desired_jobs(new)[upgrade.MIGRATION]
+                job["spec"]["template"]["spec"]["containers"][0]["image"] = self.ref("control-plane")
+                materializer, _ = release_materializer.resolve(new)
+                materializer["spec"]["template"]["spec"]["containers"][0]["image"] = self.ref("image-admission")
+                after = upgrade.render_bytes(new)
+                profile["target_render_sha256"] = upgrade.sha(after)
+                resources = upgrade.prepare(before, after, profile)
+                if mode == "adoption":
+                    # В этом режиме нет профиля upgrade. Историю сохраняет версия materializer.
+                    resources = [row for row in resources if not row["metadata"]["name"].startswith("kodex-bootstrap-upgrade-")]
+                resources.extend(self.resources[1:])
+                lock = self.lock | {"schema_heads": profile["to_schema_heads"]}
+                verify_release_images(resources, lock, planned=True)
+                with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_LOCKED_IMAGE_MISMATCH$"):
+                    verify_release_images(resources, lock, fresh=True)
+                # При смене схемы проверяется новая миграция. При замене образов — новый materializer.
+                if mode != "adoption":
+                    changed = (upgrade.completion.desired_jobs(resources)[upgrade.MIGRATION] if mode == "forward"
+                               else release_materializer.resolve(resources, versioned_required=True)[0])
+                    changed["spec"]["template"]["spec"]["containers"][0]["image"] = "old.invalid/kodex/control-plane@" + DIGEST
+                    with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_LOCKED_IMAGE_MISMATCH$"):
+                        verify_release_images(resources, lock, planned=True)
 
     def test_exact_candidate_tag_is_preserved_in_installation_snapshot(self):
         tag = "-prealpha/desktop"

@@ -87,6 +87,8 @@ class Review:
 
 def schema_steps(source):
     """Показываем лишь однозначные шаги точного каталога. Допуск остаётся за bootstrap_upgrade."""
+    if source not in upgrade.EXACT_CATALOG_PROOFS:
+        return None
     target = upgrade.CURRENT_IMAGE_SCHEMA
     steps = []
     while source < target:
@@ -143,6 +145,8 @@ def schema_details(review):
             elif source < upgrade.CHAT_ROOM_OUTPUTS_SCHEMA:
                 lines.append('Комплект добавляет выдачу результатов в общих беседах.')
             lines.append('Выпуск prealpha.11 добавляет локальные модели по HTTP.')
+        if source < upgrade.MODEL_CHOICE_SCHEMA <= upgrade.CURRENT_IMAGE_SCHEMA:
+            lines.append('Для выбора модели на следующий ход потребуется обновить историю маршрутов сессии.')
         if source < upgrade.WORKFLOW_JOURNAL_EFFECT_SCHEMA <= upgrade.CURRENT_IMAGE_SCHEMA:
             lines.append('Каждая запись в тестовом журнале этапа процесса требует решения человека.')
         if source < upgrade.CONTINUATION_REVISION_SCHEMA <= upgrade.CURRENT_IMAGE_SCHEMA:

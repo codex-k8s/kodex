@@ -65,8 +65,10 @@ class WizardTest(unittest.TestCase):
                                   "schema-heads.json": json.dumps(HEADS)})
         return result
 
-    def stage_render(self, identity, tls):
-        raw = yaml.dump_all(self.profiled_resources(identity, tls), Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper)).encode()
+    def stage_render(self, identity, tls, *, resources=None):
+        if resources is None:
+            resources = self.profiled_resources(identity, tls)
+        raw = yaml.dump_all(resources, Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper)).encode()
         Path(self.config["render"]).write_bytes(raw)
         return self.config | {"identity": identity, "tls": tls, "render_sha256": wizard.checksum(raw)} | (
             {"oidc_ca_file": str(self.state / "ca.pem")} if identity == "external" else {}) | (
@@ -146,6 +148,158 @@ class WizardTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(marker.exists())
                 self.assertIn(b"INSTALL_TARGET_PROFILE_REJECTED", result.stderr)
+
+    def stage_signed_fork(self, identity, tls):
+        import test_verified_installed_release as publisher
+
+        issuer = publisher.VerifiedInstalledReleaseTest()
+        self.addCleanup(issuer.doCleanups)
+        issuer.setUp()
+        tag, repo = "v0.1.0-beta.2", "example-org/kodex-fork"
+        issuer.signed(tag, repo)
+        issuer.assets.chmod(0o700)
+        for file in issuer.assets.iterdir():
+            file.chmod(0o600)
+        profile = dict(schema="kodex.update-source/v1", repository=repo, channel="rc",
+                       signerSHA256=issuer.signer, publicKey=str(issuer.public), gitTokenFile=str(issuer.root / "git"),
+                       sourceRegistry=publisher.REGISTRY["push"], nodePull=publisher.REGISTRY["node_pull"],
+                       repositoryPrefix=publisher.REGISTRY["repository_prefix"])
+        source = issuer.root / "source.json"
+        wizard.write_json(source, profile)
+        resources = self.profiled_resources(identity, tls)
+        for key in ("source.sha", "release-lock.sha256", "schema-heads.json"):
+            resources[-1]["data"][key] = issuer.resources[0]["data"][key]
+        for item in resources:
+            if item["kind"] not in ("Deployment", "DaemonSet", "StatefulSet", "CronJob", "Job"):
+                continue
+            spec = item["spec"]
+            if item["kind"] == "CronJob":
+                spec = spec["jobTemplate"]["spec"]
+            pod = spec["template"]["spec"]
+            for container in (*pod.get("initContainers", []), *pod["containers"]):
+                name = container["image"].split("@")[0].split("/")[-1]
+                if name == "image-admission-tools":
+                    name = "admission-tools"
+                if name in issuer.refs or name == "admission-tools":
+                    container["image"] = issuer.ref(name)
+        config = self.stage_render(identity, tls, resources=resources)
+        config.update(signed_tag=tag, signed_bundle=str(issuer.assets), source_profile=str(source))
+        return config, issuer
+
+    def test_signed_fork_survives_portable_restore_without_transferring_trust_files(self):
+        config, issuer = self.stage_signed_fork("external", "external")
+        tag, source = config["signed_tag"], Path(config["source_profile"])
+        profile = wizard.read_json(source)
+        plan = self.plan_cli(config, "fork.json")
+        self.assertEqual(plan.returncode, 0, plan.stderr)
+        self.assertEqual(json.loads(plan.stdout)["releaseLockSHA256"], issuer.lock_sha)
+        config = wizard.validate(config)
+        wizard.export_profile(config, self.state)
+        archive = self.state / "portable-profile.json"
+        portable = wizard.read_portable_profile(archive)
+        self.assertEqual(portable["signed_tag"], tag)
+        self.assertNotIn(str(issuer.root), archive.read_text())
+        self.assertNotIn(str(self.state), archive.read_text())
+        target = self.state / "restored"
+        target.mkdir(mode=0o700)
+        public = target / "public.pem"
+        public.write_bytes(issuer.public.read_bytes())
+        moved = target / "source.json"
+        wizard.write_json(moved, profile | {"publicKey": str(public), "gitTokenFile": str(target / "git")})
+        local = {key: config[key] for key in wizard.TARGET_FIELDS | wizard.TARGET_OPTIONAL if key in config}
+        local.update(source_profile=str(moved), signed_bundle=str(issuer.assets), context="second")
+        with self.assertRaisesRegex(wizard.Rejected, "SIGNED_RELEASE_REQUIRED"):
+            wizard.restore_profile(portable, {key: value for key, value in local.items() if key != "source_profile"}, target)
+        with self.assertRaisesRegex(wizard.Rejected, "RELEASE_SOURCE_CHANGED"):
+            wizard.restore_profile(portable | {"issuer_sha256": "0" * 64}, local, target)
+        self.assertFalse((target / "installation.json").exists())
+        wizard.restore_profile(portable, local, target)
+        restored = wizard.read_json(target / "installation.json")
+        self.assertEqual(restored["signed_tag"], tag)
+        self.assertEqual(restored["source_profile_sha256"], wizard.checksum(moved.read_bytes()))
+        self.assertNotEqual(config["source_profile_sha256"], restored["source_profile_sha256"])
+        for mode in ("preflight-install", "apply", "readback", "resume-plan", "resume"):
+            with self.subTest(mode=mode):
+                completion = (target / "proof", "a" * 64) if mode in wizard.RESUME_MODES else None
+                argv = wizard.installation_command(restored, mode, target, target=TARGET, completion=completion)
+                for key in ("signed_tag", "signed_bundle", "source_profile", "source_profile_sha256"):
+                    self.assertEqual(argv[argv.index("--" + key.replace("_", "-")) + 1], restored[key])
+        # Даже корректно подписанная ведомость не разрешает подмену образа в рендере.
+        raw = Path(config["render"]).read_bytes()
+        modified = raw.replace(issuer.refs["control-plane"].encode(), issuer.refs["runtime-controller"].encode())
+        self.assertNotEqual(modified, raw)
+        Path(config["render"]).write_bytes(modified)
+        with self.assertRaisesRegex(wizard.Rejected, "SIGNED_RELEASE_REJECTED"):
+            wizard.plan(config | {"render_sha256": wizard.checksum(modified)}, target)
+        Path(config["render"]).write_bytes(raw)
+        Path(config["kubeconfig"]).touch(mode=0o600)
+        moved.write_bytes(source.read_bytes())
+        with self.assertRaisesRegex(wizard.Rejected, "RELEASE_SOURCE_CHANGED"):
+            wizard.validate(restored)
+        # Изменение после чтения настроек отклоняет и сам исполнитель до обращения к Git и цели.
+        argv = wizard.installation_command(restored, "preflight-install", target, target=TARGET)
+        result = subprocess.run(argv, capture_output=True, timeout=15, env=wizard.connection_environment())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"UPDATE_SOURCE_CHANGED", result.stderr)
+
+    def test_signed_plan_rejects_unlisted_migration_image_before_export(self):
+        config, issuer = self.stage_signed_fork("bundled", "managed")
+        resources = list(wizard.safe_render_documents(wizard.verified_render(config)))
+        job = wizard.bootstrap_completion.desired_jobs(resources)["control-plane-migrate"]
+        migrate, = job["spec"]["template"]["spec"]["containers"]
+        self.assertEqual(migrate["image"], issuer.refs["control-plane"])
+        migrate["image"] = migrate["image"].partition("@")[0] + "@sha256:" + "d" * 64
+        changed = config | self.stage_render("bundled", "managed", resources=resources)
+        result = self.plan_cli(changed, "invalid-job.json")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SIGNED_RELEASE_REJECTED", result.stderr)
+        with self.assertRaisesRegex(wizard.Rejected, "^SIGNED_RELEASE_REJECTED$"):
+            wizard.export_profile(wizard.validate(changed), self.state)
+        self.assertFalse((self.state / "portable-profile.json").exists())
+
+    def test_signed_queue_upgrade_checks_tag_and_rejoins_without_repeating_the_write(self):
+        from test_installation_parked_queue import InstallerTests
+
+        config, issuer = self.stage_signed_fork("external", "external")
+        config = wizard.validate(config)
+        git_file = issuer.root / "git"
+        git_file.write_text("synthetic")
+        git_file.chmod(0o600)
+        # Перехватываем только запрос тега. Локальный комплект проверяют штатные Node, Python и shell.
+        transport = issuer.root / "transport.mjs"
+        transport.write_text("""
+import assert from "node:assert/strict";
+globalThis.fetch = async (url, options) => {
+  const tag = "v0.1.0-beta.2";
+  assert.equal(String(url), "https://api.github.com/repos/example-org/kodex-fork/git/ref/tags/" + tag);
+  assert.equal(options.headers.authorization, "Bearer synthetic");
+  return Response.json({ ref: "refs/tags/" + tag, object: { type: "commit", sha: process.env.TEST_REF } });
+};
+""")
+        environment = {"NODE_OPTIONS": "--import=" + transport.as_uri(), "TEST_REF": "b" * 40}
+        for drift in (True, False):
+            with self.subTest(drift=drift), tempfile.TemporaryDirectory() as temporary:
+                if not drift:
+                    environment["TEST_REF"] = "a" * 40
+                with patch.dict(os.environ, environment):
+                    invoke, preimage, receipt = InstallerTests().installer_fixture(
+                        Path(temporary), interruption="after-upgrade", signed=config)
+                result, calls = invoke(wizard_upgrade=True)
+                if drift:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("UPDATE_TAG_SOURCE_MISMATCH", result.stderr)
+                    self.assertEqual(calls, [])
+                    self.assertFalse(preimage.exists())
+                    continue
+                self.assertEqual(result.returncode, 75, result.stderr)
+                self.assertEqual(calls.count("deploy:upgrade"), 1)
+                self.assertEqual((preimage / "parked-queue.json").read_bytes(), receipt.read_bytes())
+                self.assertEqual((preimage / "candidate-render.yaml").read_bytes(), Path(config["render"]).read_bytes())
+                receipt.unlink()
+                result, calls = invoke("readback", recover=True, wizard_readback=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(calls, ["queue:verify", "deploy:readback", "queue:verify"])
+                self.assertIn("PARKED_QUEUE_VERIFIED", result.stdout)
 
     def test_desktop_and_cli_plan_the_same_release(self):
         config = self.stage_render("bundled", "managed")

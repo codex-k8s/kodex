@@ -276,15 +276,20 @@ func (repository *Repository) selectAgentProviderAccount(ctx context.Context, tx
 		if err != nil {
 			return "", err
 		}
-		candidates := make(map[string]entity.ProviderAccountCandidate, len(configuration.ProviderPolicy.AccountCandidates))
+		candidates := make(map[[2]string]entity.ProviderAccountCandidate, len(configuration.ProviderPolicy.AccountCandidates))
 		for _, candidate := range configuration.ProviderPolicy.AccountCandidates {
-			if _, exists := candidates[candidate.AccountRef]; exists {
+			if candidate.SelectionMode == manualModelChoice {
+				continue
+			}
+			_, model, _ := configuredModelRoute(configuration, candidate)
+			key := [2]string{candidate.AccountRef, model}
+			if _, exists := candidates[key]; exists {
 				return "", errs.ErrConflict
 			}
-			candidates[candidate.AccountRef] = candidate
+			candidates[key] = candidate
 		}
 		for _, selection := range selections {
-			candidate, exists := candidates[selection.accountRef]
+			candidate, exists := candidates[[2]string{selection.accountRef, selection.model}]
 			if configuration.ProviderPolicy.Mode == "PERSONAL" {
 				candidate = entity.ProviderAccountCandidate{AccountRef: selection.accountRef, Weight: 1}
 			} else if !exists {
@@ -463,14 +468,32 @@ func (repository *Repository) publishAgentRuntimeConfigurationWithOverlay(ctx co
 	if payload.ProviderPolicyMode == "PERSONAL" && agent.projectID == "" {
 		return commandOutcome{}, errs.ErrInvalid
 	}
+	previousConfiguration, overlay, err := readRuntimeCatalogConfiguration(ctx, tx, scope.organizationID, payload.AgentRef, "")
+	if err != nil {
+		return commandOutcome{}, err
+	}
+	if scope.role != "OWNER" && scope.role != "ADMINISTRATOR" {
+		// Dropping the last explicit choice can turn a manual route into an automatic fallback.
+		// Check both sides of the publication while the agent is locked.
+		// Удаление последнего явного выбора может превратить ручной маршрут в резерв.
+		// Под блокировкой сотрудника проверяем прежнюю и предлагаемую публикации.
+		hasMode := func(account entity.ProviderAccountCandidate) bool { return account.SelectionMode != "" }
+		if slices.ContainsFunc(previousConfiguration.ProviderPolicy.AccountCandidates, hasMode) ||
+			slices.ContainsFunc(payload.ProviderAccounts, hasMode) {
+			return commandOutcome{}, errs.ErrForbidden
+		}
+	}
 	if *input.Mutation.ExpectedVersion != agent.agentVersion {
 		return commandOutcome{}, errs.ErrVersionMismatch
 	}
 	accounts := append([]entity.ProviderAccountCandidate(nil), payload.ProviderAccounts...)
 	accountRefs := make([]string, 0, len(accounts))
 	for _, account := range accounts {
+		if account.SelectionMode != "" && agent.projectID == "" {
+			return commandOutcome{}, errs.ErrInvalid
+		}
 		if account.RuntimeProfileRef != "" {
-			if agent.projectID == "" {
+			if agent.projectID == "" || account.AccountRef == accounts[0].AccountRef && account.Model == payload.Model {
 				return commandOutcome{}, errs.ErrInvalid
 			}
 			var provider, defaultModel, revision string
@@ -500,10 +523,6 @@ func (repository *Repository) publishAgentRuntimeConfigurationWithOverlay(ctx co
 	if err != nil || defaultModel == "" || runtimeRevision == "" {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
-	previousConfiguration, overlay, err := readRuntimeCatalogConfiguration(ctx, tx, scope.organizationID, payload.AgentRef, "")
-	if err != nil {
-		return commandOutcome{}, err
-	}
 	if preparedOverlay != nil {
 		overlay = *preparedOverlay
 	}
@@ -532,8 +551,15 @@ func (repository *Repository) publishAgentRuntimeConfigurationWithOverlay(ctx co
 			return commandOutcome{}, fmt.Errorf("validate model catalog for provider policy: %w", err)
 		}
 	}
-	if payload.ProviderPolicyMode == "FIXED" && len(accounts) == 2 && accounts[0].AccountRef != payload.ProviderAccounts[0].AccountRef {
-		accounts[0], accounts[1] = accounts[1], accounts[0]
+	if payload.ProviderPolicyMode == "FIXED" {
+		// Порядок блокировки аккаунтов не задаёт приоритет резервов.
+		byRoute := make(map[[2]string]entity.ProviderAccountCandidate, len(accounts))
+		for _, account := range accounts {
+			byRoute[[2]string{account.AccountRef, account.Model}] = account
+		}
+		for i, account := range payload.ProviderAccounts {
+			accounts[i] = byRoute[[2]string{account.AccountRef, account.Model}]
+		}
 	}
 	policyRef, _ := newRef("ppol")
 	configRef, _ := newRef("rconf")
@@ -1201,31 +1227,37 @@ func runtimeEnvironmentAuthenticationIsFresh(authenticatedAt, now time.Time) boo
 	return (value.Principal{CredentialAuthenticatedAt: authenticatedAt}).AuthenticationIsFresh(now, 5*time.Minute)
 }
 
-// validProviderPolicy checks unique account refs, weights and the optional model route of the second FIXED candidate.
-// validProviderPolicy проверяет уникальность аккаунтов, веса и параметры модели второго кандидата FIXED, если он задан.
+// validProviderPolicy checks unique account/model pairs, weights and ordered FIXED route modes.
+// validProviderPolicy проверяет уникальность пар аккаунта и модели, веса и порядок маршрутов FIXED.
 func validProviderPolicy(mode string, candidates []entity.ProviderAccountCandidate) bool {
 	if mode == "PERSONAL" {
 		return len(candidates) == 0
 	}
 	if !contains([]string{"FIXED", "LEAST_USED", "WEIGHTED"}, mode) || len(candidates) < 1 || len(candidates) > 128 ||
-		(mode == "FIXED" && len(candidates) > 2) {
+		(mode == "FIXED" && len(candidates) > 32) {
 		return false
 	}
-	seen := make(map[string]struct{}, len(candidates))
+	seen := make(map[[2]string]bool, len(candidates))
 	for i, candidate := range candidates {
 		if !strings.HasPrefix(candidate.AccountRef, "pacc_") || len(candidate.AccountRef) > 96 ||
-			candidate.Weight < 1 || candidate.Weight > 100 || (mode != "WEIGHTED" && candidate.Weight != 1) {
+			candidate.Weight < 1 || candidate.Weight > 100 || mode != "WEIGHTED" && candidate.Weight != 1 {
 			return false
 		}
-		if candidate.RuntimeProfileRef != "" || candidate.Model != "" || mode == "FIXED" && i == 1 {
-			if mode != "FIXED" || i != 1 || candidate.RuntimeProfileRef == "" || !validModel(candidate.Model) {
+		if candidate.SelectionMode != "" && (mode != "FIXED" || !manualRouteAllowed(candidate) || i == 0 && candidate.SelectionMode == manualModelChoice) {
+			return false
+		}
+		if mode == "FIXED" && i > 0 {
+			if candidate.RuntimeProfileRef == "" || !validModel(candidate.Model) {
 				return false
 			}
-		}
-		if _, duplicate := seen[candidate.AccountRef]; duplicate {
+		} else if candidate.RuntimeProfileRef != "" || candidate.Model != "" {
 			return false
 		}
-		seen[candidate.AccountRef] = struct{}{}
+		key := [2]string{candidate.AccountRef, candidate.Model}
+		if seen[key] {
+			return false
+		}
+		seen[key] = true
 	}
 	return true
 }

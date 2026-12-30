@@ -9,17 +9,25 @@ JOIN control_plane.sessions s ON s.id=w.session_id AND s.organization_id=w.organ
 JOIN control_plane.session_storage native ON native.session_id=w.session_id AND native.organization_id=w.organization_id
 JOIN control_plane.session_archives archived ON archived.workspace_id=w.id AND archived.format_version=2
  AND archived.organization_id=w.organization_id AND archived.project_id=w.project_id AND archived.session_id=w.session_id
- AND archived.provider_account_id=native.provider_account_id
+ AND native.provider_account_id=s.provider_account_id
  AND archived.workspace_generation>@native_generation AND archived.workspace_generation<w.generation
 JOIN control_plane.runtime_revisions revision ON revision.id=archived.runtime_revision_id
  AND revision.organization_id=w.organization_id AND revision.project_id=w.project_id
- AND revision.agent_id=w.agent_id AND revision.session_id=w.session_id AND revision.provider_account_id=native.provider_account_id
+ AND revision.agent_id=w.agent_id AND revision.session_id=w.session_id AND revision.provider_account_id=archived.provider_account_id
+ AND revision.provider_account_id=COALESCE((
+     SELECT binding.provider_account_id FROM control_plane.session_turns turn
+     JOIN LATERAL control_plane.session_model_binding(turn.organization_id,turn.session_id,turn.turn_number) binding ON true
+     WHERE turn.id=revision.turn_id AND turn.session_id=revision.session_id
+       AND turn.organization_id=revision.organization_id AND turn.run_id=revision.run_id
+   ),native.provider_account_id)
 JOIN control_plane.runtime_leases lease ON lease.runtime_revision_id=revision.id AND lease.organization_id=w.organization_id
  AND lease.run_id=revision.run_id AND lease.node_id=revision.node_id AND lease.generation=revision.generation
  AND lease.input_digest=revision.input_digest AND lease.state IN ('COMPLETED','CANCELLED','EXPIRED')
 JOIN control_plane.session_archives previous ON previous.workspace_id=w.id AND previous.format_version=2
  AND previous.organization_id=w.organization_id AND previous.project_id=w.project_id AND previous.session_id=w.session_id
- AND previous.provider_account_id=native.provider_account_id AND previous.workspace_generation=archived.workspace_generation-1
+ AND EXISTS (SELECT 1 FROM control_plane.runtime_revisions prior
+      WHERE prior.id=previous.runtime_revision_id AND prior.session_id=native.session_id
+        AND prior.organization_id=native.organization_id AND prior.provider_account_id=previous.provider_account_id) AND previous.workspace_generation=archived.workspace_generation-1
  AND previous.source_sha256=archived.source_sha256 AND previous.source_size_bytes=archived.source_size_bytes
  AND previous.workspace_entries=archived.workspace_entries
 WHERE w.organization_id=@organization_id::uuid AND w.ref=@workspace_ref AND s.ref=@session_ref
