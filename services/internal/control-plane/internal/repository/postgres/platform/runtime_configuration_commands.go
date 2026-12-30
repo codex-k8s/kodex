@@ -468,15 +468,27 @@ func (repository *Repository) publishAgentRuntimeConfigurationWithOverlay(ctx co
 	if payload.ProviderPolicyMode == "PERSONAL" && agent.projectID == "" {
 		return commandOutcome{}, errs.ErrInvalid
 	}
+	previousConfiguration, overlay, err := readRuntimeCatalogConfiguration(ctx, tx, scope.organizationID, payload.AgentRef, "")
+	if err != nil {
+		return commandOutcome{}, err
+	}
+	if scope.role != "OWNER" && scope.role != "ADMINISTRATOR" {
+		// Dropping the last explicit choice can turn a manual route into an automatic fallback.
+		// Check both sides of the publication while the agent is locked.
+		// Удаление последнего явного выбора может превратить ручной маршрут в резерв.
+		// Под блокировкой сотрудника проверяем прежнюю и предлагаемую публикации.
+		hasMode := func(account entity.ProviderAccountCandidate) bool { return account.SelectionMode != "" }
+		if slices.ContainsFunc(previousConfiguration.ProviderPolicy.AccountCandidates, hasMode) ||
+			slices.ContainsFunc(payload.ProviderAccounts, hasMode) {
+			return commandOutcome{}, errs.ErrForbidden
+		}
+	}
 	if *input.Mutation.ExpectedVersion != agent.agentVersion {
 		return commandOutcome{}, errs.ErrVersionMismatch
 	}
 	accounts := append([]entity.ProviderAccountCandidate(nil), payload.ProviderAccounts...)
 	accountRefs := make([]string, 0, len(accounts))
 	for _, account := range accounts {
-		if account.SelectionMode != "" && scope.role != "OWNER" && scope.role != "ADMINISTRATOR" {
-			return commandOutcome{}, errs.ErrForbidden
-		}
 		if account.SelectionMode != "" && agent.projectID == "" {
 			return commandOutcome{}, errs.ErrInvalid
 		}
@@ -510,10 +522,6 @@ func (repository *Repository) publishAgentRuntimeConfigurationWithOverlay(ctx co
 	}
 	if err != nil || defaultModel == "" || runtimeRevision == "" {
 		return commandOutcome{}, errs.ErrUnavailable
-	}
-	previousConfiguration, overlay, err := readRuntimeCatalogConfiguration(ctx, tx, scope.organizationID, payload.AgentRef, "")
-	if err != nil {
-		return commandOutcome{}, err
 	}
 	if preparedOverlay != nil {
 		overlay = *preparedOverlay

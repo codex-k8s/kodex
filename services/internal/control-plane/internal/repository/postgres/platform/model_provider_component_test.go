@@ -415,7 +415,7 @@ func TestModelProviderCatalogComponent(t *testing.T) {
 // TestAlternativeProviderAccountLaunchComponent проверяет порядок резервов, явный выбор и сохранение сессии при смене аккаунта и модели.
 func TestAlternativeProviderAccountLaunchComponent(t *testing.T) {
 	for _, scenario := range []string{
-		"continuity", "automatic-profile", "revoke-account-before-claim", "revoke-launch-before-claim",
+		"continuity", "selection-authority", "automatic-profile", "revoke-account-before-claim", "revoke-launch-before-claim",
 		"personal-before-claim", "fixed-remove-account", "fixed-remove-manual", "disable-profile", "revoke-after-eviction",
 	} {
 		t.Run(scenario, func(t *testing.T) { testAlternativeProviderAccountLaunch(t, scenario) })
@@ -538,6 +538,46 @@ func testAlternativeProviderAccountLaunch(t *testing.T, scenario string) {
 		}})
 	if err != nil || published.RuntimeConfiguration == nil {
 		t.Fatal("publish alternative route", err)
+	}
+	if scenario == "selection-authority" {
+		editor, _ := previewAuthorityActor(t, ctx, repository, service, owner, "automatic-route-editor",
+			[]string{"project.view", "agent.view", "agent.manage"}, entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Project.Ref})
+		publish := func(actor value.Principal, key string, expected int64, candidates []entity.ProviderAccountCandidate) (command.Result, error) {
+			return service.Execute(ctx, command.Command{Kind: command.PublishAgentRuntimeConfig, Principal: actor,
+				Mutation: value.Mutation{IdempotencyKey: key, ExpectedVersion: &expected},
+				Payload: command.AgentRuntimeConfigurationInput{
+					AgentRef: agent.Ref, RuntimeProfileRef: primaryProfile, Model: first.Models[0].ID,
+					ProviderPolicyMode: "FIXED", ProviderAccounts: candidates,
+				}})
+		}
+		automatic := []entity.ProviderAccountCandidate{primaryCandidate, manualOnly, secondary}
+		for index := range automatic {
+			automatic[index].SelectionMode = ""
+		}
+		version := published.RuntimeConfiguration.AgentVersion
+		if result, err := publish(editor, "drop-all-selection-modes", version, automatic); !errors.Is(err, errs.ErrForbidden) || result.RuntimeConfiguration != nil {
+			t.Fatal("delegated editor promoted a manual model to automatic fallback", err)
+		}
+		if result, err := publish(editor, "remove-all-alternatives", version, automatic[:1]); !errors.Is(err, errs.ErrForbidden) || result.RuntimeConfiguration != nil {
+			t.Fatal("delegated editor removed the published model choices", err)
+		}
+		retained, err := service.GetAgentRuntimeConfiguration(ctx, owner, agent.Ref)
+		if err != nil || retained.AgentVersion != version || retained.Configuration.Ref != published.RuntimeConfiguration.Configuration.Ref {
+			t.Fatal("denied publication changed the model policy", err)
+		}
+		cleared, err := publish(owner, "owner-clears-model-choices", version, automatic)
+		if err != nil || cleared.RuntimeConfiguration == nil {
+			t.Fatal("owner could not remove manual selection", err)
+		}
+		version = cleared.RuntimeConfiguration.AgentVersion
+		if result, err := publish(editor, "enable-explicit-selection", version, []entity.ProviderAccountCandidate{primaryCandidate, manualOnly}); !errors.Is(err, errs.ErrForbidden) || result.RuntimeConfiguration != nil {
+			t.Fatal("delegated editor enabled manual selection", err)
+		}
+		if result, err := publish(editor, "update-automatic-policy", version, automatic[:1]); err != nil || result.RuntimeConfiguration == nil ||
+			len(result.RuntimeConfiguration.Configuration.ProviderPolicy.AccountCandidates) != 1 {
+			t.Fatal("delegated editor lost automatic policy management", err)
+		}
+		return
 	}
 	assigned := published.RuntimeConfiguration.Configuration.ProviderPolicy.AccountCandidates
 	if len(assigned) != 3 || assigned[0].AccountRef != primaryRef || assigned[1].Model != manualOnly.Model || assigned[2].Model != secondary.Model {
