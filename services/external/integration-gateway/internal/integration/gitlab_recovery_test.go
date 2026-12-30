@@ -12,25 +12,41 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 )
 
-// TestGitLabReadOnlyCreateRecovery executes the public Recover path in both credential modes.
+// TestGitLabReadOnlyCreateRecovery checks shared and personal single-project calls and the current scoped personal contract.
 // Exact author/project/payload, exhaustive bounded search and detail readback are required;
 // every request is GET and unproven outcomes produce neither a receipt nor a repeated mutation.
-// TestGitLabReadOnlyCreateRecovery выполняет публичный Recover path в обоих credential modes.
+// TestGitLabReadOnlyCreateRecovery сверяет общую и личную записи одного проекта и текущий профиль с явным выбором проекта.
 // Нужны exact author/project/payload, полный bounded search и detail readback; все запросы GET,
 // а недоказанные исходы не создают receipt либо повторного изменения.
 func TestGitLabReadOnlyCreateRecovery(t *testing.T) {
 	for _, operation := range []string{"gitlab.issue.create", "gitlab.merge_request.create"} {
-		for _, personal := range []bool{false, true} {
-			for _, scenario := range []string{"allow", "second page", "empty", "duplicate marker", "foreign author", "foreign project", "wrong title", "wrong description", "missing author", "wrong branches", "detail changed", "detail ID changed", "duplicate JSON", "page exhausted", "repeated row", "401", "403", "404", "429", "timeout", "old version"} {
-				t.Run(operation+"/"+strconv.FormatBool(personal)+"/"+scenario, func(t *testing.T) {
-					adapter := legacyGitLabTestAdapter(t)
+		for _, mode := range []string{"legacy-shared", "legacy-personal", "scoped"} {
+			scenarios := []string{"allow", "second page", "empty", "duplicate marker", "foreign author", "foreign project", "wrong title", "wrong description", "missing author", "wrong branches", "detail changed", "detail ID changed", "duplicate JSON", "page exhausted", "repeated row", "401", "403", "404", "429", "timeout", "old version"}
+			if mode == "scoped" {
+				scenarios = append(scenarios, "reassigned project")
+			}
+			for _, scenario := range scenarios {
+				t.Run(operation+"/"+mode+"/"+scenario, func(t *testing.T) {
+					scoped := mode == "scoped"
+					var adapter *Adapter
+					if scoped {
+						adapter = testAdapter(t)
+					} else {
+						adapter = legacyGitLabTestAdapter(t)
+					}
 					credential := testCredential(t, adapter, "synthetic-gitlab-personal-key")
 					var input map[string]any
 					if json.Unmarshal([]byte(catalogInputs()[operation]), &input) != nil {
 						t.Fatal("missing create payload fixture")
 					}
 					request := invocationRequest(t, adapter.definitions["gitlab"], operation, input, credential)
-					if personal {
+					if scoped {
+						if request.DefinitionVersion != "2.1.0" || request.ResourceKind != "GITLAB_SCOPE" {
+							t.Fatal("current GitLab scope is missing")
+						}
+						request.PersonalCredentialAdmission, request.ResourcePermissionProfile = true, integrationpackage.CredentialResourcePermissionGitLabScopedV2
+						request.ApprovalPolicy = "HUMAN_EACH_EFFECT"
+					} else if mode == "legacy-personal" {
 						contract, _ := integrationpackage.CredentialResourcePermissionContractFor("gitlab", operation)
 						request.PersonalCredentialAdmission, request.ResourcePermissionProfile = true, contract.Profile
 					}
@@ -44,6 +60,9 @@ func TestGitLabReadOnlyCreateRecovery(t *testing.T) {
 					}
 					description += marker
 					candidate := map[string]any{"id": 101, "iid": 11, "title": payload.Title, "description": description, "state": "opened", "web_url": request.Configuration["base_url"].(string) + "/group/project/-/issues/11", "author": map[string]int{"id": 7}, "project_id": 42, "source_project_id": 42, "target_project_id": 42, "source_branch": payload.SourceBranch, "target_branch": payload.TargetBranch}
+					if scoped {
+						candidate["project_id"], candidate["source_project_id"], candidate["target_project_id"] = 1, 1, 1
+					}
 					switch scenario {
 					case "foreign author":
 						candidate["author"] = map[string]int{"id": 8}
@@ -62,9 +81,13 @@ func TestGitLabReadOnlyCreateRecovery(t *testing.T) {
 							candidate["project_id"] = 43
 						}
 					}
-					path := "/api/v4/projects/group%2Fproject/issues"
+					projectPath := "/api/v4/projects/group%2Fproject"
+					if scoped {
+						projectPath = "/api/v4/projects/1"
+					}
+					path := projectPath + "/issues"
 					if operation == "gitlab.merge_request.create" {
-						path = "/api/v4/projects/group%2Fproject/merge_requests"
+						path = projectPath + "/merge_requests"
 					}
 					gets, lists, details := 0, 0, 0
 					validate := gitLabWireValidator(t, request)
@@ -74,7 +97,12 @@ func TestGitLabReadOnlyCreateRecovery(t *testing.T) {
 							t.Fatal("recovery escaped fixed GET/current-key/budget boundary")
 						}
 						var body []byte
-						if r.URL.EscapedPath() == path {
+						if scoped && (r.URL.EscapedPath() == "/api/v4/projects/group%2Fproject" || r.URL.EscapedPath() == projectPath) {
+							body = []byte(`{"id":1,"path_with_namespace":"group/project","archived":false,"permissions":{"project_access":null,"group_access":{"access_level":30}},"namespace":{"id":10,"full_path":"group","kind":"group"}}`)
+							if scenario == "reassigned project" && r.URL.EscapedPath() == projectPath {
+								body = []byte(`{"id":2,"path_with_namespace":"group/project","archived":false,"permissions":{}}`)
+							}
+						} else if r.URL.EscapedPath() == path {
 							lists++
 							query := r.URL.Query()
 							if query.Get("scope") != "all" || query.Get("state") != "all" || query.Get("search") != marker || query.Get("in") != "description" || query.Get("per_page") != "100" || query.Get("order_by") != "created_at" || query.Get("sort") != "asc" {
@@ -147,11 +175,18 @@ func TestGitLabReadOnlyCreateRecovery(t *testing.T) {
 					result, err := adapter.Recover(t.Context(), request)
 					success := scenario == "allow" || scenario == "second page"
 					if success {
-						if err != nil || result.Receipt.EffectKey != request.EffectKey || result.Receipt.InputDigest != request.InputDigest || result.Receipt.ProviderEffectRef == "" || details != 1 {
+						expected := "gitlab-issue:11"
+						if operation == "gitlab.merge_request.create" {
+							expected = "gitlab-merge-request:11"
+						}
+						if err != nil || result.Receipt.EffectKey != request.EffectKey || result.Receipt.InputDigest != request.InputDigest || result.Receipt.ProviderEffectRef != expected || details != 1 {
 							t.Fatal("exact recovery lost immutable effect receipt", err)
 						}
 					} else if err == nil || result.Receipt.ProviderEffectRef != "" {
 						t.Fatal("unproven recovery fabricated success/receipt")
+					}
+					if scenario == "reassigned project" && (lists != 0 || details != 0) {
+						t.Fatal("foreign project selected for recovery")
 					}
 					if scenario == "page exhausted" && lists != 5 {
 						t.Fatal("recovery did not apply its finite page budget")
