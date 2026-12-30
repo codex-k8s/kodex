@@ -158,8 +158,14 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	completeModel("ssh-author-complete", author, `{"schema":"kodex.workflow-result.v1","results":[{"key":"pr","receiptRef":"`+receipt+`"}]}`, false)
 	merger := claim("ssh-merger", "b")
 	merge := resolve(merger, github.Ref, "github.pull_request.merge", "ssh-merge", map[string]any{"pull_request_number": 7, "sha": sha, "merge_method": "merge"})
+	if items, err := f.service.ClaimIntegrationInvocations(f.ctx, gitWorker, "git-before-merge-gate", 1); err != nil || len(items) != 0 {
+		t.Fatal("pull request approval also authorized merge")
+	}
 	approve(merge, "ssh-merge-approve")
 	mergeReceipt := completeSSHFixtureInvocation(t, fixture, gitWorker, gitClaim(), `{"merged":true,"sha":"`+sha+`"}`, "github-pull:7", false)
+	if items, err := f.service.ClaimIntegrationInvocations(f.ctx, gitWorker, "git-after-merge-receipt", 1); err != nil || len(items) != 0 {
+		t.Fatal("merge receipt did not prevent redelivery")
+	}
 	completeModel("ssh-merger-complete", merger, `{"schema":"kodex.workflow-result.v1","results":[{"key":"merge","receiptRef":"`+mergeReceipt+`"}]}`, false)
 	sre := claim("ssh-sre", "c")
 	inspector := resolve(sre, connection.Ref, "ssh.compose.inspect", "ssh-inspect", map[string]any{"merge_invocation_ref": stringMap(merge, "invocationRef")})

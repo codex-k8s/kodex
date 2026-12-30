@@ -82,6 +82,13 @@ if [[ "$profile" == owner || "$profile" == all ]]; then
 fi
 
 if [[ "$profile" == release || "$profile" == all ]]; then
+  (
+    cd services/external/integration-gateway
+    run_checked go test -v -count=1 -p 2 -race -timeout=3m \
+      -run '^Test(SSHComposeCompletion|SSHSourceReadsRequireFreshOwnerAdmission)$' ./internal/app
+    check_result TestSSHComposeCompletion/{deploy-success,recover-wrong-generation,recover-success} \
+      TestSSHSourceReadsRequireFreshOwnerAdmission/ssh.compose.{inspect,deploy}
+  )
   run_checked scripts/tests/control-plane-postgres-test.sh '^TestSSHComposeWorkflowComponent$'
   check_result TestSSHComposeWorkflowComponent/{accepted-deployment,origin-first,origin-source-revoked,known-success-rejoin,unknown-readonly,source-acl-revoked}
 fi
