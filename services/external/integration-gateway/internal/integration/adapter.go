@@ -466,6 +466,10 @@ func (adapter *Adapter) Execute(ctx context.Context, request Request) (Result, e
 		request.permissionEffect = &permissionEffectObservation{}
 	}
 	var result Result
+	if isWorkspaceGit(request.Operation) {
+		result, err = adapter.workspaceGitAction(ctx, request, capability, configuration, canonicalInput, false)
+		return validateExecutionResult(capability, request, result, err)
+	}
 	switch definition.Spec.Adapter {
 	case "SYNTHETIC_HTTP":
 		result, err = adapter.executeSynthetic(ctx, request, configuration, canonicalInput, false)
@@ -505,6 +509,9 @@ func (adapter *Adapter) Recover(ctx context.Context, request Request) (Result, e
 	definition, capability, canonicalInput, configuration, err := adapter.validateInvocation(request)
 	if err != nil {
 		return Result{}, err
+	}
+	if isWorkspaceGit(request.Operation) {
+		return adapter.reconcileWorkspaceGit(ctx, request, capability, configuration, canonicalInput)
 	}
 	if (definition.Metadata.Key == jiraServerDefinition && (request.Operation == "jira.issue.create" || request.Operation == "jira.issue.comment.write" || request.Operation == integrationpackage.JiraDescriptionUpdate)) ||
 		(definition.Metadata.Key == confluenceServerDefinition && (request.Operation == "confluence.page.create" || request.Operation == "confluence.page.update")) {
@@ -618,7 +625,7 @@ func (adapter *Adapter) validateExecutableDefinition(request Request) (integrati
 		return integrationpackage.Package{}, &SafeError{Code: "INTEGRATION_CONFIGURATION_INVALID"}
 	}
 	for _, destination := range shipped.Spec.NetworkDestinations {
-		if destination.Key == "github_git" {
+		if destination.Key == "github_git" && !isWorkspaceGit(request.Operation) {
 			continue
 		}
 		if !definition.HasNetworkDestination(destination) {

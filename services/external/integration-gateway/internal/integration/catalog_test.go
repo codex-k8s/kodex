@@ -199,6 +199,10 @@ func TestEveryAdvertisedOperation(t *testing.T) {
 		}
 		for _, capability := range definition.Spec.Capabilities {
 			t.Run(capability.Operation, func(t *testing.T) {
+				if isWorkspaceGit(capability.Operation) {
+					testWorkspaceGitCatalog(t, key, capability.Operation)
+					return
+				}
 				if definition.Spec.Adapter == string(integrationpackage.AdapterSSHTarget) {
 					testSSHBrokerCatalogOperation(t, definition, capability)
 					return

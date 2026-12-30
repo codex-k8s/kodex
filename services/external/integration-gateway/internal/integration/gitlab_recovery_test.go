@@ -41,7 +41,7 @@ func TestGitLabReadOnlyCreateRecovery(t *testing.T) {
 					}
 					request := invocationRequest(t, adapter.definitions["gitlab"], operation, input, credential)
 					if scoped {
-						if request.DefinitionVersion != "2.1.0" || request.ResourceKind != "GITLAB_SCOPE" {
+						if request.DefinitionVersion != "2.2.0" || request.ResourceKind != "GITLAB_SCOPE" {
 							t.Fatal("current GitLab scope is missing")
 						}
 						request.PersonalCredentialAdmission, request.ResourcePermissionProfile = true, integrationpackage.CredentialResourcePermissionGitLabScopedV2

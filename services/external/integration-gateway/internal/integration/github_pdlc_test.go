@@ -192,7 +192,7 @@ func (f *pdlcGitHub) session(actor, operation string, input map[string]any) (*Ad
 	credential.Ref = "icr_" + actor
 	input["repository_id"], input["repository_full_name"] = 17, "acme/repo"
 	request := pinnedInvocationRequest(f.t, adapter.definitions["github"], operation, input, credential)
-	if request.DefinitionVersion != "6.6.0" || request.ResourceKind != "GITHUB_SCOPE" {
+	if request.DefinitionVersion != "6.7.0" || request.ResourceKind != "GITHUB_SCOPE" {
 		f.t.Fatal("missing current GitHub profile")
 	}
 	request.PersonalCredentialAdmission = true
