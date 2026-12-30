@@ -27,7 +27,7 @@ func TestNativeV2TransferRejoinsCurrentWorkspace(t *testing.T) {
 		if err := os.Chmod(location, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(location, "fixture.txt"), []byte("first-file-marker"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(location, "fixture.txt"), []byte("first-file-marker KODEX_DIAGNOSTIC_SECRET="+diagnosticToolMarker), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -77,6 +77,7 @@ func TestNativeV2TransferRejoinsCurrentWorkspace(t *testing.T) {
 	defer firstMCP.Close()
 	defer secondMCP.Close()
 
+	mirror := newNativeInputMirror(t)
 	var requests atomic.Int32
 	model := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		raw, err := io.ReadAll(io.LimitReader(request.Body, 4<<20))
@@ -86,6 +87,12 @@ func TestNativeV2TransferRejoinsCurrentWorkspace(t *testing.T) {
 		}
 		wire := string(raw)
 		sequence := requests.Add(1)
+		if sequence <= 4 {
+			mirror.requests <- raw
+		}
+		if strings.Contains(wire, "current-template-marker") != (sequence <= 2) || !strings.Contains(wire, "Read the fixture document") {
+			t.Error("wrong template or tool schema at the model boundary")
+		}
 		if strings.Count(wire, "kodex_current_runtime") != 1 || !strings.Contains(wire, `\"tools\":[\"kodex_read_fixture\"]`) {
 			t.Error("model request does not match the current runtime and tool scope")
 		}
@@ -101,7 +108,7 @@ func TestNativeV2TransferRejoinsCurrentWorkspace(t *testing.T) {
 			}
 			writeV2FixtureToolCall(response, sequence, "kodex_read_fixture", "{}")
 		case 2:
-			if !strings.Contains(wire, "first-file-marker") {
+			if !strings.Contains(wire, "first-file-marker") || !strings.Contains(wire, diagnosticToolMarker) {
 				t.Error("initial tool result missing from the model request")
 			}
 			writeV2FixtureReply(response)
@@ -137,7 +144,10 @@ func TestNativeV2TransferRejoinsCurrentWorkspace(t *testing.T) {
 	if _, err := InstallCurrentMemory(firstHome, "current-memory-marker"); err != nil {
 		t.Fatal(err)
 	}
-	first := startV2Fixture(t, binary, firstHome, from, model.URL+"/v1", configure(firstMCP.URL))
+	if _, err := InstallCurrentInstructions(firstHome, "current-template-marker"); err != nil {
+		t.Fatal(err)
+	}
+	first := startV2FixtureWithEnvironment(t, binary, firstHome, from, filepath.Join(firstHome, "data"), model.URL+"/v1", mirror.environment, configure(firstMCP.URL))
 	parent := newV2FixtureSession(t, ctx, first.Client)
 	attached, err := NewAttachment("settled.txt", "text/plain", []byte("settled-attachment-marker"))
 	if err != nil {
@@ -168,10 +178,12 @@ func TestNativeV2TransferRejoinsCurrentWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mirror.verify(t, ctx, 2)
 	if err := first.Stop(); err != nil {
 		t.Fatal(err)
 	}
-	second := startV2Fixture(t, binary, t.TempDir(), to, model.URL+"/v1", configure(secondMCP.URL))
+	secondHome := t.TempDir()
+	second := startV2FixtureWithEnvironment(t, binary, secondHome, to, filepath.Join(secondHome, "data"), model.URL+"/v1", mirror.environment, configure(secondMCP.URL))
 	var nativeErr *APIError
 	if err := importFixtureTranscript(ctx, second.Client, childTranscript, child, to); !errors.As(err, &nativeErr) || nativeErr.Status != http.StatusNotFound {
 		t.Fatalf("import of child without parent returned %v", err)
@@ -198,6 +210,7 @@ func TestNativeV2TransferRejoinsCurrentWorkspace(t *testing.T) {
 	if _, err := second.Client.ExecuteV2Turn(ctx, parent, to, secondTurn, nil); err != nil {
 		t.Fatal(err)
 	}
+	mirror.verify(t, ctx, 2)
 	if calls.Load() != 2 || requests.Load() != 4 {
 		t.Fatalf("wrong execution count after transfer: tools=%d model=%d", calls.Load(), requests.Load())
 	}

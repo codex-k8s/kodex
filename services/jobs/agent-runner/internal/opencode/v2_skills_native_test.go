@@ -69,6 +69,7 @@ func TestNativeV2AdvertisesOnlyCurrentSkillIDs(t *testing.T) {
 	if _, err := InstallCurrentSkills(home, string(rawCatalog)); err != nil {
 		t.Fatal(err)
 	}
+	mirror := newNativeInputMirror(t)
 	var requests atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		raw, err := io.ReadAll(io.LimitReader(request.Body, 4<<20))
@@ -77,6 +78,9 @@ func TestNativeV2AdvertisesOnlyCurrentSkillIDs(t *testing.T) {
 			return
 		}
 		sequence := requests.Add(1)
+		if sequence <= 3 {
+			mirror.requests <- raw
+		}
 		wire := string(raw)
 		switch sequence {
 		case 1:
@@ -128,11 +132,12 @@ func TestNativeV2AdvertisesOnlyCurrentSkillIDs(t *testing.T) {
 	defer upstream.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	native := startV2Fixture(t, binary, home, cwd, upstream.URL+"/v1", allowFixtureSkills(ids...))
+	native := startV2FixtureWithEnvironment(t, binary, home, cwd, filepath.Join(home, "data"), upstream.URL+"/v1", mirror.environment, allowFixtureSkills(ids...))
 	id := newV2FixtureSession(t, ctx, native.Client)
 	if _, err := native.Client.ExecuteV2Turn(ctx, id, cwd, Input{ID: "msg_skillselectors", Text: "Load the second skill", Delivery: DeliverySteer}, nil); err != nil {
 		t.Fatal(err)
 	}
+	mirror.verify(t, ctx, 3)
 	if requests.Load() != 3 {
 		t.Fatalf("unexpected model request count %d", requests.Load())
 	}

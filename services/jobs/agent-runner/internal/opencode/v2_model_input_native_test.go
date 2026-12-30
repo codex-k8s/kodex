@@ -240,3 +240,124 @@ func TestNativeV2ResponsesReasoningEffort(t *testing.T) {
 		})
 	}
 }
+
+// diagnosticToolMarker is sent only to a loopback provider, never to the diagnostic callback.
+// diagnosticToolMarker видит только локальная модель, в диагностическом запросе нужна маска.
+const diagnosticToolMarker = "tool-diagnostic-raw"
+
+// nativeInputMirror compares a small batch of single-part callbacks with the actual requests
+// received by a local model. It does not rely on asynchronous delivery order or print the bodies.
+// nativeInputMirror сравнивает небольшую серию снимков из одной части с запросами локальной
+// модели. Сравнение не зависит от порядка фоновой доставки и не выводит содержимое запросов.
+type nativeInputMirror struct {
+	environment  []string
+	requests     chan []byte
+	snapshots    chan runtimecontract.ModelInputChunk
+	measurements chan runtimecontract.ModelMeasurement
+}
+
+// newNativeInputMirror creates an isolated observer for model requests and matching measurements.
+// newNativeInputMirror создаёт изолированный приёмник запросов модели и сопутствующих измерений.
+func newNativeInputMirror(t *testing.T) *nativeInputMirror {
+	t.Helper()
+	mirror := &nativeInputMirror{
+		requests:     make(chan []byte, 8),
+		snapshots:    make(chan runtimecontract.ModelInputChunk, 8),
+		measurements: make(chan runtimecontract.ModelMeasurement, 8),
+	}
+	callback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("a", 64) ||
+			r.Header.Get("X-Kodex-Runtime-Revision") != strings.Repeat("b", 64) {
+			t.Error("unbound native input callback")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		reader := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
+		switch r.URL.Path {
+		case "/model-inputs":
+			var chunk runtimecontract.ModelInputChunk
+			if reader.Decode(&chunk) == nil && chunk.Validate() == nil && chunk.Status == "CAPTURED" && chunk.Count == 1 {
+				select {
+				case mirror.snapshots <- chunk:
+					w.WriteHeader(http.StatusNoContent)
+					return
+				default:
+				}
+			}
+		case "/model-measurements":
+			var measurement runtimecontract.ModelMeasurement
+			if reader.Decode(&measurement) == nil && measurement.Validate() == nil {
+				select {
+				case mirror.measurements <- measurement:
+					w.WriteHeader(http.StatusNoContent)
+					return
+				default:
+				}
+			}
+		}
+		t.Error("unexpected native input callback")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	t.Cleanup(callback.Close)
+	mirror.environment = []string{"KODEX_MODEL_MEASUREMENT_URL=" + callback.URL + "/model-measurements"}
+	return mirror
+}
+
+// verify matches each full JSON request, after masking the exact synthetic assignment, to one
+// protected snapshot and one measurement. It completes before the native process is stopped.
+// verify сопоставляет каждому запросу JSON после маскирования точного тестового присваивания один
+// защищённый снимок и одно измерение. Проверка завершается до остановки нативного процесса.
+func (mirror *nativeInputMirror) verify(t *testing.T, ctx context.Context, count int) {
+	t.Helper()
+	canonical := func(raw []byte) [sha256.Size]byte {
+		t.Helper()
+		var value any
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		if decoder.Decode(&value) != nil || decoder.Decode(new(any)) != io.EOF {
+			t.Fatal("invalid diagnostic JSON")
+		}
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sha256.Sum256(data)
+	}
+	expected := map[[sha256.Size]byte]int{}
+	refs := map[string]bool{}
+	for range count {
+		select {
+		case raw := <-mirror.requests:
+			clean := bytes.ReplaceAll(raw, []byte("KODEX_DIAGNOSTIC_SECRET="+diagnosticToolMarker), []byte("[REDACTED]"))
+			expected[canonical(clean)]++
+		case <-ctx.Done():
+			t.Fatal("model request missing")
+		}
+	}
+	for range count {
+		select {
+		case snapshot := <-mirror.snapshots:
+			digest := sha256.Sum256(snapshot.Content)
+			key := canonical(snapshot.Content)
+			if snapshot.SHA256 != hex.EncodeToString(digest[:]) || snapshot.Phase != "NORMAL" ||
+				refs[snapshot.RequestRef] || expected[key] == 0 || bytes.Contains(snapshot.Content, []byte(diagnosticToolMarker)) {
+				t.Fatal("snapshot differs from the sanitized native request")
+			}
+			expected[key]--
+			refs[snapshot.RequestRef] = true
+		case <-ctx.Done():
+			t.Fatal("snapshot missing")
+		}
+	}
+	for range count {
+		select {
+		case measurement := <-mirror.measurements:
+			if !refs[measurement.Ref] || measurement.Phase != "NORMAL" {
+				t.Fatal("measurement does not match the captured request")
+			}
+			delete(refs, measurement.Ref)
+		case <-ctx.Done():
+			t.Fatal("measurement missing")
+		}
+	}
+}
