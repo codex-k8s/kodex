@@ -13,12 +13,27 @@ import (
 // TestApplicationReleaseForwardUpgrade сверяет установленную beta, все промежуточные
 // каталоги и повторное применение с теми же правами резервирования, что у установщика.
 func TestApplicationReleaseForwardUpgrade(t *testing.T) {
+	checkBeta4Upgrade(t, os.Getenv("KODEX_APPLICATION_RELEASE_UPGRADE_MODE"), "application_release")
+}
+
+// TestGitWorkflowForwardUpgrade verifies the release chain and all existing user function grants
+// through the in-place replacement and a repeated migration with both supported backup profiles.
+// TestGitWorkflowForwardUpgrade проверяет цепочку выпуска и сохранение прав на функции
+// при обновлении на месте и повторной миграции с обоими профилями резервирования.
+func TestGitWorkflowForwardUpgrade(t *testing.T) {
+	checkBeta4Upgrade(t, os.Getenv("KODEX_GIT_WORKFLOW_UPGRADE_MODE"), "git_workflow")
+}
+
+// checkBeta4Upgrade checks each installed catalogue before advancing to the next version.
+// checkBeta4Upgrade сверяет каждый установленный каталог до перехода к следующей версии.
+func checkBeta4Upgrade(t *testing.T, mode, target string) {
+	t.Helper()
 	ctx, db, observer := newWorkflowUpgradeDatabase(t)
 	if err := goose.UpToContext(ctx, db, "migrations", 20261230000600); err != nil {
 		t.Fatal("install application release predecessor", err)
 	}
 	key := "catalogDigest"
-	if os.Getenv("KODEX_APPLICATION_RELEASE_UPGRADE_MODE") == "backup" {
+	if mode == "backup" {
 		key = "backupCatalogDigest"
 		if _, err := observer.Exec(ctx, canonicalGitHubBackupInitializer(t)); err != nil {
 			t.Fatal("install backup profile", err)
@@ -28,7 +43,11 @@ func TestApplicationReleaseForwardUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"github_review_url", "git_workspace", "application_release", "application_release"} {
+	chain := []string{"github_review_url", "git_workspace", "application_release"}
+	if target == "git_workflow" {
+		chain = append(chain, target)
+	}
+	for index, name := range append(chain, target) {
 		raw, err := os.ReadFile("../../internal/repository/postgres/platform/testdata/" + name + "_catalog.json")
 		if err != nil {
 			t.Fatal(err)
@@ -38,8 +57,30 @@ func TestApplicationReleaseForwardUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 		version := int64(expected["version"].(float64))
+		preserve := name == "git_workflow" && index < len(chain)
+		functions := `control_plane.guard_workflow_effect_records(),
+			control_plane.workflow_receipt_effect_proof(uuid,uuid,uuid,uuid,uuid,text),
+			control_plane.workflow_receipt_lineage_proof(uuid,uuid,uuid,uuid,uuid,text)`
+		if preserve {
+			if _, err := observer.Exec(ctx, "CREATE ROLE git_workflow_fixture NOLOGIN; GRANT EXECUTE ON FUNCTION "+functions+" TO git_workflow_fixture"); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := goose.UpToContext(ctx, db, "migrations", version); err != nil {
 			t.Fatal("upgrade application release", err)
+		}
+		if preserve {
+			var count int
+			if err := observer.QueryRow(ctx, `
+				SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) acl
+				WHERE p.pronamespace='control_plane'::regnamespace
+				  AND p.proname IN ('guard_workflow_effect_records','workflow_receipt_effect_proof','workflow_receipt_lineage_proof')
+				  AND acl.grantee='git_workflow_fixture'::regrole AND acl.privilege_type='EXECUTE'`).Scan(&count); err != nil || count != 3 {
+				t.Fatal("Git workflow lost user grants", err)
+			}
+			if _, err := observer.Exec(ctx, "REVOKE EXECUTE ON FUNCTION "+functions+" FROM git_workflow_fixture; DROP ROLE git_workflow_fixture"); err != nil {
+				t.Fatal(err)
+			}
 		}
 		tx, err := observer.Begin(ctx)
 		if err != nil {

@@ -145,6 +145,8 @@ def schema_details(review):
             elif source < upgrade.CHAT_ROOM_OUTPUTS_SCHEMA:
                 lines.append('Комплект добавляет выдачу результатов в общих беседах.')
             lines.append('Выпуск prealpha.11 добавляет локальные модели по HTTP.')
+        if source < upgrade.GIT_WORKFLOW_SCHEMA <= upgrade.CURRENT_IMAGE_SCHEMA:
+            lines.append('Этапы процесса проверяют квитанции предложений GitHub и GitLab.')
         if source < upgrade.APPLICATION_RELEASE_SCHEMA <= upgrade.CURRENT_IMAGE_SCHEMA:
             lines.append('Выпуск приложения сохраняет проверенные исходники и квитанцию допуска образа.')
         if source < upgrade.GIT_WORKSPACE_SCHEMA <= upgrade.CURRENT_IMAGE_SCHEMA:

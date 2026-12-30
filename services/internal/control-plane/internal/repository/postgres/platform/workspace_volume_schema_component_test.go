@@ -167,6 +167,16 @@ const applicationReleaseFixtureVersion int64 = 20261230000800
 //go:embed testdata/application_release_catalog.json
 var applicationReleaseCatalogJSON []byte
 
+// gitWorkflowFixtureVersion selects the workflow proof rules for GitHub and GitLab proposals.
+// gitWorkflowFixtureVersion выбирает правила подтверждения предложений GitHub и GitLab в процессе.
+const gitWorkflowFixtureVersion int64 = 20261230000900
+
+// gitWorkflowCatalogJSON pins measured catalogues and the exact installed history.
+// gitWorkflowCatalogJSON закрепляет измеренные каталоги и точную историю установки.
+//
+//go:embed testdata/git_workflow_catalog.json
+var gitWorkflowCatalogJSON []byte
+
 // workflowJournalEffectFixtureVersion qualifies the trigger for explicitly declared journal writes.
 // workflowJournalEffectFixtureVersion закрепляет схему с проверкой явно разрешённой записи журнала.
 const workflowJournalEffectFixtureVersion int64 = 20261230000400
@@ -440,6 +450,8 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 		raw = continuationRevisionCatalogJSON
 	case githubReviewURLFixtureVersion:
 		raw = githubReviewURLCatalogJSON
+	case gitWorkflowFixtureVersion:
+		raw = gitWorkflowCatalogJSON
 	case applicationReleaseFixtureVersion:
 		raw = applicationReleaseCatalogJSON
 	case gitWorkspaceFixtureVersion:
@@ -509,7 +521,7 @@ func usesWorkspaceReleaseCatalog(version int64) bool {
 		version == runtimeInspectionFixtureVersion || version == providerModelProbeFixtureVersion ||
 		version == queuedWorkflowInitialStepFixtureVersion || version == resultPurgeFixtureVersion || version == agentFileLimitsFixtureVersion ||
 		version == sessionDeliveryLimitsFixtureVersion || version == privateChatFixtureVersion || version == providerRouteDecisionFixtureVersion || version == installationBackupFixtureVersion || version == skillFileVisibilityFixtureVersion || version == backupRehearsalFixtureVersion || version == availabilityFixtureVersion ||
-		version == runtimeFileRunTargetFixtureVersion || version == projectFileFoldersFixtureVersion || version == probeDiagnosticsFixtureVersion || version == chatSharesFixtureVersion || version == chatOverviewFixtureVersion || version == privateFilesFixtureVersion || version == chatRoomsFixtureVersion || version == supportViewsFixtureVersion || version == roomOutputsFixtureVersion || version == localProvidersFixtureVersion || version == gatePauseFixtureVersion || version == textReviewFixtureVersion || version == jiraDescriptionFixtureVersion || version == continuationRevisionFixtureVersion || version == workflowJournalEffectFixtureVersion || version == modelChoiceFixtureVersion || version == githubReviewURLFixtureVersion || version == gitWorkspaceFixtureVersion || version == applicationReleaseFixtureVersion
+		version == runtimeFileRunTargetFixtureVersion || version == projectFileFoldersFixtureVersion || version == probeDiagnosticsFixtureVersion || version == chatSharesFixtureVersion || version == chatOverviewFixtureVersion || version == privateFilesFixtureVersion || version == chatRoomsFixtureVersion || version == supportViewsFixtureVersion || version == roomOutputsFixtureVersion || version == localProvidersFixtureVersion || version == gatePauseFixtureVersion || version == textReviewFixtureVersion || version == jiraDescriptionFixtureVersion || version == continuationRevisionFixtureVersion || version == workflowJournalEffectFixtureVersion || version == modelChoiceFixtureVersion || version == githubReviewURLFixtureVersion || version == gitWorkspaceFixtureVersion || version == applicationReleaseFixtureVersion || version == gitWorkflowFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.
