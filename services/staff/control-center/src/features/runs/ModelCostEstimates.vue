@@ -23,7 +23,7 @@ const costs = computed(() => {
     const key = JSON.stringify([scope, cost.measurementRef]);
     if (seen.has(key)) return [];
     seen.add(key);
-    return [{ cost, key, time: item.occurredAt }];
+    return [{ cost, key, time: item.modelCostOccurredAt ?? item.occurredAt }];
   });
 });
 </script>
