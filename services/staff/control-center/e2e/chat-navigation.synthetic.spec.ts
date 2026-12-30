@@ -596,6 +596,20 @@ async function installChatNavigationFixture(
           runVersion: continuationRun.version,
           targetType: continuationRun.target.type,
           targetRef: continuationRun.target.ref,
+          modelChoices: [
+            {
+              ref: "choice_" + "1".repeat(64),
+              model: "primary",
+              provider: "first",
+              current: true,
+            },
+            {
+              ref: "choice_" + "2".repeat(64),
+              model: "alternative",
+              provider: "second",
+              current: false,
+            },
+          ],
           eligible: false,
           reason: "AGENT_CAPABILITY_REQUIRED",
           digest: "0".repeat(64),
@@ -2391,6 +2405,34 @@ test("файл и папка открываются в чате без поте�
   expect(unexpected).toEqual([]);
 });
 
+test("выбор модели следующего хода доступен без права на вложения и передаётся один раз", async ({
+  context,
+  page,
+}) => {
+  const { unexpected, continuedTurns } = await installChatNavigationFixture(
+    context,
+    "CONTINUATION",
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(
+    `/projects/${alpha.project.ref}/runs/${alpha.run.ref}?chat=1`,
+  );
+  const model = page.getByRole("combobox", { name: "Модель следующего хода" });
+  await expect(model).toHaveValue("");
+  await expect(model.locator("option:checked")).toContainText(
+    "primary · first",
+  );
+  await model.selectOption({ label: "alternative · second" });
+  await page
+    .getByRole("textbox", { name: "Дополнительное задание" })
+    .fill("Продолжи с тем же файлом");
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  await expect
+    .poll(() => continuedTurns.map((turn) => turn.modelChoiceRef))
+    .toEqual(["choice_" + "2".repeat(64)]);
+  expect(unexpected).toEqual([]);
+});
+
 test("после отзыва каналов чат скрывает список и не отправляет сохранённые ссылки", async ({
   context,
   page,
@@ -2426,6 +2468,7 @@ test("после отзыва каналов чат скрывает списо�
   await expect
     .poll(() => continuedTurns[0]?.notificationSelection)
     .toEqual({ channelRefs: [], explicitPersonal: true });
+  expect(continuedTurns[0]).not.toHaveProperty("modelChoiceRef");
   expect(unexpected).toEqual([]);
 });
 
