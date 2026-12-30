@@ -98,17 +98,31 @@ MIGRATED = RESTORED | {
 }
 
 
-def check(raw, *, migrated=False):
+# В 1100 появляется CHECK с BETWEEN. При переходе через эту миграцию
+# без промежуточного pg_restore его исходная группировка сохраняется в 1200.
+# Для копии самой 1100 нужен уже нормализованный CHECK из дампа.
+AFTER_GIT_TRANSFER = {
+    20261230001200: '34ab6178022f81510a743ac1dc390ec041a696bc7a00169d85b8f44b55f7ee4c',
+}
+
+
+def check(raw, *, restored_from=None):
     value = json.loads(raw, object_pairs_hook=wizard.unique_fields)
     version = value.get('gooseVersion')
     wizard.require(type(version) is int and version in RESTORED and version in upgrade.EXACT_CATALOG_PROOFS, INVALID)
+    catalog = RESTORED[version]
+    if restored_from is not None:
+        wizard.require(type(restored_from) is int and restored_from in RESTORED and restored_from < version, INVALID)
+        catalog = MIGRATED[version]
+        if restored_from < upgrade.GIT_TRANSFER_SCHEMA and version in AFTER_GIT_TRANSFER:
+            catalog = AFTER_GIT_TRANSFER[version]
     expected = dict(
         database='control_plane',
         readOnly='on',
         serverVersionNum=180003,
         gooseVersion=version,
         historySHA256=upgrade.EXACT_CATALOG_PROOFS[version][0],
-        catalogSHA256=(MIGRATED if migrated else RESTORED)[version],
+        catalogSHA256=catalog,
         publicSequenceSafe=True,
     )
     wizard.require(json.dumps(value, sort_keys=True) == json.dumps(expected, sort_keys=True), INVALID)
@@ -136,7 +150,7 @@ def trial(query):
             + sql.split(b'-- +goose Down')[0]
             + f'\nINSERT INTO public.goose_db_version(version_id,is_applied) VALUES({target},true);COMMIT;'.encode()
         )
-        wizard.require(check(query(catalog), migrated=True) == target and query(COUNTS) == before, INVALID)
+        wizard.require(check(query(catalog), restored_from=version) == target and query(COUNTS) == before, INVALID)
         versions.append(target)
     wizard.require(versions[-1] == upgrade.CURRENT_IMAGE_SCHEMA, INVALID)
     return ' → '.join(map(str, versions))
