@@ -894,20 +894,20 @@ func (adapter *Adapter) createGitHubIssue(ctx context.Context, client *github.Cl
 		return Result{}, &SafeError{Code: "INTEGRATION_REQUEST_REJECTED"}
 	}
 	marker := "<!-- kodex-effect:" + request.EffectKey + " -->"
-	if existing, err := findGitHubIssueByMarker(ctx, client, owner, repository, capability, marker); err != nil {
-		return Result{}, err
-	} else if existing != nil {
-		return githubIssueResult(existing, request, false)
-	}
 	body := strings.TrimSpace(input.Body)
 	if body != "" {
 		body += "\n\n"
 	}
 	body += marker
+	if existing, err := findGitHubIssueByMarker(ctx, client, owner, repository, capability, marker, input.Title, body); err != nil {
+		return Result{}, err
+	} else if existing != nil {
+		return githubIssueResult(existing, request, false)
+	}
 	issue, response, err := client.Issues.Create(ctx, owner, repository, &github.IssueRequest{Title: github.Ptr(input.Title), Body: github.Ptr(body)})
 	if mutationErr := githubMutationError(response, err); mutationErr != nil {
 		if IsUnknownOutcome(mutationErr) {
-			if reconciled, reconcileErr := findGitHubIssueByMarker(ctx, client, owner, repository, capability, marker); reconcileErr == nil && reconciled != nil {
+			if reconciled, reconcileErr := findGitHubIssueByMarker(ctx, client, owner, repository, capability, marker, input.Title, body); reconcileErr == nil && reconciled != nil {
 				return githubIssueResult(reconciled, request, false)
 			}
 		}

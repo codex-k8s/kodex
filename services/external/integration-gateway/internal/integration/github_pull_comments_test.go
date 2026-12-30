@@ -53,7 +53,7 @@ func TestGitHubPullCommentAuthorityAndCreateRejoin(t *testing.T) {
 					case r.URL.Path == "/repos/acme/repo/issues/3/comments" && r.Method == "GET":
 						body = `[]`
 						if stored != "" {
-							encoded, _ := json.Marshal([]map[string]any{{"id": 4, "body": stored}})
+							encoded, _ := json.Marshal([]map[string]any{{"id": 4, "body": stored, "issue_url": "https://api.github.com/repos/acme/repo/issues/3"}})
 							body = string(encoded)
 						}
 					case r.URL.Path == "/repos/acme/repo/issues/3/comments" && r.Method == "POST":

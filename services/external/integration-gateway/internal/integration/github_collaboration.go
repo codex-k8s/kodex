@@ -309,7 +309,7 @@ func (adapter *Adapter) executeGitHubCollaboration(ctx context.Context, client *
 		if err := githubMutationError(response, err); err != nil {
 			return Result{}, err
 		}
-		if result == nil {
+		if result == nil || !result.GetMerged() || !sourceCommitPattern.MatchString(result.GetSHA()) {
 			return Result{}, &UnknownOutcomeError{}
 		}
 		return providerResult(request, "github-pull:"+strconv.Itoa(in.Number), struct {

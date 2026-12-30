@@ -127,7 +127,7 @@ func githubExtendedResponse(t *testing.T, operation string, r *http.Request) (st
 		if path != "/pulls/3/merge" || r.Method != "PUT" {
 			t.Error("pull merge changed")
 		}
-		return `{"merged":true,"sha":"abc"}`, true
+		return `{"merged":true,"sha":"cccccccccccccccccccccccccccccccccccccccc"}`, true
 	case "github.pull_request.review.list":
 		if path != "/pulls/3/reviews" {
 			t.Error("review route changed")
