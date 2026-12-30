@@ -145,6 +145,8 @@ def schema_details(review):
             elif source < upgrade.CHAT_ROOM_OUTPUTS_SCHEMA:
                 lines.append('Комплект добавляет выдачу результатов в общих беседах.')
             lines.append('Выпуск prealpha.11 добавляет локальные модели по HTTP.')
+        if source < upgrade.COORDINATOR_RETRY_SCHEMA <= upgrade.CURRENT_IMAGE_SCHEMA:
+            lines.append('Повтор хода координатора сохраняет историю действий и решений.')
         if source < upgrade.GIT_TRANSFER_SCHEMA <= upgrade.CURRENT_IMAGE_SCHEMA:
             lines.append('Передача Git поддерживает пакеты до 64 МиБ через закрытое хранилище.')
         if source < upgrade.AUTOMATIONS_SCHEMA <= upgrade.CURRENT_IMAGE_SCHEMA:

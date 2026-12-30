@@ -36,6 +36,12 @@ func TestGitTransferForwardUpgrade(t *testing.T) {
 	checkBeta4Upgrade(t, os.Getenv("KODEX_GIT_TRANSFER_UPGRADE_MODE"), "git_transfer")
 }
 
+// TestCoordinatorRetryForwardUpgrade verifies both backup modes before and after the coordinator retry migration.
+// TestCoordinatorRetryForwardUpgrade проверяет оба режима резервирования до и после добавления адресного повтора координатора.
+func TestCoordinatorRetryForwardUpgrade(t *testing.T) {
+	checkBeta4Upgrade(t, os.Getenv("KODEX_COORDINATOR_RETRY_UPGRADE_MODE"), "coordinator_retry")
+}
+
 // checkBeta4Upgrade checks each installed catalogue before advancing to the next version.
 // checkBeta4Upgrade сверяет каждый установленный каталог до перехода к следующей версии.
 func checkBeta4Upgrade(t *testing.T, mode, target string) {
@@ -59,10 +65,13 @@ func checkBeta4Upgrade(t *testing.T, mode, target string) {
 	if target != "application_release" {
 		chain = append(chain, "git_workflow")
 	}
-	if target == "automations" || target == "git_transfer" {
+	if target == "automations" || target == "git_transfer" || target == "coordinator_retry" {
 		chain = append(chain, "automations")
 	}
-	if target == "git_transfer" {
+	if target == "git_transfer" || target == "coordinator_retry" {
+		chain = append(chain, "git_transfer")
+	}
+	if target == "coordinator_retry" {
 		chain = append(chain, target)
 	}
 	for index, name := range append(chain, target) {

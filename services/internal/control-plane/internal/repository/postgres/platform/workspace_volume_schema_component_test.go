@@ -197,6 +197,16 @@ const gitTransferFixtureVersion int64 = 20261230001100
 //go:embed testdata/git_transfer_catalog.json
 var gitTransferCatalogJSON []byte
 
+// coordinatorRetryFixtureVersion selects immutable coordinator failure evidence and retry authority.
+// coordinatorRetryFixtureVersion выбирает неизменяемые подтверждения неудачных ходов и право их повтора.
+const coordinatorRetryFixtureVersion int64 = 20261230001200
+
+// coordinatorRetryCatalogJSON pins measured catalogues and the exact installed history.
+// coordinatorRetryCatalogJSON закрепляет измеренные каталоги и точную историю установки.
+//
+//go:embed testdata/coordinator_retry_catalog.json
+var coordinatorRetryCatalogJSON []byte
+
 // workflowJournalEffectFixtureVersion qualifies the trigger for explicitly declared journal writes.
 // workflowJournalEffectFixtureVersion закрепляет схему с проверкой явно разрешённой записи журнала.
 const workflowJournalEffectFixtureVersion int64 = 20261230000400
@@ -470,6 +480,8 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 		raw = continuationRevisionCatalogJSON
 	case githubReviewURLFixtureVersion:
 		raw = githubReviewURLCatalogJSON
+	case coordinatorRetryFixtureVersion:
+		raw = coordinatorRetryCatalogJSON
 	case gitTransferFixtureVersion:
 		raw = gitTransferCatalogJSON
 	case automationsFixtureVersion:
@@ -545,7 +557,7 @@ func usesWorkspaceReleaseCatalog(version int64) bool {
 		version == runtimeInspectionFixtureVersion || version == providerModelProbeFixtureVersion ||
 		version == queuedWorkflowInitialStepFixtureVersion || version == resultPurgeFixtureVersion || version == agentFileLimitsFixtureVersion ||
 		version == sessionDeliveryLimitsFixtureVersion || version == privateChatFixtureVersion || version == providerRouteDecisionFixtureVersion || version == installationBackupFixtureVersion || version == skillFileVisibilityFixtureVersion || version == backupRehearsalFixtureVersion || version == availabilityFixtureVersion ||
-		version == runtimeFileRunTargetFixtureVersion || version == projectFileFoldersFixtureVersion || version == probeDiagnosticsFixtureVersion || version == chatSharesFixtureVersion || version == chatOverviewFixtureVersion || version == privateFilesFixtureVersion || version == chatRoomsFixtureVersion || version == supportViewsFixtureVersion || version == roomOutputsFixtureVersion || version == localProvidersFixtureVersion || version == gatePauseFixtureVersion || version == textReviewFixtureVersion || version == jiraDescriptionFixtureVersion || version == continuationRevisionFixtureVersion || version == workflowJournalEffectFixtureVersion || version == modelChoiceFixtureVersion || version == githubReviewURLFixtureVersion || version == gitWorkspaceFixtureVersion || version == applicationReleaseFixtureVersion || version == gitWorkflowFixtureVersion || version == automationsFixtureVersion || version == gitTransferFixtureVersion
+		version == runtimeFileRunTargetFixtureVersion || version == projectFileFoldersFixtureVersion || version == probeDiagnosticsFixtureVersion || version == chatSharesFixtureVersion || version == chatOverviewFixtureVersion || version == privateFilesFixtureVersion || version == chatRoomsFixtureVersion || version == supportViewsFixtureVersion || version == roomOutputsFixtureVersion || version == localProvidersFixtureVersion || version == gatePauseFixtureVersion || version == textReviewFixtureVersion || version == jiraDescriptionFixtureVersion || version == continuationRevisionFixtureVersion || version == workflowJournalEffectFixtureVersion || version == modelChoiceFixtureVersion || version == githubReviewURLFixtureVersion || version == gitWorkspaceFixtureVersion || version == applicationReleaseFixtureVersion || version == gitWorkflowFixtureVersion || version == automationsFixtureVersion || version == gitTransferFixtureVersion || version == coordinatorRetryFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.
