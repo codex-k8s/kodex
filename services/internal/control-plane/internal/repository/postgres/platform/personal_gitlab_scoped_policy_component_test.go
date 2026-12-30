@@ -26,7 +26,12 @@ func TestPersonalGitLabScopedPolicyComponent(t *testing.T) {
 		t.Run(scenario.kind+"/"+scenario.policy+"/"+scenario.change, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 			defer cancel()
-			pool, err := pgxpool.New(ctx, isolatedAssistantComponentDSN(t))
+			config, err := pgxpool.ParseConfig(isolatedAssistantComponentDSN(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			config.ConnConfig.Tracer = integrationClaimInterleave{}
+			pool, err := pgxpool.NewWithConfig(ctx, config)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -171,7 +176,12 @@ func TestPersonalGitLabScopedPolicyComponent(t *testing.T) {
 				}
 				execute(command.ResolveOwnerGate, owner, "approve", &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"})
 			}
-			claims, err := service.ClaimIntegrationInvocations(ctx, gateway, "scoped-personal-gateway", 1)
+			var claims []map[string]any
+			if operation == "gitlab.git.push" || operation == "gitlab.git.propose" {
+				claims = raceIntegrationClaim(t, ctx, service, gateway, operation == "gitlab.git.push")
+			} else {
+				claims, err = service.ClaimIntegrationInvocations(ctx, gateway, "scoped-personal-gateway", 1)
+			}
 			if err != nil || len(claims) != 1 {
 				t.Fatal("scoped personal call not claimed", err)
 			}

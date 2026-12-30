@@ -1885,6 +1885,14 @@ func (repository *Repository) ClaimSSHComposeInvocations(ctx context.Context, pr
 // claimIntegrationInvocations keeps independent adapter lanes under the same owner lease protocol.
 // claimIntegrationInvocations сохраняет отдельные очереди adapters под единым owner lease protocol.
 func (repository *Repository) claimIntegrationInvocations(ctx context.Context, principal value.Principal, instance string, limit int32, sshLane bool) ([]map[string]any, error) {
+	return retrySerializableTransaction(ctx, func() ([]map[string]any, error) {
+		return repository.claimIntegrationInvocationsOnce(ctx, principal, instance, limit, sshLane)
+	})
+}
+
+// claimIntegrationInvocationsOnce returns only committed leases. Unknown commit status never marks an attempt for retry.
+// claimIntegrationInvocationsOnce выдаёт только подтверждённые аренды. Неопределённый исход фиксации не допускает повтор.
+func (repository *Repository) claimIntegrationInvocationsOnce(ctx context.Context, principal value.Principal, instance string, limit int32, sshLane bool) ([]map[string]any, error) {
 	scope, tx, route, err := repository.beginIntegrationClaimTransaction(ctx, principal)
 	if err != nil {
 		return nil, err
@@ -1894,8 +1902,8 @@ func (repository *Repository) claimIntegrationInvocations(ctx context.Context, p
 	if err != nil {
 		return nil, err
 	}
-	if tx.Commit(ctx) != nil {
-		return nil, errs.ErrUnavailable
+	if err := tx.Commit(ctx); err != nil {
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	return result, nil
 }
@@ -1907,7 +1915,7 @@ func (repository *Repository) claimIntegrationInvocations(ctx context.Context, p
 func (repository *Repository) claimOrdinaryIntegrationInvocationsTx(ctx context.Context, tx pgx.Tx, scope scope, principal value.Principal, instance string, limit int32, route string, sshLane bool) ([]map[string]any, error) {
 	var err error
 	if _, err := tx.Exec(ctx, queryWorkersClaimintegrationinvocationsExpireStaleInvocationLeases, scope.organizationID, principal.CallerWorkload); err != nil {
-		return nil, errs.ErrUnavailable
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	if err := repository.expireQueuedIntegrationApprovalsTx(ctx, tx, scope, principal.CallerWorkload, route, sshLane); err != nil {
 		return nil, err
@@ -1919,7 +1927,7 @@ func (repository *Repository) claimOrdinaryIntegrationInvocationsTx(ctx context.
 	}
 	var pending bool
 	if err := tx.QueryRow(ctx, queryIntegrationClaimPending, scope.organizationID).Scan(&pending); err != nil {
-		return nil, errs.ErrUnavailable
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	if !pending {
 		return []map[string]any{}, nil
@@ -1930,7 +1938,7 @@ func (repository *Repository) claimOrdinaryIntegrationInvocationsTx(ctx context.
 	}
 	rows, err := tx.Query(ctx, queryWorkersClaimintegrationinvocationsSelectIntegrationInvocationsOrganizationIdState, scope.organizationID, candidateLimit, principal.CallerWorkload, route, sshLane, "", false, false, false)
 	if err != nil {
-		return nil, errs.ErrUnavailable
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 
 	candidates := make([]integrationInvocationCandidate, 0, candidateLimit)
@@ -1938,13 +1946,13 @@ func (repository *Repository) claimOrdinaryIntegrationInvocationsTx(ctx context.
 		var item integrationInvocationCandidate
 		if err := scanIntegrationInvocationCandidate(rows, &item); err != nil {
 			rows.Close()
-			return nil, errs.ErrUnavailable
+			return nil, serializableTransactionError(err, errs.ErrUnavailable)
 		}
 		candidates = append(candidates, item)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, errs.ErrUnavailable
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	result := make([]map[string]any, 0, len(candidates))
 	for _, item := range candidates {
@@ -1952,7 +1960,7 @@ func (repository *Repository) claimOrdinaryIntegrationInvocationsTx(ctx context.
 		if sshLane {
 			candidateTx, err = tx.Begin(ctx)
 			if err != nil {
-				return nil, errs.ErrUnavailable
+				return nil, serializableTransactionError(err, errs.ErrUnavailable)
 			}
 		}
 		claim, claimErr := repository.claimIntegrationInvocationCandidateTx(ctx, candidateTx, scope, principal, instance, sshLane, item)
@@ -1973,7 +1981,7 @@ func (repository *Repository) claimOrdinaryIntegrationInvocationsTx(ctx context.
 				continue
 			}
 			if err := candidateTx.Commit(ctx); err != nil {
-				return nil, errs.ErrUnavailable
+				return nil, serializableTransactionError(err, errs.ErrUnavailable)
 			}
 		} else if claimErr != nil {
 			return nil, claimErr

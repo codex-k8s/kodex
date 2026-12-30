@@ -29,6 +29,14 @@ func (repository *Repository) ClaimIntegrationInvocationsWithCapacity(ctx contex
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	return retrySerializableTransaction(ctx, func() ([]map[string]any, error) {
+		return repository.claimCapacityOnce(ctx, p, instance, limit, capacity)
+	})
+}
+
+// claimCapacityOnce rechecks readiness and all lanes within the original request budget before returning a committed batch.
+// claimCapacityOnce повторно проверяет готовность и все очереди в исходном бюджете запроса до возврата подтверждённого набора.
+func (repository *Repository) claimCapacityOnce(ctx context.Context, p value.Principal, instance string, limit int32, capacity value.IntegrationInvocationDeliveryCapacity) ([]map[string]any, error) {
 	// Purpose readiness is checked before any owner lease write; it never remints actor authority.
 	// Purpose readiness проверяется до любой записи owner lease; actor authority не переназначается.
 	if capacity.SSH != 0 {
@@ -72,8 +80,8 @@ func (repository *Repository) ClaimIntegrationInvocationsWithCapacity(ctx contex
 		}
 		claims = append(claims, selected...)
 	}
-	if tx.Commit(ctx) != nil {
-		return nil, errs.ErrUnavailable
+	if err := tx.Commit(ctx); err != nil {
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	return claims, nil
 }

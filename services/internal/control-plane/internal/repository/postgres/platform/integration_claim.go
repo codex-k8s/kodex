@@ -149,7 +149,10 @@ func (repository *Repository) claimIntegrationInvocationCandidateTx(ctx context.
 		expiresAt = deadline.EffectiveDeadlineAt
 	}
 	tag, err := tx.Exec(ctx, queryWorkersClaimintegrationinvocationsClaimInvocationLease, item.id, leaseRef, hex.EncodeToString(digest[:]), generation, instance, expiresAt, principal.CallerWorkload, item.state)
-	if err != nil || tag.RowsAffected() != 1 {
+	if err != nil {
+		return nil, serializableTransactionError(err, errs.ErrConflict)
+	}
+	if tag.RowsAffected() != 1 {
 		return nil, errs.ErrConflict
 	}
 	configuration, bounded := map[string]any{}, map[string]any{}
