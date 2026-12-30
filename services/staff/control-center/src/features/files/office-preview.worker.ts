@@ -26,6 +26,36 @@ export type OfficePreviewRequest =
       rowOffset?: number;
       columnOffset?: number;
     };
+type CellFill = { backgroundColor: string; color: string };
+type SheetFills = Record<number, Record<number, CellFill>>;
+
+// Из оформления книги переносим только цвет сплошной заливки.
+// Контрастный текст остаётся читаемым независимо от темы интерфейса.
+function solidFill(style: unknown): CellFill | undefined {
+  const pattern = style as
+    | { patternType?: unknown; fgColor?: { rgb?: unknown } }
+    | undefined;
+  const rgb = pattern?.fgColor?.rgb;
+  if (
+    pattern?.patternType !== "solid" ||
+    typeof rgb !== "string" ||
+    !/^[0-9a-f]{6}$/i.test(rgb)
+  )
+    return;
+  const linear = (index: number) => {
+    const channel = parseInt(rgb.slice(index, index + 2), 16) / 255;
+    return channel <= 0.04045
+      ? channel / 12.92
+      : ((channel + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance =
+    0.2126 * linear(0) + 0.7152 * linear(2) + 0.0722 * linear(4);
+  return {
+    backgroundColor: `#${rgb}`,
+    color: luminance > 0.179 ? "#000" : "#fff",
+  };
+}
+
 export type OfficePreviewResult =
   | { kind: "doc"; pages: string[] }
   | { kind: "spreadsheet"; names: string[] }
@@ -36,6 +66,7 @@ export type OfficePreviewResult =
       print: boolean;
       columns: string[];
       rows: string[][];
+      fills?: SheetFills;
       firstRow: number;
       rowCount: number;
       rowOffset: number;
@@ -90,6 +121,7 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
       type: "array",
       cellFormula: false,
       cellHTML: false,
+      cellStyles: true,
       bookVBA: false,
       bookDeps: false,
       dense: true,
@@ -106,6 +138,7 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
   const columnsPerPart = request.print ? 6 : 40;
   const sheet = workbook?.Sheets[request.name];
   const rows: string[][] = [];
+  const fills: SheetFills = {};
   const columns: string[] = [];
   if (!sheet?.["!ref"])
     return {
@@ -189,6 +222,8 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
         const cell =
           dense?.[row]?.[firstColumn + offset] ??
           (sheet[address] as CellObject | undefined);
+        const fill = solidFill(cell?.s);
+        if (fill) (fills[row - firstRow] ??= {})[offset] = fill;
         return (cell?.w ?? String(cell?.v ?? "")).slice(0, 1000);
       }),
     );
@@ -200,6 +235,7 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
     print: request.print,
     columns,
     rows,
+    fills,
     firstRow: firstRow + 1,
     rowOffset,
     columnOffset,

@@ -77,6 +77,7 @@ const trailing = computed(
             :key="data.columnOffset + j"
             :aria-colindex="data.columnOffset + j + 2"
             :title="value"
+            :style="data.fills?.[i]?.[j]"
           >
             {{ value }}
           </td>

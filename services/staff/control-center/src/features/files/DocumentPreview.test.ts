@@ -7,6 +7,7 @@ import {
   type SetupContext,
 } from "vue";
 import { createI18n } from "vue-i18n";
+import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import { utils, write } from "xlsx";
 import * as codepages from "xlsx/dist/cpexcel.full.mjs";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
@@ -146,6 +147,47 @@ async function mount(source: Blob = body) {
 }
 
 describe("Предпросмотр книги Excel", () => {
+  it.each([
+    ["FFFFC857", { backgroundColor: "#FFC857", color: "#000" }],
+    ["FF130432", { backgroundColor: "#130432", color: "#fff" }],
+    ["FFred;--", undefined],
+  ] as const)(
+    "переносит только цвет пустой ячейки из XLSX в оба вида (%s)",
+    async (rgb, expected) => {
+      // Запись XLSX в SheetJS CE не создаёт пользовательское оформление.
+      const files = unzipSync(new Uint8Array(await body.arrayBuffer()));
+      const styles = "xl/styles.xml";
+      const sheet = "xl/worksheets/sheet1.xml";
+      if (!files[styles] || !files[sheet])
+        throw new Error("Missing XLSX fixture");
+      files[styles] = strToU8(
+        strFromU8(files[styles])
+          .replace('<fills count="2">', '<fills count="3">')
+          .replace(
+            "</fills>",
+            `<fill><patternFill patternType="solid"><fgColor rgb="${rgb}"/></patternFill></fill></fills>`,
+          )
+          .replace('<cellXfs count="1">', '<cellXfs count="2">')
+          .replace(
+            "</cellXfs>",
+            '<xf numFmtId="0" fontId="0" fillId="2" borderId="0" xfId="0" applyFill="1"/></cellXfs>',
+          ),
+      );
+      files[sheet] = strToU8(
+        strFromU8(files[sheet])
+          .replace('ref="A1:B198"', 'ref="A1:C198"')
+          .replace('</row><row r="3">', '<c r="C2" s="1"/></row><row r="3">'),
+      );
+      const { state, print } = await mount(
+        new Blob([new Uint8Array(zipSync(files))]),
+      );
+      expect(state.table.value?.rows[1]).toEqual(["2", "Запись 2", ""]);
+      expect(state.table.value?.fills?.[1]?.[2]).toEqual(expected);
+      expect(state.table.value?.fills?.[1]?.[1]).toBeUndefined();
+      await print();
+      expect(state.printPages.value.get(0)?.fills?.[1]?.[2]).toEqual(expected);
+    },
+  );
   it.each([
     [1251, "Счёт"],
     [866, "Объём"],
