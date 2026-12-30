@@ -242,6 +242,21 @@ class WizardTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b"UPDATE_SOURCE_CHANGED", result.stderr)
 
+    def test_signed_plan_rejects_unlisted_migration_image_before_export(self):
+        config, issuer = self.stage_signed_fork("bundled", "managed")
+        resources = list(wizard.safe_render_documents(wizard.verified_render(config)))
+        job = wizard.bootstrap_completion.desired_jobs(resources)["control-plane-migrate"]
+        migrate, = job["spec"]["template"]["spec"]["containers"]
+        self.assertEqual(migrate["image"], issuer.refs["control-plane"])
+        migrate["image"] = migrate["image"].partition("@")[0] + "@sha256:" + "d" * 64
+        changed = config | self.stage_render("bundled", "managed", resources=resources)
+        result = self.plan_cli(changed, "invalid-job.json")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SIGNED_RELEASE_REJECTED", result.stderr)
+        with self.assertRaisesRegex(wizard.Rejected, "^SIGNED_RELEASE_REJECTED$"):
+            wizard.export_profile(wizard.validate(changed), self.state)
+        self.assertFalse((self.state / "portable-profile.json").exists())
+
     def test_signed_queue_upgrade_checks_tag_and_rejoins_without_repeating_the_write(self):
         from test_installation_parked_queue import InstallerTests
 

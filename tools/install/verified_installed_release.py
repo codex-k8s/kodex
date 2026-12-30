@@ -8,6 +8,8 @@ import tempfile
 import yaml
 
 import bootstrap_completion
+import bootstrap_upgrade as upgrade
+import release_materializer
 from deployment_profile import read_render_profile, require, require_web_only_target
 from portable_state import verify_resource
 from portable_wizard import path_of, read_file, read_json, unique_fields
@@ -15,6 +17,13 @@ from portable_wizard import path_of, read_file, read_json, unique_fields
 NAMESPACE = "kodex-system"
 WORKLOADS = ("control-plane", "control-api-gateway", "runtime-controller", "staff-control-center")
 CONTROLLED_WORKLOADS = {"Deployment", "StatefulSet", "DaemonSet", "CronJob"}
+BOOTSTRAP_COMPONENTS = {
+    "control-plane-migrate": "control-plane",
+    "control-plane-broker-bootstrap": "control-plane",
+    "internal-rpc-authority-migrate": "internal-rpc-authority",
+    "email-bridge-migration": "email-bridge-migration",
+}
+LOCKED_IMAGE_MISMATCH = "RELEASE_SNAPSHOT_LOCKED_IMAGE_MISMATCH"
 EVIDENCE_FIELDS = {"tag", "directory", "publicKey", "signerSHA256", "render", "renderSHA256"}
 PROFILE_EVIDENCE_FIELDS = (EVIDENCE_FIELDS - {"publicKey", "signerSHA256"}) | {"sourceProfile"}
 ASSET_LIMITS = {"release-manifest.json": 8192, "release-manifest.sig": 64, "release-lock.json": 262144}
@@ -36,7 +45,39 @@ def pod_spec(resource):
     return resource["spec"]["template"]["spec"]
 
 
-def verify_release_images(resources, lock, *, fresh=False):
+def preserved_plan_jobs(resources, lock):
+    """Исключает только задания, которые штатный профиль переносит из прежнего выпуска."""
+    if any(row["kind"] == "ConfigMap" and row["metadata"].get("namespace") == NAMESPACE and
+           row["metadata"]["name"].startswith("kodex-bootstrap-upgrade-") for row in resources):
+        profile, _ = upgrade.render_profile(resources)
+        names = bootstrap_completion.JOBS if profile["schema"] == upgrade.IMAGE_SCHEMA else upgrade.PRESERVED
+    elif lock["schema_heads"]["control-plane"] == upgrade.WORKFLOW_FILE_PROVENANCE_SCHEMA and any(
+            row["kind"] == "Job" and row["metadata"].get("namespace") == NAMESPACE and
+            row["metadata"]["name"].startswith(release_materializer.JOB_PREFIX) for row in resources):
+        # Принятие ранее мигрированной установки сохраняет все пять заданий без профиля upgrade.
+        release_materializer.resolve(resources, versioned_required=True)
+        names = bootstrap_completion.JOBS
+    else:
+        return ()
+    jobs = bootstrap_completion.desired_jobs(resources)
+    for name in names:
+        upgrade.immutable_job(jobs[name])
+    return names
+
+
+def verify_job_image(resource, spec, components):
+    """Подписанный образ другого компонента не подходит для запуска этого задания."""
+    name = resource["metadata"]["name"]
+    component = BOOTSTRAP_COMPONENTS.get(name)
+    if name == release_materializer.JOB or name.startswith(release_materializer.JOB_PREFIX):
+        component = "image-admission"
+    if component:
+        images = [item["image"] for item in spec["containers"]]
+        require(resource["metadata"].get("namespace") == NAMESPACE and images == [components[component]],
+                LOCKED_IMAGE_MISMATCH)
+
+
+def verify_release_images(resources, lock, *, fresh=False, planned=False):
     """Проверяет основные образы и все ссылки рендера в репозиториях выпуска."""
     components = {item["component"]: item["pull_ref"] for item in lock["images"]}
     expected = {name: components[name] for name in WORKLOADS}
@@ -44,13 +85,16 @@ def verify_release_images(resources, lock, *, fresh=False):
     repository_prefix = lock["registry"]["repository_prefix"] + "/"
     component_names = {*components, *(item["component"] for item in lock["external_images"])}
     observed = set()
-    kinds = CONTROLLED_WORKLOADS | {"Job"} if fresh else CONTROLLED_WORKLOADS
+    preserved = preserved_plan_jobs(resources, lock) if planned and not fresh else ()
+    kinds = CONTROLLED_WORKLOADS | {"Job"} if fresh or planned else CONTROLLED_WORKLOADS
     for resource in resources:
-        if resource["kind"] not in kinds:
+        if resource["kind"] not in kinds or (resource["kind"] == "Job" and resource["metadata"]["name"] in preserved):
             # Завершённые bootstrap Jobs могут сохранить образы предыдущего выпуска.
             continue
         spec = pod_spec(resource)
         name = resource["metadata"]["name"]
+        if resource["kind"] == "Job":
+            verify_job_image(resource, spec, components)
         if resource["kind"] == "Deployment" and name in expected:
             containers = [item["image"] for item in spec["containers"] if item["name"] == name]
             require(resource["metadata"]["namespace"] == NAMESPACE and name not in observed and
@@ -65,7 +109,7 @@ def verify_release_images(resources, lock, *, fresh=False):
             repository = reference.partition("/")[2]
             name = reference.rsplit("/", 1)[-1].partition(":")[0]
             if repository.startswith(repository_prefix) or name in component_names:
-                require(image in allowed, "RELEASE_SNAPSHOT_LOCKED_IMAGE_MISMATCH")
+                require(image in allowed, LOCKED_IMAGE_MISMATCH)
     require(observed == set(expected), "RELEASE_SNAPSHOT_CORE_IMAGE_SET_MISMATCH")
     require(lock.get("profile") == "web-only", "RELEASE_SNAPSHOT_PROFILE_MISMATCH")
     require_web_only_target(resources, rejection="RELEASE_SNAPSHOT_PROFILE_MISMATCH")

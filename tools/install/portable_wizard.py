@@ -579,7 +579,7 @@ def plan(config, state):
             resources = [resource for resource in safe_render_documents(raw) if resource is not None]
             declaration = verified_render_installation(resources)["data"]
             _, lock = verify_package(evidence, declaration, source_digest=config.get("source_profile_sha256"))
-            verify_release_images(resources, lock)
+            verify_release_images(resources, lock, planned=True)
         except (ProfileRejected, yaml.YAMLError) as error:
             raise Rejected("SIGNED_RELEASE_REJECTED") from error
     result = installer(config, "plan", state)
