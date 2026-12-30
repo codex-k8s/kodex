@@ -27,7 +27,10 @@ func recordFixture(t *testing.T) (string, []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if os.WriteFile(filepath.Join(directory, "input.json"), raw, 0440) != nil {
+	input := filepath.Join(directory, "input.json")
+	// Match the installer transition even when a restrictive umask removes group access at creation.
+	// Повторяем переход установщика, даже если umask при создании снимает доступ группы.
+	if os.WriteFile(input, raw, 0600) != nil || os.Chmod(input, 0440) != nil {
 		t.Fatal("private artifact fixture failed")
 	}
 	return directory, []string{"render", "--directory", directory, "--input", "input.json", "--output", "overlay.json"}
