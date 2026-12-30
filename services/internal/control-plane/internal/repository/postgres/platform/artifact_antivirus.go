@@ -61,6 +61,12 @@ func (repository *Repository) requireArtifactScanner(ctx context.Context) error 
 	if disabled {
 		return nil
 	}
+	return repository.requireLoadedScanner(ctx)
+}
+
+// requireLoadedScanner also protects file categories that do not permit disabling scanning.
+// requireLoadedScanner защищает в том числе файлы, для которых проверку отключить нельзя.
+func (repository *Repository) requireLoadedScanner(ctx context.Context) error {
 	probe, ok := repository.artifactScanner.(interface{ Ready(context.Context) error })
 	if !ok {
 		return errs.ErrArtifactScannerUnavailable

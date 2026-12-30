@@ -1129,6 +1129,10 @@ type Repository interface {
 	// CreateProjectFolder сохраняет каталог проекта при действующем праве на загрузку.
 	CreateProjectFolder(context.Context, value.Principal, value.Mutation, string, string, string) (string, error)
 
+	// CheckUploadStream checks scanner admission without consuming or publishing bytes.
+	// CheckUploadStream проверяет допуск до приёма и публикации байтов.
+	CheckUploadStream(context.Context, value.Principal, string, bool) error
+
 	// UploadArtifact accepts a rereadable upload under exact principal/mutation and returns owner artifact
 	// metadata; implementations own size/scan/storage/receipt checks rather than trusting supplied scan
 	// state.

@@ -121,6 +121,7 @@ async function save(): Promise<void> {
       >
       <p
         v-if="
+          !pending &&
           current.artifactMode === 'required' &&
           !['READY', 'EXPIRING'].includes(current.scannerStatus)
         "
@@ -168,7 +169,11 @@ async function save(): Promise<void> {
       </p>
     </div>
     <p v-if="current.unavailable" role="status">
-      {{ $t("administration.artifactScanning.unavailable") }}
+      {{
+        current.artifactMode
+          ? t(prefix + ".managed")
+          : $t("administration.artifactScanning.unavailable")
+      }}
     </p>
     <form v-else class="scanning-form" @submit.prevent="save">
       <label>

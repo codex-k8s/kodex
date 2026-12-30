@@ -52,19 +52,19 @@ func (server *Server) UploadAgentAvatar(w http.ResponseWriter, r *http.Request, 
 		Mutation: mutation, ProjectRef: projectRef, AgentRef: ref, FileName: p.XFileName,
 		MediaType: mediaType, SizeBytes: r.ContentLength,
 	}}}); err != nil {
-		writeRPCProblem(w, err)
+		writeRPCProblem(w, uploadSendError(err, stream.CloseAndRecv))
 		return
 	}
 	received, digest, err := forwardArtifactBody(r.Body, r.ContentLength, func(chunk []byte) error {
 		return stream.Send(&controlplanev1.UploadAgentAvatarRequest{Part: &controlplanev1.UploadAgentAvatarRequest_Chunk{Chunk: chunk}})
 	})
-	if writeArtifactUploadError(w, err) {
+	if writeArtifactUploadError(w, uploadSendError(err, stream.CloseAndRecv)) {
 		return
 	}
 	if err = stream.Send(&controlplanev1.UploadAgentAvatarRequest{Part: &controlplanev1.UploadAgentAvatarRequest_Commit{Commit: &controlplanev1.UploadArtifactCommit{
 		SizeBytes: received, Sha256: digest,
 	}}}); err != nil {
-		writeRPCProblem(w, err)
+		writeRPCProblem(w, uploadSendError(err, stream.CloseAndRecv))
 		return
 	}
 	response, err := stream.CloseAndRecv()

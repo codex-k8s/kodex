@@ -60,3 +60,25 @@ it("сохраняет причину недоступности при загр
     "serverMessages.ARTIFACT_SCANNER_UNAVAILABLE",
   );
 });
+
+it("показывает статус при настройке через установщик без редактирования режима", async () => {
+  const html = await render({
+    artifactMode: "required",
+    unavailable: true,
+    scannerStatus: "UNAVAILABLE",
+    updaterStatus: "FAILED",
+  });
+  expect(html).toContain("заданы при установке");
+  expect(html).toContain("Нет корректного ответа сканера");
+  expect(html).not.toContain("<form");
+});
+
+it("не объявляет настройки применёнными до обновления локальной проекции", async () => {
+  const html = await render({
+    version: 3,
+    observedVersion: 2,
+    artifactMode: "required",
+    scannerStatus: "STALE",
+  });
+  expect(html).not.toContain("приостановлены");
+});

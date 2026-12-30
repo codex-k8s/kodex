@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
@@ -59,8 +60,26 @@ func TestRuntimeScannerAdmissionComponent(t *testing.T) {
 	text := createLifecycleAgent(t, ctx, service, owner, project.Ref, "scanner-text", "Text")
 	execute(command.ChangeAgentCapability, owner, "files", &writer.Version, command.AgentBindingInput{AgentRef: writer.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true})
 	input := command.LaunchRunInput{ProjectRef: project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: writer.Ref}, Task: "Скажи привет"}
+	key := "scanner-receipt"
+	upload := func() (entity.Artifact, error) {
+		return service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: key}, platformrepo.ArtifactUpload{ProjectRef: project.Ref, FileName: "notes.txt", MediaType: "text/plain", SizeBytes: 5, Reader: strings.NewReader("notes")})
+	}
+	original, err := upload()
+	if err != nil {
+		t.Fatal(err)
+	}
 	pending := execute(command.LaunchRun, owner, "pending", nil, input).Run
 	offline()
+	if !errors.Is(service.CheckUploadStream(ctx, owner, "scanner-new", false), errs.ErrArtifactScannerUnavailable) || !errors.Is(service.CheckUploadStream(ctx, owner, key, true), errs.ErrArtifactScannerUnavailable) {
+		t.Fatal("new upload or cross-operation receipt passed admission")
+	}
+	if err := service.CheckUploadStream(ctx, owner, key, false); err != nil {
+		t.Fatal(err)
+	}
+	replayed, replayErr := upload()
+	if replayErr != nil || replayed.Ref != original.Ref {
+		t.Fatalf("confirmed upload replay failed: %v", replayErr)
+	}
 	empty := func(key string) {
 		t.Helper()
 		if len(execute(command.ClaimExecution, worker, key, nil, command.LeaseInput{WorkloadInstance: "runtime-test", Limit: 1}).RuntimeItems) != 0 {

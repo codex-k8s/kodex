@@ -5399,6 +5399,7 @@ const ru = {
     artifactScanning: {
       diagnostics: {
         engine: "Сканер этой реплики",
+        managed: "Источник обновлений и режим проверки заданы при установке.",
         loaded: "База в памяти",
         age: "Возраст базы",
         ageHours: "{hours} ч",
@@ -12022,6 +12023,8 @@ const en = {
     artifactScanning: {
       diagnostics: {
         engine: "Scanner on this replica",
+        managed:
+          "The update source and scanning mode are managed by the installation.",
         loaded: "Loaded database",
         age: "Database age",
         ageHours: "{hours} h",

@@ -35,7 +35,7 @@ func TestReceiveArtifactUploadSpoolsBeyondLegacyLimit(t *testing.T) {
 	t.Parallel()
 	const size = int64(17 << 20)
 	stream := newGeneratedArtifactUploadStream(size, 'a')
-	upload, err := receiveArtifactUpload(stream)
+	upload, err := receiveArtifactUpload(stream, allowTestUpload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,11 +64,11 @@ func TestReceiveArtifactUploadRejectsDigestMismatchAndOversize(t *testing.T) {
 	t.Parallel()
 	mismatch := newGeneratedArtifactUploadStream(64, 'a')
 	mismatch.digest = hex.EncodeToString(bytes.Repeat([]byte{0xff}, sha256.Size))
-	if _, err := receiveArtifactUpload(mismatch); status.Code(err) != codes.InvalidArgument {
+	if _, err := receiveArtifactUpload(mismatch, allowTestUpload); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("digest mismatch code = %v, err=%v", status.Code(err), err)
 	}
 	oversize := &generatedArtifactUploadStream{size: repository.MaximumArtifactBytes + 1, value: 'a'}
-	if _, err := receiveArtifactUpload(oversize); status.Code(err) != codes.ResourceExhausted {
+	if _, err := receiveArtifactUpload(oversize, allowTestUpload); status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("oversize code = %v, err=%v", status.Code(err), err)
 	}
 }
@@ -160,4 +160,18 @@ func (stream *generatedArtifactUploadStream) Recv() (*controlplanev1.UploadArtif
 		}}}, nil
 	}
 	return nil, io.EOF
+}
+
+// allowTestUpload isolates byte validation from production scanner admission.
+// allowTestUpload изолирует проверку потока от проверки антивируса.
+func allowTestUpload(*controlplanev1.UploadArtifactMetadata) error { return nil }
+
+// TestScannerRefusalPrecedesBody proves that no chunk is requested after a metadata refusal.
+// TestScannerRefusalPrecedesBody подтверждает отсутствие чтения тела после отказа по метаданным.
+func TestScannerRefusalPrecedesBody(t *testing.T) {
+	stream := newGeneratedArtifactUploadStream(1024, 'x')
+	_, err := receiveArtifactUpload(stream, func(*controlplanev1.UploadArtifactMetadata) error { return status.Error(codes.Unavailable, "scanner") })
+	if status.Code(err) != codes.Unavailable || stream.sent != 0 {
+		t.Fatal("body consumed before admission")
+	}
 }

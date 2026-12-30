@@ -3369,11 +3369,16 @@ func (repository *Repository) GetAdministration(ctx context.Context, principal v
 				return platformrepo.Administration{}, errs.ErrForbidden
 			}
 		}
+		var settings entity.ArtifactScanningSettings
 		if repository.clamavSettings != nil {
-			settings, _ := repository.clamavSettings.Get(ctx)
-			repository.observeArtifactScanner(ctx, &settings)
-			result.ArtifactScanning = &settings
+			settings, _ = repository.clamavSettings.Get(ctx)
+		} else if repository.artifactAntivirusDisabled {
+			settings.ArtifactMode = "disabled"
+		} else {
+			settings.ArtifactMode = "required"
 		}
+		repository.observeArtifactScanner(ctx, &settings)
+		result.ArtifactScanning = &settings
 	}
 	if !observation.ValidUntil.IsZero() && !time.Now().Before(observation.ValidUntil) {
 		return platformrepo.Administration{}, errs.ErrNotFound

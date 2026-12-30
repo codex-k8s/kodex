@@ -1128,6 +1128,19 @@ func (service *Service) GetAttachmentSet(ctx context.Context, p value.Principal,
 	return service.repository.GetAttachmentSet(ctx, p, ref, page)
 }
 
+// CheckUploadStream resolves the authenticated metadata frame before file transfer starts.
+// CheckUploadStream проверяет участника из первого кадра до начала передачи файла.
+func (service *Service) CheckUploadStream(ctx context.Context, p value.Principal, key string, avatar bool) error {
+	if len(key) < 8 || len(key) > 128 {
+		return errs.ErrInvalid
+	}
+	resolved, err := service.principal(ctx, p)
+	if err != nil {
+		return err
+	}
+	return service.repository.CheckUploadStream(ctx, resolved, key, avatar)
+}
+
 // UploadArtifact resolves the principal, bounds and hashes the seekable upload, checks any supplied digest, obtains artifactpolicy scan/preview metadata and rewinds before persistence. It assigns a content-bound mutation intent and validates it; it does not itself claim a ClamAV or semantic-model scan.
 // UploadArtifact разрешает субъекта, ограничивает и хеширует загрузку с перемещаемой позицией, проверяет переданный дайджест, получает метаданные scan/preview от artifactpolicy и возвращает позицию к началу перед сохранением. Назначается связанное с содержимым намерение изменения с проверкой; собственное сканирование ClamAV или смысловой моделью не заявляется.
 func (service *Service) UploadArtifact(ctx context.Context, p value.Principal, mutation value.Mutation, input repository.ArtifactUpload) (entity.Artifact, error) {

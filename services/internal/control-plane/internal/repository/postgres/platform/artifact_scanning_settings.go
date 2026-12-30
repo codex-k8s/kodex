@@ -64,9 +64,6 @@ func (repository *Repository) UpdateArtifactScanning(ctx context.Context, princi
 // observeArtifactScanner adds local diagnostics only after the administration permission check.
 // observeArtifactScanner добавляет локальную диагностику после проверки права администрирования.
 func (repository *Repository) observeArtifactScanner(ctx context.Context, settings *entity.ArtifactScanningSettings) {
-	if settings.Version == 0 {
-		return
-	}
 	settings.Scanner = value.ArtifactScannerStatus{ScannerStatus: "UNAVAILABLE", UpdaterStatus: "UNKNOWN"}
 	if probe, ok := repository.artifactScanner.(interface {
 		Status(context.Context) value.ArtifactScannerStatus
