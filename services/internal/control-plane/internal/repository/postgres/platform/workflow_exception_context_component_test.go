@@ -31,7 +31,7 @@ import (
 // TestWorkflowExceptionContextComponent передаёт менеджеру настоящее решение и два exact файла,
 // не создавая Gate, episode, grant, capture либо journal через SQL.
 func TestWorkflowExceptionContextComponent(t *testing.T) {
-	for _, mode := range []string{"owner-cancel", "history-before-manager-claim", "invalid-manager-complete", "owner-revoke", "owner-expired-lease"} {
+	for _, mode := range []string{"file-permissions", "owner-cancel", "history-before-manager-claim", "invalid-manager-complete", "owner-revoke", "owner-expired-lease"} {
 		t.Run(mode, func(t *testing.T) { testWorkflowExceptionContext(t, mode) })
 	}
 }
@@ -60,6 +60,10 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 		{Key: "analysis", Position: 1, Name: "Анализ", AgentRef: producer.Ref, Instructions: "Создать a.md.", TimeoutSeconds: 90, RequiredCapabilityKeys: []string{runtimecontract.ArtifactCapability}, ResultRequirements: []entity.WorkflowResultRequirement{{Key: "report", Kind: "ARTIFACT", FileName: "a.md", MediaType: "text/markdown"}}},
 		{Key: "review", Position: 2, Name: "Проверка", AgentRef: producer.Ref, DependsOn: []string{"analysis"}, Instructions: "Создать b.md.", TimeoutSeconds: 90, RequiredCapabilityKeys: []string{runtimecontract.ArtifactCapability}, HumanGateAfter: true, GateDecisions: []string{"APPROVE", "REQUEST_CHANGES", "REJECT", "CANCEL"}, ResultRequirements: []entity.WorkflowResultRequirement{{Key: "report", Kind: "ARTIFACT", FileName: "b.md", MediaType: "text/markdown"}}},
 	}}
+	if mode == "file-permissions" {
+		f.checkFilePublication(draft, producer)
+		return
+	}
 	workflow := f.execute(command.CreateWorkflow, "context-create", nil, command.WorkflowInput{ProjectRef: project.Ref, Name: draft.Name, Purpose: draft.Purpose, CoordinatorAgentRef: manager.Ref, Draft: &draft}).Workflow
 	workflow = f.execute(command.ValidateWorkflow, "context-validate", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref}).Workflow
 	workflow = f.execute(command.PublishWorkflow, "context-publish", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref}).Workflow
@@ -429,5 +433,45 @@ func (f *workflowRecoveryRegression) exceptionFileTool(activity value.Principal,
 		f.t.Helper()
 		input.State, input.Revision, input.DurationMS, input.SafeResult = "SUCCEEDED", 2, 1, tool+":completed"
 		record()
+	}
+}
+
+// checkFilePublication verifies that a saved artifact requirement cannot be approved without
+// a step-level capability and that a grant revoked after validation stops publication.
+// checkFilePublication проверяет отказ при отсутствии явного разрешения этапа на выдачу файла
+// и невозможность публикации после отзыва права сотрудника между проверкой и публикацией.
+func (f *workflowRecoveryRegression) checkFilePublication(draft entity.WorkflowVersion, producer entity.Agent) {
+	f.t.Helper()
+	draft.Steps[1].RequiredCapabilityKeys = nil
+	workflow := f.execute(command.CreateWorkflow, "files-create", nil, command.WorkflowInput{
+		ProjectRef: f.projectRef, Name: draft.Name, Purpose: draft.Purpose, CoordinatorAgentRef: draft.CoordinatorAgentRef, Draft: &draft,
+	}).Workflow
+	input := command.WorkflowInput{Ref: workflow.Ref}
+	deny := func(kind command.Kind, key string) {
+		f.t.Helper()
+		_, err := f.service.Execute(f.ctx, command.Command{
+			Kind: kind, Principal: f.owner, Payload: input,
+			Mutation: value.Mutation{IdempotencyKey: key, ExpectedVersion: &workflow.Version},
+		})
+		if !errors.Is(err, errs.ErrInvalid) {
+			f.t.Fatalf("unexpected workflow publication outcome %s: %s", key, completionOutcomeClass(err))
+		}
+		saved, err := f.service.GetWorkflow(f.ctx, f.owner, workflow.Ref)
+		if err != nil || saved.Version != workflow.Version || saved.State != workflow.State || saved.Published != nil {
+			f.t.Fatal("rejected command changed workflow publication")
+		}
+	}
+	deny(command.ValidateWorkflow, "file-step-missing")
+	draft.Steps[1].RequiredCapabilityKeys = []string{runtimecontract.ArtifactCapability}
+	workflow = f.execute(command.UpdateWorkflow, "files-step-update", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref, Draft: &draft}).Workflow
+	workflow = f.execute(command.ValidateWorkflow, "files-validate", &workflow.Version, input).Workflow
+	binding := command.AgentBindingInput{AgentRef: producer.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: false}
+	revoked := f.execute(command.ChangeAgentCapability, "files-revoke", &producer.Version, binding).Agent
+	deny(command.PublishWorkflow, "file-agent-revoked")
+	binding.Enabled = true
+	f.execute(command.ChangeAgentCapability, "files-restore", &revoked.Version, binding)
+	published := f.execute(command.PublishWorkflow, "files-publish", &workflow.Version, input).Workflow
+	if published == nil || published.Published == nil || len(published.Published.Steps) != 2 {
+		f.t.Fatal("explicitly restored file producer could not publish the saved workflow")
 	}
 }

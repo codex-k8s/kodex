@@ -1575,25 +1575,8 @@ func (repository *Repository) changeWorkflow(ctx context.Context, tx pgx.Tx, sco
 		if json.Unmarshal(raw, &draft) != nil || !validWorkflowVersion(draft) {
 			return commandOutcome{}, errs.ErrInvalid
 		}
-		var coordinatorEligible bool
-		coordinatorCapabilities := []string{}
-		if workflowRequiresDelegation(draft) {
-			coordinatorCapabilities = []string{"platform.run.delegate"}
-		}
-		if err := tx.QueryRow(ctx, queryCommandsChangeworkflowValidateAgentCapabilities, scope.organizationID, projectID, draft.CoordinatorAgentRef, coordinatorCapabilities).Scan(&coordinatorEligible); err != nil {
-			return commandOutcome{}, errs.ErrUnavailable
-		}
-		if !coordinatorEligible {
-			return commandOutcome{}, errs.ErrInvalid
-		}
-		for _, step := range draft.Steps {
-			var eligible bool
-			if err := tx.QueryRow(ctx, queryCommandsChangeworkflowValidateAgentCapabilities, scope.organizationID, projectID, step.AgentRef, step.RequiredCapabilityKeys).Scan(&eligible); err != nil {
-				return commandOutcome{}, errs.ErrUnavailable
-			}
-			if !eligible {
-				return commandOutcome{}, errs.ErrInvalid
-			}
+		if err := repository.checkWorkflowParticipants(ctx, tx, scope.organizationID, projectID, draft); err != nil {
+			return commandOutcome{}, err
 		}
 		_, err := tx.Exec(ctx, queryCommandsChangeworkflowMarkWorkflowValid, workflowID)
 		if err != nil {
@@ -1611,6 +1594,9 @@ func (repository *Repository) changeWorkflow(ctx context.Context, tx pgx.Tx, sco
 		var draft entity.WorkflowVersion
 		if json.Unmarshal(raw, &draft) != nil || !validWorkflowVersion(draft) {
 			return commandOutcome{}, errs.ErrConflict
+		}
+		if err := repository.checkWorkflowParticipants(ctx, tx, scope.organizationID, projectID, draft); err != nil {
+			return commandOutcome{}, err
 		}
 		digest := sha256.Sum256(raw)
 		versionRef, _ := newRef("wfv")
@@ -1634,6 +1620,45 @@ func (repository *Repository) changeWorkflow(ctx context.Context, tx pgx.Tx, sco
 		return commandOutcome{}, readErr
 	}
 	return commandOutcome{result: command.Result{Workflow: &workflow}, projectID: projectID, projectRef: projectRef, resourceKind: "WORKFLOW", resourceRef: payload.Ref, summary: "i18n:WORKFLOW_UPDATED", platformEvent: "WORKFLOW_CHANGED"}, nil
+}
+
+// checkWorkflowParticipants rechecks the published capability selection against current agents at
+// validation and publication. Producing a file requires explicit opt-in on the step and its agent.
+// Reading earlier versions and saving unfinished drafts do not invoke this check.
+// checkWorkflowParticipants сверяет выбранные возможности с действующими правами сотрудников при
+// проверке и публикации. Для выдачи файла нужны явные разрешения этапа и его исполнителя.
+// Чтение прежних версий и сохранение незавершённых черновиков эту проверку не вызывают.
+func (repository *Repository) checkWorkflowParticipants(ctx context.Context, tx pgx.Tx, organizationID, projectID string, draft entity.WorkflowVersion) error {
+	check := func(agentRef string, capabilities []string) error {
+		eligible, err := repository.agentsHaveCapabilities(ctx, tx, organizationID, projectID, []string{agentRef}, capabilities)
+		if err != nil {
+			return errs.ErrUnavailable
+		}
+		if !eligible {
+			return errs.ErrInvalid
+		}
+		return nil
+	}
+	var coordinatorCapabilities []string
+	if workflowRequiresDelegation(draft) {
+		coordinatorCapabilities = []string{"platform.run.delegate"}
+	}
+	if err := check(draft.CoordinatorAgentRef, coordinatorCapabilities); err != nil {
+		return err
+	}
+	for _, step := range draft.Steps {
+		if draft.ExecutionMode == workflowservice.ServerDAGV1 && !contains(step.RequiredCapabilityKeys, runtimecontract.ArtifactCapability) {
+			for _, requirement := range step.ResultRequirements {
+				if requirement.Kind == "ARTIFACT" {
+					return errs.ErrInvalid
+				}
+			}
+		}
+		if err := check(step.AgentRef, step.RequiredCapabilityKeys); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // validWorkflowVersion accepts only versions whose closed structural/executable invariant checker
