@@ -414,6 +414,16 @@ func TestModelProviderCatalogComponent(t *testing.T) {
 // TestAlternativeProviderAccountLaunchComponent checks ordered automatic fallback, explicit selection and native continuity across accounts and models.
 // TestAlternativeProviderAccountLaunchComponent проверяет порядок резервов, явный выбор и сохранение сессии при смене аккаунта и модели.
 func TestAlternativeProviderAccountLaunchComponent(t *testing.T) {
+	for _, scenario := range []string{"continuity", "revoke-account-before-claim", "revoke-launch-before-claim"} {
+		t.Run(scenario, func(t *testing.T) { testAlternativeProviderAccountLaunch(t, scenario) })
+	}
+}
+
+// testAlternativeProviderAccountLaunch uses an isolated two-provider catalog for each case.
+// Revocation occurs through owner commands after the selected turn enters the queue.
+// testAlternativeProviderAccountLaunch готовит изолированный каталог двух провайдеров для каждого случая.
+// Отзыв выполняется командами владельца после постановки выбранного хода в очередь.
+func testAlternativeProviderAccountLaunch(t *testing.T, scenario string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
@@ -573,7 +583,100 @@ SET enabled=$2,state=CASE WHEN $2 THEN 'AUTHORIZED' ELSE 'DISABLED' END WHERE re
 	if failed, err := manual("unknown-route", "choice_"+strings.Repeat("a", 64)); !errors.Is(err, errs.ErrVersionMismatch) || failed.Run != nil {
 		t.Fatalf("unknown route launched: %v", err)
 	}
+	worker := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{
+		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation",
+		CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.claim",
+	}, "runtime-controller")
 	choice := available.ModelChoices[1].Ref
+	if scenario != "continuity" {
+		if repository.roleImages.WorkspaceStorageProfile != "" {
+			t.Fatal("expected a direct chat without workspace provisioning")
+		}
+		var queued *entity.Run
+		viewer := owner
+		switch scenario {
+		case "revoke-account-before-claim":
+			initial, err := manual("start-on-primary", available.ModelChoices[0].Ref)
+			if err != nil || initial.Run == nil {
+				t.Fatal("launch primary model", err)
+			}
+			lease := claimComponentExecution(t, ctx, service, worker, initial.Run.Ref, "on-primary")
+			if stringMap(lease, "providerAccountRef") != primaryRef {
+				t.Fatal("first turn did not use the primary account")
+			}
+			completeClaimedExecution(t, ctx, service, worker, lease, "on-primary", false)
+			continued, err := service.Execute(ctx, command.Command{Kind: command.AddSessionTurn, Principal: owner,
+				Mutation: value.Mutation{IdempotencyKey: "switch-before-revocation"},
+				Payload: command.SessionTurnInput{SessionRef: initial.Run.SessionRef, RunRef: initial.Run.Ref,
+					Task: "Switch to the second account.", ModelChoiceRef: choice}})
+			if err != nil || continued.Run == nil || continued.Run.SessionRef != initial.Run.SessionRef {
+				t.Fatal("accept account switch", err)
+			}
+			queued = continued.Run
+			account, err := service.GetProviderAccount(ctx, owner, secondaryRef)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := service.Execute(ctx, command.Command{Kind: command.RevokeProviderAccount, Principal: owner,
+				Mutation: value.Mutation{IdempotencyKey: "revoke-pinned-account", ExpectedVersion: &account.Version},
+				Payload:  command.ProviderAccountInput{AccountRef: secondaryRef}}); err != nil {
+				t.Fatal("revoke selected account", err)
+			}
+		case "revoke-launch-before-claim":
+			access := entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Project.Ref}
+			actor, subject := previewAuthorityActor(t, ctx, repository, service, owner, "model-choice-author", []string{"project.view", "agent.view", "run.view"}, access)
+			launchGrant := previewAuthorityGrant(t, ctx, service, owner, "model-choice-launch", subject, []string{"agent.launch"}, access)
+			choices, err := service.GetRunAttachmentEligibility(ctx, actor, project.Project.Ref, trialPayload.Target, "")
+			if err != nil || len(choices.ModelChoices) != 3 {
+				t.Fatal("read initiator model choices", err)
+			}
+			created, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: actor,
+				Mutation: value.Mutation{IdempotencyKey: "launch-before-revocation"},
+				Payload: command.LaunchRunInput{ProjectRef: project.Project.Ref, Task: trialPayload.Task,
+					Target: trialPayload.Target, ModelChoiceRef: choices.ModelChoices[1].Ref}})
+			if err != nil || created.Run == nil {
+				t.Fatal("accept first turn", err)
+			}
+			queued, viewer = created.Run, actor
+			if _, err := service.Execute(ctx, command.Command{Kind: command.RevokeAccessBinding, Principal: owner,
+				Mutation: value.Mutation{IdempotencyKey: "revoke-only-launch", ExpectedVersion: &launchGrant.Version},
+				Payload:  command.AccessBindingInput{BindingRef: launchGrant.Ref}}); err != nil {
+				t.Fatal("revoke launch", err)
+			}
+		}
+		if queued == nil || queued.Source != "CONTROL_CENTER" {
+			t.Fatal("expected an accepted direct chat turn")
+		}
+		checkTurn := func(state string) {
+			t.Helper()
+			var matches bool
+			if err := pool.QueryRow(ctx, `SELECT node.state = $2 AND turn.state = $2 AND choice.user_selected
+    AND account.ref = $3 AND NOT EXISTS (SELECT 1 FROM control_plane.runtime_revisions WHERE run_id = run.id)
+    AND NOT EXISTS (SELECT 1 FROM control_plane.runtime_leases WHERE run_id = run.id)
+FROM control_plane.runs run
+JOIN control_plane.run_nodes node ON node.run_id = run.id AND node.type = 'AGENT_EXECUTION'
+JOIN control_plane.session_turns turn ON turn.id = node.turn_id AND turn.run_id = run.id
+JOIN LATERAL control_plane.session_model_binding(run.organization_id, run.session_id, turn.turn_number) choice ON true
+JOIN control_plane.provider_accounts account ON account.id = choice.provider_account_id
+WHERE run.ref = $1`, queued.Ref, state, secondaryRef).Scan(&matches); err != nil || !matches {
+				t.Fatalf("unexpected selected turn or runtime grant: want=%s error=%v", state, err)
+			}
+		}
+		checkTurn("QUEUED")
+		for _, key := range []string{"after-revocation", "after-revocation-again"} {
+			claimed, err := service.Execute(ctx, command.Command{Kind: command.ClaimExecution, Principal: worker,
+				Mutation: value.Mutation{IdempotencyKey: key}, Payload: command.LeaseInput{WorkloadInstance: "runtime-alternative-account", Limit: 1}})
+			if err != nil || len(claimed.RuntimeItems) != 0 || claimed.ImagePreparation != nil {
+				t.Fatalf("revoked turn returned work: claims=%d error=%v", len(claimed.RuntimeItems), err)
+			}
+			stored, err := service.GetRun(ctx, viewer, queued.Ref)
+			if err != nil || stored.State != "FAILED" || stored.SafeErrorCode != runtimeInputInvalidCode {
+				t.Fatalf("revoked turn did not close: state=%s code=%s error=%v", stored.State, stored.SafeErrorCode, err)
+			}
+			checkTurn("FAILED")
+		}
+		return
+	}
 	selected, err := manual("manual-route", choice)
 	if err != nil || selected.Run == nil {
 		t.Fatal("manual route rejected", err)
@@ -584,10 +687,6 @@ SET enabled=$2,state=CASE WHEN $2 THEN 'AUTHORIZED' ELSE 'DISABLED' END WHERE re
 	if replay, err := manual("manual-route", choice); err != nil || replay.Run == nil || replay.Run.Ref != selected.Run.Ref {
 		t.Fatal("manual choice replay failed", err)
 	}
-	worker := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{
-		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation",
-		CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.claim",
-	}, "runtime-controller")
 	current := selected.Run
 	var firstRevision string
 	for index, step := range []struct{ key, model, account, choice string }{
