@@ -909,13 +909,10 @@ describe("browser-session realtime multiplexer", () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
     vi.stubGlobal("WebSocket", FakeWebSocket);
     vi.stubGlobal("navigator", { onLine: true });
+    let identifier = 0;
     vi.stubGlobal("crypto", {
-      randomUUID: vi
-        .fn()
-        .mockReturnValueOnce("00000000-0000-4000-8000-000000000001")
-        .mockReturnValueOnce("00000000-0000-4000-8000-000000000002")
-        .mockReturnValueOnce("00000000-0000-4000-8000-000000000003")
-        .mockReturnValue("00000000-0000-4000-8000-000000000004"),
+      randomUUID: () =>
+        "00000000-0000-4000-8000-" + String(++identifier).padStart(12, "0"),
     });
     vi.stubGlobal("window", {
       setTimeout: (callback: () => void, delay = 0) => {
@@ -3059,6 +3056,65 @@ describe("browser-session realtime multiplexer", () => {
       store.closeAll();
     },
   );
+
+  it("после серии отказов чтения графа ограничивает частоту и не создаёт новые подключения", async () => {
+    const store = useRealtimeStore();
+    const ref = "run_realtime01";
+    store.openRun(ref);
+    await flushProcessing();
+    const socket = socketAt(0);
+    socket.open();
+    socket.message(runSnapshot(socket, ref));
+    socket.message({
+      type: "SESSION_READY",
+      requestRef: requestRef(socket),
+      streams: [
+        { streamKind: "PLATFORM", streamRef: "PLATFORM", cursor: 0 },
+        { streamKind: "RUN", streamRef: ref, cursor: 1 },
+      ],
+    });
+    await flushProcessing();
+
+    let current = requestRef(socket);
+    for (const delay of [1_000, 2_000, 4_000, 8_000, 10_000, 10_000, 10_000]) {
+      socket.message(
+        runEnvelope(socket, ref, {
+          requestRef: current,
+          type: "STREAM_PROBLEM",
+          code: "RUN_UNAVAILABLE",
+          title: "Недоступно",
+          retryable: true,
+        }),
+      );
+      await flushProcessing();
+      const before = socket.sent.length;
+      runScheduled(delay);
+      expect(socket.sent).toHaveLength(before + 1);
+      const next = sent(socket, before);
+      expect(next).toMatchObject({
+        type: "SUBSCRIBE_RUN",
+        runRef: ref,
+        // Недоступный снимок перечитывается целиком.
+        afterSequence: 0,
+      });
+      expect(next.requestRef).not.toBe(current);
+      current = String(next.requestRef);
+    }
+
+    socket.message({ ...runSnapshot(socket, ref, 2), requestRef: current });
+    socket.message(
+      runEnvelope(socket, ref, {
+        requestRef: current,
+        type: "RUN_READY",
+        cursor: 2,
+      }),
+    );
+    await flushProcessing();
+    expect(store.state[ref]).toMatchObject({ state: "live", attempt: 0 });
+    expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+    expect(ticketApi.requestRealtimeTicket).toHaveBeenCalledTimes(1);
+    store.closeAll();
+  });
 
   it("успешный RUN_READY отменяет ранее назначенный повтор", async () => {
     const store = useRealtimeStore();

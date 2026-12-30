@@ -79,6 +79,8 @@ import RunChatSessions from "@/features/runs/RunChatSessions.vue";
 import { useChatSessionLabel } from "@/shared/lib/chat-session-label";
 import RunActivityDrawer from "@/features/runs/RunActivityDrawer.vue";
 import RunGraphCanvas from "@/features/runs/RunGraphCanvas.vue";
+import { hasUnknownAction } from "@/features/runs/run-progress";
+import RunProgress from "@/features/runs/RunProgress.vue";
 import RunTokenUsage from "@/features/runs/RunTokenUsage.vue";
 import {
   hydrateRunArtifacts,
@@ -385,6 +387,12 @@ const gateList = computed(() =>
     (g) => g.runRef === runRef.value || g.runRef === run.value?.rootRunRef,
   ),
 );
+const progressGates = computed(() => {
+  const org = platform.bootstrap?.organizationRef;
+  return org && !platform.problems.gates
+    ? gateList.value.filter((gate) => hasValidGateScope(gate, org))
+    : [];
+});
 const openGateList = computed(() =>
   gateList.value.filter(
     (gate) =>
@@ -399,6 +407,13 @@ const artifactList = computed(() =>
       artifactRefs.value.has(artifact.ref) &&
       (!supportReadOnly || hydratedArtifacts.has(artifact)),
   ),
+);
+const progressArtifacts = computed(() =>
+  artifactProblem.value ||
+  platform.problems.artifacts ||
+  platform.runProblems[runRef.value]
+    ? []
+    : artifactList.value.filter((artifact) => hydratedArtifacts.has(artifact)),
 );
 const artifactRefs = computed(
   () =>
@@ -460,8 +475,26 @@ const missingDelegateResult = computed(() => {
   );
 });
 
+const unknownAction = computed(() => {
+  const current = platform.runs[runRef.value];
+  const snapshot = graph.value;
+  return (
+    !!current &&
+    !!snapshot &&
+    !supportReadOnly &&
+    hasUnknownAction(current, snapshot, platform.events[snapshot.runRef] ?? {})
+  );
+});
+const reconcileLabel = computed(() =>
+  unknownAction.value &&
+  run.value?.state === "WAITING_HUMAN" &&
+  !openGateList.value.length
+    ? translator.t("workflowResults.reconcile")
+    : undefined,
+);
 const resultOutcomeState = computed(() => {
   if (!run.value) return undefined;
+  if (unknownAction.value) return "OUTCOME_NEEDS_ATTENTION";
   if (run.value.state === "FAILED") return "OUTCOME_FAILED";
   if (run.value.state === "CANCELLED") return "OUTCOME_CANCELLED";
   if (
@@ -514,6 +547,20 @@ const runTabOwner = () => {
   const user = bootstrap?.currentUser;
   return tabOwnerKey(bootstrap?.organizationRef, user?.ref);
 };
+const progressReturnGate = useTabValue(
+  runTabOwner,
+  () => runRef.value,
+  "run-progress-return",
+  "",
+  tabString,
+);
+const progressExpanded = useTabValue(
+  runTabOwner,
+  () => runRef.value,
+  "run-progress-expanded",
+  false,
+  (value) => value === true,
+);
 const { canDebug, debugMode, chatDebug } = useChatDebug(runTabOwner);
 watch(
   () => platform.runCatalogInvalidation,
@@ -797,6 +844,15 @@ const retryStorageUnavailable = computed(() =>
 const retryBlocked = computed(
   () =>
     retryStorageUnavailable.value || runSessionRecoveryBlocked(actionRun.value),
+);
+const retryExplanation = computed(() =>
+  !supportReadOnly &&
+  actionRun.value?.nextActions.includes("RETRY") &&
+  !retryBlocked.value &&
+  (actionRun.value.target.type === "AGENT" ||
+    actionRun.value.target.type === "WORKFLOW")
+    ? translator.t("workflowResults.retryScope")
+    : undefined,
 );
 const chatSnapshotFailure = computed(() => {
   const current = actionRun.value;
@@ -3311,7 +3367,13 @@ onBeforeUnmount(() => {
         <StatusBadge
           v-if="chatState"
           :state="chatState"
-          :label="chatQueueMessage ? $t('states.QUEUED') : undefined"
+          :label="
+            chatQueueMessage
+              ? $t('states.QUEUED')
+              : actionRun?.ref === run.ref
+                ? reconcileLabel
+                : undefined
+          "
           :tone="
             chatQueueMessage
               ? 'warning'
@@ -3319,7 +3381,11 @@ onBeforeUnmount(() => {
                 ? 'accent'
                 : undefined
           "
-          :title="chatQueueMessage ?? $t(`states.${chatState}`)"
+          :title="
+            chatQueueMessage ??
+            (actionRun?.ref === run.ref ? reconcileLabel : undefined) ??
+            $t(`states.${chatState}`)
+          "
         />
         <RunChatSessions
           v-if="!unresolvedGraphTarget && !unresolvedSession"
@@ -3334,13 +3400,18 @@ onBeforeUnmount(() => {
           <StatusBadge
             v-if="lifecycleState"
             :state="lifecycleState"
-            :label="queueMessage ? $t('states.QUEUED') : undefined"
+            :label="queueMessage ? $t('states.QUEUED') : reconcileLabel"
             :tone="queueMessage ? 'warning' : undefined"
           />
         </span>
         <span v-if="resultOutcomeState">
           <small>{{ $t("common.result") }}</small>
-          <StatusBadge :state="resultOutcomeState" />
+          <StatusBadge
+            :state="resultOutcomeState"
+            :label="
+              unknownAction ? $t('workflowResults.unknownAction') : undefined
+            "
+          />
         </span>
       </div>
       <RouterLink
@@ -3417,7 +3488,8 @@ onBeforeUnmount(() => {
         "
         :class="fullChat ? 'icon-button' : 'button button--primary'"
         :aria-label="$t('runs.retry')"
-        :title="$t('runs.retry')"
+        :title="retryExplanation || $t('runs.retry')"
+        :aria-describedby="retryExplanation ? 'run-retry-scope' : undefined"
         type="button"
         :disabled="busy"
         @click="command('RETRY')"
@@ -3434,6 +3506,40 @@ onBeforeUnmount(() => {
       :problem="fatalLoadProblem"
       @retry="load"
     >
+      <p v-if="retryExplanation" id="run-retry-scope" class="run-retry-scope">
+        {{ retryExplanation }}
+      </p>
+      <p
+        v-if="run && unknownAction && (!fullChat || actionRun?.ref === run.ref)"
+        role="status"
+        class="offline-banner run-unknown-action"
+      >
+        <strong v-if="fullChat"
+          >{{ $t("workflowResults.unknownAction") }}.</strong
+        >
+        {{ $t("workflowResults.checkAction") }}
+      </p>
+      <RunProgress
+        v-if="
+          !fullChat &&
+          !supportReadOnly &&
+          hasAuthoritativeSnapshot &&
+          run?.projectRef &&
+          sessionGraph &&
+          run.ref === run.rootRunRef &&
+          (sessionGraph.nodes.length || progressGates.length)
+        "
+        :key="run.ref"
+        :run="run"
+        :graph="sessionGraph"
+        :gates="progressGates"
+        :gate-label="gateDisplayTitle"
+        v-model:return-gate="progressReturnGate"
+        v-model:expanded="progressExpanded"
+        :artifacts="progressArtifacts"
+        :events="platform.events[sessionGraph.runRef] ?? {}"
+        @activity="openNodeDetails"
+      />
       <div v-if="run && sessionGraph" class="run-page-body">
         <div class="run-notices" aria-live="polite">
           <div
@@ -4563,6 +4669,21 @@ onBeforeUnmount(() => {
   flex: 1 1 0;
   flex-direction: column;
   min-height: 0;
+}
+.run-retry-scope {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.run-unknown-action {
+  flex: 0 0 auto;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-inline-start: 3px solid var(--warning);
+  background: var(--warning-soft);
+  color: var(--text);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
 }
 .run-page--chat .run-notices {
   position: static;

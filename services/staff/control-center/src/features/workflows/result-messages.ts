@@ -1,5 +1,20 @@
 export const workflowResultMessages = {
   ru: {
+    overview: "Этапы и решения",
+    activeStages: "Сейчас работают — {names}",
+    currentAccepted: "Принято этапов — {count}",
+    elapsed: "Длительность — {time}",
+    afterStages: "Предыдущие этапы — {names}",
+    changesRequired: "Нужны изменения",
+    passed: "Проверка пройдена",
+    checkedRevision: "Проверенная версия",
+    releaseVersion: "Образ поставки",
+    retryScope:
+      "Новая попытка получит исходное задание. История предыдущей попытки сохранится. Для внешних действий могут потребоваться новые решения.",
+    reconcile: "Нужна сверка",
+    unknownAction: "Результат действия неизвестен",
+    checkAction:
+      "Проверьте результат во внешней системе до повторной отправки.",
     reworkPolicy: "Возврат результатов на доработку",
     reworkLegacy: "Повтор текущего этапа после решения владельца",
     reworkUpstream: "Возврат авторам и повтор зависимых проверок",
@@ -104,6 +119,20 @@ export const workflowResultMessages = {
     },
   },
   en: {
+    overview: "Stages and decisions",
+    activeStages: "In progress — {names}",
+    currentAccepted: "Accepted stages — {count}",
+    elapsed: "Duration — {time}",
+    afterStages: "Previous stages — {names}",
+    changesRequired: "Changes required",
+    passed: "Check passed",
+    checkedRevision: "Revision",
+    releaseVersion: "Release image",
+    retryScope:
+      "A new attempt will receive the original task. The previous attempt stays in history. External actions may require new decisions.",
+    reconcile: "Needs reconciliation",
+    unknownAction: "Action outcome unknown",
+    checkAction: "Check the external system before sending the action again.",
     reworkPolicy: "Result rework policy",
     reworkLegacy: "Retry the current stage after owner decision",
     reworkUpstream: "Return to authors and repeat dependent checks",

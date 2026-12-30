@@ -1,18 +1,56 @@
 <script setup lang="ts">
-import type { WorkflowAttemptResult } from "@/shared/api/generated/openapi/types.gen";
+import { computed } from "vue";
+import ResultFileCard from "@/features/files/ResultFileCard.vue";
+import { stageFile } from "./run-progress";
+import type {
+  Artifact,
+  RunNode,
+  WorkflowAttemptResult,
+} from "@/shared/api/generated/openapi/types.gen";
 import { useProblemMessage } from "@/shared/ui/problem-message";
 const problemMessage = useProblemMessage();
-defineProps<{ attempts: WorkflowAttemptResult[] }>();
+const props = defineProps<{
+  attempts: WorkflowAttemptResult[];
+  sessions?: RunNode[];
+  artifacts?: Artifact[];
+  projectRef?: string;
+}>();
+const emit = defineEmits<{ activity: [node: RunNode] }>();
+const attemptsWithLinks = computed(() =>
+  props.attempts.map((attempt) => {
+    const matches =
+      props.sessions?.filter(
+        (node) =>
+          node.runRef === attempt.runRef && node.type === "AGENT_EXECUTION",
+      ) ?? [];
+    const session = matches.length === 1 ? matches[0] : undefined;
+    const results = (
+      attempt.accepted ? attempt.results : (attempt.evidence ?? [])
+    ).map((result) => ({
+      result,
+      file: stageFile(result, props.artifacts ?? [], props.projectRef),
+    }));
+    return { attempt, session, results };
+  }),
+);
 </script>
 
 <template>
   <section v-if="attempts.length" class="workflow-attempt-results">
     <h3>{{ $t("workflowResults.attempts") }}</h3>
     <article
-      v-for="attempt in attempts"
+      v-for="{ attempt, session, results } in attemptsWithLinks"
       :key="`${attempt.attempt}/${attempt.runRef}`"
     >
       <h4>{{ $t("runs.attempt", { attempt: attempt.attempt }) }}</h4>
+      <button
+        v-if="session"
+        type="button"
+        class="button"
+        @click="emit('activity', session)"
+      >
+        {{ $t("runs.activity") }} · {{ session.displayName }}
+      </button>
       <p
         v-if="attempt.effectiveState"
         :class="{ 'field-error': attempt.effectiveState !== 'CURRENT' }"
@@ -33,14 +71,23 @@ defineProps<{ attempts: WorkflowAttemptResult[] }>();
       <p v-if="!attempt.accepted && attempt.evidence?.length">
         {{ $t("workflowResults.negativeEvidence") }}
       </p>
-      <ul v-if="attempt.results.length || attempt.evidence?.length">
-        <li
-          v-for="result in attempt.accepted
-            ? attempt.results
-            : (attempt.evidence ?? [])"
-          :key="result.key"
-        >
+      <ul v-if="results.length">
+        <li v-for="{ result, file } in results" :key="result.key">
           {{ $t(`workflowResults.kinds.${result.kind}`) }}
+          <strong
+            v-if="
+              result.verdict === 'PASS' || result.verdict === 'CHANGES_REQUIRED'
+            "
+          >
+            ·
+            {{
+              $t(
+                result.verdict === "PASS"
+                  ? "workflowResults.passed"
+                  : "workflowResults.changesRequired",
+              )
+            }}
+          </strong>
           <span v-if="result.repository">
             · {{ result.repository
             }}<template v-if="result.number">
@@ -60,6 +107,19 @@ defineProps<{ attempts: WorkflowAttemptResult[] }>();
               )
             }}</span
           >
+          <div v-if="result.headSha">
+            {{ $t("workflowResults.checkedRevision") }}
+            <code>{{ result.headSha }}</code>
+          </div>
+          <div v-if="result.kind === 'DEPLOYMENT' && result.imageDigest">
+            {{ $t("workflowResults.releaseVersion") }}
+            <code>{{ result.imageDigest }}</code>
+          </div>
+          <ResultFileCard
+            v-if="file"
+            :artifact="file"
+            :key="file.currentRevisionRef"
+          />
           <details>
             <summary>{{ $t("common.advanced") }}</summary>
             <dl>

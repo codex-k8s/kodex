@@ -1005,7 +1005,9 @@ export function buildRunTranscriptItems(
     // Уведомление о результате может прийти уже после остановки Pod.
     // Обновляем только представление, сохраняя первоначальную квитанцию и событие.
     if (
-      (receipt?.state === "WAITING_APPROVAL" || completion) &&
+      (receipt?.state === "WAITING_APPROVAL" ||
+        receipt?.state === "UNKNOWN_OUTCOME" ||
+        completion) &&
       Number.isSafeInteger(event.sequence) &&
       event.sequence > 0
     ) {
@@ -1022,6 +1024,8 @@ export function buildRunTranscriptItems(
         (tool.revision ?? 0) >= 2 &&
         !event.message
       ) {
+        if (receipt.state === "UNKNOWN_OUTCOME")
+          item.integrationOutcome = "NEEDS_ATTENTION";
         pending.set(
           id,
           pending.has(id) ? null : { item, sequence: event.sequence },
