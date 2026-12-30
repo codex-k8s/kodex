@@ -239,6 +239,12 @@ func (f *historicalRecoveryFixture) rebindR1(t *testing.T, ctx context.Context) 
 	if len(impact.Consumers) != 1 || impact.Consumers[0].AgentRef != f.agentRef || impact.Consumers[0].VersionRef != f.environment.CurrentVersion.Ref {
 		t.Fatal("public recovery rebind lost its exact current consumer snapshot")
 	}
-	_, err = f.service.Execute(ctx, command.Command{Kind: command.RebindRuntimeEnvironment, Principal: f.owner, Mutation: value.Mutation{IdempotencyKey: "historical-recovery-" + f.key + "-rebind-r1", ExpectedVersion: &f.environment.Version}, Payload: command.RuntimeEnvironmentRebindInput{EnvironmentRef: f.environment.Ref, VersionRef: f.historicalRef, Consumers: impact.Consumers}})
+	return f.rebindHistorical(ctx, f.service, impact.Consumers)
+}
+
+// rebindHistorical sends the checked consumer snapshot through the selected service, including traced connections used to verify actual lock waits.
+// rebindHistorical передаёт проверенный снимок потребителей через выбранный сервис, включая соединения с трассировкой ожидания блокировок.
+func (f *historicalRecoveryFixture) rebindHistorical(ctx context.Context, s *platformservice.Service, consumers []entity.RuntimeEnvironmentConsumer) error {
+	_, err := s.Execute(ctx, command.Command{Kind: command.RebindRuntimeEnvironment, Principal: f.owner, Mutation: value.Mutation{IdempotencyKey: "historical-recovery-" + f.key + "-rebind-r1", ExpectedVersion: &f.environment.Version}, Payload: command.RuntimeEnvironmentRebindInput{EnvironmentRef: f.environment.Ref, VersionRef: f.historicalRef, Consumers: consumers}})
 	return err
 }

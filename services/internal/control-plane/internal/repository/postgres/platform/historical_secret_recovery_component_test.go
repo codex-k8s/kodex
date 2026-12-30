@@ -36,6 +36,7 @@ func TestHistoricalSecretRecoveryConcurrencyComponent(t *testing.T) {
 	owner.CredentialAuthenticatedAt = time.Now().UTC()
 	owner.CredentialACR = "urn:kodex:acr:interactive"
 	owner.CredentialAMR = []string{"pwd"}
+	t.Run("revoke", func(t *testing.T) { testRuntimeSecretRevocation(t, ctx, r, s, owner) })
 	for _, producer := range []string{"legacy", "draft"} {
 		t.Run(producer+"-admission-wins", func(t *testing.T) {
 			f := newHistoricalRecoveryFixture(t, ctx, r, s, owner, producer, producer+"-admission-wins", true)

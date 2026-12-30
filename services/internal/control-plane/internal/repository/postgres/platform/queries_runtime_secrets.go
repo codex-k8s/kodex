@@ -59,6 +59,10 @@ var (
 	// queryRuntimeSecretOperationConsume захватывает неистёкший PREPARED допуск, увеличивает поколение и записывает исполнителя со сроком аренды; токен и автора проверяет вызывающий код.
 	//go:embed sql/runtime_secret_operation_consume.sql
 	queryRuntimeSecretOperationConsume string
+	// queryRuntimeSecretCompletionTarget selects only the operation identity and kind to route completion isolation. The locked row must still match both.
+	// queryRuntimeSecretCompletionTarget читает только идентификатор и вид операции для выбора изоляции завершения. Оба поля затем сверяются под блокировкой.
+	//go:embed sql/runtime_secret__completion_target.sql
+	queryRuntimeSecretCompletionTarget string
 	// queryRuntimeSecretOperationLock locks an operation and secret by organization and operation ref for an exact lifecycle transition.
 	// queryRuntimeSecretOperationLock блокирует операцию и секрет по организации и ссылке операции для точного перехода жизненного цикла.
 	//go:embed sql/runtime_secret_operation_lock.sql
