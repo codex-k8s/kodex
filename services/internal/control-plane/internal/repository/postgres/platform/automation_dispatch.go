@@ -56,6 +56,11 @@ func (r *Repository) dispatchAutomationResult(ctx context.Context, tx pgx.Tx, wo
 	var project string
 	err := tx.QueryRow(ctx, automationPendingProject, worker.organizationID).Scan(&worker.authorityProjectID, &project)
 	if errors.Is(err, pgx.ErrNoRows) {
+		// Use the idle poll and its maintenance guard. Active and uncertain work never expires here.
+		// Используем свободный такт под защитой обслуживания. Активные и спорные задания сохраняются.
+		if _, err := tx.Exec(ctx, automationExpireInputs, worker.organizationID); err != nil {
+			return errs.ErrUnavailable
+		}
 		return nil
 	}
 	if err != nil {

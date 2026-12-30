@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -60,6 +62,12 @@ func (k componentSigningKey) VerifyAutomation(_ context.Context, v entity.Integr
 	mac.Write(data)
 	return hex.EncodeToString(hash[:]) == v.ContentSHA256 && hmac.Equal(mac.Sum(nil), sig), nil
 }
+
+// automationRetentionAge ages fixtures in an isolated database without changing the production clock.
+// automationRetentionAge сдвигает время двух событий в изолированной базе для проверки срока хранения.
+//
+//go:embed testdata/sql/automation_retention_age.sql
+var automationRetentionAge string
 
 // TestAutomationRulesComponent exercises the authenticated admission and history from publication to archive.
 // TestAutomationRulesComponent проверяет подписанный приём и журнал от публикации до архива.
@@ -190,6 +198,37 @@ func TestAutomationRulesComponent(t *testing.T) {
 	replay := run(command.ReprocessAutomationEvent, actor, "reprocess", &stop.Version, command.AutomationInput{ProjectRef: agent.ProjectRef, EventRef: first.Ref}).AutomationEvent
 	if replay.Ref == first.Ref || replay.State != "ROUTED" || len(replay.Actions) != 1 || replay.Actions[0].Ref == stop.Actions[0].Ref {
 		t.Fatal("reprocessing lost the original event")
+	}
+	// Only the cancelled event may lose its payload. The same key must still match its original receipt.
+	// Только у отменённого события удаляется содержимое. Ключ по-прежнему связан с исходной квитанцией.
+	admin := evidenceRetentionAdministrator(t, ctx, r.pool.Config().ConnConfig)
+	if tag, e := admin.Exec(ctx, automationRetentionAge, first.Ref, replay.Ref); e != nil || tag.RowsAffected() != 2 {
+		t.Fatal("age events", e)
+	}
+	scheduler := resolvedTestPrincipal(t, ctx, r, platformrepo.ProofPrincipalInput{
+		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "automation-scheduler", Operation: "platform.runtime.schedules.claim",
+	}, "automation-scheduler")
+	for range 2 {
+		if _, e := svc.ClaimDueSchedules(ctx, scheduler, "expiry-check", 1); e != nil {
+			t.Fatal("expire inputs", e)
+		}
+	}
+	actor.Permission = "platform.query.automations.events.list"
+	f.Page = query.Page{Size: 10}
+	rows, _, err = svc.ListAutomationEvents(ctx, actor, f)
+	if err != nil || len(rows) != 3 {
+		t.Fatal("retained history", err)
+	}
+	for _, entry := range rows {
+		if entry.Ref == first.Ref && (entry.Version != stop.Version+1 || contains(entry.NextActions, "REPROCESS")) {
+			t.Fatal("expired input can be replayed")
+		}
+		if entry.Ref == replay.Ref && entry.Version != replay.Version {
+			t.Fatal("active input touched")
+		}
+	}
+	if receipt, e := receive("event_001", data, 0); e != nil || !receipt.Duplicate || receipt.Ref != first.Ref {
+		t.Fatal("retained key", e)
 	}
 	paused := change(command.PauseAutomationRule, "pause", &pub.Version)
 	if _, err = receive("event_003", data, 0); !errors.Is(err, errs.ErrForbidden) {
