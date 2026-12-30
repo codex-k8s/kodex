@@ -4520,7 +4520,7 @@ const ru = {
       access: "Доступ",
       inspectEffectiveFor: "Эффективный доступ: {name}",
       editPlatformRole: "Изменить роль",
-      removeFromOrganization: "Удалить из организации",
+      removeFromOrganization: "Отозвать членство в организации",
       noPlatformRole: "Не назначена",
       groupRole: "Через группу «{name}»",
       membershipActive: "Членство в организации активно",
@@ -4548,11 +4548,13 @@ const ru = {
       scope:
         "Эти полномочия действуют только в выбранном Проекте. Платформенная роль здесь не меняется.",
       active: "Членство активно",
+      deactivationHint:
+        "Отдельные назначения ролей пользователю и группам сохранятся.",
       permissions: "Полномочия в Проекте",
       edit: "Изменить членство",
       revoke: "Отозвать членство",
       revokeConfirm:
-        "Отозвать членство участника «{name}» в этом Проекте? Его доступ будет закрыт.",
+        "Отозвать членство пользователя «{name}» в этом проекте? Отдельные назначения ролей пользователю и группам сохранятся.",
     },
     platformMembershipEditor: {
       createTitle: "Добавить участника",
@@ -4568,14 +4570,16 @@ const ru = {
       chooseUser: "Выбрать пользователя",
       role: "Роль в платформе",
       active: "Активен",
+      deactivationHint:
+        "Отключение членства в организации прекращает членство во всех проектах. Отдельные назначения ролей пользователю и группам сохранятся.",
       create: "Добавить",
     },
     confirmation: {
       archiveRoleTitle: "Архивировать роль",
       revokeBindingTitle: "Отозвать назначение",
-      revokePlatformMembershipTitle: "Удалить из организации",
+      revokePlatformMembershipTitle: "Отозвать членство в организации",
       revokePlatformMembership:
-        "Удалить {name} из организации? Доступ Kodex будет отозван; учётная запись Keycloak останется.",
+        "Отозвать членство в организации у пользователя «{name}»? Членство во всех проектах тоже прекратится. Отдельные назначения ролей пользователю и группам сохранятся. Учётная запись Keycloak останется.",
       working: "Выполняем…",
       archive: "Архивировать",
       revoke: "Отозвать",
@@ -11178,7 +11182,7 @@ const en = {
       access: "Access",
       inspectEffectiveFor: "Effective access: {name}",
       editPlatformRole: "Edit role",
-      removeFromOrganization: "Remove from organization",
+      removeFromOrganization: "Revoke organization membership",
       noPlatformRole: "Not assigned",
       groupRole: "Via group “{name}”",
       membershipActive: "Active organization membership",
@@ -11206,11 +11210,12 @@ const en = {
       scope:
         "These permissions apply only to the selected Project. The platform role is not changed here.",
       active: "Membership active",
+      deactivationHint: "Separate user and group role assignments will remain.",
       permissions: "Project permissions",
       edit: "Edit membership",
       revoke: "Revoke membership",
       revokeConfirm:
-        "Revoke {name}'s membership in this Project? Their access will be closed.",
+        "Revoke {name}'s membership in this project? Separate user and group role assignments will remain.",
     },
     platformMembershipEditor: {
       createTitle: "Add member",
@@ -11226,14 +11231,16 @@ const en = {
       chooseUser: "Choose a user",
       role: "Platform role",
       active: "Active",
+      deactivationHint:
+        "Disabling organization membership also ends membership in all projects. Separate user and group role assignments will remain.",
       create: "Add",
     },
     confirmation: {
       archiveRoleTitle: "Archive role",
       revokeBindingTitle: "Revoke assignment",
-      revokePlatformMembershipTitle: "Remove from organization",
+      revokePlatformMembershipTitle: "Revoke organization membership",
       revokePlatformMembership:
-        "Remove {name} from the organization? Kodex access will be revoked; the Keycloak account remains.",
+        "Revoke organization membership for {name}? All project memberships will also end. Separate user and group role assignments and the Keycloak account will remain.",
       working: "Working…",
       archive: "Archive",
       revoke: "Revoke",

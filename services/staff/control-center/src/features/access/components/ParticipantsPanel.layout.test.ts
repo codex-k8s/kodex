@@ -222,7 +222,7 @@ describe("Участники в списке и карточке", () => {
     expect(row).toContain("Эффективный доступ");
     expect(row).toContain("Владелец");
     expect(detail).toContain("Изменить роль");
-    expect(detail).toContain("Удалить из организации");
+    expect(detail).toContain("Отозвать членство в организации");
     expect(detail).toContain("Членство в организации активно");
   });
 

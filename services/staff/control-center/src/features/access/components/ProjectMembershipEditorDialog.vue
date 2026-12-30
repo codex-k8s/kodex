@@ -66,6 +66,13 @@ function save(): void {
         <input v-model="active" type="checkbox" :disabled="busy" />
         {{ $t("access.projectMembershipEditor.active") }}
       </label>
+      <p
+        v-if="membership?.active && !active"
+        role="status"
+        class="membership-editor__hint"
+      >
+        {{ $t("access.projectMembershipEditor.deactivationHint") }}
+      </p>
       <fieldset class="membership-editor__permissions" :disabled="busy">
         <legend>{{ $t("access.projectMembershipEditor.permissions") }}</legend>
         <label v-for="permission in projectPermissionOrder" :key="permission">
