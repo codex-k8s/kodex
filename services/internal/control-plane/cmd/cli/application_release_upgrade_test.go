@@ -24,6 +24,12 @@ func TestGitWorkflowForwardUpgrade(t *testing.T) {
 	checkBeta4Upgrade(t, os.Getenv("KODEX_GIT_WORKFLOW_UPGRADE_MODE"), "git_workflow")
 }
 
+// TestAutomationsForwardUpgrade verifies both backup modes before and after the event automation migration.
+// TestAutomationsForwardUpgrade проверяет оба режима резервирования до и после добавления автоматизаций по событиям.
+func TestAutomationsForwardUpgrade(t *testing.T) {
+	checkBeta4Upgrade(t, os.Getenv("KODEX_AUTOMATIONS_UPGRADE_MODE"), "automations")
+}
+
 // checkBeta4Upgrade checks each installed catalogue before advancing to the next version.
 // checkBeta4Upgrade сверяет каждый установленный каталог до перехода к следующей версии.
 func checkBeta4Upgrade(t *testing.T, mode, target string) {
@@ -44,7 +50,10 @@ func checkBeta4Upgrade(t *testing.T, mode, target string) {
 		t.Fatal(err)
 	}
 	chain := []string{"github_review_url", "git_workspace", "application_release"}
-	if target == "git_workflow" {
+	if target != "application_release" {
+		chain = append(chain, "git_workflow")
+	}
+	if target == "automations" {
 		chain = append(chain, target)
 	}
 	for index, name := range append(chain, target) {
