@@ -26,7 +26,31 @@ func githubContentBoundaryRequest(t *testing.T, definition integrationpackage.Pa
 	if operation == "github.repository.content.update" {
 		input["sha"] = strings.Repeat("a", 40)
 	}
-	request := invocationRequest(t, definition, operation, input, credential)
+	capability, ok := definition.Capability(operation)
+	if !ok {
+		t.Fatal("missing content capability")
+	}
+	scoped := capability.ResourceScope.Kind == "GITHUB_SCOPE"
+	if scoped {
+		input["repository_id"], input["repository_full_name"] = 17, "acme/repo"
+	}
+	request := pinnedInvocationRequest(t, definition, operation, input, credential)
+	if scoped {
+		request.PersonalCredentialAdmission = true
+		request.ResourcePermissionProfile = integrationpackage.CredentialResourcePermissionGitHubScopedV1
+		configuration := map[string]string{"scope_kind": "SELECTED", "repositories": `[{"id":17,"full_name":"acme/repo"}]`}
+		request.Configuration = map[string]any{"scope_kind": configuration["scope_kind"], "repositories": configuration["repositories"]}
+		scope, err := capability.ResourceScopeValues(configuration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(raw)
+		request.ResourceScope, request.ResourceScopeDigest = scope, hex.EncodeToString(digest[:])
+	}
 	request.Input["content_base64"] = content
 	raw, err := json.Marshal(request.Input)
 	if err != nil {
@@ -44,6 +68,16 @@ func githubContentBoundaryRequest(t *testing.T, definition integrationpackage.Pa
 // проверяет точные bytes/hash, repository/path/branch/blob и один provider request, а неверный base64,
 // превышение и managed narrowing не делают запросов; create сохраняет прежнюю меньшую schema.
 func TestGitHubContentMutationByteBoundaries(t *testing.T) {
+	t.Run("historical", func(t *testing.T) { checkGitHubMutationBounds(t, false) })
+	t.Run("selected", func(t *testing.T) { checkGitHubMutationBounds(t, true) })
+}
+
+// checkGitHubMutationBounds requires the same mutation limits across versions and allows
+// the three current identity and repository checks only for valid scoped requests.
+// checkGitHubMutationBounds проверяет одинаковые границы записи для версий пакета.
+// Три запроса для проверки личности и репозитория разрешены только после проверки входных данных.
+func checkGitHubMutationBounds(t *testing.T, scoped bool) {
+	t.Helper()
 	for _, scenario := range []struct {
 		name, operation, malformed string
 		size                       int
@@ -51,9 +85,12 @@ func TestGitHubContentMutationByteBoundaries(t *testing.T) {
 		wantCalls                  int
 	}{
 		{name: "update-64KiB-plus-one", operation: "github.repository.content.update", size: (64 << 10) + 1, wantCalls: 1},
+		{name: "update-requirements", operation: "github.repository.content.update", size: 86960, wantCalls: 1},
 		{name: "update-256KiB", operation: "github.repository.content.update", size: 256 << 10, wantCalls: 1},
 		{name: "update-256KiB-plus-one", operation: "github.repository.content.update", size: (256 << 10) + 1},
+		{name: "update-line-break", operation: "github.repository.content.update", malformed: "YQ==\n"},
 		{name: "update-malformed-base64", operation: "github.repository.content.update", malformed: "AB=="},
+		{name: "create-line-break", operation: "github.repository.content.create", malformed: "Y\rQ=="},
 		{name: "create-24KiB", operation: "github.repository.content.create", size: 24 << 10, wantCalls: 1},
 		{name: "create-24KiB-plus-one", operation: "github.repository.content.create", size: (24 << 10) + 1},
 		{name: "managed-update-24KiB", operation: "github.repository.content.update", size: 24 << 10, managed: true, wantCalls: 1},
@@ -61,11 +98,11 @@ func TestGitHubContentMutationByteBoundaries(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			adapter := testAdapter(t)
-			credential := testCredential(t, adapter, "synthetic-content-token")
+			fixture := pdlcGitHub{t: t, actor: "author", push: true}
+			credential := testCredential(t, adapter, "fixture-author")
 			definition := adapter.definitions["github"]
-			definition, ok := integrationpackage.ResolveShippedRevision(definition, "6.4.0", "bd6d504e4fc1d19d5c083f8585115c04ec75852b7879ad19ed54dc41cbe9a1da")
-			if !ok {
-				t.Fatal("historical content protocol unavailable")
+			if !scoped {
+				definition = invocationFixtureDefinition(t, definition, scenario.operation)
 			}
 			if scenario.managed {
 				definition = managedDefinitionFixture(t, definition, "Ограниченный GitHub", "UI")
@@ -93,9 +130,17 @@ func TestGitHubContentMutationByteBoundaries(t *testing.T) {
 				t.Fatal("boundary no longer exercises equal base64 lengths across the decoded limit")
 			}
 			request := githubContentBoundaryRequest(t, definition, scenario.operation, encoded, credential)
-			calls := 0
+			calls, checks := 0, 0
 			commit := strings.Repeat("b", 40)
 			adapter.githubHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if scoped && r.Method == http.MethodGet {
+					expected := []string{"/user", "/user/repos", "/repos/acme/repo"}
+					if checks >= len(expected) || expected[checks] != r.URL.Path {
+						t.Fatal("incorrect scoped repository preflight")
+					}
+					checks++
+					return fixture.serve(r)
+				}
 				calls++
 				if r.Method != http.MethodPut || r.URL.Host != "api.github.com" || r.URL.Path != "/repos/acme/repo/contents/docs/requirements.md" || r.URL.RawQuery != "" || r.URL.Fragment != "" {
 					t.Fatal("content mutation escaped exact provider route")
@@ -115,7 +160,17 @@ func TestGitHubContentMutationByteBoundaries(t *testing.T) {
 				}
 				return &http.Response{Request: r, StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"commit":{"sha":"` + commit + `"}}`))}, nil
 			})}
+			if scoped {
+				denied := request
+				denied.ApprovalPolicy = "NONE"
+				if _, err := adapter.Execute(t.Context(), denied); err == nil || calls != 0 || checks != 0 {
+					t.Fatal("unapproved scoped request reached GitHub")
+				}
+			}
 			result, err := adapter.Execute(t.Context(), request)
+			if scoped && checks != 3*scenario.wantCalls {
+				t.Errorf("scoped preflight requests=%d want=%d", checks, 3*scenario.wantCalls)
+			}
 			if calls != scenario.wantCalls {
 				t.Errorf("provider requests=%d want=%d", calls, scenario.wantCalls)
 			}

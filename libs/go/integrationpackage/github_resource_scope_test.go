@@ -39,6 +39,9 @@ func TestGitHubScopePackagePinsRepositoryAndApproval(t *testing.T) {
 		t.Fatal("GitHub successor package incomplete")
 	}
 	for _, capability := range definition.Spec.Capabilities {
+		if capability.AllowsApprovalPolicy("NONE") != (capability.Risk == "READ") {
+			t.Fatalf("current GitHub scope must reserve NONE for reads: %s", capability.Key)
+		}
 		if capability.ResourceScope.Kind != "GITHUB_SCOPE" {
 			t.Fatal("legacy scope leaked into successor")
 		}

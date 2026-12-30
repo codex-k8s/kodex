@@ -842,6 +842,10 @@ func (adapter *Adapter) callSynthetic(ctx context.Context, method, path, effectK
 // Metadata must identify the selected repository; deferred cleanup clears the loaded credential byte slice after every dispatch outcome.
 // RU: Метаданные обязаны обозначать выбранный репозиторий; отложенная очистка обнуляет загруженный срез credential при любом исходе.
 func (adapter *Adapter) executeGitHub(ctx context.Context, request Request, capability integrationpackage.Capability, configuration map[string]string, canonicalInput []byte) (Result, error) {
+	content, err := decodeGitHubMutationContent(request.Operation, canonicalInput)
+	if err != nil {
+		return Result{}, err
+	}
 	ctx = context.WithValue(ctx, githubPermissionEffectContextKey{}, request.permissionEffect)
 	client, cleanup, err := adapter.githubClient(ctx, request.Credential)
 	if err != nil {
@@ -889,7 +893,7 @@ func (adapter *Adapter) executeGitHub(ctx context.Context, request Request, capa
 	case "github.issue.update":
 		return adapter.updateGitHubIssue(ctx, client, owner, repository, request, capability, canonicalInput)
 	default:
-		return adapter.executeGitHubCatalog(ctx, client, owner, repository, request, capability, canonicalInput)
+		return adapter.executeGitHubCatalog(ctx, client, owner, repository, request, capability, canonicalInput, content)
 	}
 }
 
