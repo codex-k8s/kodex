@@ -100,7 +100,9 @@ WITH latest AS MATERIALIZED (
            account.definition_key AS binding_provider,
            binding_policy.id::text AS binding_policy_id, binding_policy.ref AS binding_policy_ref,
            binding_policy.version_number AS binding_policy_version, binding_policy.digest AS binding_policy_digest,
-           config.runtime_profile_key, policy.mode, binding.fixed_profile, binding.fixed_model, binding.user_selected
+           config.runtime_profile_key, policy.mode,
+           COALESCE(binding.fixed_profile, route.value->>'runtimeProfileRef', original.runtime_profile_key) AS fixed_profile,
+           COALESCE(binding.fixed_model, route.value->>'model', original.model) AS fixed_model, binding.user_selected
     FROM latest
     JOIN ready_targets target
       ON target.organization_id = latest.organization_id AND target.project_id = latest.project_id
@@ -121,6 +123,13 @@ WITH latest AS MATERIALIZED (
     JOIN control_plane.provider_account_policy_versions binding_policy
       ON binding_policy.id = binding.provider_account_policy_id
      AND binding_policy.organization_id = binding.organization_id
+    LEFT JOIN control_plane.agent_runtime_config_versions original ON original.agent_id=binding_policy.agent_id
+      AND original.version_number=binding_policy.version_number AND original.provider_account_policy_id=binding_policy.id
+      AND (binding_policy.mode='PERSONAL' OR (binding_policy.mode='FIXED' AND (binding_policy.account_candidates->1) ? 'runtimeProfileRef'))
+    LEFT JOIN LATERAL (
+      SELECT candidate AS value FROM jsonb_array_elements(binding_policy.account_candidates) candidate
+      WHERE candidate->>'accountRef'=account.ref AND binding.fixed_model IS NULL
+    ) route ON original.id IS NOT NULL
 )
 SELECT ref, version, created_at, session_id::text, session_ref, project_id::text, project_ref,
        target_type, target_ref, account_ref, run_input, target_spec, agent_refs,

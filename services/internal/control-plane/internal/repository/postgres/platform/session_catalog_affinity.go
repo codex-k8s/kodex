@@ -233,7 +233,12 @@ func hasAlternativeModelRoute(configuration entity.AgentRuntimeConfiguration) bo
 func resolveSessionModelCatalogCandidate(accountRef string, configuration entity.AgentRuntimeConfiguration, binding sessionCatalogBinding) (entity.ProviderAccountCandidate, *sessionCatalogBinding, error) {
 	selected := []entity.ProviderAccountCandidate{}
 	var retained *sessionCatalogBinding
-	for _, candidate := range configuration.ProviderPolicy.AccountCandidates {
+	candidates := configuration.ProviderPolicy.AccountCandidates
+	// Для прежней привязки без профиля основной аккаунт сохраняет основной маршрут.
+	if binding.OriginalProfile == "" && hasAlternativeModelRoute(configuration) && candidates[0].AccountRef == accountRef {
+		candidates = candidates[:1]
+	}
+	for _, candidate := range candidates {
 		if candidate.AccountRef != accountRef {
 			continue
 		}

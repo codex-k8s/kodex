@@ -2419,8 +2419,7 @@ watch(
         turnAttachmentRetryAt = Date.now() + failure.retryAfterSeconds * 1000;
       canRetryTurnAttachments.value = failure.retryable;
     }
-    if (!signal.aborted)
-      eligibleTurnAttachmentScope.value = eligible ? scopeKey : "";
+    eligibleTurnAttachmentScope.value = eligible ? scopeKey : "";
   },
   { immediate: true },
 );

@@ -321,12 +321,13 @@ func testWorkspaceResumeLineage(t *testing.T, ctx context.Context, repository *R
 		t.Fatal("open lineage read", err)
 	}
 	defer tx.Rollback(ctx)
-	var state, account string
+	var state, account, origin string
 	var raw, previous []byte
-	var held bool
+	var held, changed bool
 	if err := tx.QueryRow(ctx, queryNativeSessionSource, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "session_ref": tree.Scope.SessionRef,
-	}).Scan(&state, &raw, &held, &account, &previous); err != nil || state != "LIVE" || !held || account != stringMap(item, "providerAccountRef") {
+		"profile": stringMap(item, "runtimeKey"), "model": stringMap(item, "runtimeModel"), "agent_ref": stringMap(item, "agentRef"),
+	}).Scan(&state, &raw, &held, &account, &previous, &changed, &origin); err != nil || state != "LIVE" || !held || changed || origin != account || account != stringMap(item, "providerAccountRef") {
 		t.Fatal("missing locked native predecessor", err)
 	}
 	original, err := runtimecontract.DecodeNativeSessionCheckpoint(raw)

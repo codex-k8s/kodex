@@ -27,6 +27,12 @@ func manualRouteAllowed(candidate entity.ProviderAccountCandidate) bool {
 //go:embed sql/runtime_catalog__manual_account.sql
 var queryManualAccount string
 
+// queryManualAccountAvailable omits locks when filtering choices in a read-only snapshot.
+// queryManualAccountAvailable отбирает доступные модели без блокировок в снимке только для чтения.
+//
+//go:embed sql/runtime_catalog__manual_account_available.sql
+var queryManualAccountAvailable string
+
 // modelChoiceRef binds a UI selection to an actor and immutable publication. It grants no permissions.
 // modelChoiceRef связывает выбор с инициатором и неизменяемой публикацией. Ссылка не выдаёт прав.
 func modelChoiceRef(current scope, agentRef string, config entity.AgentRuntimeConfiguration, candidate entity.ProviderAccountCandidate) string {
@@ -47,13 +53,19 @@ func availableModelChoices(ctx context.Context, tx pgx.Tx, current scope, agentR
 		if !manualRouteAllowed(candidate) {
 			continue
 		}
+		provider, model, profile := configuredModelRoute(config, candidate)
+		var available bool
+		if err := tx.QueryRow(ctx, queryManualAccountAvailable, current.organizationID, candidate.AccountRef, provider, profile).Scan(&available); errors.Is(err, pgx.ErrNoRows) {
+			continue
+		} else if err != nil {
+			return nil, errs.ErrUnavailable
+		}
 		if _, _, err := validateRuntimeCatalogCandidatesSnapshot(ctx, tx, current, config.Provider, config.Model, overlay, []entity.ProviderAccountCandidate{candidate}, false, false); err != nil {
 			if continuationIneligible(err) {
 				continue
 			}
 			return nil, err
 		}
-		provider, model, profile := configuredModelRoute(config, candidate)
 		selected := accountRef == candidate.AccountRef && (binding.OriginalProfile == "" && candidate.RuntimeProfileRef == "" || binding.OriginalProfile == profile && binding.OriginalModel == model)
 		choices = append(choices, entity.RunModelChoice{Ref: modelChoiceRef(current, agentRef, config, candidate), Provider: provider, Model: model, Current: selected})
 	}

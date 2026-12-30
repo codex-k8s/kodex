@@ -53,7 +53,10 @@ import RunPage from "./RunPage.vue";
 
 const runRef = "run_route_fixture";
 const projectRef = "prj_route_fixture";
-const bootstrap = { organizationRef: "org_route_fixture" } as BootstrapState;
+const bootstrap = {
+  organizationRef: "org_route_fixture",
+  currentUser: { ref: "usr_route_fixture" },
+} as BootstrapState;
 const disposers: (() => void)[] = [];
 
 function workspace(version = 1): RunWorkspace {
