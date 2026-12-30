@@ -56,6 +56,11 @@ func (multiplexer *sessionMultiplexer) prepareBootstrapCatalogs() (map[string]ma
 			}
 		}
 		pages[kind] = page
+		// Owner hid the selected project. Verify the cursor before sending only the permitted project list.
+		// Владелец данных скрыл выбранный проект. Сверяем курсор и отправляем только доступный перечень проектов.
+		if kind == "PROJECT" && multiplexer.projectRef != "" && page != nil && page["selectedProject"] == nil {
+			break
+		}
 		if kind == "ARTIFACT" {
 			break
 		}
