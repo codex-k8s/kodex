@@ -20,7 +20,8 @@ SELECT root.ref, run.ref, node.ref, session.ref, turn.ref, agent.ref,
            SELECT 1 FROM control_plane.run_edges edge
            LEFT JOIN control_plane.run_nodes origin ON origin.id = edge.source_node_id
            WHERE edge.organization_id = node.organization_id
-             AND edge.target_node_id=node.id AND edge.type IN ('CONTINUES','RETRY_OF')
+             AND edge.target_node_id=node.id AND (edge.type='CONTINUES' OR (edge.type='RETRY_OF'
+                  AND node.run_id=root.id AND node.workflow_step_key='workflow.coordinator.continue.'||node.attempt::text))
              AND (edge.root_run_id IS DISTINCT FROM root.id
                   OR origin.organization_id IS DISTINCT FROM node.organization_id
                   OR origin.root_run_id IS DISTINCT FROM root.id
