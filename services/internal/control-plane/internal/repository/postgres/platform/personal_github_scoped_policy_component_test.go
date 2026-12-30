@@ -22,7 +22,11 @@ import (
 // TestPersonalGitHubScopedPolicyComponent proves each resource mode and selected policy through owner verification, launch, immutable personal pin, optional human gate, claim and one-time Begin; provider effects remain synthetic and unexecuted.
 // TestPersonalGitHubScopedPolicyComponent проверяет каждый resource mode и selected policy через owner verification, launch, immutable personal pin, optional human gate, claim и one-time Begin; provider effects остаются synthetic и не исполняются.
 func TestPersonalGitHubScopedPolicyComponent(t *testing.T) {
-	for _, scenario := range []struct{ kind, policy, change string }{{"READ", "NONE", ""}, {"READ_MANAGED", "NONE", ""}, {"WRITE", "HUMAN_EACH_EFFECT", ""}, {"WRITE", "HUMAN_SCOPED", ""}, {"WRITE", "HUMAN_EACH_EFFECT", "REVOKE"}, {"WRITE", "HUMAN_EACH_EFFECT", "ROTATE"}} {
+	for _, scenario := range []struct{ kind, policy, change string }{{"READ", "NONE", ""}, {"READ_MANAGED", "NONE", ""}, {"WRITE", "HUMAN_EACH_EFFECT", ""}, {"WRITE", "HUMAN_SCOPED", ""}, {"WRITE", "HUMAN_EACH_EFFECT", "REVOKE"}, {"WRITE", "HUMAN_EACH_EFFECT", "ROTATE"},
+		{"GIT", "NONE", "github.git.fetch"},
+		{"GIT", "HUMAN_EACH_EFFECT", "github.git.push"},
+		{"GIT", "HUMAN_SCOPED", "github.git.propose"},
+	} {
 		t.Run(scenario.kind+"/"+scenario.policy+"/"+scenario.change, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 			defer cancel()
@@ -129,6 +133,10 @@ func TestPersonalGitHubScopedPolicyComponent(t *testing.T) {
 			if readScenario {
 				operation = "github.issue.read"
 			}
+			git := strings.HasPrefix(scenario.change, "github.git.")
+			if git {
+				operation = scenario.change
+			}
 			capability, _ := repository.integrationDefinitions["github"].Capability(operation)
 			paths := []string{}
 			if scenario.policy == "HUMAN_SCOPED" {
@@ -145,6 +153,9 @@ func TestPersonalGitHubScopedPolicyComponent(t *testing.T) {
 			boundedInput := map[string]any{"repository_full_name": "fixture/repo", "repository_id": 7, "issue_number": 12}
 			if !readScenario {
 				boundedInput["body"] = "Synthetic comment"
+			}
+			if git {
+				boundedInput = personalWorkspaceGitFixture(operation)
 			}
 			invocation, err := service.ResolveIntegrationInvocation(ctx, runtimeWorker, invokeInput, boundedInput)
 			if err != nil {
@@ -163,7 +174,7 @@ func TestPersonalGitHubScopedPolicyComponent(t *testing.T) {
 				if err != nil || stringMap(aliased, "invocationRef") != stringMap(invocation, "invocationRef") || stringMap(aliased, "gateRef") != stringMap(invocation, "gateRef") {
 					t.Fatal("personal pending call did not preserve its immutable credential pin", err)
 				}
-				if scenario.change != "" {
+				if !git && scenario.change != "" {
 					current, err := service.GetPersonalIntegrationCredential(ctx, owner, connection.Ref)
 					if err != nil {
 						t.Fatal(err)
@@ -195,6 +206,9 @@ func TestPersonalGitHubScopedPolicyComponent(t *testing.T) {
 				gate, err := service.GetOwnerGate(ctx, owner, stringMap(invocation, "gateRef"))
 				if err != nil {
 					t.Fatal(err)
+				}
+				if git && (gate.IntegrationIntent == nil || gate.IntegrationIntent.EffectPreview["approvalAvailable"] != true || strings.Contains(string(asJSON(gate.IntegrationIntent.EffectPreview)), "QnVuZGxl")) {
+					t.Fatal("git approval preview invalid")
 				}
 				execute(command.ResolveOwnerGate, owner, "approve", &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"})
 			}
@@ -251,4 +265,24 @@ func assertPreparedConnectionGrantProjection(t *testing.T, ctx context.Context, 
 			t.Fatalf("personal grant candidate differs from detail: reason=%s, grantable=%t", candidate.Reason, candidate.Grantable)
 		}
 	}
+}
+
+// personalWorkspaceGitFixture exercises both providers with the same branch pins and non-secret placeholder bytes.
+// personalWorkspaceGitFixture проверяет обе системы с одинаковыми версиями веток и открытыми тестовыми байтами.
+func personalWorkspaceGitFixture(operation string) map[string]any {
+	fields := map[string]any{"branch": "kodex/cart", "head_sha": strings.Repeat("a", 40)}
+	if strings.HasPrefix(operation, "github.") {
+		fields["repository_full_name"], fields["repository_id"] = "fixture/repo", 7
+	} else {
+		fields["project_path"], fields["project_id"] = "fixture/project", 7
+	}
+	if !strings.HasSuffix(operation, ".fetch") {
+		fields["base_branch"], fields["base_sha"] = "main", strings.Repeat("b", 40)
+		if strings.HasSuffix(operation, ".push") {
+			fields["bundle_base64"], fields["expected_old_sha"] = "QnVuZGxl", strings.Repeat("0", 40)
+		} else {
+			fields["title"], fields["body"] = "Изменить таблицу", "Сохранить номера заявок."
+		}
+	}
+	return fields
 }
