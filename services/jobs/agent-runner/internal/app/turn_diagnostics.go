@@ -28,6 +28,15 @@ func logActivity(ctx context.Context, logger *slog.Logger, activity runtimecontr
 		if m.TTFTMS != nil {
 			fields = append(fields, slog.Int64("ttft_ms", *m.TTFTMS))
 		}
+		if m.MaxGapMS != nil {
+			fields = append(fields, slog.Int64("max_gap_ms", *m.MaxGapMS))
+		}
+		if m.Failure != "" {
+			fields = append(fields, slog.String("failure", m.Failure))
+		}
+		if m.CancelSource != "" {
+			fields = append(fields, slog.String("cancel_source", m.CancelSource))
+		}
 	case activity.ToolCall != nil:
 		kind = "tool_call"
 		tool := activity.ToolCall

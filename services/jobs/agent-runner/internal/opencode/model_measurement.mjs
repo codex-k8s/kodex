@@ -3,34 +3,68 @@ import { publishModelInputSnapshot } from "./model_input_snapshot.mjs";
 
 const maximumRequestSeconds = 7 * 24 * 60 * 60;
 
-// Измерение выполняется на actual fetch, включая SDK retry. В памяти остаётся лишь ограниченный SSE frame;
-// поток передаётся без изменения bytes, без tee и без чтения следующего chunk до запроса consumer.
-export async function measuredModelRequest(send, input, init, api, phase, body, kind) {
-  // У каждой фактической попытки свой срок до конца ответа. Сигнал SDK
-  // сохраняется отдельно для отличия отмены пользователем от ошибки по времени.
-  let deadline;
-  const dispatch = () => {
-    const configured = process.env.KODEX_MODEL_REQUEST_SECONDS;
-    if (configured === undefined) return send(input, init);
-    const seconds = Number(configured);
-    if (!Number.isInteger(seconds) || String(seconds) !== configured || seconds < 5 || seconds > maximumRequestSeconds) {
-      throw new Error("Managed model request timeout is invalid");
-    }
-    const limit = deadline = AbortSignal.timeout(seconds * 1000);
-    const signal = init.signal ? AbortSignal.any([init.signal, limit]) : limit;
-    // Встроенный fetch в Bun имеет отдельный срок простоя сокета.
-    // Явная граница всего запроса действует до конца ответа и сохраняет отмену SDK.
-    return send(input, { ...init, signal, timeout: false });
+function secondsLimit(raw, minimum) {
+  if (raw === undefined) return;
+  const seconds = Number(raw);
+  if (!Number.isInteger(seconds) || String(seconds) !== raw || seconds < minimum || seconds > maximumRequestSeconds)
+    throw new Error("Managed model request timeout is invalid");
+  return seconds * 1000;
+}
+
+// Общий срок не продлевается при получении данных. Оставшееся время хода
+// вычисляется заново на каждом вызове, включая повторные попытки SDK.
+function requestClock(caller, streaming, retryUntil) {
+  const request = secondsLimit(process.env.KODEX_MODEL_REQUEST_SECONDS, 5);
+  const first = secondsLimit(process.env.KODEX_MODEL_FIRST_DELTA_SECONDS, 1);
+  const idle = secondsLimit(process.env.KODEX_MODEL_IDLE_SECONDS, 1);
+  const until = process.env.KODEX_MODEL_TURN_DEADLINE_MS;
+  if (until !== undefined && (!Number.isSafeInteger(Number(until)) || String(Number(until)) !== until))
+    throw new Error("Managed model deadline is invalid");
+  const remaining = until === undefined ? Infinity : Number(until) - Date.now();
+  const total = Math.min(request ?? Infinity, remaining, retryUntil === undefined ? Infinity : Math.floor(retryUntil - performance.now()));
+  const signals = caller ? [caller] : [];
+  const turnBound = remaining === total;
+  if (total <= 0) return {expired: true, failure: () => turnBound ? "TURN_DEADLINE" : "REQUEST_TIMEOUT"};
+  const deadline = total <= maximumRequestSeconds * 1000 ? AbortSignal.timeout(total) : undefined;
+  if (deadline) signals.push(deadline);
+  const progress = streaming && (first || idle) ? new AbortController() : undefined;
+  if (progress) signals.push(progress.signal);
+  let timer, idleFailure;
+  const arm = (ms, reason) => {
+    clearTimeout(timer);
+    if (!progress || !ms || ms >= total) return;
+    timer = setTimeout(() => {
+      idleFailure = reason;
+      progress.abort(new DOMException("Model response stalled", "TimeoutError"));
+    }, ms);
+    timer.unref?.();
   };
+  arm(first, "FIRST_DELTA_TIMEOUT");
+  const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+  return {
+    signal,
+    managed: Boolean(deadline || progress),
+    advance: () => arm(idle, "IDLE_TIMEOUT"),
+    close: () => clearTimeout(timer),
+    failure: () => {
+      if (!signal?.aborted) return;
+      if (progress?.signal.aborted && progress.signal.reason === signal.reason) return idleFailure;
+      if (deadline?.aborted && deadline.reason === signal.reason) return turnBound ? "TURN_DEADLINE" : "REQUEST_TIMEOUT";
+    },
+  };
+}
+
+// Измеряем каждую попытку на границе fetch, не копируем поток и не читаем
+// очередной блок до явного запроса потребителя.
+export async function measuredModelRequest(send, input, init, api, phase, body, kind, retryUntil) {
   const endpoint = process.env.KODEX_MODEL_MEASUREMENT_URL;
-  if (!endpoint) return dispatch();
-  const target = new URL(endpoint);
+  const target = endpoint ? new URL(endpoint) : undefined;
   const key = process.env.KODEX_MCP_PROXY_TOKEN;
   const revision = process.env.KODEX_NATIVE_REVISION;
-  if (target.protocol !== "http:" || target.hostname !== "127.0.0.1" ||
+  if (target && (target.protocol !== "http:" || target.hostname !== "127.0.0.1" ||
       !target.port || Number(target.port) < 1024 || target.pathname !== "/model-measurements" ||
       target.username || target.password || target.search || target.hash ||
-      !/^[a-f0-9]{64}$/.test(key ?? "") || !/^[a-f0-9]{64}$/.test(revision ?? "")) {
+      !/^[a-f0-9]{64}$/.test(key ?? "") || !/^[a-f0-9]{64}$/.test(revision ?? ""))) {
     throw new Error("Managed model measurement binding is invalid");
   }
   const ref = "request_" + randomBytes(24).toString("hex");
@@ -38,14 +72,25 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
   const started = performance.now();
   let ttft, terminal = false, providerFailed = false, malformed = false, pending = "", sent;
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  const finish = (outcome, failure = "UNKNOWN") => {
+  let clock, lastDelta, maxGap = 0;
+  const elapsed = () => Math.round(performance.now() - started);
+  const finish = (outcome, failure = "UNKNOWN", cancelSource) => {
     if (sent) return sent;
-    const duration = Math.round(performance.now() - started);
+    clock?.close?.();
+    if (!target) return sent = Promise.resolve();
+    const duration = elapsed();
     const bounded = duration >= 0 && duration <= maximumRequestSeconds * 1000;
     const value = { ref, source: "HTTP_REQUEST", phase, outcome,
       completeness: !bounded ? "UNKNOWN" : outcome === "COMPLETED" && ttft !== undefined && !malformed ? "COMPLETE" : "PARTIAL" };
     if (outcome === "FAILED") value.failure = failure;
-    if (bounded) { value.duration_ms = duration; if (ttft !== undefined) value.ttft_ms = Math.min(ttft, duration); }
+    if (cancelSource) value.cancel_source = cancelSource;
+    if (bounded) {
+      value.duration_ms = duration;
+      if (ttft !== undefined) {
+        value.ttft_ms = Math.min(ttft, duration);
+        value.max_gap_ms = Math.max(maxGap, duration - lastDelta);
+      }
+    }
     sent = (async () => {
       const response = await globalThis.fetch(target, { method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, "X-Kodex-Runtime-Revision": revision }, body: JSON.stringify(value) });
@@ -76,7 +121,13 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
       generated = value.type === "content_block_delta" && (content(value.delta?.text) || content(value.delta?.thinking) || content(value.delta?.partial_json));
       if (value.type === "message_stop") terminal = true;
     }
-    if (generated && ttft === undefined) ttft = Math.round(performance.now() - started);
+    if (generated) {
+      const now = elapsed();
+      if (lastDelta !== undefined) maxGap = Math.max(maxGap, now - lastDelta);
+      ttft ??= now;
+      lastDelta = now;
+      clock.advance();
+    }
   };
   const observe = (bytes) => {
     // После неверного/oversized frame измерение остаётся PARTIAL; SDK получает исходный поток и сам проверяет протокол.
@@ -97,15 +148,20 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
   // Отмена и истечение срока различаются по собственным сигналам, без разбора текста исключения.
   const interrupted = (fallback) => {
     if (providerFailed) return finish("FAILED", "PROVIDER_ERROR");
-    if (init.signal?.aborted) return finish("CANCELLED");
-    return finish("FAILED", deadline?.aborted ? "TIMEOUT" : fallback);
+    const timeout = clock?.failure();
+    if (timeout) return finish("FAILED", timeout);
+    if (init.signal?.aborted) return finish("CANCELLED", undefined, "SDK");
+    return finish("FAILED", fallback);
   };
   let response;
   try {
-    const pending = dispatch();
+    clock = requestClock(init.signal, body?.stream !== false, retryUntil);
+    if (clock.expired) throw new DOMException("Turn deadline reached", "TimeoutError");
+    clock.signal?.throwIfAborted();
+    const pending = send(input, clock.managed ? { ...init, signal: clock.signal, timeout: false } : init);
     // Диагностический callback выполняется параллельно с transport. EOF и измерение
     // не удерживаются диагностикой, а незаписанная часть остаётся недоступной.
-    void Promise.resolve().then(() => publishModelInputSnapshot(target, key, revision, ref, phase, kind, occurredAt, body, init.headers)).catch(() => {});
+    if (target) void Promise.resolve().then(() => publishModelInputSnapshot(target, key, revision, ref, phase, kind, occurredAt, body, init.headers)).catch(() => {});
     response = await pending;
   }
   catch (error) { await interrupted("TRANSPORT"); throw error; }
@@ -126,10 +182,30 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
     return response;
   }
   const reader = response.body.getReader();
+  // Отмена должна остановить ожидание даже между двумя вызовами pull.
+  // При одновременных cancel и EOF фиксируем только первый исход.
+  let cancelled = false;
   const stream = new ReadableStream({
+    start(controller) {
+      const abort = () => {
+        if (sent || cancelled) return;
+        cancelled = true;
+        const reason = clock.signal.reason;
+        void reader.cancel(reason).catch(() => {});
+        interrupted("STREAM_CLOSED").then(() => controller.error(reason), error => controller.error(error));
+      };
+      const clearClock = clock.close;
+      clock.close = () => {
+        clearClock();
+        clock.signal?.removeEventListener("abort", abort);
+      };
+      if (clock.signal?.aborted) abort();
+      else clock.signal?.addEventListener("abort", abort, {once: true});
+    },
     async pull(controller) {
       try {
         const {done,value} = await reader.read();
+        if (cancelled) return;
         if (done) {
           if (pending.trim()) malformed = true;
           if (terminal && !malformed && !providerFailed) await finish("COMPLETED");
@@ -139,17 +215,17 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
         observe(value);
         controller.enqueue(value);
       } catch (error) {
-        await reader.cancel().catch(() => {});
+        if (cancelled) return;
+        void reader.cancel().catch(() => {});
         await interrupted("STREAM_CLOSED");
         controller.error(error);
       }
     },
     async cancel(reason) {
-      try { await reader.cancel(reason); }
-      finally {
-        if (providerFailed || deadline?.aborted) await interrupted("UNKNOWN");
-        else await finish(terminal && !malformed ? "COMPLETED" : "CANCELLED");
-      }
+      cancelled = true;
+      const report = providerFailed || clock.signal?.aborted ? interrupted("UNKNOWN")
+        : terminal && !malformed ? finish("COMPLETED") : finish("CANCELLED", undefined, "CONSUMER");
+      await Promise.all([reader.cancel(reason), report]);
     },
   }, { highWaterMark: 0 });
   return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });

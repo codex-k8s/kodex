@@ -450,9 +450,9 @@ func TestCheckpointBudgetAfterCancellation(t *testing.T) {
 }
 
 // TestOpenCodeModelRequestDeadline keeps the provider header and stream clocks in milliseconds
-// while preserving the independent tool ceiling and the defaults for an absent request limit.
+// while preserving the independent tool ceiling and bounded defaults for an absent request limit.
 // TestOpenCodeModelRequestDeadline проверяет сроки заголовков и потока в миллисекундах,
-// независимый предел инструментов и прежнее поведение без срока запроса.
+// независимый предел инструментов и стандартный предел при отсутствии явного срока.
 func TestOpenCodeModelRequestDeadline(t *testing.T) {
 	input := openCodeInputFixture()
 	toolSeconds := int64(9)
@@ -475,7 +475,7 @@ func TestOpenCodeModelRequestDeadline(t *testing.T) {
 		settings := config["providers"].(map[string]any)[input.ModelProvider.ProviderID].(map[string]any)["settings"].(map[string]any)
 		for _, key := range []string{"headerTimeout", "chunkTimeout"} {
 			got, found := settings[key]
-			if seconds == 0 && found || seconds > 0 && got != float64(seconds*1000) {
+			if !found || seconds == 0 && got != float64(900000) || seconds > 0 && got != float64(seconds*1000) {
 				t.Fatalf("unexpected %s for %d seconds", key, seconds)
 			}
 		}

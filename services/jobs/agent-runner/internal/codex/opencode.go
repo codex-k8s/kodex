@@ -100,16 +100,14 @@ func OpenCodeConfiguration(input model.Input, bridgeURL string) ([]byte, error) 
 		modelConfig["capabilities"] = map[string]any{"input": []string{"text", "image"}}
 	}
 	providerSettings := map[string]any{"baseURL": provider.ProxyBaseURL(), "apiKey": "{env:" + openCodeAPIKeyEnvironment + "}"}
-	if seconds := input.EnvironmentPolicy.Resources.ModelRequestSeconds; seconds != nil {
-		if !input.EnvironmentPolicy.Resources.ValidTimeouts() {
-			return nil, ErrRuntimeProfile
-		}
-		// OpenCode ограничивает ожидание заголовков и паузу в потоке независимо от
-		// общего срока, который применяет measuredModelRequest на каждом запросе.
-		milliseconds := *seconds * 1000
-		providerSettings["headerTimeout"] = milliseconds
-		providerSettings["chunkTimeout"] = milliseconds
+	if !input.EnvironmentPolicy.Resources.ValidTimeouts() {
+		return nil, ErrRuntimeProfile
 	}
+	// Сроки SDK ограничивают получение заголовков и отдельных пакетов.
+	// Таймеры содержательных дельт работают на уровне транспорта.
+	requestSeconds, _, _ := modelRequestLimits(input.EnvironmentPolicy.Resources)
+	providerSettings["headerTimeout"] = requestSeconds * 1000
+	providerSettings["chunkTimeout"] = requestSeconds * 1000
 	configuration := map[string]any{
 		"$schema": "https://opencode.ai/config.json", "model": modelRef,
 		"update": "disable", "share": "disabled", "snapshots": false, "automations": false, "default_agent": "build",
@@ -298,8 +296,13 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 	measurementURL, _ := url.Parse(bridgeURL)
 	measurementURL.Path = "/model-measurements"
 	environment = append(environment, "KODEX_MODEL_MEASUREMENT_URL="+measurementURL.String())
-	if seconds := input.EnvironmentPolicy.Resources.ModelRequestSeconds; seconds != nil {
-		environment = append(environment, "KODEX_MODEL_REQUEST_SECONDS="+strconv.FormatInt(*seconds, 10))
+	requestSeconds, firstSeconds, idleSeconds := modelRequestLimits(input.EnvironmentPolicy.Resources)
+	environment = append(environment,
+		"KODEX_MODEL_REQUEST_SECONDS="+strconv.FormatInt(requestSeconds, 10),
+		"KODEX_MODEL_FIRST_DELTA_SECONDS="+strconv.FormatInt(firstSeconds, 10),
+		"KODEX_MODEL_IDLE_SECONDS="+strconv.FormatInt(idleSeconds, 10))
+	if deadline, ok := ctx.Deadline(); ok {
+		environment = append(environment, "KODEX_MODEL_TURN_DEADLINE_MS="+strconv.FormatInt(deadline.UnixMilli(), 10))
 	}
 	accessURL := *measurementURL
 	accessURL.Path = "/v1/executions/" + input.LeaseRef + "/delivery-access"
@@ -598,4 +601,20 @@ func currentSystemText(input model.Input) (string, error) {
 	envelope.Sections = kept
 	encoded, err := json.Marshal(envelope)
 	return string(encoded), err
+}
+
+// modelRequestLimits resolves per-attempt ceilings without extending the outer turn deadline.
+// modelRequestLimits выбирает ограничения одной попытки без продления общего срока хода.
+func modelRequestLimits(resources runtimecontract.RuntimeResourcePolicy) (request, first, idle int64) {
+	request, first, idle = 900, 180, 120
+	if resources.ModelRequestSeconds != nil {
+		request = *resources.ModelRequestSeconds
+	}
+	if resources.ModelFirstDeltaSeconds != nil {
+		first = *resources.ModelFirstDeltaSeconds
+	}
+	if resources.ModelIdleSeconds != nil {
+		idle = *resources.ModelIdleSeconds
+	}
+	return request, min(first, request), min(idle, request)
 }
