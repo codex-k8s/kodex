@@ -2095,6 +2095,13 @@ func (repository *Repository) completeIntegrationInvocationTx(ctx context.Contex
 			return commandOutcome{}, err
 		}
 	}
+	// Use the same root-before-invocation order as cancellation for a direct approval.
+	// Для прямого согласования блокируем запуск до вызова, как при отмене.
+	if !bundle {
+		if _, _, lockErr := lockOrdinaryGateSource(ctx, tx, scope, "", "", payload.InvocationRef); lockErr != nil {
+			return commandOutcome{}, lockErr
+		}
+	}
 	personalPin, err := repository.lockPersonalInvocationCompletion(ctx, tx, scope, input.Principal.CallerWorkload, payload)
 	if err != nil {
 		return commandOutcome{}, err

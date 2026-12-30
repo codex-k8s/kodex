@@ -2544,6 +2544,13 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 		if err := repository.joinRepositoryBundleOrigin(ctx, tx, scope, lease); err != nil {
 			return commandOutcome{}, err
 		}
+		closed, deliveryErr := repository.joinOrdinaryGateOrigin(ctx, tx, scope, lease)
+		if deliveryErr != nil {
+			return commandOutcome{}, deliveryErr
+		}
+		if closed {
+			rootAlreadyTerminal, runState = true, "FAILED"
+		}
 	}
 	if outcome, handled, err := repository.completeServerWorkflowTx(ctx, tx, scope, lease, payload, artifactRefs); err != nil || handled {
 		return outcome, err
@@ -3376,6 +3383,30 @@ func (repository *Repository) scheduleIntegrationContinuation(ctx context.Contex
 	if !errors.Is(joinErr, pgx.ErrNoRows) {
 		return false, errs.ErrUnavailable
 	}
+	var ordinaryTask string
+	var ordinaryLimit bool
+	if decisionGateRef == "" {
+		source, _, lockErr := lockOrdinaryGateSource(ctx, tx, current, "", invocationID, "")
+		if lockErr != nil {
+			return false, lockErr
+		}
+		if source != "" {
+			sink := newWorkflowEvidencePageSink(0, 4)
+			batch, readErr := ordinaryGateBatch(ctx, tx, current, source, sink)
+			if errors.Is(readErr, errWorkflowEvidenceDeliveryLimit) && batch.id != "" {
+				ordinaryLimit = true
+			} else {
+				if readErr != nil || batch.count == 0 {
+					return false, readErr
+				}
+				ordinaryTask, readErr = batch.task(sink)
+				if readErr != nil {
+					return false, readErr
+				}
+			}
+			invocationID = batch.id
+		}
+	}
 	var parentNodeID, runID, rootRunID, agentID, displayName, role, sessionID, agentRef, workflowVersionID string
 	var invocationRef, invocationState, resultSummary, safeErrorCode, receiptRef string
 	var decision integrationContinuationDecision
@@ -3383,7 +3414,7 @@ func (repository *Repository) scheduleIntegrationContinuation(ctx context.Contex
 	var legacyReadSnapshot, workflowEvidenceSnapshot []byte
 	var evidenceAuthority, evidenceBudget, ordinaryResultReader bool
 	err := tx.QueryRow(ctx, queryRuntimeIntegrationResolveContinuation, pgx.StrictNamedArgs{
-		"invocation_id": invocationID, "organization_id": current.organizationID, "decision_gate_ref": decisionGateRef,
+		"invocation_id": invocationID, "organization_id": current.organizationID, "decision_gate_ref": decisionGateRef, "ordinary_gate_join": ordinaryTask != "" || ordinaryLimit,
 	}).Scan(&parentNodeID, &runID, &rootRunID, &agentID, &attempt, &displayName, &role, &sessionID,
 		&agentRef, &workflowVersionID, &invocationRef, &invocationState, &resultSummary, &safeErrorCode,
 		&decision.GateRef, &decision.GateVersion, &decision.Decision, &decision.Comment, &receiptRef, &ordinaryResultReader)
@@ -3426,12 +3457,17 @@ func (repository *Repository) scheduleIntegrationContinuation(ctx context.Contex
 	if err != nil {
 		return false, errs.ErrUnavailable
 	}
+	if ordinaryLimit {
+		return false, repository.closeWorkflowEvidenceDeliveryTx(ctx, tx, current, rootRunID, parentNodeID, projectID, workflowEvidenceDeliveryLimit, "i18n:"+workflowEvidenceDeliveryLimit)
+	}
 	turnNumber, err := lockRuntimeContinuationSession(ctx, tx, current.organizationID, runID, sessionID)
 	if err != nil {
 		return false, err
 	}
 	var task string
-	if workflowEvidenceSnapshot != nil {
+	if ordinaryTask != "" && ordinaryResultReader && runID == rootRunID {
+		task = ordinaryTask
+	} else if workflowEvidenceSnapshot != nil {
 		task, err = workflowEvidenceContinuationTask(workflowEvidenceSnapshot)
 		if errors.Is(err, errWorkflowEvidenceDeliveryLimit) {
 			return false, repository.closeWorkflowEvidenceDeliveryTx(ctx, tx, current, rootRunID, parentNodeID, projectID, workflowEvidenceDeliveryLimit, "i18n:"+workflowEvidenceDeliveryLimit)

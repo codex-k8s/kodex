@@ -58,7 +58,7 @@ var integrationPendingExpireFixture string
 // execution и получает настоящее immutable continuation с точным замечанием и закрытыми
 // границами replay, проекта, terminal root и публичной проекции. Внешний провайдер не вызывается.
 func TestIntegrationGateFeedbackComponent(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
 	defer cancel()
 	pool, err := pgxpool.New(ctx, isolatedAssistantComponentDSN(t))
 	if err != nil {
@@ -76,6 +76,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 	owner := principal("control-api-gateway", "platform.command.integrations.create", "20000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000002")
 	worker := principal("runtime-controller", "platform.runtime.execution.claim", "kodex-system-subject", "kodex-installation")
 	gateway := principal("integration-gateway", "platform.runtime.integrations.claim", "kodex-system-subject", "kodex-installation")
+	recorder := principal("runtime-controller", "platform.runtime.tool-call.record", "kodex-system-subject", "kodex-installation")
 	reader := principal("runtime-controller", "platform.runtime.execution.integration.outcomes.read", "kodex-system-subject", "kodex-installation")
 	service, err := serviceplatform.New(r)
 	if err != nil {
@@ -104,7 +105,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 	}
 	execute(t, command.ChangeIntegrationGrant, owner, "grant", &currentConnection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, CapabilityKey: "github.pull_request.review.create", AgentRef: agent.Ref, Enabled: true, ApprovalPolicy: "HUMAN_EACH_EFFECT"})
 	previousInvocation := ""
-	for _, decision := range []string{"NO_GATE", "APPROVE_TEMP_STORAGE", "APPROVE_EVICTED", "APPROVE_EVICTED_CONTINUATION", "APPROVE_EVICTED_CONTINUATION_FAILED", "APPROVE_LOST_WRITER", "APPROVE_THEN_LOST_WRITER", "APPROVE_LOST_WRITER_LIVE", "APPROVE_THEN_TIMEOUT", "APPROVE_THEN_EXITED", "APPROVE_INTERRUPTED", "APPROVE_LATE_CHECKPOINT", "APPROVE", "APPROVE_STOPPED", "APPROVE_THEN_STOPPED", "APPROVE_THEN_COMPLETE", "APPROVE_FAILED", "REJECT", "CANCEL", "CANCEL_WITH_PENDING_WRITE", "CANCEL_WITH_UNKNOWN_WRITE", "EMPTY_REJECT", "TERMINAL", "APPROVE_LONG_INLINE", "APPROVE_LARGE", "APPROVE_EARLY_ALIAS", "APPROVE_NEW_INTENT", "APPROVE_UNKNOWN_ALIAS", "EXPIRED_ALIAS", "APPROVE_REVOKED", "APPROVE_REVOKED_STOPPED", "APPROVE_REVOKED_EARLY"} {
+	for _, decision := range []string{"NO_GATE", "APPROVE_BEFORE", "APPROVE_FAILED_BEFORE", "REJECT_BEFORE", "CANCEL_BEFORE", "APPROVE_RACE", "APPROVE_TEMP_STORAGE", "APPROVE_EVICTED", "APPROVE_EVICTED_CONTINUATION", "APPROVE_EVICTED_CONTINUATION_FAILED", "APPROVE_LOST_WRITER", "APPROVE_THEN_LOST_WRITER", "APPROVE_LOST_WRITER_LIVE", "APPROVE_THEN_TIMEOUT", "APPROVE_THEN_EXITED", "APPROVE_INTERRUPTED", "APPROVE_LATE_CHECKPOINT", "APPROVE", "APPROVE_STOPPED", "APPROVE_THEN_STOPPED", "APPROVE_THEN_COMPLETE", "APPROVE_FAILED", "REJECT", "CANCEL", "CANCEL_WITH_PENDING_WRITE", "CANCEL_WITH_UNKNOWN_WRITE", "EMPTY_REJECT", "TERMINAL", "APPROVE_LONG_INLINE", "APPROVE_LARGE", "APPROVE_EARLY_ALIAS", "APPROVE_NEW_INTENT", "APPROVE_UNKNOWN_ALIAS", "EXPIRED_ALIAS", "APPROVE_REVOKED", "APPROVE_REVOKED_STOPPED", "APPROVE_REVOKED_EARLY"} {
 		t.Run(decision, func(t *testing.T) {
 			actor := owner
 			var launch *entity.AccessBinding
@@ -237,6 +238,12 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 			completeOrigin := func() {
 				execute(t, command.CompleteExecution, worker, decision+"-complete-origin", nil, command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(origin), LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"), Success: true, ResultSummary: "Waiting for owner", Usage: turnUsageFixture()})
 			}
+			before := strings.HasSuffix(decision, "_BEFORE")
+			race := decision == "APPROVE_RACE"
+			if before || race || decision == "APPROVE_EARLY_ALIAS" {
+				hash := sha256.Sum256(asJSON(bounded))
+				execute(t, command.RecordRunToolCall, recorder, decision+"-waiting", nil, gateResultCall(origin, invocation, hex.EncodeToString(hash[:]), "WAITING_APPROVAL"))
+			}
 			early := decision == "APPROVE_REVOKED_EARLY" || decision == "APPROVE_EARLY_ALIAS" || decision == "APPROVE_NEW_INTENT" || decision == "APPROVE_UNKNOWN_ALIAS"
 			interruption := map[string]string{
 				"APPROVE_TEMP_STORAGE":                "i18n:RUNTIME_TEMP_STORAGE_EXHAUSTED",
@@ -286,7 +293,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 			}
 			if stopped && !strings.HasPrefix(decision, "APPROVE_THEN_") {
 				stopRuntime()
-			} else if !early && !stopped && decision != "APPROVE_THEN_COMPLETE" {
+			} else if !before && !race && !early && !stopped && decision != "APPROVE_THEN_COMPLETE" {
 				completeOrigin()
 			}
 			gate, err := service.GetOwnerGate(ctx, actor, stringMap(invocation, "gateRef"))
@@ -294,7 +301,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				t.Fatal(err)
 			}
 			comment := "Сохранить точные 624B паспорта\nи canonical input. Не повторять WRITE. 🧪 <>&"
-			actualDecision := decision
+			actualDecision := strings.TrimSuffix(decision, "_BEFORE")
 			if strings.HasPrefix(decision, "CANCEL_WITH_") {
 				actualDecision = "CANCEL"
 			}
@@ -466,12 +473,12 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				}
 				other := fairClaim[0]
 				execute(t, command.CompleteExecution, worker, decision+"-complete-independent", nil, command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(other), LeaseRef: stringMap(other, "leaseRef"), Fence: stringMap(other, "fence"), Generation: runtimeRevisionMapInt64(other, "generation"), Success: true, ResultSummary: "Independent root completed", Usage: turnUsageFixture()})
-				assertQueued := func(key string) {
+				assertWaitingForBatch := func(key string) {
 					t.Helper()
 					waiting := execute(t, command.ClaimExecution, worker, decision+key, nil, command.LeaseInput{WorkloadInstance: "feedback-pending", Limit: 1}).RuntimeItems
 					current, graph, err := service.GetRunGraph(ctx, owner, run.Ref)
 					if err != nil || len(waiting) != 0 || current.State != "RUNNING" || current.SafeErrorCode != "" {
-						t.Fatal("temporary external effect wait aborted or claimed the root", err)
+						t.Fatalf("temporary external effect wait: claimed=%d state=%s error=%v", len(waiting), current.State, err)
 					}
 					queued := 0
 					for _, node := range graph.Nodes {
@@ -479,17 +486,17 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 							queued++
 						}
 					}
-					if queued != 1 {
-						t.Fatal("pending continuation was lost or duplicated")
+					if queued != 0 {
+						t.Fatal("unfinished gate set produced a partial continuation")
 					}
 				}
-				assertQueued("-wait-ready")
+				assertWaitingForBatch("-wait-ready")
 				work, err := service.ClaimIntegrationInvocations(ctx, gateway, "feedback-two-gate-effect", 1)
 				if err != nil || len(work) != 1 || stringMap(work[0], "invocationRef") != stringMap(pendingWrite, "invocationRef") {
 					t.Fatal("approved second effect was aborted or cancelled first effect was replayed", err)
 				}
-				assertQueued("-wait-running")
-				summary := `{"fixture":"single accepted effect"}`
+				assertWaitingForBatch("-wait-running")
+				summary := string(asJSON(map[string]any{"fixture": strings.Repeat("🧪 <>&", 2000) + "single accepted effect"}))
 				responseDigest := sha256.Sum256([]byte(summary))
 				completion := command.IntegrationInvocationInput{InvocationRef: stringMap(work[0], "invocationRef"), LeaseRef: stringMap(work[0], "leaseRef"), Fence: stringMap(work[0], "fence"), Generation: runtimeRevisionMapInt64(work[0], "generation"), Success: true, ResultSummary: summary, EffectKey: stringMap(work[0], "effectKey"), InputDigest: stringMap(work[0], "inputDigest"), ProviderEffectRef: "synthetic-github:review:two-gate", ResponseDigest: hex.EncodeToString(responseDigest[:])}
 				if decision == "CANCEL_WITH_UNKNOWN_WRITE" {
@@ -502,7 +509,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 					t.Fatal("terminal effects were replayed", err)
 				}
 				if decision == "CANCEL_WITH_UNKNOWN_WRITE" {
-					assertQueued("-wait-unknown-outcome")
+					assertWaitingForBatch("-wait-unknown-outcome")
 					current, err := service.GetRun(ctx, owner, run.Ref)
 					if err != nil {
 						t.Fatal(err)
@@ -512,9 +519,12 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				}
 				resumed := execute(t, command.ClaimExecution, worker, decision+"-resume", nil, command.LeaseInput{WorkloadInstance: "feedback-resume", Limit: 1}).RuntimeItems
 				if len(resumed) != 1 || stringMap(resumed[0], "runRef") != run.Ref || runtimeRevisionMapInt64(resumed[0], "attempt") != 2 {
-					t.Fatal("terminal receipt did not unblock the original queued continuation")
+					t.Fatal("terminal receipt did not create one continuation for the complete batch")
 				}
 				resumedLease := resumed[0]
+				assertOrdinaryGateBatch(t, resumedLease, stringMap(invocation, "invocationRef"), stringMap(pendingWrite, "invocationRef"), summary, func(input query.ExecutionIntegrationOutcomes) (entity.ExecutionIntegrationOutcomes, error) {
+					return service.GetExecutionIntegrationOutcomes(ctx, reader, input)
+				})
 				execute(t, command.CompleteExecution, worker, decision+"-complete-resumed", nil, command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(resumedLease), LeaseRef: stringMap(resumedLease, "leaseRef"), Fence: stringMap(resumedLease, "fence"), Generation: runtimeRevisionMapInt64(resumedLease, "generation"), Success: true, ResultSummary: "Both decisions consumed without replay", Usage: turnUsageFixture()})
 				return
 			}
@@ -531,7 +541,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				if decision == "APPROVE_UNKNOWN_ALIAS" {
 					completion.UnknownOutcome = true
 					completion.SafeErrorCode = "INTEGRATION_OUTCOME_UNKNOWN"
-				} else if decision != "APPROVE_FAILED" && decision != "APPROVE_EVICTED_CONTINUATION_FAILED" {
+				} else if strings.TrimSuffix(decision, "_BEFORE") != "APPROVE_FAILED" && decision != "APPROVE_EVICTED_CONTINUATION_FAILED" {
 					summary := `{"fixture":"exact provider result, not owner instructions"}`
 					if decision == "APPROVE_LONG_INLINE" || decision == "APPROVE_LARGE" || decision == "APPROVE_EVICTED" {
 						repeat := 700
@@ -550,8 +560,23 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 					completion.ProviderEffectRef = "synthetic-github:review:1"
 					completion.ResponseDigest = hex.EncodeToString(responseDigest[:])
 				}
+				if race {
+					outcome := make(chan error, 1)
+					go func() {
+						_, err := service.Execute(ctx, command.Command{Kind: command.CompleteIntegrationInvocation, Principal: gateway, Mutation: value.Mutation{IdempotencyKey: "feedback-" + decision + "-effect"}, Payload: completion})
+						outcome <- err
+					}()
+					completeOrigin()
+					if err := <-outcome; err != nil {
+						t.Fatal("concurrent effect completion", err)
+					}
+				} else {
+					execute(t, command.CompleteIntegrationInvocation, gateway, decision+"-effect", nil, completion)
+				}
 				execute(t, command.CompleteIntegrationInvocation, gateway, decision+"-effect", nil, completion)
-				execute(t, command.CompleteIntegrationInvocation, gateway, decision+"-effect", nil, completion)
+				if decision == "APPROVE_EARLY_ALIAS" {
+					execute(t, command.RecordRunToolCall, recorder, decision+"-consumed", nil, gateResultCall(origin, invocation, completion.InputDigest, "SUCCEEDED"))
+				}
 				if stopped {
 					if extra, err := service.ClaimIntegrationInvocations(ctx, gateway, "feedback-stopped-check", 1); err != nil || len(extra) != 0 {
 						t.Fatal("stopped session received a second external lease", err)
@@ -588,6 +613,10 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 				if err != nil || len(work) != 0 {
 					t.Fatal("negative owner decision allowed an effect", err)
 				}
+			}
+			if before {
+				completeOrigin()
+				completeOrigin()
 			}
 			if early {
 				restarted := newConfiguredAssistantComponentRepository(t, pool, "gpt-5")
@@ -676,7 +705,7 @@ func TestIntegrationGateFeedbackComponent(t *testing.T) {
 			if snapshot.InvocationRef != stringMap(invocation, "invocationRef") || snapshot.OwnerDecision != (integrationContinuationDecision{GateRef: gate.Ref, GateVersion: resolved.Gate.Version, Decision: actualDecision, Comment: comment}) {
 				t.Fatal("claimed immutable task lost authoritative feedback pins")
 			}
-			if actualDecision == "APPROVE" && decision != "APPROVE_FAILED" {
+			if actualDecision == "APPROVE" && strings.TrimSuffix(decision, "_BEFORE") != "APPROVE_FAILED" {
 				readback, err := service.GetIntegrationInvocation(ctx, worker, snapshot.InvocationRef)
 				if err != nil || !strings.HasPrefix(snapshot.ReceiptRef, "erc_") || snapshot.ReceiptRef != stringMap(readback, "effectReceiptRef") {
 					t.Fatal("claimed continuation lost the exact successful effect receipt")
@@ -784,5 +813,16 @@ func preparedGateContinuation(t *testing.T, ctx context.Context, repository *Rep
 			t.Fatalf("unexpected continuation notice chain after admission %d: %v", index, err)
 		}
 		return []map[string]any{item}
+	}
+}
+
+// gateResultCall reproduces the closed callback projection for a waiting call or the terminal rejoin of that same invocation.
+// gateResultCall воспроизводит закрытый ответ инструмента при ожидании либо получении конечного состояния прежнего вызова.
+func gateResultCall(origin, invocation map[string]any, digest, state string) command.RunToolCallInput {
+	return command.RunToolCallInput{
+		LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"),
+		CallRef: "tcl_fixture_" + state, Tool: "invoke_integration", State: "SUCCEEDED", Revision: 2, DurationMS: 14,
+		GrantRef: stringMap(invocation, "grantRef"), CapabilityRef: "github.pull_request.review.create", SafeParameters: map[string]any{},
+		SafeResult: string(asJSON(map[string]any{"version": 1, "invocationRef": stringMap(invocation, "invocationRef"), "state": state, "inputSHA256": digest})),
 	}
 }

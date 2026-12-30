@@ -52,7 +52,9 @@ WHERE invocation.id=@invocation_id::uuid
       AND control_plane.workflow_evidence_delivery_operation(version.spec->>'ResultEvidenceProfile',invocation.operation))
   AND node.state='SUCCEEDED'
   AND node.finished_at IS NOT NULL
-  AND (invocation.updated_at>node.finished_at OR invocation.operation='github.repository.bundle.publish')
+  AND (invocation.updated_at>node.finished_at OR invocation.operation='github.repository.bundle.publish'
+    OR (@ordinary_gate_join AND root.id=run.id AND root.workflow_version_id IS NULL
+      AND run.target_type='AGENT' AND agent.system_key IS NULL AND gate.kubernetes_child_id IS NULL))
   AND root.state IN ('RUNNING','WAITING_HUMAN')
   AND (invocation.operation<>'github.repository.bundle.publish' OR (
     agent.enabled AND agent.state='READY'

@@ -3454,11 +3454,6 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 	if _, err := tx.Exec(ctx, queryCommandsResolvegateUpdateOwnerGatesStateDecisionDecisionComment, gateID, nextState, payload.Decision, decisionComment, scope.actorID); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
-	if integrationInvocationID != "" && (payload.Decision == "REJECT" || payload.Decision == "CANCEL") {
-		if _, err := repository.scheduleIntegrationContinuation(ctx, tx, scope, integrationInvocationID, projectID); err != nil {
-			return commandOutcome{}, err
-		}
-	}
 	if attachmentSet.ID != "" {
 		tag, err := tx.Exec(ctx, queryAttachmentSetsBindGateResolution, pgx.StrictNamedArgs{
 			"attachment_set_id": attachmentSet.ID,
@@ -3490,6 +3485,19 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 	if _, err := tx.Exec(ctx, queryCommandsResolvegateUpdateRunNodesStateFinishedAtVersion, nodeID, nodeState); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
+	rootClosed := false
+	if integrationInvocationID != "" && (payload.Decision == "REJECT" || payload.Decision == "CANCEL") {
+		if _, err := repository.scheduleIntegrationContinuation(ctx, tx, scope, integrationInvocationID, projectID); err != nil {
+			return commandOutcome{}, err
+		}
+		rootClosed, err = gateDeliveryFailed(ctx, tx, scope, rootRunID)
+		if err != nil {
+			return commandOutcome{}, err
+		}
+		if rootClosed {
+			runState = "FAILED"
+		}
+	}
 	if outcome, handled, err := repository.resolveServerWorkflowResultGateTx(ctx, tx, scope, input, rootRunID, gateNodeRef, predecessorNodeID, integrationInvocationID); err != nil || handled {
 		return outcome, err
 	}
@@ -3500,7 +3508,6 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 			return commandOutcome{}, err
 		}
 	}
-	legacyRootClosed := false
 	if legacyRework != nil {
 		switch payload.Decision {
 		case "REQUEST_CHANGES":
@@ -3543,7 +3550,7 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 			if err := repository.closeLegacyReworkRootTx(ctx, tx, scope, input, legacyRework, payload.Decision == "REJECT"); err != nil {
 				return commandOutcome{}, err
 			}
-			legacyRootClosed = true
+			rootClosed = true
 		}
 	}
 	if payload.Decision == "REQUEST_CHANGES" && legacyRework == nil || reviewJSON != nil {
@@ -3602,7 +3609,7 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 			}
 		}
 	}
-	if integrationInvocationID != "" || legacyRework != nil && !legacyRootClosed {
+	if (integrationInvocationID != "" || legacyRework != nil) && !rootClosed {
 		var openGates int64
 		if err := tx.QueryRow(ctx, queryCommandsResolvegateCountOpenGates, pgx.StrictNamedArgs{
 			"organization_id": scope.organizationID, "root_run_id": rootRunID,
@@ -3614,7 +3621,7 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 		}
 	}
 	terminalRootNodeRef := ""
-	if legacyRootClosed {
+	if rootClosed {
 		// The canonical FAILED or CANCELLED path already closed the complete graph in this owner transaction.
 		// Канонический FAILED либо CANCELLED путь уже закрыл полный граф в этой owner-транзакции.
 	} else if runState == "SUCCEEDED" {
@@ -3624,7 +3631,7 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 	} else if _, err := tx.Exec(ctx, queryCommandsResolvegateUpdateRunsStateVersionUpdatedAt, rootRunID, runState); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
-	if !legacyRootClosed && contains([]string{"SUCCEEDED", "FAILED", "CANCELLED"}, runState) {
+	if !rootClosed && contains([]string{"SUCCEEDED", "FAILED", "CANCELLED"}, runState) {
 		if err := tx.QueryRow(ctx, queryCommandsResolvegateUpdateRootNodeState, rootRunID, runState).Scan(&terminalRootNodeRef); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}

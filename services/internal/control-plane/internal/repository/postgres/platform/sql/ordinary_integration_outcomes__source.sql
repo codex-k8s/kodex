@@ -1,6 +1,6 @@
 -- name: ordinary_integration_outcomes__source :one
 SELECT invocation.ref,invocation.state,COALESCE(invocation.result_summary,''),COALESCE(invocation.safe_error_code,''),
-       CASE WHEN invocation.state='SUCCEEDED' THEN COALESCE(receipt.ref,'') ELSE '' END,gate.ref,gate.version,COALESCE(gate.decision,''),gate.decision_comment,revision.safe_snapshot->>'task'
+       CASE WHEN invocation.state='SUCCEEDED' THEN COALESCE(receipt.ref,'') ELSE '' END,gate.ref,gate.version,COALESCE(gate.decision,''),gate.decision_comment,revision.safe_snapshot->>'task',source.id::text
 FROM control_plane.runtime_leases lease
 JOIN control_plane.runtime_revisions revision ON revision.id=lease.runtime_revision_id AND revision.organization_id=lease.organization_id
 JOIN control_plane.run_nodes node ON node.id=lease.node_id AND node.organization_id=lease.organization_id AND node.run_id=lease.run_id

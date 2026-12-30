@@ -543,8 +543,8 @@ var (
 	// queryCommandsResolvegateUpdateRootNodeState содержит root-process state/finish/version update разрешённого graph с возвратом refs; node uniqueness и terminal eligibility обеспечивает вызывающий код.
 	//go:embed sql/commands_resolvegate_update_root_node_state.sql
 	queryCommandsResolvegateUpdateRootNodeState string
-	// queryCommandsResolvegateSelectActiveAgentNodes embeds the count of QUEUED/RUNNING/WAITING execution nodes plus OPEN required-workflow launches; it excludes planned and terminal nodes.
-	// queryCommandsResolvegateSelectActiveAgentNodes содержит подсчёт QUEUED/RUNNING/WAITING execution nodes и OPEN required-workflow launches; planned и terminal nodes исключены.
+	// queryCommandsResolvegateSelectActiveAgentNodes counts active work, including approved ordinary integrations still waiting for a terminal outcome.
+	// queryCommandsResolvegateSelectActiveAgentNodes учитывает активную работу, включая одобренные действия прямого запуска без окончательного результата.
 	//go:embed sql/commands_resolvegate_select_active_agent_nodes.sql
 	queryCommandsResolvegateSelectActiveAgentNodes string
 	// queryCommandsResolvegateCountOpenGates embeds exact tenant/root OPEN-gate counting for the owner's completion decision; zero alone is not full graph or authority validation.
