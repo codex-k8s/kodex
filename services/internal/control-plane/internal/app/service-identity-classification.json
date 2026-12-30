@@ -2874,6 +2874,21 @@
       "actor_mode": "PRESERVE_DELEGATION"
     },
     {
+      "operation_id": "platform.workflow-deliveries.work.begin",
+      "source_binding_sha256": "2355561dd1cae0a6b669b5ee3ef2ea4820e47c53261b5ab012b4d9e2a33fd26e",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.workflow-deliveries.work.claim",
+      "source_binding_sha256": "8033d16a95e8db3507f95dc47ca3e7d928b33f04c6378e3fde7055707f9794a1",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.workflow-deliveries.work.complete",
+      "source_binding_sha256": "b767708aa0c276f5217aebbf5ad1277e782df4d0a599c73b0593627212fd16b6",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
       "operation_id": "platform.workspace-volumes.tasks.claim",
       "source_binding_sha256": "e5a05c41d98a8c5363925f24652931b5b1d4cd33a09be83aa47391252a44b721",
       "actor_mode": "SERVICE_OWNER_RESOLVED"

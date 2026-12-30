@@ -14,6 +14,12 @@ export const providerRouteRegistrationAuthorityTransition = 'PROVIDER_ROUTE_REGI
 export const searchServicesAuthorityTransition = 'SEARCH_SERVICES_125_126';
 export const searchAndRouteAuthorityTransition = 'SEARCH_AND_ROUTE_DECISIONS_125_127';
 export const routeDecisionAuthorityTransition = 'PROVIDER_ROUTE_DECISION_126_127';
+export const workflowAuthorityTransition = 'WORKFLOWS_131_132';
+const workflowOperations = new Set([
+  'platform.workflow-deliveries.work.claim',
+  'platform.workflow-deliveries.work.begin',
+  'platform.workflow-deliveries.work.complete',
+]);
 export const roomsAuthorityTransition = 'CHAT_ROOMS_130_131';
 export const sharingAuthorityTransition = 'CHAT_SHARING_129_130';
 export const availabilityAuthorityTransition = 'INSTALLATION_AVAILABILITY_128_129';
@@ -49,9 +55,11 @@ const catalogSources = {
   128: {sha256:'45884aacb8c020ae6555738077c11222dcceeea0fd033b7bb3b02541ec24be02'},
   129: {sha256:'a7677b38aaca37e3b90e9fbf00c58140c8ec36b7088098b63d09980fe208e7f3'},
   130: {sha256:'c88725cc506ae4ee285eee041130faf3c0fb6c79bb5716eccccb0774a1225d59'},
-  131: {sha256:'f48b922a64597a5530852d00c046922317077c773bf18ae953a25afb1fb58b3b', path:catalogPath},
+  131: {sha256:'f48b922a64597a5530852d00c046922317077c773bf18ae953a25afb1fb58b3b'},
+  132: {sha256:'dfad5f56927618e250d2228abc6ef5763bc8cf6a124e99135908554ebdddb5b2', path:catalogPath},
 };
 const transitions = {
+  [workflowAuthorityTransition]: {predecessor:131, desired:132},
   [roomsAuthorityTransition]: {predecessor:130, desired:131},
   [sharingAuthorityTransition]: {predecessor:129, desired:130},
   [availabilityAuthorityTransition]: {predecessor:128, desired:129},
@@ -100,6 +108,8 @@ export function workChatPolicySource(role, profile = workChatAuthorityTransition
     raw=stripPolicyOperations(workChatPolicySource('desired',runtimeInspectionAuthorityTransition).raw,121,runtimeInspectionOperations);
   }else if(revision===123){
     raw=stripPolicyOperations(workChatPolicySource('desired',runtimeWebReadAuthorityTransition).raw,123,new Set([runtimeWebReadOperation]));
+  }else if(revision===131){
+    raw=stripPolicyOperations(workChatPolicySource('desired',workflowAuthorityTransition).raw,131,workflowOperations);
   }else if(revision===130){
     raw=stripPolicyOperations(workChatPolicySource('desired',roomsAuthorityTransition).raw,130,new Set(["platform.query.chat-rooms.list", "platform.command.chat-rooms.create", "platform.query.chat-room.read", "platform.command.chat-room.members.replace", "platform.command.chat-room.message.send", "platform.query.support-view.get", "platform.command.support-view.start", "platform.command.support-view.stop"]));
   }else if(revision===129){

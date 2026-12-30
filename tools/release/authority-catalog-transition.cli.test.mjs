@@ -17,7 +17,7 @@ import {fingerprint} from './scoped-release.mjs';
 import {telegramCreateSourceFixture} from './fixtures/telegram-introduction-synthetic.mjs';
 import {planTelegramResourceCreate,telegramResourceCreateStep,telegramResourceCreateHeader} from './telegram-resource-create.mjs';
 import {telegramPolicyTransition,telegramPolicySource,telegramRegistrySource} from './authority-telegram-transition.mjs';
-import {searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,roomsAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatPolicySource,workChatRegistrySource} from './authority-work-chat-transition.mjs';
+import {searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,workflowAuthorityTransition,roomsAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatPolicySource,workChatRegistrySource} from './authority-work-chat-transition.mjs';
 import {renderAuthorityPolicyEnvironment} from './authority-policy-environment.mjs';
 import {catalogPolicyTransition,readCatalogTarget,authorityPolicyReadbackContract} from './authority-catalog-transition.mjs';
 import {fixture,uid,prepareAdmission} from './fixtures/authority-catalog-synthetic.mjs';
@@ -300,7 +300,7 @@ test('work chat planner reads only its pinned OIDC dependency and rejects a repl
   assert.equal(f.effects.length,0);
 });
 
-const catalogTransitionProfiles=[catalogPolicyTransition,telegramPolicyTransition,workChatAuthorityTransition,runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,providerRouteRegistrationAuthorityTransition,searchServicesAuthorityTransition,routeDecisionAuthorityTransition,searchAndRouteAuthorityTransition,roomsAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition];
+const catalogTransitionProfiles=[catalogPolicyTransition,telegramPolicyTransition,workChatAuthorityTransition,runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,providerRouteRegistrationAuthorityTransition,searchServicesAuthorityTransition,routeDecisionAuthorityTransition,searchAndRouteAuthorityTransition,workflowAuthorityTransition,roomsAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition];
 for(const authorityTransition of catalogTransitionProfiles)test(`public rotation ${authorityTransition} keeps registry/publisher/Job single across three lost ACKs and allows readers behind isolation`,async t=>{
   const f=cliFixture(t,{authorityTransition}),telegram=authorityTransition===telegramPolicyTransition,workChat=usesImmutableCatalogProjection(authorityTransition),
     introductionFlags=telegram?await prepareTelegramIntroduction(f):[],admission=prepareAdmission(f),args=f.args();args[args.indexOf('--action')+1]='rotate';args.push(...admission.flags,...introductionFlags);
@@ -308,6 +308,7 @@ for(const authorityTransition of catalogTransitionProfiles)test(`public rotation
   const plan=JSON.parse(readFileSync(f.output,'utf8')),evidence=join(f.directory,'authority.jsonl');
   f.losses.add('registry');f.losses.add('publisher');f.losses.add('job');
   const confirmation=authorityTransition===searchAndRouteAuthorityTransition?'APPLY-SEARCH-AND-ROUTES-AUTHORITY'
+      :authorityTransition===workflowAuthorityTransition?'APPLY-WORKFLOWS-AUTHORITY'
       :authorityTransition===roomsAuthorityTransition?'APPLY-ROOMS-AUTHORITY'
       :authorityTransition===sharingAuthorityTransition?'APPLY-SHARING-AUTHORITY'
       :authorityTransition===availabilityAuthorityTransition?'APPLY-AVAILABILITY-AUTHORITY'
@@ -322,7 +323,8 @@ for(const authorityTransition of catalogTransitionProfiles)test(`public rotation
   const apply=['apply','--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',f.output,'--evidence',evidence,'--confirm',confirmation];
   await rotationMain(apply,f.io);
   assert.equal(JSON.parse(f.registry.data['authority-policy.json']).policy_revision,
-    authorityTransition===roomsAuthorityTransition?131
+    authorityTransition===workflowAuthorityTransition?132
+    :authorityTransition===roomsAuthorityTransition?131
     :authorityTransition===sharingAuthorityTransition?130
     :authorityTransition===availabilityAuthorityTransition?129
     :[backupAuthorityTransition,routeBackupAuthorityTransition].includes(authorityTransition)?128
@@ -351,6 +353,7 @@ for(const authorityTransition of catalogTransitionProfiles)test(`public CP proje
   f.losses.add('projection');f.losses.add('pointer');
   const flags=['--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',output,'--evidence',evidence];
   const confirmation=authorityTransition===searchAndRouteAuthorityTransition?'APPLY-SEARCH-AND-ROUTES-PROJECTION'
+      :authorityTransition===workflowAuthorityTransition?'APPLY-WORKFLOWS-PROJECTION'
       :authorityTransition===roomsAuthorityTransition?'APPLY-ROOMS-PROJECTION'
       :authorityTransition===sharingAuthorityTransition?'APPLY-SHARING-PROJECTION'
       :authorityTransition===availabilityAuthorityTransition?'APPLY-AVAILABILITY-PROJECTION'
@@ -374,6 +377,7 @@ for(const authorityTransition of catalogTransitionProfiles)test(`public CP proje
     assert.equal(plan.predecessor.uid,oldProjection.metadata.uid);
     assert.equal(plan.projection.metadata.labels['kodex.dev/policy-projection-issue'],
       authorityTransition===searchAndRouteAuthorityTransition?'2532'
+      :authorityTransition===workflowAuthorityTransition?'2593'
       :authorityTransition===roomsAuthorityTransition?'2576'
       :authorityTransition===sharingAuthorityTransition?'2544'
       :[availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition].includes(authorityTransition)?'2531'

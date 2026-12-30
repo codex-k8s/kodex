@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package controlplane.v1;
+
+import "controlplane/v1/control_plane.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1;controlplanev1";
+
+// Только integration-gateway. Решение о повторе принимает Control Plane.
+service WorkflowDeliveryService {
+  rpc ClaimWorkflowDeliveries(ClaimWorkflowDeliveriesRequest) returns (ClaimWorkflowDeliveriesResponse);
+  rpc BeginWorkflowDelivery(BeginWorkflowDeliveryRequest) returns (BeginWorkflowDeliveryResponse);
+  rpc CompleteWorkflowDelivery(CompleteWorkflowDeliveryRequest) returns (CompleteWorkflowDeliveryResponse);
+}
+
+// Одна попытка в одном поколении аренды. Идентификатор доставки стабилен при повторе.
+message WorkflowDeliveryAttempt {
+  string delivery_ref = 1;
+  string delivery_id = 2;
+  int64 attempt = 3;
+  string connection_ref = 4;
+  int64 connection_version = 5;
+  string body_sha256 = 6;
+  WorkLease lease = 7;
+  string workload_instance = 8;
+}
+
+message ClaimWorkflowDeliveriesRequest {
+  string workload_instance = 1;
+  int32 limit = 2;
+}
+
+message WorkflowDeliveryWork {
+  WorkflowDeliveryAttempt attempt = 1;
+  // Точные байты JSON с разрешёнными полями и файлами, не более 2 МиБ.
+  bytes body_json = 2;
+}
+
+message ClaimWorkflowDeliveriesResponse {
+  repeated WorkflowDeliveryWork work = 1;
+}
+
+message BeginWorkflowDeliveryRequest {
+  WorkflowDeliveryAttempt attempt = 1;
+}
+
+message BeginWorkflowDeliveryResponse {
+  bool admitted = 1;
+  WorkflowDeliveryAttempt attempt = 2;
+  google.protobuf.Timestamp authorized_until = 3;
+  string base_url = 4;
+  string resource_path = 5;
+  // HMAC_SHA256 или HMAC_SHA256_BEARER с отдельной ревизией bearer.
+  string auth_scheme = 6;
+  IntegrationCredentialRevision signing_credential = 7;
+  IntegrationCredentialRevision bearer_credential = 8;
+}
+
+message CompleteWorkflowDeliveryRequest {
+  MutationContext mutation = 1;
+  WorkflowDeliveryAttempt attempt = 2;
+  // DELIVERED, REJECTED, RATE_LIMITED, UNKNOWN или NOT_SENT.
+  string outcome = 3;
+  int32 http_status = 4;
+  int32 retry_after_seconds = 5;
+  string safe_error_code = 6;
+}
+
+message CompleteWorkflowDeliveryResponse {
+  bool accepted = 1;
+}

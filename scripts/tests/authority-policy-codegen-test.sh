@@ -62,7 +62,7 @@ jq -e '
     "platform.provider-credentials.readiness.check"
   ];
   .v == 1 and .policy.default_decision == "DENY" and
-  .policy_revision == 131 and .policy.authority_abi_version == 2 and
+  .policy_revision == 132 and .policy.authority_abi_version == 2 and
   ([
     .policy.operation_bindings[] |
     select(.full_method | startswith("/controlplane.v1.PersonalEmailMailboxService/"))
@@ -842,7 +842,7 @@ jq -e --slurpfile predecessor "$availability_candidate" '
 rooms_candidate="$temporary_directory/authority-policy-131.json"
 (
   cd -- "$repository_root/libs/go/controlplaneclient"
-  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$rooms_candidate" \
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --policy-revision 131 --output "$rooms_candidate" \
     --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
 )
 jq -e --slurpfile predecessor "$sharing_candidate" '
@@ -857,6 +857,26 @@ jq -e --slurpfile predecessor "$sharing_candidate" '
     .policy.operation_bindings |= map(select(.operation_id as $id | $ids | index($id) == null)) |
     .policy.authority_proof_producers[].allowed_operation_ids -= $ids) == $predecessor[0])
 ' "$rooms_candidate" >/dev/null || fail 'chat rooms policy changes a predecessor binding'
-cmp -s "$rooms_candidate" "$canonical" || fail 'generated revision 131 differs from the canonical publisher file'
+workflow_candidate="$temporary_directory/authority-policy-132.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$workflow_candidate" \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$rooms_candidate" '
+  ["platform.workflow-deliveries.work.begin", "platform.workflow-deliveries.work.claim", "platform.workflow-deliveries.work.complete"] as $ids |
+  .policy_revision == 132 and
+  ([.policy.operation_bindings[] | select(.operation_id as $id | $ids | index($id))] as $new |
+   ($new|map(.operation_id)|sort) == ($ids|sort) and all($new[];
+     .caller_workload_id == "integration-gateway" and .target_workload_id == "control-plane" and
+     .authority_proof_producer_id == "control-plane.integration-gateway" and .permission == .operation_id and
+     .authority_sources == ["DOMAIN_STATE"] and .project_required == false and
+     .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"FORBIDDEN",version:"FORBIDDEN",attempt:"FORBIDDEN",
+       idempotency:(if .operation_id == "platform.workflow-deliveries.work.complete" then "REQUIRED" else "FORBIDDEN" end)})) and
+  ((.policy_revision = 131 |
+    .policy.operation_bindings |= map(select(.operation_id as $id | $ids | index($id) == null)) |
+    .policy.authority_proof_producers[].allowed_operation_ids -= $ids) == $predecessor[0])
+' "$workflow_candidate" >/dev/null || fail 'workflow policy changes a predecessor binding'
+cmp -s "$workflow_candidate" "$canonical" || fail 'generated revision 132 differs from the canonical publisher file'
 
 printf 'Authority policy codegen tests passed\n'

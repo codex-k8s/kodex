@@ -111,6 +111,10 @@ const searchServicesPolicyRevision uint64 = 126
 // routeDecisionPolicyRevision связывает два решения пользователя с разными защищёнными RPC.
 const routeDecisionPolicyRevision uint64 = 127
 
+// workflowPolicyRevision introduces owner-fenced delivery of terminal workflow results.
+// workflowPolicyRevision добавляет доставку результатов завершённых процессов с проверкой аренды владельцем.
+const workflowPolicyRevision uint64 = 132
+
 // roomsPolicyRevision registers project chats and support views.
 // roomsPolicyRevision регистрирует общие беседы и просмотр от имени участника.
 const roomsPolicyRevision uint64 = 131
@@ -206,15 +210,21 @@ func main() {
 	output := flag.String("output", "", "path to the resulting authority-policy.json")
 	oidcIssuer := flag.String("oidc-issuer", "", "exact OIDC issuer for this installation")
 	oidcAudience := flag.String("oidc-audience", "kodex-control-api", "exact Control Center OIDC audience")
-	policyRevision := flag.Uint64("policy-revision", roomsPolicyRevision, "version of the authority policy to generate")
+	policyRevision := flag.Uint64("policy-revision", workflowPolicyRevision, "version of the authority policy to generate")
 	flag.Parse()
 	if *output == "" || *oidcIssuer == "" || *oidcAudience == "" {
 		fatal("output path, OIDC issuer and audience are required")
 	}
-	if *policyRevision < predecessorPolicyRevision || *policyRevision > roomsPolicyRevision {
+	if *policyRevision < predecessorPolicyRevision || *policyRevision > workflowPolicyRevision {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
+	integrationOperations := controlplaneclient.IntegrationGatewayOperations()
+	if *policyRevision < workflowPolicyRevision {
+		delete(integrationOperations, "platform.workflow-deliveries.work.claim")
+		delete(integrationOperations, "platform.workflow-deliveries.work.begin")
+		delete(integrationOperations, "platform.workflow-deliveries.work.complete")
+	}
 	if *policyRevision < roomsPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.ListChatRoomsOperation)
 		delete(gatewayOperations, controlplaneclient.CreateChatRoomOperation)
@@ -327,7 +337,7 @@ func main() {
 		worker("automation-scheduler", "control-plane.automation", controlplaneclient.AutomationSchedulerOperations()),
 		worker("session-archive", "control-plane.session-archive", controlplaneclient.SessionArchiveOperations()),
 		worker("artifact-retention", "control-plane.artifact-retention", controlplaneclient.ArtifactRetentionCaptureOperations()),
-		worker("integration-gateway", "control-plane.integration-gateway", controlplaneclient.IntegrationGatewayOperations()),
+		worker("integration-gateway", "control-plane.integration-gateway", integrationOperations),
 		worker("interaction-gateway", "control-plane.interaction-gateway", controlplaneclient.InteractionGatewayOperations()),
 		worker("email-bridge", "control-plane.email-bridge", controlplaneclient.EmailBridgeOperations()),
 		worker("role-image-builder", "control-plane.role-image-builder", controlplaneclient.RoleImageBuilderOperations()),
@@ -586,7 +596,10 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 	if operationID == "platform.command.provider-accounts.queued-work.cancel" || operationID == "platform.command.provider-accounts.concurrency.set" {
 		return requestProfile{Mode: mode, Resource: "REQUIRED", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
 	}
-	if strings.HasPrefix(operationID, "platform.repository-bundles.") || strings.HasPrefix(operationID, "platform.runtime-secret-drafts.") || strings.HasPrefix(operationID, "platform.configuration-sources.work.") || strings.HasPrefix(operationID, "platform.configuration-writebacks.work.") {
+	if operationID == "platform.workflow-deliveries.work.complete" {
+		return requestProfile{Mode: mode, Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
+	}
+	if strings.HasPrefix(operationID, "platform.workflow-deliveries.work.") || strings.HasPrefix(operationID, "platform.repository-bundles.") || strings.HasPrefix(operationID, "platform.runtime-secret-drafts.") || strings.HasPrefix(operationID, "platform.configuration-sources.work.") || strings.HasPrefix(operationID, "platform.configuration-writebacks.work.") {
 		return requestProfile{Mode: mode, Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
 	}
 	if operationID == "platform.command.runtime-secret-drafts.save" || operationID == "platform.command.organization.runtime-secret-drafts.create" || operationID == "platform.command.organization.runtime-environment-drafts.create" {
