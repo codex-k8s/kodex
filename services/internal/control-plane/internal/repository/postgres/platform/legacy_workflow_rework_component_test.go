@@ -32,17 +32,23 @@ import (
 //go:embed testdata/sql/legacy_workflow_rework_proof.sql
 var queryLegacyWorkflowReworkProof string
 
+// queryLegacyReworkDelivery verifies an exact delivered edge, runtime generation and immutable file pin.
+// queryLegacyReworkDelivery сверяет ребро доставки, поколение исполнения и закреплённый файл.
+//
+//go:embed testdata/sql/legacy_workflow_rework_delivery.sql
+var queryLegacyReworkDelivery string
+
 // legacyWorkflowReworkProof keeps the original terminal tuple and delivery body comparable across owner decisions and replay.
 // legacyWorkflowReworkProof сохраняет исходный terminal tuple и callback для сравнения после решений и replay.
 type legacyWorkflowReworkProof struct {
-	root, child, node, snapshot                                          string
-	active, callbacks, revisions, continues, events, runs, cancellations int64
+	root, child, node, snapshot                                                  string
+	active, callbacks, revisions, continues, events, runs, cancellations, writes int64
 }
 
 // TestLegacyWorkflowReworkComponent executes a real self-delegated step twice and requires distinct immutable delivery after owner rework.
 // TestLegacyWorkflowReworkComponent дважды исполняет настоящий self-step и требует новую immutable доставку после доработки владельцем.
 func TestLegacyWorkflowReworkComponent(t *testing.T) {
-	for _, decision := range []string{"APPROVE", "REJECT", "CANCEL", "CANCEL_RUNNING", "PARENT_BUSY", "LEASE_EXPIRY", "READ_EFFECT_FIRST", "READ_ORIGIN_FIRST", "READ_LEASE_EXPIRY", "READ_OVERSIZE", "READ_SOURCE_DELETED", "READ_REVOKED", "MULTIPLE_GATES"} {
+	for _, decision := range []string{"APPROVE", "REJECT", "CANCEL", "CANCEL_RUNNING", "PARENT_BUSY", "LEASE_EXPIRY", "READ_EFFECT_FIRST", "READ_ORIGIN_FIRST", "READ_LEASE_EXPIRY", "READ_OVERSIZE", "READ_SOURCE_DELETED", "READ_REVOKED", "WRITE_SCOPE", "MULTIPLE_GATES"} {
 		t.Run(decision, func(t *testing.T) { runLegacyWorkflowReworkScenario(t, decision) })
 	}
 }
@@ -73,9 +79,14 @@ func runLegacyWorkflowReworkScenario(t *testing.T, decision string) {
 		agent = *execute(owner, command.ChangeAgentCapability, capability, &agent.Version, command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: capability, Enabled: true}).Agent
 	}
 	readScenario := strings.HasPrefix(decision, "READ_")
+	writeScenario := decision == "WRITE_SCOPE"
+	capability, approval := "github.issue.read", "NONE"
+	if writeScenario {
+		capability, approval = "github.issue.create", "HUMAN_EACH_EFFECT"
+	}
 	var connectionRef string
 	var gateway value.Principal
-	if readScenario {
+	if readScenario || writeScenario {
 		connection := execute(owner, command.CreateConnection, "read-connection", nil, command.ConnectionInput{DefinitionKey: "github", Name: "Native bounded rework read", PublicConfiguration: map[string]any{"owner": "fixture", "repository": "repository"}}).Connection
 		// Synthetic credential metadata enables the native connection owner path; no credential value or external network is used.
 		// Synthetic credential metadata включает native connection owner path без credential value либо внешней сети.
@@ -86,7 +97,7 @@ func runLegacyWorkflowReworkScenario(t *testing.T, decision string) {
 		if err != nil {
 			t.Fatal("read native READ connection")
 		}
-		execute(owner, command.ChangeIntegrationGrant, "read-grant", &fresh.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, CapabilityKey: "github.issue.read", AgentRef: agent.Ref, Enabled: true, ApprovalPolicy: "NONE"})
+		execute(owner, command.ChangeIntegrationGrant, "read-grant", &fresh.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, CapabilityKey: capability, AgentRef: agent.Ref, Enabled: true, ApprovalPolicy: approval})
 		connectionRef = connection.Ref
 		gateway = resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "integration-gateway", Operation: "platform.runtime.integrations.claim"}, "integration-gateway")
 	}
@@ -100,8 +111,8 @@ func runLegacyWorkflowReworkScenario(t *testing.T, decision string) {
 		otherStep.Name = "Независимый материал"
 		draft.Steps = append(draft.Steps, otherStep)
 	}
-	if readScenario {
-		draft.Steps[0].RequiredCapabilityKeys = append(draft.Steps[0].RequiredCapabilityKeys, "github.issue.read")
+	if readScenario || writeScenario {
+		draft.Steps[0].RequiredCapabilityKeys = append(draft.Steps[0].RequiredCapabilityKeys, capability)
 	}
 	workflow := execute(owner, command.CreateWorkflow, "create", nil, command.WorkflowInput{ProjectRef: project.Ref, Name: draft.Name, CoordinatorAgentRef: agent.Ref, Draft: &draft}).Workflow
 	workflow = execute(owner, command.ValidateWorkflow, "validate", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref}).Workflow
@@ -182,7 +193,7 @@ func runLegacyWorkflowReworkScenario(t *testing.T, decision string) {
 	read := func() legacyWorkflowReworkProof {
 		t.Helper()
 		var p legacyWorkflowReworkProof
-		if err := pool.QueryRow(ctx, queryLegacyWorkflowReworkProof, pgx.StrictNamedArgs{"root_ref": root.Ref, "child_ref": child.Ref, "node_ref": stringMap(first, "nodeRef")}).Scan(&p.root, &p.child, &p.node, &p.active, &p.callbacks, &p.snapshot, &p.revisions, &p.continues, &p.events, &p.runs, &p.cancellations); err != nil {
+		if err := pool.QueryRow(ctx, queryLegacyWorkflowReworkProof, pgx.StrictNamedArgs{"root_ref": root.Ref, "child_ref": child.Ref, "node_ref": stringMap(first, "nodeRef")}).Scan(&p.root, &p.child, &p.node, &p.active, &p.callbacks, &p.snapshot, &p.revisions, &p.continues, &p.events, &p.runs, &p.cancellations, &p.writes); err != nil {
 			t.Fatal("read legacy immutable rework proof", completionOutcomeClass(err))
 		}
 		return p
@@ -242,6 +253,20 @@ func runLegacyWorkflowReworkScenario(t *testing.T, decision string) {
 	_, err = service.Execute(ctx, command.Command{Kind: command.ResolveOwnerGate, Principal: foreign, Mutation: value.Mutation{IdempotencyKey: "legacy-rework-foreign", ExpectedVersion: &gate.Version}, Payload: resolution})
 	if !errors.Is(err, errs.ErrNotFound) || read() != before {
 		t.Fatal("foreign owner rework crossed project boundary", completionOutcomeClass(err))
+	}
+	if writeScenario {
+		_, err = service.Execute(ctx, command.Command{
+			Kind: command.ResolveOwnerGate, Principal: owner, Payload: resolution,
+			Mutation: value.Mutation{IdempotencyKey: "legacy-rework-write", ExpectedVersion: &gate.Version},
+		})
+		if !errors.Is(err, errs.ErrLegacyReworkScopeUnsupported) || before.writes != 0 || read() != before {
+			t.Fatal("legacy rework with a write grant changed the graph or admitted a write", completionOutcomeClass(err))
+		}
+		unchanged, err := service.GetOwnerGate(ctx, owner, gate.Ref)
+		if err != nil || unchanged.State != "OPEN" || unchanged.Version != gate.Version || len(claim("write-no-child")) != 0 {
+			t.Fatal("rejected write-capable rework consumed the gate or queued a child")
+		}
+		return
 	}
 	execute(owner, command.ResolveOwnerGate, "request-changes", &gate.Version, resolution)
 	after := read()
@@ -640,6 +665,20 @@ func runLegacyWorkflowReworkScenario(t *testing.T, decision string) {
 	final := read()
 	if final.root != "SUCCEEDED" || final.active != 0 || final.callbacks != callbackBase+1 || final.snapshot != before.snapshot || final.revisions != before.revisions {
 		t.Fatal("legacy rework did not finish with two immutable exact callback receipts")
+	}
+	if decision == "APPROVE" {
+		for index, lease := range []map[string]any{first, reworked[0]} {
+			generation := runtimeRevisionMapInt64(lease, "generation")
+			var delivered bool
+			err := pool.QueryRow(ctx, queryLegacyReworkDelivery, pgx.StrictNamedArgs{
+				"root_ref": root.Ref, "child_ref": stringMap(lease, "runRef"), "node_ref": stringMap(lease, "nodeRef"),
+				"attempt": index + 1, "generation": generation, "revision_ref": stringMap(lease, "runtimeRevisionRef"),
+				"lease_ref": stringMap(lease, "leaseRef"), "artifact_ref": []string{firstResult.CreatedRefs[0], second.CreatedRefs[0]}[index],
+			}).Scan(&delivered)
+			if err != nil || generation < 1 || !delivered {
+				t.Fatalf("no exact single delivery for business attempt %d: %s", index+1, completionOutcomeClass(err))
+			}
+		}
 	}
 	if work := claim("terminal-claim"); len(work) != 0 {
 		t.Fatal("terminal legacy root admitted another execution")
