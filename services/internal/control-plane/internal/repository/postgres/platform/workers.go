@@ -1020,6 +1020,7 @@ func (repository *Repository) changeOccurrence(ctx context.Context, tx pgx.Tx, s
 	if json.Unmarshal(scheduleInput, &schedule.Input) != nil || attachScheduleDisplay(&schedule) != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
+	schedule.Draft = nil
 	schedule.NextActions = scheduleActions(schedule, true)
 	currentTargetVersion, currentTargetDigest, err := repository.validateScheduleTarget(ctx, tx, scope.organizationID, projectID, entity.RunTarget{Type: targetType, Ref: targetRef})
 	if err != nil || currentTargetVersion != targetVersion || currentTargetDigest != targetDigest {

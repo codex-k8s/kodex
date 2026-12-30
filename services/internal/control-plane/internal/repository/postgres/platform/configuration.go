@@ -39,80 +39,93 @@ func (repository *Repository) changeSchedule(ctx context.Context, tx pgx.Tx, sco
 	}
 	payload.Name = strings.TrimSpace(payload.Name)
 	if input.Kind == command.CreateSchedule {
-		normalized, err := normalizeScheduleInput(payload, time.Now().UTC())
-		if err != nil {
-			return commandOutcome{}, err
-		}
-		payload.CronExpression = normalized.CronExpression
-		payload.TimeOfDay = normalized.TimeOfDay
-		payload.DayOfWeek = normalized.DayOfWeek
-		applyNormalizedSchedulePolicies(&payload, normalized)
-		projectID := mustProjectID(ctx, tx, scope.organizationID, payload.ProjectRef)
-		if projectID == "" {
-			return commandOutcome{}, errs.ErrNotFound
-		}
-		if payload.TargetVersion, payload.TargetDigest, err = repository.validateScheduleTarget(ctx, tx, scope.organizationID, projectID, payload.Target); err != nil {
-			return commandOutcome{}, err
-		}
-		if err := repository.requireNoninteractiveTargetCredentials(ctx, tx, scope, projectID, payload.Target, "SCHEDULE", payload.TargetDigest); err != nil {
-			return commandOutcome{}, err
-		}
-		ref, _ := newRef("sch")
-		revisionRef, _ := newRef("srev")
-		scheduleID, revisionID := uuid.NewString(), uuid.NewString()
-		revisionDigest, err := scheduleRevisionDigest(payload)
-		if err != nil {
-			return commandOutcome{}, errs.ErrInvalid
-		}
-		var item entity.Schedule
-		var next *time.Time
-		var revisionCreatedAt time.Time
-		err = tx.QueryRow(ctx, queryConfigurationChangescheduleInsertSchedulesRefProjectIdTargetType,
-			scheduleID, ref, scope.organizationID, projectID, payload.Name, payload.Target.Type,
-			payload.Target.Ref, payload.Preset, payload.CronExpression, payload.Timezone, asJSON(payload.Input),
-			payload.SessionPolicy, payload.NotificationPolicy, payload.DSTGapPolicy, payload.DSTFoldPolicy,
-			payload.MisfirePolicy, payload.OverlapPolicy, payload.TargetVersion, payload.TargetDigest,
-			payload.AutomationText, asJSON(payload.PromptInputs), normalized.Next, scope.actorID, revisionID,
-		).Scan(&item.Ref, &item.Name, &item.Preset, &item.CronExpression, &item.Timezone,
-			&item.SessionPolicy, &item.NotificationPolicy, &item.State, &item.Enabled, &item.Version,
-			&next, &item.LastRunAt, &item.CreatedAt, &item.UpdatedAt, &item.DSTGapPolicy,
-			&item.DSTFoldPolicy, &item.MisfirePolicy, &item.OverlapPolicy, &item.TargetVersion,
-			&item.TargetDigest, &item.AutomationText, &item.PromptInputs)
-		if err != nil {
-			return commandOutcome{}, mapWriteError(err)
-		}
-		if err = tx.QueryRow(ctx, queryConfigurationChangescheduleInsertScheduleRevision,
-			revisionID, revisionRef, scope.organizationID, scheduleID, int64(1), payload.Name,
-			payload.Target.Type, payload.Target.Ref, payload.Preset, payload.CronExpression, payload.Timezone,
-			asJSON(payload.Input), payload.SessionPolicy, payload.NotificationPolicy, revisionDigest, scope.actorID,
-			payload.DSTGapPolicy, payload.DSTFoldPolicy, payload.MisfirePolicy, payload.OverlapPolicy,
-			payload.TargetVersion, payload.TargetDigest, payload.AutomationText, asJSON(payload.PromptInputs),
-		).Scan(&revisionCreatedAt); err != nil {
-			return commandOutcome{}, mapWriteError(err)
-		}
-		item.ProjectRef = payload.ProjectRef
-		item.Target = payload.Target
-		item.Input = payload.Input
-		item.PromptInputs = payload.PromptInputs
-		item.TimeOfDay = payload.TimeOfDay
-		item.DayOfWeek = payload.DayOfWeek
-		item.NextRunAt = next
-		item.CurrentRevision = entity.ScheduleRevision{
-			Ref: revisionRef, Revision: 1, Digest: revisionDigest, Name: payload.Name,
-			Target: payload.Target, Preset: payload.Preset, CronExpression: payload.CronExpression,
-			Timezone: payload.Timezone, Input: payload.Input, SessionPolicy: payload.SessionPolicy,
-			NotificationPolicy: payload.NotificationPolicy, CreatedAt: revisionCreatedAt,
-			DSTGapPolicy: payload.DSTGapPolicy, DSTFoldPolicy: payload.DSTFoldPolicy,
-			MisfirePolicy: payload.MisfirePolicy, OverlapPolicy: payload.OverlapPolicy,
-			TargetVersion: payload.TargetVersion, TargetDigest: payload.TargetDigest,
-			AutomationText: payload.AutomationText, PromptInputs: payload.PromptInputs,
-		}
-		item.NextActions = scheduleActions(item, true)
-		return scheduleCommandOutcome(item, projectID, payload.ProjectRef, "i18n:SCHEDULE_CREATED"), nil
+		return repository.createCalendar(ctx, tx, scope, payload, true)
 	}
+	return repository.changeExistingCalendar(ctx, tx, scope, input, payload)
+}
+
+// createCalendar binds a fresh revision to the authorized creator. Restored copies start paused.
+// createCalendar создаёт свежую ревизию от имени автора с проверенными правами. Копии из архива приостановлены.
+func (repository *Repository) createCalendar(ctx context.Context, tx pgx.Tx, scope scope, payload command.ScheduleInput, enabled bool) (commandOutcome, error) {
+	normalized, err := normalizeScheduleInput(payload, time.Now().UTC())
+	if err != nil {
+		return commandOutcome{}, err
+	}
+	payload.CronExpression = normalized.CronExpression
+	payload.TimeOfDay = normalized.TimeOfDay
+	payload.DayOfWeek = normalized.DayOfWeek
+	applyNormalizedSchedulePolicies(&payload, normalized)
+	projectID := mustProjectID(ctx, tx, scope.organizationID, payload.ProjectRef)
+	if projectID == "" {
+		return commandOutcome{}, errs.ErrNotFound
+	}
+	if payload.TargetVersion, payload.TargetDigest, err = repository.validateScheduleTarget(ctx, tx, scope.organizationID, projectID, payload.Target); err != nil {
+		return commandOutcome{}, err
+	}
+	if err := repository.requireNoninteractiveTargetCredentials(ctx, tx, scope, projectID, payload.Target, "SCHEDULE", payload.TargetDigest); err != nil {
+		return commandOutcome{}, err
+	}
+	ref, _ := newRef("sch")
+	revisionRef, _ := newRef("srev")
+	scheduleID, revisionID := uuid.NewString(), uuid.NewString()
+	revisionDigest, err := scheduleRevisionDigest(payload)
+	if err != nil {
+		return commandOutcome{}, errs.ErrInvalid
+	}
+	var item entity.Schedule
+	var next *time.Time
+	var revisionCreatedAt time.Time
+	err = tx.QueryRow(ctx, queryConfigurationChangescheduleInsertSchedulesRefProjectIdTargetType,
+		scheduleID, ref, scope.organizationID, projectID, payload.Name, payload.Target.Type,
+		payload.Target.Ref, payload.Preset, payload.CronExpression, payload.Timezone, asJSON(payload.Input),
+		payload.SessionPolicy, payload.NotificationPolicy, payload.DSTGapPolicy, payload.DSTFoldPolicy,
+		payload.MisfirePolicy, payload.OverlapPolicy, payload.TargetVersion, payload.TargetDigest,
+		payload.AutomationText, asJSON(payload.PromptInputs), normalized.Next, scope.actorID, revisionID, enabled,
+	).Scan(&item.Ref, &item.Name, &item.Preset, &item.CronExpression, &item.Timezone,
+		&item.SessionPolicy, &item.NotificationPolicy, &item.State, &item.Enabled, &item.Version,
+		&next, &item.LastRunAt, &item.CreatedAt, &item.UpdatedAt, &item.DSTGapPolicy,
+		&item.DSTFoldPolicy, &item.MisfirePolicy, &item.OverlapPolicy, &item.TargetVersion,
+		&item.TargetDigest, &item.AutomationText, &item.PromptInputs)
+	if err != nil {
+		return commandOutcome{}, mapWriteError(err)
+	}
+	if err = tx.QueryRow(ctx, queryConfigurationChangescheduleInsertScheduleRevision,
+		revisionID, revisionRef, scope.organizationID, scheduleID, int64(1), payload.Name,
+		payload.Target.Type, payload.Target.Ref, payload.Preset, payload.CronExpression, payload.Timezone,
+		asJSON(payload.Input), payload.SessionPolicy, payload.NotificationPolicy, revisionDigest, scope.actorID,
+		payload.DSTGapPolicy, payload.DSTFoldPolicy, payload.MisfirePolicy, payload.OverlapPolicy,
+		payload.TargetVersion, payload.TargetDigest, payload.AutomationText, asJSON(payload.PromptInputs),
+	).Scan(&revisionCreatedAt); err != nil {
+		return commandOutcome{}, mapWriteError(err)
+	}
+	item.ProjectRef = payload.ProjectRef
+	item.Target = payload.Target
+	item.Input = payload.Input
+	item.PromptInputs = payload.PromptInputs
+	item.TimeOfDay = payload.TimeOfDay
+	item.DayOfWeek = payload.DayOfWeek
+	item.NextRunAt = next
+	item.CurrentRevision = entity.ScheduleRevision{
+		Ref: revisionRef, Revision: 1, Digest: revisionDigest, Name: payload.Name,
+		Target: payload.Target, Preset: payload.Preset, CronExpression: payload.CronExpression,
+		Timezone: payload.Timezone, Input: payload.Input, SessionPolicy: payload.SessionPolicy,
+		NotificationPolicy: payload.NotificationPolicy, CreatedAt: revisionCreatedAt,
+		DSTGapPolicy: payload.DSTGapPolicy, DSTFoldPolicy: payload.DSTFoldPolicy,
+		MisfirePolicy: payload.MisfirePolicy, OverlapPolicy: payload.OverlapPolicy,
+		TargetVersion: payload.TargetVersion, TargetDigest: payload.TargetDigest,
+		AutomationText: payload.AutomationText, PromptInputs: payload.PromptInputs,
+	}
+	item.NextActions = scheduleActions(item, true)
+	return scheduleCommandOutcome(item, projectID, payload.ProjectRef, "i18n:SCHEDULE_CREATED"), nil
+}
+
+// changeExistingCalendar locks the exact schedule and resolves its revision before applying one command.
+// changeExistingCalendar блокирует точное расписание и разрешает его ревизию до применения команды.
+func (repository *Repository) changeExistingCalendar(ctx context.Context, tx pgx.Tx, scope scope, input command.Command, payload command.ScheduleInput) (commandOutcome, error) {
 	if payload.Ref == "" || input.Mutation.ExpectedVersion == nil {
 		return commandOutcome{}, errs.ErrInvalid
 	}
+	var draft []byte
 	var scheduleID, projectID, projectRef, storedPreset, storedCron, storedTimezone, storedState string
 	var storedVersion int64
 	var currentRevision entity.ScheduleRevision
@@ -127,7 +140,7 @@ func (repository *Repository) changeSchedule(ctx context.Context, tx pgx.Tx, sco
 		&currentRevision.SessionPolicy, &currentRevision.NotificationPolicy, &currentRevision.DSTGapPolicy,
 		&currentRevision.DSTFoldPolicy, &currentRevision.MisfirePolicy, &currentRevision.OverlapPolicy,
 		&currentRevision.TargetVersion, &currentRevision.TargetDigest, &currentRevision.AutomationText,
-		&currentRevisionPromptInputs, &currentRevision.CreatedAt,
+		&currentRevisionPromptInputs, &currentRevision.CreatedAt, &draft,
 	); errors.Is(err, pgx.ErrNoRows) {
 		return commandOutcome{}, errs.ErrNotFound
 	} else if err != nil {
@@ -137,8 +150,21 @@ func (repository *Repository) changeSchedule(ctx context.Context, tx pgx.Tx, sco
 		json.Unmarshal(currentRevisionPromptInputs, &currentRevision.PromptInputs) != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
+	if payload.ProjectRef != "" && payload.ProjectRef != projectRef {
+		return commandOutcome{}, errs.ErrNotFound
+	}
 	if storedVersion != *input.Mutation.ExpectedVersion {
 		return commandOutcome{}, errs.ErrVersionMismatch
+	}
+	if input.Kind == command.RestoreSchedule {
+		if storedState != "ARCHIVED" {
+			return commandOutcome{}, errs.ErrConflict
+		}
+		restored, err := archivedCalendar(payload.Name, projectRef, currentRevision)
+		if err != nil {
+			return commandOutcome{}, err
+		}
+		return repository.createCalendar(ctx, tx, scope, restored, false)
 	}
 	item := entity.Schedule{CurrentRevision: currentRevision}
 	if input.Kind == command.DeleteSchedule {
@@ -158,6 +184,23 @@ func (repository *Repository) changeSchedule(ctx context.Context, tx pgx.Tx, sco
 	if storedState == "ARCHIVED" {
 		return commandOutcome{}, errs.ErrConflict
 	}
+	if input.Kind == command.SaveScheduleDraft {
+		return repository.saveCalendarDraft(ctx, tx, scope, scheduleID, projectID, storedVersion, payload)
+	}
+	if len(draft) > 0 {
+		if json.Unmarshal(draft, &item.Draft) != nil || item.Draft == nil || item.Draft.Ref != payload.Ref || item.Draft.ProjectRef != projectRef {
+			return commandOutcome{}, errs.ErrUnavailable
+		}
+		if input.Kind == command.UpdateSchedule {
+			return commandOutcome{}, errs.ErrConflict
+		}
+	}
+	if input.Kind == command.PublishScheduleDraft {
+		if item.Draft == nil {
+			return commandOutcome{}, errs.ErrConflict
+		}
+		payload = *item.Draft
+	}
 	summary := "i18n:SCHEDULE_UPDATED"
 	if input.Kind == command.ArchiveSchedule {
 		changedProjectID, changedProjectRef, changeErr := finishScheduleLifecycleMutation(ctx, tx, scheduleID, tx.QueryRow(ctx, queryConfigurationChangescheduleArchiveSchedule, scope.organizationID, payload.Ref, *input.Mutation.ExpectedVersion), &item)
@@ -167,18 +210,23 @@ func (repository *Repository) changeSchedule(ctx context.Context, tx pgx.Tx, sco
 		projectID, projectRef = changedProjectID, changedProjectRef
 		item.NextActions = []string{"OPEN"}
 		summary = "i18n:SCHEDULE_ARCHIVED"
-	} else if input.Kind == command.UpdateSchedule {
+	} else if input.Kind == command.UpdateSchedule || input.Kind == command.PublishScheduleDraft {
 		normalized, normalizeErr := normalizeScheduleInput(payload, time.Now().UTC())
 		if normalizeErr != nil {
 			return commandOutcome{}, normalizeErr
 		}
 		var targetErr error
+		pinVersion, pinDigest := payload.TargetVersion, payload.TargetDigest
 		if payload.TargetVersion, payload.TargetDigest, targetErr = repository.validateScheduleTarget(ctx, tx, scope.organizationID, projectID, payload.Target); targetErr != nil {
 			return commandOutcome{}, targetErr
 		}
 		if err := repository.requireNoninteractiveTargetCredentials(ctx, tx, scope, projectID, payload.Target, "SCHEDULE", payload.TargetDigest); err != nil {
 			return commandOutcome{}, err
 		}
+		if input.Kind == command.PublishScheduleDraft && (pinVersion != payload.TargetVersion || pinDigest != payload.TargetDigest) {
+			return commandOutcome{}, errs.ErrVersionMismatch
+		}
+		item.Draft = nil
 		payload.CronExpression = normalized.CronExpression
 		payload.TimeOfDay = normalized.TimeOfDay
 		payload.DayOfWeek = normalized.DayOfWeek

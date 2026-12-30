@@ -671,6 +671,17 @@ func (repository *Repository) commandAccessTarget(ctx context.Context, tx pgx.Tx
 		}
 		return repository.resolveCommandTarget(ctx, tx, current, "project.view", "PROJECT", projectRef, projectRef)
 	case command.ScheduleInput:
+		if input.Kind == command.SaveScheduleDraft || input.Kind == command.PublishScheduleDraft || input.Kind == command.RestoreSchedule {
+			if payload.ProjectRef == "" || current.authorityProjectID == "" {
+				return "", resolvedAccessTarget{}, errs.ErrForbidden
+			}
+			if input.Kind == command.RestoreSchedule {
+				target := entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "PROJECT", ResourceRef: payload.ProjectRef, ProjectRef: payload.ProjectRef}
+				if err := repository.requireAccess(ctx, tx, current, "project.manage", target); err != nil {
+					return "", resolvedAccessTarget{}, err
+				}
+			}
+		}
 		if input.Kind == command.CreateSchedule {
 			return repository.resolveCommandTarget(ctx, tx, current, "project.manage", "PROJECT", payload.ProjectRef, payload.ProjectRef)
 		}

@@ -519,7 +519,8 @@ func (repository *Repository) applyCommand(ctx context.Context, tx pgx.Tx, scope
 	case command.CreateAttachmentSetDraft, command.AddAttachmentSetItems,
 		command.RemoveAttachmentSetItems, command.FinalizeAttachmentSet:
 		return repository.changeAttachmentSet(ctx, tx, scope, input)
-	case command.CreateSchedule, command.UpdateSchedule, command.SetScheduleEnabled, command.ArchiveSchedule, command.DeleteSchedule:
+	case command.CreateSchedule, command.UpdateSchedule, command.SaveScheduleDraft, command.PublishScheduleDraft, command.RestoreSchedule,
+		command.SetScheduleEnabled, command.ArchiveSchedule, command.DeleteSchedule:
 		return repository.changeSchedule(ctx, tx, scope, input)
 	case command.SubmitProviderRouteRegistration, command.CancelProviderRouteRegistration, command.ApproveProviderRouteRegistration, command.DeclineProviderRouteRegistration:
 		return repository.changeProviderRouteRegistration(ctx, tx, scope, input)

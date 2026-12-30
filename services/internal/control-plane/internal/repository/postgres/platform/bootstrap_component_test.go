@@ -5202,7 +5202,7 @@ func testScheduleLifecycle(t *testing.T, ctx context.Context, repository *Reposi
 		Payload:  command.ScheduleInput{Ref: archiveCandidate.Schedule.Ref},
 	}
 	archived, err := service.Execute(ctx, archiveCommand)
-	if err != nil || archived.Schedule == nil || archived.Schedule.State != "ARCHIVED" || archived.Schedule.Enabled || archived.Schedule.NextRunAt != nil || !reflect.DeepEqual(archived.Schedule.NextActions, []string{"OPEN", "DELETE"}) ||
+	if err != nil || archived.Schedule == nil || archived.Schedule.State != "ARCHIVED" || archived.Schedule.Enabled || archived.Schedule.NextRunAt != nil || !reflect.DeepEqual(archived.Schedule.NextActions, []string{"OPEN", "DELETE", "RESTORE"}) ||
 		!reflect.DeepEqual(archived.Schedule.CurrentRevision, archiveCandidate.Schedule.CurrentRevision) {
 		t.Fatalf("archive schedule: schedule=%#v err=%v", archived.Schedule, err)
 	}

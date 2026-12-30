@@ -8,7 +8,7 @@ INSERT INTO control_plane.schedules(
 ) VALUES (
     $1::uuid, $2, $3::uuid, $4::uuid, $5, $6, $7, $8,
     $9, $10, $11, $12, $13, $14, $15, $16, $17,
-    $18, $19, $20, $21, true, $22, $23::uuid, $24::uuid
+    $18, $19, $20, $21, $25::boolean, CASE WHEN $25::boolean THEN $22::timestamptz ELSE NULL END, $23::uuid, $24::uuid
 )
 RETURNING ref, name, preset, cron_expression, timezone, session_policy,
           notification_policy, lifecycle_state, enabled, version, next_run_at,
