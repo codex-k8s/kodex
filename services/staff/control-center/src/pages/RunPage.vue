@@ -4225,22 +4225,28 @@ onBeforeUnmount(() => {
                     >
                       {{ $t("runs.delivery.stop") }}
                     </button>
-                    <button
+                    <template
                       v-if="pausedRecipients.length && !deliveryAccessRevoked"
-                      type="button"
-                      class="button"
-                      :disabled="
-                        busy ||
-                        workMessages.busy.value ||
-                        checkingAttachments ||
-                        pausedRecipients.every(({ sessionRef }) =>
-                          workspaceFailures.has(sessionRef),
-                        )
-                      "
-                      @click="submitChat('RESUME')"
                     >
-                      {{ $t("runs.delivery.resume") }}
-                    </button>
+                      <span class="run-chat-delivery-notice" role="status">
+                        {{ $t("runs.delivery.pausedNotice") }}
+                      </span>
+                      <button
+                        type="button"
+                        class="button"
+                        :disabled="
+                          busy ||
+                          workMessages.busy.value ||
+                          checkingAttachments ||
+                          pausedRecipients.every(({ sessionRef }) =>
+                            workspaceFailures.has(sessionRef),
+                          )
+                        "
+                        @click="submitChat('RESUME')"
+                      >
+                        {{ $t("runs.delivery.resume") }}
+                      </button>
+                    </template>
                   </template>
                   <template
                     v-if="attachmentStatusKey || canDebug || !fullChat"

@@ -3095,6 +3095,8 @@ const ru = {
       resume: "Возобновить",
       resumeRequest: "Возобновление исполнения",
       paused: "На паузе",
+      pausedNotice:
+        "Сообщения для сессий на паузе будут доставлены после возобновления.",
       cancel: "Отменить доставку",
       retry: "Повторить отправку",
       edit: "Вернуть текст в черновик",
@@ -9755,6 +9757,8 @@ const en = {
       resume: "Resume",
       resumeRequest: "Execution resumed",
       paused: "Paused",
+      pausedNotice:
+        "Messages for paused sessions will be delivered after you resume them.",
       cancel: "Cancel delivery",
       retry: "Retry delivery",
       edit: "Restore message draft",

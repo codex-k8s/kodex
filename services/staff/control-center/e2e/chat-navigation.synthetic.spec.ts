@@ -1957,9 +1957,15 @@ test("Ход работы собирает логическую историю �
     name: "Возобновить",
     exact: true,
   });
+  const pausedNotice = activity.getByText(
+    "Сообщения для сессий на паузе будут доставлены после возобновления.",
+    { exact: true },
+  );
   await expect(resume).toBeVisible();
+  await expect(pausedNotice).toBeVisible();
   await resume.click();
   await expect(resume).toHaveCount(0);
+  await expect(pausedNotice).toHaveCount(0);
   await expect(input).toHaveValue("Черновик выбранной сессии");
   expect(sentMessages.slice(1)).toMatchObject([
     {
