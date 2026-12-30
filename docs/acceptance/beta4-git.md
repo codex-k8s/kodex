@@ -97,3 +97,30 @@ CLI. В запросах отсутствовали заголовки авто�
 Локальные тесты используют подставной ответ владельца интеграции.
 Сквозное создание PR/MR вне теста и передача пакета свыше 32 КиБ —
 NOT RUN. Ограничения сервера описаны в [матрице шлюза](beta4-git-boundary.md).
+
+## Сохранение подключений при обновлении
+
+Миграция `20261230000700_git_workspace` обновляет одну функцию допуска
+на месте. Входное определение закреплено контрольной суммой.
+Старые версии GitHub 6.0–6.6 и GitLab 1.2.1, 2.0.0, 2.1.0 получают
+точные проекции собственных договоров, включая области согласования.
+Проекции для сверки формирует `go run ./cmd/policycompatgen` из
+`libs/go/integrationpackage`. Для новой операции необходимы версия
+подключения с её поддержкой и отдельное назначение сотруднику.
+Существующее назначение не раскрывает новые операции.
+
+Штатная оснастка запускает изолированную PostgreSQL с отдельным портом.
+Для проверки с дополнительной привилегией EXECUTE выполнить оба профиля.
+
+```bash
+KODEX_TEST_POSTGRES_STORAGE=ram scripts/tests/control-plane-postgres-test.sh --git-workspace-upgrade
+KODEX_TEST_POSTGRES_STORAGE=ram scripts/tests/control-plane-postgres-test.sh --git-workspace-backup-upgrade
+KODEX_TEST_POSTGRES_STORAGE=ram scripts/tests/control-plane-postgres-test.sh '^(TestIntegrationGitHubHistoricalAdmissionComponent|TestIntegrationGitLabApprovalPredecessorsComponent|TestPersonalGitHubScopedPolicyComponent|TestPersonalGitLabScopedPolicyComponent|TestManagedGitHubScopeKeepsBoundary)$'
+```
+
+В каждом профиле проверяют неизменность идентификатора функции, владельца,
+списка прав и атрибутов после обновления и повторного запуска. До и после
+сравнивают каталог с независимыми [измерениями PostgreSQL 18.3](../../services/internal/control-plane/internal/repository/postgres/platform/testdata/git_workspace_catalog.json).
+Оба прогона и пробный переход из восстановленной через `pg_restore`
+схемы beta.3 с правами резервирования до `20261230000700` прошли локально.
+Предыдущие миграции и существующие права остаются неизменными.

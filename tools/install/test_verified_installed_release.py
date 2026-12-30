@@ -300,6 +300,8 @@ globalThis.fetch = async (url) => {
             ("images", upgrade.MODEL_CHOICE_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA),
             ("forward", upgrade.MODEL_CHOICE_SCHEMA, upgrade.GITHUB_REVIEW_URL_SCHEMA),
             ("images", upgrade.GITHUB_REVIEW_URL_SCHEMA, upgrade.GITHUB_REVIEW_URL_SCHEMA),
+            ("forward", upgrade.GITHUB_REVIEW_URL_SCHEMA, upgrade.GIT_WORKSPACE_SCHEMA),
+            ("images", upgrade.GIT_WORKSPACE_SCHEMA, upgrade.GIT_WORKSPACE_SCHEMA),
             ("adoption", upgrade.WORKFLOW_FILE_PROVENANCE_SCHEMA, upgrade.WORKFLOW_FILE_PROVENANCE_SCHEMA),
         ):
             with self.subTest(mode=mode):

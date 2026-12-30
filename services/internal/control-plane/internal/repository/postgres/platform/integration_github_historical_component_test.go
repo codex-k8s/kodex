@@ -41,6 +41,7 @@ func TestIntegrationGitHubHistoricalAdmissionComponent(t *testing.T) {
 		{"6.3.0", "72833e586647539dc1b33bbefa80605c22c6847cc7689fe0a626e28d64c55af5"},
 		{"6.4.0", "bd6d504e4fc1d19d5c083f8585115c04ec75852b7879ad19ed54dc41cbe9a1da"},
 		{"6.5.0", "6a404eba08a820759d68b67e44eef1a3750743f6505491428b56e5d979340545"},
+		{"6.6.0", "7c8ccef130d80fb539456b278a8b891b569e4b8cd9858357066bdc75c6e5dbb0"},
 	} {
 		t.Run(historical.version, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
@@ -58,7 +59,7 @@ func TestIntegrationGitHubHistoricalAdmissionComponent(t *testing.T) {
 				t.Fatal(err)
 			}
 			connectionInput := command.ConnectionInput{DefinitionKey: "github", Name: "Historical repository", PublicConfiguration: map[string]any{"owner": "fixture", "repository": "repository"}}
-			if historical.version == "6.5.0" {
+			if historical.version == "6.5.0" || historical.version == "6.6.0" {
 				currentGitHubComponent(t)(r)
 				if err := r.Bootstrap(ctx); err != nil {
 					t.Fatal("bootstrap scoped GitHub repository", err)
@@ -94,21 +95,7 @@ func TestIntegrationGitHubHistoricalAdmissionComponent(t *testing.T) {
 				if err := pool.QueryRow(ctx, "SELECT control_plane.integration_policy_legacy_capabilities('github',$1,$2,$3,$4)", current.Metadata.Version, current.Digest, historical.version, historical.digest).Scan(&raw); err != nil {
 					t.Fatal("read exact historical admission metadata")
 				}
-				var actual []map[string]any
-				expected := make([]map[string]any, 0, len(previous.Spec.Capabilities))
-				for _, capability := range previous.Spec.Capabilities {
-					projection := map[string]any{"key": capability.Key, "name": capability.Name, "operation": capability.Operation, "risk": capability.Risk, "approvalPolicy": capability.ApprovalPolicy, "allowedApprovalPolicies": capability.AllowedApprovalPolicies, "resourceKind": capability.ResourceScope.Kind}
-					if capability.ApprovalScope != nil {
-						projection["approvalScope"] = capability.ApprovalScope
-					}
-					expected = append(expected, projection)
-				}
-				encodedExpected, _ := json.Marshal(expected)
-				var canonicalExpected []map[string]any
-				_ = json.Unmarshal(encodedExpected, &canonicalExpected)
-				if json.Unmarshal(raw, &actual) != nil || !reflect.DeepEqual(actual, canonicalExpected) {
-					t.Fatal("historical SQL admission differs from the immutable package snapshot")
-				}
+				assertGitHistoricalCapabilities(t, raw, previous)
 			}
 			input := query.IntegrationCandidates{Purpose: "GRANT", Context: query.IntegrationCandidateContext{ConnectionRef: connection.Connection.Ref, ProjectRef: project.Project.Ref, RecipientKind: "AGENT", RecipientRef: agent.Ref}, Filter: query.Filter{Page: query.Page{Size: 100}}}
 			candidates, err := service.ListIntegrationGrantCapabilityCandidates(ctx, owner, input)
@@ -152,5 +139,26 @@ func TestIntegrationGitHubHistoricalAdmissionComponent(t *testing.T) {
 				t.Fatal("historical catalog accepted a substituted digest")
 			}
 		})
+	}
+}
+
+// assertGitHistoricalCapabilities compares every SQL grant field, including the complete approval scope, against a frozen provider package.
+// assertGitHistoricalCapabilities сверяет все поля разрешений SQL, включая полную область согласования, с закреплённым пакетом провайдера.
+func assertGitHistoricalCapabilities(t *testing.T, raw []byte, previous integrationpackage.Package) {
+	t.Helper()
+	var actual []map[string]any
+	expected := make([]map[string]any, 0, len(previous.Spec.Capabilities))
+	for _, capability := range previous.Spec.Capabilities {
+		projection := map[string]any{"key": capability.Key, "name": capability.Name, "operation": capability.Operation, "risk": capability.Risk, "approvalPolicy": capability.ApprovalPolicy, "allowedApprovalPolicies": capability.AllowedApprovalPolicies, "resourceKind": capability.ResourceScope.Kind}
+		if capability.ApprovalScope != nil {
+			projection["approvalScope"] = capability.ApprovalScope
+		}
+		expected = append(expected, projection)
+	}
+	encodedExpected, _ := json.Marshal(expected)
+	var canonicalExpected []map[string]any
+	_ = json.Unmarshal(encodedExpected, &canonicalExpected)
+	if json.Unmarshal(raw, &actual) != nil || !reflect.DeepEqual(actual, canonicalExpected) {
+		t.Fatal("historical SQL admission differs from the immutable package snapshot")
 	}
 }
