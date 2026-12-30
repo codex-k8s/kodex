@@ -90,14 +90,24 @@ export function probe(context, run) {
     const exec = (args, input) => execute(["exec", ...(input === undefined ? [] : ["-i"]), pod.name, "-c", "skill-scanner", "--", ...args], input);
     const hash = exec(["sha256sum", configPath]);
     fail(hash.status === 0 && hash.stdout.trim().split(/\s+/)[0] === expected, "ANTIVIRUS_CONFIGURATION_DRIFT");
-    const version = exec(["clamdscan", `--config-file=${configPath}`, "--version"]);
-    fail(version.status === 0 && /^ClamAV [^\r\n]{1,249}\r?\n?$/.test(version.stdout), "ANTIVIRUS_VERSION_UNAVAILABLE");
+    // Готовность Pod уже не доказывает свежесть загруженных сигнатур.
+    const loadedVersion = () => {
+      const version = exec(["clamdscan", `--config-file=${configPath}`, "--version"]);
+      fail(version.status === 0 && /^ClamAV [0-9.]+\/[1-9][0-9]*\/[A-Za-z0-9 :]{20,32}\r?\n?$/.test(version.stdout),
+        "ANTIVIRUS_VERSION_UNAVAILABLE");
+      const stamp = version.stdout.trim().split("/")[2];
+      const age = Math.floor(Date.now() / 1000) - Date.parse(stamp + " UTC") / 1000;
+      fail(age <= 604800 && age >= -86400, "ANTIVIRUS_DATABASE_STALE");
+      return version.stdout.trim();
+    };
+    const engine = loadedVersion();
     const command = ["clamdscan", `--config-file=${configPath}`, "--stream", "--no-summary", "-"];
     const controls = verifyScannerControl(exec(command, "Harmless bounded antivirus control.\n"), exec(command, eicar));
+    fail(loadedVersion() === engine, "ANTIVIRUS_DATABASE_CHANGED");
     const after = get("pod", pod.name);
     fail(isDeepStrictEqual(scannerInstance(after, snapshot.ownerUID), pod), "ANTIVIRUS_INSTANCE_CHANGED");
     results.push({ pod: pod.name, podUID: pod.uid, imageID: pod.imageID,
-      engine: version.stdout.trim(), configurationSHA256: expected, ...controls });
+      engine, configurationSHA256: expected, ...controls });
   }
   // Пока проверялись следующие реплики, могла смениться уже проверенная.
   fail(isDeepStrictEqual(scannerInstances(get, deployment), snapshot), "ANTIVIRUS_INSTANCE_CHANGED");

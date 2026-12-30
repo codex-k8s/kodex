@@ -193,3 +193,19 @@ test("readback fails closed when the predecessor or target changes", () => {
   assert.throws(() => state.run("apply"), /CONFIGMAP_DRIFT/);
   assert.deepEqual(state.writes, ["create","patch"]);
 });
+
+test("Обновление конфигурации сохраняет контроль дочернего clamd и не возвращает probes", () => {
+  const { deployment, config } = fixture();
+  const scanner = deployment.spec.template.spec.containers[1];
+  scanner.command = ["sh", "/etc/kodex-skill-scanner/healthcheck.sh"];
+  scanner.args = ["supervise"];
+  const plan = scannerReleasePlan(deployment, config, data);
+  assert.deepEqual(plan.afterSpec.template.spec.containers[1], scanner);
+  for (const key of ["readinessProbe", "startupProbe", "livenessProbe"]) {
+    scanner[key] = { exec: { command: ["false"] } };
+    assert.throws(() => scannerReleasePlan(deployment, config, data), /SCANNER_CONFIGURATION_BOUNDARY/);
+    delete scanner[key];
+  }
+  scanner.args = [];
+  assert.throws(() => scannerReleasePlan(deployment, config, data), /SCANNER_CONFIGURATION_BOUNDARY/);
+});

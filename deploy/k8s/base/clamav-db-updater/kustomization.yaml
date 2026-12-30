@@ -12,6 +12,7 @@ configMapGenerator:
   - name: clamav-db-updater-config
     files:
       - freshclam.conf
+      - update.sh
   - name: clamav-egress-policy
     files:
       - policy.json

@@ -1278,7 +1278,7 @@ def registered_paths():
     add("deploy/k8s/base", {
         "сборка образа": "image-supply-chain/image-admission.sh",
         "служебный запуск": (
-            "control-plane/skill-scanner/healthcheck.sh image-supply-chain/cleanup.sh "
+            "clamav-db-updater/update.sh control-plane/skill-scanner/healthcheck.sh image-supply-chain/cleanup.sh "
             "image-supply-chain/registry-readiness.sh image-supply-chain/release-artifact-materializer.sh "
             "image-supply-chain/scan-memory-budget.sh platform-state/nats/render-config.sh "
             "platform-state/postgresql/20-bootstrap-passwords.sh "
