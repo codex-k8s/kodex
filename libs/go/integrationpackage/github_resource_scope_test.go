@@ -35,7 +35,7 @@ func TestGitHubScopePackagePinsRepositoryAndApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	definition := definitions["github"]
-	if definition.Metadata.Version != "6.6.0" || len(definition.Spec.Capabilities) != 49 {
+	if definition.Metadata.Version != "6.7.0" || len(definition.Spec.Capabilities) != 52 {
 		t.Fatal("GitHub successor package incomplete")
 	}
 	for _, capability := range definition.Spec.Capabilities {
@@ -64,7 +64,7 @@ func TestGitHubScopePackagePinsRepositoryAndApproval(t *testing.T) {
 		t.Fatal("historical6.4 package changed")
 	}
 	scoped, ok := ResolveShippedRevision(definition, "6.5.0", "6a404eba08a820759d68b67e44eef1a3750743f6505491428b56e5d979340545")
-	if !ok || len(scoped.Spec.Capabilities) != len(definition.Spec.Capabilities) {
+	if !ok || len(scoped.Spec.Capabilities) != 49 {
 		t.Fatal("historical repository scope package changed")
 	}
 	for _, old := range historical.Spec.Capabilities {

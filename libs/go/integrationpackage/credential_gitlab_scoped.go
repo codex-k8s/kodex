@@ -28,7 +28,7 @@ func CredentialResourcePermissionContractForProfile(definitionKey, capabilityKey
 		if risk == "READ" {
 			policy = "NONE"
 		}
-		if risk == "WRITE" && capabilityKey != "github.repository.bundle.publish" {
+		if risk == "WRITE" && capabilityKey != "github.repository.bundle.publish" && capabilityKey != "github.git.push" && capabilityKey != "github.git.propose" {
 			policy = "HUMAN_SCOPED"
 		}
 		return CredentialResourcePermissionContract{Profile: profile, Operation: capabilityKey, ResourceKind: "GITHUB_SCOPE", Risk: risk, ApprovalPolicy: policy, ReadCapabilities: []string{"github.identity.read"}}, true
@@ -53,14 +53,14 @@ func CredentialResourcePermissionContractForProfile(definitionKey, capabilityKey
 // gitLabScopedCapabilityRisk — закрытый operation registry версионированного typed GitLab consumer; неизвестным operations не выдаются personal credential authority.
 func gitLabScopedCapabilityRisk(operation string) string {
 	switch operation {
-	case "gitlab.project.list", "gitlab.repository.search", "gitlab.project.metadata.read", "gitlab.repository.file.read", "gitlab.issue.read", "gitlab.issue.list",
+	case "gitlab.git.fetch", "gitlab.project.list", "gitlab.repository.search", "gitlab.project.metadata.read", "gitlab.repository.file.read", "gitlab.issue.read", "gitlab.issue.list",
 		"gitlab.merge_request.read", "gitlab.merge_request.approval.read", "gitlab.pipeline.read", "gitlab.branch.list", "gitlab.branch.read", "gitlab.commit.list", "gitlab.commit.read", "gitlab.commit.diff",
 		"gitlab.repository.tree.list", "gitlab.issue.note.list", "gitlab.issue.note.read", "gitlab.merge_request.list", "gitlab.merge_request.discussion.list",
 		"gitlab.pipeline.list", "gitlab.job.list", "gitlab.job.read", "gitlab.job.trace.read", "gitlab.merge_request.diff.list":
 		return "READ"
 	case "gitlab.issue.create", "gitlab.issue.update", "gitlab.merge_request.discussion.create", "gitlab.issue.note.create", "gitlab.issue.note.update", "gitlab.merge_request.update":
 		return "WRITE"
-	case "gitlab.branch.create", "gitlab.commit.create", "gitlab.merge_request.create", "gitlab.pipeline.retry", "gitlab.job.retry":
+	case "gitlab.git.push", "gitlab.git.propose", "gitlab.branch.create", "gitlab.commit.create", "gitlab.merge_request.create", "gitlab.pipeline.retry", "gitlab.job.retry":
 		return "SENSITIVE"
 	case "gitlab.branch.delete", "gitlab.issue.note.delete", "gitlab.merge_request.merge", "gitlab.pipeline.cancel", "gitlab.job.cancel":
 		return "DESTRUCTIVE"
