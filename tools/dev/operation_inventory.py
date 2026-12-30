@@ -634,6 +634,8 @@ PROFILES.update({
         "Владелец локальной сессии и допуска к потоку, право занять локальный порт", "/integrations → Подключения → TCP-соединения разрешённого туннеля → Открыть соединение",
         "managed-kubernetes-port-forward.mjs forward → /api/v1/integration-invocations/{invocationRef}/kubernetes-streams/{streamRef}/port-forward-connections",
         "Веб открывает отдельное соединение. Мастер → Вход и сеть → Туннель Kubernetes → Прочитать профиль, открыть порты и остановить", "test_portable_kubernetes.py, test-managed-kubernetes-port-forward-local"),
+    "распознавание изображения": internal("Собрать XLSX из одной рабочей копии по выбору сотрудника",
+        "Разрешённый python3 в текущей рабочей области", "Команда сотрудника → python3 -I -m kodex_ocr → локальный файл", "test_kodex_ocr.py"),
     "запуск сотрудника": internal("Выполнить назначенный ход сотрудника",
         "Идентичность конкретной попытки с выданными правами", "Запуск или продолжение сессии → runtime-controller → agent-runner", "test-agent-runner"),
     "хранение артефактов": internal("Исполнить назначенную очистку артефактов по правилам хранения",
@@ -1331,6 +1333,7 @@ def registered_paths():
             "session-archive/cmd/session-archive/main.go session-archive/cmd/workspace-reader/main.go "
             "session-archive/cmd/workspace-writer/main.go"
         ),
+        "распознавание изображения": "agent-runner/kodex_ocr.py",
         "запуск сотрудника": "agent-runner/cmd/agent-runner/main.go",
         "планировщик": "automation-scheduler/cmd/automation-scheduler/main.go",
         "сборка": (
@@ -1988,7 +1991,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.52.9", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.53.0", "updated: 2026-12-30", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "

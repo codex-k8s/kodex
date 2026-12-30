@@ -93,3 +93,13 @@ PYTHON
 timeout 30s tesseract page.png stdout -l rus+eng --psm 6 > recognized.txt
 grep -Fq '12600' recognized.txt
 grep -Fq 'рублей' recognized.txt
+
+# Утилита вызывается сотрудником через штатную команду Python.
+timeout 35s python3 -I -m kodex_ocr page.png result.xlsx --language rus --layout text
+python3 -I - <<'PYTHON'
+from openpyxl import load_workbook
+book = load_workbook("result.xlsx")
+assert any("12600" in str(cell.value) for cell in book.active["A"])
+assert book["Слова"].max_row > 1
+book.close()
+PYTHON

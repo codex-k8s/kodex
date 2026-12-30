@@ -109,6 +109,8 @@ ENV HOME=/home/kodex \
 	XDG_CONFIG_HOME=/home/kodex/.config \
 	XDG_CACHE_HOME=/home/kodex/.cache
 
+COPY --chmod=0444 services/jobs/agent-runner/kodex_ocr.py /usr/lib/python3/dist-packages/kodex_ocr.py
+
 # Проверка с UID, GID и чистым окружением контейнера команд.
 USER 10002:29000
 
@@ -386,6 +388,8 @@ RUN set -eu; export DEBIAN_FRONTEND=noninteractive; \
         fonts-dejavu-core libreoffice-calc libreoffice-impress libreoffice-writer \
         poppler-utils python3 python3-minimal tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus; \
     rm -rf /var/lib/apt/lists/*
+
+COPY --chmod=0444 services/jobs/agent-runner/kodex_ocr.py /usr/lib/python3/dist-packages/kodex_ocr.py
 
 # Проверка с UID, GID и чистым окружением контейнера команд.
 USER 10002:29000
