@@ -267,7 +267,7 @@ type configurationSourceReader struct {
 // RU: get выполняет один GET внутри выбранного base endpoint, сохраняя escaped path/query и фиксированные auth/accept заголовки без прикладного повтора.
 // It maps closed status failures, closes obtained bodies and rejects empty, oversized or unreadable responses; new work retries belong to the owner.
 // RU: Функция классифицирует статусы, закрывает полученное body и отклоняет пустой, слишком большой либо нечитаемый ответ; новые work-повторы назначает владелец.
-func (reader configurationSourceReader) get(ctx context.Context, client *http.Client, base *url.URL, path string, query url.Values, accept string) ([]byte, error) {
+func (reader configurationSourceReader) get(ctx context.Context, provider string, base *url.URL, path string, query url.Values, accept string) ([]byte, error) {
 	endpoint := *base
 	escaped := strings.TrimSuffix(endpoint.EscapedPath(), "/") + path
 	decoded, err := url.PathUnescape(escaped)
@@ -281,7 +281,16 @@ func (reader configurationSourceReader) get(ctx context.Context, client *http.Cl
 	}
 	request.Header.Set("Authorization", "Bearer "+string(reader.credential))
 	request.Header.Set("Accept", accept)
-	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	var client *http.Client
+	switch provider {
+	case "GITHUB":
+		request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+		client = reader.adapter.githubHTTPClient
+	case "GITLAB":
+		client = reader.adapter.providerHTTPClient
+	default:
+		return nil, sourceResponseInvalid()
+	}
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, sourceFailure(cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_UNAVAILABLE)
@@ -290,6 +299,9 @@ func (reader configurationSourceReader) get(ctx context.Context, client *http.Cl
 		return nil, sourceResponseInvalid()
 	}
 	defer response.Body.Close()
+	if provider == "GITHUB" && githubHTTPRateLimited(response) {
+		return nil, sourceFailure(cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_UNAVAILABLE)
+	}
 	if response.StatusCode != http.StatusOK {
 		return nil, sourceHTTPFailure(response.StatusCode)
 	}

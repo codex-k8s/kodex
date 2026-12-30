@@ -46,6 +46,12 @@ func githubRead[T any](ctx context.Context, capability integrationpackage.Capabi
 // githubRateLimited recognizes HTTP 429 or a 403 with exhausted-rate or Retry-After headers, not every forbidden response.
 // RU: githubRateLimited распознаёт HTTP 429 либо 403 с заголовками исчерпанного лимита или Retry-After, а не любой запрет доступа.
 func githubRateLimited(response *github.Response) bool {
+	return response != nil && githubHTTPRateLimited(response.Response)
+}
+
+// githubHTTPRateLimited applies the same status and header rules to SDK and raw GitHub reads.
+// githubHTTPRateLimited одинаково проверяет статус и заголовки GitHub для SDK и прямого чтения.
+func githubHTTPRateLimited(response *http.Response) bool {
 	return response != nil && (response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusForbidden &&
 		(response.Header.Get("X-RateLimit-Remaining") == "0" || response.Header.Get("Retry-After") != ""))
 }

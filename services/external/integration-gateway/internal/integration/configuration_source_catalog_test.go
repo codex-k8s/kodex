@@ -176,3 +176,33 @@ func TestConfigurationSourcePermissionFailures(t *testing.T) {
 		}
 	}
 }
+
+// TestConfigurationSourceGitHubRateLimit checks that throttling during a file read remains
+// retryable by the owner while a plain 403 stops the attempt without exposing any content.
+// TestConfigurationSourceGitHubRateLimit проверяет, что после ограничения частоты при чтении
+// файла владелец может повторить запрос, а обычный запрет завершает попытку без выдачи данных.
+func TestConfigurationSourceGitHubRateLimit(t *testing.T) {
+	adapter := testAdapter(t)
+	for _, test := range []struct {
+		header, value string
+		want          cp.ManagedConfigurationSourceFailure
+	}{
+		{"X-RateLimit-Remaining", "0", cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_UNAVAILABLE},
+		{"Retry-After", "90", cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_UNAVAILABLE},
+		{"X-RateLimit-Remaining", "7", cp.ManagedConfigurationSourceFailure_MANAGED_CONFIGURATION_SOURCE_FAILURE_ACCESS_DENIED},
+	} {
+		var calls atomic.Int32
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			w.Header().Set(test.header, test.value)
+			http.Error(w, "file unavailable", http.StatusForbidden)
+		}))
+		adapter.githubBaseURL, adapter.githubHTTPClient = mustParseURL(t, server.URL+"/"), server.Client()
+		reader := configurationSourceReader{adapter: adapter, credential: []byte("fixture")}
+		result, err := reader.readGitHub(t.Context(), map[string]string{"owner": "acme", "repository": "repo"}, &cp.ManagedConfigurationSourceWork{RefName: strings.Repeat("a", 40)})
+		server.Close()
+		if err == nil || ConfigurationSourceFailure(err) != test.want || calls.Load() != 1 || len(result.Content) != 0 {
+			t.Errorf("GitHub source %s=%s: got %v after %d requests, want %v", test.header, test.value, ConfigurationSourceFailure(err), calls.Load(), test.want)
+		}
+	}
+}
