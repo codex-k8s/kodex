@@ -1,0 +1,187 @@
+syntax = "proto3";
+
+package controlplane.v1;
+
+import "controlplane/v1/control_plane.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1;controlplanev1";
+
+// Методы разделены между шлюзом, сборщиком, проверяющим и исполнителем продвижения.
+// Полномочия и исходные версии разрешает владелец, по полям запроса права не выдаются.
+service ApplicationReleaseService {
+  rpc RegisterApplicationSource(RegisterApplicationSourceRequest) returns (RegisterApplicationSourceResponse);
+  rpc ReadApplicationRelease(ReadApplicationReleaseRequest) returns (ReadApplicationReleaseResponse);
+  rpc ClaimApplicationBuild(ClaimApplicationBuildRequest) returns (ClaimApplicationBuildResponse);
+  rpc RenewApplicationBuild(RenewApplicationBuildRequest) returns (RenewApplicationBuildResponse);
+  rpc CompleteApplicationBuild(CompleteApplicationBuildRequest) returns (CompleteApplicationBuildResponse);
+  rpc ClaimApplicationAdmission(ClaimApplicationAdmissionRequest) returns (ClaimApplicationAdmissionResponse);
+  rpc RenewApplicationAdmission(RenewApplicationAdmissionRequest) returns (RenewApplicationAdmissionResponse);
+  rpc CompleteApplicationAdmission(CompleteApplicationAdmissionRequest) returns (CompleteApplicationAdmissionResponse);
+  rpc ClaimApplicationPromotion(ClaimApplicationPromotionRequest) returns (ClaimApplicationPromotionResponse);
+  rpc AuthorizeApplicationPromotion(AuthorizeApplicationPromotionRequest) returns (AuthorizeApplicationPromotionResponse);
+  rpc CompleteApplicationPromotion(CompleteApplicationPromotionRequest) returns (CompleteApplicationPromotionResponse);
+}
+
+// Квитанция не содержит аренды, адреса подключения, исходников и учётных данных.
+message ApplicationReleaseReceipt {
+  string release_ref = 1;
+  int64 version = 2;
+  string state = 3;
+  string target_ref = 4;
+  string repository = 5;
+  string merged_sha = 6;
+  string tree_sha = 7;
+  string source_sha256 = 8;
+  string recipe_sha256 = 9;
+  string input_sha256 = 10;
+  string platform = 11;
+  string manifest_digest = 12;
+  string provenance_sha256 = 13;
+  string sbom_sha256 = 14;
+  string vulnerability_sha256 = 15;
+  string signature_sha256 = 16;
+  string admission_sha256 = 17;
+  string admission_manifest_digest = 18;
+  string promoted_reference = 19;
+  string promotion_readback_sha256 = 20;
+  string safe_error_code = 21;
+}
+
+message RegisterApplicationSourceRequest {
+  MutationContext mutation = 1;
+  SSHComposeLeaseBinding binding = 2;
+  // До 2 МиБ. Канонический снимок полного дерева принятого commit.
+  bytes source_bundle = 3;
+}
+message RegisterApplicationSourceResponse {
+  ApplicationReleaseReceipt receipt = 1;
+}
+
+message ReadApplicationReleaseRequest {
+  // Выпуск выбирается по закреплённому вызову, без свободной ссылки.
+  SSHComposeLeaseBinding binding = 1;
+}
+message ReadApplicationReleaseResponse {
+  ApplicationReleaseReceipt receipt = 1;
+  // Только для действующего согласованного deploy. При чтении статуса отсутствует.
+  google.protobuf.Timestamp transfer_expires_at = 2;
+}
+
+// Поколение и fence действуют только для одного этапа одной попытки.
+message ApplicationReleaseAttempt {
+  string release_ref = 1;
+  int64 version = 2;
+  int64 attempt = 3;
+  string input_sha256 = 4;
+  string workload_instance = 5;
+  WorkLease lease = 6;
+}
+
+// Данные для исполнения ограничены текущим этапом. Секреты registry не передаются.
+message ApplicationReleaseWork {
+  ApplicationReleaseAttempt attempt = 1;
+  ApplicationReleaseReceipt receipt = 2;
+  string staging_reference = 3;
+  string destination_repository = 4;
+  string builder_image = 5;
+  int64 policy_revision = 6;
+  string policy_sha256 = 7;
+}
+
+message ClaimApplicationBuildRequest {
+  string workload_instance = 1;
+  string request_id = 2;
+}
+message ClaimApplicationBuildResponse {
+  ApplicationReleaseWork work = 1;
+  bytes source_bundle = 2;
+}
+
+message RenewApplicationBuildRequest {
+  ApplicationReleaseAttempt attempt = 1;
+}
+message RenewApplicationBuildResponse {
+  WorkLease lease = 1;
+}
+
+message CompleteApplicationBuildRequest {
+  MutationContext mutation = 1;
+  ApplicationReleaseAttempt attempt = 2;
+  // SUCCEEDED, FAILED, REJECTED или UNKNOWN.
+  string outcome = 3;
+  string safe_error_code = 4;
+  string manifest_digest = 5;
+  string provenance_sha256 = 6;
+}
+message CompleteApplicationBuildResponse {
+  ApplicationReleaseReceipt receipt = 1;
+}
+
+message ClaimApplicationAdmissionRequest {
+  string workload_instance = 1;
+  string request_id = 2;
+}
+message ClaimApplicationAdmissionResponse {
+  ApplicationReleaseWork work = 1;
+}
+
+message RenewApplicationAdmissionRequest {
+  ApplicationReleaseAttempt attempt = 1;
+}
+message RenewApplicationAdmissionResponse {
+  WorkLease lease = 1;
+}
+
+message CompleteApplicationAdmissionRequest {
+  MutationContext mutation = 1;
+  ApplicationReleaseAttempt attempt = 2;
+  // SUCCEEDED, FAILED, REJECTED или UNKNOWN.
+  string outcome = 3;
+  string safe_error_code = 4;
+  string manifest_digest = 5;
+  string provenance_sha256 = 6;
+  string sbom_sha256 = 7;
+  string vulnerability_sha256 = 8;
+  string policy_sha256 = 9;
+  int64 policy_revision = 10;
+  string signature_identity = 11;
+  string signature_sha256 = 12;
+  string admission_sha256 = 13;
+  string admission_manifest_digest = 14;
+  bytes signed_receipt = 15;
+}
+message CompleteApplicationAdmissionResponse {
+  ApplicationReleaseReceipt receipt = 1;
+}
+
+message ClaimApplicationPromotionRequest {
+  string workload_instance = 1;
+  string request_id = 2;
+}
+message ClaimApplicationPromotionResponse {
+  ApplicationReleaseWork work = 1;
+}
+
+message AuthorizeApplicationPromotionRequest {
+  MutationContext mutation = 1;
+  ApplicationReleaseAttempt attempt = 2;
+  string manifest_digest = 3;
+}
+message AuthorizeApplicationPromotionResponse {
+  ApplicationReleaseAttempt authorized_attempt = 1;
+}
+
+message CompleteApplicationPromotionRequest {
+  MutationContext mutation = 1;
+  ApplicationReleaseAttempt attempt = 2;
+  // SUCCEEDED, FAILED, REJECTED или UNKNOWN.
+  string outcome = 3;
+  string safe_error_code = 4;
+  string manifest_digest = 5;
+  string promoted_reference = 6;
+  string promotion_readback_sha256 = 7;
+}
+message CompleteApplicationPromotionResponse {
+  ApplicationReleaseReceipt receipt = 1;
+}

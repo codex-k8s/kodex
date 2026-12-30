@@ -16,6 +16,17 @@ export const searchAndRouteAuthorityTransition = 'SEARCH_AND_ROUTE_DECISIONS_125
 export const routeDecisionAuthorityTransition = 'PROVIDER_ROUTE_DECISION_126_127';
 export const workflowAuthorityTransition = 'WORKFLOWS_131_132';
 const workflowOperations = new Set([
+  'platform.application-releases.source.register',
+  'platform.application-releases.receipt.read',
+  'platform.application-releases.build.claim',
+  'platform.application-releases.build.renew',
+  'platform.application-releases.build.complete',
+  'platform.application-releases.admission.claim',
+  'platform.application-releases.admission.renew',
+  'platform.application-releases.admission.complete',
+  'platform.application-releases.promotion.claim',
+  'platform.application-releases.promotion.authorize',
+  'platform.application-releases.promotion.complete',
   'platform.workflow-deliveries.work.claim',
   'platform.workflow-deliveries.work.begin',
   'platform.workflow-deliveries.work.complete',
@@ -56,7 +67,7 @@ const catalogSources = {
   129: {sha256:'a7677b38aaca37e3b90e9fbf00c58140c8ec36b7088098b63d09980fe208e7f3'},
   130: {sha256:'c88725cc506ae4ee285eee041130faf3c0fb6c79bb5716eccccb0774a1225d59'},
   131: {sha256:'f48b922a64597a5530852d00c046922317077c773bf18ae953a25afb1fb58b3b'},
-  132: {sha256:'dfad5f56927618e250d2228abc6ef5763bc8cf6a124e99135908554ebdddb5b2', path:catalogPath},
+  132: {sha256:'468ed3955ea6fe70b9feadd06fd943abaa8093f9c4164345a35dccf2eeba1d1e', path:catalogPath},
 };
 const transitions = {
   [workflowAuthorityTransition]: {predecessor:131, desired:132},

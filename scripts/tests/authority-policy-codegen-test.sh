@@ -864,15 +864,30 @@ workflow_candidate="$temporary_directory/authority-policy-132.json"
     --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
 )
 jq -e --slurpfile predecessor "$rooms_candidate" '
-  ["platform.workflow-deliveries.work.begin", "platform.workflow-deliveries.work.claim", "platform.workflow-deliveries.work.complete"] as $ids |
+  {
+    "platform.application-releases.source.register":["integration-gateway", "REQUIRED"],
+    "platform.application-releases.receipt.read":["integration-gateway", "FORBIDDEN"],
+    "platform.application-releases.build.claim":["role-image-builder", "FORBIDDEN"],
+    "platform.application-releases.build.renew":["role-image-builder", "FORBIDDEN"],
+    "platform.application-releases.build.complete":["role-image-builder", "REQUIRED"],
+    "platform.application-releases.admission.claim":["image-admission", "FORBIDDEN"],
+    "platform.application-releases.admission.renew":["image-admission", "FORBIDDEN"],
+    "platform.application-releases.admission.complete":["image-admission", "REQUIRED"],
+    "platform.application-releases.promotion.claim":["image-promotion", "FORBIDDEN"],
+    "platform.application-releases.promotion.authorize":["image-promotion", "REQUIRED"],
+    "platform.application-releases.promotion.complete":["image-promotion", "REQUIRED"],
+    "platform.workflow-deliveries.work.claim":["integration-gateway", "FORBIDDEN"],
+    "platform.workflow-deliveries.work.begin":["integration-gateway", "FORBIDDEN"],
+    "platform.workflow-deliveries.work.complete":["integration-gateway", "REQUIRED"]
+  } as $expected | ($expected|keys) as $ids |
   .policy_revision == 132 and
   ([.policy.operation_bindings[] | select(.operation_id as $id | $ids | index($id))] as $new |
    ($new|map(.operation_id)|sort) == ($ids|sort) and all($new[];
-     .caller_workload_id == "integration-gateway" and .target_workload_id == "control-plane" and
-     .authority_proof_producer_id == "control-plane.integration-gateway" and .permission == .operation_id and
+     .caller_workload_id == $expected[.operation_id][0] and .target_workload_id == "control-plane" and
+     .authority_proof_producer_id == ("control-plane." + .caller_workload_id) and .permission == .operation_id and
      .authority_sources == ["DOMAIN_STATE"] and .project_required == false and
      .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"FORBIDDEN",version:"FORBIDDEN",attempt:"FORBIDDEN",
-       idempotency:(if .operation_id == "platform.workflow-deliveries.work.complete" then "REQUIRED" else "FORBIDDEN" end)})) and
+       idempotency:$expected[.operation_id][1]})) and
   ((.policy_revision = 131 |
     .policy.operation_bindings |= map(select(.operation_id as $id | $ids | index($id) == null)) |
     .policy.authority_proof_producers[].allowed_operation_ids -= $ids) == $predecessor[0])

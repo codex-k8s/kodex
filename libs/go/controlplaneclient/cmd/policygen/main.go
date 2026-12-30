@@ -219,8 +219,18 @@ func main() {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
+	builderOperations := controlplaneclient.RoleImageBuilderOperations()
+	admissionOperations := controlplaneclient.ImageAdmissionOperations()
+	promotionOperations := controlplaneclient.ImagePromotionOperations()
 	integrationOperations := controlplaneclient.IntegrationGatewayOperations()
 	if *policyRevision < workflowPolicyRevision {
+		for _, operations := range []map[string]string{integrationOperations, builderOperations, admissionOperations, promotionOperations} {
+			for operationID := range operations {
+				if strings.HasPrefix(operationID, "platform.application-releases.") {
+					delete(operations, operationID)
+				}
+			}
+		}
 		delete(integrationOperations, "platform.workflow-deliveries.work.claim")
 		delete(integrationOperations, "platform.workflow-deliveries.work.begin")
 		delete(integrationOperations, "platform.workflow-deliveries.work.complete")
@@ -340,11 +350,11 @@ func main() {
 		worker("integration-gateway", "control-plane.integration-gateway", integrationOperations),
 		worker("interaction-gateway", "control-plane.interaction-gateway", controlplaneclient.InteractionGatewayOperations()),
 		worker("email-bridge", "control-plane.email-bridge", controlplaneclient.EmailBridgeOperations()),
-		worker("role-image-builder", "control-plane.role-image-builder", controlplaneclient.RoleImageBuilderOperations()),
-		worker("image-admission", "control-plane.image-admission", controlplaneclient.ImageAdmissionOperations()),
+		worker("role-image-builder", "control-plane.role-image-builder", builderOperations),
+		worker("image-admission", "control-plane.image-admission", admissionOperations),
 		// Controller owner reads реализованы только в trusted-cluster. Запись
 		// signed producer без protected identity/key delivery не выдаёт права.
-		worker("image-promotion", "control-plane.image-promotion", controlplaneclient.ImagePromotionOperations()),
+		worker("image-promotion", "control-plane.image-promotion", promotionOperations),
 		worker("secret-broker", "control-plane.secret-broker", controlplaneclient.SecretBrokerOperations()),
 		managedKubernetesBrokerProfile(),
 		targetedWorker("integration-gateway", "secret-broker.managed-ssh", controlplaneclient.SSHIdentityBrokerOperations(), secretBrokerID, secretBrokerPeer, secretBrokerAudience, secretBrokerTLS),
@@ -595,6 +605,16 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 	}
 	if operationID == "platform.command.provider-accounts.queued-work.cancel" || operationID == "platform.command.provider-accounts.concurrency.set" {
 		return requestProfile{Mode: mode, Resource: "REQUIRED", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
+	}
+	if strings.HasPrefix(operationID, "platform.application-releases.") {
+		idempotency := "FORBIDDEN"
+		switch operationID {
+		case "platform.application-releases.source.register", "platform.application-releases.build.complete",
+			"platform.application-releases.admission.complete", "platform.application-releases.promotion.authorize",
+			"platform.application-releases.promotion.complete":
+			idempotency = "REQUIRED"
+		}
+		return requestProfile{Mode: mode, Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: idempotency}
 	}
 	if operationID == "platform.workflow-deliveries.work.complete" {
 		return requestProfile{Mode: mode, Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}

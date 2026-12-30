@@ -78,6 +78,61 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.application-releases.admission.claim",
+      "source_binding_sha256": "ccab1e59324dffbbac2760713e5b2d246335ccd46ffbb166cf9b45d8a2ec6cb0",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.application-releases.admission.complete",
+      "source_binding_sha256": "48f3a043c97941d6650f0287289e5c547ed9107453675e562bbd48797829ca23",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.application-releases.admission.renew",
+      "source_binding_sha256": "2bdde0dea89ee61aa07d015a49bebe86b9e6ee7cb981f21f6e2a65f78f04b210",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.application-releases.build.claim",
+      "source_binding_sha256": "551739573380e35359a8a5a5c1e36d6636af8f80a7f5177512f627708b172f63",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.application-releases.build.complete",
+      "source_binding_sha256": "ea5dba1055814a307390d72a0194bdb261bfb85ecb773d551b2f792053766658",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.application-releases.build.renew",
+      "source_binding_sha256": "d787deca3090da003797be1d6daea09e15be1cfcb16b51f1f7bc406167e9881e",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.application-releases.promotion.authorize",
+      "source_binding_sha256": "0b2dbd07b12a3c3c62053190bfda17ede4b41bcb1206da789501a9aaf3d54c5b",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.application-releases.promotion.claim",
+      "source_binding_sha256": "52938c90aef58c5a4f819b315b84ea0282da786735b9141093b1021e37ccf6c1",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.application-releases.promotion.complete",
+      "source_binding_sha256": "d2c9b86e32a30f0747555d9e32595c3d6492c5d029f20a62a411764d2dd9ff00",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.application-releases.receipt.read",
+      "source_binding_sha256": "f2382e84a19365956c83cf2c186a2405cc39814208e22a2567b22dd7c7d6f0f5",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.application-releases.source.register",
+      "source_binding_sha256": "c4b59bb78a6e14c4fa7b4cbf663c9bc16ab050e63e03694d693d7841fc0f14f9",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
       "operation_id": "platform.artifacts.kubernetes-capture.finalize",
       "source_binding_sha256": "2d1fe1a02d1a8115a3b477fac3439b4e071091463b2ce97666dd62a24c0abab3",
       "actor_mode": "SERVICE_OWNER_RESOLVED"

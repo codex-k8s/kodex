@@ -117,6 +117,7 @@ type Client struct {
 	ConfigurationSources    controlplanev1.ManagedConfigurationSourceWorkServiceClient
 	ConfigurationWriteBacks controlplanev1.ManagedConfigurationGitWriteBackWorkServiceClient
 	RepositoryBundles       controlplanev1.RepositoryBundlePublicationServiceClient
+	ApplicationReleases     controlplanev1.ApplicationReleaseServiceClient
 	WorkflowDeliveries      controlplanev1.WorkflowDeliveryServiceClient
 	SessionArchive          controlplanev1.SessionArchiveWorkServiceClient
 	WorkspaceVolumes        controlplanev1.WorkspaceVolumeWorkServiceClient
@@ -246,6 +247,7 @@ func (client *Client) bindServices(protected *grpc.ClientConn) {
 	client.ConfigurationSources = controlplanev1.NewManagedConfigurationSourceWorkServiceClient(protected)
 	client.ConfigurationWriteBacks = controlplanev1.NewManagedConfigurationGitWriteBackWorkServiceClient(protected)
 	client.RepositoryBundles = controlplanev1.NewRepositoryBundlePublicationServiceClient(protected)
+	client.ApplicationReleases = controlplanev1.NewApplicationReleaseServiceClient(protected)
 	client.WorkflowDeliveries = controlplanev1.NewWorkflowDeliveryServiceClient(protected)
 	client.SessionArchive = controlplanev1.NewSessionArchiveWorkServiceClient(protected)
 	client.WorkspaceVolumes = controlplanev1.NewWorkspaceVolumeWorkServiceClient(protected)

@@ -798,11 +798,14 @@ func RuntimeOperations() map[string]string {
 // RoleImageBuilderOperations регистрирует защищённые методы сборки образа без полномочий admission и promotion.
 func RoleImageBuilderOperations() map[string]string {
 	return map[string]string{
-		"platform.role-images.builds.claim":    controlplanev1.RoleImageService_ClaimImageBuild_FullMethodName,
-		"platform.role-images.builds.renew":    controlplanev1.RoleImageService_RenewImageBuild_FullMethodName,
-		"platform.role-images.builds.progress": controlplanev1.RoleImageService_ReportImageBuildProgress_FullMethodName,
-		"platform.role-images.builds.complete": controlplanev1.RoleImageService_CompleteImageBuild_FullMethodName,
-		"platform.role-images.builds.fail":     controlplanev1.RoleImageService_FailImageBuild_FullMethodName,
+		"platform.application-releases.build.claim":    controlplanev1.ApplicationReleaseService_ClaimApplicationBuild_FullMethodName,
+		"platform.application-releases.build.renew":    controlplanev1.ApplicationReleaseService_RenewApplicationBuild_FullMethodName,
+		"platform.application-releases.build.complete": controlplanev1.ApplicationReleaseService_CompleteApplicationBuild_FullMethodName,
+		"platform.role-images.builds.claim":            controlplanev1.RoleImageService_ClaimImageBuild_FullMethodName,
+		"platform.role-images.builds.renew":            controlplanev1.RoleImageService_RenewImageBuild_FullMethodName,
+		"platform.role-images.builds.progress":         controlplanev1.RoleImageService_ReportImageBuildProgress_FullMethodName,
+		"platform.role-images.builds.complete":         controlplanev1.RoleImageService_CompleteImageBuild_FullMethodName,
+		"platform.role-images.builds.fail":             controlplanev1.RoleImageService_FailImageBuild_FullMethodName,
 	}
 }
 
@@ -810,11 +813,14 @@ func RoleImageBuilderOperations() map[string]string {
 // ImageAdmissionOperations регистрирует методы проверки evidence отдельно от сборки и promotion.
 func ImageAdmissionOperations() map[string]string {
 	return map[string]string{
-		"platform.role-images.admission.claim":        controlplanev1.RoleImageService_ClaimImageAdmission_FullMethodName,
-		"platform.role-images.admission.record":       controlplanev1.RoleImageService_RecordImageAdmission_FullMethodName,
-		"platform.role-images.admission.fail":         controlplanev1.RoleImageService_FailImageAdmission_FullMethodName,
-		"platform.role-images.admission.expire":       controlplanev1.RoleImageService_ExpireImageAdmissionClaim_FullMethodName,
-		"platform.role-images.admission.terminal.get": controlplanev1.RoleImageService_GetImageAdmissionTerminal_FullMethodName,
+		"platform.application-releases.admission.claim":    controlplanev1.ApplicationReleaseService_ClaimApplicationAdmission_FullMethodName,
+		"platform.application-releases.admission.renew":    controlplanev1.ApplicationReleaseService_RenewApplicationAdmission_FullMethodName,
+		"platform.application-releases.admission.complete": controlplanev1.ApplicationReleaseService_CompleteApplicationAdmission_FullMethodName,
+		"platform.role-images.admission.claim":             controlplanev1.RoleImageService_ClaimImageAdmission_FullMethodName,
+		"platform.role-images.admission.record":            controlplanev1.RoleImageService_RecordImageAdmission_FullMethodName,
+		"platform.role-images.admission.fail":              controlplanev1.RoleImageService_FailImageAdmission_FullMethodName,
+		"platform.role-images.admission.expire":            controlplanev1.RoleImageService_ExpireImageAdmissionClaim_FullMethodName,
+		"platform.role-images.admission.terminal.get":      controlplanev1.RoleImageService_GetImageAdmissionTerminal_FullMethodName,
 	}
 }
 
@@ -822,9 +828,12 @@ func ImageAdmissionOperations() map[string]string {
 // ImagePromotionOperations регистрирует RPC claim, авторизации и завершения promotion допущенного неизменяемого образа.
 func ImagePromotionOperations() map[string]string {
 	return map[string]string{
-		"platform.role-images.promotion.claim":     controlplanev1.RoleImageService_ClaimImagePromotion_FullMethodName,
-		"platform.role-images.promotion.authorize": controlplanev1.RoleImageService_AuthorizeImagePromotion_FullMethodName,
-		"platform.role-images.promotion.complete":  controlplanev1.RoleImageService_CompleteImagePromotion_FullMethodName,
+		"platform.application-releases.promotion.claim":     controlplanev1.ApplicationReleaseService_ClaimApplicationPromotion_FullMethodName,
+		"platform.application-releases.promotion.authorize": controlplanev1.ApplicationReleaseService_AuthorizeApplicationPromotion_FullMethodName,
+		"platform.application-releases.promotion.complete":  controlplanev1.ApplicationReleaseService_CompleteApplicationPromotion_FullMethodName,
+		"platform.role-images.promotion.claim":              controlplanev1.RoleImageService_ClaimImagePromotion_FullMethodName,
+		"platform.role-images.promotion.authorize":          controlplanev1.RoleImageService_AuthorizeImagePromotion_FullMethodName,
+		"platform.role-images.promotion.complete":           controlplanev1.RoleImageService_CompleteImagePromotion_FullMethodName,
 	}
 }
 
@@ -882,6 +891,8 @@ func IntegrationGatewayOperations() map[string]string {
 		"platform.personal-integration-tests.claim":       controlplanev1.PersonalIntegrationCredentialService_ClaimPersonalIntegrationCredentialTests_FullMethodName,
 		"platform.personal-integration-tests.begin":       controlplanev1.PersonalIntegrationCredentialService_BeginPersonalIntegrationCredentialProbe_FullMethodName,
 		"platform.personal-integration-tests.complete":    controlplanev1.PersonalIntegrationCredentialService_CompletePersonalIntegrationCredentialTest_FullMethodName,
+		"platform.application-releases.source.register":   controlplanev1.ApplicationReleaseService_RegisterApplicationSource_FullMethodName,
+		"platform.application-releases.receipt.read":      controlplanev1.ApplicationReleaseService_ReadApplicationRelease_FullMethodName,
 		"platform.workflow-deliveries.work.claim":         controlplanev1.WorkflowDeliveryService_ClaimWorkflowDeliveries_FullMethodName,
 		"platform.workflow-deliveries.work.begin":         controlplanev1.WorkflowDeliveryService_BeginWorkflowDelivery_FullMethodName,
 		"platform.workflow-deliveries.work.complete":      controlplanev1.WorkflowDeliveryService_CompleteWorkflowDelivery_FullMethodName,
