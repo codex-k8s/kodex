@@ -569,6 +569,15 @@ func standaloneTurnLimit(fallback time.Duration, seconds *int64) time.Duration {
 // trackPod сохраняет единый срок запуска во время ожидания квоты, создания и наблюдения.
 // До успешного допуска отсутствие Pod ожидаемо. Потеря ответа Create не даёт права на повтор.
 func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.RunnerInput, done <-chan struct{}, warmExecution bool, confirmedUntil time.Time, startupDeadline time.Time, waitingPod func(context.Context) error) {
+	if !warmExecution && input.WorkspaceStorage != nil && runtime.manager != nil {
+		defer func() {
+			select {
+			case <-done:
+				runtime.reconcileCompletedWorkspace(parent, input)
+			default:
+			}
+		}()
+	}
 	defer func() { <-runtime.capacity }()
 	turnLimit := standaloneTurnLimit(runtime.config.ExecutionTimeout, input.EnvironmentPolicy.Resources.TurnSeconds)
 	execution, cancel := input.BoundExecutionDeadline(parent, turnLimit)

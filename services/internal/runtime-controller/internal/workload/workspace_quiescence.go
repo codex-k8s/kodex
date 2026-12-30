@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
@@ -94,9 +95,39 @@ func (manager *Manager) PendingWorkspaceQuiescence(ctx context.Context) ([]Works
 	}
 	manager.workspaceObservationContinue = tickets.Continue
 	manager.workspaceObservationMu.Unlock()
+	return manager.inspectWorkspaceTickets(ctx, tickets.Items), nil
+}
+
+// CompletedWorkspaceQuiescence checks only the tracked ticket, without advancing the recovery cursor.
+// A missing ticket ends the optimization. A missing Pod still requires a committed owner receipt.
+// CompletedWorkspaceQuiescence проверяет только билет завершившегося хода, сохраняя курсор общего обхода.
+// Без билета ускоренный опрос прекращается. Отсутствие Pod по-прежнему требует квитанции владельца.
+func (manager *Manager) CompletedWorkspaceQuiescence(ctx context.Context, tracked runtimecontract.RunnerInput) ([]WorkspaceQuiescenceObservation, bool) {
+	ticket, err := manager.client.CoreV1().Secrets(manager.config.RuntimeNamespace).Get(ctx, ticketName(tracked.LeaseRef), metav1.GetOptions{})
+	if err != nil {
+		return nil, false
+	}
+	values := manager.inspectWorkspaceTickets(ctx, []corev1.Secret{*ticket})
+	if len(values) == 0 {
+		return nil, true
+	}
+	value := values[0]
+	input := value.Input
+	if input.LeaseRef != tracked.LeaseRef || input.LeaseGeneration != tracked.LeaseGeneration || input.LeaseFence != tracked.LeaseFence || input.InputDigest != tracked.InputDigest || input.ExecutionBindingDigest != tracked.ExecutionBindingDigest || input.RuntimeRevisionDigest != tracked.RuntimeRevisionDigest || tracked.WorkspaceStorage == nil || !reflect.DeepEqual(input.WorkspaceStorage, tracked.WorkspaceStorage) {
+		return nil, false
+	}
+	if value.StopRemaining || value.UnboundStop != nil || value.BlockReason != "" && value.BlockReason != "POD_MISSING" {
+		return nil, true
+	}
+	return values, true
+}
+
+// inspectWorkspaceTickets uses the same immutable ownership and terminal evidence checks for both lookup paths.
+// inspectWorkspaceTickets одинаково проверяет неизменяемые данные владельца и доказательства остановки при обоих способах поиска.
+func (manager *Manager) inspectWorkspaceTickets(ctx context.Context, tickets []corev1.Secret) []WorkspaceQuiescenceObservation {
 	var result []WorkspaceQuiescenceObservation
-	for index := range tickets.Items {
-		ticket := &tickets.Items[index]
+	for index := range tickets {
+		ticket := &tickets[index]
 		if ticket.Annotations[workspaceStorageProfileAnnotation] != runtimecontract.WorkspaceStorageProfile || ticket.Immutable == nil || !*ticket.Immutable {
 			continue
 		}
@@ -171,7 +202,7 @@ func (manager *Manager) PendingWorkspaceQuiescence(ctx context.Context) ([]Works
 		}
 		result = append(result, value)
 	}
-	return result, nil
+	return result
 }
 
 // ObserveWorkspaceQuiescence verifies the positive record against all current owned terminal containers and PVC.
