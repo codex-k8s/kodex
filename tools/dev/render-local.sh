@@ -1334,6 +1334,7 @@ raw = Path(sys.argv[1]).read_text()
 allowed = set()
 if sys.argv[2]:
     # Только endpoints проверенного каталога допустимы; остальные placeholders нет.
+    sys.path.insert(0, str(Path(sys.argv[3]) / 'tools/install'))
     spec = importlib.util.spec_from_file_location('model_provider', Path(sys.argv[3]) / 'tools/install/model-provider.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
