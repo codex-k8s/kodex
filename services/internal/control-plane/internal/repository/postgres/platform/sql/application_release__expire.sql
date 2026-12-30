@@ -1,4 +1,4 @@
--- name: application_release__expire :execrows
+-- name: application_release__expire :exec
 -- Без повторного исполнения. Возможный внешний эффект сохраняется для последующей сверки.
 WITH expired AS (
   SELECT id FROM control_plane.integration_invocations

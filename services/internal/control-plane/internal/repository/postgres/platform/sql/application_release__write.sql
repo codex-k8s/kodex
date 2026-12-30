@@ -1,4 +1,4 @@
--- name: application_release__write :execrows
+-- name: application_release__write :exec
 UPDATE control_plane.integration_invocations
 SET application_state=@state, application_version=application_version+1, application_generation=@generation::bigint,
     application_lease=@lease::jsonb, application_deadline=@deadline::timestamptz, application_evidence=@evidence::jsonb,
