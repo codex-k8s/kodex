@@ -246,6 +246,21 @@ for (const [status, payload, failure] of [
   }, {body: {stream: true}, handle: async () => new Response(null, {status: 204})});
 });
 
+test("имя функции до аргументов отмечает прогресс, но не попадает в измерения", async () => {
+  for (const name of ["", "private_function"]) {
+    const event = {choices: [{delta: {tool_calls: [{index: 0, function: {name}}]}}]};
+    const body = `data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`;
+    await fixture("CHAT_COMPLETIONS", async () => new Response(body, {
+      headers: {"content-type": "text/event-stream"},
+    }), async (request, reports) => {
+      assert.equal(await (await request()).text(), body);
+      assert.equal(reports.length, 1);
+      assert.equal(Number.isInteger(reports[0].ttft_ms), name !== "");
+      assert.doesNotMatch(JSON.stringify(reports), /private_function/);
+    });
+  }
+});
+
 // Провайдер с интервалами меньше простоя. Даже исправное соединение
 // прерывается по общему времени, а служебный пакет не продлевает прогресс.
 const reasoning = 'data: {"choices":[{"delta":{"reasoning_content":"private_reasoning"}}]}\n\n';

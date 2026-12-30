@@ -2348,7 +2348,7 @@ const ru = {
     modelFirstDeltaSeconds: "Ожидание первого фрагмента",
     modelIdleSeconds: "Пауза между фрагментами",
     modelTimeoutsHelp:
-      "По умолчанию на запрос отводится 900 с, на первый фрагмент — 180 с, на паузу между фрагментами — 120 с. Учитываются текст, рассуждения и аргументы инструментов. Служебные сообщения не продлевают ожидание. Все сроки ограничены оставшимся временем запроса и хода.",
+      "По умолчанию на запрос отводится 900 с, на первый фрагмент — 180 с, на паузу между фрагментами — 120 с. Учитываются текст, рассуждения и аргументы инструментов. В Chat Completions учитывается и имя функции. Служебные сообщения не продлевают ожидание. Все сроки ограничены оставшимся временем запроса и хода.",
     toolSeconds: "Вызов инструмента MCP",
     commandSeconds: "Команда в рабочей области",
     stopSeconds: "Запрос остановки",
@@ -9182,7 +9182,7 @@ const en = {
     modelFirstDeltaSeconds: "Wait for the first fragment",
     modelIdleSeconds: "Pause between fragments",
     modelTimeoutsHelp:
-      "Defaults allow 900 s per request, 180 s for the first fragment and 120 s between fragments. Text, reasoning and tool arguments count as progress. Keepalives do not extend the wait. The remaining request and turn time cap each wait.",
+      "Defaults allow 900 s per request, 180 s for the first fragment and 120 s between fragments. Text, reasoning and tool arguments count as progress. Chat Completions also counts a function name. Keepalives do not extend the wait. The remaining request and turn time cap each wait.",
     toolSeconds: "MCP tool call",
     commandSeconds: "Workspace command",
     stopSeconds: "Stop request",
