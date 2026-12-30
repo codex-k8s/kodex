@@ -15,6 +15,7 @@ import {
   accessSubjectOptions,
 } from "@/features/access/entity-pickers";
 import {
+  accessScopeKinds,
   emptyBindingDraft,
   scopeToDraft,
   toBindingInput,
@@ -119,18 +120,33 @@ const rolePermissions = computed(() =>
   ),
 );
 const unavailablePermissionKeys = computed(() => {
-  const available = new Set(
-    props.permissions.map((permission) => permission.key),
-  );
-  return (
-    selectedVersion.value?.permissionKeys.filter(
-      (key) => !available.has(key),
-    ) ?? []
+  const version = selectedVersion.value;
+  if (!version) return [];
+  return version.permissionKeys.filter(
+    (key) =>
+      !props.permissions.some(
+        (permission) =>
+          permission.key === key &&
+          version.allowedScopes.every((scope) =>
+            permission.allowedScopes.includes(scope),
+          ),
+      ),
   );
 });
 const permissionRegistryComplete = computed(
-  () => unavailablePermissionKeys.value.length === 0,
+  () =>
+    Boolean(selectedVersion.value?.permissionKeys.length) &&
+    unavailablePermissionKeys.value.length === 0,
 );
+const creatingInProject = computed(() =>
+  Boolean(props.defaultProjectRef && !props.binding),
+);
+const bindingScopes = computed(() => {
+  const scopes = selectedVersion.value?.allowedScopes ?? accessScopeKinds;
+  return creatingInProject.value
+    ? scopes.filter((scope) => scope !== "ORGANIZATION")
+    : scopes;
+});
 const allowedResourceKinds = computed(() => [
   ...new Set(
     rolePermissions.value.flatMap((permission) => permission.resourceKinds),
@@ -148,7 +164,7 @@ const valid = computed(
     !needsOwner.value &&
     permissionRegistryComplete.value &&
     validScope(form.scope) &&
-    selectedVersion.value?.allowedScopes.includes(form.scope.kind) &&
+    bindingScopes.value.includes(form.scope.kind) &&
     (!form.validFrom || !form.validUntil || form.validFrom < form.validUntil),
 );
 
@@ -209,28 +225,53 @@ function loadSubjects(
   );
 }
 
-function loadRoles(
+async function loadRoles(
   query: string,
   cursor: string | undefined,
   signal: AbortSignal,
   pageSize?: number,
 ): Promise<AsyncEntityOptionPage> {
-  return accessRoleOptions(
+  const page = await accessRoleOptions(
     (role) => roleVersionOption(role.currentVersion, role.kind),
     query,
     cursor,
     signal,
-    pageSize,
+    Math.max(pageSize ?? 0, 20),
     (items) =>
       items.forEach((item) => roleRows.set(item.currentVersion.ref, item)),
   );
+  if (creatingInProject.value) {
+    // Курсор задаёт сервер. Меняем только порядок строк уже полученной страницы.
+    const projectRole = (item: AsyncEntityOption) =>
+      Number(
+        roleRows
+          .get(item.ref)
+          ?.currentVersion.allowedScopes.includes("PROJECT"),
+      );
+    page.items.sort((a, b) => projectRole(b) - projectRole(a));
+  }
+  return page;
 }
 
 function roleVersionOption(
   version: AccessRoleVersion,
   kind?: AccessRoleKind,
 ): AsyncEntityOption {
-  return accessRoleOption(version, version.ref, kind, i18n.t, locale.value);
+  const option = accessRoleOption(
+    version,
+    version.ref,
+    kind,
+    i18n.t,
+    locale.value,
+  );
+  if (
+    creatingInProject.value &&
+    version.allowedScopes.every((scope) => scope === "ORGANIZATION")
+  ) {
+    option.disabled = true;
+    option.disabledReason = i18n.t("access.bindingEditor.organizationOnly");
+  }
+  return option;
 }
 
 watch(
@@ -345,7 +386,7 @@ watch(
           :agents="agents"
           :workflows="workflows"
           :integrations="integrations"
-          :allowed-scopes="selectedVersion?.allowedScopes"
+          :allowed-scopes="bindingScopes"
           :allowed-resource-kinds="allowedResourceKinds"
           :busy="busy"
           @load-project-resources="emit('load-project-resources', $event)"

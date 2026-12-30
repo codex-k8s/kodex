@@ -4722,8 +4722,9 @@ const ru = {
       operationCount: "Типизированных операций: {count}",
       routeApprovalOwner:
         "Только владелец может назначить роль с правом одобрять маршруты провайдеров. Выберите другую роль или обратитесь к владельцу.",
+      organizationOnly: "Назначается в разделе доступа к организации.",
       permissionRegistryUnavailable:
-        "Эта версия роли содержит устаревшие полномочия. Выпустите новую версию роли без них либо выберите другую актуальную роль. Существующее назначение не изменено.",
+        "Эта версия роли содержит устаревшие или несовместимые с областью полномочия. Выпустите новую версию роли без них либо выберите другую актуальную роль. Существующее назначение не изменено.",
       create: "Создать привязку",
     },
     effective: {
@@ -11371,8 +11372,9 @@ const en = {
       operationCount: "Typed operations: {count}",
       routeApprovalOwner:
         "Only the owner can assign a role that allows provider route approval. Choose a different role or contact the owner.",
+      organizationOnly: "Assign this role in organization access.",
       permissionRegistryUnavailable:
-        "This role version contains obsolete permissions. Publish a new role version without them or select another current role. The existing binding has not changed.",
+        "This role version contains obsolete or incompatible permissions. Publish a new role version without them or select another current role. The existing binding has not changed.",
       create: "Create binding",
     },
     effective: {

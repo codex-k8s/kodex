@@ -1604,6 +1604,11 @@ export const serverTokenTranslations = {
     "System role initial setup",
   ],
   SYSTEM_ROLE_MEMBER: ["Участник", "Member"],
+  SYSTEM_ROLE_PROJECT_MEMBER: ["Участник проекта", "Project member"],
+  SYSTEM_ROLE_PROJECT_MEMBER_DESCRIPTION: [
+    "Просмотр выбранного проекта без прав на управление",
+    "View the selected project without management permissions",
+  ],
   SYSTEM_ROLE_OPERATOR: ["Оператор", "Operator"],
   SYSTEM_ROLE_OWNER: ["Владелец", "Owner"],
   WEB_ONLY_CORE_SUMMARY: [
