@@ -796,8 +796,9 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			// without a persistent workspace or attachments.
 			// Каждая аренда прямого чата требует действующего права запуска, включая первую
 			// без постоянного рабочего каталога и вложений.
-			if candidate.runID == candidate.rootRunID && candidate.projectID != "" && candidate.source == "CONTROL_CENTER" &&
-				candidate.workflowRef == "" && candidate.stableKey == "" {
+			directChat := candidate.runID == candidate.rootRunID && candidate.projectID != "" && candidate.source == "CONTROL_CENTER" &&
+				candidate.workflowRef == "" && candidate.stableKey == ""
+			if directChat {
 				initiator := scope
 				initiator.actorRef = candidate.initiatorRef
 				if err := repository.requireAccess(ctx, tx, initiator, "agent.launch", entity.AccessScope{
@@ -830,18 +831,37 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 				return commandOutcome{}, err
 			}
 			eligibilityStage = "runtime_catalog"
-			configuration, _, err := readRuntimeCatalogConfiguration(ctx, tx, scope.organizationID, candidate.agentRef, candidate.runtimeConfigID)
+			configID := candidate.runtimeConfigID
+			if directChat {
+				// После блокировки сотрудника читаем актуальную публикацию. Если она успела
+				// смениться после выборки, следующий вызов заново проверит весь маршрут.
+				configID = ""
+			}
+			configuration, _, err := readRuntimeCatalogConfiguration(ctx, tx, scope.organizationID, candidate.agentRef, configID)
 			if err != nil {
 				return commandOutcome{}, err
+			}
+			if directChat && configuration.Ref != candidate.runtimeConfigRef {
+				return commandOutcome{}, nil
 			}
 			eligibilityStage = "session_catalog"
 			verifiedCandidate, retainedPolicy, err := checkedSessionModelCatalog(ctx, tx, scope.organizationID, candidate.sessionID, candidate.providerAccountRef, configuration, candidate.configOverlay)
 			if err != nil {
 				return commandOutcome{}, err
 			}
-			provider, model, _ := configuredModelRoute(configuration, verifiedCandidate)
+			provider, model, profile := configuredModelRoute(configuration, verifiedCandidate)
 			if model != candidate.model || provider != candidate.provider {
 				return commandOutcome{}, errs.ErrConflict
+			}
+			if directChat && manualRouteAllowed(verifiedCandidate) {
+				var accountID string
+				err := tx.QueryRow(ctx, queryManualAccount, scope.organizationID, verifiedCandidate.AccountRef, provider, profile).Scan(&accountID)
+				if errors.Is(err, pgx.ErrNoRows) || err == nil && accountID != candidate.providerAccountID {
+					return commandOutcome{}, errs.ErrConflict
+				}
+				if err != nil {
+					return commandOutcome{}, errs.ErrUnavailable
+				}
 			}
 			if retainedPolicy != nil {
 				candidate.providerPolicyID, candidate.providerPolicyRef, candidate.providerPolicyVersion, candidate.providerPolicyDigest = retainedPolicy.PolicyID, retainedPolicy.PolicyRef, retainedPolicy.PolicyVersion, retainedPolicy.PolicyDigest
