@@ -11,6 +11,7 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5"
+	"slices"
 	"testing"
 	"time"
 )
@@ -164,6 +165,13 @@ func testIntegrationGrantRevocation(t *testing.T, ctx context.Context, repositor
 	if matches != 1 {
 		t.Fatalf("selected agent received %d read grants", matches)
 	}
+	filter := query.Filter{Query: "synthetic.journal.read"}
+	assigned, err := service.GetAgentEffectiveCapabilities(ctx, owner, agent.Ref, "", "", filter)
+	if err != nil || assigned.Total != 1 || len(assigned.Items) != 1 || !assigned.Items[0].Requested || !assigned.Items[0].Grantable ||
+		assigned.Items[0].ConnectionRef != connection.Ref || assigned.Items[0].GrantRef == "" {
+		t.Fatalf("assigned read projection: count=%d err=%v", assigned.Total, err)
+	}
+	testUnavailableAssignedGrant(t, ctx, repository, owner, project.Ref, agent.Ref, assigned.Items[0])
 	foreign := actor
 	foreign.AuthorityTenant = "90000000-0000-4000-8000-000000000099"
 	foreignReplay := grant
@@ -191,6 +199,24 @@ func testIntegrationGrantRevocation(t *testing.T, ctx context.Context, repositor
 	if _, err := service.Execute(ctx, command.Command{Kind: command.ChangeIntegrationGrant, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "selector-cleanup-grant", ExpectedVersion: &fresh.Version}, Payload: command.IntegrationGrantInput{ApprovalPolicy: "NONE", ConnectionRef: connection.Ref, AgentRef: agent.Ref, CapabilityKey: "synthetic.journal.read", Enabled: false}}); err != nil {
 		t.Fatal(err)
 	}
+	history, err := service.GetIntegrationConnection(ctx, owner, connection.Ref)
+	if err != nil || !slices.ContainsFunc(history.Grants, func(grant entity.IntegrationGrant) bool {
+		return grant.Ref == assigned.Items[0].GrantRef && !grant.Enabled && grant.Version == assigned.Items[0].GrantVersion+1
+	}) {
+		t.Fatalf("connection lost the revoked read grant: %v", err)
+	}
+	candidates, err := service.ListIntegrationGrantCapabilityCandidates(ctx, owner, query.IntegrationCandidates{
+		Purpose: "GRANT", Context: query.IntegrationCandidateContext{ConnectionRef: connection.Ref, ProjectRef: project.Ref, RecipientKind: "AGENT", RecipientRef: agent.Ref},
+	})
+	if err != nil || !slices.ContainsFunc(candidates.Items, func(item entity.IntegrationCapabilityCandidate) bool {
+		return item.Capability.Key == filter.Query && item.Grantable && item.Pins.ConnectionVersion == history.Version
+	}) {
+		t.Fatalf("revoked read is no longer grantable through the management catalog: %v", err)
+	}
+	revoked, err := service.GetAgentEffectiveCapabilities(ctx, owner, agent.Ref, "", "", filter)
+	if err != nil || revoked.Total != 0 || len(revoked.Items) != 0 {
+		t.Fatalf("revoked read still projected on agent: count=%d err=%v", revoked.Total, err)
+	}
 	unavailable, err := service.Execute(ctx, command.Command{Kind: command.CreateConnection, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "selector-unavailable"}, Payload: command.ConnectionInput{DefinitionKey: "synthetic", Name: "Selector unavailable connection", PublicConfiguration: map[string]any{"journal": "selector-unavailable"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -210,6 +236,29 @@ func testIntegrationGrantRevocation(t *testing.T, ctx context.Context, repositor
 		t.Fatalf("unavailable grant candidate: count=%d error_nil=%t", projection.Total, err == nil)
 	}
 	testIntegrationCandidatePlanModes(t, ctx, repository, owner, unavailable.Connection.Name)
+}
+
+// testUnavailableAssignedGrant disables only the connection in a rolled-back transaction. The
+// enabled grant must retain its assignment and management diagnostics without runtime eligibility.
+// testUnavailableAssignedGrant отключает только подключение в откатываемой транзакции. Действующее
+// разрешение сохраняет назначение и признак управления, оставаясь недоступным для выполнения.
+func testUnavailableAssignedGrant(t *testing.T, ctx context.Context, repository *Repository, owner value.Principal, projectRef, agentRef string, assigned entity.EffectiveCapability) {
+	t.Helper()
+	current, tx := openComponentScopeTransaction(t, ctx, repository, owner)
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE control_plane.integration_connections SET enabled=false,version=version+1 WHERE organization_id=$1::uuid AND ref=$2`, current.organizationID, assigned.ConnectionRef); err != nil {
+		t.Fatal(err)
+	}
+	authority, err := repository.capabilityAuthority(ctx, tx, current, projectRef, agentRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := repository.effectiveIntegrationCapabilities(ctx, tx, current, authority, agentRef, true, nil, false)
+	if err != nil || !slices.ContainsFunc(items, func(item entity.EffectiveCapability) bool {
+		return item.GrantRef == assigned.GrantRef && item.Requested && item.Grantable && !item.Effective && item.Reason == capabilityGrantUnavailable
+	}) {
+		t.Fatalf("temporary connection outage lost assignment diagnostics: %v", err)
+	}
 }
 
 // testIntegrationGrantWorkflow checks workflow recipient grants and immutable publication pins do

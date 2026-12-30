@@ -42,13 +42,12 @@ var queryEffectiveCapabilitiesAgent string
 //go:embed sql/effective_capabilities_workflow.sql
 var queryEffectiveCapabilitiesWorkflow string
 
-// queryEffectiveCapabilitiesGrants Embeds up to 4097 agent-target grants with current
-// connection/definition pins, adapter route/readiness and approval policy, projecting an
-// eligibility boolean. It returns metadata for explanation; the caller still validates
-// package/actor/runtime boundaries.
-// queryEffectiveCapabilitiesGrants Встраивает до 4097 разрешений цели-агента с текущими привязками
-// соединения и пакета, маршрутом и готовностью адаптера, правилом одобрения и boolean пригодности.
-// Возвращает метаданные объяснения; пакет, субъект и runtime проверяются вызывающим.
+// queryEffectiveCapabilitiesGrants selects up to 4097 enabled agent grants. Revocations belong
+// to connection history and do not consume the limit. Connection readiness, package pins and
+// approval policy affect eligibility without removing a current assignment from diagnostics.
+// queryEffectiveCapabilitiesGrants выбирает до 4097 действующих разрешений сотрудника. Отозванные
+// остаются в истории подключения и не расходуют лимит. Готовность подключения, привязки пакета
+// и политика согласования влияют на доступность, сохраняя действующее назначение в диагностике.
 //
 //go:embed sql/effective_capabilities_grants.sql
 var queryEffectiveCapabilitiesGrants string
