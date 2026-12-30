@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
+import { revealChatRow } from "./reveal-chat-row";
 import { useChatSelection } from "./selection";
 import {
   Check,
@@ -44,35 +45,7 @@ watch(
   [active, row],
   ([selected, element], _old, cleanup) => {
     if (!selected || !element) return;
-    const tree = element.closest(".chat-navigation");
-    const panel = element.closest(".sidebar");
-    if (!tree || !panel) return;
-    // Ветки выше выбранного чата загружаются независимо и меняют его положение.
-    // После первого действия пользователя оставляем прокрутку под его управлением.
-    const input = new AbortController();
-    const observer = new ResizeObserver(() => {
-      // При откреплении открытого чата выбор переходит к строке под
-      // сотрудником. Соседнее закрепление с фокусом должно остаться видно.
-      const focused = document.activeElement?.closest(".chat-nav-row");
-      if (focused && focused !== element && tree.contains(focused)) {
-        stop();
-        return;
-      }
-      element.scrollIntoView({ block: "nearest", inline: "nearest" });
-    });
-    const stop = () => {
-      observer.disconnect();
-      input.abort();
-    };
-    for (const event of ["wheel", "touchstart", "pointerdown", "keydown"]) {
-      panel.addEventListener(event, stop, {
-        passive: true,
-        signal: input.signal,
-      });
-    }
-    observer.observe(tree);
-    observer.observe(panel);
-    cleanup(stop);
+    cleanup(revealChatRow(element));
   },
   { flush: "post" },
 );
