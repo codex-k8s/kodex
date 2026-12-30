@@ -10,6 +10,7 @@ import (
 	"io"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -168,12 +169,28 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 	if _, err := service.GetExecutionFileManifest(ctx, manifestActor, projectFiles, query.Page{Size: 100}); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatal("exception manager acquired undeclared project file access", completionOutcomeClass(err))
 	}
+	activity := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{
+		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation",
+		CallerWorkload: "runtime-controller", Operation: "platform.runtime.tool-call.record",
+	}, "runtime-controller")
+	f.exceptionFileTool(activity, projectFiles, "project", runtimecontract.FileToolManifest, errs.ErrForbidden)
+	otherCatalog := execution
+	otherCatalog.CatalogRef = "vfc_unrelatedcatalog"
+	f.exceptionFileTool(activity, otherCatalog, "unrelated", runtimecontract.FileToolSearch, errs.ErrForbidden)
+	finishManifest := f.exceptionFileTool(activity, execution, "manifest", runtimecontract.FileToolManifest, nil)
 	page, err := service.GetExecutionFileManifest(ctx, manifestActor, execution, query.Page{Size: 100})
 	if err != nil || page.Total != 2 || len(page.Items) != 2 || page.Next != "" {
 		t.Fatalf("manager catalog does not contain exactly source and dependency files: outcome=%s total=%d items=%d next=%t", completionOutcomeClass(err), page.Total, len(page.Items), page.Next != "")
 	}
+	finishManifest()
+	finishSearch := f.exceptionFileTool(activity, execution, "search", runtimecontract.FileToolSearch, nil)
+	found, err := service.SearchExecutionFiles(ctx, runtimeFilesTestPrincipal(t, ctx, repository, "search"), execution, "b.md", query.Page{Size: 20})
+	if err != nil || len(found.Items) != 1 || found.Items[0].Name != "b.md" || found.Items[0].Revision != 1 {
+		t.Fatal("exception discovery did not return the exact submitted file", completionOutcomeClass(err))
+	}
+	finishSearch()
 	metadataActor := runtimeFilesTestPrincipal(t, ctx, repository, "metadata")
-	for _, file := range page.Items {
+	for index, file := range page.Items {
 		if file.Name != "a.md" && file.Name != "b.md" {
 			t.Fatal("manager received an unrelated file")
 		}
@@ -191,6 +208,7 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 			t.Fatal("manager exact preview bytes changed", completionOutcomeClass(err))
 		}
 		reader := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.artifact.read"}, "runtime-controller")
+		finishRead := f.exceptionFileTool(activity, execution, "read"+strconv.Itoa(index), runtimecontract.FileToolRead, nil)
 		download, err := service.ReadExecutionArtifact(ctx, reader, execution.LeaseRef, execution.Fence, execution.Generation, file.ArtifactRef)
 		if err != nil {
 			t.Fatal("manager source bytes denied", completionOutcomeClass(err))
@@ -200,6 +218,7 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 		if readErr != nil || closeErr != nil || !bytes.Equal(body, expected) {
 			t.Fatal("manager source bytes changed")
 		}
+		finishRead()
 		forged := exact
 		forged.Revision++
 		if _, err := service.GetExecutionFileMetadata(ctx, metadataActor, execution, forged); !errors.Is(err, errs.ErrNotFound) {
@@ -245,6 +264,7 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 		if _, err := service.GetExecutionFileManifest(ctx, manifestActor, execution, query.Page{Size: 100}); !errors.Is(err, errs.ErrNotFound) {
 			t.Fatal("expired manager lease retained file access", completionOutcomeClass(err))
 		}
+		f.exceptionFileTool(activity, execution, "expired", runtimecontract.FileToolManifest, errs.ErrForbidden)
 		if pending := f.claims("context-reclaim-before-native-stop"); len(pending) != 0 {
 			t.Fatal("expired manager was replaced before native writer reconciliation")
 		}
@@ -266,6 +286,7 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 		lease, execution = fresh[0], freshCatalog
 	} else if mode == "invalid-manager-complete" {
 		f.complete("context-manager-finished", lease, "", false)
+		f.exceptionFileTool(activity, execution, "complete", runtimecontract.FileToolManifest, errs.ErrForbidden)
 		if _, err := service.GetExecutionFileManifest(ctx, manifestActor, execution, query.Page{Size: 100}); !errors.Is(err, errs.ErrNotFound) {
 			t.Fatal("completed manager retained file access", completionOutcomeClass(err))
 		}
@@ -275,6 +296,7 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 		t.Fatal("read context root for cancellation")
 	}
 	f.execute(command.CancelRun, "context-cancel", &current.Version, command.RunCommandInput{RunRef: root.Ref})
+	f.exceptionFileTool(activity, execution, "cancel", runtimecontract.FileToolManifest, errs.ErrForbidden)
 	if _, err := service.GetExecutionFileManifest(ctx, manifestActor, execution, query.Page{Size: 100}); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatal("cancelled manager retained file access", completionOutcomeClass(err))
 	}
@@ -372,4 +394,40 @@ func workflowExceptionAdvanceRevision(t *testing.T, f *workflowRecoveryRegressio
 		t.Fatal("native revision apply did not produce one distinct receipt")
 	}
 	f.complete("context-revision-finished", lease, "", false)
+}
+
+// exceptionFileTool requires the same admission as a callback before it may read a file.
+// Its completion records the final projection for the same lease and immutable catalog.
+// exceptionFileTool проверяет допуск вызова до чтения файла так же, как обработчик раннера.
+// Возвращённая функция регистрирует завершение для той же аренды и неизменяемого каталога.
+func (f *workflowRecoveryRegression) exceptionFileTool(activity value.Principal, execution query.ExecutionFileContext, label, tool string, denied error) func() {
+	f.t.Helper()
+	input := command.RunToolCallInput{
+		LeaseRef: execution.LeaseRef, Fence: execution.Fence, Generation: execution.Generation,
+		CallRef: "tcl_exception" + label, Tool: tool, GrantRef: execution.CatalogRef,
+		SafeParameters: map[string]any{"purpose": execution.Purpose}, State: "RUNNING", Revision: 1,
+	}
+	record := func() {
+		f.t.Helper()
+		result, err := f.service.Execute(f.ctx, command.Command{
+			Kind: command.RecordRunToolCall, Principal: activity, Payload: input,
+			Mutation: value.Mutation{IdempotencyKey: "exception-file-" + label + "-" + input.State},
+		})
+		if denied != nil {
+			if !errors.Is(err, denied) {
+				f.t.Fatalf("unexpected exception file admission for %s: %s", label, completionOutcomeClass(err))
+			}
+			return
+		}
+		if err != nil || result.Event == nil || result.Event.ToolCall == nil || result.Event.ToolCall.GrantRef != input.GrantRef ||
+			result.Event.ToolCall.State != input.State || result.Event.ToolCall.Tool != tool {
+			f.t.Fatalf("exception file projection %s %s failed: %s", label, input.State, completionOutcomeClass(err))
+		}
+	}
+	record()
+	return func() {
+		f.t.Helper()
+		input.State, input.Revision, input.DurationMS, input.SafeResult = "SUCCEEDED", 2, 1, tool+":completed"
+		record()
+	}
 }
