@@ -899,7 +899,23 @@ func (adapter *Adapter) createGitHubIssue(ctx context.Context, client *github.Cl
 		body += "\n\n"
 	}
 	body += marker
-	if existing, err := findGitHubIssueByMarker(ctx, client, owner, repository, capability, marker, input.Title, body); err != nil {
+	expected := client.BaseURL.JoinPath("repos", owner, repository).String()
+	match := func(issue *github.Issue) (bool, bool) {
+		if issue.GetID() < 1 || issue.GetNumber() < 1 || issue.GetRepositoryURL() != expected || issue.GetTitle() == "" {
+			return true, false
+		}
+		if !strings.Contains(issue.GetBody(), marker) {
+			return false, false
+		}
+		return true, !issue.IsPullRequest() && issue.GetTitle() == input.Title && issue.GetBody() == body &&
+			githubMarkerAuthor(ctx, client, capability, issue.GetUser())
+	}
+	find := func() (*github.Issue, error) {
+		return uniqueGitHubMarker(ctx, capability, func(page int) ([]*github.Issue, *github.Response, error) {
+			return client.Issues.ListByRepo(ctx, owner, repository, &github.IssueListByRepoOptions{State: "all", ListOptions: github.ListOptions{Page: page, PerPage: 100}})
+		}, match)
+	}
+	if existing, err := find(); err != nil {
 		return Result{}, err
 	} else if existing != nil {
 		return githubIssueResult(existing, request, false)
@@ -907,11 +923,14 @@ func (adapter *Adapter) createGitHubIssue(ctx context.Context, client *github.Cl
 	issue, response, err := client.Issues.Create(ctx, owner, repository, &github.IssueRequest{Title: github.Ptr(input.Title), Body: github.Ptr(body)})
 	if mutationErr := githubMutationError(response, err); mutationErr != nil {
 		if IsUnknownOutcome(mutationErr) {
-			if reconciled, reconcileErr := findGitHubIssueByMarker(ctx, client, owner, repository, capability, marker, input.Title, body); reconcileErr == nil && reconciled != nil {
+			if reconciled, reconcileErr := find(); reconcileErr == nil && reconciled != nil {
 				return githubIssueResult(reconciled, request, false)
 			}
 		}
 		return Result{}, mutationErr
+	}
+	if _, exact := match(issue); !exact {
+		return Result{}, &UnknownOutcomeError{}
 	}
 	return githubIssueResult(issue, request, false)
 }

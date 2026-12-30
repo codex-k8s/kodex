@@ -74,10 +74,10 @@ func githubMutationError(response *github.Response, err error) error {
 }
 
 // uniqueGitHubMarker inspects every bounded page before accepting one exact match.
-// A conflicting marker or an interrupted scan after a match cannot authorize a second write.
+// Only a valid unrelated item may be skipped. An incomplete row or conflicting marker blocks any write.
 // uniqueGitHubMarker просматривает все страницы в пределах бюджета до подтверждения единственной записи.
-// Спорная метка или прерванное после совпадения чтение не разрешает вторую запись.
-func uniqueGitHubMarker[T any](ctx context.Context, capability integrationpackage.Capability, list func(int) ([]*T, *github.Response, error), match func(*T) (present, exact bool)) (*T, error) {
+// Пропускаем только корректную постороннюю запись. Неполная строка или спорная метка блокирует запись.
+func uniqueGitHubMarker[T any](ctx context.Context, capability integrationpackage.Capability, list func(int) ([]*T, *github.Response, error), match func(*T) (relevant, exact bool)) (*T, error) {
 	var found *T
 	for page := 1; page <= 100; page++ {
 		var next int
@@ -103,8 +103,8 @@ func uniqueGitHubMarker[T any](ctx context.Context, capability integrationpackag
 			if item == nil {
 				return nil, &UnknownOutcomeError{}
 			}
-			present, exact := match(item)
-			if !present {
+			relevant, exact := match(item)
+			if !relevant {
 				continue
 			}
 			if !exact || found != nil {
@@ -132,21 +132,6 @@ func githubMarkerAuthor(ctx context.Context, client *github.Client, capability i
 	}
 	identity, err := readGitHubScopedIdentity(ctx, client, capability)
 	return err == nil && user.GetID() == identity.ID
-}
-
-// findGitHubIssueByMarker binds the complete proposal to the repository, actor and exact title.
-// findGitHubIssueByMarker связывает полный текст предложения с репозиторием, автором и точным заголовком.
-func findGitHubIssueByMarker(ctx context.Context, client *github.Client, owner, repository string, capability integrationpackage.Capability, marker, title, body string) (*github.Issue, error) {
-	expected := client.BaseURL.JoinPath("repos", owner, repository).String()
-	return uniqueGitHubMarker(ctx, capability, func(page int) ([]*github.Issue, *github.Response, error) {
-		return client.Issues.ListByRepo(ctx, owner, repository, &github.IssueListByRepoOptions{State: "all", ListOptions: github.ListOptions{Page: page, PerPage: 100}})
-	}, func(issue *github.Issue) (bool, bool) {
-		if !strings.Contains(issue.GetBody(), marker) {
-			return false, false
-		}
-		return true, !issue.IsPullRequest() && issue.GetID() > 0 && issue.GetNumber() > 0 && issue.GetRepositoryURL() == expected && issue.GetTitle() == title &&
-			issue.GetBody() == body && githubMarkerAuthor(ctx, client, capability, issue.GetUser())
-	})
 }
 
 // githubIssueMatchesUpdate accepts only a non-pull-request issue matching every requested nonempty field; omitted fields remain unconstrained.
@@ -259,15 +244,19 @@ func (adapter *Adapter) createGitHubIssueComment(ctx context.Context, client *gi
 	marker := "<!-- kodex-effect:" + request.EffectKey + " -->"
 	body := input.Body + "\n\n" + marker
 	expected := client.BaseURL.JoinPath("repos", owner, repository, "issues", strconv.Itoa(input.Number)).String()
+	match := func(comment *github.IssueComment) (bool, bool) {
+		if comment.GetID() < 1 || comment.GetIssueURL() != expected || comment.GetBody() == "" {
+			return true, false
+		}
+		if !strings.Contains(comment.GetBody(), marker) {
+			return false, false
+		}
+		return true, comment.GetBody() == body && githubMarkerAuthor(ctx, client, capability, comment.GetUser())
+	}
 	find := func() (*github.IssueComment, error) {
 		return uniqueGitHubMarker(ctx, capability, func(page int) ([]*github.IssueComment, *github.Response, error) {
 			return client.Issues.ListComments(ctx, owner, repository, input.Number, &github.IssueListCommentsOptions{ListOptions: github.ListOptions{Page: page, PerPage: 100}})
-		}, func(comment *github.IssueComment) (bool, bool) {
-			if !strings.Contains(comment.GetBody(), marker) {
-				return false, false
-			}
-			return true, comment.GetID() > 0 && comment.GetIssueURL() == expected && comment.GetBody() == body && githubMarkerAuthor(ctx, client, capability, comment.GetUser())
-		})
+		}, match)
 	}
 	comment, err := find()
 	if err != nil {
@@ -285,10 +274,9 @@ func (adapter *Adapter) createGitHubIssueComment(ctx context.Context, client *gi
 			if err != nil {
 				return Result{}, err
 			}
+		} else if _, exact := match(comment); !exact {
+			return Result{}, &UnknownOutcomeError{}
 		}
-	}
-	if comment.GetID() < 1 {
-		return Result{}, &SafeError{Code: "INTEGRATION_RESPONSE_INVALID"}
 	}
 	numberKey := "issue_number"
 	if wantsPull {

@@ -54,6 +54,31 @@ func (f *pdlcGitHub) serve(r *http.Request) (*http.Response, error) {
 		return value
 	}
 	repo := map[string]any{"id": 17, "name": "repo", "full_name": "acme/repo", "owner": map[string]any{"id": 9, "login": "acme", "type": "Organization"}, "permissions": map[string]bool{"pull": true, "push": f.push}}
+	alter := func(item map[string]any, fault string) {
+		if fault == "foreign-actor" {
+			item["user"] = map[string]any{"id": 999}
+		}
+		if fault == "foreign-scope" {
+			item["issue_url"] = "https://api.github.com/repos/acme/repo/issues/9"
+			item["repository_url"] = "https://api.github.com/repos/acme/other"
+		}
+		if fault == "edited" {
+			item["body"] = "Other text\n" + item["body"].(string)
+		}
+		if fault == "renamed" {
+			item["title"] = "Other title"
+		}
+	}
+	created := func(item map[string]any) (*http.Response, error) {
+		fault, direct := strings.CutPrefix(f.fault, "direct-")
+		if !direct {
+			return nil, context.DeadlineExceeded
+		}
+		alter(item, fault)
+		response, err := reply(item)
+		response.StatusCode = http.StatusCreated
+		return response, err
+	}
 	list := func(item map[string]any) (*http.Response, error) {
 		if item == nil {
 			return reply([]any{})
@@ -61,13 +86,10 @@ func (f *pdlcGitHub) serve(r *http.Request) (*http.Response, error) {
 		if f.fault == "null-page" {
 			return reply(nil)
 		}
-		if f.fault == "foreign-actor" {
-			item["user"] = map[string]any{"id": 999}
+		if f.fault == "empty-row" {
+			return reply([]any{map[string]any{}})
 		}
-		if f.fault == "foreign-scope" {
-			item["issue_url"] = "https://api.github.com/repos/acme/repo/issues/9"
-			item["repository_url"] = "https://api.github.com/repos/acme/other"
-		}
+		alter(item, f.fault)
 		if f.fault == "duplicate-page" {
 			res, err := reply([]any{item})
 			if r.URL.Query().Get("page") == "1" {
@@ -77,12 +99,6 @@ func (f *pdlcGitHub) serve(r *http.Request) (*http.Response, error) {
 		}
 		if f.fault == "duplicate" {
 			return reply([]any{item, item})
-		}
-		if f.fault == "edited" {
-			item["body"] = "Other text\n" + item["body"].(string)
-		}
-		if f.fault == "renamed" {
-			item["title"] = "Other title"
 		}
 		return reply([]any{item})
 	}
@@ -111,7 +127,7 @@ func (f *pdlcGitHub) serve(r *http.Request) (*http.Response, error) {
 		f.comment["id"] = 21
 		f.comment["user"] = map[string]any{"id": 7}
 		f.comment["issue_url"] = "https://api.github.com/repos/acme/repo/issues/1"
-		return nil, context.DeadlineExceeded
+		return created(f.comment)
 	case "POST /repos/acme/repo/issues":
 		if f.actor != "support" {
 			f.t.Fatal("unexpected task author")
@@ -120,7 +136,7 @@ func (f *pdlcGitHub) serve(r *http.Request) (*http.Response, error) {
 		f.issue["user"] = map[string]any{"id": 7}
 		f.issue["repository_url"] = "https://api.github.com/repos/acme/repo"
 		f.issue["id"], f.issue["number"], f.issue["state"] = 20, 2, "open"
-		return nil, context.DeadlineExceeded
+		return created(f.issue)
 	case "PUT /repos/acme/repo/contents/guide.md":
 		in := read()
 		if f.actor != "author" || in["branch"] != "feature" || in["content"] != base64.StdEncoding.EncodeToString([]byte("Import ID as text.")) {
@@ -206,6 +222,12 @@ func TestGitHubPDLCUnprovenResult(t *testing.T) {
 			return map[string]any{"pull_request_number": 3, "sha": sha, "merge_method": "squash"}
 		}},
 	} {
+		if test.actor == "support" {
+			test.faults = append(test.faults, "empty-row", "direct-edited", "direct-foreign-actor", "direct-foreign-scope")
+			if test.operation == "github.issue.create" {
+				test.faults = append(test.faults, "direct-renamed")
+			}
+		}
 		for _, fault := range test.faults {
 			t.Run(test.operation+"/"+fault, func(t *testing.T) {
 				f := pdlcGitHub{t: t, push: true, fault: fault, head: strings.Repeat("a", 40), merge: strings.Repeat("c", 40)}

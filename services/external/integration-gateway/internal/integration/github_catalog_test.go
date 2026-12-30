@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -40,6 +41,30 @@ func githubExtendedResponse(t *testing.T, operation string, r *http.Request) (st
 		host = r.Host
 	}
 	comment := fmt.Sprintf(`{"id":4,"body":"Text","issue_url":"%s://%s/repos/acme/repo/issues/3"}`, scheme, host)
+	if r.Method == http.MethodPost && (operation == "github.issue.create" || operation == "github.issue.comment.create" || operation == "github.pull_request.comment.create") {
+		var input struct{ Title, Body string }
+		if json.NewDecoder(r.Body).Decode(&input) != nil || input.Body == "" {
+			t.Fatal("missing publication body")
+		}
+		repository := scheme + "://" + host + "/repos/acme/repo"
+		result := map[string]any{"body": input.Body, "user": map[string]any{"id": 7}}
+		if operation == "github.issue.create" {
+			if path != "/issues" {
+				t.Fatal("issue creation route changed")
+			}
+			result["id"], result["number"], result["title"], result["state"], result["repository_url"] = 3, 3, input.Title, "open", repository
+		} else {
+			if path != "/issues/3/comments" {
+				t.Fatal("comment creation route changed")
+			}
+			result["id"], result["issue_url"] = 4, repository+"/issues/3"
+		}
+		encoded, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(encoded), true
+	}
 	switch operation {
 	case "github.pull_request.file.list":
 		if path == "/pulls/3" && r.Method == "GET" {

@@ -62,7 +62,9 @@ func TestGitHubPullCommentAuthorityAndCreateRejoin(t *testing.T) {
 						if json.NewDecoder(r.Body).Decode(&value) != nil {
 							t.Fatal("invalid comment body")
 						}
-						stored, body = value.Body, `{"id":4}`
+						stored = value.Body
+						encoded, _ := json.Marshal(map[string]any{"id": 4, "body": stored, "issue_url": "https://api.github.com/repos/acme/repo/issues/3"})
+						body = string(encoded)
 					case r.URL.Path == "/repos/acme/repo/issues/comments/4":
 						issueURL := "https://api.github.com/repos/acme/repo/issues/3"
 						if scenario.foreign {

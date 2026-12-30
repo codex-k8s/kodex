@@ -135,7 +135,7 @@ func TestGitHubMetadataCreateRetryAndUpdateStayInsideRepository(t *testing.T) {
 			_ = json.NewDecoder(request.Body).Decode(&input)
 			storedBody = input.Body
 			createCalls++
-			_, _ = writer.Write([]byte(`{"id":77,"number":3,"title":"created","state":"open"}`))
+			_ = json.NewEncoder(writer).Encode(map[string]any{"id": 77, "number": 3, "title": "created", "state": "open", "body": storedBody, "repository_url": "http://" + request.Host + "/repos/acme/repo"})
 		case request.Method == http.MethodPatch && request.URL.Path == "/repos/acme/repo/issues/3":
 			updateCalls++
 			_, _ = writer.Write([]byte(`{"id":77,"number":3,"title":"updated","state":"closed"}`))
