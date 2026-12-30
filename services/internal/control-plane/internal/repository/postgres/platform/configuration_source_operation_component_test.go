@@ -15,11 +15,11 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
 
-// exerciseGitPackageRead runs an explicitly granted read with the selected Git package. Only the
-// provider reply is simulated. Revocation must block both queued work and a new request on the same turn.
-// exerciseGitPackageRead выполняет явно разрешённое чтение с выбранным пакетом Git. Имитируется только
-// ответ провайдера. Отзыв должен остановить и работу в очереди, и новый запрос в том же ходе.
-func exerciseGitPackageRead(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, connected entity.IntegrationConnection, definition integrationpackage.Package) entity.IntegrationConnection {
+// exerciseGitPackageRead uses the selected revision with an explicit grant and either a gateway
+// receipt or a fixed response. Revocation must block both queued work and a new request on the same turn.
+// exerciseGitPackageRead проверяет явное назначение с выбранной ревизией и квитанцией шлюза либо
+// заданным ответом. Отзыв должен остановить и работу в очереди, и новый запрос в том же ходе.
+func exerciseGitPackageRead(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, connected entity.IntegrationConnection, definition integrationpackage.Package, bridge *gitCatalogGateway) entity.IntegrationConnection {
 	t.Helper()
 	owner, runtime, gateway := resolveIntegrationEffectTestPrincipals(t, ctx, repository)
 	execute := func(principal value.Principal, kind command.Kind, key string, version *int64, input any) command.Result {
@@ -75,16 +75,20 @@ func exerciseGitPackageRead(t *testing.T, ctx context.Context, repository *Repos
 		stringMap(claim, "definitionDigest") != definition.Digest || stringMap(claim, "grantRef") != granted.Grants[0].Ref {
 		t.Fatal("worker did not receive the exact reviewed read-only version and grant")
 	}
-	summary := `{"journal":"reviewed-git","count":1}`
-	digest := sha256.Sum256([]byte(summary))
+	var completion command.IntegrationInvocationInput
+	if bridge != nil {
+		completion = bridge.invoke(t, claim)
+	} else {
+		summary := `{"journal":"reviewed-git","count":1}`
+		digest := sha256.Sum256([]byte(summary))
+		completion = command.IntegrationInvocationInput{ResultSummary: summary, EffectKey: stringMap(claim, "effectKey"), InputDigest: stringMap(claim, "inputDigest"), ProviderEffectRef: "synthetic-journal:reviewed-git:1", ResponseDigest: hex.EncodeToString(digest[:])}
+	}
 	ref := stringMap(read, "invocationRef")
-	execute(gateway, command.CompleteIntegrationInvocation, "complete", nil, command.IntegrationInvocationInput{
-		InvocationRef: ref, LeaseRef: stringMap(claim, "leaseRef"), Fence: stringMap(claim, "fence"), Generation: runtimeRevisionMapInt64(claim, "generation"),
-		Success: true, ResultSummary: summary, EffectKey: stringMap(claim, "effectKey"), InputDigest: stringMap(claim, "inputDigest"),
-		ProviderEffectRef: "synthetic-journal:reviewed-git:1", ResponseDigest: hex.EncodeToString(digest[:]),
-	})
+	completion.InvocationRef, completion.LeaseRef, completion.Fence = ref, stringMap(claim, "leaseRef"), stringMap(claim, "fence")
+	completion.Generation, completion.Success = runtimeRevisionMapInt64(claim, "generation"), true
+	execute(gateway, command.CompleteIntegrationInvocation, "complete", nil, completion)
 	result, err := service.GetIntegrationInvocation(ctx, runtime, ref)
-	if err != nil || stringMap(result, "state") != "SUCCEEDED" || stringMap(result, "resultSummary") != summary {
+	if err != nil || stringMap(result, "state") != "SUCCEEDED" || stringMap(result, "resultSummary") != completion.ResultSummary {
 		t.Fatalf("read completed operation: %v", err)
 	}
 	if queued, err := resolve("queued"); err != nil || stringMap(queued, "state") != "READY" {

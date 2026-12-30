@@ -29,7 +29,7 @@ var queryGitPackageAudit string
 // that stale versions and revoked connection pins are denied, and that apply and archive fence the work.
 // testIntegrationGitSourcePreview проверяет чтение подготовленного манифеста без публикации, запрет
 // устаревших версий и отозванного подключения, а также закрытие работы при применении и архивации.
-func testIntegrationGitSourcePreview(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner, worker value.Principal, connection entity.IntegrationConnection) {
+func testIntegrationGitSourcePreview(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner, worker value.Principal, connection entity.IntegrationConnection, gateway *gitCatalogGateway) {
 	t.Helper()
 	available := repository.integrationDefinitions["synthetic"]
 	read, ok := available.Capability("synthetic.journal.read")
@@ -43,6 +43,9 @@ func testIntegrationGitSourcePreview(t *testing.T, ctx context.Context, reposito
 	raw := asJSON(available)
 	rawDigest := sha256.Sum256(raw)
 	commit := strings.Repeat("e", 40)
+	if gateway != nil {
+		commit = gateway.commit
+	}
 	draft, err := service.Execute(ctx, command.Command{Kind: command.CreateIntegrationDefinition, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "git-preview-draft"},
 		Payload:  command.ManagedConfigurationInput{Name: "Review source package", ContentFormat: "JSON", Content: string(raw)},
@@ -60,7 +63,11 @@ func testIntegrationGitSourcePreview(t *testing.T, ctx context.Context, reposito
 			Path: "integration.json", ContentFormat: "JSON", PreviewOnly: true},
 	}
 	catalogEntry := integrationpackage.CatalogEntry{Key: "synthetic", Version: available.Metadata.Version, Path: "integration.json", SHA256: hex.EncodeToString(rawDigest[:])}
-	prepare.Payload = testCatalogSelection(t, ctx, service, owner, worker, prepare.Payload.(command.ManagedConfigurationGitSourceInput), &version, previous, catalogEntry, raw)
+	if gateway != nil {
+		prepare.Payload = gateway.selectVersion(t, ctx, service, owner, worker, prepare.Payload.(command.ManagedConfigurationGitSourceInput), &version, catalogEntry)
+	} else {
+		prepare.Payload = testCatalogSelection(t, ctx, service, owner, worker, prepare.Payload.(command.ManagedConfigurationGitSourceInput), &version, previous, catalogEntry, raw)
+	}
 	prepared, err := service.Execute(ctx, prepare)
 	if err != nil || prepared.ManagedConfiguration == nil || prepared.ManagedConfiguration.ManagedBy != "UI" ||
 		prepared.ManagedConfiguration.GitSource.State != entity.ConfigurationSourceQueued ||
@@ -75,6 +82,9 @@ func testIntegrationGitSourcePreview(t *testing.T, ctx context.Context, reposito
 	worker.Permission = "platform.configuration-sources.work.complete"
 	completion := port.ConfigurationSourceCompletion{Lease: work[0].Lease, CommitSHA: commit,
 		ContentSHA256: hex.EncodeToString(rawDigest[:]), Content: raw, Ancestry: "INITIAL",
+	}
+	if gateway != nil {
+		completion = gateway.fetch(t, work[0])
 	}
 	reviewed, err := service.CompleteConfigurationSourceWork(ctx, worker, completion)
 	if err != nil || reviewed.State != entity.ConfigurationSourcePreviewReady || reviewed.AcceptedRevisionRef != "" || reviewed.Preview != nil {
@@ -140,12 +150,15 @@ func testIntegrationGitSourcePreview(t *testing.T, ctx context.Context, reposito
 	}
 	assertHidden()
 
-	connected, definition := bindPublishedGitConsumer(t, ctx, repository, service, owner, published)
-	testPublishedCatalogOffline(t, ctx, repository, service, owner, worker, prepare, catalogRef, published.ManagedRevision.Ref, func() {
+	connected, definition := bindPublishedGitConsumer(t, ctx, repository, service, owner, published, gateway)
+	testPublishedCatalogOffline(t, ctx, repository, service, owner, worker, prepare, catalogRef, published.ManagedRevision.Ref, gateway, func() {
 		assertHidden()
-		revoked := exerciseGitPackageRead(t, ctx, repository, service, connected, definition)
+		revoked := exerciseGitPackageRead(t, ctx, repository, service, connected, definition, gateway)
 		removePublishedGitConsumer(t, ctx, repository, service, owner, revoked, configurationRef)
 	})
+	if gateway != nil {
+		return
+	}
 
 	draft, err = service.Execute(ctx, command.Command{Kind: command.CreateIntegrationDefinition, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "git-preview-archive-draft"},
@@ -194,7 +207,7 @@ func testIntegrationGitSourcePreview(t *testing.T, ctx context.Context, reposito
 
 // testPublishedCatalogOffline keeps the index readable across a failed refresh, forbids its reuse as a preview and checks physical deletion at detach.
 // testPublishedCatalogOffline проверяет чтение индекса при сбое обновления, запрет установки из истории и удаление индекса при отвязке.
-func testPublishedCatalogOffline(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner, worker value.Principal, prepare command.Command, catalogRef, revisionRef string, whileOffline func()) {
+func testPublishedCatalogOffline(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner, worker value.Principal, prepare command.Command, catalogRef, revisionRef string, gateway *gitCatalogGateway, whileOffline func()) {
 	t.Helper()
 	ref := prepare.Payload.(command.ManagedConfigurationGitSourceInput).ConfigurationRef
 	set, _, _, _, err := service.ListManagedConfigurationHistory(ctx, owner, ref, query.Page{Size: 20})
@@ -209,6 +222,9 @@ func testPublishedCatalogOffline(t *testing.T, ctx context.Context, repository *
 	work, err := service.ClaimConfigurationSourceWork(ctx, worker, "git-offline", 1)
 	if err != nil || len(work) != 1 || work[0].ConfigurationRef != ref || work[0].PreviewOnly {
 		t.Fatalf("claim refresh after publication: %v", err)
+	}
+	if gateway != nil {
+		gateway.verifyOffline(t, work[0])
 	}
 	worker.Permission = "platform.configuration-sources.work.fail"
 	if _, err := service.FailConfigurationSourceWork(ctx, worker, work[0].Lease, entity.ConfigurationSourceAccess); err != nil {
@@ -295,7 +311,7 @@ func testIntegrationGitPreviewConnectionRevocation(t *testing.T, ctx context.Con
 
 // bindPublishedGitConsumer replaces a shipped connection definition with the reviewed Git revision.
 // bindPublishedGitConsumer заменяет поставленное определение подключения проверенной ревизией Git.
-func bindPublishedGitConsumer(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner value.Principal, published command.Result) (entity.IntegrationConnection, integrationpackage.Package) {
+func bindPublishedGitConsumer(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner value.Principal, published command.Result, gateway *gitCatalogGateway) (entity.IntegrationConnection, integrationpackage.Package) {
 	t.Helper()
 	created, err := service.Execute(ctx, command.Command{Kind: command.CreateConnection, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "git-reviewed-create"}, Payload: command.ConnectionInput{DefinitionKey: "synthetic", Name: "Reviewed Git consumer", PublicConfiguration: map[string]any{"journal": "reviewed-git"}}})
@@ -321,7 +337,7 @@ func bindPublishedGitConsumer(t *testing.T, ctx context.Context, repository *Rep
 	if created.Connection.DefinitionDigest == revision.Digest {
 		t.Fatal("test did not upgrade a shipped connection")
 	}
-	return exercisePinnedPackage(t, ctx, repository, service, owner, ref, published, "GIT")
+	return exercisePinnedPackage(t, ctx, repository, service, owner, ref, published, "GIT", gateway)
 }
 
 // removePublishedGitConsumer separates suspension from deletion and checks exact audit cardinality.
