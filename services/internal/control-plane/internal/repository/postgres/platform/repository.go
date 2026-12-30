@@ -103,16 +103,18 @@ type ProviderCredentialConfig struct {
 // RoleImageConfig связывает role-image policy, runtime contract, сроки claims, repositories и
 // default image с ключом подписания fenced supply-chain tokens.
 type RoleImageConfig struct {
-	PolicyRevision, RoleRuntimeContractRevision uint64
-	PolicySHA256, RoleRuntimeContractSHA256     string
-	WorkspaceStorageProfile                     string
-	BuildLeaseDuration, AdmissionClaimTTL       time.Duration
-	PromotionClaimTTL                           time.Duration
-	MaximumAttempts                             uint32
-	StagingRepository, PromotedRepository       string
-	DefaultImageReference, DefaultImageDigest   string
-	TrustedRoleBaseDigest                       string
-	LeaseSigningKey                             []byte
+	ApplicationBuilderImage, ApplicationSignerSHA256            string
+	ApplicationStagingRepository, ApplicationPromotedRepository string
+	PolicyRevision, RoleRuntimeContractRevision                 uint64
+	PolicySHA256, RoleRuntimeContractSHA256                     string
+	WorkspaceStorageProfile                                     string
+	BuildLeaseDuration, AdmissionClaimTTL                       time.Duration
+	PromotionClaimTTL                                           time.Duration
+	MaximumAttempts                                             uint32
+	StagingRepository, PromotedRepository                       string
+	DefaultImageReference, DefaultImageDigest                   string
+	TrustedRoleBaseDigest                                       string
+	LeaseSigningKey                                             []byte
 }
 
 // New requires pool, object store, the supported provider and a model, loads shipped definitions

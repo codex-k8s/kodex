@@ -125,6 +125,10 @@ type Config struct {
 	SecretBrokerGrantTrustFile      string        `env:"CONTROL_PLANE_SECRET_BROKER_GRANT_TRUST_FILE"`
 	ControlPlaneGrantTrustFile      string        `env:"CONTROL_PLANE_SELF_GRANT_TRUST_FILE"`
 	LeaseSigningKeyFile             string        `env:"CONTROL_PLANE_LEASE_SIGNING_KEY_FILE"`
+	ApplicationBuilderImage         string        `env:"CONTROL_PLANE_APPLICATION_BUILDER_IMAGE"`
+	ApplicationStagingRepository    string        `env:"CONTROL_PLANE_APPLICATION_STAGING_REPOSITORY"`
+	ApplicationPromotedRepository   string        `env:"CONTROL_PLANE_APPLICATION_PROMOTED_REPOSITORY"`
+	ApplicationSignerSHA256         string        `env:"CONTROL_PLANE_APPLICATION_SIGNER_SHA256"`
 	ImagePolicyRevision             uint64        `env:"CONTROL_PLANE_IMAGE_POLICY_REVISION"`
 	ImagePolicySHA256               string        `env:"CONTROL_PLANE_IMAGE_POLICY_SHA256"`
 	ImageBuildLeaseDuration         time.Duration `env:"CONTROL_PLANE_IMAGE_BUILD_LEASE_DURATION"`
@@ -328,7 +332,7 @@ func (config Config) validate() error {
 		config.KubernetesAPITimeout < 500*time.Millisecond || config.KubernetesAPITimeout > 10*time.Second ||
 		!validProviderCredentialBoundary(config) ||
 		config.ProviderIssuerUID == 0 || config.ProviderIssuerGID == 0 ||
-		config.ImagePolicyRevision == 0 || !validSHA256(config.ImagePolicySHA256) ||
+		!validApplicationProfile(config) || config.ImagePolicyRevision == 0 || !validSHA256(config.ImagePolicySHA256) ||
 		config.ImageBuildLeaseDuration < 30*time.Second || config.ImageBuildLeaseDuration > 30*time.Minute ||
 		config.ImageAdmissionClaimTTL < time.Minute || config.ImageAdmissionClaimTTL > time.Hour ||
 		config.ImagePromotionClaimTTL < time.Minute || config.ImagePromotionClaimTTL > time.Hour ||
@@ -475,6 +479,19 @@ func validManifestDigest(value string) bool {
 // этот лексический фильтр не является полным разборщиком ссылок OCI.
 func validImageRepository(value string) bool {
 	return value != "" && len(value) <= 500 && !strings.ContainsAny(value, "@ \t\r\n") && strings.Contains(value, "/")
+}
+
+// validApplicationProfile requires all installation pins together and separates role and application destinations.
+// validApplicationProfile требует полного набора привязок установки и разделяет назначения ролей и приложений.
+func validApplicationProfile(config Config) bool {
+	if config.ApplicationBuilderImage == "" && config.ApplicationStagingRepository == "" && config.ApplicationPromotedRepository == "" && config.ApplicationSignerSHA256 == "" {
+		return true
+	}
+	return validPinnedImageReference(config.ApplicationBuilderImage) && validImageRepository(config.ApplicationStagingRepository) &&
+		validImageRepository(config.ApplicationPromotedRepository) && validSHA256(config.ApplicationSignerSHA256) &&
+		config.ApplicationStagingRepository != config.ApplicationPromotedRepository &&
+		config.ApplicationStagingRepository != config.StagingImageRepository && config.ApplicationStagingRepository != config.PromotedImageRepository &&
+		config.ApplicationPromotedRepository != config.StagingImageRepository && config.ApplicationPromotedRepository != config.PromotedImageRepository
 }
 
 // validPinnedImageReference splits at the last at-sign and checks repository and manifest-digest syntax.

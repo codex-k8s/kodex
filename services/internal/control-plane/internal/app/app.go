@@ -216,6 +216,8 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 		}
 	}
 	if err := repository.ConfigureRoleImages(platformrepository.RoleImageConfig{
+		ApplicationBuilderImage: config.ApplicationBuilderImage, ApplicationSignerSHA256: config.ApplicationSignerSHA256,
+		ApplicationStagingRepository: config.ApplicationStagingRepository, ApplicationPromotedRepository: config.ApplicationPromotedRepository,
 		PolicyRevision: config.ImagePolicyRevision, PolicySHA256: config.ImagePolicySHA256,
 		RoleRuntimeContractRevision: config.RoleRuntimeContractRevision, RoleRuntimeContractSHA256: config.RoleRuntimeContractSHA256,
 		WorkspaceStorageProfile: config.WorkspaceStorageProfile,
@@ -444,6 +446,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	controlplanev1.RegisterInteractionWorkServiceServer(grpcServer, transport)
 	controlplanev1.RegisterAccessServiceServer(grpcServer, transport)
 	controlplanev1.RegisterOIDCSessionServiceServer(grpcServer, transport)
+	controlplanev1.RegisterApplicationReleaseServiceServer(grpcServer, transport)
 	controlplanev1.RegisterRoleImageServiceServer(grpcServer, roleImageTransport)
 	if proofService != nil {
 		proofTransport, err := platformgrpc.NewAuthorityProofServer(proofService)
