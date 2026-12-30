@@ -3430,6 +3430,7 @@ message LaunchRunRequest {
   RunNotificationSelection notification_selection = 11;
   string expected_workflow_revision_ref = 12;
   string expected_agent_runtime_configuration_ref = 13;
+  string model_choice_ref = 14;
 }
 message LaunchRunResponse {
   Run run = 1;
@@ -3446,6 +3447,7 @@ message AddSessionTurnRequest {
   string attachment_set_ref = 7;
   string expected_prompt_context_digest = 8;
   RunNotificationSelection notification_selection = 9;
+  string model_choice_ref = 10;
 }
 message AddSessionTurnResponse {
   Run run = 1;
@@ -6037,6 +6039,7 @@ message GetRunAttachmentEligibilityResponse {
   RunAttachmentEligibilityReason reason = 7;
   google.protobuf.Timestamp evaluated_at = 8;
   string digest = 9;
+  repeated RunModelChoice model_choices = 10;
 }
 message EffectiveCapability {
   string key = 1;
@@ -6799,6 +6802,8 @@ message ProviderAccountCandidate {
   // Отдельный профиль и модель альтернативного аккаунта в политике FIXED.
   string runtime_profile_ref = 7;
   string model = 8;
+  // Пусто — только автоматический маршрут, BOTH — также выбор, MANUAL — только выбор.
+  string selection_mode = 9;
 }
 
 message ProviderAccountPolicyVersion {
@@ -11633,6 +11638,7 @@ enum RuntimeModelSelectionReason {
   RUNTIME_MODEL_SELECTION_REASON_PERSONAL = 3;
   RUNTIME_MODEL_SELECTION_REASON_LEAST_USED = 4;
   RUNTIME_MODEL_SELECTION_REASON_WEIGHTED = 5;
+  RUNTIME_MODEL_SELECTION_REASON_USER_CHOICE = 6;
 }
 
 // Диагностика конкретной ревизии без реквизитов и содержимого запросов.
@@ -11657,4 +11663,12 @@ message IntegrationGitCatalogEntry {
   string version = 2;
   string path = 3;
   string sha256 = 4;
+}
+
+// Вариант запуска не раскрывает идентификатор аккаунта или данные доступа.
+message RunModelChoice {
+  string ref = 1;
+  string provider = 2;
+  string model = 3;
+  bool current = 4;
 }

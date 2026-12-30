@@ -42,7 +42,10 @@ interface FormState {
   attachmentState: Ref<{ folderMap?: string; count: number }>;
   folderTask: Ref<string | undefined>;
   imageReviewRequired: Ref<boolean>;
-  attachmentEligibility: Ref<{ eligible: boolean } | undefined>;
+  modelChoice: Ref<string>;
+  attachmentEligibility: Ref<
+    { eligible: boolean; modelChoices?: { ref: string }[] } | undefined
+  >;
   canSubmit: Ref<boolean>;
   submit(): Promise<void>;
 }
@@ -60,6 +63,7 @@ it.each([
   "unknown",
   "stale",
   "folder",
+  "model-choice",
   "folder-revoked",
   "folder-stale",
   "folder-missing",
@@ -165,6 +169,23 @@ it.each([
       await vi.waitFor(() => expect(form.canSubmit.value).toBe(true));
       expect(form.form.task).toBe("Черновик до входа");
       expect(launch).not.toHaveBeenCalled();
+      if (change === "model-choice") {
+        const ref = "choice_" + "1".repeat(64);
+        form.attachmentEligibility.value = {
+          eligible: false,
+          modelChoices: [{ ref }],
+        };
+        form.modelChoice.value = "unavailable";
+        await form.submit();
+        expect(launch).not.toHaveBeenCalled();
+        form.modelChoice.value = ref;
+        await form.submit();
+        expect(launch).toHaveBeenCalledOnce();
+        expect(launch.mock.calls[0]?.[0]).toMatchObject({
+          modelChoiceRef: ref,
+        });
+        return;
+      }
       if (change.startsWith("folder")) {
         await vi.waitFor(() =>
           expect(form.folderTask.value).toBe("Черновик до входа"),

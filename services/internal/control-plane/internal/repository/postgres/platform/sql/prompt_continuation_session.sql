@@ -3,7 +3,7 @@ SELECT session.id::text, COALESCE(project.id::text, ''), COALESCE(project.ref, '
        session.target_ref, account.ref, latest.run_ref, latest.revision_ref
 FROM control_plane.sessions session
 LEFT JOIN control_plane.projects project ON project.id=session.project_id
-JOIN control_plane.provider_accounts account ON account.id=session.provider_account_id
+JOIN control_plane.provider_accounts account ON account.id=COALESCE((SELECT provider_account_id FROM control_plane.session_model_binding(session.organization_id,session.id)), session.provider_account_id)
 JOIN LATERAL (
     SELECT run.ref AS run_ref, revision.ref AS revision_ref
     FROM control_plane.runtime_revisions revision

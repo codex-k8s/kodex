@@ -145,6 +145,7 @@ import {
   workMessageTextAllowed,
 } from "@/features/runs/work-messages";
 import ChatChoiceDropdown from "@/shared/ui/ChatChoiceDropdown.vue";
+import RunModelSelector from "@/features/new-run/components/RunModelSelector.vue";
 import ChatComposer from "@/shared/ui/ChatComposer.vue";
 import ChatDebugButton from "@/shared/ui/ChatDebugButton.vue";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
@@ -2289,6 +2290,15 @@ watch([targetedChatScope, recipientRetry], async ([scope], _, onCleanup) => {
       targetReadLoading.value = false;
   }
 });
+const modelChoice = ref("");
+const modelChoices =
+  ref<Awaited<ReturnType<typeof loadAttachmentEligibility>>["modelChoices"]>();
+const choiceStale = computed(() =>
+  Boolean(
+    modelChoice.value &&
+    !modelChoices.value?.some((item) => item.ref === modelChoice.value),
+  ),
+);
 const turnAttachmentScope = computed(() => {
   const current = activityTarget.value;
   if (
@@ -2309,6 +2319,17 @@ const turnAttachmentScope = computed(() => {
     targetVersion: current.target.version,
   };
 });
+watch(
+  [
+    () => activityTarget.value?.sessionRef,
+    () => activityTarget.value?.ref,
+    () => platform.bootstrap?.currentUser.ref,
+  ],
+  () => {
+    modelChoice.value = "";
+  },
+  { flush: "sync" },
+);
 const turnAttachmentScopeKey = computed(() =>
   turnAttachmentScope.value ? JSON.stringify(turnAttachmentScope.value) : "",
 );
@@ -2358,7 +2379,10 @@ watch(
       reconnected === previous[3];
     if (!cursorOnly) nextAttachmentCursorCheck = 0;
     canRetryTurnAttachments.value = false;
-    if (scopeKey !== previous[0]) eligibleTurnAttachmentScope.value = "";
+    if (scopeKey !== previous[0]) {
+      eligibleTurnAttachmentScope.value = "";
+      modelChoices.value = undefined;
+    }
     const scope = turnAttachmentScope.value;
     if (!scope?.actor || !scope.organization || !scopeKey) return;
     const controller = new AbortController();
@@ -2379,11 +2403,17 @@ watch(
         { projectRef, runRef, targetRef, targetType },
         signal,
       );
+      if (signal.aborted) return;
+      modelChoices.value =
+        result.runVersion === scope.runVersion
+          ? result.modelChoices
+          : undefined;
       eligible = result.eligible && result.runVersion === scope.runVersion;
     } catch (error) {
       // Повторяем только проверку доступа. Текст остаётся в черновике,
       // а явный отказ сервера не предлагает бессмысленную повторную проверку.
       if (signal.aborted) return;
+      modelChoices.value = undefined;
       const failure = asProblem(error);
       if (failure.status === 429 && failure.retryAfterSeconds)
         turnAttachmentRetryAt = Date.now() + failure.retryAfterSeconds * 1000;
@@ -2673,6 +2703,7 @@ async function continueRun() {
     busy.value ||
     !current ||
     !canContinueDirectly.value ||
+    choiceStale.value ||
     workspaceSendBlocked.value ||
     !turn.value.trim() ||
     !turnAttachmentState.value.ready
@@ -2683,7 +2714,11 @@ async function continueRun() {
   const sessionRef = current.sessionRef;
   const draftGeneration = continuationGeneration;
   const recipientKey = workspaceRecipientKey.value;
-  const stillAllowed = () => canContinueDirectly.value;
+  const modelChoiceRef = modelChoice.value;
+  const stillAllowed = () =>
+    canContinueDirectly.value &&
+    !choiceStale.value &&
+    modelChoice.value === modelChoiceRef;
   const stillSelected = () =>
     mutationCurrent(generation, anchor) &&
     draftGeneration === continuationGeneration &&
@@ -2695,6 +2730,7 @@ async function continueRun() {
   const attachmentScope = turnAttachmentScopeKey.value;
   const input = {
     runRef: current.ref,
+    ...(modelChoiceRef ? { modelChoiceRef } : {}),
     task: turn.value.trim(),
   };
   const requestedNotifications = continuationNotificationSelection.value;
@@ -2746,6 +2782,8 @@ async function continueRun() {
   } catch (error) {
     if (stillSelected()) {
       problem.value = asProblem(error);
+      if (modelChoiceRef && problem.value.status === 409)
+        retryAttachmentAccess.value++;
       if (sessionRef)
         recordWorkspaceConflict(problem.value, recipientKey, [sessionRef]);
     }
@@ -3977,6 +4015,7 @@ onBeforeUnmount(() => {
                       ? !nativeInputReady || !attachmentModeAvailable('STEER')
                       : !turn.trim() ||
                         !canContinueDirectly ||
+                        choiceStale ||
                         !turnAttachmentState.ready)
                   "
                   :disabled="
@@ -3989,8 +4028,16 @@ onBeforeUnmount(() => {
                     deliveryAccessRevoked
                   "
                 >
-                  <template v-if="canChooseRecipients" #context>
+                  <template #context>
+                    <RunModelSelector
+                      v-if="canContinueDirectly && !canDeliverWorkMessage"
+                      v-model="modelChoice"
+                      :choices="modelChoices"
+                      :disabled="busy"
+                      continuation
+                    />
                     <ChatChoiceDropdown
+                      v-if="canChooseRecipients"
                       :key="logicalChatKey"
                       :label="$t('runs.delivery.chooseRecipient')"
                       :summary="recipientSummary"

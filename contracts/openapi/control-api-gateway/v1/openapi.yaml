@@ -14600,6 +14600,15 @@ components:
         nextPageToken: { type: string, maxLength: 2048 }
         digest: { type: string, pattern: "^[a-f0-9]{64}$" }
         evaluatedAt: { $ref: "#/components/schemas/Timestamp" }
+    RunModelChoice:
+      type: object
+      additionalProperties: false
+      required: [ref, provider, model, current]
+      properties:
+        ref: { type: string, pattern: "^choice_[a-f0-9]{64}$" }
+        provider: { type: string, minLength: 1, maxLength: 80 }
+        model: { type: string, minLength: 1, maxLength: 128 }
+        current: { type: boolean }
     RunAttachmentEligibility:
       type: object
       additionalProperties: false
@@ -14615,6 +14624,10 @@ components:
           evaluatedAt,
         ]
       properties:
+        modelChoices:
+          type: array
+          maxItems: 32
+          items: { $ref: "#/components/schemas/RunModelChoice" }
         projectRef: { $ref: "#/components/schemas/OpaqueRef" }
         targetType: { type: string, enum: [AGENT, WORKFLOW] }
         targetRef: { $ref: "#/components/schemas/OpaqueRef" }
@@ -14811,6 +14824,7 @@ components:
       additionalProperties: false
       required: [accountRef, weight, defaultReasoningEffort]
       properties:
+        selectionMode: { type: string, enum: [BOTH, MANUAL] }
         accountRef: { $ref: "#/components/schemas/OpaqueRef" }
         weight: { type: integer, minimum: 1, maximum: 100 }
         catalogRevision: { type: string, pattern: "^mcat_[a-f0-9]{64}$" }
@@ -14832,6 +14846,7 @@ components:
           providerDefinitionKey,
         ]
       properties:
+        selectionMode: { type: string, enum: [BOTH, MANUAL] }
         accountRef: { $ref: "#/components/schemas/OpaqueRef" }
         weight: { type: integer, minimum: 1, maximum: 100 }
         catalogRevision: { type: string, pattern: "^mcat_[a-f0-9]{64}$" }
@@ -14839,7 +14854,7 @@ components:
         providerDefinitionKey:
           { type: string, pattern: "^[a-z][a-z0-9_-]{0,79}$" }
         runtimeProfileRef:
-          description: Отдельный профиль второго аккаунта в политике FIXED.
+          description: Профиль дополнительной модели в политике FIXED.
           allOf: [{ $ref: "#/components/schemas/OpaqueRef" }]
         model:
           description: Модель альтернативного профиля. Задаётся вместе с runtimeProfileRef.
@@ -20281,7 +20296,7 @@ components:
         model: { type: string, minLength: 1, maxLength: 128 }
         reason:
           type: string
-          enum: [PRIMARY, PRIMARY_UNAVAILABLE, PERSONAL, LEAST_USED, WEIGHTED]
+          enum: [PRIMARY, PRIMARY_UNAVAILABLE, PERSONAL, LEAST_USED, WEIGHTED, USER_CHOICE]
     RuntimeRevisionDiffValue:
       type: object
       additionalProperties: false
@@ -20358,6 +20373,7 @@ components:
       additionalProperties: false
       required: [projectRef, targetRef, targetType, task]
       properties:
+        modelChoiceRef: { type: string, pattern: "^choice_[a-f0-9]{64}$" }
         projectRef: { $ref: "#/components/schemas/OpaqueRef" }
         targetRef: { $ref: "#/components/schemas/OpaqueRef" }
         targetType: { type: string, enum: [AGENT, WORKFLOW] }
@@ -20385,6 +20401,7 @@ components:
       additionalProperties: false
       required: [runRef, task]
       properties:
+        modelChoiceRef: { type: string, pattern: "^choice_[a-f0-9]{64}$" }
         runRef: { $ref: "#/components/schemas/OpaqueRef" }
         nodeRef: { $ref: "#/components/schemas/OpaqueRef" }
         task: { type: string, minLength: 1, maxLength: 32768 }

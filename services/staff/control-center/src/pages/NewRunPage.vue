@@ -75,6 +75,7 @@ import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { runPath } from "@/shared/routes";
 import { idempotencyKey } from "@/shared/api/mutation";
 import { tabOwnerKey, tabString, useTabValue } from "@/shared/lib/tab-state";
+import RunModelSelector from "@/features/new-run/components/RunModelSelector.vue";
 import ChatComposer from "@/shared/ui/ChatComposer.vue";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import AsyncState from "@/shared/ui/AsyncState.vue";
@@ -498,6 +499,7 @@ const attachmentPurpose = computed<AttachmentSetPurpose>(() => {
   if (sessionMode.value === "CONTINUE") return "SESSION_TURN";
   return form.targetType === "WORKFLOW" ? "WORKFLOW_INPUT" : "RUN_INPUT";
 });
+const modelChoice = ref("");
 const attachmentEligibility = ref<RunAttachmentEligibility>();
 const attachmentEligibilityBusy = ref(false);
 const attachmentEligibilityProblem = ref<AppProblem>();
@@ -515,6 +517,7 @@ watch(
     () => selectedSession.value?.ref,
   ],
   () => {
+    modelChoice.value = "";
     imageContextVersion++;
     if (imageReviewRequired.value) problem.value = undefined;
   },
@@ -614,6 +617,10 @@ const workflowInputValid = computed(() => {
 const canSubmit = computed(
   () =>
     Boolean(canLaunch.value) &&
+    (!modelChoice.value ||
+      attachmentEligibility.value?.modelChoices?.some(
+        (item) => item.ref === modelChoice.value,
+      ) === true) &&
     !savedNotificationChoiceUnavailable.value &&
     realtime.platformState.state === "live" &&
     Boolean(selectedTarget.value) &&
@@ -819,6 +826,7 @@ async function submit(): Promise<void> {
     return;
   const generation = loadGeneration;
   const imageContext = imageContextVersion;
+  const modelChoiceRef = modelChoice.value;
   const anchor = launchContext();
   const owner = launchOwner();
   const current = () =>
@@ -866,6 +874,7 @@ async function submit(): Promise<void> {
           imageContext !== imageContextVersion)) ||
       (attachmentSetRef && !targetSupportsFiles.value) ||
       savedNotificationChoiceUnavailable.value ||
+      modelChoiceRef !== modelChoice.value ||
       targetRef !== form.targetRef ||
       targetType !== form.targetType
     )
@@ -875,6 +884,7 @@ async function submit(): Promise<void> {
       selectedNotificationRefs.value,
     );
     const attachmentsAndNotifications = {
+      ...(modelChoiceRef ? { modelChoiceRef } : {}),
       ...(attachmentSetRef ? { attachmentSetRef } : {}),
       ...(notificationSelection ? { notificationSelection } : {}),
     };
@@ -917,6 +927,8 @@ async function submit(): Promise<void> {
   } catch (error) {
     if (current()) {
       const failure = asProblem(error);
+      if (modelChoiceRef && failure.status === 409)
+        attachmentEligibilityReload.value++;
       if (!requiresImageReview(failure) || imageContext === imageContextVersion)
         problem.value = failure;
     }
@@ -1407,6 +1419,13 @@ watch(
                 </div>
               </section>
 
+              <RunModelSelector
+                v-if="!chatLaunch"
+                v-model="modelChoice"
+                :choices="attachmentEligibility?.modelChoices"
+                :disabled="busy || attachmentEligibilityBusy"
+                :continuation="sessionMode === 'CONTINUE'"
+              />
               <section
                 v-if="!chatLaunch"
                 class="panel new-run-section new-run-section--notifications"
@@ -1708,6 +1727,12 @@ watch(
             send-type="submit"
           >
             <template #context>
+              <RunModelSelector
+                v-model="modelChoice"
+                :choices="attachmentEligibility?.modelChoices"
+                :disabled="busy || attachmentEligibilityBusy"
+                :continuation="sessionMode === 'CONTINUE'"
+              />
               <NewRunNotificationChannels
                 v-if="notificationChannels?.length"
                 :key="launchContext()"

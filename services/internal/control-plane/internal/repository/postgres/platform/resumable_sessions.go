@@ -394,7 +394,8 @@ func (repository *Repository) listResumableSessions(ctx context.Context, current
 			&item.TargetType, &item.TargetRef, &item.AccountRef, &item.InputJSON, &item.TargetSpec, &item.AgentRefs,
 			&item.Configuration.Provider, &item.Configuration.Model, &accountCandidates, &item.Overlay,
 			&item.Binding.CatalogRevision, &item.Binding.CatalogDigest, &bindingModels, &item.Binding.Provider,
-			&item.Binding.PolicyID, &item.Binding.PolicyRef, &item.Binding.PolicyVersion, &item.Binding.PolicyDigest) != nil ||
+			&item.Binding.PolicyID, &item.Binding.PolicyRef, &item.Binding.PolicyVersion, &item.Binding.PolicyDigest,
+			&item.Configuration.RuntimeProfileRef, &item.Configuration.ProviderPolicy.Mode, &item.Binding.OriginalProfile, &item.Binding.OriginalModel, &item.Binding.UserSelected) != nil ||
 			decodeStrict(accountCandidates, &item.Configuration.ProviderPolicy.AccountCandidates) != nil ||
 			decodeStrict(bindingModels, &item.Binding.Models) != nil {
 			rows.Close()

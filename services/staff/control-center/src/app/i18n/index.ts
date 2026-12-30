@@ -433,6 +433,7 @@ const ru = {
     selection: {
       title: "Маршрут модели",
       account: "Учётная запись",
+      USER_CHOICE: "Модель выбрал пользователь.",
       PRIMARY: "Выбрана основная учётная запись.",
       PRIMARY_UNAVAILABLE:
         "При создании сессии основной маршрут был недоступен. Выбран резервный.",
@@ -2134,13 +2135,22 @@ const ru = {
       "Текущий API возвращает назначенные записи, но не предоставляет безопасный каталог доступных provider accounts. Можно менять policy и веса текущего набора; ввод внутренних ref вручную запрещён.",
     accountCatalogHelp:
       "Выберите записи, разрешённые в этом контексте. Совместимость модели проверяется отдельно. Внутренние идентификаторы вводить вручную нельзя.",
-    alternativeAccount: "Альтернативная учётная запись",
+    alternativeAccount: "Резерв и выбор модели",
     alternativeAccountHelp:
-      "Используется при запуске новой сессии, если основная запись недоступна.",
+      "Если основная модель недоступна при запуске, сотрудник проверит резервные модели по порядку. Пользователь может выбрать разрешённую модель перед запуском и между ходами. При явном выборе автоматической замены нет.",
+    selectionMode: "Когда использовать",
+    primarySelectable: "Разрешить пользователю выбирать основную модель",
+    extraModel: "Дополнительная модель",
+    fallbackOnly: "Только резерв",
+    fallbackSelectable: "Резерв и выбор пользователя",
+    manualOnly: "Только по выбору пользователя",
+    moveEarlier: "Выше",
+    moveLater: "Ниже",
+    alternativeDistinctAccount:
+      "Эта модель уже добавлена с той же учётной записью.",
     alternativeProfile: "Профиль и провайдер",
     addAlternative: "Добавить альтернативу",
     removeAlternative: "Убрать альтернативу",
-    alternativeDistinctAccount: "Выберите другую учётную запись.",
     environment: "Рабочее окружение",
     environmentHelp: "Версионируемый набор переменных и Secret descriptors",
     chooseEnvironment: "Выберите окружение",
@@ -3042,6 +3052,12 @@ const ru = {
     publish: "Опубликовать Процесс",
   },
   runs: {
+    launchModel: "Модель",
+    nextTurnModel: "Модель следующего хода",
+    autoModel: "Автоматически",
+    keepModel: "Оставить текущую",
+    choiceUnavailable: "Модель недоступна",
+    chooseAgain: "Список моделей изменился. Выберите модель заново.",
     activityAll: "Ход работы",
     generalChat: "Общий чат",
     chatParticipants: "Участники · {count}",
@@ -7034,6 +7050,7 @@ const en = {
     selection: {
       title: "Model route",
       account: "Account",
+      USER_CHOICE: "The user chose this model.",
       PRIMARY: "The primary account was selected.",
       PRIMARY_UNAVAILABLE:
         "The primary route was unavailable when the session started. The backup was selected.",
@@ -8900,13 +8917,22 @@ const en = {
       "The current API returns assigned accounts but does not expose a safe provider account catalog. Policy and weights can be changed for the current set; entering internal refs is prohibited.",
     accountCatalogHelp:
       "Select accounts allowed for this context. Model compatibility is checked separately. Internal identifiers cannot be entered manually.",
-    alternativeAccount: "Alternative account",
+    alternativeAccount: "Fallbacks and model selection",
     alternativeAccountHelp:
-      "Used to start a new session when the primary account is unavailable.",
+      "When the primary model is unavailable at launch, fallback models are checked in order. Users can choose allowed models at launch and between turns. Explicit choices have no automatic fallback.",
+    selectionMode: "When to use",
+    primarySelectable: "Let users select the primary model",
+    extraModel: "Additional model",
+    fallbackOnly: "Fallback only",
+    fallbackSelectable: "Fallback and user choice",
+    manualOnly: "User choice only",
+    moveEarlier: "Move up",
+    moveLater: "Move down",
+    alternativeDistinctAccount:
+      "This model is already listed with the same account.",
     alternativeProfile: "Profile and provider",
     addAlternative: "Add alternative",
     removeAlternative: "Remove alternative",
-    alternativeDistinctAccount: "Select a different account.",
     environment: "Work environment",
     environmentHelp: "Versioned variables and Secret descriptors",
     chooseEnvironment: "Choose an environment",
@@ -9639,6 +9665,12 @@ const en = {
   },
   runs: {
     ...ru.runs,
+    launchModel: "Model",
+    nextTurnModel: "Next turn model",
+    autoModel: "Automatic",
+    keepModel: "Keep current model",
+    choiceUnavailable: "Model unavailable",
+    chooseAgain: "The model list changed. Select a model again.",
     activityAll: "Activity",
     generalChat: "Group chat",
     chatParticipants: "Participants · {count}",

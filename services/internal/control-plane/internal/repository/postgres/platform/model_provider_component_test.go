@@ -295,7 +295,7 @@ func TestModelCatalogBootstrapMethodComponent(t *testing.T) {
 
 // newTwoRouteProviderFixture registers two synthetic OpenCode providers and an authorized account for each.
 // newTwoRouteProviderFixture регистрирует два синтетических провайдера OpenCode и авторизованный аккаунт для каждого.
-func newTwoRouteProviderFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool, alternativeModel string) (*Repository, runtimecontract.ModelProviderCatalog) {
+func newTwoRouteProviderFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool, alternativeModel string, otherModels ...string) (*Repository, runtimecontract.ModelProviderCatalog) {
 	t.Helper()
 	repository, err := New(pool, "opencode-test-gateway", "vendor/model-v1", objectstoragetest.New())
 	if err != nil {
@@ -312,6 +312,11 @@ func newTwoRouteProviderFixture(t *testing.T, ctx context.Context, pool *pgxpool
 	second.BaseURL = "https://second.example.invalid/v1"
 	second.AddressCIDRs = []string{"192.0.2.5/32"}
 	second.Models[0].ID = alternativeModel
+	for _, id := range otherModels {
+		extra := second.Models[0]
+		extra.ID = id
+		second.Models = append(second.Models, extra)
+	}
 	catalog := runtimecontract.ModelProviderCatalog{Schema: runtimecontract.ModelProviderCatalogSchema, ManagedBy: "git", SourceRevision: first.SourceRevision, DefaultProvider: first.DefinitionKey(), DefaultModel: first.Models[0].ID, Providers: []runtimecontract.ModelProviderConfiguration{first, second}}
 	if err := repository.ConfigureModelProviderCatalog(catalog); err != nil {
 		t.Fatal(err)
@@ -406,14 +411,14 @@ func TestModelProviderCatalogComponent(t *testing.T) {
 	}
 }
 
-// TestAlternativeProviderAccountLaunchComponent pins the first available route for a new session and rejects switching an existing session to another account.
-// TestAlternativeProviderAccountLaunchComponent закрепляет первый доступный маршрут новой сессии и запрещает подмену аккаунта существующей сессии.
+// TestAlternativeProviderAccountLaunchComponent checks ordered automatic fallback, explicit selection and native continuity across accounts and models.
+// TestAlternativeProviderAccountLaunchComponent проверяет порядок резервов, явный выбор и сохранение сессии при смене аккаунта и модели.
 func TestAlternativeProviderAccountLaunchComponent(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
 	defer pool.Close()
-	repository, catalog := newTwoRouteProviderFixture(t, ctx, pool, "vendor/alternate")
+	repository, catalog := newTwoRouteProviderFixture(t, ctx, pool, "vendor/alternate", "vendor/manual-only")
 	first, second := catalog.Providers[0], catalog.Providers[1]
 	tasks, err := repository.ClaimProviderModelCatalogTasks(ctx, "alternative-account-catalog", 16, &providercredentialclient.Client{})
 	if err != nil || len(tasks) != 2 {
@@ -427,6 +432,9 @@ func TestAlternativeProviderAccountLaunchComponent(t *testing.T) {
 		observation := platformrepo.ProviderModelCatalogObservation{
 			AccountRef: task.AccountRef, CredentialRef: task.CredentialRef, Source: "REMOTE_API",
 			Failure: "NONE", ObservedAt: time.Now(), Models: []platformrepo.ProviderModelCatalogRecord{{ID: model}},
+		}
+		if task.ProviderDefinitionKey == second.DefinitionKey() {
+			observation.Models = append(observation.Models, platformrepo.ProviderModelCatalogRecord{ID: second.Models[1].ID})
 		}
 		if err := repository.CompleteProviderModelCatalogTask(ctx, task, observation); err != nil {
 			t.Fatal("complete catalog fixture", err)
@@ -501,17 +509,25 @@ func TestAlternativeProviderAccountLaunchComponent(t *testing.T) {
 		Payload:  command.RunCommandInput{RunRef: trial.Run.Ref, Reason: "End the synthetic test before claiming its execution."}}); err != nil {
 		t.Fatal("cancel fixed account test fixture", err)
 	}
+	before, err := service.GetRunAttachmentEligibility(ctx, owner, project.Project.Ref, trialPayload.Target, "")
+	if err != nil || len(before.ModelChoices) != 0 {
+		t.Fatalf("unexpected automatic route choice: %v, %v", before.ModelChoices, err)
+	}
+	primaryCandidate.SelectionMode, secondary.SelectionMode = "BOTH", "BOTH"
+	manualOnly := secondary
+	manualOnly.RuntimeProfileRef = modelProviderProfileKey(second, second.Models[1].ID)
+	manualOnly.Model, manualOnly.SelectionMode = second.Models[1].ID, "MANUAL"
 	published, err := service.Execute(ctx, command.Command{Kind: command.PublishAgentRuntimeConfig, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "alternative-account-policy", ExpectedVersion: &fixed.RuntimeConfiguration.AgentVersion},
 		Payload: command.AgentRuntimeConfigurationInput{
 			AgentRef: agent.Ref, RuntimeProfileRef: primaryProfile, Model: first.Models[0].ID,
-			ProviderPolicyMode: "FIXED", ProviderAccounts: []entity.ProviderAccountCandidate{primaryCandidate, secondary},
+			ProviderPolicyMode: "FIXED", ProviderAccounts: []entity.ProviderAccountCandidate{primaryCandidate, manualOnly, secondary},
 		}})
 	if err != nil || published.RuntimeConfiguration == nil {
 		t.Fatal("publish alternative route", err)
 	}
 	assigned := published.RuntimeConfiguration.Configuration.ProviderPolicy.AccountCandidates
-	if len(assigned) != 2 || assigned[0].AccountRef != primaryRef || assigned[1].Model != secondary.Model {
+	if len(assigned) != 3 || assigned[0].AccountRef != primaryRef || assigned[1].Model != manualOnly.Model || assigned[2].Model != secondary.Model {
 		t.Fatalf("lost route order or model: %+v", assigned)
 	}
 	if rejected, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,
@@ -544,6 +560,77 @@ SET enabled=$2,state=CASE WHEN $2 THEN 'AUTHORIZED' ELSE 'DISABLED' END WHERE re
 			t.Fatal(err)
 		}
 	}
+	available, err := service.GetRunAttachmentEligibility(ctx, owner, project.Project.Ref, trialPayload.Target, "")
+	if err != nil || len(available.ModelChoices) != 3 || available.ModelChoices[1].Model != manualOnly.Model || available.ModelChoices[2].Model != secondary.Model || available.ModelChoices[0].Ref == available.ModelChoices[1].Ref {
+		t.Fatalf("missing selectable routes: %v, %v", available.ModelChoices, err)
+	}
+	manual := func(key, choice string) (command.Result, error) {
+		return service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,
+			Mutation: value.Mutation{IdempotencyKey: key}, Payload: command.LaunchRunInput{
+				ProjectRef: project.Project.Ref, Task: trialPayload.Task, Target: trialPayload.Target, ModelChoiceRef: choice,
+			}})
+	}
+	if failed, err := manual("unknown-route", "choice_"+strings.Repeat("a", 64)); !errors.Is(err, errs.ErrVersionMismatch) || failed.Run != nil {
+		t.Fatalf("unknown route launched: %v", err)
+	}
+	choice := available.ModelChoices[1].Ref
+	selected, err := manual("manual-route", choice)
+	if err != nil || selected.Run == nil {
+		t.Fatal("manual route rejected", err)
+	}
+	if _, _, account := readSessionAccount(selected.Run.SessionRef); account != secondaryRef {
+		t.Fatal("manual choice ignored")
+	}
+	if replay, err := manual("manual-route", choice); err != nil || replay.Run == nil || replay.Run.Ref != selected.Run.Ref {
+		t.Fatal("manual choice replay failed", err)
+	}
+	worker := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{
+		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation",
+		CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.claim",
+	}, "runtime-controller")
+	current := selected.Run
+	var firstRevision string
+	for index, step := range []struct{ key, model, account, choice string }{
+		{"manual-initial", manualOnly.Model, secondaryRef, ""},
+		{"manual-same-account", secondary.Model, secondaryRef, available.ModelChoices[2].Ref},
+		{"manual-switch", first.Models[0].ID, primaryRef, available.ModelChoices[0].Ref},
+		{"manual-sticky", first.Models[0].ID, primaryRef, ""},
+	} {
+		if index > 0 {
+			eligibility, err := service.GetRunAttachmentEligibility(ctx, owner, project.Project.Ref, trialPayload.Target, current.Ref)
+			if err != nil || len(eligibility.ModelChoices) != 3 || !eligibility.ModelChoices[index%3].Current || eligibility.ModelChoices[(index+1)%3].Current {
+				t.Fatalf("invalid current route before %s: %v %v", step.key, eligibility.ModelChoices, err)
+			}
+			continued, err := service.Execute(ctx, command.Command{Kind: command.AddSessionTurn, Principal: owner, Mutation: value.Mutation{IdempotencyKey: step.key + "-turn"}, Payload: command.SessionTurnInput{SessionRef: current.SessionRef, RunRef: current.Ref, Task: "Continue on the selected model.", ModelChoiceRef: step.choice}})
+			if err != nil || continued.Run == nil || continued.Run.SessionRef != selected.Run.SessionRef {
+				t.Fatal("continue", step.key, err)
+			}
+			current = continued.Run
+		}
+		claimed, err := service.Execute(ctx, command.Command{Kind: command.ClaimExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: step.key + "-claim"}, Payload: command.LeaseInput{WorkloadInstance: "runtime-alternative-account", Limit: 1}})
+		if err != nil || len(claimed.RuntimeItems) != 1 {
+			t.Fatal("claim", step.key, err)
+		}
+		lease := claimed.RuntimeItems[0]
+		if stringMap(lease, "runRef") != current.Ref || stringMap(lease, "providerAccountRef") != step.account || stringMap(lease, "runtimeModel") != step.model {
+			t.Fatal("wrong model in claim", step.key)
+		}
+		next := nativeCheckpointForClaimFixture(lease)
+		if next.Generation != int64(index+1) {
+			t.Fatal("lost native state", step.key)
+		}
+		if index == 0 {
+			firstRevision = stringMap(lease, "runtimeRevisionRef")
+		}
+		completed, err := service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: step.key + "-complete"}, Payload: command.CompleteExecutionInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: lease["generation"].(int64), Success: true, ResultSummary: "Synthetic model choice.", Usage: turnUsageFixture(), NativeSession: next}})
+		if err != nil || completed.Run == nil || completed.Run.State != "SUCCEEDED" {
+			t.Fatal("complete", step.key, err)
+		}
+	}
+	history, err := service.GetRuntimeRevisionDiff(ctx, owner, selected.Run.Ref, firstRevision)
+	if err != nil || history.Current.Selection == nil || history.Current.Selection.Reason != "USER_CHOICE" || history.Current.Selection.Model != manualOnly.Model {
+		t.Fatal("historical selection changed", err)
+	}
 	primary, err := launch("primary-route-run")
 	if err != nil || primary.Run == nil {
 		t.Fatal("launch primary route", err)
@@ -560,10 +647,6 @@ SET enabled=$2,state=CASE WHEN $2 THEN 'AUTHORIZED' ELSE 'DISABLED' END WHERE re
 	if accountRef != secondaryRef {
 		t.Fatal("alternate launch did not pin the alternative account")
 	}
-	worker := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{
-		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation",
-		CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.claim",
-	}, "runtime-controller")
 	claimed, err := service.Execute(ctx, command.Command{Kind: command.ClaimExecution, Principal: worker,
 		Mutation: value.Mutation{IdempotencyKey: "alternative-route-claim"},
 		Payload:  command.LeaseInput{WorkloadInstance: "runtime-alternative-account", Limit: 1}})
@@ -589,6 +672,9 @@ SET enabled=$2,state=CASE WHEN $2 THEN 'AUTHORIZED' ELSE 'DISABLED' END WHERE re
 	verifySelection()
 	setEnabled(primaryRef, true)
 	setEnabled(secondaryRef, false)
+	if failed, err := manual("revoked-choice", choice); !errors.Is(err, errs.ErrConflict) || failed.Run != nil {
+		t.Fatal("disabled route launched", err)
+	}
 	verifySelection()
 	tx, err := pool.Begin(ctx)
 	if err != nil {

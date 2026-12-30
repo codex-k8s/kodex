@@ -46,7 +46,11 @@ func (server *Server) GetRunAttachmentEligibility(ctx context.Context, request *
 		if err != nil {
 			return nil, err
 		}
-		return &controlplanev1.GetRunAttachmentEligibilityResponse{
+		var choices []*controlplanev1.RunModelChoice
+		for _, item := range result.ModelChoices {
+			choices = append(choices, &controlplanev1.RunModelChoice{Ref: item.Ref, Provider: item.Provider, Model: item.Model, Current: item.Current})
+		}
+		return &controlplanev1.GetRunAttachmentEligibilityResponse{ModelChoices: choices,
 			ProjectRef: result.ProjectRef, Target: castRunTarget(result.Target), RunRef: result.RunRef, RunVersion: result.RunVersion,
 			WorkflowVersionRef: result.WorkflowVersionRef, Eligible: result.Eligible, Digest: result.Digest, EvaluatedAt: timestamp(result.EvaluatedAt),
 			Reason: controlplanev1.RunAttachmentEligibilityReason(controlplanev1.RunAttachmentEligibilityReason_value["RUN_ATTACHMENT_ELIGIBILITY_REASON_"+result.Reason]),

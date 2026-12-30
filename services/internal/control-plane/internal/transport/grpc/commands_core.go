@@ -334,7 +334,7 @@ func (server *Server) LaunchRun(ctx context.Context, request *controlplanev1.Lau
 		ProjectRef: request.GetProjectRef(), Title: request.GetTitle(), TitleSource: titleSource,
 		Task: request.GetTask(), SessionRef: request.GetSessionRef(), Source: enumSuffix(request.GetSource(), "RUN_SOURCE_"),
 		Target: runTarget(request.GetTarget()), Input: asMap(request.GetInput()), AttachmentSetRef: request.GetAttachmentSetRef(),
-		Notifications: runNotificationSelection(request.GetNotificationSelection()), ExpectedWorkflowRevisionRef: request.GetExpectedWorkflowRevisionRef(),
+		ModelChoiceRef: request.GetModelChoiceRef(), Notifications: runNotificationSelection(request.GetNotificationSelection()), ExpectedWorkflowRevisionRef: request.GetExpectedWorkflowRevisionRef(),
 		ExpectedAgentRuntimeConfigurationRef: request.GetExpectedAgentRuntimeConfigurationRef(),
 	}
 	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_LaunchRun_FullMethodName, command.LaunchRun, request.GetMutation(), payload, func(result command.Result) *controlplanev1.LaunchRunResponse {
@@ -369,7 +369,7 @@ func launchRunTitleSource(title string) string {
 // AddSessionTurn передаёт точные session, run, node и attachment locators и expected
 // prompt-context digest owner turn command.
 func (server *Server) AddSessionTurn(ctx context.Context, request *controlplanev1.AddSessionTurnRequest) (*controlplanev1.AddSessionTurnResponse, error) {
-	payload := command.SessionTurnInput{SessionRef: request.GetSessionRef(), RunRef: request.GetRunRef(), NodeRef: request.GetNodeRef(), Task: request.GetTask(), AttachmentSetRef: request.GetAttachmentSetRef(), ExpectedPromptContextDigest: request.GetExpectedPromptContextDigest(), Notifications: runNotificationSelection(request.GetNotificationSelection())}
+	payload := command.SessionTurnInput{SessionRef: request.GetSessionRef(), RunRef: request.GetRunRef(), NodeRef: request.GetNodeRef(), Task: request.GetTask(), AttachmentSetRef: request.GetAttachmentSetRef(), ExpectedPromptContextDigest: request.GetExpectedPromptContextDigest(), ModelChoiceRef: request.GetModelChoiceRef(), Notifications: runNotificationSelection(request.GetNotificationSelection())}
 	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_AddSessionTurn_FullMethodName, command.AddSessionTurn, request.GetMutation(), payload, func(result command.Result) *controlplanev1.AddSessionTurnResponse {
 		return &controlplanev1.AddSessionTurnResponse{Run: castRun(*result.Run), Graph: castGraph(*result.Graph)}
 	})

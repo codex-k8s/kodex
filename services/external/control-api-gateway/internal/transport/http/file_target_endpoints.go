@@ -145,5 +145,22 @@ func runAttachmentEligibilityView(v *cp.GetRunAttachmentEligibilityResponse, pro
 		return result, false
 	}
 	result = generated.RunAttachmentEligibility{ProjectRef: project, TargetRef: ref, TargetType: generated.RunAttachmentEligibilityTargetType(kind), RunRef: optionalManagedString(run), RunVersion: v.RunVersion, WorkflowVersionRef: optionalManagedString(v.WorkflowVersionRef), Eligible: v.Eligible, Reason: generated.RunAttachmentEligibilityReason(reason), Digest: v.Digest, EvaluatedAt: v.EvaluatedAt.AsTime()}
+	if len(v.ModelChoices) > 0 {
+		if kind != "AGENT" || len(v.ModelChoices) > 32 {
+			return result, false
+		}
+		seen := make(map[string]bool)
+		choices := make([]generated.RunModelChoice, 0, len(v.ModelChoices))
+		current := false
+		for _, item := range v.ModelChoices {
+			if item == nil || seen[item.Ref] || !strings.HasPrefix(item.Ref, "choice_") || !validManagedDigest(strings.TrimPrefix(item.Ref, "choice_")) || !modelProviderKey.MatchString(item.Provider) || !providerUsageModel.MatchString(item.Model) || item.Current && (current || run == "") {
+				return result, false
+			}
+			seen[item.Ref] = true
+			current = current || item.Current
+			choices = append(choices, generated.RunModelChoice{Ref: item.Ref, Provider: item.Provider, Model: item.Model, Current: item.Current})
+		}
+		result.ModelChoices = &choices
+	}
 	return result, true
 }

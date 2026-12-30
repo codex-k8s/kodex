@@ -38,6 +38,7 @@ function validSelection(
     [
       "PRIMARY",
       "PRIMARY_UNAVAILABLE",
+      "USER_CHOICE",
       "PERSONAL",
       "LEAST_USED",
       "WEIGHTED",

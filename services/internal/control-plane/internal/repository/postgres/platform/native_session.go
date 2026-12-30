@@ -125,10 +125,10 @@ func requireNativeCompletion(ctx context.Context, tx pgx.Tx, current scope, leas
 // nativeSessionSource возвращает лишь совместимый подтверждённый owner checkpoint; unresolved writer блокирует.
 // Отсутствие row означает, что этой new-format session ещё не назначалось native execution.
 func nativeSessionSource(ctx context.Context, tx pgx.Tx, current scope, snapshot map[string]any) (*runtimecontract.NativeSessionCheckpoint, error) {
-	var state, accountRef string
+	var state, accountRef, originRef string
 	var raw, previousRaw []byte
-	var writer bool
-	err := tx.QueryRow(ctx, queryNativeSessionSource, pgx.StrictNamedArgs{"organization_id": current.organizationID, "session_ref": stringMap(snapshot, "sessionRef")}).Scan(&state, &raw, &writer, &accountRef, &previousRaw)
+	var writer, changed bool
+	err := tx.QueryRow(ctx, queryNativeSessionSource, pgx.StrictNamedArgs{"organization_id": current.organizationID, "session_ref": stringMap(snapshot, "sessionRef"), "profile": stringMap(snapshot, "runtimeKey"), "model": stringMap(snapshot, "runtimeModel"), "agent_ref": stringMap(snapshot, "agentRef")}).Scan(&state, &raw, &writer, &accountRef, &previousRaw, &changed, &originRef)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -154,7 +154,7 @@ func nativeSessionSource(ctx context.Context, tx pgx.Tx, current scope, snapshot
 		return nil, errs.ErrConflict
 	}
 	var previous map[string]any
-	if json.Unmarshal(previousRaw, &previous) != nil || !nativeSessionResumeCompatible(previous, snapshot) {
+	if json.Unmarshal(previousRaw, &previous) != nil || originRef != stringMap(previous, "providerAccountRef") || !compatibleNativeRoute(previous, snapshot, changed) {
 		return nil, errs.ErrConflict
 	}
 	workspace, err := runtimeWorkspaceSnapshotBinding(snapshot)
@@ -173,6 +173,14 @@ func nativeSessionSource(ctx context.Context, tx pgx.Tx, current scope, snapshot
 // nativeSessionResumeCompatible сравнивает persistent trust identity и qualified provider protocol.
 // Credentials, инструкции, grants и model ceilings разрешаются заново, а не берутся из истории.
 func nativeSessionResumeCompatible(previous, current map[string]any) bool {
+	return compatibleNativeRoute(previous, current, false)
+}
+
+// compatibleNativeRoute permits a route change only after a new authorized binding past the last
+// confirmed turn. Actor, project, native engine and employee identity remain mandatory.
+// compatibleNativeRoute допускает смену только по новой проверенной привязке после подтверждённого
+// хода. Инициатор, проект, версия движка и сотрудник должны остаться прежними.
+func compatibleNativeRoute(previous, current map[string]any, changed bool) bool {
 	for _, snapshot := range []map[string]any{previous, current} {
 		if stringMap(snapshot, "runtimeProvider") != "opencode" || runtimeRevisionMapInt64(snapshot, "roleRuntimeContractRevision") < 1 {
 			return false
@@ -200,6 +208,9 @@ func nativeSessionResumeCompatible(previous, current map[string]any) bool {
 		}
 	}
 	for _, key := range []string{"organizationRef", "projectRef", "sessionRef", "agentRef", "providerAccountRef", "runtimeModel", "runtimeKey", "assistantScope", "assistantProfileRef"} {
+		if changed && (key == "providerAccountRef" || key == "runtimeModel" || key == "runtimeKey") {
+			continue
+		}
 		if stringMap(previous, key) != stringMap(current, key) {
 			return false
 		}
@@ -242,6 +253,9 @@ func nativeSessionResumeCompatible(previous, current map[string]any) bool {
 			return false
 		}
 		profiles = append(profiles, profile)
+	}
+	if changed {
+		return stringMap(current, "assistantScope") == "NONE" && profiles[0].EngineVersion == profiles[1].EngineVersion && profiles[0].ToolMode == profiles[1].ToolMode
 	}
 	return profiles[0].API == profiles[1].API && profiles[0].RouteKind == profiles[1].RouteKind && profiles[0].RouteVersion == profiles[1].RouteVersion && profiles[0].ProviderID == profiles[1].ProviderID && profiles[0].BaseURL == profiles[1].BaseURL && profiles[0].EngineVersion == profiles[1].EngineVersion && profiles[0].ToolMode == profiles[1].ToolMode
 }

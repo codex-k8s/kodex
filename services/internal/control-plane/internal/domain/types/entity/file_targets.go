@@ -34,9 +34,17 @@ type ArtifactBindingTargets struct {
 // ревизии процесса с причиной, версией запуска, дайджестом и временем. Это свидетельство выбора, а не
 // изменение вложений или разрешение исполнения.
 type RunAttachmentEligibility struct {
+	ModelChoices                                           []RunModelChoice
 	ProjectRef, RunRef, WorkflowVersionRef, Reason, Digest string
 	Target                                                 RunTarget
 	RunVersion                                             int64
 	Eligible                                               bool
 	EvaluatedAt                                            time.Time
+}
+
+// RunModelChoice identifies a selectable route without exposing the underlying provider account.
+// RunModelChoice обозначает доступный маршрут без раскрытия учётной записи провайдера.
+type RunModelChoice struct {
+	Ref, Provider, Model string
+	Current              bool
 }
