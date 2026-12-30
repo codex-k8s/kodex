@@ -16,8 +16,12 @@ const execute=(command,args,input,maxBuffer=16<<20)=>execFileSync(command,args,{
 // Kubernetes API и реальные credentials этим render не запрашиваются.
 const source=decodeTelegramResourceCreateSource(execute('kubectl',['--kubeconfig','/synthetic/unused-kubeconfig','--context','synthetic',
  'kustomize','deploy/k8s/profiles/web-only']),execute);
-function fixture(){
- const resources=structuredClone(source),projection=telegramRuntimeInputProjection(resources),stored=new Map(),key=(kind,name)=>kind+'/'+name;
+const telegramIngress=resources=>resources.find(r=>r.kind==='NetworkPolicy'&&r.metadata.name==='egress-gateway-exact-runtime-paths')
+ .spec.ingress.find(rule=>rule.ports?.some(port=>port.port===8086));
+function fixture({standalone=false}={}){
+ const resources=structuredClone(source);
+ if(standalone)telegramIngress(resources).ports=[{protocol:'TCP',port:8086}];
+ const projection=telegramRuntimeInputProjection(resources),stored=new Map(),key=(kind,name)=>kind+'/'+name;
  let sequence=10;for(const r of resources){const copy=structuredClone(r);Object.assign(copy.metadata,{uid:uid(sequence++),resourceVersion:'1'});stored.set(key(copy.kind,copy.metadata.name),copy);}
  stored.delete(key('ConfigMap',projection.policy.metadata.name));
  const endpoints=stored.get(key('ConfigMap','kodex-platform-endpoints'));endpoints.data.publicOrigin='https://synthetic.example.invalid';
@@ -74,6 +78,23 @@ test('runtime inputs берутся из полного source render; суще�
  const result=f.step();assert.equal(result.state,'INPUTS_STAGED');assert.equal(f.state.effects.length,8);
  const count=f.state.effects.length;assert.equal(applyTelegramRuntimeInputs({plan:f.plan,journal:f.journal,kube:f.kube,readOnly:true}).state,'INPUTS_STAGED');assert.equal(f.step().policyUID,result.policyUID);assert.equal(f.state.effects.length,count);
  const service=f.get('Service','egress-gateway');assert.equal(service.spec.clusterIP,'192.0.2.1');assert.equal(service.spec.ports.filter(p=>p.port===8086).length,1);
+});
+
+test('общий вход каналов сохраняет точную пару в источнике, план Telegram добавляет только TCP 8086',()=>{
+ const f=fixture(),rule=telegramIngress(f.resources);
+ assert.deepEqual(rule.ports,[{protocol:'TCP',port:8086},{protocol:'TCP',port:8088}]);
+ const patch=f.plan.patches.find(p=>p.before.metadata.name==='egress-gateway-exact-runtime-paths');
+ assert.deepEqual(patch.after.ingress,[...patch.before.spec.ingress,{from:rule.from,ports:[{protocol:'TCP',port:8086}]}]);
+ const duplicate=structuredClone(source);
+ duplicate.find(r=>r.kind==='NetworkPolicy'&&r.metadata.name==='egress-gateway-exact-runtime-paths')
+  .spec.ingress.push(structuredClone(rule));
+ assert.throws(()=>telegramRuntimeInputProjection(duplicate),/NETWORK_SOURCE_INVALID/);
+ for(const mutate of [r=>r.ports.push({protocol:'TCP',port:8089}),r=>r.ports[1].protocol='UDP',
+  r=>r.ports.shift(),r=>r.from.push({podSelector:{}}),r=>delete r.from[0].namespaceSelector]){
+  const resources=structuredClone(source);
+  mutate(telegramIngress(resources));
+  assert.throws(()=>telegramRuntimeInputProjection(resources),/NETWORK_SOURCE_INVALID/);
+ }
 });
 
 test('canonical Telegram revision pin независим от released base и missing/foreign source pin закрыт',()=>{
@@ -142,7 +163,7 @@ test('invalid successful immutable policy ACK не превращается в l
 // Сохранённый receipt имеет точную историческую форму: policy/network/RBAC и
 // immutable original snapshots прежние, отдельного revision env в v1 ещё не было.
 function retainedFixture(){
- const f=fixture(),resources=structuredClone(f.resources),plan=structuredClone(f.plan);
+ const f=fixture({standalone:true}),resources=structuredClone(f.resources),plan=structuredClone(f.plan);
  const container=resources.find(r=>r.kind==='Deployment'&&r.metadata.name==='egress-gateway').spec.template.spec.containers.find(c=>c.name==='egress-gateway');
  container.env=container.env.filter(e=>e.name!=='EGRESS_GATEWAY_TELEGRAM_POLICY_REVISION');
  plan.schema='kodex.telegram-runtime-inputs/v1';
@@ -169,6 +190,9 @@ test('fresh v2 не выбирает старый контракт при отс
  assert.throws(()=>telegramRuntimeInputProjection(retained.resources),/SOURCE_CLOSURE_INVALID/);
  assert.throws(()=>verifyTelegramRuntimeInputs(fresh.plan,retained.resources,fresh.input.installation,fresh.get('ConfigMap','kodex-platform-endpoints')),/SOURCE_CLOSURE_INVALID/);
  assert.throws(()=>verifyTelegramRuntimeInputs(retained.plan,fresh.resources,retained.input.installation,retained.get('ConfigMap','kodex-platform-endpoints')),/POLICY_INPUT_INVALID/);
+ const combined=structuredClone(retained.resources);
+ telegramIngress(combined).ports=structuredClone(telegramIngress(fresh.resources).ports);
+ assert.throws(()=>verifyTelegramRuntimeInputs(retained.plan,combined,retained.input.installation,retained.get('ConfigMap','kodex-platform-endpoints')),/NETWORK_SOURCE_INVALID/);
  const cohort=componentCohortFixture('telegram-notifications'),handoff=planComponentMigrationHandoff(cohort.value,cohort.deployments,{revision:fresh.plan.sourceSHA},fresh.plan);
  assert.equal(handoff.runtimeInputsSHA256,fingerprint(fresh.plan));
  assert.equal(handoff.components.find(c=>c.name==='egress-gateway').resumedSpec.template.spec.containers[0].env.find(e=>e.name==='EGRESS_GATEWAY_TELEGRAM_POLICY_REVISION').value,'2026-09-05.1');

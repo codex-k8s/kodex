@@ -41,6 +41,10 @@ async function fixture(t,{narrow=false,successor=false,repair=false,backup=false
   const container=sourceResources.find(r=>r.kind==='Deployment'&&r.metadata.name==='egress-gateway').spec.template.spec.containers.find(c=>c.name==='egress-gateway');
   assert.equal(container.env.filter(e=>e.name==='EGRESS_GATEWAY_TELEGRAM_POLICY_REVISION').length,1);
   container.env=container.env.filter(e=>e.name!=='EGRESS_GATEWAY_TELEGRAM_POLICY_REVISION');
+  // В историческом v1 у Telegram был отдельный вход без порта Mattermost.
+  const policy=sourceResources.find(r=>r.kind==='NetworkPolicy'&&r.metadata.name==='egress-gateway-exact-runtime-paths');
+  const ingress=policy.spec.ingress.find(rule=>rule.ports?.some(port=>port.port===8086));
+  ingress.ports=ingress.ports.filter(port=>port.port!==8088);
  }
  if(repair)for(const resource of sourceResources){
   if(resource.kind==='Service'&&resource.metadata.name==='egress-gateway')for(const port of resource.spec.ports)if(port.port===8086){port.name='telegram-connect';port.targetPort='telegram-connect';}
