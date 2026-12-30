@@ -35,7 +35,7 @@ type RepositoryBundleExecution struct {
 // OpenRepositoryBundle validates typed owner pins, manifest/archive integrity, exact provider scope and human-each-effect capability before loading a credential. No Git write or approval occurs here.
 // OpenRepositoryBundle проверяет typed owner pins, manifest/archive integrity, exact provider scope и human-each-effect capability до чтения credential. Git write и approval здесь не происходят.
 func (adapter *Adapter) OpenRepositoryBundle(ctx context.Context, work *cp.RepositoryBundlePublicationWork, archive []byte) (*RepositoryBundleExecution, error) {
-	if !RepositoryBundleWireKnown(work) || work.GetLease() == nil || work.GetProposal() == nil || work.GetInvocation() == nil || work.GetCommitTime() == nil || work.GetCommitTime().CheckValid() != nil || work.GetDeadline() == nil || work.GetDeadline().CheckValid() != nil {
+	if !OwnerWireKnown(work) || work.GetLease() == nil || work.GetProposal() == nil || work.GetInvocation() == nil || work.GetCommitTime() == nil || work.GetCommitTime().CheckValid() != nil || work.GetDeadline() == nil || work.GetDeadline().CheckValid() != nil {
 		return nil, errRepositoryBundle
 	}
 	p, lease, invocation := work.GetProposal(), work.GetLease(), work.GetInvocation()

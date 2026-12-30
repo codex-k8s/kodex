@@ -202,8 +202,8 @@ func runIntegrationLoop(control *controlplaneclient.Client, adapter *integration
 	}
 }
 
-// processIntegrationWork processes personal credential probes, shared connection tests, invocations, source reads and writebacks in that order, returning completed work even on a later error.
-// RU: processIntegrationWork последовательно обрабатывает личные проверки ключей, общие проверки подключений, вызовы, чтение источников и запись, сохраняя счётчик завершённого при последующей ошибке.
+// processIntegrationWork processes personal credential probes, shared connection tests, invocations, configuration work, bundle publications and workflow deliveries, returning completed work even on a later error.
+// RU: processIntegrationWork последовательно обрабатывает личные проверки ключей, общие проверки подключений, вызовы, конфигурацию, публикации и доставку результатов процессов, сохраняя счётчик завершённого при последующей ошибке.
 // Invocation mode selects read-only recovery or execution; insufficient remaining lease time prevents either provider call.
 // RU: Режим вызова выбирает read-only восстановление либо исполнение; нехватка остатка аренды запрещает оба обращения к провайдеру.
 // External-operation metrics are recorded before owner completion, and an unknown provider outcome remains explicit rather than retried here.
@@ -286,7 +286,14 @@ func processIntegrationWork(ctx context.Context, control *controlplaneclient.Cli
 		return processed, err
 	}
 	bundles, err := processRepositoryBundleWork(ctx, control.RepositoryBundles, adapter, metrics, config)
-	return processed + bundles, err
+	processed += bundles
+	if err != nil {
+		return processed, err
+	}
+	deliveries, err := processWorkflowDelivery(ctx, control.WorkflowDeliveries, config, adapter.SendWorkflowDelivery, func(success, unknown bool) {
+		metrics.Operation(false, success, unknown)
+	})
+	return processed + deliveries, err
 }
 
 // logInvocationOutcome records one closed failure class and an observed numeric HTTP status at the worker boundary.

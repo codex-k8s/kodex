@@ -30,12 +30,15 @@ func (nativeProcessResolver) Resolve(context.Context, string) (dnsresolver.Snaps
 // It is compiled exclusively into tests and is absent from the shipped gateway binary.
 // nativeProcessDialer отображает один проверенный synthetic pin только в локальную TLS fixture.
 // Он собирается исключительно в тестах и отсутствует в поставляемом gateway binary.
-type nativeProcessDialer struct{ upstream string }
+type nativeProcessDialer struct {
+	upstream string
+	expected netip.AddrPort
+}
 
 // DialContext rejects any different address or port before connecting to the loopback fixture.
 // DialContext отклоняет другой адрес либо port до соединения с loopback fixture.
 func (d nativeProcessDialer) DialContext(ctx context.Context, target netip.AddrPort) (net.Conn, error) {
-	if target != netip.MustParseAddrPort("10.77.0.4:443") {
+	if target != d.expected {
 		return nil, errors.New("fixture literal pin mismatch")
 	}
 	return (&net.Dialer{}).DialContext(ctx, "tcp", d.upstream)
@@ -105,10 +108,14 @@ func TestNativeGatewayProcessFixture(t *testing.T) {
 			t.Fatal("select Telegram fixture profile")
 		}
 		server, err = New(t.Context(), "127.0.0.1:0", profile, telegramProcessResolver{}, telegramProcessDialer{upstream: input.Upstream}, readyStub(true), newTestMetrics(t))
-	} else if input.Profile == "" {
-		active := nativeFixturePolicy(t)
+	} else if input.Profile == "" || input.Profile == "public-pin" {
+		pin := netip.MustParseAddr("10.77.0.4")
+		if input.Profile == "public-pin" {
+			pin = netip.MustParseAddr("93.184.216.34")
+		}
+		active := nativeFixturePolicyForPin(t, pin.String()+"/32")
 		digest = active.Digest()
-		server, err = New(t.Context(), "127.0.0.1:0", active, nativeProcessResolver{}, nativeProcessDialer{upstream: input.Upstream}, active, newTestMetrics(t))
+		server, err = New(t.Context(), "127.0.0.1:0", active, nativeProcessResolver{}, nativeProcessDialer{upstream: input.Upstream, expected: netip.AddrPortFrom(pin, 443)}, active, newTestMetrics(t))
 	} else {
 		t.Fatal("unknown fixture profile")
 	}

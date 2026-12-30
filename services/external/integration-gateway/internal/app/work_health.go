@@ -30,8 +30,8 @@ func (health *workCycleHealth) ready(now time.Time, budget time.Duration) bool {
 	return age >= 0 && age <= budget
 }
 
-// integrationCycleBudget sums two ordinary operations, capped source/writeback operations and twelve owner-request budgets for a sequential cycle.
-// RU: integrationCycleBudget складывает две обычные операции, ограниченные операции источника и записи и двенадцать owner-запросов для последовательного цикла.
+// integrationCycleBudget includes one bounded webhook delivery and its three owner RPCs in the time budget for a sequential cycle.
+// RU: integrationCycleBudget учитывает в бюджете последовательного цикла одну доставку вебхука и три запроса владельцу.
 func integrationCycleBudget(config Config) time.Duration {
-	return 2*config.OperationTimeout + min(config.OperationTimeout, maximumConfigurationSourceOperation) + min(config.OperationTimeout, maximumConfigurationWriteBackOperation) + 12*config.RequestTimeout
+	return 3*config.OperationTimeout + min(config.OperationTimeout, maximumConfigurationSourceOperation) + min(config.OperationTimeout, maximumConfigurationWriteBackOperation) + 15*config.RequestTimeout
 }

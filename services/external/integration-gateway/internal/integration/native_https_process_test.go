@@ -105,45 +105,8 @@ func TestNativeHTTPSProcessKeepsTypedAdapterCredentialsAndTLS(t *testing.T) {
 	api.Config.ErrorLog = log.New(io.Discard, "", 0)
 	api.StartTLS()
 	defer api.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	command := exec.CommandContext(ctx, binary, "-test.run=^TestNativeGatewayProcessFixture$", "-test.timeout=25s")
-	command.Dir = "../../../egress-gateway/internal/gateway"
-	command.Env = []string{"KODEX_TEST_NATIVE_GATEWAY_PROCESS=synthetic-only"}
-	stdin, err := command.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdout, err := command.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var diagnostics bytes.Buffer
-	command.Stderr = &diagnostics
-	if err := command.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		defer cancel()
-		_ = stdin.Close()
-		if err := command.Wait(); err != nil {
-			t.Errorf("native gateway fixture failed: %v %s", err, diagnostics.String())
-		}
-	})
-	if err := json.NewEncoder(stdin).Encode(map[string]string{"upstream": api.Listener.Addr().String()}); err != nil {
-		t.Fatal(err)
-	}
-	line, err := bufio.NewReader(stdout).ReadBytes('\n')
-	if err != nil {
-		t.Fatal("native fixture did not publish listener", err)
-	}
-	var listener struct{ Listen, Digest string }
-	if json.Unmarshal(line, &listener) != nil || len(listener.Digest) != 64 {
-		t.Fatal("invalid native fixture readback")
-	}
-	address, err := net.ResolveTCPAddr("tcp", listener.Listen)
-	if err != nil || !address.IP.IsLoopback() {
-		t.Fatal("native fixture is not local")
-	}
+	ctx := t.Context()
+	listener := nativeProcessListener(t, binary, api.Listener.Addr().String(), "")
 	adapter := testAdapter(t)
 	credential := testCredential(t, adapter, "owner-token")
 	base := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots}, TLSHandshakeTimeout: 2 * time.Second}
@@ -151,7 +114,7 @@ func TestNativeHTTPSProcessKeepsTypedAdapterCredentialsAndTLS(t *testing.T) {
 		if address != "egress-gateway-native.kodex-system.svc.cluster.local:8085" {
 			t.Error("native HTTPS escaped fixed proxy")
 		}
-		return (&net.Dialer{}).DialContext(ctx, network, listener.Listen)
+		return (&net.Dialer{}).DialContext(ctx, network, listener)
 	}
 	adapter.nativeHTTPClient, err = newNativeHTTPClient(nativeProxyURL, base, 3*time.Second)
 	if err != nil {
@@ -201,4 +164,50 @@ func TestNativeHTTPSProcessKeepsTypedAdapterCredentialsAndTLS(t *testing.T) {
 		t.Fatal("rejected native key retried or silently fell back")
 	}
 	adapter.nativeHTTPClient.CloseIdleConnections()
+}
+
+// nativeProcessListener starts the test-only gateway with no ambient credentials and returns its verified loopback endpoint.
+// nativeProcessListener запускает тестовый шлюз без унаследованных ключей и возвращает проверенный адрес локального слушателя.
+func nativeProcessListener(t *testing.T, binary, upstream, profile string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	command := exec.CommandContext(ctx, binary, "-test.run=^TestNativeGatewayProcessFixture$", "-test.timeout=25s")
+	command.Dir = "../../../egress-gateway/internal/gateway"
+	command.Env = []string{"KODEX_TEST_NATIVE_GATEWAY_PROCESS=synthetic-only"}
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var diagnostics bytes.Buffer
+	command.Stderr = &diagnostics
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		defer cancel()
+		_ = stdin.Close()
+		if err := command.Wait(); err != nil {
+			t.Errorf("native gateway fixture failed: %v %s", err, diagnostics.String())
+		}
+	})
+	if err := json.NewEncoder(stdin).Encode(map[string]string{"upstream": upstream, "profile": profile}); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(stdout).ReadBytes('\n')
+	if err != nil {
+		t.Fatal("native fixture did not publish listener", err)
+	}
+	var listener struct{ Listen, Digest string }
+	if json.Unmarshal(line, &listener) != nil || len(listener.Digest) != 64 {
+		t.Fatal("invalid native fixture readback")
+	}
+	address, err := net.ResolveTCPAddr("tcp", listener.Listen)
+	if err != nil || !address.IP.IsLoopback() {
+		t.Fatal("native fixture is not local")
+	}
+	return listener.Listen
 }

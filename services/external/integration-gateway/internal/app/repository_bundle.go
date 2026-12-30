@@ -57,7 +57,7 @@ func processBundle(ctx context.Context, control cp.RepositoryBundlePublicationSe
 	if err != nil {
 		return 0, err
 	}
-	if !integration.RepositoryBundleWireKnown(claimed) || len(claimed.GetWork()) > 1 {
+	if !integration.OwnerWireKnown(claimed) || len(claimed.GetWork()) > 1 {
 		return 0, errBundleWork
 	}
 	if len(claimed.GetWork()) == 0 {
@@ -90,7 +90,7 @@ func processBundle(ctx context.Context, control cp.RepositoryBundlePublicationSe
 		if err != nil {
 			return failBundle(ctx, control, work, config, "UNAVAILABLE")
 		}
-		if !integration.RepositoryBundleWireKnown(content) || !proto.Equal(content.GetMetadata(), work.GetProposal().GetArchive()) || len(content.GetArchive()) > repositorybundle.MaximumArchiveBytes || int64(len(content.GetArchive())) != work.GetProposal().GetArchive().GetSizeBytes() || repositorybundle.Digest(content.GetArchive()) != work.GetProposal().GetArchive().GetSha256() {
+		if !integration.OwnerWireKnown(content) || !proto.Equal(content.GetMetadata(), work.GetProposal().GetArchive()) || len(content.GetArchive()) > repositorybundle.MaximumArchiveBytes || int64(len(content.GetArchive())) != work.GetProposal().GetArchive().GetSizeBytes() || repositorybundle.Digest(content.GetArchive()) != work.GetProposal().GetArchive().GetSha256() {
 			return failBundle(ctx, control, work, config, "CONTENT_INVALID")
 		}
 		archive = content.Archive
@@ -113,7 +113,7 @@ func processBundle(ctx context.Context, control cp.RepositoryBundlePublicationSe
 		if err != nil {
 			return 0, err
 		}
-		if !integration.RepositoryBundleWireKnown(begun) || !validBundleReceipt(begun.GetProposal(), work.GetProposal()) || begun.GetProposal().GetCandidateCommitSha() != candidate.CommitSHA || begun.GetProposal().GetCandidateTreeSha() != candidate.TreeSHA || begun.GetProposal().GetState() != cp.RepositoryBundlePublicationState_REPOSITORY_BUNDLE_PUBLICATION_STATE_EFFECT_STARTED && begun.GetProposal().GetState() != cp.RepositoryBundlePublicationState_REPOSITORY_BUNDLE_PUBLICATION_STATE_UNKNOWN_OUTCOME {
+		if !integration.OwnerWireKnown(begun) || !validBundleReceipt(begun.GetProposal(), work.GetProposal()) || begun.GetProposal().GetCandidateCommitSha() != candidate.CommitSHA || begun.GetProposal().GetCandidateTreeSha() != candidate.TreeSHA || begun.GetProposal().GetState() != cp.RepositoryBundlePublicationState_REPOSITORY_BUNDLE_PUBLICATION_STATE_EFFECT_STARTED && begun.GetProposal().GetState() != cp.RepositoryBundlePublicationState_REPOSITORY_BUNDLE_PUBLICATION_STATE_UNKNOWN_OUTCOME {
 			return 0, errBundleWork
 		}
 		work.Proposal = proto.Clone(begun.GetProposal()).(*cp.RepositoryBundlePublication)
@@ -136,7 +136,7 @@ func processBundle(ctx context.Context, control cp.RepositoryBundlePublicationSe
 	if err != nil {
 		return 0, err
 	}
-	if !integration.RepositoryBundleWireKnown(completed) || !validBundleReceipt(completed.GetProposal(), work.GetProposal()) || completed.GetProposal().GetState() != cp.RepositoryBundlePublicationState_REPOSITORY_BUNDLE_PUBLICATION_STATE_SUCCEEDED || completed.GetProposal().GetCandidateCommitSha() != candidate.CommitSHA || completed.GetProposal().GetCandidateTreeSha() != candidate.TreeSHA || completed.GetProposal().GetConfirmedAt() == nil || completed.GetProposal().GetConfirmedAt().CheckValid() != nil {
+	if !integration.OwnerWireKnown(completed) || !validBundleReceipt(completed.GetProposal(), work.GetProposal()) || completed.GetProposal().GetState() != cp.RepositoryBundlePublicationState_REPOSITORY_BUNDLE_PUBLICATION_STATE_SUCCEEDED || completed.GetProposal().GetCandidateCommitSha() != candidate.CommitSHA || completed.GetProposal().GetCandidateTreeSha() != candidate.TreeSHA || completed.GetProposal().GetConfirmedAt() == nil || completed.GetProposal().GetConfirmedAt().CheckValid() != nil {
 		return 0, errBundleWork
 	}
 	return 1, nil
@@ -159,7 +159,7 @@ func bundleCompleteRequest(work *cp.RepositoryBundlePublicationWork, candidate i
 // validBundleReceipt requires every immutable proposal field to remain byte-for-byte identical and a strictly newer owner version; callers separately require the exact allowed transition and evidence.
 // validBundleReceipt требует точного совпадения всех immutable proposal fields и новой owner version; caller отдельно требует допустимый transition и evidence.
 func validBundleReceipt(next, previous *cp.RepositoryBundlePublication) bool {
-	if !integration.RepositoryBundleWireKnown(next) || !integration.RepositoryBundleWireKnown(previous) || next.GetVersion() <= previous.GetVersion() {
+	if !integration.OwnerWireKnown(next) || !integration.OwnerWireKnown(previous) || next.GetVersion() <= previous.GetVersion() {
 		return false
 	}
 	if !repositorybundle.ValidContinuation(next.GetContinuationState(), next.GetContinuationCode(), next.GetContinuationNodeRef()) || !repositorybundle.ValidContinuation(previous.GetContinuationState(), previous.GetContinuationCode(), previous.GetContinuationNodeRef()) {
@@ -189,7 +189,7 @@ func failBundle(ctx context.Context, control cp.RepositoryBundlePublicationServi
 	if err != nil {
 		return 0, err
 	}
-	if !integration.RepositoryBundleWireKnown(failed) || !validBundleReceipt(failed.GetProposal(), work.GetProposal()) {
+	if !integration.OwnerWireKnown(failed) || !validBundleReceipt(failed.GetProposal(), work.GetProposal()) {
 		return 0, errBundleWork
 	}
 	p, old := failed.GetProposal(), work.GetProposal()
