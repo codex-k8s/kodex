@@ -423,6 +423,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	controlplanev1.RegisterPlatformCommandServiceServer(grpcServer, transport)
 	controlplanev1.RegisterSystemAssistantServiceServer(grpcServer, transport)
 	controlplanev1.RegisterRuntimeWorkServiceServer(grpcServer, transport)
+	controlplanev1.RegisterWorkflowDeliveryServiceServer(grpcServer, transport)
 	controlplanev1.RegisterManagedConfigurationSourceWorkServiceServer(grpcServer, transport)
 	controlplanev1.RegisterManagedConfigurationGitWriteBackWorkServiceServer(grpcServer, transport)
 	controlplanev1.RegisterRepositoryBundlePublicationServiceServer(grpcServer, transport)
