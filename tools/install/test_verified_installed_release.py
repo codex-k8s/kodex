@@ -140,6 +140,23 @@ class VerifiedInstalledReleaseTest(unittest.TestCase):
         release = load_verified_release(str(self.evidence), None)
         self.assertEqual(release.snapshot["tag"], tag)
         self.assets.chmod(0o700)
+        # Проверяем исходный каталог и при чтении через временную копию.
+        for field in ("sourceProfile", "publicKey", "gitTokenFile"):
+            with self.subTest(untrusted=field):
+                inside = self.assets / field
+                inside.touch(mode=0o600)
+                altered = dict(profile)
+                operator = inside if field == "sourceProfile" else self.root / f"source-{field}.json"
+                if field != "sourceProfile":
+                    inside.write_bytes(self.public.read_bytes() if field == "publicKey" else b"fixture")
+                    altered[field] = str(inside)
+                    operator.touch(mode=0o600)
+                operator.write_text(json.dumps(altered))
+                self.evidence.write_text(json.dumps(dict(evidence, sourceProfile=str(operator))))
+                with self.assertRaisesRegex(Rejected, "^RELEASE_SNAPSHOT_SIGNED_PACKAGE_REJECTED$"):
+                    load_verified_release(str(self.evidence), None)
+            inside.unlink()
+        self.evidence.write_text(json.dumps(dict(evidence, sourceProfile=str(source))))
         for file in self.assets.iterdir():
             file.chmod(0o600)
         shim = self.root / "offline.mjs"

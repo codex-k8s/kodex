@@ -85,7 +85,8 @@ def verify_package(evidence, declaration):
         for name, content in assets.items():
             (folder / name).write_bytes(content)
         if "sourceProfile" in evidence:
-            identity = ["--source-profile", str(path_of(evidence["sourceProfile"]))]
+            # Подпись проверяется по копии. Граница доверия относится к исходному каталогу.
+            identity = ["--source-profile", str(path_of(evidence["sourceProfile"])), "--directory", str(directory)]
         else:
             (folder / "public.pem").write_bytes(read_file(path_of(evidence["publicKey"]), 4096))
             identity = ["--public-key", str(folder / "public.pem"), "--signer-sha256", evidence["signerSHA256"]]

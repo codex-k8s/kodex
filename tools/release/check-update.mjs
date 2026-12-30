@@ -118,6 +118,22 @@ function verificationOptions(required, args, optional = []) {
   };
 }
 
+// Если установщику передан каталог stage, смена профиля отменяет прежний
+// выбор и при повторном получении. Квитанция не заменяет проверку подписи.
+function assertStagedSource(values, manifest, files) {
+  const directory = values.bundle ?? values.directory ?? (values.manifest && dirname(values.manifest));
+  if (directory === undefined || values["stage-sha256"] !== undefined) return;
+  const path = join(directory, "stage-receipt.json");
+  if (!lstatSync(path, { throwIfNoEntry: false })) return;
+  const receipt = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readBoundedFile(path, updateManifestLimit, true)));
+  const { tag, sourceSHA, releaseLockSHA256 } = manifest;
+  if (receipt?.schema !== "kodex.update-stage/v1" || receipt.signerSHA256 !== values["signer-sha256"] ||
+      receipt.sourceProfileSHA256 !== values.profile?.profileSHA256 ||
+      !isDeepStrictEqual(receipt.candidate, { tag, sourceSHA, releaseLockSHA256 }) ||
+      receipt.manifestSHA256 !== hash(files.bytes) || receipt.signatureSHA256 !== hash(files.signature))
+    throw new Error("UPDATE_STAGE_RECEIPT_MISMATCH");
+}
+
 function verifyRelease(values, source, files) {
   const { releaseLock } = files;
   const manifest = verifyUpdateManifest({
@@ -129,6 +145,7 @@ function verifyRelease(values, source, files) {
     observedSourceSHA: source.sourceSHA,
   });
   validateReleaseLock(releaseLock, manifest);
+  assertStagedSource(values, manifest, files);
   if (values.profile) {
     assertSourceRegistry(values.profile, JSON.parse(releaseLock));
     values.profile.assertCurrent();
@@ -559,7 +576,7 @@ function main([command, ...args]) {
     return { tag: latestUpdateTag(tags, values.channel) ?? null };
   }
   if (command === "verify") {
-    return checkLocalFiles(verificationOptions(["manifest", "signature", "tag", "source-sha", "release-lock", "installed"], args));
+    return checkLocalFiles(verificationOptions(["manifest", "signature", "tag", "source-sha", "release-lock", "installed"], args, ["directory"]));
   }
   throw new Error("UPDATE_COMMAND_REJECTED");
 }

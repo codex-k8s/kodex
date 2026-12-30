@@ -718,6 +718,8 @@ test("приватный форк проходит чтение, подгото�
     "candidate-lock-sha256": acquired.releaseLockSHA256 };
   const stage = { ...scheduled, ...candidate, "output-parent": directory };
   const staged = success(run("stage", stage));
+  const fromStage = { ...acquire, bundle: staged.directory };
+  assert.equal(success(run("acquire", fromStage)).sourceSHA, sourceSHA);
   const verify = { ...selection, ...candidate, directory: staged.directory, "stage-sha256": staged.receiptSHA256,
     "output-lock": join(directory, "verified.json") };
   assert.equal(success(run("verify-stage", verify)).status, "UPDATE_STAGE_VERIFIED");
@@ -737,6 +739,8 @@ test("приватный форк проходит чтение, подгото�
   assert.equal(success(run("status", scheduled)).status, "CONFIGURATION_CHANGED");
   assert.equal(run("verify-stage", verify).stderr.trim(), "UPDATE_MANIFEST_REJECTED");
   configure({ gitTokenFile: put("new-read-only", "fixture-read") });
+  assert.equal(run("acquire", fromStage).stderr.trim(), "UPDATE_STAGE_RECEIPT_MISMATCH");
+  assert.equal(success(run("acquire", { ...acquire, bundle: acquired.directory })).sourceSHA, sourceSHA);
   assert.equal(run("verify-stage", verify).stderr.trim(), "UPDATE_STAGE_RECEIPT_MISMATCH");
   configure({ signerSHA256: "a".repeat(64) });
   assert.equal(run("stage", stage).stderr.trim(), "UPDATE_SIGNER_REJECTED");
