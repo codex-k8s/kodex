@@ -55,7 +55,7 @@ func (repository *Repository) resolveSSHComposeSnapshot(ctx context.Context, tx 
 		return snapshot, errs.ErrForbidden
 	}
 	snapshot.Version, snapshot.Target = target.Protocol(), target
-	if !repository.allowsApplicationOperation(operation, configuration) || (snapshot.Version == sshcompose.ApplicationProtocol && operation == "ssh.compose.deploy" && !repository.applicationProfile()) {
+	if !repository.allowsApplicationOperation(operation, configuration) {
 		return snapshot, errs.ErrForbidden
 	}
 	snapshot.SSHSecret, err = resolveSSHComposeSecret(ctx, tx, current.organizationID, projectID, configuration["ssh_secret_ref"])

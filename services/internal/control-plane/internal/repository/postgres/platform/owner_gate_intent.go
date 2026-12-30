@@ -167,7 +167,7 @@ func (repository *Repository) projectGateIntent(ctx context.Context, runner quer
 				intent.EffectPreview["approvalAvailable"] = intent.EffectPreview["approvalAvailable"] == true && scopePreview["valuesComplete"] == true
 			}
 		}
-		if intent.Operation == "ssh.compose.deploy" && definitionErr == nil {
+		if (intent.Operation == "ssh.compose.deploy" || intent.Operation == "application.build") && definitionErr == nil {
 			if err := projectSSHComposeGatePreview(ctx, runner, current, gate.Ref, intent); err != nil {
 				return err
 			}

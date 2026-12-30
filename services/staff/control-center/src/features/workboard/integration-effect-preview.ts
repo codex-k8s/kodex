@@ -186,6 +186,13 @@ export function integrationEffectPreview(
     ? observedSSHAddress(fields)
     : undefined;
   if (nativeSSHIntent(intent) && !sshTarget) approvable = false;
+  if (
+    intent &&
+    applicationGate(intent) &&
+    (!complete || !applicationPins(intent, fields))
+  ) {
+    complete = approvable = false;
+  }
   const jiraTarget = jiraDescriptionTarget(intent, fields);
   const targetLabel =
     repositoryName ??
@@ -242,6 +249,51 @@ export function integrationEffectPreview(
     commentIssue,
     technical,
   };
+}
+
+function applicationGate(intent: IntegrationIntent): boolean {
+  return (
+    intent.operation === "application.build" ||
+    (intent.operation === "ssh.compose.deploy" &&
+      intent.resourceScope.values.runtime_image === "APPLICATION")
+  );
+}
+
+function applicationPins(
+  intent: IntegrationIntent,
+  fields: IntegrationEffectField[],
+): boolean {
+  const scope = intent.resourceScope;
+  const build = intent.operation === "application.build";
+  if (
+    intent.definitionKey !== "ssh-compose" ||
+    intent.operation !== intent.capabilityKey ||
+    scope.kind !== "SSH_TARGET" ||
+    scope.values.runtime_image !== "APPLICATION" ||
+    !scope.values.owner ||
+    !scope.values.repository ||
+    !scope.values.address ||
+    !scope.values.user ||
+    !/^ssh_[a-f0-9]{32}$/.test(scope.values.target_ref ?? "") ||
+    intent.effectPreview.approvalPolicy !== "HUMAN_EACH_EFFECT" ||
+    intent.effectPreview.risk !== (build ? "SENSITIVE" : "WRITE")
+  )
+    return false;
+  const matches = (key: string, pattern: RegExp) => {
+    const field = fields.find(
+      (f) => f.key === key && !f.hidden && !f.truncated,
+    );
+    return typeof field?.value === "string" && pattern.test(field.value);
+  };
+  if (!matches("merged_sha", /^[a-f0-9]{40}$/)) return false;
+  if (build) return matches("merge_invocation_ref", /^inv_[a-zA-Z0-9_-]+$/);
+  return (
+    matches("inspect_invocation_ref", /^inv_[a-zA-Z0-9_-]+$/) &&
+    matches("tree_sha", /^[a-f0-9]{40}$/) &&
+    matches("bundle_sha256", /^[a-f0-9]{64}$/) &&
+    matches("runtime_image", /^sha256:[a-f0-9]{64}$/) &&
+    matches("admission_sha256", /^[a-f0-9]{64}$/)
+  );
 }
 
 function jiraDescriptionTarget(
@@ -367,6 +419,7 @@ export function canApproveIntegrationPreview(
   const preview = integrationEffectPreview(intent);
   if (
     intent.operation === "jira.issue.description.update" ||
+    applicationGate(intent) ||
     nativeSSHIntent(intent) ||
     typeof intent.effectPreview.approvalAvailable === "boolean"
   )

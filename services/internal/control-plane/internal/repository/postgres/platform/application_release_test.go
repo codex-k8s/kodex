@@ -101,3 +101,17 @@ func TestApplicationReleaseFence(t *testing.T) {
 		t.Fatal("expired grant accepted")
 	}
 }
+
+// TestApplicationGrantNeedsInstalledProfile blocks grants to uninstalled application builds and deployments, retaining SSHv1 operations.
+// TestApplicationGrantNeedsInstalledProfile закрывает выдачу прав на сборку и выкладку без профиля и сохраняет операции SSHv1.
+func TestApplicationGrantNeedsInstalledProfile(t *testing.T) {
+	repository := &Repository{}
+	for _, op := range []string{"application.build", "application.status", "ssh.compose.deploy"} {
+		if repository.allowsApplicationOperation(op, map[string]string{"runtime_image": "APPLICATION"}) {
+			t.Errorf("operation %s allowed before installation", op)
+		}
+	}
+	if !repository.allowsApplicationOperation("ssh.compose.deploy", map[string]string{"runtime_image": "legacy"}) {
+		t.Error("fixed runtime deployment lost")
+	}
+}

@@ -200,6 +200,14 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	mergeInput := map[string]any{"merge_invocation_ref": stringMap(merge, "invocationRef")}
 	if fixture.application {
 		inspector = resolve(sre, connection.Ref, "application.build", "ssh-build", mergeInput)
+		buildGate, err := f.service.GetOwnerGate(f.ctx, f.owner, stringMap(inspector, "gateRef"))
+		if err != nil || buildGate.IntegrationIntent == nil {
+			t.Fatal("application build gate missing")
+		}
+		preview := string(asJSON(buildGate.IntegrationIntent.EffectPreview))
+		if !strings.Contains(preview, `"key":"merged_sha"`) || !strings.Contains(preview, sha) || strings.Contains(preview, "admission_sha256") || strings.Contains(preview, "sshSecret") {
+			t.Fatal("build gate must show just the accepted commit before the build")
+		}
 		approve(inspector, "ssh-build-approve")
 	} else {
 		inspector = resolve(sre, connection.Ref, "ssh.compose.inspect", "ssh-inspect", mergeInput)

@@ -20,7 +20,7 @@ var querySSHComposeGatePreview string
 // projectSSHComposeGatePreview показывает owner snapshot без secret и private execution pins.
 func projectSSHComposeGatePreview(ctx context.Context, runner queryRunner, current scope, gateRef string, intent *entity.IntegrationIntent) error {
 	var targetRef, sha, tree, bundle, image, manifest, admission string
-	if err := runner.QueryRow(ctx, querySSHComposeGatePreview, pgx.StrictNamedArgs{"organization_id": current.organizationID, "gate_ref": gateRef}).Scan(&targetRef, &sha, &tree, &bundle, &image, &manifest, &admission); err != nil {
+	if err := runner.QueryRow(ctx, querySSHComposeGatePreview, pgx.StrictNamedArgs{"organization_id": current.organizationID, "gate_ref": gateRef, "operation": intent.Operation}).Scan(&targetRef, &sha, &tree, &bundle, &image, &manifest, &admission); err != nil {
 		return errs.ErrUnavailable
 	}
 	return appendSSHComposeGatePreview(intent, targetRef, sha, tree, bundle, image, manifest, admission)
@@ -29,16 +29,25 @@ func projectSSHComposeGatePreview(ctx context.Context, runner queryRunner, curre
 // appendSSHComposeGatePreview adds fixed bounded metadata and never upgrades an incomplete preview.
 // appendSSHComposeGatePreview добавляет fixed bounded metadata, не повышая неполный preview до полного.
 func appendSSHComposeGatePreview(intent *entity.IntegrationIntent, targetRef, sha, tree, bundle, image string, release ...string) error {
-	if intent == nil || intent.Operation != "ssh.compose.deploy" || intent.EffectPreview == nil {
+	if intent == nil || intent.EffectPreview == nil {
 		return errs.ErrUnavailable
 	}
 	target, err := sshcompose.TargetFromResourceScope(intent.ResourceScope)
-	if err != nil || target.Ref != targetRef || target.RuntimeImage != image || !sshComposeCommitPattern.MatchString(sha) ||
-		!sshComposeCommitPattern.MatchString(tree) || !validRuntimeSecretSHA256(bundle) {
+	if err != nil || target.Ref != targetRef || target.RuntimeImage != image || !sshComposeCommitPattern.MatchString(sha) {
 		return errs.ErrUnavailable
 	}
 	fields, ok := intent.EffectPreview["fields"].([]any)
-	if !ok || len(fields) > 60 {
+	if !ok || len(fields) >= 64 {
+		return errs.ErrUnavailable
+	}
+	if intent.Operation == "application.build" {
+		if target.Protocol() != sshcompose.ApplicationProtocol || tree != "" || bundle != "" || len(release) != 2 || release[0] != "" || release[1] != "" {
+			return errs.ErrUnavailable
+		}
+		intent.EffectPreview["fields"] = append(fields, sshComposeGateField("merged_sha", sha))
+		return nil
+	}
+	if intent.Operation != "ssh.compose.deploy" || !sshComposeCommitPattern.MatchString(tree) || !validRuntimeSecretSHA256(bundle) || len(fields) > 60 {
 		return errs.ErrUnavailable
 	}
 	coordinates := []struct{ key, text string }{{"merged_sha", sha}, {"tree_sha", tree}, {"bundle_sha256", bundle}, {"runtime_image", image}}
@@ -50,8 +59,14 @@ func appendSSHComposeGatePreview(intent *entity.IntegrationIntent, targetRef, sh
 		coordinates = append(coordinates, struct{ key, text string }{"admission_sha256", release[1]})
 	}
 	for _, value := range coordinates {
-		fields = append(fields, map[string]any{"key": value.key, "type": "STRING", "value": value.text, "bytes": len(value.text), "opaque": false, "truncated": false})
+		fields = append(fields, sshComposeGateField(value.key, value.text))
 	}
 	intent.EffectPreview["fields"] = fields
 	return nil
+}
+
+// sshComposeGateField projects a verified public coordinate without changing the original approval flags.
+// sshComposeGateField показывает проверенную публичную координату без изменения условий согласования.
+func sshComposeGateField(key, text string) map[string]any {
+	return map[string]any{"key": key, "type": "STRING", "value": text, "bytes": len(text), "opaque": false, "truncated": false}
 }

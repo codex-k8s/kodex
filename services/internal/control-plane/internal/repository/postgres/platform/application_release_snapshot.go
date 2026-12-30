@@ -12,10 +12,15 @@ import (
 // allowsApplicationOperation keeps uninstalled operations out of both grant admission and invocation.
 // allowsApplicationOperation закрывает ненастроенные операции при выдаче полномочий и при вызове.
 func (repository *Repository) allowsApplicationOperation(operation string, configuration map[string]string) bool {
-	if operation != "application.build" && operation != "application.status" {
+	application := configuration["runtime_image"] == sshcompose.ApplicationTarget
+	switch operation {
+	case "application.build", "application.status":
+		return application && repository.applicationProfile()
+	case "ssh.compose.deploy":
+		return !application || repository.applicationProfile()
+	default:
 		return true
 	}
-	return configuration["runtime_image"] == sshcompose.ApplicationTarget && repository.applicationProfile()
 }
 
 // applicationSummary withholds unadmitted image references even from a successful read of a pending release.
