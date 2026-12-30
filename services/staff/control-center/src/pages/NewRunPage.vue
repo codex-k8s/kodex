@@ -126,23 +126,36 @@ const launchContext = () =>
     route.query.targetRef,
     chatLaunch.value,
   ]);
+const sessionMode = ref<"NEW" | "CONTINUE">("NEW");
+const selectedSession = ref<Run>();
+// Новый запуск сохраняет прежний ключ, по которому чат передаёт черновик.
+// Текст и ключ повтора продолжения восстанавливаем только для выбранного запуска.
+const draftContext = () =>
+  sessionMode.value === "NEW"
+    ? launchContext()
+    : JSON.stringify([
+        launchContext(),
+        sessionMode.value,
+        selectedSession.value?.sessionRef,
+        selectedSession.value?.ref,
+      ]);
 const draftTask = useTabValue(
   launchOwner,
-  launchContext,
+  draftContext,
   "launch-task",
   "",
   tabString,
 );
 const draftTitle = useTabValue(
   launchOwner,
-  launchContext,
+  draftContext,
   "launch-title",
   "",
   tabString,
 );
 const launchReceipt = useTabValue(
   launchOwner,
-  launchContext,
+  draftContext,
   "launch-intent",
   { input: "", key: "" },
   (value) => {
@@ -298,9 +311,7 @@ const canManageNotifications = computed(
 );
 const busy = ref(false);
 const problem = ref<AppProblem>();
-const sessionMode = ref<"NEW" | "CONTINUE">("NEW");
 const selectedArtifactItems = ref<Artifact[]>([]);
-const selectedSession = ref<Run>();
 const attachmentComposer = ref<AttachmentComposerHandle>();
 const attachmentHeading = ref<HTMLElement>();
 const chatMessageField = ref<{ focus: () => void }>();
@@ -729,6 +740,16 @@ function clearInputFiles(): void {
   filePickerOpen.value = false;
 }
 
+// В обычной форме выбор файлов не хранится между сеансами. Очищаем
+// прежний загрузчик до создания нового, пока у него ещё прежняя цель.
+watch(
+  [sessionMode, () => selectedSession.value?.ref],
+  () => {
+    if (!chatLaunch.value) clearInputFiles();
+  },
+  { flush: "sync" },
+);
+
 async function removeUnavailableInputFiles(): Promise<void> {
   clearInputFiles();
   await nextTick();
@@ -840,12 +861,14 @@ async function submit(): Promise<void> {
   const imageContext = imageContextVersion;
   const modelChoiceRef = modelChoice.value;
   const anchor = launchContext();
+  const draft = draftContext();
   const owner = launchOwner();
-  const current = () =>
+  const samePage = () =>
     generation === loadGeneration &&
     anchor === launchContext() &&
     !!owner &&
     owner === launchOwner();
+  const current = () => samePage() && draft === draftContext();
   const exactProject = projectRef.value;
   const targetType = form.targetType;
   const targetRef = form.targetRef;
@@ -926,12 +949,12 @@ async function submit(): Promise<void> {
         )
       : await platform.launch(submission, key);
     if (!current()) return;
+    clearInputFiles();
     if (
       imageContext === imageContextVersion &&
       modelChoice.value === modelChoiceRef
     )
       modelChoice.value = "";
-    clearInputFiles();
     launchReceipt.value = { input: "", key: "" };
     if (form.title.trim() === title) form.title = "";
     if (form.task.trim() === authorText) form.task = "";
@@ -950,7 +973,7 @@ async function submit(): Promise<void> {
         problem.value = failure;
     }
   } finally {
-    if (current()) busy.value = false;
+    if (samePage()) busy.value = false;
   }
 }
 
@@ -1551,7 +1574,7 @@ watch(
               <AttachmentComposer
                 v-show="targetSupportsFiles"
                 ref="attachmentComposer"
-                :key="launchContext()"
+                :key="draftContext()"
                 :purpose="attachmentPurpose"
                 :project-ref="projectRef"
                 :external-selections="attachmentSelections"
