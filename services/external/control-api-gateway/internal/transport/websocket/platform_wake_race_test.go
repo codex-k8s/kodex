@@ -478,7 +478,7 @@ func TestPlatformHeartbeatWakeDrainScopedControls(t *testing.T) {
 		}
 		frames := platformWakeRaceFrames(c)
 		cursor, ok := frames[0].(generated.PlatformCursorEnvelope)
-		if !ok || cursor.Cursor != 8 || cursor.ProjectRef == nil || *cursor.ProjectRef != signal.ProjectRef ||
+		if !ok || cursor.Cursor != 8 || cursor.ProjectRef != nil ||
 			len(frames) != 2 || len(c.requests) != 0 || c.cursorReads != 1 {
 			t.Fatal("foreign project wake projected content instead of exact owner cursor")
 		}
@@ -494,7 +494,7 @@ func TestPlatformHeartbeatWakeDrainScopedControls(t *testing.T) {
 		if len(frames) != 2 || len(c.requests) != 1 || c.cursorReads != 1 {
 			t.Fatal("denied projection was retried or bypassed")
 		}
-		if cursor, ok := frames[0].(generated.PlatformCursorEnvelope); !ok || cursor.Cursor != 8 {
+		if cursor, ok := frames[0].(generated.PlatformCursorEnvelope); !ok || cursor.Cursor != 8 || cursor.ProjectRef != nil {
 			t.Fatal("denied projection did not preserve the existing cursor-only result")
 		}
 	})

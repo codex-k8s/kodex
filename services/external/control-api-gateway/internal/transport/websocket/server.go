@@ -984,17 +984,14 @@ func platformSignalOutsideScope(signal platformSignal, selectedProjectRef string
 	return signal.ProjectRef != selectedProjectRef
 }
 
-// advancePlatformCursor queues a metadata-only envelope with the signal's optional project and commits the local cursor only after admission; no owner resource body is forwarded.
-// advancePlatformCursor ставит metadata-конверт с необязательным проектом сигнала и меняет локальный курсор только после допуска; тело ресурса владельца не передаётся.
+// advancePlatformCursor omits project identity without a permitted projection and advances only after enqueue.
+// advancePlatformCursor без разрешённой проекции исключает идентификатор проекта и продвигает курсор только после постановки кадра в очередь.
 func (multiplexer *sessionMultiplexer) advancePlatformCursor(signal platformSignal) bool {
 	eventName := generated.PlatformEventName(signal.EventName)
 	envelope := generated.PlatformCursorEnvelope{
 		Type: "PLATFORM_CURSOR", RequestRef: multiplexer.platformRequestRef,
 		StreamKind: "PLATFORM", StreamRef: platformStreamRef, Cursor: signal.Sequence,
 		EventName: eventName, Kind: generated.PlatformResourceKind(signal.Kind),
-	}
-	if signal.ProjectRef != "" {
-		envelope.ProjectRef = &signal.ProjectRef
 	}
 	if !multiplexer.send(envelope) {
 		return false

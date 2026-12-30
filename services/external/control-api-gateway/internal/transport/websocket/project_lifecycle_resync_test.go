@@ -187,7 +187,7 @@ func TestInstructionDraftSignalRequiresFreshEligibleAgentProjection(t *testing.T
 				}
 			case "foreign":
 				cursor, ok := frames[0].(generated.PlatformCursorEnvelope)
-				if !ok || reads != 0 || refreshes != 0 || cursor.Cursor != event.Sequence {
+				if !ok || reads != 0 || refreshes != 0 || cursor.Cursor != event.Sequence || cursor.ProjectRef != nil {
 					t.Fatal("foreign draft exposed catalog data")
 				}
 			default:
