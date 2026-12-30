@@ -80,13 +80,15 @@ func (fixture *workflowEvidenceNativeFixture) reworkMixedResult(author, review m
 	for _, fact := range accepted[0].Results {
 		switch fact.Key {
 		case "design":
-			fileMatched = fact.Kind == "ARTIFACT_REVIEW" && fact.Verdict == "PASS" && fact.ArtifactRef == revised.Ref && fact.ArtifactRevision == revised.CurrentRevisionRef && fact.Digest == revised.Digest
+			revision, readErr := f.service.GetArtifactRevision(f.ctx, f.owner, fact.ArtifactRef, fact.ArtifactRevision)
+			fileMatched = readErr == nil && revision.Ref == revised.CurrentRevisionRef && revision.Revision == revised.Revision && revision.ScanState == "CLEAN" &&
+				fact.Kind == "ARTIFACT_REVIEW" && fact.Verdict == "PASS" && fact.ArtifactRef == revised.Ref && revision.Digest == revised.Digest && "sha256:"+fact.Digest == revision.Digest
 		case "review":
 			reviewMatched = fact.Kind == "REVIEW" && fact.Verdict == "PASS" && fact.ReceiptRef == receipt && fact.Repository == "fixture/repository" && fact.Number == 7 && fact.HeadSHA == head
 		}
 	}
 	if !fileMatched || !reviewMatched {
-		t.Fatal("accepted review lost exact revised file or pull request receipt")
+		t.Fatalf("accepted review mismatch: exact file=%t exact pull request=%t", fileMatched, reviewMatched)
 	}
 	current, err := f.service.GetRun(f.ctx, f.owner, f.runRef)
 	if err != nil || current.State != "SUCCEEDED" {
