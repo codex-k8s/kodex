@@ -130,6 +130,9 @@ func (worker *sshComposeWorker) execute(ctx context.Context, claim *cp.Integrati
 	defer cancel()
 	lease := claim.GetLease()
 	binding := &cp.SSHComposeLeaseBinding{WorkloadInstance: worker.config.InstanceID, InvocationRef: claim.GetInvocationRef(), LeaseRef: lease.GetRef(), Fence: lease.GetFence(), Generation: lease.GetGeneration()}
+	if claim.GetOperation() == "application.build" || claim.GetOperation() == "application.status" {
+		return worker.applicationRelease(operation, claim, binding, snapshot)
+	}
 	renew := func(ctx context.Context) ([]byte, error) {
 		bounded, cancel := context.WithTimeout(ctx, worker.config.RequestTimeout)
 		defer cancel()
@@ -141,7 +144,7 @@ func (worker *sshComposeWorker) execute(ctx context.Context, claim *cp.Integrati
 		return response.GetPermit(), nil
 	}
 	var bundle *sshcompose.Bundle
-	if deploy {
+	if deploy && snapshot.Target.Protocol() == sshcompose.ProtocolVersion {
 		// Fresh owner admission precedes hidden source credential/network reads.
 		// Свежий owner admission предшествует скрытому чтению source credential/network.
 		if _, err := renew(operation); err != nil {
@@ -213,9 +216,7 @@ func sshComposeResult(claim *cp.IntegrationInvocationClaim, snapshot sshcompose.
 		}
 	case "ssh.compose.deploy", "ssh.compose.status":
 		receipt := response.Receipt
-		if receipt == nil || receipt.Version != sshcompose.ProtocolVersion || receipt.Generation < 1 ||
-			receipt.TargetRef != snapshot.Target.Ref || receipt.ProjectRef != snapshot.Target.ProjectRef || receipt.DeploymentRef != snapshot.DeploymentRef || receipt.InputDigest != snapshot.DeploymentInputDigest || receipt.EffectKey != snapshot.DeploymentEffectKey ||
-			receipt.MergedSHA != snapshot.MergedSHA || receipt.TreeSHA != snapshot.TreeSHA || receipt.BundleSHA256 != snapshot.BundleSHA256 || receipt.Image != snapshot.Target.RuntimeImage {
+		if receipt == nil || receipt.Generation < 1 || !receipt.MatchesSnapshot(snapshot) {
 			if claim.GetOperation() == "ssh.compose.status" {
 				return integration.Result{}, &integration.SafeError{Code: "INTEGRATION_RESPONSE_INVALID"}
 			}
@@ -237,7 +238,7 @@ func sshComposeResult(claim *cp.IntegrationInvocationClaim, snapshot sshcompose.
 		raw, _ := json.Marshal(receipt)
 		output = map[string]any{"receipt": string(raw)}
 		if claim.GetOperation() == "ssh.compose.deploy" {
-			output["target_ref"], output["deployed_sha"], output["bundle_sha256"], output["image_digest"], output["health_ok"] = snapshot.Target.Ref, snapshot.MergedSHA, snapshot.BundleSHA256, snapshot.Target.RuntimeImage[len(snapshot.Target.RuntimeImage)-71:], true
+			output["target_ref"], output["deployed_sha"], output["bundle_sha256"], output["image_digest"], output["health_ok"] = snapshot.Target.Ref, snapshot.MergedSHA, snapshot.BundleSHA256, snapshot.DeployedDigest(), true
 		}
 	default:
 		return integration.Result{}, errors.New("SSH operation rejected")

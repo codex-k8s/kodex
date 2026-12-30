@@ -98,31 +98,35 @@ func ApplicationRecipe(builder string) ([]byte, error) {
 // ApplicationInput commits source, recipe, target and the origin of the employee authority.
 // ApplicationInput закрепляет исходники, рецепт, цель и происхождение полномочий сотрудника.
 type ApplicationInput struct {
-	ProjectRef    string             `json:"projectRef"`
-	TargetRef     string             `json:"targetRef"`
-	RootRunRef    string             `json:"rootRunRef"`
-	RevisionID    string             `json:"revisionId"`
-	MergeRef      string             `json:"mergeRef"`
-	Repository    string             `json:"repository"`
-	MergedSHA     string             `json:"mergedSha"`
-	TreeSHA       string             `json:"treeSha"`
-	SourceSHA256  string             `json:"sourceSha256"`
-	RecipeSHA256  string             `json:"recipeSha256"`
-	Platform      string             `json:"platform"`
-	Service       ApplicationService `json:"service"`
-	BuilderImage  string             `json:"builderImage"`
-	PolicySHA256  string             `json:"policySha256"`
-	PolicyVersion int64              `json:"policyVersion"`
-	InputSHA256   string             `json:"inputSha256,omitempty"`
+	StagingRepository  string             `json:"stagingRepository"`
+	PromotedRepository string             `json:"promotedRepository"`
+	SignerSHA256       string             `json:"signerSha256"`
+	ProjectRef         string             `json:"projectRef"`
+	TargetRef          string             `json:"targetRef"`
+	RootRunRef         string             `json:"rootRunRef"`
+	RevisionID         string             `json:"revisionId"`
+	MergeRef           string             `json:"mergeRef"`
+	Repository         string             `json:"repository"`
+	MergedSHA          string             `json:"mergedSha"`
+	TreeSHA            string             `json:"treeSha"`
+	SourceSHA256       string             `json:"sourceSha256"`
+	RecipeSHA256       string             `json:"recipeSha256"`
+	Platform           string             `json:"platform"`
+	Service            ApplicationService `json:"service"`
+	BuilderImage       string             `json:"builderImage"`
+	PolicySHA256       string             `json:"policySha256"`
+	PolicyVersion      int64              `json:"policyVersion"`
+	InputSHA256        string             `json:"inputSha256,omitempty"`
 }
 
 // NewApplicationInput derives the only accepted build identity from the server snapshot and exact bytes.
 // NewApplicationInput выводит единственную допустимую привязку сборки из снимка сервера и точных байтов.
-func NewApplicationInput(snapshot Snapshot, raw []byte, builder, policy string, revision int64) (ApplicationInput, error) {
+func NewApplicationInput(snapshot Snapshot, raw []byte, builder, policy string, revision int64, staging, promoted, signer string) (ApplicationInput, error) {
 	if snapshot.Version != ApplicationProtocol || snapshot.Target.RuntimeImage != ApplicationTarget || snapshot.Source == nil ||
 		!refPattern.MatchString(snapshot.RootRunRef) || !refPattern.MatchString(snapshot.MergeInvocationRef) ||
 		!refPattern.MatchString(snapshot.OriginRuntimeRevisionID) || !refPattern.MatchString(snapshot.Target.ProjectRef) ||
-		!refPattern.MatchString(snapshot.Target.Ref) || revision < 1 || !digestPattern.MatchString(policy) {
+		!refPattern.MatchString(snapshot.Target.Ref) || revision < 1 || !digestPattern.MatchString(policy) ||
+		!digestPattern.MatchString(signer) || staging == promoted || !imagePattern.MatchString(staging+"@sha256:"+policy) || !imagePattern.MatchString(promoted+"@sha256:"+policy) {
 		return ApplicationInput{}, ErrorInvalid
 	}
 	bundle, service, err := OpenApplicationSource(raw, snapshot.Target.Repository, snapshot.MergedSHA)
@@ -133,7 +137,7 @@ func NewApplicationInput(snapshot Snapshot, raw []byte, builder, policy string, 
 	if err != nil {
 		return ApplicationInput{}, ErrorInvalid
 	}
-	input := ApplicationInput{ProjectRef: snapshot.Target.ProjectRef, TargetRef: snapshot.Target.Ref, RootRunRef: snapshot.RootRunRef,
+	input := ApplicationInput{StagingRepository: staging, PromotedRepository: promoted, SignerSHA256: signer, ProjectRef: snapshot.Target.ProjectRef, TargetRef: snapshot.Target.Ref, RootRunRef: snapshot.RootRunRef,
 		RevisionID: snapshot.OriginRuntimeRevisionID, MergeRef: snapshot.MergeInvocationRef, Repository: bundle.Repository,
 		MergedSHA: bundle.MergedSHA, TreeSHA: bundle.TreeSHA, SourceSHA256: Digest(raw), RecipeSHA256: Digest(recipe),
 		Platform: ApplicationPlatform, Service: service, BuilderImage: builder, PolicySHA256: policy, PolicyVersion: revision}
@@ -217,4 +221,49 @@ func (a ApplicationDeployment) Validate() error {
 // LocalImage выводит детерминированную локальную метку без обращения к реестру с сервера назначения.
 func (a ApplicationDeployment) LocalImage() string {
 	return "kodex.local/application:" + strings.TrimPrefix(a.ManifestDigest, "sha256:")
+}
+
+// DeployedDigest returns only a valid manifest digest for the selected target protocol.
+// DeployedDigest возвращает только допустимый дайджест манифеста для протокола цели.
+func (snapshot Snapshot) DeployedDigest() string {
+	if snapshot.Target.Protocol() == ApplicationProtocol {
+		if snapshot.Application == nil || snapshot.Application.Validate() != nil {
+			return ""
+		}
+		return snapshot.Application.ManifestDigest
+	}
+	if snapshot.Application != nil || !imagePattern.MatchString(snapshot.Target.RuntimeImage) {
+		return ""
+	}
+	_, digest, _ := strings.Cut(snapshot.Target.RuntimeImage, "@")
+	return digest
+}
+
+// MatchesTarget rejects mixed protocols and requires the precise local image identity.
+// MatchesTarget отклоняет смешение протоколов и требует точного локального имени образа.
+func (receipt Receipt) MatchesTarget(target Target) bool {
+	return receipt.Version == target.Protocol() && receipt.validVersion() && receipt.TargetRef == target.Ref && receipt.ProjectRef == target.ProjectRef &&
+		(receipt.Version == ApplicationProtocol || receipt.Image == target.RuntimeImage)
+}
+
+// MatchesSnapshot compares all immutable deployment pins including the signed application admission.
+// MatchesSnapshot сверяет все неизменяемые параметры выкладки, включая подписанный допуск приложения.
+func (receipt Receipt) MatchesSnapshot(snapshot Snapshot) bool {
+	return receipt.MatchesTarget(snapshot.Target) && receipt.matchesProfile(Permit{Version: snapshot.Target.Protocol(), Application: snapshot.Application}) &&
+		receipt.DeploymentRef == snapshot.DeploymentRef && receipt.EffectKey == snapshot.DeploymentEffectKey && receipt.InputDigest == snapshot.DeploymentInputDigest &&
+		receipt.MergedSHA == snapshot.MergedSHA && receipt.TreeSHA == snapshot.TreeSHA && receipt.BundleSHA256 == snapshot.BundleSHA256
+}
+
+// ApplicationSummary is the bounded output shared by the gateway and the owner completion check.
+// ApplicationSummary задаёт ограниченный результат, общий для шлюза и проверки завершения у владельца.
+type ApplicationSummary struct {
+	ReleaseRef      string `json:"release_ref"`
+	State           string `json:"state"`
+	TargetRef       string `json:"target_ref"`
+	MergedSHA       string `json:"merged_sha"`
+	TreeSHA         string `json:"tree_sha"`
+	BundleSHA256    string `json:"bundle_sha256"`
+	RecipeSHA256    string `json:"recipe_sha256"`
+	ImageDigest     string `json:"image_digest,omitempty"`
+	AdmissionSHA256 string `json:"admission_sha256,omitempty"`
 }

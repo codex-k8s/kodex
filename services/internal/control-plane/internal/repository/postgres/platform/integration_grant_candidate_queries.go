@@ -46,6 +46,9 @@ func (repository *Repository) ListIntegrationGrantConnectionCandidates(ctx conte
 			if !ok || !capability.CallableByAgent() {
 				return errs.ErrUnavailable
 			}
+			if !repository.allowsApplicationOperation(capability.Operation, snapshot.configuration) {
+				item.Reason, item.Usable = "CONNECTION_UNAVAILABLE", false
+			}
 			item.ResourceScope, err = capability.ResourceScopeValues(snapshot.configuration)
 			if err != nil {
 				return errs.ErrUnavailable
@@ -118,6 +121,9 @@ func (repository *Repository) ListIntegrationGrantCapabilityCandidates(ctx conte
 		resourceScope, err := capability.ResourceScopeValues(snapshot.configuration)
 		if err != nil {
 			return errs.ErrUnavailable
+		}
+		if !repository.allowsApplicationOperation(capability.Operation, snapshot.configuration) {
+			row.Reason = "CONNECTION_UNAVAILABLE"
 		}
 		if capability.Operation == repositoryBundleOperation {
 			eligible, err := repositoryBundleRecipientEligible(ctx, tx, current, row.RecipientKind, row.RecipientRef)

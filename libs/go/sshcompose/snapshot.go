@@ -39,6 +39,7 @@ type SourceBinding struct {
 // Snapshot is owner-assigned immutable worker input; it is never a model credential projection.
 // Snapshot — назначенный owner immutable input worker, не credential projection модели.
 type Snapshot struct {
+	ApplicationReleaseRef   string                 `json:"applicationReleaseRef,omitempty"`
 	Application             *ApplicationDeployment `json:"application,omitempty"`
 	Version                 int                    `json:"version"`
 	OriginRuntimeRevisionID string                 `json:"originRuntimeRevisionId,omitempty"`

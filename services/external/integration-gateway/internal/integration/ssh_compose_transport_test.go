@@ -304,7 +304,7 @@ func TestSSHComposeTypedCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	definition, found := definitions["ssh-compose"]
-	if !found || len(definition.Spec.Capabilities) != 3 {
+	if !found || len(definition.Spec.Capabilities) != 5 {
 		t.Fatal("closed SSH package missing")
 	}
 	for _, capability := range definition.Spec.Capabilities {
@@ -316,6 +316,16 @@ func TestSSHComposeTypedCatalog(t *testing.T) {
 // testSSHComposeCatalogOperation отклоняет изменённую public registration до запуска typed private consumer protocol.
 func testSSHComposeCatalogOperation(t *testing.T, definition integrationpackage.Package, capability integrationpackage.Capability) {
 	t.Helper()
+	if capability.Operation == "application.build" || capability.Operation == "application.status" {
+		risk, policy := "READ", "NONE"
+		if capability.Operation == "application.build" {
+			risk, policy = "SENSITIVE", "HUMAN_EACH_EFFECT"
+		}
+		if capability.Risk != risk || capability.ApprovalPolicy != policy || capability.Key != capability.Operation || definition.Spec.Adapter != "SSH_COMPOSE" {
+			t.Fatal("application route changed")
+		}
+		return
+	}
 	purpose := map[string]string{"ssh.compose.inspect": "INSPECT", "ssh.compose.deploy": "DEPLOY", "ssh.compose.status": "STATUS"}[capability.Operation]
 	if definition.Metadata.Key != "ssh-compose" || definition.Spec.Adapter != "SSH_COMPOSE" || capability.Key != capability.Operation || purpose == "" || (purpose == "DEPLOY" && (capability.Risk != "WRITE" || capability.ApprovalPolicy != "HUMAN_EACH_EFFECT" || capability.Execution.LeaseProfile != "SSH_COMPOSE_V1")) || (purpose != "DEPLOY" && (capability.Risk != "READ" || capability.ApprovalPolicy != "NONE")) {
 		t.Fatal("SSH catalog typed route changed")

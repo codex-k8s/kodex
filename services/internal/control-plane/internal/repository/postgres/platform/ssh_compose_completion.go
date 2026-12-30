@@ -21,7 +21,8 @@ func (repository *Repository) validateSSHComposeCompletion(ctx context.Context, 
 	if tx.QueryRow(ctx, querySSHComposeCompletion, pgx.StrictNamedArgs{"invocation_id": invocationID}).Scan(&operation, &raw, &recovery, &instance) != nil {
 		return errs.ErrUnavailable
 	}
-	if !strings.HasPrefix(operation, "ssh.compose.") {
+	application := operation == "application.build" || operation == "application.status"
+	if !application && !strings.HasPrefix(operation, "ssh.compose.") {
 		return nil
 	}
 	if !payload.Success {
@@ -39,6 +40,10 @@ func (repository *Repository) validateSSHComposeCompletion(ctx context.Context, 
 	canonical, err := capability.ValidateOutput([]byte(payload.ResultSummary))
 	if err != nil {
 		return errs.ErrInvalid
+	}
+	binding := platformrepo.SSHComposeLeaseBinding{WorkloadInstance: instance, InvocationRef: payload.InvocationRef, LeaseRef: payload.LeaseRef, Fence: payload.Fence, Generation: payload.Generation}
+	if application {
+		return repository.validateApplicationCompletion(ctx, tx, current, binding, canonical, payload.ProviderEffectRef)
 	}
 	var output map[string]json.RawMessage
 	if json.Unmarshal(canonical, &output) != nil {
@@ -68,9 +73,7 @@ func (repository *Repository) validateSSHComposeCompletion(ctx context.Context, 
 			return errs.ErrInvalid
 		}
 		var receipt sshcompose.Receipt
-		if sshcompose.Decode([]byte(encoded), &receipt, 16384) != nil || receipt.Version != sshcompose.ProtocolVersion || receipt.TargetRef != snapshot.Target.Ref || receipt.ProjectRef != snapshot.Target.ProjectRef ||
-			receipt.DeploymentRef != snapshot.DeploymentRef || receipt.InputDigest != snapshot.DeploymentInputDigest || receipt.EffectKey != snapshot.DeploymentEffectKey || receipt.MergedSHA != snapshot.MergedSHA ||
-			receipt.TreeSHA != snapshot.TreeSHA || receipt.BundleSHA256 != snapshot.BundleSHA256 || receipt.Image != snapshot.Target.RuntimeImage {
+		if sshcompose.Decode([]byte(encoded), &receipt, 16384) != nil || !receipt.MatchesSnapshot(snapshot) {
 			return errs.ErrInvalid
 		}
 		if operation == "ssh.compose.deploy" {
@@ -78,12 +81,12 @@ func (repository *Repository) validateSSHComposeCompletion(ctx context.Context, 
 			_ = json.Unmarshal(output["bundle_sha256"], &bundle)
 			_ = json.Unmarshal(output["image_digest"], &image)
 			_ = json.Unmarshal(output["health_ok"], &healthy)
-			if targetRef != snapshot.Target.Ref || sha != snapshot.MergedSHA || bundle != snapshot.BundleSHA256 || image != snapshot.Target.RuntimeImage[len(snapshot.Target.RuntimeImage)-71:] ||
+			if targetRef != snapshot.Target.Ref || sha != snapshot.MergedSHA || bundle != snapshot.BundleSHA256 || image != snapshot.DeployedDigest() ||
 				!healthy || !receipt.HealthOK || receipt.State != "SUCCEEDED" || receipt.Generation < 1 || (!recovery && receipt.Generation != payload.Generation) || (recovery && receipt.Generation >= payload.Generation) {
 				return errs.ErrInvalid
 			}
 		}
 	}
-	_, err = repository.issueSSHComposePermit(ctx, tx, current, platformrepo.SSHComposeLeaseBinding{WorkloadInstance: instance, InvocationRef: payload.InvocationRef, LeaseRef: payload.LeaseRef, Fence: payload.Fence, Generation: payload.Generation}, "", false)
+	_, err = repository.issueSSHComposePermit(ctx, tx, current, binding, "", false)
 	return err
 }

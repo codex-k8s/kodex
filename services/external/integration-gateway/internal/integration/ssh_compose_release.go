@@ -50,7 +50,7 @@ func (adapter *Adapter) ReadSSHComposeRelease(ctx context.Context, snapshot sshc
 		tree.SHA != commit.Tree.SHA || tree.Truncated || tree.Entries == nil || len(*tree.Entries) > sshcompose.MaximumFiles*2 {
 		return sshcompose.Bundle{}, sshcompose.ErrorInvalid
 	}
-	bundle := sshcompose.Bundle{Version: sshcompose.ProtocolVersion, Repository: snapshot.Target.Repository, MergedSHA: snapshot.MergedSHA, TreeSHA: commit.Tree.SHA}
+	bundle := sshcompose.Bundle{Version: snapshot.Target.Protocol(), Repository: snapshot.Target.Repository, MergedSHA: snapshot.MergedSHA, TreeSHA: commit.Tree.SHA}
 	seen := map[string]bool{}
 	total := 0
 	for _, entry := range *tree.Entries {
@@ -86,6 +86,14 @@ func (adapter *Adapter) ReadSSHComposeRelease(ctx context.Context, snapshot sshc
 		clear(raw)
 	}
 	bundle.Files = sshcompose.SortedFiles(bundle.Files)
+	if bundle.Version == sshcompose.ApplicationProtocol {
+		raw, _, err := bundle.ApplicationSource()
+		defer clear(raw)
+		if snapshot.Version != bundle.Version || err != nil || snapshot.BundleSHA256 != "" && sshcompose.Digest(raw) != snapshot.BundleSHA256 {
+			return sshcompose.Bundle{}, sshcompose.ErrorInvalid
+		}
+		return bundle, nil
+	}
 	raw, manifest, err := bundle.Canonical()
 	if err != nil || manifest.Image != snapshot.Target.RuntimeImage || snapshot.BundleSHA256 != "" && sshcompose.Digest(raw) != snapshot.BundleSHA256 {
 		return sshcompose.Bundle{}, sshcompose.ErrorInvalid

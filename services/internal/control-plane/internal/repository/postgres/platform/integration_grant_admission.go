@@ -92,7 +92,7 @@ func (repository *Repository) authorizeIntegrationGrant(ctx context.Context, tx 
 	if err != nil || definition.ValidateConfiguration(snapshot.configuration) != nil {
 		return errs.ErrUnavailable
 	}
-	if payload.Enabled && (!capability.AllowsApprovalPolicyAtLeast(payload.ApprovalPolicy, snapshot.approvalMinimumPolicies[capability.Key]) ||
+	if payload.Enabled && (!repository.allowsApplicationOperation(capability.Operation, snapshot.configuration) || !capability.AllowsApprovalPolicyAtLeast(payload.ApprovalPolicy, snapshot.approvalMinimumPolicies[capability.Key]) ||
 		!integrationGrantPolicyMatchesScope(definitionKey, snapshot.configuration["scope_kind"], capability.Risk, payload.ApprovalPolicy)) {
 		return errs.ErrInvalid
 	}

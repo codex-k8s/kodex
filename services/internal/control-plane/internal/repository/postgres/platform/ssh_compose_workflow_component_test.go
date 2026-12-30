@@ -23,7 +23,7 @@ import (
 // exact deployment acceptance и read-only recovery без SSH, Docker либо модели.
 // Synthetic provider completions проверяют owner boundary, но не live health.
 func TestSSHComposeWorkflowComponent(t *testing.T) {
-	for _, mode := range []string{"pdlc-publication", "accepted-deployment", "origin-first", "origin-source-revoked", "known-success-rejoin", "unknown-readonly", "source-acl-revoked"} {
+	for _, mode := range []string{"application", "pdlc-publication", "accepted-deployment", "origin-first", "origin-source-revoked", "known-success-rejoin", "unknown-readonly", "source-acl-revoked"} {
 		t.Run(mode, func(t *testing.T) { testSSHComposeWorkflow(t, mode) })
 	}
 }
@@ -35,6 +35,9 @@ func TestSSHComposeWorkflowComponent(t *testing.T) {
 func testSSHComposeWorkflow(t *testing.T, mode string) {
 	fixture := newSSHComposeComponentFixture(t)
 	public := fixture.enableSSHComposeComponentDefinition(t)
+	if mode == "application" {
+		fixture.configureApplicationProfile()
+	}
 	configureComponentArtifactScanner(t, fixture.repository)
 	worker := fixture.principal(t, "runtime-controller", "platform.runtime.execution.claim")
 	f := &workflowRecoveryRegression{t: t, ctx: fixture.ctx, pool: fixture.pool, repository: fixture.repository, service: fixture.service, owner: fixture.owner, worker: worker, projectRef: fixture.projectRef, agents: map[string]string{}}
@@ -69,9 +72,13 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		t.Fatal("native SSH readiness completion missing")
 	}
 	connection = *connected
-	for _, capability := range []string{"ssh.compose.inspect", "ssh.compose.deploy", "ssh.compose.status"} {
+	operations := []string{"ssh.compose.inspect", "ssh.compose.deploy", "ssh.compose.status"}
+	if fixture.application {
+		operations = append(operations, "application.build", "application.status")
+	}
+	for _, capability := range operations {
 		approval := "NONE"
-		if capability == "ssh.compose.deploy" {
+		if capability == "ssh.compose.deploy" || capability == "application.build" {
 			approval = "HUMAN_EACH_EFFECT"
 		}
 		connection = *f.execute(command.ChangeIntegrationGrant, "ssh-grant-"+capability, &connection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, AgentRef: agents["c"].Ref, CapabilityKey: capability, ApprovalPolicy: approval, Enabled: true}).Connection
@@ -90,6 +97,9 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		{Key: "b", Position: 2, Name: "Merge", AgentRef: agents["b"].Ref, Instructions: "Merge only accepted PR", TimeoutSeconds: 120, DependsOn: []string{"a"}, RequiredCapabilityKeys: []string{"github.pull_request.merge"}, ResultRequirements: []entity.WorkflowResultRequirement{{Key: "merge", Kind: "INTEGRATION_RECEIPT", Repository: target.Repository, SubjectStepKey: "a", Operation: "github.pull_request.merge"}}},
 		{Key: "c", Position: 3, Name: "Deploy", AgentRef: agents["c"].Ref, Instructions: "Deploy exact accepted merge once and report its receipt", TimeoutSeconds: 120, DependsOn: []string{"b"}, RequiredCapabilityKeys: []string{runtimecontract.ArtifactCapability, "github.commit.read", "github.repository.content.list", "github.repository.content.read", "ssh.compose.inspect", "ssh.compose.deploy", "ssh.compose.status"}, ResultRequirements: []entity.WorkflowResultRequirement{{Key: "deployment", Kind: "DEPLOYMENT", Repository: target.Repository, SubjectStepKey: "b", Operation: "ssh.compose.deploy", TargetRef: target.Ref}, {Key: "report", Kind: "ARTIFACT", FileName: "report.md", MediaType: "text/markdown"}}},
 	}}
+	if fixture.application {
+		draft.Steps[2].RequiredCapabilityKeys = append(draft.Steps[2].RequiredCapabilityKeys, "application.build", "application.status")
+	}
 	var chain *pdlcPublication
 	if mode == "pdlc-publication" {
 		chain = preparePDLCPublication(f, fixture, github, &draft)
@@ -186,7 +196,14 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	}
 	completeModel("ssh-merger-complete", merger, `{"schema":"kodex.workflow-result.v1","results":[{"key":"merge","receiptRef":"`+mergeReceipt+`"}]}`, false)
 	sre := claim("ssh-sre", "c")
-	inspector := resolve(sre, connection.Ref, "ssh.compose.inspect", "ssh-inspect", map[string]any{"merge_invocation_ref": stringMap(merge, "invocationRef")})
+	var inspector map[string]any
+	mergeInput := map[string]any{"merge_invocation_ref": stringMap(merge, "invocationRef")}
+	if fixture.application {
+		inspector = resolve(sre, connection.Ref, "application.build", "ssh-build", mergeInput)
+		approve(inspector, "ssh-build-approve")
+	} else {
+		inspector = resolve(sre, connection.Ref, "ssh.compose.inspect", "ssh-inspect", mergeInput)
+	}
 	sshWorker := fixture.principal(t, "integration-gateway", "platform.runtime.ssh-compose.claim")
 	sshClaim := func() map[string]any {
 		t.Helper()
@@ -199,7 +216,14 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	}
 	inspectClaim := sshClaim()
 	tree, bundle := strings.Repeat("b", 40), strings.Repeat("c", 64)
-	completeSSHFixtureInvocation(t, fixture, gitWorker, inspectClaim, string(asJSON(map[string]any{"ready": true, "target_ref": target.Ref, "merged_sha": sha, "tree_sha": tree, "bundle_sha256": bundle})), "ssh-compose:"+target.Ref+":"+stringMap(inspectClaim, "invocationRef"), false)
+	if fixture.application {
+		released := fixture.exerciseApplicationStages(t, gitWorker, inspectClaim, target, sha)
+		tree, bundle = released.TreeSHA, released.SourceSHA256
+		inspector = resolve(sre, connection.Ref, "application.status", "ssh-ready", map[string]any{"release_ref": released.Ref})
+		fixture.exerciseApplicationRead(t, gitWorker, sshClaim(), released, false)
+	} else {
+		completeSSHFixtureInvocation(t, fixture, gitWorker, inspectClaim, string(asJSON(map[string]any{"ready": true, "target_ref": target.Ref, "merged_sha": sha, "tree_sha": tree, "bundle_sha256": bundle})), "ssh-compose:"+target.Ref+":"+stringMap(inspectClaim, "invocationRef"), false)
+	}
 	deployment := resolve(sre, connection.Ref, "ssh.compose.deploy", "ssh-deploy", map[string]any{"inspect_invocation_ref": stringMap(inspector, "invocationRef")})
 	gate, err := f.service.GetOwnerGate(f.ctx, f.owner, stringMap(deployment, "gateRef"))
 	if err != nil || gate.IntegrationIntent == nil {
@@ -306,7 +330,14 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		generation--
 	}
 	remote := sshcompose.Receipt{Version: 1, TargetRef: target.Ref, ProjectRef: target.ProjectRef, DeploymentRef: snapshot.DeploymentRef, EffectKey: snapshot.DeploymentEffectKey, InputDigest: snapshot.DeploymentInputDigest, MergedSHA: sha, TreeSHA: tree, BundleSHA256: bundle, Image: target.RuntimeImage, Generation: generation, State: "SUCCEEDED", HealthOK: true, StartedAt: now - 1, FinishedAt: now, ExpiresAt: now + 20, Deadline: now + 100}
-	output := string(asJSON(map[string]any{"receipt": string(asJSON(remote)), "target_ref": target.Ref, "deployed_sha": sha, "bundle_sha256": bundle, "image_digest": target.RuntimeImage[len(target.RuntimeImage)-71:], "health_ok": true}))
+	if fixture.application {
+		remote.Version, remote.Application, remote.ConfigDigest, remote.Image = sshcompose.ApplicationProtocol, snapshot.Application, "sha256:"+strings.Repeat("e", 64), snapshot.Application.LocalImage()
+		if !strings.Contains(raw, snapshot.Application.ManifestDigest) || !strings.Contains(raw, snapshot.Application.AdmissionSHA256) {
+			t.Fatal("missing admission coordinates")
+		}
+		fixture.exerciseApplicationRead(t, gitWorker, deployed, entity.ApplicationReleaseReceipt{Ref: snapshot.ApplicationReleaseRef}, true)
+	}
+	output := string(asJSON(map[string]any{"receipt": string(asJSON(remote)), "target_ref": target.Ref, "deployed_sha": sha, "bundle_sha256": bundle, "image_digest": snapshot.DeployedDigest(), "health_ok": true}))
 	deploymentReceipt := completeSSHFixtureInvocation(t, fixture, gitWorker, deployed, output, "ssh-compose:"+target.Ref+":"+snapshot.DeploymentRef, false)
 	declaration := `{"schema":"kodex.workflow-result.v1","results":[{"key":"deployment","receiptRef":"` + deploymentReceipt + `"},{"key":"report","source":{"kind":"CURRENT_COMPLETION"}}]}`
 	if mode == "unknown-readonly" || mode == "origin-first" {

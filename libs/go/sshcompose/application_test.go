@@ -41,15 +41,15 @@ func TestApplicationInputPinsSourceAndPolicy(t *testing.T) {
 	}
 	builder := fixtureTarget().RuntimeImage
 	policy := strings.Repeat("c", 64)
-	first, err := NewApplicationInput(snapshot, raw, builder, policy, 1)
+	first, err := NewApplicationInput(snapshot, raw, builder, policy, 1, "test/staging", "test/promoted", policy)
 	if err != nil || first.SourceSHA256 != Digest(raw) || first.TreeSHA != bundle.TreeSHA {
 		t.Fatal("source binding missing")
 	}
-	next, err := NewApplicationInput(snapshot, raw, builder, policy, 2)
+	next, err := NewApplicationInput(snapshot, raw, builder, policy, 2, "test/staging", "test/promoted", policy)
 	if err != nil || next.InputSHA256 == first.InputSHA256 || next.RecipeSHA256 != first.RecipeSHA256 {
 		t.Fatal("policy revision did not fence an identical recipe")
 	}
-	if _, err := NewApplicationInput(snapshot, raw, "builder:latest", policy, 1); err == nil {
+	if _, err := NewApplicationInput(snapshot, raw, "builder:latest", policy, 1, "test/staging", "test/promoted", policy); err == nil {
 		t.Fatal("unpinned toolchain accepted")
 	}
 	for _, invalid := range [][]byte{append(bytes.Clone(raw), ' '), bytes.Replace(raw, []byte(bundle.TreeSHA), []byte(strings.Repeat("1", 40)), 1),

@@ -15,7 +15,7 @@ LEFT JOIN control_plane.integration_effect_receipts receipt ON receipt.id=i.effe
 WHERE i.organization_id=@organization_id::uuid AND i.ref=@predecessor_ref
   AND i.connection_id=@connection_id::uuid AND producer.project_id=@project_id::uuid
   AND i.operation=@operation
-  AND ((@operation='ssh.compose.inspect' AND i.state='SUCCEEDED'
+  AND ((@operation IN ('ssh.compose.inspect','application.build','application.status') AND i.state='SUCCEEDED'
     AND receipt.effect_key=i.effect_key AND receipt.input_digest=i.input_digest)
     OR (@operation='ssh.compose.deploy' AND i.state IN ('RUNNING','UNKNOWN_OUTCOME','SUCCEEDED','FAILED','CANCELLED')))
   AND i.ssh_compose_snapshot IS NOT NULL

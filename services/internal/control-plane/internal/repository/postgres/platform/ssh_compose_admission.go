@@ -54,7 +54,10 @@ func (repository *Repository) resolveSSHComposeSnapshot(ctx context.Context, tx 
 	if err != nil || target.ProjectRef != projectRef || mailpolicy.ValidateAddresses([]netip.Addr{netip.MustParseAddr(target.Address)}) != nil {
 		return snapshot, errs.ErrForbidden
 	}
-	snapshot.Version, snapshot.Target = sshcompose.ProtocolVersion, target
+	snapshot.Version, snapshot.Target = target.Protocol(), target
+	if !repository.allowsApplicationOperation(operation, configuration) || (snapshot.Version == sshcompose.ApplicationProtocol && operation == "ssh.compose.deploy" && !repository.applicationProfile()) {
+		return snapshot, errs.ErrForbidden
+	}
 	snapshot.SSHSecret, err = resolveSSHComposeSecret(ctx, tx, current.organizationID, projectID, configuration["ssh_secret_ref"])
 	if err != nil {
 		return snapshot, err
@@ -63,14 +66,23 @@ func (repository *Repository) resolveSSHComposeSnapshot(ctx context.Context, tx 
 		return snapshot, err
 	}
 	switch operation {
-	case "ssh.compose.inspect":
+	case "ssh.compose.inspect", "application.build":
 		mergeRef, _ := input["merge_invocation_ref"].(string)
+		if (operation == "application.build" && mergeRef == "") || (operation == "ssh.compose.inspect" && snapshot.Version == sshcompose.ApplicationProtocol && mergeRef != "") {
+			return snapshot, errs.ErrForbidden
+		}
 		if mergeRef != "" {
 			snapshot.MergeInvocationRef = mergeRef
 			snapshot.Source, snapshot.MergedSHA, err = repository.resolveSSHComposeSource(ctx, tx, current, projectID, nodeID, snapshot.OriginRuntimeRevisionID, target, mergeRef)
 		}
-	case "ssh.compose.deploy", "ssh.compose.status":
+	case "ssh.compose.deploy", "ssh.compose.status", "application.status":
 		key, predecessorOperation := "inspect_invocation_ref", "ssh.compose.inspect"
+		if operation == "application.status" {
+			key, predecessorOperation = "release_ref", "application.build"
+		}
+		if operation == "ssh.compose.deploy" && snapshot.Version == sshcompose.ApplicationProtocol {
+			predecessorOperation = "application.status"
+		}
 		if operation == "ssh.compose.status" {
 			key, predecessorOperation = "deployment_invocation_ref", "ssh.compose.deploy"
 		}
@@ -98,6 +110,10 @@ func (repository *Repository) resolveSSHComposeSnapshot(ctx context.Context, tx 
 		if snapshot.MergedSHA != predecessor.MergedSHA || !reflect.DeepEqual(snapshot.Source, predecessor.Source) {
 			return snapshot, errs.ErrForbidden
 		}
+		if snapshot.Version == sshcompose.ApplicationProtocol && operation != "ssh.compose.status" {
+			err = repository.pinApplicationRelease(ctx, tx, current, projectID, connectionID, operation, predecessorRef, digest, summary, predecessor, &snapshot)
+			return snapshot, err
+		}
 		if operation == "ssh.compose.deploy" {
 			var result struct {
 				Ready        bool   `json:"ready"`
@@ -113,6 +129,7 @@ func (repository *Repository) resolveSSHComposeSnapshot(ctx context.Context, tx 
 			snapshot.InspectInvocationRef, snapshot.TreeSHA, snapshot.BundleSHA256 = predecessorRef, result.TreeSHA, result.BundleSHA256
 		} else {
 			snapshot.InspectInvocationRef, snapshot.TreeSHA, snapshot.BundleSHA256 = predecessor.InspectInvocationRef, predecessor.TreeSHA, predecessor.BundleSHA256
+			snapshot.Application, snapshot.ApplicationReleaseRef = predecessor.Application, predecessor.ApplicationReleaseRef
 			snapshot.DeploymentRef, snapshot.DeploymentInputDigest, snapshot.DeploymentEffectKey = predecessorRef, predecessorInput, predecessorEffect
 		}
 	default:

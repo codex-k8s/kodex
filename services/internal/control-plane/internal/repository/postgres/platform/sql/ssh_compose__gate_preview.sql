@@ -3,7 +3,9 @@ SELECT invocation.ssh_compose_snapshot->'target'->>'ref',
        invocation.ssh_compose_snapshot->>'mergedSha',
        invocation.ssh_compose_snapshot->>'treeSha',
        invocation.ssh_compose_snapshot->>'bundleSha256',
-       invocation.ssh_compose_snapshot->'target'->>'runtimeImage'
+       invocation.ssh_compose_snapshot->'target'->>'runtimeImage',
+       COALESCE(invocation.ssh_compose_snapshot->'application'->>'manifestDigest',''),
+       COALESCE(invocation.ssh_compose_snapshot->'application'->>'admissionSha256','')
 FROM control_plane.owner_gates gate
 JOIN control_plane.run_nodes gate_node ON gate_node.id=gate.node_id AND gate_node.organization_id=gate.organization_id
 JOIN control_plane.integration_invocations invocation ON invocation.id=gate.integration_invocation_id
