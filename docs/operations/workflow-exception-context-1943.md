@@ -4,8 +4,8 @@ title: Контекст менеджера серверного workflow
 type: operation
 status: approved
 owner: architect
-version: 1.0.0
-updated: 2026-10-27
+version: 1.0.1
+updated: 2026-12-31
 ---
 
 # Контекст менеджера серверного workflow
@@ -76,7 +76,14 @@ DDL forward-only; после012 восстанавливать совмести�
 ## Поддерживаемая проверка
 
 `make test-workflow-exception-context-postgres` — штатный disposable PostgreSQL
-entrypoint, 300s плюс bounded cleanup. Сценарии создают настоящие два шага,
+с пределом 600 секунд и дополнительными 10 секундами на завершение.
+На снимке `3c3ca063f` сами тесты занимали 306,62 секунды. Прежнего
+ограничения в 300 секунд не хватало даже без подготовки базы и сборки.
+Новый предел учитывает до 160 секунд подготовки и запас около четверти
+общего времени. Неподтверждённое завершение одноразовой базы остаётся
+ошибкой всей команды.
+
+Сценарии создают настоящие два шага,
 source/dependency files, exact result Gate/REQUEST_CHANGES и manager claim.
 Manifest, metadata, preview и bytes читаются через реальные runtime-controller
 principals. Есть owner replay, RESULT_INVALID без выдуманного решения,

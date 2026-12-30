@@ -275,7 +275,7 @@ test-workflow-server-postgres: check-go-toolchain
 
 .PHONY: test-workflow-exception-context-postgres
 test-workflow-exception-context-postgres: check-go-toolchain
-	@timeout --kill-after=10s 300s bash scripts/tests/control-plane-postgres-test.sh '^(TestWorkflowExceptionContextComponent|TestWorkflowExceptionContextMigrationProofComponent|TestServerWorkflowMigrationProofComponent|TestLegacyWorkflowReworkMigrationProofComponent|TestWorkflowExceptionRecoveryComponent|TestServerWorkflowRetrySnapshotComponent)$$'
+	@timeout --kill-after=10s 600s bash scripts/tests/control-plane-postgres-test.sh '^(TestWorkflowExceptionContextComponent|TestWorkflowExceptionContextMigrationProofComponent|TestServerWorkflowMigrationProofComponent|TestLegacyWorkflowReworkMigrationProofComponent|TestWorkflowExceptionRecoveryComponent|TestServerWorkflowRetrySnapshotComponent)$$'
 
 .PHONY: test-workflow-upstream-rework-postgres
 test-workflow-upstream-rework-postgres: check-go-toolchain
