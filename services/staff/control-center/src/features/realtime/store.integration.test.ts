@@ -2500,6 +2500,66 @@ describe("browser-session realtime multiplexer", () => {
     store.closeAll();
   });
 
+  it("после разрыва перечитывает выдачи вне первой страницы один раз на новую позицию", async () => {
+    const platform = usePlatformStore();
+    const store = useRealtimeStore();
+    store.openPlatform();
+    const bootstrap = async (
+      index: number,
+      cursor: number,
+      version: number,
+    ) => {
+      if (index) store.refreshSession();
+      await flushProcessing();
+      const socket = socketAt(index);
+      socket.open();
+      expect(resumeRequest(socket).platformSnapshotRequired).toBe(true);
+      const stream = {
+        requestRef: requestRef(socket),
+        streamKind: "PLATFORM",
+        streamRef: "PLATFORM",
+        cursor,
+      };
+      socket.message({
+        ...stream,
+        type: "PLATFORM_SNAPSHOT",
+        mode: "BOOTSTRAP",
+        kind: "WORKFLOW",
+        snapshot: { catalog: { workflows: [], page: {} } },
+      });
+      socket.message({
+        ...stream,
+        type: "PLATFORM_SNAPSHOT",
+        mode: "BOOTSTRAP",
+        kind: "INTEGRATION_CONNECTION",
+        snapshot: {
+          definitions: { definitions: [], page: {} },
+          connections: {
+            connections: [{ ref: "first", version }],
+            page: { nextPageToken: "next" },
+          },
+        },
+      });
+      socket.message({
+        ...stream,
+        type: "PLATFORM_READY",
+        availableKinds: ["WORKFLOW", "INTEGRATION_CONNECTION"],
+      });
+      await flushProcessing();
+      expect(store.platformSequence).toBe(cursor);
+      expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+    };
+    await bootstrap(0, 7, 1);
+    const before = platform.integrationRealtimeRevision;
+    await bootstrap(1, 8, 1);
+    expect(platform.integrationRealtimeRevision).toBe(before + 1);
+    await bootstrap(2, 8, 1);
+    expect(platform.integrationRealtimeRevision).toBe(before + 1);
+    await bootstrap(3, 9, 2);
+    expect(platform.integrationRealtimeRevision).toBe(before + 2);
+    store.closeAll();
+  });
+
   it("принимает дельту черновика инструкций без перезагрузки каталогов", async () => {
     const platform = usePlatformStore();
     const reload = vi.spyOn(platform, "reloadPlatformState");
