@@ -158,8 +158,13 @@ func TestOrganizationCursorRevocation(t *testing.T) {
 				case "delayed":
 					reads = 2
 					owner.current, owner.cursorError = 8, nil
+					owner.beforeInvoke = func(_ context.Context, response any) error {
+						if _, ok := response.(*cp.GetPlatformEventCursorResponse); ok && owner.cursorReads == 1 {
+							owner.cursorError = denial
+						}
+						return nil
+					}
 					time.AfterFunc(200*time.Millisecond, func() {
-						owner.cursorError = denial
 						m.enqueuePlatformSignal(queuedCatalogWake("RUN", 8))
 					})
 					live = m.heartbeat(time.Now())
