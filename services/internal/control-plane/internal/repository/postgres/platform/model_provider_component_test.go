@@ -415,7 +415,7 @@ func TestModelProviderCatalogComponent(t *testing.T) {
 // TestAlternativeProviderAccountLaunchComponent проверяет порядок резервов, явный выбор и сохранение сессии при смене аккаунта и модели.
 func TestAlternativeProviderAccountLaunchComponent(t *testing.T) {
 	for _, scenario := range []string{
-		"continuity", "revoke-account-before-claim", "revoke-launch-before-claim",
+		"continuity", "automatic-profile", "revoke-account-before-claim", "revoke-launch-before-claim",
 		"personal-before-claim", "fixed-remove-account", "fixed-remove-manual", "disable-profile", "revoke-after-eviction",
 	} {
 		t.Run(scenario, func(t *testing.T) { testAlternativeProviderAccountLaunch(t, scenario) })
@@ -595,9 +595,49 @@ SET enabled=$2,state=CASE WHEN $2 THEN 'AUTHORIZED' ELSE 'DISABLED' END WHERE re
 		if repository.roleImages.WorkspaceStorageProfile != "" {
 			t.Fatal("expected a direct chat without workspace provisioning")
 		}
+		setProfileEnabled := func(profile string, enabled bool) {
+			t.Helper()
+			if result, err := pool.Exec(ctx, "UPDATE control_plane.runtime_profiles SET enabled=$2 WHERE stable_key=$1 AND enabled<>$2", profile, enabled); err != nil || result.RowsAffected() != 1 {
+				t.Fatal("change runtime profile availability", err)
+			}
+		}
 		var queued *entity.Run
 		viewer := owner
 		switch scenario {
+		case "automatic-profile":
+			primary, fallback := secondary, manualOnly
+			primary.RuntimeProfileRef, primary.Model, primary.SelectionMode = "", "", ""
+			fallback.SelectionMode = ""
+			if _, err := service.Execute(ctx, command.Command{Kind: command.PublishAgentRuntimeConfig, Principal: owner,
+				Mutation: value.Mutation{IdempotencyKey: "automatic-same-account", ExpectedVersion: &published.RuntimeConfiguration.AgentVersion},
+				Payload: command.AgentRuntimeConfigurationInput{
+					AgentRef: agent.Ref, RuntimeProfileRef: secondary.RuntimeProfileRef, Model: secondary.Model,
+					ProviderPolicyMode: "FIXED", ProviderAccounts: []entity.ProviderAccountCandidate{primary, fallback},
+				}}); err != nil {
+				t.Fatal("publish automatic alternatives on one account", err)
+			}
+			setProfileEnabled(secondary.RuntimeProfileRef, false)
+			start, err := launch("automatic-profile-fallback")
+			if err != nil || start.Run == nil {
+				t.Fatal("launch with disabled primary profile", err)
+			}
+			lease := claimComponentExecution(t, ctx, service, worker, start.Run.Ref, "automatic-profile")
+			if stringMap(lease, "providerAccountRef") != secondaryRef || stringMap(lease, "runtimeKey") != fallback.RuntimeProfileRef ||
+				stringMap(lease, "runtimeModel") != fallback.Model {
+				t.Error("disabled profile displaced the automatic fallback on the same account")
+			}
+			completeClaimedExecution(t, ctx, service, worker, lease, "automatic-profile", false)
+			diff, err := service.GetRuntimeRevisionDiff(ctx, owner, start.Run.Ref, stringMap(lease, "runtimeRevisionRef"))
+			if err != nil || diff.Current.Selection == nil || diff.Current.Selection.Reason != "PRIMARY_UNAVAILABLE" || diff.Current.Selection.Model != fallback.Model {
+				t.Error("missing exact automatic fallback history", err)
+			}
+			next, err := launch("automatic-profile-revoked")
+			if err != nil || next.Run == nil {
+				t.Fatal("queue another automatic fallback", err)
+			}
+			queued = next.Run
+			setProfileEnabled(secondary.RuntimeProfileRef, true)
+			setProfileEnabled(fallback.RuntimeProfileRef, false)
 		case "revoke-after-eviction":
 			testEvictedModelChoiceRevocation(t, &workflowRecoveryRegression{t: t, ctx: ctx, pool: pool,
 				repository: repository, service: service, owner: owner, worker: worker, projectRef: project.Project.Ref},
@@ -641,9 +681,7 @@ SET enabled=$2,state=CASE WHEN $2 THEN 'AUTHORIZED' ELSE 'DISABLED' END WHERE re
 					t.Fatal("replace policy before claim", err)
 				}
 			case "disable-profile":
-				if result, err := pool.Exec(ctx, "UPDATE control_plane.runtime_profiles SET enabled=false WHERE stable_key=$1 AND enabled", manualOnly.RuntimeProfileRef); err != nil || result.RowsAffected() != 1 {
-					t.Fatal("disable selected runtime profile", err)
-				}
+				setProfileEnabled(manualOnly.RuntimeProfileRef, false)
 			case "revoke-account-before-claim":
 				account, err := service.GetProviderAccount(ctx, owner, secondaryRef)
 				if err != nil {
@@ -683,7 +721,7 @@ SET enabled=$2,state=CASE WHEN $2 THEN 'AUTHORIZED' ELSE 'DISABLED' END WHERE re
 		checkTurn := func(state string) {
 			t.Helper()
 			var matches bool
-			if err := pool.QueryRow(ctx, `SELECT node.state = $2 AND turn.state = $2 AND choice.user_selected
+			if err := pool.QueryRow(ctx, `SELECT node.state = $2 AND turn.state = $2 AND choice.user_selected = $4
     AND account.ref = $3 AND NOT EXISTS (SELECT 1 FROM control_plane.runtime_revisions WHERE run_id = run.id)
     AND NOT EXISTS (SELECT 1 FROM control_plane.runtime_leases WHERE run_id = run.id)
 FROM control_plane.runs run
@@ -691,7 +729,7 @@ JOIN control_plane.run_nodes node ON node.run_id = run.id AND node.type = 'AGENT
 JOIN control_plane.session_turns turn ON turn.id = node.turn_id AND turn.run_id = run.id
 JOIN LATERAL control_plane.session_model_binding(run.organization_id, run.session_id, turn.turn_number) choice ON true
 JOIN control_plane.provider_accounts account ON account.id = choice.provider_account_id
-WHERE run.ref = $1`, queued.Ref, state, secondaryRef).Scan(&matches); err != nil || !matches {
+WHERE run.ref = $1`, queued.Ref, state, secondaryRef, scenario != "automatic-profile").Scan(&matches); err != nil || !matches {
 				t.Fatalf("unexpected selected turn or runtime grant: want=%s error=%v", state, err)
 			}
 		}

@@ -98,6 +98,19 @@ func bindChosenSessionCatalog(ctx context.Context, tx pgx.Tx, organizationID, se
 		if candidate.AccountRef != accountRef || requested == nil && candidate.SelectionMode == manualModelChoice {
 			continue
 		}
+		if requested == nil && configuration.ProviderPolicy.Mode == "FIXED" {
+			// Preflight returns an account, which may have several automatic routes.
+			// Lock the exact enabled profile before pinning this candidate's model.
+			// Предварительный выбор возвращает аккаунт с одним или несколькими маршрутами.
+			// Перед закреплением модели блокируем её точный действующий профиль.
+			provider, _, profile := configuredModelRoute(configuration, candidate)
+			var accountID string
+			if err := tx.QueryRow(ctx, queryManualAccount, organizationID, accountRef, provider, profile).Scan(&accountID); errors.Is(err, pgx.ErrNoRows) {
+				continue
+			} else if err != nil {
+				return errs.ErrUnavailable
+			}
+		}
 		if _, _, checkErr := validateRuntimeCatalogCandidates(ctx, tx, scope{organizationID: organizationID}, configuration.Provider, configuration.Model, overlay, []entity.ProviderAccountCandidate{candidate}, false); checkErr != nil {
 			if requested == nil && continuationIneligible(checkErr) {
 				continue

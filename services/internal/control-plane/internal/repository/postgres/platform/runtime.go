@@ -853,7 +853,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			if model != candidate.model || provider != candidate.provider {
 				return commandOutcome{}, errs.ErrConflict
 			}
-			if directChat && manualRouteAllowed(verifiedCandidate) {
+			if configuration.ProviderPolicy.Mode == "FIXED" {
 				var accountID string
 				err := tx.QueryRow(ctx, queryManualAccount, scope.organizationID, verifiedCandidate.AccountRef, provider, profile).Scan(&accountID)
 				if errors.Is(err, pgx.ErrNoRows) || err == nil && accountID != candidate.providerAccountID {
