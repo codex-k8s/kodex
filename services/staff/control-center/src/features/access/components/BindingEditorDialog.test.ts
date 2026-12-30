@@ -49,7 +49,11 @@ describe("редактор назначения роли", () => {
         createdBy: { ref: "admin", displayName: "Администратор" },
       },
       scope: { kind: "ORGANIZATION" },
-      conditions: { requireOwner: false },
+      conditions: {
+        validFrom: "2026-09-03T08:13:18.123456Z",
+        validUntil: "2026-09-03T08:13:53.654321Z",
+        requireOwner: false,
+      },
       createdAt: date,
       updatedAt: date,
     };

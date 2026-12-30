@@ -16,9 +16,11 @@ import {
 } from "@/features/access/entity-pickers";
 import {
   accessScopeKinds,
+  bindingLocalMinute,
   emptyBindingDraft,
   scopeToDraft,
   toBindingInput,
+  validBindingWindow,
   validScope,
   type BindingDraft,
 } from "@/features/access/model";
@@ -157,6 +159,9 @@ const ownerConditionSupported = computed(() =>
     (permission) => permission.ownerConditionSupported,
   ),
 );
+const windowValid = computed(() =>
+  validBindingWindow(form, props.binding?.conditions),
+);
 const valid = computed(
   () =>
     Boolean(form.subjectRef) &&
@@ -165,15 +170,8 @@ const valid = computed(
     permissionRegistryComplete.value &&
     validScope(form.scope) &&
     bindingScopes.value.includes(form.scope.kind) &&
-    (!form.validFrom || !form.validUntil || form.validFrom < form.validUntil),
+    windowValid.value,
 );
-
-function toLocalDateTime(value?: string): string {
-  if (!value) return "";
-  const date = new Date(value);
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-  return local.toISOString().slice(0, 16);
-}
 
 function reset(): void {
   const draft = emptyBindingDraft(props.defaultProjectRef ?? "");
@@ -182,8 +180,8 @@ function reset(): void {
     draft.subjectRef = props.binding.subject.ref;
     draft.roleVersionRef = props.binding.roleVersion.ref;
     draft.scope = scopeToDraft(props.binding.scope);
-    draft.validFrom = toLocalDateTime(props.binding.conditions.validFrom);
-    draft.validUntil = toLocalDateTime(props.binding.conditions.validUntil);
+    draft.validFrom = bindingLocalMinute(props.binding.conditions.validFrom);
+    draft.validUntil = bindingLocalMinute(props.binding.conditions.validUntil);
     draft.requireOwner = props.binding.conditions.requireOwner;
   } else if (props.initialSubject) {
     draft.subjectKind = props.initialSubject.kind;
@@ -199,7 +197,7 @@ function reset(): void {
 
 function submit(): void {
   if (!valid.value || props.busy) return;
-  const input = toBindingInput(form);
+  const input = toBindingInput(form, props.binding?.conditions);
   if (props.binding) {
     emit("save", {
       roleVersionRef: input.roleVersionRef,
@@ -465,12 +463,7 @@ watch(
         </label>
       </fieldset>
 
-      <p
-        v-if="
-          form.validFrom && form.validUntil && form.validFrom >= form.validUntil
-        "
-        class="field-error"
-      >
+      <p v-if="!windowValid" class="field-error">
         {{ $t("access.bindingEditor.invalidWindow") }}
       </p>
       <ProblemNotice v-if="problem" :problem="problem" compact />

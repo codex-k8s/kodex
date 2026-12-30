@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   accessResourceKinds,
+  bindingLocalMinute,
+  emptyBindingDraft,
   isExactAgentScope,
   membershipForSubject,
   roleInput,
@@ -11,6 +13,7 @@ import {
   toAccessScope,
   toBindingInput,
   uniquePermissionKeys,
+  validBindingWindow,
   validScope,
 } from "@/features/access/model";
 import type {
@@ -127,6 +130,40 @@ describe("enterprise RBAC UI model", () => {
         resourceRef: "",
       }),
     ).toBe(false);
+  });
+
+  it("сохраняет точность обеих границ и изменяет только выбранную дату", () => {
+    const previous = {
+      validFrom: "2026-09-03T11:13:18.123456+03:00",
+      validUntil: "2026-09-03T08:13:18.123457Z",
+      requireOwner: false,
+    };
+    const draft = {
+      ...emptyBindingDraft(),
+      validFrom: bindingLocalMinute(previous.validFrom),
+      validUntil: bindingLocalMinute(previous.validUntil),
+      requireOwner: true,
+    };
+    expect(draft.validFrom).toEqual(draft.validUntil);
+    expect(validBindingWindow(draft, previous)).toBe(true);
+    expect(toBindingInput(draft, previous).conditions).toEqual({
+      ...previous,
+      requireOwner: true,
+    });
+    const until = "2026-09-04T08:13:00.000Z";
+    draft.validUntil = bindingLocalMinute(until);
+    expect(toBindingInput(draft, previous).conditions).toEqual({
+      validFrom: previous.validFrom,
+      validUntil: until,
+      requireOwner: true,
+    });
+    draft.validFrom = draft.validUntil;
+    expect(validBindingWindow(draft, previous)).toBe(false);
+    draft.validUntil = "";
+    expect(toBindingInput(draft, previous).conditions).toEqual({
+      validFrom: until,
+      requireOwner: true,
+    });
   });
 
   it("строит version-pinned binding без старой checkbox-модели membership", () => {

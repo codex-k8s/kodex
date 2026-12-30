@@ -140,25 +140,59 @@ export function scopeToDraft(scope: AccessScope): ScopeDraft {
   };
 }
 
-export function toAccessConditions(draft: BindingDraft): AccessConditions {
+export function bindingLocalMinute(value?: string): string {
+  if (!value) return "";
+  const date = new Date(value);
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+
+// Поле datetime-local показывает минуты. Неизменённую границу возвращаем
+// с исходной точностью и часовым поясом, в том числе при переходе на зимнее время.
+function bindingTimestamp(value: string, previous?: string): string {
+  return previous && value === bindingLocalMinute(previous)
+    ? previous
+    : new Date(value).toISOString();
+}
+
+export function validBindingWindow(
+  draft: BindingDraft,
+  previous?: AccessConditions,
+): boolean {
+  if (!draft.validFrom || !draft.validUntil) return true;
+  const from = bindingTimestamp(draft.validFrom, previous?.validFrom);
+  const until = bindingTimestamp(draft.validUntil, previous?.validUntil);
+  // Сохранённый сервером интервал может быть короче миллисекунды.
+  if (from === previous?.validFrom && until === previous.validUntil)
+    return true;
+  return Date.parse(from) < Date.parse(until);
+}
+
+export function toAccessConditions(
+  draft: BindingDraft,
+  previous?: AccessConditions,
+): AccessConditions {
   return {
     ...(draft.validFrom
-      ? { validFrom: new Date(draft.validFrom).toISOString() }
+      ? { validFrom: bindingTimestamp(draft.validFrom, previous?.validFrom) }
       : {}),
     ...(draft.validUntil
-      ? { validUntil: new Date(draft.validUntil).toISOString() }
+      ? { validUntil: bindingTimestamp(draft.validUntil, previous?.validUntil) }
       : {}),
     requireOwner: draft.requireOwner,
   };
 }
 
-export function toBindingInput(draft: BindingDraft): AccessBindingInput {
+export function toBindingInput(
+  draft: BindingDraft,
+  previous?: AccessConditions,
+): AccessBindingInput {
   return {
     subjectKind: draft.subjectKind,
     subjectRef: draft.subjectRef,
     roleVersionRef: draft.roleVersionRef,
     scope: toAccessScope(draft.scope),
-    conditions: toAccessConditions(draft),
+    conditions: toAccessConditions(draft, previous),
   };
 }
 
