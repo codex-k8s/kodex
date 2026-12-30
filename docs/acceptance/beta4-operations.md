@@ -8,7 +8,10 @@ updated: 2026-12-30
 
 # Операции интеграций для приёмки beta.4
 
-Срез поставляемых пакетов на 3a216fc6b. Сверять с изменениями определений и с
+Исходные 220 операций на 3a216fc6b дополнены шестью операциями Git
+из [#2594](https://github.com/codex-k8s/kodex/issues/2594).
+На a7d8ed771 всего 226 операций в 13 пакетах.
+Сверять с изменениями определений и с
 фактически установленными версиями перед каждым прогоном. Реальные Server/DC
 и Cloud проверяются отдельно. Прохождение одной редакции не переносится в другую.
 
@@ -23,7 +26,17 @@ updated: 2026-12-30
 
 ## GitHub
 
-[Пакет github 6.6.0](../../contracts/integrations/v1/definitions/github.yaml) · 49 операций.
+[Пакет github 6.7.0](../../contracts/integrations/v1/definitions/github.yaml) · 52 операции.
+
+Для трёх новых методов Git на `a7d8ed771f4a641ef28bb79aa6da8121d63fb75b`
+прошли только локальные тесты контракта с тестовыми ответами провайдера.
+В каталоге `services/external/integration-gateway` запущены
+`go test -race -p 2 ./internal/integration -run '^TestEveryAdvertisedOperation$/^(github|gitlab)\.git\.' -count=1 -timeout=90s`
+и `go test -race -p 2 ./internal/integration -run '^TestWorkspaceGitTransport$' -count=1 -timeout=90s`.
+Проверены отказ при несовпадении селектора, отказ при запрете
+записи и восстановление предложения по ключу эффекта. При сверке
+изменённый заголовок сохраняет неопределённость. Транспорт Git отдельно
+проверен на локальном HTTPS-сервере. Живой GitHub не использовался.
 
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -76,10 +89,17 @@ updated: 2026-12-30
 | `github.pull_request.comment.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
 | `github.pull_request.comment.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
 | `github.pull_request.ready` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
+| `github.git.fetch` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Тесты Git](beta4-git-boundary.md) |
+| `github.git.push` | SENSITIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Тесты Git](beta4-git-boundary.md) |
+| `github.git.propose` | SENSITIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Тесты Git](beta4-git-boundary.md) |
 
 ## GitLab
 
-[Пакет gitlab 2.1.0](../../contracts/integrations/v1/definitions/gitlab.yaml) · 41 операция.
+[Пакет gitlab 2.2.0](../../contracts/integrations/v1/definitions/gitlab.yaml) · 44 операции.
+
+Первые 41 операции проверялись в версии 2.1.0, три новых метода Git
+прошли отдельный прогон версии 2.2.0. Статус контракта новых методов
+относится к тем же локальным тестам, что описаны выше для GitHub.
 
 Здесь колонка «Адаптер» отражает отдельный прогон на GitLab CE 19.7.0
 с подстановкой решения в тесте. Отказы и восстановление в этом прогоне
@@ -129,6 +149,9 @@ updated: 2026-12-30
 | `gitlab.job.cancel` | DESTRUCTIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
 | `gitlab.job.trace.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
 | `gitlab.merge_request.diff.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.git.fetch` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md#обмен-git-и-предложение-изменений) |
+| `gitlab.git.push` | SENSITIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md#обмен-git-и-предложение-изменений) |
+| `gitlab.git.propose` | SENSITIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md#обмен-git-и-предложение-изменений) |
 
 ## Jira Server / Data Center
 
