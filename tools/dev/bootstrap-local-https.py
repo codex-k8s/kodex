@@ -58,6 +58,7 @@ def main():
     expected = {('Certificate', 'staff-control-center-public'),
                 ('Ingress', 'staff-control-center'),
                 ('Ingress', 'staff-control-center-api'),
+                ('Ingress', 'interaction-gateway-hooks'),
                 ('Ingress', 'staff-control-center-public-assets')}
     documents = list(yaml.safe_load_all(pathlib.Path(args.render).read_text()))
     selected = [obj for obj in documents if obj and
@@ -86,10 +87,14 @@ def main():
         else:
             require(spec['ingressClassName'] == 'traefik' and
                     spec['tls'] == [{'hosts': [host], 'secretName': 'staff-control-center-public-tls'}] and
-                    all(rule['host'] == host and all(
-                        path['backend']['service']['name'] in
-                        ('staff-control-center', 'control-api-gateway')
-                        for path in rule['http']['paths']) for rule in spec['rules']),
+                    (spec['rules'] == [{'host': host, 'http': {'paths': [
+                        {'path': '/api/v1/hooks/', 'pathType': 'Prefix', 'backend': {
+                            'service': {'name': 'interaction-gateway', 'port': {'name': 'https'}}}}]}}]
+                     if metadata['name'] == 'interaction-gateway-hooks' else
+                     all(rule['host'] == host and all(
+                         path['backend']['service']['name'] in
+                         ('staff-control-center', 'control-api-gateway')
+                         for path in rule['http']['paths']) for rule in spec['rules'])),
                     'Unexpected public ingress contract')
         existing = run(*kube, '-n', 'kodex-system', 'get', obj['kind'], metadata['name'],
                        '--ignore-not-found', '-o', 'json')

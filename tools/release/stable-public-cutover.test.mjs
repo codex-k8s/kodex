@@ -22,7 +22,7 @@ async function fixture(t) {
     claimedRuntimeLeases: 0, promotedArtifactCount: 85, promotedPinsSHA256: (flags.pins ? "b" : "c").repeat(64) });
   const plan = { schema: "kodex.public-cutover-plan/v1", source, context: "k3d-kodex", stage: "canonical", operation,
     boundary: { clusterUID: "cluster-uid", caUID: ca.metadata.uid, caSHA256: fingerprint(ca.data), owner: { count: 85, pinsSHA256: "c".repeat(64) } },
-    baseline: { endpoints, serving: [["identity", "sso"], ...["staff-control-center", "control-plane", "control-api-gateway"].map(n => ["kodex-system", n])]
+    baseline: { endpoints, serving: [["identity", "sso"], ...["staff-control-center", "control-plane", "control-api-gateway", "interaction-gateway"].map(n => ["kodex-system", n])]
       .map(([namespace, name]) => ({ namespace, name, proof: [{ kind: "Deployment", name, uid: name + "-uid" }] })),
     certificates: [["identity", profile.oidcCertificate], ["kodex-system", profile.platformCertificate]]
       .map(([namespace, name]) => ({ kind: "Certificate", metadata: { namespace, name } })) }, rows, serving: [], apply: "NOT_RUN" };

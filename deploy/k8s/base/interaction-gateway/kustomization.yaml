@@ -6,6 +6,7 @@ resources:
 - deployment.yaml
 - serviceaccount.yaml
 - service.yaml
+- hooks.yaml
 - poddisruptionbudget.yaml
 - servicemonitor.yaml
 - networkpolicy.yaml

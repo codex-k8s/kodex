@@ -2,6 +2,8 @@ apiVersion: v1
 kind: Service
 metadata:
   name: interaction-gateway
+  annotations:
+    traefik.ingress.kubernetes.io/service.serverstransport: kodex-system-interaction-gateway-hooks@kubernetescrd
   labels:
     app.kubernetes.io/name: interaction-gateway
     app.kubernetes.io/component: interaction-adapter
@@ -10,6 +12,7 @@ spec:
     app.kubernetes.io/name: interaction-gateway
     app.kubernetes.io/component: interaction-adapter
   ports:
+    - {name: https, port: 8443, targetPort: https, protocol: TCP}
     - name: metrics
       port: 9090
       targetPort: metrics

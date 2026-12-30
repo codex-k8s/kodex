@@ -20,6 +20,10 @@ spec:
   policyTypes: [Ingress, Egress]
   ingress:
     - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: __KODEX_INGRESS_NAMESPACE__}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: __KODEX_INGRESS_POD_NAME__}}
+      ports: [{protocol: TCP, port: 8443}]
+    - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: observability

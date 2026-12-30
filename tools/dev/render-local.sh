@@ -1838,4 +1838,7 @@ yq -o=json -I=0 '.' "$output" | jq -s -e '
       all(.volumeMounts[]?; .name != "codex-cli")) and
     all(.spec.template.spec.volumes[]?; .name != "codex-cli"))
 ' >/dev/null || fail 'secret-broker render contains a retired runtime dependency'
+yq -o=json -I=0 '.' "$output" | jq -s -e --arg ingress_ns kube-system --arg ingress_pod traefik \
+  -f "$repository_root/tools/dev/verify-interaction-hooks.jq" >/dev/null ||
+  fail 'local signed automation HTTPS ingress is incomplete'
 printf 'Kodex local render created: %s (security profile: %s)\n' "$output" "$security_profile"

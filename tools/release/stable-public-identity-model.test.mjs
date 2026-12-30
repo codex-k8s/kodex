@@ -99,9 +99,9 @@ test("dedicated public inner certificates reuse exact existing CA without overwr
 
 test("backend rollout is bound to exact shared endpoint references and trusted profile without changing credentials", () => {
   const e = publicEndpoints(endpoints(), profile);
-  for (const name of ["control-plane", "control-api-gateway"]) {
-    const cp = name === "control-plane", prefix = cp ? "CONTROL_PLANE_" : "CONTROL_API_GATEWAY_";
-    const fields = { OIDC_ISSUER: "oidcIssuer", OIDC_JWKS_URL: "oidcJwksUrl", OIDC_CONNECT_ADDRESS: "oidcConnectAddress", OIDC_TLS_SERVER_NAME: "oidcTlsServerName",
+  for (const name of ["control-plane", "control-api-gateway", "interaction-gateway"]) {
+    const hooks = name === "interaction-gateway", cp = name === "control-plane", prefix = hooks ? "INTERACTION_" : cp ? "CONTROL_PLANE_" : "CONTROL_API_GATEWAY_";
+    const fields = hooks ? { PUBLIC_ORIGIN: "publicOrigin" } : { OIDC_ISSUER: "oidcIssuer", OIDC_JWKS_URL: "oidcJwksUrl", OIDC_CONNECT_ADDRESS: "oidcConnectAddress", OIDC_TLS_SERVER_NAME: "oidcTlsServerName",
       ...(cp ? {} : { OIDC_BROWSER_ORIGIN: "publicOrigin", ALLOWED_ORIGINS: "publicOrigin" }) };
     const d = { kind: "Deployment", metadata: meta(name), spec: { replicas: 2, template: { metadata: { annotations: { source: "fixed" } }, spec: { containers: [{ name,
       env: [{ name: "KODEX_RPC_PROFILE", value: "trusted-cluster" }, ...Object.entries(fields).map(([field, key]) => ({ name: prefix + field,
