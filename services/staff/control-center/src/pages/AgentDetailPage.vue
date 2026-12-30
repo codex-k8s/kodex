@@ -118,6 +118,7 @@ const task = ref("");
 const avatarFile = ref<File>();
 const busy = ref(false);
 const loaded = ref(false);
+let integrationRevision = platform.integrationRealtimeRevision;
 let contextGeneration = 0;
 function captureScope(): () => boolean {
   const generation = contextGeneration;
@@ -341,6 +342,23 @@ watch(
     if (!loaded.value) return;
     if (!available) instructions.value = "";
     else if (instructions.value === previous) instructions.value = current;
+  },
+);
+
+// Выдача через подключение не меняет версию сотрудника. Перечитываем его
+// только при открытых возможностях, сохраняя локальные правки остальных вкладок.
+watch(
+  [loaded, activeTab, () => platform.integrationRealtimeRevision],
+  ([ready, tab, revision]) => {
+    if (
+      !ready ||
+      tab !== "access" ||
+      !agent.value ||
+      revision === integrationRevision
+    )
+      return;
+    integrationRevision = revision;
+    void platform.loadAgent(agent.value.ref);
   },
 );
 
@@ -897,6 +915,7 @@ watch(
 onMounted(() => void load());
 function resetContext(): void {
   contextGeneration++;
+  integrationRevision = platform.integrationRealtimeRevision;
   busy.value = false;
   loaded.value = false;
   capabilityBusy.value = "";
@@ -949,7 +968,7 @@ onBeforeUnmount(() => {
       <AsyncState
         :loading="platform.loading.agent && !agent"
         :problem="platform.problems.agent"
-        @retry="load"
+        @retry="loaded ? platform.loadAgent(agentRef) : load()"
       >
         <div
           v-if="agent"

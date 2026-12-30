@@ -14,6 +14,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { captureSetupState } from "@/test-utils/setup-harness";
 import type {
   Agent,
+  AgentEffectiveCapability,
   RevisionImpactPlan,
 } from "@/shared/api/generated/openapi/types.gen";
 import { rememberPublicationAttempt } from "@/features/runtime/publication-attempt";
@@ -24,6 +25,7 @@ const publicationApi = vi.hoisted(() => ({
   publishInstructions: vi.fn(),
 }));
 const navigation = vi.hoisted(() => ({ replace: vi.fn() }));
+const readCapabilities = vi.hoisted(() => vi.fn());
 const routeState = vi.hoisted(() => ({
   query: { tab: "runtime" },
   params: { agentRef: "agent_one", projectRef: "project_one" },
@@ -34,6 +36,7 @@ const platform = vi.hoisted(() => ({
     | undefined,
   problems: {} as Record<string, AppProblem | undefined>,
   agents: {} as Record<string, Agent>,
+  integrationRealtimeRevision: 0,
   loadProject: vi.fn(),
   loadAgent: vi.fn(),
   loadInstructionVersions: vi.fn(),
@@ -51,6 +54,15 @@ vi.mock("vue-i18n", () => ({
 vi.mock("@/features/platform/store", () => ({
   usePlatformStore: () => currentPlatform,
 }));
+vi.mock(
+  "@/features/agents/detail/effective-capabilities",
+  async (original) => ({
+    ...(await original<
+      typeof import("@/features/agents/detail/effective-capabilities")
+    >()),
+    loadEffectiveCapabilities: readCapabilities,
+  }),
+);
 vi.mock("@/shared/ui/unsaved-changes", () => ({ useUnsavedChanges: vi.fn() }));
 vi.mock("@/shared/config/runtime", () => ({
   runtimeConfig: () => ({ requestTimeoutMs: 1000 }),
@@ -73,6 +85,7 @@ vi.mock(
   }),
 );
 import AgentDetailPage from "./AgentDetailPage.vue";
+import EffectiveCapabilityCatalog from "@/features/agents/detail/EffectiveCapabilityCatalog.vue";
 
 const currentRoute = reactive(routeState);
 const currentPlatform = reactive(platform);
@@ -80,22 +93,27 @@ const unmounts: Array<() => void> = [];
 afterEach(() => {
   for (const unmount of unmounts.splice(0)) unmount();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 type EditorState = {
   load(): Promise<void>;
   instructions: Ref<string>;
   instructionsDirty: Ref<boolean>;
+  profileDraft: Ref<{ name: string }>;
   agent: Ref<Agent | undefined>;
   loaded: Ref<boolean>;
 };
 function mountEditor(): EditorState {
-  let state!: EditorState;
+  return mountSetup(AgentDetailPage) as EditorState;
+}
+function mountSetup(target: unknown, props: object = {}): unknown {
+  let state: unknown;
   const renderer = createNoopRenderer();
   const component = defineComponent({
-    setup(props, context) {
+    setup(_props, context) {
       state = (
-        AgentDetailPage as unknown as {
-          setup(props: object, context: SetupContext): EditorState;
+        target as {
+          setup(props: object, context: SetupContext): unknown;
         }
       ).setup(props, context);
       return () => h("div");
@@ -155,6 +173,84 @@ it("не перезаписывает несохранённые инструк�
   expect(state.instructionsDirty.value).toBe(true);
 });
 
+it.each(["access", "profile"])(
+  "после отзыва в другой вкладке перечитывает список интеграций без потери черновиков (%s)",
+  async (tab) => {
+    currentRoute.query = { tab };
+    currentPlatform.agents.agent_one = {
+      ...agentSnapshot(),
+      integrations: ["grant_one"],
+    };
+    const state = mountEditor();
+    await state.load();
+    state.instructions.value = "Локальный ввод";
+    state.profileDraft.value.name = "Локальное имя";
+    platform.loadAgent.mockClear().mockImplementationOnce(() => {
+      currentPlatform.agents.agent_one = {
+        ...agentSnapshot(),
+        integrations: [],
+      };
+      return Promise.resolve();
+    });
+    currentPlatform.integrationRealtimeRevision++;
+    await nextTick();
+    if (tab !== "access") {
+      expect(platform.loadAgent).not.toHaveBeenCalled();
+      currentRoute.query = { tab: "access" };
+      await nextTick();
+    }
+    expect(platform.loadAgent).toHaveBeenCalledExactlyOnceWith("agent_one");
+    expect(state.agent.value?.integrations).toEqual([]);
+    expect(state.instructions.value).toBe("Локальный ввод");
+    expect(state.profileDraft.value.name).toBe("Локальное имя");
+  },
+);
+
+it("обновляет отфильтрованные возможности при той же версии сотрудника и сбрасывает старую страницу", async () => {
+  vi.useFakeTimers();
+  const assigned = {
+    key: "synthetic.journal.read",
+    grantRef: "grant_one",
+    requested: true,
+  };
+  readCapabilities
+    .mockResolvedValueOnce({
+      items: [assigned],
+      nextPageToken: "next",
+      digest: "old",
+    })
+    .mockResolvedValueOnce({ items: [], digest: "new" });
+  const props = {
+    agentRef: "agent_one",
+    projectRef: "project_one",
+    agentVersion: 1,
+    mode: "GRANTS",
+  };
+  const state = mountSetup(EffectiveCapabilityCatalog, props) as {
+    query: Ref<string>;
+    items: Ref<AgentEffectiveCapability[]>;
+  };
+  state.query.value = "journal";
+  await nextTick();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(state.items.value).toEqual([assigned]);
+  currentPlatform.integrationRealtimeRevision++;
+  await nextTick();
+  expect(state.items.value).toEqual([]);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(readCapabilities).toHaveBeenCalledTimes(2);
+  expect(readCapabilities).toHaveBeenLastCalledWith(
+    props,
+    "journal",
+    undefined,
+    undefined,
+    expect.any(AbortSignal),
+    expect.any(Number),
+  );
+  expect(state.items.value).toEqual([]);
+  expect(state.query.value).toBe("journal");
+});
+
 it("не принимает инструкции другого проекта и очищает форму при утрате доступного сотрудника", async () => {
   currentPlatform.agents.agent_one = agentSnapshot();
   const state = mountEditor();
@@ -190,6 +286,8 @@ it("не переносит поздний snapshot инструкций в др
 });
 
 beforeEach(() => {
+  currentPlatform.integrationRealtimeRevision = 0;
+  readCapabilities.mockReset();
   for (const mock of Object.values(publicationApi)) mock.mockReset();
   currentPlatform.bootstrap = { organizationRef: "org_synthetic" };
   currentPlatform.problems = {};

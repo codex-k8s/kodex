@@ -852,10 +852,12 @@ export const useRealtimeStore = defineStore("realtime", () => {
           envelope.mode === "DELTA",
         );
       } else {
+        // Разрешение могло измениться у подключения за пределами первой страницы.
         platform.applyPlatformSnapshot(
           kind,
           envelope.projectRef,
           envelope.snapshot,
+          kind === "INTEGRATION_GRANT" && envelope.mode === "DELTA",
         );
       }
       if (activeSocket(socket)) {

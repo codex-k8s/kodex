@@ -2450,6 +2450,56 @@ describe("browser-session realtime multiplexer", () => {
     store.closeAll();
   });
 
+  it("обновляет разрешения за пределами первой страницы один раз на новую дельту", async () => {
+    const platform = usePlatformStore();
+    const store = useRealtimeStore();
+    store.openPlatform();
+    await flushProcessing();
+    const socket = socketAt(0);
+    socket.open();
+    const stream = {
+      requestRef: requestRef(socket),
+      streamKind: "PLATFORM",
+      streamRef: "PLATFORM",
+    };
+    const snapshot = {
+      definitions: { definitions: [], page: {} },
+      connections: { connections: [], page: { nextPageToken: "next" } },
+    };
+    socket.message({
+      ...stream,
+      type: "PLATFORM_SNAPSHOT",
+      cursor: 7,
+      mode: "BOOTSTRAP",
+      kind: "INTEGRATION_CONNECTION",
+      snapshot,
+    });
+    socket.message({
+      ...stream,
+      type: "PLATFORM_READY",
+      cursor: 7,
+      availableKinds: ["INTEGRATION_CONNECTION"],
+    });
+    await flushProcessing();
+    const before = platform.integrationRealtimeRevision;
+    for (const cursor of [8, 8]) {
+      socket.message({
+        ...stream,
+        type: "PLATFORM_SNAPSHOT",
+        mode: "DELTA",
+        kind: "INTEGRATION_GRANT",
+        eventName: "INTEGRATION_GRANT_CHANGED",
+        cursor,
+        snapshot,
+      });
+    }
+    await flushProcessing();
+    expect(store.platformSequence).toBe(8);
+    expect(platform.integrationRealtimeRevision).toBe(before + 1);
+    expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+    store.closeAll();
+  });
+
   it("принимает дельту черновика инструкций без перезагрузки каталогов", async () => {
     const platform = usePlatformStore();
     const reload = vi.spyOn(platform, "reloadPlatformState");
