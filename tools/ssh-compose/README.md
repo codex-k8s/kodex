@@ -4,8 +4,8 @@ title: Операторский bootstrap SSH/Compose
 type: runbook
 status: approved
 owner: sre
-version: 1.1.0
-updated: 2026-12-28
+version: 1.2.0
+updated: 2026-12-31
 ---
 
 # Операторский bootstrap SSH/Compose (#1838)
@@ -20,7 +20,7 @@ project secret с purpose `SSH_COMPOSE`; модель и эти public tools е�
 `project_ref`, `owner`, `repository`, `address`, `user`, `host_key`,
 `published_port`, `runtime_image`, `ssh_secret_ref`. `address` — один public IP,
 `host_key` — полный заранее сверенный Ed25519 pin, `runtime_image` — готовый
-образ по OCI digest. DNS/CIDR/root/неприкреплённый image отклоняются.
+образ по OCI digest для v1 или `APPLICATION` для v2. DNS/CIDR/root/неприкреплённый image отклоняются.
 
 ```bash
 python3 tools/ssh-compose/target.py network-policy --connection connection.json
@@ -193,3 +193,75 @@ merged SHA→OCI digest и private pull credential custody; сейчас эти 
 Context7 route, не изменяя ключи и доверенную границу. SSH protocol tests
 используют isolated loopback transport и synthetic ключи; ни bootstrap, ни
 внешний SSH-подключение эти тесты не выполняют.
+
+## Сборщик для профиля APPLICATION
+
+Для #1942 используется отдельный образ инструментов. Профиль для
+Linux amd64 закрепляет Go 1.26.12 и `modernc.org/sqlite v1.54.0`.
+Модули и их контрольные суммы записаны в
+[modules.mod](application-builder/modules.mod) и
+[modules.sum](application-builder/modules.sum). Включено ровно восемь
+модулей. Для приложения используйте собственный путь модуля, тот же набор
+версий и соответствующие суммы. В корне нужны основной пакет Go и
+`kodex-deploy.json` с полями `containerPort` и `healthPath`. Сервис слушает
+порт из `PORT` и использует каталог `/state` для SQLite. Проверенный путь
+файла — `/state/application.db`. Сборка выполняется без CGO.
+
+### Подготовка
+
+Входом служат доверенная ревизия этого репозитория и заранее заполненный
+локальный кеш Go. Подготовка не читает прикладной репозиторий и не обращается
+в сеть. Нужны Linux, Python 3.11 или новее и доступ к указанному локальному
+кешу. Каталог `$out` должен быть новым приватным каталогом оператора с
+режимом 0700. Из корня репозитория выполните
+
+```sh
+umask 077
+python3 -B tools/ssh-compose/prepare_builder.py \
+  --gomodcache "$(go env GOMODCACHE)" --output "$out/context.tar"
+```
+
+Контекст содержит только Dockerfile, три файла контрольного приложения
+и перечисленные в [modules.sha256](application-builder/modules.sha256)
+файлы публичных модулей. Отсутствие хотя бы одного, подмена содержимого
+или ссылка вместо файла прерывают подготовку. Проверить готовый архив
+можно командой `sha256sum "$out/context.tar"`. Повтор в новый файл на
+той же ревизии и с тем же кешем должен дать ту же сумму. Совпадение
+контекста ещё не подтверждает происхождение итогового образа.
+
+### Автономная сборка и проверка
+
+На доверенном BuildKit нужен заранее полученный базовый образ Go с точным
+дайджестом из Dockerfile. Доступ сборочного узла во внешнюю сеть должен
+быть закрыт на время проверки. Флаг `--network=none` относится к шагам
+`RUN`, разрешение имени базового образа контролируется отдельно. Перед
+началом убедитесь, что путь результата свободен. Пример для локального
+Buildx с уже подготовленным сборщиком
+
+```sh
+docker buildx build --builder kodex-local-dev --platform linux/amd64 \
+  --network=none --provenance=false --sbom=false \
+  --build-arg SOURCE_DATE_EPOCH=0 \
+  --output "type=oci,dest=$out/application-builder.tar,rewrite-timestamp=true" \
+  - < "$out/context.tar"
+```
+
+Шаг проверки читает модули только из локального каталога, собирает
+статическую программу и выполняет запрос SQLite в памяти. В готовый образ
+переходит только кеш модулей. Для самого приложения рецепт закреплён в
+`libs/go/sshcompose`, применяется `GOPROXY=off` и изолированная сеть.
+Перед публикацией оператор отдельно проверяет состав, происхождение,
+SBOM, уязвимости и подпись образа инструментов. Встроенные аттестации
+в локальном OCI отключены для получения единственного манифеста платформы.
+Это не отменяет проверок оператора и обязательного допуска самого приложения.
+
+После разрешённой публикации в `kodex/application-builder` сверяют манифест
+linux/amd64 через реестр, записывают точную ссылку по дайджесту в политику
+и проверяют доступ от имени BuildKit. Команды выше не публикуют образ,
+не изменяют политику и не выдают сотруднику полномочия. Полный порядок
+установки описан в [протоколе #1942](../../docs/acceptance/beta4-application-release.md).
+
+Отдельное подключение SSH Compose для такого выпуска задаёт
+`runtime_image=APPLICATION`. Ограничение [контракта #1838](../../docs/architecture/ssh-compose-1838.md)
+на публичный IP и точный TCP 22 сохраняется. Квалификация частного адреса
+для управляемого SSH #2156 не даёт разрешения на выкладку через SSH Compose.

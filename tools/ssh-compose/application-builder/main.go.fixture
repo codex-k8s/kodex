@@ -1,0 +1,21 @@
+package main
+
+import (
+	"database/sql"
+
+	_ "modernc.org/sqlite"
+)
+
+// main checks the static SQLite driver before the operator can publish the offline build image.
+// main проверяет статический драйвер SQLite до публикации образа автономной сборки оператором.
+func main() {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		panic("sqlite probe unavailable")
+	}
+	defer db.Close()
+	var value int
+	if err := db.QueryRow("SELECT 1").Scan(&value); err != nil || value != 1 {
+		panic("sqlite probe failed")
+	}
+}
