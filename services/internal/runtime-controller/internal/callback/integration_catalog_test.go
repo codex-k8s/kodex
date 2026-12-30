@@ -104,3 +104,36 @@ func TestIntegrationToolListDoesNotEmbedGrantSchemas(t *testing.T) {
 		t.Fatal("integration discovery leaked input or gained invocation authority")
 	}
 }
+
+// TestWorkspaceGitVisibility excludes private transfers from discovery and activity but keeps the original grant for trusted requests.
+// TestWorkspaceGitVisibility исключает передачу пакета из каталога и истории, сохраняя разрешение для внутреннего вызова.
+func TestWorkspaceGitVisibility(t *testing.T) {
+	for _, op := range []string{"github.git.fetch", "github.git.push", "github.git.propose", "gitlab.git.fetch", "gitlab.git.push", "gitlab.git.propose"} {
+		grant := runtimecontract.RunnerIntegrationGrant{Ref: "grt_git", CapabilityKey: op, ConnectionRef: "icn_git", Operation: op, GrantVersion: 2, ConnectionVersion: 3, InputSchema: "{}"}
+		input := runtimecontract.RunnerInput{IntegrationGrants: []runtimecontract.RunnerIntegrationGrant{grant, {Ref: "grt_read", CapabilityKey: "github.issue.read", Operation: "github.issue.read"}}}
+		out, err := integrationCatalog(input, map[string]any{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := out.(map[string]any)["grants"].([]map[string]any)
+		if len(rows) != 1 || rows[0]["grant_ref"] != "grt_read" {
+			t.Fatal("wrong catalog")
+		}
+		for _, selector := range []map[string]any{{"grant_ref": grant.Ref}, {"connection_ref": grant.ConnectionRef, "capability_key": op}} {
+			if _, err := integrationCatalog(input, selector); err == nil {
+				t.Fatal("reserved transfer visible")
+			}
+		}
+		params := map[string]any{"connection_ref": grant.ConnectionRef, "capability_key": op}
+		args := map[string]any{"grant_ref": grant.Ref, "input": map[string]any{"branch": "kodex/cart", "bundle_base64": "PRIVATE"}}
+		if _, ok := integrationGrantForCall(input, args); !ok {
+			t.Fatal("lost workspace grant")
+		}
+		value := integrationToolResult{OK: true, state: "SUCCEEDED", Result: `{"head_sha":"exact-head","bundle_base64":"PRIVATE"}`}
+		attachUserActivity(input, "invoke_integration", grant.Ref, params, args, value, nil, "SUCCEEDED", 2)
+		raw, _ := json.Marshal(params)
+		if strings.Contains(string(raw), "PRIVATE") || !strings.Contains(string(raw), "kodex/cart") || !strings.Contains(string(raw), "exact-head") {
+			t.Fatal("invalid git activity")
+		}
+	}
+}

@@ -139,7 +139,12 @@ func integrationCatalog(input runtimecontract.RunnerInput, arguments map[string]
 		connectionSelected && (connection == "" || capability == "" || querySelected || offsetSelected) {
 		return nil, invalidIntegrationCatalog("selection_shape")
 	}
-	grants := append([]runtimecontract.RunnerIntegrationGrant(nil), input.IntegrationGrants...)
+	grants := make([]runtimecontract.RunnerIntegrationGrant, 0, len(input.IntegrationGrants))
+	for _, grant := range input.IntegrationGrants {
+		if !workspaceGitGrant(grant) {
+			grants = append(grants, grant)
+		}
+	}
 	sort.Slice(grants, func(left, right int) bool {
 		if grants[left].ConnectionName == grants[right].ConnectionName {
 			if grants[left].CapabilityKey == grants[right].CapabilityKey {
@@ -207,4 +212,10 @@ func integrationCatalogEntry(grant runtimecontract.RunnerIntegrationGrant) map[s
 		entry["tool_name"] = repositorybundle.ToolName
 	}
 	return entry
+}
+
+// workspaceGitGrant keeps internal repository transfers on the workspace path even for inconsistent snapshots.
+// workspaceGitGrant отделяет обмен репозиторием от обычного каталога даже при несовпадении ключей снимка.
+func workspaceGitGrant(grant runtimecontract.RunnerIntegrationGrant) bool {
+	return runtimecontract.WorkspaceGitOperation(grant.Operation) || runtimecontract.WorkspaceGitOperation(grant.CapabilityKey)
 }
