@@ -119,7 +119,7 @@ describe("Команды правил", () => {
       new AbortController().signal,
     );
     expect(decision).toMatchObject(issue);
-    expect(decision.inputJson).toBeUndefined();
+    expect(decision?.inputJson).toBeUndefined();
     expect(sdk.previewAutomationRule.mock.lastCall?.[0]).toMatchObject({
       body: { sampleJson: sample },
     });
