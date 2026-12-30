@@ -44,7 +44,16 @@ type Manifest struct {
 // Validate confines images, argument vectors and health paths to bounded values.
 // Validate ограничивает образы, векторы аргументов и health paths.
 func (manifest Manifest) Validate() error {
-	if !imagePattern.MatchString(manifest.Image) || len(manifest.Command) < 1 || len(manifest.Command) > 16 ||
+	if !imagePattern.MatchString(manifest.Image) {
+		return ErrorInvalid
+	}
+	return manifest.validateService()
+}
+
+// validateService checks the fixed network and process limits common to both protocol versions.
+// validateService проверяет общие для двух версий протокола ограничения сети и процесса.
+func (manifest Manifest) validateService() error {
+	if len(manifest.Command) < 1 || len(manifest.Command) > 16 ||
 		manifest.ContainerPort < 1024 || manifest.ContainerPort > 65535 || len(manifest.HealthPath) > 120 ||
 		!strings.HasPrefix(manifest.HealthPath, "/") || strings.ContainsAny(manifest.HealthPath, "?#\r\n\\\x00") || strings.Contains(manifest.HealthPath, "..") {
 		return ErrorInvalid
@@ -60,7 +69,13 @@ func (manifest Manifest) Validate() error {
 // Canonical validates ordered paths and blob commitments before exposing a digest.
 // Canonical проверяет порядок paths и blob commitments до выдачи digest.
 func (bundle Bundle) Canonical() ([]byte, Manifest, error) {
-	if bundle.Version != ProtocolVersion || !repositoryPattern.MatchString(bundle.Repository) || !commitPattern.MatchString(bundle.MergedSHA) ||
+	return bundle.canonical(ProtocolVersion)
+}
+
+// canonical reconstructs the exact Git tree before accepting the manifest for the selected protocol.
+// canonical восстанавливает точное дерево Git до приёма манифеста выбранного протокола.
+func (bundle Bundle) canonical(version int) ([]byte, Manifest, error) {
+	if bundle.Version != version || !repositoryPattern.MatchString(bundle.Repository) || !commitPattern.MatchString(bundle.MergedSHA) ||
 		!commitPattern.MatchString(bundle.TreeSHA) || len(bundle.Files) == 0 || len(bundle.Files) > MaximumFiles {
 		return nil, Manifest{}, ErrorInvalid
 	}
@@ -81,7 +96,13 @@ func (bundle Bundle) Canonical() ([]byte, Manifest, error) {
 			return nil, Manifest{}, ErrorInvalid
 		}
 		if file.Path == "kodex-deploy.json" {
-			if Decode(raw, &manifest, 4096) != nil || manifest.Validate() != nil {
+			if version == ApplicationProtocol {
+				var service ApplicationService
+				if Decode(raw, &service, 4096) != nil || service.Validate() != nil {
+					return nil, Manifest{}, ErrorInvalid
+				}
+				manifest = service.manifest()
+			} else if Decode(raw, &manifest, 4096) != nil || manifest.Validate() != nil {
 				return nil, Manifest{}, ErrorInvalid
 			}
 			found = true
