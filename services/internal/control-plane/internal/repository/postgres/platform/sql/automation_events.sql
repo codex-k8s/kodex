@@ -7,7 +7,14 @@ SELECT e.ref,e.version,r.ref,e.revision,e.event_type,e.state,e.reason,coalesce(p
                        AND a.state IN ('PENDING','QUEUED','RETRY_WAIT','CLAIMED','SENDING','STARTED','UNKNOWN'))
 FROM control_plane.automation_events e JOIN control_plane.automation_rules r ON r.id=e.rule_id
 LEFT JOIN control_plane.runs parent ON parent.id=e.source_run_id AND parent.project_id=e.project_id AND parent.organization_id=e.organization_id
-WHERE e.organization_id=$1::uuid AND e.project_id=$2::uuid AND ($3='' OR r.ref=$3)
+WHERE (e.source_run_id IS NULL OR EXISTS(
+   SELECT 1 FROM control_plane.catalog_access_targets target
+   WHERE target.organization_id=e.organization_id AND target.project_id=e.project_id
+   AND target.id=e.source_run_id AND target.kind='RUN'
+   AND control_plane.private_chat_allowed(e.organization_id,$8::uuid,'RUN',target.id)
+   AND control_plane.catalog_resource_visible(e.organization_id,$8::uuid,'run.view','RUN',
+        target.id,target.project_id,target.owner_id,target.related_ids,statement_timestamp(),false)))
+ AND e.organization_id=$1::uuid AND e.project_id=$2::uuid AND ($3='' OR r.ref=$3)
  AND ($4='' OR e.ref=$4)
  AND ($5='' OR parent.ref=$5 OR EXISTS (
    SELECT 1 FROM control_plane.automation_actions a

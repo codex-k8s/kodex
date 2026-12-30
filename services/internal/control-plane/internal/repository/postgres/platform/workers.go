@@ -699,19 +699,34 @@ func (repository *Repository) ReportWarmRuntime(ctx context.Context, principal v
 	return assistant, nil
 }
 
-// ClaimDueSchedules uses database time in ReadCommitted to dead-letter expired work, reclaim
+// ClaimDueSchedules advances durable event work separately from calendar leases. The caller must
+// receive any committed calendar claim immediately, so only idle ticks process event work.
+// ClaimDueSchedules обрабатывает события отдельно от календарных аренд. Уже выданная календарная
+// аренда сразу возвращается исполнителю. События получают свободные такты планировщика.
+func (repository *Repository) ClaimDueSchedules(ctx context.Context, principal value.Principal, instance string, limit int32) ([]map[string]any, error) {
+	claims, err := repository.claimCalendarOccurrences(ctx, principal, instance, limit)
+	if err != nil || len(claims) > 0 {
+		return claims, err
+	}
+	if err = repository.advanceAutomation(ctx, principal, repository.dispatchAutomationResult); err != nil {
+		return nil, err
+	}
+	return claims, repository.advanceAutomation(ctx, principal, repository.launchAutomationAction)
+}
+
+// claimCalendarOccurrences uses database time in ReadCommitted to dead-letter expired work, reclaim
 // expired attempts first and then resolve due schedules with pinned revision/input/prompt/target
 // snapshots. It advances next-run time with OCC, records skipped occurrences without a claim and
 // persists fresh lease/fence/generation/attempt plus change events before commit. Caller supplies
 // a valid bounded limit; historical ignored reference-generation errors and error mappings are
 // preserved.
-// ClaimDueSchedules использует время БД в ReadCommitted для dead-letter, сначала перезахватывает
+// claimCalendarOccurrences использует время БД в ReadCommitted для dead-letter, сначала перезахватывает
 // истёкшие attempts, затем разрешает due schedules с pinned revision/input/prompt/target
 // snapshots. Продвигает next-run через OCC, записывает skipped occurrences без claim, сохраняет
 // свежие lease/fence/generation/attempt и change events до commit. Корректный ограниченный limit
 // передаёт вызывающий; прежние ignored reference-generation errors и отображения ошибок
 // сохраняются.
-func (repository *Repository) ClaimDueSchedules(ctx context.Context, principal value.Principal, instance string, limit int32) ([]map[string]any, error) {
+func (repository *Repository) claimCalendarOccurrences(ctx context.Context, principal value.Principal, instance string, limit int32) ([]map[string]any, error) {
 	scope, tx, err := repository.beginScopedTransaction(ctx, principal, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return nil, err

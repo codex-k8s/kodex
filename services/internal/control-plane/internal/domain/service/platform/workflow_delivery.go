@@ -17,7 +17,7 @@ func (s *Service) deliveryOwner(ctx context.Context, p value.Principal, op strin
 	if err != nil {
 		return nil, p, err
 	}
-	if p.CallerWorkload != "integration-gateway" || p.Permission != "platform.workflow-deliveries.work."+op || p.ProjectRef != "" {
+	if p.CallerWorkload != "integration-gateway" || p.Permission != "platform.workflow-deliveries.work."+op || p.ProjectRef != "" || p.SupportActorID != "" || p.SupportViewRef != "" {
 		return nil, p, errs.ErrForbidden
 	}
 	owner, ok := s.repository.(repo.WorkflowDeliveryRepository)

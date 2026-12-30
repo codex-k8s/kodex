@@ -48,7 +48,7 @@ func (r *Repository) automationHistory(ctx context.Context, tx pgx.Tx, s scope, 
 		}
 	}
 	n := boundedPage(f.Page)
-	rows, err := tx.Query(ctx, automationEvents, s.organizationID, s.authorityProjectID, f.ResourceRef, eventRef, f.TargetRef, f.Page.Token, n+1)
+	rows, err := tx.Query(ctx, automationEvents, s.organizationID, s.authorityProjectID, f.ResourceRef, eventRef, f.TargetRef, f.Page.Token, n+1, s.actorID)
 	if err != nil {
 		return nil, "", errs.ErrUnavailable
 	}

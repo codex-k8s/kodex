@@ -2,8 +2,11 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
+	"github.com/codex-k8s/kodex/libs/go/internalrpcauth"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	port "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/redaction"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
@@ -87,9 +90,36 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, p value.Principal, 
 	if d.Validate() != nil {
 		return nil, errs.ErrInvalid
 	}
-	decisions, err := d.Routing.Evaluate(sample)
+	// Удаляем распознаваемые секреты до переноса поля под другим именем.
+	clean, err := previewProjection(sample)
+	if err != nil {
+		return nil, err
+	}
+	decisions, err := d.Routing.Evaluate(clean)
 	if err != nil {
 		return nil, errs.ErrInvalid
 	}
+	for i, decision := range decisions {
+		if len(decision.Input) > 0 {
+			decisions[i].Input, err = previewProjection(decision.Input)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	return decisions, nil
+}
+
+// previewProjection redacts before and after mapping while preserving decimal precision.
+// previewProjection скрывает реквизиты до и после сопоставления, сохраняя точность чисел.
+func previewProjection(data []byte) ([]byte, error) {
+	var item map[string]any
+	if len(data) > 256<<10 || internalrpcauth.DecodeStrictJSON(data, &item) != nil || item == nil {
+		return nil, errs.ErrInvalid
+	}
+	clean, err := json.Marshal(redaction.Project(item))
+	if err != nil {
+		return nil, errs.ErrInvalid
+	}
+	return clean, nil
 }

@@ -43,7 +43,7 @@ func addAutomationEvent(ctx context.Context, tx pgx.Tx, s scope, rule string, re
 	}
 	hash := sha256.Sum256(data)
 	var id string
-	if err = tx.QueryRow(ctx, automationAddEvent, s.organizationID, s.authorityProjectID, rule, ref, key, kind, hex.EncodeToString(hash[:]), reason, data, rev).Scan(&id); err != nil {
+	if err = tx.QueryRow(ctx, automationAddEvent, s.organizationID, s.authorityProjectID, rule, ref, key, kind, hex.EncodeToString(hash[:]), reason, data, rev, s.actorID).Scan(&id); err != nil {
 		return "", "", automationReadError(err)
 	}
 	return id, ref, nil
@@ -114,7 +114,17 @@ func (r *Repository) persistBranch(ctx context.Context, tx pgx.Tx, s scope, t au
 				state = "QUEUED"
 			}
 			if len(t.Files) > 0 && src.onlyBranch == "" {
-				state, reason, input = "REJECTED", "FILES_UNAVAILABLE", nil
+				deliveryID := ""
+				if delivery != nil {
+					deliveryID = *delivery
+				}
+				input, files, err = r.prepareAutomationFiles(ctx, tx, s, src.project, src.sourceRun, deliveryID, t, input)
+				if errors.Is(err, errs.ErrUnavailable) {
+					return err
+				}
+				if err != nil {
+					state, reason, input = "REJECTED", "FILES_UNAVAILABLE", nil
+				}
 			}
 		}
 	}
@@ -184,7 +194,7 @@ func (r *Repository) controlEvent(ctx context.Context, tx pgx.Tx, s scope, cmd c
 	var version, revision, active int64
 	var source bool
 	var data, raw []byte
-	err := tx.QueryRow(ctx, automationLockEvent, s.organizationID, s.authorityProjectID, in.EventRef, in.ActionRef).Scan(&id, &ref, &rule, &version, &revision, &kind, &state, &reason, &data, &source, &status, &active, &raw)
+	err := tx.QueryRow(ctx, automationLockEvent, s.organizationID, s.authorityProjectID, in.EventRef, in.ActionRef, s.actorID).Scan(&id, &ref, &rule, &version, &revision, &kind, &state, &reason, &data, &source, &status, &active, &raw)
 	if err != nil {
 		return "", automationReadError(err)
 	}
