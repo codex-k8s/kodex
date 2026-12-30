@@ -73,4 +73,28 @@ SQL
     echo 'DROP VIEW check_drain;'
 done
 } | timeout 30 docker exec -i "$container" psql -X -U postgres -q -v ON_ERROR_STOP=1
+# Читаем блок в той же транзакции только для чтения, что используется при обновлении.
+read_drain() {
+    timeout 15 docker exec -i "$container" psql -X -U postgres -q -v ON_ERROR_STOP=1
+}
+check_delivery() {
+    {
+        sed -n '1,/^\$delivery\$;$/p' tools/release/portable-component-migration-drain.sql
+        echo 'ROLLBACK;'
+    } | read_drain
+}
+echo 'CREATE TABLE public.goose_db_version(version_id bigint,is_applied boolean);
+      INSERT INTO public.goose_db_version VALUES (20261230000900,true);' | read_drain
+check_delivery
+echo 'INSERT INTO public.goose_db_version VALUES (20261230001000,true);' | read_drain
+if check_delivery 2>/dev/null; then exit 1; fi
+echo "CREATE TABLE control_plane.automation_actions(state text);
+      INSERT INTO control_plane.automation_actions VALUES ('QUEUED'),('UNKNOWN'),('RETRY_WAIT');" | read_drain
+check_delivery
+for state in CLAIMED SENDING; do
+    echo "INSERT INTO control_plane.automation_actions VALUES ('$state');" | read_drain
+    if output=$(check_delivery 2>&1) || [[ $output != *'Automation delivery in progress'* ]]; then exit 1; fi
+    echo "UPDATE control_plane.automation_actions SET state='SUCCEEDED' WHERE state='$state';" | read_drain
+    check_delivery
+done
 echo 'PostgreSQL drain checks passed'

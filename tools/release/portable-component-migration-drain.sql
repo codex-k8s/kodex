@@ -2,6 +2,19 @@
 -- Никаких business payload, credentials либо изменения leases.
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout='15s'; SET LOCAL lock_timeout='500ms'; SET LOCAL search_path=pg_catalog;
+-- До внедрения вебхуков таблицы ещё нет. После перехода отсутствие
+-- таблицы или попытка отправки без подтверждения блокирует смену исполнителя.
+-- Запланированная очередь остаётся в БД, пока обработчики остановлены.
+DO $delivery$
+BEGIN
+ IF (SELECT max(version_id) FROM public.goose_db_version WHERE is_applied)>=20261230001000
+    OR to_regclass('control_plane.automation_actions') IS NOT NULL THEN
+   IF EXISTS (SELECT 1 FROM control_plane.automation_actions WHERE state IN ('CLAIMED','SENDING')) THEN
+     RAISE EXCEPTION 'Automation delivery in progress';
+   END IF;
+ END IF;
+END
+$delivery$;
 SELECT jsonb_build_object('profile','PORTABLE_COMPONENT_DRAIN_V1','database',current_database(),
  'readOnly',current_setting('transaction_read_only'),
  'gooseVersion',(SELECT max(version_id) FROM public.goose_db_version WHERE is_applied),
