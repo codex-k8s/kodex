@@ -463,6 +463,7 @@ func toolCapabilityMatches(tool, capability string, integration, configurationAs
 // и Secret descriptors являются внутренними candidate data, не источниками permission или secret
 // values; до claim output выполняются свежие eligibility и materialization.
 type claimableExecution struct {
+	currentPreparation                 bool
 	scannerPosition                    scannerClaimPosition
 	schedulingFits, schedulingPossible bool
 	preparationFits, schedulingBlocked bool
@@ -629,7 +630,8 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 	rows, err := tx.Query(ctx, queryRuntimeClaimExecutionSelectClaimableAgentExecutions,
 		scope.organizationID, queryLimit, repository.roleImages.RoleRuntimeContractRevision,
 		repository.roleImages.RoleRuntimeContractSHA256, repository.roleImages.WorkspaceStorageProfile, capacityJSON, repository.roleImages.DefaultImageDigest,
-		after.nodeID, after.through, after.priority, after.fitTime, after.ordinary, after.createdAt)
+		after.nodeID, after.through, after.priority, after.fitTime, after.ordinary, after.createdAt,
+		payload.PreviousImagePreparationRef, payload.WorkloadInstance)
 	if err != nil {
 		return commandOutcome{}, fmt.Errorf("select claimable executions: %v: %w", err, errs.ErrUnavailable)
 	}
@@ -671,7 +673,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			&candidate.resourcesDigest, &candidate.volumesDigest, &candidate.networkDigest, &candidate.rbacDigest,
 			&candidate.schedulingFits, &candidate.schedulingPossible, &candidate.schedulingSummary, &candidate.preparationFits, &candidate.schedulingBlocked, &candidate.workMessagePump,
 			&candidate.scannerPosition.priority, &candidate.scannerPosition.fitTime, &candidate.scannerPosition.ordinary,
-			&candidate.scannerPosition.createdAt, &candidate.scannerPosition.through); err != nil {
+			&candidate.scannerPosition.createdAt, &candidate.scannerPosition.through, &candidate.currentPreparation); err != nil {
 			return commandOutcome{}, fmt.Errorf("scan claimable execution: %v: %w", err, errs.ErrUnavailable)
 		}
 		claimable = append(claimable, candidate)
@@ -1569,7 +1571,9 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 	// cannot move a newer search position backwards. All claims still require the owner transaction.
 	// Продвигаемся только за рассмотренные строки. Исчерпанная короткая страница завершает проход.
 	// Параллельный опрос не сдвигает новую позицию назад. Все выдачи требуют транзакции владельца.
-	if repository.scannerClaim != nil {
+	// A direct reply to an outstanding preparation does not consume any rows from the scan.
+	// Адресный ответ по текущей подготовке не расходует строки очередной страницы.
+	if repository.scannerClaim != nil && (len(claimable) == 0 || !claimable[0].currentPreparation) {
 		var next *scannerClaimPosition
 		if scannerUnavailable && inspected > 0 && (inspected < len(claimable) || inspected == int(queryLimit)) {
 			last := &claimable[inspected-1]

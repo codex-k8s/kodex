@@ -2,6 +2,7 @@ package platform
 
 import (
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
+	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
@@ -41,6 +43,7 @@ func (stream scannerOutageStream) Finish() error {
 // В изолированной PostgreSQL владелец сохраняет кандидата и публикует его результат ровно один раз.
 func TestRuntimeScannerAdmissionComponent(t *testing.T) {
 	t.Run("text_after_blocked_pages", testScannerClaimPages)
+	t.Run("prepared_text_report", testScannerPreparedTextReport)
 	ctx := t.Context()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
 	defer pool.Close()
@@ -199,8 +202,8 @@ func testScannerClaimPages(t *testing.T) {
 	}
 	claim := func(key string) []map[string]any {
 		t.Helper()
-		capacity := &command.RuntimeSchedulingCapacity{ObservedAt: time.Now(), Overhead: command.RuntimeNodeCapacity{CPU: 50, Memory: 128 << 20, Pods: 1}, Nodes: []command.RuntimeNodeCapacity{{CPU: 8000, Memory: 16 << 30, Ephemeral: 20 << 30, Pods: 50, TotalCPU: 8000, TotalMemory: 16 << 30, TotalEphemeral: 20 << 30, TotalPods: 50}}}
-		return execute(command.ClaimExecution, worker, key, nil, command.LeaseInput{WorkloadInstance: "runtime-test", Limit: 1, SchedulingCapacity: capacity}).RuntimeItems
+
+		return execute(command.ClaimExecution, worker, key, nil, command.LeaseInput{WorkloadInstance: "runtime-test", Limit: 1, SchedulingCapacity: scannerClaimCapacity()}).RuntimeItems
 	}
 	completed := 0
 	for poll := range 12 {
@@ -286,4 +289,139 @@ func testScannerClaimPages(t *testing.T) {
 		t.Fatal("second poll duplicated or skipped a recovered execution")
 	}
 	completeClaimedExecution(t, ctx, service, worker, next[0], "pages-next", false)
+}
+
+// scannerClaimCapacity enables the sixteen-row resource queue without artificial capacity pressure.
+// scannerClaimCapacity включает очередь из шестнадцати кандидатов без искусственной нехватки ресурсов.
+func scannerClaimCapacity() *command.RuntimeSchedulingCapacity {
+	return &command.RuntimeSchedulingCapacity{ObservedAt: time.Now(), Overhead: command.RuntimeNodeCapacity{CPU: 50, Memory: 128 << 20, Pods: 1}, Nodes: []command.RuntimeNodeCapacity{{CPU: 8000, Memory: 16 << 30, Ephemeral: 20 << 30, Pods: 50, TotalCPU: 8000, TotalMemory: 16 << 30, TotalEphemeral: 20 << 30, TotalPods: 50}}}
+}
+
+// lockScannerPreparation holds the queued execution in a competing transaction without changing owner state.
+// lockScannerPreparation удерживает узел исполнения в конкурирующей транзакции без изменения состояния.
+//
+//go:embed testdata/sql/runtime_scanner_lock_preparation.sql
+var lockScannerPreparation string
+
+// testScannerPreparedTextReport uses independent replica cursors and one shared PostgreSQL owner.
+// A pending handoff must survive page movement and a concurrent node lock without issuing a sibling offer.
+// testScannerPreparedTextReport использует независимые позиции двух реплик и общую PostgreSQL.
+// Подготовка переживает переход страницы и конкуренцию за узел без выдачи соседней работы вместо неё.
+func testScannerPreparedTextReport(t *testing.T) {
+	ctx := t.Context()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	repository, service, owner, worker, _ := newReadyAssistantComponentService(t, ctx, pool)
+	peer := newConfiguredAssistantComponentRepository(t, pool, "gpt-5")
+	second, err := platformservice.New(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execute := newComponentCommandExecutor(t, ctx, service, "prepared-text-")
+	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Image queue", Language: "ru"}).Project
+	writer := createLifecycleAgent(t, ctx, service, owner, project.Ref, "preparation-writer", "Writer")
+	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "preparation-text", "Text")
+	execute(command.ChangeAgentCapability, owner, "files", &writer.Version, command.AgentBindingInput{AgentRef: writer.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true})
+	launch := func(ref, key string) string {
+		t.Helper()
+		return execute(command.LaunchRun, owner, key, nil, command.LaunchRunInput{ProjectRef: project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: ref}, Task: "Текст"}).Run.Ref
+	}
+	for i := range 16 {
+		launch(writer.Ref, fmt.Sprintf("file-%d", i))
+	}
+	claim := func(s *platformservice.Service, key string, payload command.LeaseInput) command.Result {
+		t.Helper()
+		payload.SchedulingCapacity = scannerClaimCapacity()
+		return newComponentCommandExecutor(t, ctx, s, "prepared-text-")(command.ClaimExecution, worker, key, nil, payload)
+	}
+	request := command.LeaseInput{WorkloadInstance: "controller-primary", Limit: 1, ImagePreparationSupported: true, ImagePreparationScheduling: true}
+	ready := func(work runtimecontract.RuntimeImagePreparationWork) *runtimecontract.RuntimeImagePreparationObservation {
+		return &runtimecontract.RuntimeImagePreparationObservation{RuntimeImagePreparationReceipt: runtimecontract.RuntimeImagePreparationReceipt{
+			TaskRef: work.TaskRef, TaskAttempt: work.TaskAttempt, InputDigest: work.InputDigest, ObservedAtUnix: time.Now().Unix(),
+			PodUID: "30000000-0000-4000-8000-000000000001", NodeUID: "30000000-0000-4000-8000-000000000002",
+			NodeName: "prepared.fixture.invalid", RoleImage: work.RoleImage, RelayImage: work.RelayImage,
+		}}
+	}
+	fileOffer := claim(service, "file-offer", request)
+	if fileOffer.ImagePreparation == nil || len(fileOffer.RuntimeItems) != 0 {
+		t.Fatal("file did not prepare before the scanner outage")
+	}
+	file := *fileOffer.ImagePreparation
+	request.PreviousImagePreparationRef = file.TaskRef
+	expires := func() time.Time {
+		t.Helper()
+		var until time.Time
+		var node string
+		if err := pool.QueryRow(ctx, lockScannerPreparation, file.TaskRef, file.NodeRef).Scan(&node, &until); err != nil || node != file.NodeRef {
+			t.Fatal("read current file preparation", err)
+		}
+		return until
+	}
+	initial := expires()
+	for _, replica := range []*Repository{repository, peer} {
+		if err := replica.ConfigureArtifactScanner(componentArtifactScanner{readyErr: errs.ErrUnavailable}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, next := launch(agent.Ref, "first"), launch(agent.Ref, "second")
+	launch(agent.Ref, "third")
+	if !initial.After(time.Now()) {
+		t.Fatal("file report expired before the outage check")
+	}
+	report := request
+	report.ImagePreparationFence = fileOffer.ImagePreparationFence
+	report.ImagePreparation = ready(file)
+	for i, replica := range []*platformservice.Service{service, second} {
+		denied := claim(replica, fmt.Sprintf("file-report-%d", i), report)
+		if denied.ImagePreparation != nil || len(denied.RuntimeItems) != 0 || denied.PreviousImagePreparationRetired || !expires().Equal(initial) {
+			t.Fatal("scanner refusal replaced or renewed the current preparation")
+		}
+	}
+	if tag, err := pool.Exec(ctx, expireImagePreparationFixtureClaim, file.TaskRef); err != nil || tag.RowsAffected() != 1 || !expires().Before(time.Now()) {
+		t.Fatal("expire file reporting claim only", err)
+	}
+	for i, replica := range []*platformservice.Service{service, second} {
+		if result := claim(replica, fmt.Sprintf("head-%d", i), request); result.ImagePreparation != nil || len(result.RuntimeItems) != 0 {
+			t.Fatal("file admitted during outage")
+		}
+	}
+	offer := claim(service, "offer", request)
+	if offer.ImagePreparation == nil || offer.ImagePreparation.RunRef != first || len(offer.RuntimeItems) != 0 {
+		t.Fatal("first text did not receive an image preparation")
+	}
+	work := *offer.ImagePreparation
+	request.PreviousImagePreparationRef = work.TaskRef
+	request.ImagePreparationFence = offer.ImagePreparationFence
+	request.ImagePreparation = ready(work)
+	locked, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = locked.Rollback(ctx) }()
+	var node string
+	var reportUntil time.Time
+	if err := locked.QueryRow(ctx, lockScannerPreparation, work.TaskRef, work.NodeRef).Scan(&node, &reportUntil); err != nil || node != work.NodeRef || !reportUntil.After(time.Now()) {
+		t.Fatal("lock current preparation", err)
+	}
+	busy := claim(service, "contended", request)
+	if err := locked.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if busy.ImagePreparation != nil || len(busy.RuntimeItems) != 0 || busy.PreviousImagePreparationRetired {
+		t.Error("a competing lock replaced the current preparation")
+	}
+	accepted := claim(second, "handoff", request)
+	if accepted.ImagePreparation != nil || len(accepted.RuntimeItems) != 1 || stringMap(accepted.RuntimeItems[0], "runRef") != first ||
+		accepted.RuntimeItems[0]["preparedImages"] != *request.ImagePreparation {
+		t.Fatal("second replica skipped the ready report behind its cursor")
+	}
+	read, err := service.GetRun(ctx, owner, first)
+	if err != nil || read.State != "RUNNING" || read.StartedAt == nil || read.QueueReason != "" {
+		t.Fatal("execution did not start or retained image preparation state")
+	}
+	execute(command.CancelRun, owner, "cancel-admitted", &read.Version, command.RunCommandInput{RunRef: first})
+	repeated := claim(second, "stale", request)
+	if repeated.ImagePreparation == nil || repeated.ImagePreparation.RunRef != next || len(repeated.RuntimeItems) != 0 {
+		t.Fatal("stale previous reference restarted the scan or repeated handoff")
+	}
 }

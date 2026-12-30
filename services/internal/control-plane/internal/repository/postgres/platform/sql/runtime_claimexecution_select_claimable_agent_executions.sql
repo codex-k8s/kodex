@@ -603,7 +603,8 @@ SELECT n.id::text,
        coalesce(n.progress_summary = 'i18n:RUNTIME_WAITING_SCHEDULER', false),
        r.work_message_pump,
        queue.priority, queue.fit_time, queue.ordinary, n.created_at,
-       COALESCE($9::timestamptz, statement_timestamp())
+       COALESCE($9::timestamptz, statement_timestamp()),
+       current_preparation.node_id IS NOT NULL
 FROM control_plane.run_nodes n
 JOIN control_plane.runs r ON r.id = n.run_id
 JOIN control_plane.runs root ON root.id = r.root_run_id
@@ -801,12 +802,32 @@ CROSS JOIN LATERAL (
                 ELSE 'epoch'::timestamptz END AS fit_time,
            a.system_key IS DISTINCT FROM 'system-assistant' AS ordinary
 ) queue
+-- У контроллера одно место для незавершённой подготовки. Даже при
+-- SKIP LOCKED на этом узле не подменяем текущий отчёт другой работой.
+-- Устаревшая ссылка не меняет порядок обхода. Барьер проверяется под блокировкой.
+LEFT JOIN (
+    SELECT pending.node_id
+    FROM control_plane.runtime_image_preparations pending
+    JOIN control_plane.run_nodes target
+      ON target.organization_id = pending.organization_id AND target.id = pending.node_id
+     AND target.attempt = pending.execution_attempt AND target.state = 'QUEUED'
+    WHERE pending.organization_id = $1::uuid AND pending.ref = $14::text
+      AND pending.workload_instance = $15::text AND pending.state = 'OPEN'
+      AND pending.claim_expires_at > statement_timestamp() AND pending.deadline_at > statement_timestamp()
+      AND pending.execution_generation = (
+          SELECT COALESCE(max(prior.generation), 0) + 1
+          FROM control_plane.runtime_leases prior
+          WHERE prior.organization_id = target.organization_id AND prior.node_id = target.id
+      )
+) current_preparation ON true
 WHERE n.organization_id = $1::uuid
-  AND ($8::text = '' OR (
-      n.created_at <= COALESCE($9::timestamptz, statement_timestamp())
-      AND (queue.priority, queue.fit_time, queue.ordinary, n.created_at, n.id)
-        > ($10::boolean[], $11::timestamptz, $12::boolean, $13::timestamptz, NULLIF($8::text,'')::uuid)
-  ))
+  AND CASE WHEN current_preparation.node_id IS NOT NULL THEN n.id = current_preparation.node_id
+           ELSE $8::text = '' OR (
+               n.created_at <= COALESCE($9::timestamptz, statement_timestamp())
+               AND (queue.priority, queue.fit_time, queue.ordinary, n.created_at, n.id)
+                 > ($10::boolean[], $11::timestamptz, $12::boolean, $13::timestamptz, NULLIF($8::text,'')::uuid)
+           )
+      END
   AND (
       COALESCE((SELECT NOT enabled FROM control_plane.installation_maintenance WHERE singleton),false)
       OR EXISTS (
