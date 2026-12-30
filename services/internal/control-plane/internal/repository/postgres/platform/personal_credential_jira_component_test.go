@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,12 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5/pgconn"
 )
+
+// queryJiraDescriptionRecoveryProof reads only receipt cardinality and safe audit evidence for the original Jira effect.
+// queryJiraDescriptionRecoveryProof читает только число квитанций и признак безопасной записи аудита исходного действия Jira.
+//
+//go:embed testdata/sql/jira_description_recovery_proof.sql
+var queryJiraDescriptionRecoveryProof string
 
 // TestJiraDescriptionComponent exercises per-effect Jira approval, read receipts and one-time execution in an isolated project.
 // TestJiraDescriptionComponent проверяет согласование Jira, квитанции чтения и единственное исполнение в отдельном проекте.
@@ -244,6 +251,11 @@ JOIN control_plane.integration_invocations invocation ON invocation.id=pin.invoc
 		}
 		if operation == integrationpackage.JiraDescriptionUpdate {
 			assertPersonalServerReadRecovery(t, ctx, repository, service, workers, gateway, work[0], request, current.Credential.Ref, "jira-description:123", map[string]any{"issue_key": "DEMO-1", "issue_id": "123", "updated": "2026-12-29T11:03:00.000+0400", "description_sha256": strings.Repeat("b", 64)})
+			var receipts, audits int
+			var safe bool
+			if err := repository.pool.QueryRow(ctx, queryJiraDescriptionRecoveryProof, request.InvocationRef, stringMap(work[0], "effectKey"), "jira-description:123").Scan(&receipts, &audits, &safe); err != nil || receipts != 1 || audits != 3 || !safe {
+				t.Fatalf("Jira recovery evidence mismatch: receipts=%d audits=%d safe=%t error=%v", receipts, audits, safe, err != nil)
+			}
 			continue
 		}
 		if operation == "jira.issue.create" || operation == "jira.issue.comment.write" {
