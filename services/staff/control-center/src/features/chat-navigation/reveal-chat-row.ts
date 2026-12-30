@@ -6,7 +6,7 @@ export function revealChatRow(element: HTMLElement): () => void {
   // После первого действия пользователя оставляем прокрутку под его управлением.
   const input = new AbortController();
   let frame: number | undefined;
-  function reveal() {
+  const reveal = () => {
     frame = undefined;
     // При откреплении открытого чата выбор переходит к строке под
     // сотрудником. Соседнее закрепление с фокусом должно остаться видно.
@@ -17,7 +17,7 @@ export function revealChatRow(element: HTMLElement): () => void {
       return;
     }
     element.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }
+  };
   const observer = new ResizeObserver(() => {
     // Прокрутка может изменить размеры панели. Не меняем их в том же
     // цикле, в котором браузер рассылает уведомления о размерах.
