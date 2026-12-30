@@ -2463,6 +2463,35 @@ test("выбор модели следующего хода доступен б�
   expect(unexpected).toEqual([]);
 });
 
+test("участник выбирает модель без доступа к истории служебных ревизий", async ({
+  context,
+  page,
+}) => {
+  const { unexpected } = await installChatNavigationFixture(
+    context,
+    "CONTINUATION",
+  );
+  await page.route("**/api/v1/bootstrap", (route) =>
+    route.fulfill({
+      json: { ...bootstrap, platformRole: "MEMBER" },
+      headers: { ETag: '"1"' },
+    }),
+  );
+  await page.goto(
+    `/projects/${alpha.project.ref}/runs/${alpha.run.ref}?chat=1`,
+  );
+  const model = page.getByRole("combobox", { name: "Модель следующего хода" });
+  await expect(model).toBeEnabled();
+  await model.selectOption({ label: "alternative · second" });
+  await expect(
+    page.getByRole("button", { name: "Маршрут модели" }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Режим отладки" })).toHaveCount(
+    0,
+  );
+  expect(unexpected).toEqual([]);
+});
+
 test("после отзыва каналов чат скрывает список и не отправляет сохранённые ссылки", async ({
   context,
   page,
