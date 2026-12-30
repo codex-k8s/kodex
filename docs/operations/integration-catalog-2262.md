@@ -4,7 +4,7 @@ title: Проверка каталога пакетов интеграций и�
 type: operations
 status: approved
 owner: developer
-version: 1.2.0
+version: 1.2.1
 updated: 2026-12-30
 ---
 
@@ -22,18 +22,22 @@ updated: 2026-12-30
 
 В корне репозитория поместите `kodex-catalog.v1.json`. Каждый путь задаётся
 от корня того же коммита. SHA-256 рассчитывается по исходным байтам файла
-пакета до разбора и нормализации. Для примера ниже замените условный дайджест
-результатом `sha256sum searxng/package.json` и проверьте версию в манифесте.
+пакета до разбора и нормализации. Используйте `metadata.key` и
+`metadata.version` из манифеста. Например, у [пакета для поиска](https://github.com/codex-k8s/kodex-integrations/blob/9ff508b269974034b617b7c33bda0c5883866242/searxng/package.json)
+ключ `openapi-mcp`, хотя каталог называется `searxng`. Пример ниже составлен
+для этих байтов. В своей копии сверьте ключ, версию и результат
+`sha256sum searxng/package.json`. После добавления индекса используйте SHA
+нового коммита, содержащего и индекс, и файлы пакетов.
 
 ```json
 {
   "schema": "kodex.integration-catalog/v1",
   "entries": [
     {
-      "key": "searxng",
+      "key": "openapi-mcp",
       "version": "1.0.0",
       "path": "searxng/package.json",
-      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      "sha256": "4fd24ff9148e57e9557d7cda8273832a4267f95f0fc0a289a501d6d56e01abb6"
     }
   ]
 }
