@@ -16,7 +16,11 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import * as sdk from "@/shared/api/generated/openapi/sdk.gen";
 import { usePlatformStore } from "@/features/platform/store";
 import IntegrationsPage from "./IntegrationsPage.vue";
-import type { IntegrationConnection } from "@/shared/api/generated/openapi/types.gen";
+import { credentialPolicySupported } from "@/features/integrations/credential-policy";
+import type {
+  IntegrationConnection,
+  IntegrationDefinition,
+} from "@/shared/api/generated/openapi/types.gen";
 import { selectProjectRef } from "@/shared/project-context";
 
 vi.mock("@/shared/config/runtime", () => ({
@@ -43,6 +47,9 @@ const connection: IntegrationConnection = {
 type Platform = ReturnType<typeof usePlatformStore>;
 interface State {
   connections: ComputedRef<IntegrationConnection[]>;
+  connectionDefinitions: ComputedRef<Record<string, IntegrationDefinition>>;
+  openEdit(connection: IntegrationConnection): Promise<void>;
+  dialog: Ref<boolean>;
   connectionCursor: Ref<string>;
   integrationsLoaded: Ref<boolean>;
   grantCount: ComputedRef<number | undefined>;
@@ -71,13 +78,14 @@ function snapshot(
   items: IntegrationConnection[],
   scope?: string,
   nextPageToken = "",
+  definitionCursor = "",
 ) {
   platform.applyPlatformSnapshot("INTEGRATION_CONNECTION", scope, {
     definitions: {
       definitions: [],
       coreReady: true,
       nextActions: [],
-      page: {},
+      page: { nextPageToken: definitionCursor },
     },
     connections: { connections: items, page: { nextPageToken } },
   });
@@ -262,4 +270,118 @@ describe("Список организационных подключений и�
       state.connections.value.some((item) => item.ref === connection.ref),
     ).toBe(false);
   });
+});
+
+const connectedPackage: IntegrationDefinition = {
+  key: "jira-server-dc",
+  name: "Jira",
+  nextActions: [],
+  description: "Тест",
+  category: "work-management",
+  version: 1,
+  builtIn: true,
+  available: true,
+  capabilities: [],
+  configurationFields: [],
+  schemaVersion: "1",
+  definitionVersion: connection.definitionVersion,
+  origin: "SHIPPED",
+  digest: connection.definitionDigest,
+  adapter: "JIRA",
+  adapterOwner: "integration-gateway",
+  executionRoute: "MANAGED_MCP",
+  adapterReadiness: "READY",
+  credentialSecretKey: "token",
+  connectionCount: 1,
+  healthyConnectionCount: 0,
+};
+function packageResponse(items: IntegrationDefinition[], nextPageToken = "") {
+  return {
+    data: { items, coreReady: true, nextActions: [], nextPageToken },
+    error: undefined,
+    response: new Response(),
+    request: new Request("https://kodex.test/api/v1/integration-definitions"),
+  };
+}
+describe("Пакет подключения за пределами первой страницы", () => {
+  it.each([
+    ["jira-server-dc", "JIRA"],
+    ["gitlab", "GITLAB"],
+    ["confluence-server-dc", "CONFLUENCE"],
+  ] as const)(
+    "догружает %s для правки и режима ключа, не расширяя права",
+    async (key, adapter) => {
+      vi.useFakeTimers();
+      const item: IntegrationConnection = {
+        ...connection,
+        definitionKey: key,
+        state: "DISABLED",
+        nextActions: ["EDIT"],
+      };
+      const read = vi
+        .spyOn(sdk, "listIntegrationDefinitions")
+        .mockResolvedValueOnce(
+          packageResponse([{ ...connectedPackage, key: "other" }], "next"),
+        )
+        .mockResolvedValueOnce(
+          packageResponse([{ ...connectedPackage, key, adapter }]),
+        );
+      const { state, platform } = await mount((value) =>
+        snapshot(value, [item], undefined, "", "catalog"),
+      );
+      await vi.advanceTimersByTimeAsync(1);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(platform.definitions[key]).toBeUndefined();
+      expect(platform.integrationDefinitionNextPageToken).toBe("catalog");
+      const definition = state.connectionDefinitions.value[key];
+      expect(credentialPolicySupported(item, definition)).toBe(true);
+      expect(
+        credentialPolicySupported(
+          { ...item, definitionDigest: "b".repeat(64) },
+          definition,
+        ),
+      ).toBe(false);
+      expect(
+        credentialPolicySupported({ ...item, nextActions: [] }, definition),
+      ).toBe(false);
+      const fresh = vi
+        .spyOn(platform, "readConnection")
+        .mockResolvedValueOnce({ ...item, nextActions: [] })
+        .mockResolvedValueOnce(item);
+      await state.openEdit(item);
+      expect(state.dialog.value).toBe(false);
+      await state.openEdit(item);
+      expect(state.dialog.value).toBe(true);
+      expect(fresh).toHaveBeenCalledTimes(2);
+      snapshot(platform, [item]);
+      await nextTick();
+      expect(state.connectionDefinitions.value[key]).toBeUndefined();
+    },
+  );
+
+  it.each(["отзыв", "смена проекта", "новый снимок", "выход"])(
+    "не принимает позднюю догрузку после события %s",
+    async (event) => {
+      vi.useFakeTimers();
+      type Page = ReturnType<typeof packageResponse>;
+      let resolve!: (value: Page) => void;
+      const pending = new Promise<Page>((done) => {
+        resolve = done;
+      });
+      vi.spyOn(sdk, "listIntegrationDefinitions").mockReturnValueOnce(pending);
+      const item = { ...connection, definitionKey: connectedPackage.key };
+      const { platform, state } = await mount((value) =>
+        snapshot(value, [item], undefined, "", "catalog"),
+      );
+      if (event === "отзыв") platform.applyRealtimeAvailability([], undefined);
+      if (event === "новый снимок") snapshot(platform, []);
+      if (event === "выход") platform.clearOwnerState();
+      if (event === "смена проекта") selectProjectRef("prj_other");
+      resolve(packageResponse([connectedPackage]));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(
+        state.connectionDefinitions.value[connectedPackage.key],
+      ).toBeUndefined();
+    },
+  );
 });

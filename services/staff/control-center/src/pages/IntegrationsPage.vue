@@ -30,6 +30,7 @@ import {
   loadExactIntegrationDefinition,
   loadShippedIntegrationDefinitions,
 } from "@/features/integrations/definition-lookup";
+import { useConnectionDefinitions } from "@/features/integrations/connection-definitions";
 import IntegrationCatalogPanel from "@/features/integrations/ui/IntegrationCatalogPanel.vue";
 import SearchServicesDialog from "@/features/integrations/ui/SearchServicesDialog.vue";
 import { useIntegrationPackageDescriptions } from "@/features/integrations/ui/package-description";
@@ -722,9 +723,32 @@ const returnedInvocationRef = computed(() =>
 );
 const detailsProblem = ref<AppProblem>();
 const detailsLoading = ref(false);
+const {
+  definitions: connectionDefinitions,
+  problem: connectionDefinitionProblem,
+  retry: retryConnectionDefinitions,
+} = useConnectionDefinitions(
+  () => platform.definitions,
+  () => {
+    if (
+      connectionsUnavailable.value ||
+      !platform.integrationDefinitionNextPageToken
+    )
+      return [];
+    const keys = [
+      ...connectionEntries.value.map((item) => item.definitionKey),
+      ...personal.items.value.map((item) => item.definitionKey),
+    ];
+    if (detailsConnection.value)
+      keys.push(detailsConnection.value.definitionKey);
+    return keys;
+  },
+  () => platform.integrationRealtimeRevision,
+  connectionOwner,
+);
 const detailsDefinition = computed(() =>
   detailsConnection.value
-    ? platform.definitions[detailsConnection.value.definitionKey]
+    ? connectionDefinitions.value[detailsConnection.value.definitionKey]
     : undefined,
 );
 const detailsGitHubScoped = computed(() => {
@@ -1066,7 +1090,7 @@ const selectedDefinition = computed(
     visibleCatalogDefinitions.value.find(
       (item) => item.key === form.definitionKey,
     ) ??
-    platform.definitions[form.definitionKey],
+    connectionDefinitions.value[form.definitionKey],
 );
 const configurationDefinition = computed(() => {
   const definition = selectedDefinition.value;
@@ -1418,8 +1442,13 @@ async function openEdit(connection: IntegrationConnection): Promise<void> {
   operationSuccess.value = "";
   try {
     const current = await platform.readConnection(connection.ref);
-    const definition = platform.definitions[current.definitionKey];
-    if (!definition || !canEditIntegrationConnection(current)) return;
+    if (
+      current.ref !== connection.ref ||
+      !canEditIntegrationConnection(current)
+    )
+      return;
+    const definition = connectionDefinitions.value[current.definitionKey];
+    if (!definition) throw invalidIntegrationPage();
     dialogMode.value = "EDIT";
     editingConnection.value = current;
     credentialConnection.value = undefined;
@@ -1459,7 +1488,7 @@ async function openCredential(
   definitionOverride?: IntegrationDefinition,
 ): Promise<void> {
   const definition =
-    definitionOverride ?? platform.definitions[connection.definitionKey];
+    definitionOverride ?? connectionDefinitions.value[connection.definitionKey];
   if (
     !canConfigureCredential(definition, connection) &&
     !(definition?.available === true && sharedSSHSetupContext(connection))
@@ -2151,6 +2180,13 @@ onBeforeUnmount(() => {
             :problem="grantFilterProblem"
             :on-retry="() => selectGrantFilter(grantConnectionRef)"
           />
+          <ProblemNotice
+            v-if="
+              activeSection === 'CONNECTIONS' && connectionDefinitionProblem
+            "
+            :problem="connectionDefinitionProblem"
+            :on-retry="retryConnectionDefinitions"
+          />
           <IntegrationKubernetesOperations
             v-if="activeSection === 'CONNECTIONS' && kubernetesOperation"
             :key="JSON.stringify(kubernetesOperation)"
@@ -2159,7 +2195,7 @@ onBeforeUnmount(() => {
           <PersonalConnectionsPanel
             v-if="activeSection === 'CONNECTIONS' && githubPersonalSetupRef"
             :key="githubPersonalSetupRef"
-            :definitions="platform.definitions"
+            :definitions="connectionDefinitions"
             :setup-connection-ref="githubPersonalSetupRef"
           />
           <div
@@ -2185,7 +2221,7 @@ onBeforeUnmount(() => {
             />
             <IntegrationConnectionsPanel
               :connections="connections"
-              :definitions="platform.definitions"
+              :definitions="connectionDefinitions"
               :core-ready="platform.integrationCoreReady === true"
               :busy-ref="commandRef"
               :busy-action="commandAction"
@@ -2347,7 +2383,7 @@ onBeforeUnmount(() => {
         @close="closePersonalSettings"
       >
         <PersonalConnectionsPanel
-          :definitions="platform.definitions"
+          :definitions="connectionDefinitions"
           :embedded-model="personal"
           :focused-connection-ref="focusedPersonal.connectionRef"
         />
