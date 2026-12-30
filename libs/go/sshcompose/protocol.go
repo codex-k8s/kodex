@@ -84,7 +84,7 @@ func (target Target) Validate() error {
 	address, err := netip.ParseAddr(target.Address)
 	if err != nil || address.String() != target.Address || address.Is4In6() || !address.IsGlobalUnicast() || address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast() ||
 		!refPattern.MatchString(target.Ref) || !refPattern.MatchString(target.ProjectRef) || !repositoryPattern.MatchString(target.Repository) ||
-		target.Port != 22 || target.PublishedPort < 1024 || target.PublishedPort > 65535 || !imagePattern.MatchString(target.RuntimeImage) ||
+		target.Port != 22 || target.PublishedPort < 1024 || target.PublishedPort > 65535 || (target.RuntimeImage != ApplicationTarget && !imagePattern.MatchString(target.RuntimeImage)) ||
 		!regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`).MatchString(target.User) || target.User == "root" ||
 		len(target.HostKey) > 1024 || !strings.HasPrefix(target.HostKey, "ssh-ed25519 ") || strings.ContainsAny(target.HostKey, "\r\n\x00") {
 		return ErrorInvalid
@@ -103,37 +103,45 @@ func (target Target) Validate() error {
 // Permit binds one owner-issued command to the complete invocation and release.
 // Permit связывает owner-команду с полными координатами invocation и релиза.
 type Permit struct {
-	Version               int    `json:"version"`
-	Purpose               string `json:"purpose"`
-	Target                Target `json:"target"`
-	InvocationRef         string `json:"invocationRef"`
-	DeploymentRef         string `json:"deploymentRef"`
-	RootRunRef            string `json:"rootRunRef"`
-	SessionRef            string `json:"sessionRef"`
-	TurnRef               string `json:"turnRef"`
-	Attempt               int    `json:"attempt"`
-	LeaseRef              string `json:"leaseRef"`
-	Generation            int64  `json:"generation"`
-	EffectKey             string `json:"effectKey"`
-	InputDigest           string `json:"inputDigest"`
-	DeploymentInputDigest string `json:"deploymentInputDigest"`
-	MergedSHA             string `json:"mergedSha"`
-	TreeSHA               string `json:"treeSha"`
-	BundleSHA256          string `json:"bundleSha256"`
-	IssuedAt              int64  `json:"issuedAt"`
-	ExpiresAt             int64  `json:"expiresAt"`
-	Deadline              int64  `json:"deadline"`
+	Application           *ApplicationDeployment `json:"application,omitempty"`
+	Version               int                    `json:"version"`
+	Purpose               string                 `json:"purpose"`
+	Target                Target                 `json:"target"`
+	InvocationRef         string                 `json:"invocationRef"`
+	DeploymentRef         string                 `json:"deploymentRef"`
+	RootRunRef            string                 `json:"rootRunRef"`
+	SessionRef            string                 `json:"sessionRef"`
+	TurnRef               string                 `json:"turnRef"`
+	Attempt               int                    `json:"attempt"`
+	LeaseRef              string                 `json:"leaseRef"`
+	Generation            int64                  `json:"generation"`
+	EffectKey             string                 `json:"effectKey"`
+	InputDigest           string                 `json:"inputDigest"`
+	DeploymentInputDigest string                 `json:"deploymentInputDigest"`
+	MergedSHA             string                 `json:"mergedSha"`
+	TreeSHA               string                 `json:"treeSha"`
+	BundleSHA256          string                 `json:"bundleSha256"`
+	IssuedAt              int64                  `json:"issuedAt"`
+	ExpiresAt             int64                  `json:"expiresAt"`
+	Deadline              int64                  `json:"deadline"`
 }
 
 // Validate checks structure and the short authority window without granting access.
 // Validate проверяет форму и короткий срок полномочий, не предоставляя доступ.
 func (permit Permit) Validate(now time.Time) error {
-	if permit.Version != ProtocolVersion || permit.Target.Validate() != nil ||
+	if permit.Version != permit.Target.Protocol() || permit.Target.Validate() != nil ||
 		!refPattern.MatchString(permit.InvocationRef) || !refPattern.MatchString(permit.RootRunRef) ||
 		!refPattern.MatchString(permit.SessionRef) || !refPattern.MatchString(permit.TurnRef) || !refPattern.MatchString(permit.LeaseRef) ||
 		!refPattern.MatchString(permit.EffectKey) || !digestPattern.MatchString(permit.InputDigest) || permit.Generation < 1 || permit.Attempt < 1 ||
 		permit.IssuedAt < now.Unix()-35 || permit.IssuedAt > now.Unix()+5 || permit.ExpiresAt <= now.Unix() || permit.ExpiresAt > now.Add(35*time.Second).Unix() ||
 		permit.ExpiresAt > permit.Deadline || permit.Deadline > now.Add(MaximumLifetime+5*time.Second).Unix() {
+		return ErrorInvalid
+	}
+	if permit.Version == ApplicationProtocol && permit.Purpose != "INSPECT" {
+		if permit.Application == nil || permit.Application.Validate() != nil {
+			return ErrorInvalid
+		}
+	} else if permit.Application != nil {
 		return ErrorInvalid
 	}
 	switch permit.Purpose {

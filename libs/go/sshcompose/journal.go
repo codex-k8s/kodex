@@ -13,24 +13,26 @@ import (
 // Receipt records one reserved deployment and its safe terminal evidence durably.
 // Receipt устойчиво хранит один зарезервированный deploy и безопасный итог.
 type Receipt struct {
-	Version       int    `json:"version"`
-	TargetRef     string `json:"targetRef"`
-	ProjectRef    string `json:"projectRef"`
-	DeploymentRef string `json:"deploymentRef"`
-	EffectKey     string `json:"effectKey"`
-	InputDigest   string `json:"inputDigest"`
-	MergedSHA     string `json:"mergedSha"`
-	TreeSHA       string `json:"treeSha"`
-	BundleSHA256  string `json:"bundleSha256"`
-	Image         string `json:"image"`
-	Generation    int64  `json:"generation"`
-	ExpiresAt     int64  `json:"expiresAt"`
-	Deadline      int64  `json:"deadline"`
-	State         string `json:"state"`
-	HealthOK      bool   `json:"healthOk"`
-	SafeErrorCode string `json:"safeErrorCode,omitempty"`
-	StartedAt     int64  `json:"startedAt"`
-	FinishedAt    int64  `json:"finishedAt,omitempty"`
+	Application   *ApplicationDeployment `json:"application,omitempty"`
+	ConfigDigest  string                 `json:"configDigest,omitempty"`
+	Version       int                    `json:"version"`
+	TargetRef     string                 `json:"targetRef"`
+	ProjectRef    string                 `json:"projectRef"`
+	DeploymentRef string                 `json:"deploymentRef"`
+	EffectKey     string                 `json:"effectKey"`
+	InputDigest   string                 `json:"inputDigest"`
+	MergedSHA     string                 `json:"mergedSha"`
+	TreeSHA       string                 `json:"treeSha"`
+	BundleSHA256  string                 `json:"bundleSha256"`
+	Image         string                 `json:"image"`
+	Generation    int64                  `json:"generation"`
+	ExpiresAt     int64                  `json:"expiresAt"`
+	Deadline      int64                  `json:"deadline"`
+	State         string                 `json:"state"`
+	HealthOK      bool                   `json:"healthOk"`
+	SafeErrorCode string                 `json:"safeErrorCode,omitempty"`
+	StartedAt     int64                  `json:"startedAt"`
+	FinishedAt    int64                  `json:"finishedAt,omitempty"`
 }
 
 // Journal owns an exclusive host lock and atomic receipt files outside releases.
@@ -121,7 +123,7 @@ func (journal *Journal) Read(deploymentRef string) (Receipt, error) {
 		return Receipt{}, err
 	}
 	var receipt Receipt
-	if Decode(raw, &receipt, 16384) != nil || receipt.Version != ProtocolVersion || receipt.DeploymentRef != deploymentRef {
+	if Decode(raw, &receipt, 16384) != nil || !receipt.validVersion() || receipt.DeploymentRef != deploymentRef {
 		return Receipt{}, ErrorInvalid
 	}
 	return receipt, nil
@@ -158,13 +160,13 @@ func (journal *Journal) Reserve(permit Permit, image string) (Receipt, bool, err
 			return Receipt{}, false, ErrorInvalid
 		}
 		if other.EffectKey == permit.EffectKey {
-			if other.TargetRef != permit.Target.Ref || other.ProjectRef != permit.Target.ProjectRef || other.MergedSHA != permit.MergedSHA || other.TreeSHA != permit.TreeSHA || other.BundleSHA256 != permit.BundleSHA256 || other.Image != image {
+			if !other.matchesProfile(permit) || other.TargetRef != permit.Target.Ref || other.ProjectRef != permit.Target.ProjectRef || other.MergedSHA != permit.MergedSHA || other.TreeSHA != permit.TreeSHA || other.BundleSHA256 != permit.BundleSHA256 || other.Image != image {
 				return Receipt{}, false, ErrorInvalid
 			}
 			return other, false, nil
 		}
 	}
-	receipt := Receipt{Version: ProtocolVersion, TargetRef: permit.Target.Ref, ProjectRef: permit.Target.ProjectRef,
+	receipt := Receipt{Version: permit.Version, Application: permit.Application, TargetRef: permit.Target.Ref, ProjectRef: permit.Target.ProjectRef,
 		DeploymentRef: permit.DeploymentRef, EffectKey: permit.EffectKey, InputDigest: permit.DeploymentInputDigest, MergedSHA: permit.MergedSHA,
 		TreeSHA: permit.TreeSHA, BundleSHA256: permit.BundleSHA256, Image: image, Generation: permit.Generation, ExpiresAt: permit.ExpiresAt,
 		Deadline: permit.Deadline, State: "RESERVED", StartedAt: time.Now().Unix()}
@@ -206,7 +208,7 @@ func (journal *Journal) Complete(receipt Receipt, state, code string, healthy bo
 // receiptMatches compares immutable owner pins before replay, renewal or status use.
 // receiptMatches сверяет immutable owner pins до replay, renew либо status.
 func receiptMatches(receipt Receipt, permit Permit) bool {
-	return receipt.TargetRef == permit.Target.Ref && receipt.ProjectRef == permit.Target.ProjectRef && receipt.DeploymentRef == permit.DeploymentRef &&
+	return receipt.matchesProfile(permit) && receipt.TargetRef == permit.Target.Ref && receipt.ProjectRef == permit.Target.ProjectRef && receipt.DeploymentRef == permit.DeploymentRef &&
 		receipt.EffectKey == permit.EffectKey && receipt.InputDigest == permit.DeploymentInputDigest && receipt.MergedSHA == permit.MergedSHA &&
 		receipt.TreeSHA == permit.TreeSHA && receipt.BundleSHA256 == permit.BundleSHA256
 }
@@ -247,4 +249,26 @@ func (journal *Journal) write(receipt Receipt) error {
 	}
 	defer directory.Close()
 	return directory.Sync()
+}
+
+// validVersion prevents an earlier reader from interpreting an application receipt as a runtime image.
+// validVersion исключает чтение квитанции приложения как обычного образа окружения.
+func (receipt Receipt) validVersion() bool {
+	if receipt.Version == ProtocolVersion {
+		return receipt.Application == nil && receipt.ConfigDigest == ""
+	}
+	return receipt.Version == ApplicationProtocol && receipt.Application != nil && receipt.Application.Validate() == nil && receipt.Image == receipt.Application.LocalImage() &&
+		(receipt.State != "SUCCEEDED" || strings.HasPrefix(receipt.ConfigDigest, "sha256:") && digestPattern.MatchString(strings.TrimPrefix(receipt.ConfigDigest, "sha256:")))
+}
+
+// matchesProfile includes the image, its admission and the fixed service in recovery and renewal checks.
+// matchesProfile сверяет образ, его допуск и параметры сервиса при восстановлении и продлении.
+func (receipt Receipt) matchesProfile(permit Permit) bool {
+	if receipt.Version != permit.Version {
+		return false
+	}
+	if receipt.Application == nil {
+		return permit.Application == nil && permit.Version == ProtocolVersion
+	}
+	return permit.Version == ApplicationProtocol && permit.Application != nil && *receipt.Application == *permit.Application
 }

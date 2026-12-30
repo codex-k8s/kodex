@@ -12,7 +12,14 @@ func sshComposeReleaseDigest(snapshot sshcompose.Snapshot) string {
 	if snapshot.Target.Validate() != nil || !sshComposeCommitPattern.MatchString(snapshot.MergedSHA) || !sshComposeCommitPattern.MatchString(snapshot.TreeSHA) || !validRuntimeSecretSHA256(snapshot.BundleSHA256) {
 		return ""
 	}
-	raw, _ := json.Marshal([]string{snapshot.Target.Ref, snapshot.MergedSHA, snapshot.TreeSHA, snapshot.BundleSHA256, snapshot.Target.RuntimeImage})
+	pins := []string{snapshot.Target.Ref, snapshot.MergedSHA, snapshot.TreeSHA, snapshot.BundleSHA256, snapshot.Target.RuntimeImage}
+	if snapshot.Version == sshcompose.ApplicationProtocol {
+		if snapshot.Application == nil || snapshot.Application.Validate() != nil {
+			return ""
+		}
+		pins = append(pins, snapshot.Application.ManifestDigest, snapshot.Application.AdmissionSHA256, snapshot.Application.InputSHA256)
+	}
+	raw, _ := json.Marshal(pins)
 	return sshcompose.Digest(raw)
 }
 
@@ -20,10 +27,11 @@ func sshComposeReleaseDigest(snapshot sshcompose.Snapshot) string {
 // sshComposeAdmissionDigest сохраняет credential/grant provenance и допускает exact release rejoin между attempts.
 func sshComposeAdmissionDigest(snapshot sshcompose.Snapshot) string {
 	raw, _ := json.Marshal(struct {
+		Application                                          *sshcompose.ApplicationDeployment `json:",omitempty"`
 		Target                                               sshcompose.Target
 		Secret                                               sshcompose.SecretBinding
 		Source                                               *sshcompose.SourceBinding
 		MergeInvocationRef, MergedSHA, TreeSHA, BundleSHA256 string
-	}{snapshot.Target, snapshot.SSHSecret, snapshot.Source, snapshot.MergeInvocationRef, snapshot.MergedSHA, snapshot.TreeSHA, snapshot.BundleSHA256})
+	}{snapshot.Application, snapshot.Target, snapshot.SSHSecret, snapshot.Source, snapshot.MergeInvocationRef, snapshot.MergedSHA, snapshot.TreeSHA, snapshot.BundleSHA256})
 	return sshcompose.Digest(raw)
 }

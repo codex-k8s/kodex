@@ -144,3 +144,77 @@ func NewApplicationInput(snapshot Snapshot, raw []byte, builder, policy string, 
 	input.InputSHA256 = Digest(encoded)
 	return input, nil
 }
+
+// ApplicationAdmission is the closed, signed statement shared by verifier, owner and promotion.
+// ApplicationAdmission задаёт подписываемые поля, общие для проверки, владельца и продвижения.
+type ApplicationAdmission struct {
+	ReleaseRef          string `json:"releaseRef"`
+	InputSHA256         string `json:"inputSha256"`
+	ManifestDigest      string `json:"manifestDigest"`
+	Platform            string `json:"platform"`
+	ProvenanceSHA256    string `json:"provenanceSha256"`
+	SBOMSHA256          string `json:"sbomSha256"`
+	VulnerabilitySHA256 string `json:"vulnerabilitySha256"`
+	PolicyRevision      int64  `json:"policyRevision"`
+	PolicySHA256        string `json:"policySha256"`
+	SignatureIdentity   string `json:"signatureIdentity"`
+	Verdict             string `json:"verdict"`
+}
+
+// Canonical returns deterministic statement bytes only for a complete application verdict.
+// Canonical возвращает детерминированные байты заключения только при полном наборе доказательств.
+func (a ApplicationAdmission) Canonical() ([]byte, error) {
+	if !refPattern.MatchString(a.ReleaseRef) || a.Platform != ApplicationPlatform || !strings.HasPrefix(a.ManifestDigest, "sha256:") ||
+		a.PolicyRevision < 1 || (a.Verdict != "SUCCEEDED" && a.Verdict != "REJECTED") {
+		return nil, ErrorInvalid
+	}
+	for _, digest := range []string{a.InputSHA256, strings.TrimPrefix(a.ManifestDigest, "sha256:"), a.ProvenanceSHA256, a.SBOMSHA256, a.VulnerabilitySHA256, a.PolicySHA256, a.SignatureIdentity} {
+		if !digestPattern.MatchString(digest) {
+			return nil, ErrorInvalid
+		}
+	}
+	return json.Marshal(a)
+}
+
+// Protocol selects a wire version from the immutable, owner-derived target profile.
+// Protocol выбирает версию протокола по неизменяемому профилю цели, закреплённому владельцем.
+func (target Target) Protocol() int {
+	if target.RuntimeImage == ApplicationTarget {
+		return ApplicationProtocol
+	}
+	return ProtocolVersion
+}
+
+// SSHCommand is the exact original command expected by the target's forced command.
+// SSHCommand задаёт единственную исходную команду для принудительного обработчика цели.
+func (target Target) SSHCommand() string {
+	if target.Protocol() == ApplicationProtocol {
+		return "kodex-ssh-compose-v2"
+	}
+	return "kodex-ssh-compose-v1"
+}
+
+// ApplicationDeployment binds the service configuration and published image to a signed permit.
+// ApplicationDeployment закрепляет параметры сервиса и опубликованный образ в подписанном разрешении.
+type ApplicationDeployment struct {
+	Service         ApplicationService `json:"service"`
+	ManifestDigest  string             `json:"manifestDigest"`
+	AdmissionSHA256 string             `json:"admissionSha256"`
+	InputSHA256     string             `json:"inputSha256"`
+}
+
+// Validate rejects mutable tags and incomplete admission evidence at both ends of a transfer.
+// Validate отклоняет изменяемые метки и неполное доказательство допуска на обоих концах передачи.
+func (a ApplicationDeployment) Validate() error {
+	if !strings.HasPrefix(a.ManifestDigest, "sha256:") || !digestPattern.MatchString(strings.TrimPrefix(a.ManifestDigest, "sha256:")) ||
+		!digestPattern.MatchString(a.InputSHA256) || !digestPattern.MatchString(a.AdmissionSHA256) || a.Service.Validate() != nil {
+		return ErrorInvalid
+	}
+	return nil
+}
+
+// LocalImage derives a deterministic private tag without contacting a registry on the target.
+// LocalImage выводит детерминированную локальную метку без обращения к реестру с сервера назначения.
+func (a ApplicationDeployment) LocalImage() string {
+	return "kodex.local/application:" + strings.TrimPrefix(a.ManifestDigest, "sha256:")
+}

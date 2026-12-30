@@ -31,7 +31,7 @@ func main() {
 	configPath := flag.String("config", "/etc/kodex-ssh-compose.json", "public root-owned target configuration")
 	boot := flag.Bool("boot", false, "start only a durably committed exact container")
 	flag.Parse()
-	if flag.NArg() != 0 || os.Geteuid() == 0 || (!*boot && os.Getenv("SSH_ORIGINAL_COMMAND") != "kodex-ssh-compose-v1") {
+	if flag.NArg() != 0 || os.Geteuid() == 0 {
 		_, _ = fmt.Fprintln(os.Stderr, "SSH Compose helper configuration rejected")
 		os.Exit(1)
 	}
@@ -77,6 +77,9 @@ func run(ctx context.Context, name string, boot bool) error {
 	helper := sshcompose.Helper{Target: config.Target, OwnerKeys: keys, RootDirectory: config.RootDirectory, Runner: sshcompose.DockerRunner{}}
 	if boot {
 		return helper.Boot(ctx)
+	}
+	if os.Getenv("SSH_ORIGINAL_COMMAND") != config.Target.SSHCommand() {
+		return sshcompose.ErrorInvalid
 	}
 	input, err := protocolInput(os.Stdin)
 	if err != nil {

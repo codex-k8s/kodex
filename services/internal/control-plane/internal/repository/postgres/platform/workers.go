@@ -1631,7 +1631,14 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 	intentDigestHex := hex.EncodeToString(intentDigest[:])
 	effectKey := "eff_" + intentDigestHex[:32]
 	if sshSnapshot != nil && capability.Operation == "ssh.compose.deploy" && workflowRootID == "" {
-		effectKey = "eff_" + sshcompose.Digest([]byte(strings.Join([]string{projectID, sshSnapshot.Target.Ref, sshSnapshot.MergedSHA, sshSnapshot.BundleSHA256}, "\x00")))[:32]
+		release := []string{projectID, sshSnapshot.Target.Ref, sshSnapshot.MergedSHA, sshSnapshot.BundleSHA256}
+		if sshSnapshot.Version == sshcompose.ApplicationProtocol {
+			if sshSnapshot.Application == nil || sshSnapshot.Application.Validate() != nil {
+				return nil, errs.ErrForbidden
+			}
+			release = append(release, sshSnapshot.Application.ManifestDigest, sshSnapshot.Application.AdmissionSHA256, sshSnapshot.Application.InputSHA256)
+		}
+		effectKey = "eff_" + sshcompose.Digest([]byte(strings.Join(release, "\x00")))[:32]
 	}
 	state := "READY"
 	if approvalPolicy == "HUMAN_EACH_EFFECT" && !(definition.Metadata.Key == integrationpackage.KubernetesDefinitionKey && definition.Spec.Adapter == "KUBERNETES") || mailboxGate {
