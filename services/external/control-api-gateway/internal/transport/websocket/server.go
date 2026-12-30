@@ -94,6 +94,9 @@ var (
 	// errOutboundOverflow reports failed bounded queue admission, not failure of an already acknowledged durable write.
 	// errOutboundOverflow обозначает отказ допуска ограниченной очереди, а не ошибку уже подтверждённой устойчивой записи.
 	errOutboundOverflow = errors.New("realtime outbound queue overflow")
+	// errOrganizationDenied marks only an explicit denial from the organization cursor RPC. A project or catalog denial must never invalidate the entire session.
+	// errOrganizationDenied отмечает явный отказ именно при чтении курсора организации. Отказ проекта или каталога не должен завершать весь сеанс.
+	errOrganizationDenied = errors.New("platform organization access denied")
 	// errPeerClosed classifies reader-observed peer close or context cancellation without exposing raw transport errors to a browser problem.
 	// errPeerClosed обозначает замеченные reader закрытие peer либо отмену без раскрытия сырых транспортных ошибок браузеру.
 	errPeerClosed = errors.New("realtime peer closed")
@@ -506,7 +509,11 @@ func (server *Server) serveSession(parent context.Context, connection *websocket
 	defer multiplexer.closeSubscriptions()
 	if err := multiplexer.initialize(resume); err != nil {
 		if streamContext.Err() == nil {
-			multiplexer.terminate("PLATFORM_UNAVAILABLE", websocket.StatusTryAgainLater)
+			if errors.Is(err, errOrganizationDenied) {
+				multiplexer.terminate("SESSION_EXPIRED", websocket.StatusPolicyViolation)
+			} else {
+				multiplexer.terminate("PLATFORM_UNAVAILABLE", websocket.StatusTryAgainLater)
+			}
 		}
 		return
 	}
@@ -608,6 +615,8 @@ func (multiplexer *sessionMultiplexer) readPlatformCursor(ctx context.Context, f
 	}
 	var reason string
 	switch {
+	case status.Code(err) == codes.PermissionDenied:
+		return nil, errOrganizationDenied
 	case err != nil:
 		reason = "dependency"
 	case !safeRef.MatchString(cursor.GetOrganizationRef()) ||
@@ -1059,6 +1068,10 @@ func (multiplexer *sessionMultiplexer) reconcilePlatformCursor(ctx context.Conte
 	}
 	if err != nil {
 		multiplexer.platformAvailable = false
+		if errors.Is(err, errOrganizationDenied) {
+			multiplexer.terminate("SESSION_EXPIRED", websocket.StatusPolicyViolation)
+			return false
+		}
 		return multiplexer.sendStreamProblem(multiplexer.platformRequestRef, "PLATFORM", platformStreamRef, multiplexer.platformCursor, "PLATFORM_UNAVAILABLE")
 	}
 	multiplexer.platformAvailable = true
