@@ -789,6 +789,73 @@ export const usePlatformStore = defineStore("platform", () => {
     );
   }
 
+  let openAgent: { projectRef: string; ref: string } | undefined;
+  let agentRead: AbortController | undefined;
+
+  function stopAgentRead(
+    key: "agents" | "agent" | "instructionVersions",
+  ): void {
+    if (key === "agent") {
+      agentRead?.abort();
+      agentRead = undefined;
+    }
+    generation.set(key, (generation.get(key) ?? 0) + 1);
+    loading[key] = false;
+  }
+
+  function forgetAgent(ref: string): void {
+    for (const key of ["agent", "instructionVersions", "agents"] as const)
+      stopAgentRead(key);
+    Reflect.deleteProperty(agents, ref);
+    Reflect.deleteProperty(instructionVersions, ref);
+  }
+
+  function trackAgentDetail(projectRef: string, ref: string): () => void {
+    const detail = { projectRef, ref };
+    openAgent = detail;
+    return () => {
+      if (openAgent !== detail) return;
+      if (agentRead) forgetAgent(ref);
+      openAgent = undefined;
+    };
+  }
+
+  function reconcileAgents(
+    projectRef: string | undefined,
+    values: Agent[],
+    paged: boolean,
+  ): void {
+    // Более ранний ответ каталога не должен отменять новый снимок или отказ.
+    if (loading.agents) stopAgentRead("agents");
+    const detail =
+      openAgent && (!projectRef || openAgent.projectRef === projectRef)
+        ? openAgent
+        : undefined;
+    const present =
+      detail &&
+      values.some(
+        (agent) =>
+          agent.ref === detail.ref && agent.projectRef === detail.projectRef,
+      );
+    // Вне первой страницы сохраняем только открытую карточку на время
+    // одного точного запроса. Следующий снимок отменяет прежнюю проверку.
+    const check = detail && paged && !present ? detail : undefined;
+    replaceScoped(
+      agents,
+      values,
+      (agent) =>
+        (!projectRef || agent.projectRef === projectRef) &&
+        agent.ref !== check?.ref,
+    );
+    if (!detail) return;
+    if (check) void loadAgent(check.ref, check.projectRef);
+    else if (!present) forgetAgent(detail.ref);
+    else {
+      stopAgentRead("agent");
+      Reflect.deleteProperty(problems, "agent");
+    }
+  }
+
   async function loadAgents(projectRef: string): Promise<void> {
     await query(
       "agents",
@@ -801,29 +868,46 @@ export const usePlatformStore = defineStore("platform", () => {
               signal: requestSignal(),
             }),
           )
-        ).data.items,
-      (values) =>
-        replaceScoped(
-          agents,
-          values,
-          (agent) => agent.projectRef === projectRef,
-        ),
+        ).data,
+      (page) =>
+        reconcileAgents(projectRef, page.items, Boolean(page.nextPageToken)),
     );
   }
 
-  async function loadAgent(ref: string): Promise<void> {
+  async function fetchAgent(
+    ref: string,
+    signal: AbortSignal,
+    projectRef?: string,
+  ): Promise<Agent> {
+    const { data } = await unwrap(
+      getAgent({ path: { agentRef: ref }, signal }),
+    );
+    if (data.ref !== ref || (projectRef && data.projectRef !== projectRef))
+      throw new Error("Agent read scope mismatch");
+    return data;
+  }
+
+  async function loadAgent(
+    ref: string,
+    expectedProject?: string,
+  ): Promise<void> {
+    agentRead?.abort();
+    const read = new AbortController();
+    agentRead = read;
     await query(
       "agent",
-      async () =>
-        (
-          await unwrap(
-            getAgent({ path: { agentRef: ref }, signal: requestSignal() }),
-          )
-        ).data,
-      (value) => {
-        agents[value.ref] = value;
-      },
+      () =>
+        fetchAgent(
+          ref,
+          requestSignal(read.signal, expectedProject ? 4000 : undefined),
+          expectedProject,
+        ),
+      (value) => upsert(agents, [value]),
+      expectedProject ? [0] : undefined,
     );
+    if (agentRead !== read) return;
+    agentRead = undefined;
+    if (problems.agent && openAgent?.ref === ref) forgetAgent(ref);
   }
 
   async function loadInstructionVersions(agentRef: string): Promise<void> {
@@ -2245,19 +2329,19 @@ export const usePlatformStore = defineStore("platform", () => {
           signal: requestSignal(),
         }),
     );
-    agents[value.ref] = value;
+    // Поздний ответ команды не возвращает уже недоступную карточку.
+    if (!current || agents[value.ref]) upsert(agents, [value]);
     return value;
   }
 
   async function readAgent(agentRef: string): Promise<Agent> {
-    const readback = await unwrap(
-      getAgent({
-        path: { agentRef },
-        signal: requestSignal(),
-      }),
+    const value = await fetchAgent(
+      agentRef,
+      requestSignal(),
+      agents[agentRef]?.projectRef,
     );
-    upsert(agents, [readback.data]);
-    return agents[readback.data.ref] ?? readback.data;
+    if (agents[agentRef]) upsert(agents, [value]);
+    return agents[agentRef] ?? value;
   }
 
   async function changeAgent(agent: Agent, body: AgentCommand): Promise<Agent> {
@@ -3003,13 +3087,12 @@ export const usePlatformStore = defineStore("platform", () => {
       case "AGENT":
       case "INSTRUCTIONS":
         if (!catalog) throw new Error("Agent realtime catalog is missing");
-        if (scopeProjectRef)
-          replaceScoped(
-            agents,
-            snapshotArray<Agent>(catalog, "agents"),
-            (agent) => agent.projectRef === scopeProjectRef,
-          );
-        else replace(agents, snapshotArray<Agent>(catalog, "agents"));
+        reconcileAgents(
+          scopeProjectRef,
+          snapshotArray<Agent>(catalog, "agents"),
+          catalog.page !== undefined &&
+            Boolean(snapshotRecord(catalog.page, "page").nextPageToken),
+        );
         applyOverviewSnapshot(snapshot);
         return;
       case "WORKFLOW":
@@ -3447,7 +3530,7 @@ export const usePlatformStore = defineStore("platform", () => {
       assistantRealtimeScopeKey.value = undefined;
     }
     if (!available.has("AGENT") && !available.has("INSTRUCTIONS"))
-      clearScoped(agents);
+      reconcileAgents(scopeProjectRef, [], false);
     if (!available.has("WORKFLOW")) clearScoped(workflows);
     if (!available.has("ARTIFACT")) clearScoped(artifacts);
     if (!available.has("SCHEDULE")) clearScoped(schedules);
@@ -3674,6 +3757,8 @@ export const usePlatformStore = defineStore("platform", () => {
 
   function clearOwnerState(): void {
     resetOwnerRequests();
+    stopAgentRead("agent");
+    openAgent = undefined;
     realtimeAvailabilityKnown.value = false;
     realtimeAvailableKinds.value = [];
     cancelSearch();
@@ -3854,6 +3939,7 @@ export const usePlatformStore = defineStore("platform", () => {
     cancelSearch,
     loadProjects,
     loadProject,
+    trackAgentDetail,
     loadAgents,
     loadAgent,
     loadInstructionVersions,

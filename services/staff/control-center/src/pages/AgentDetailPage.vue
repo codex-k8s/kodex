@@ -58,7 +58,10 @@ import {
   publicationSelection,
   restorePublicationImpact,
 } from "@/features/runtime/publication-impact";
-import type { RevisionImpactPlan } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  Agent,
+  RevisionImpactPlan,
+} from "@/shared/api/generated/openapi/types.gen";
 import {
   readPublicationAttempt,
   rememberPublicationAttempt,
@@ -340,8 +343,18 @@ watch(
   [authoritativeInstructions, () => Boolean(agent.value)],
   ([current, available], [previous]) => {
     if (!loaded.value) return;
-    if (!available) instructions.value = "";
-    else if (instructions.value === previous) instructions.value = current;
+    if (!available) {
+      contextGeneration++;
+      busy.value = false;
+      capabilityBusy.value = "";
+      instructionPlan.value = undefined;
+      instructionUnknown.value = false;
+      instructionAttempt.value = undefined;
+      instructions.value = "";
+      profileDraft.value = { ...currentProfile.value };
+      task.value = "";
+      avatarFile.value = undefined;
+    } else if (instructions.value === previous) instructions.value = current;
   },
 );
 
@@ -395,6 +408,17 @@ function avatarMutationHeaders(headers: MutationHeaders) {
   };
 }
 
+function applyAvatarResponse(ref: string, value: Agent): void {
+  const current = agent.value;
+  if (
+    current?.ref === ref &&
+    value.ref === ref &&
+    value.projectRef === current.projectRef &&
+    value.version >= current.version
+  )
+    platform.agents[ref] = value;
+}
+
 async function uploadAvatar(file: File): Promise<void> {
   const current = agent.value;
   if (!current) throw new Error("Agent state is unavailable");
@@ -411,7 +435,7 @@ async function uploadAvatar(file: File): Promise<void> {
       }),
     current.version,
   );
-  platform.agents[result.data.ref] = result.data;
+  applyAvatarResponse(current.ref, result.data);
 }
 
 async function clearAvatar(): Promise<void> {
@@ -426,7 +450,7 @@ async function clearAvatar(): Promise<void> {
       }),
     current.version,
   );
-  platform.agents[result.data.ref] = result.data;
+  applyAvatarResponse(current.ref, result.data);
 }
 
 function markAvatarApplied(): void {
@@ -911,6 +935,13 @@ watch(
     const tab = agentDetailTabFromQuery(value);
     if (tab !== activeTab.value) activateTab(tab);
   },
+);
+watch(
+  [projectRef, agentRef],
+  ([project, ref], _previous, onCleanup) => {
+    if (project && ref) onCleanup(platform.trackAgentDetail(project, ref));
+  },
+  { immediate: true, flush: "sync" },
 );
 onMounted(() => void load());
 function resetContext(): void {

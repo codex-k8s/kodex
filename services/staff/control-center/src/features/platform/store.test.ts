@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   AdministrationState,
+  Agent,
   Artifact,
   BootstrapState,
   AuditEvent,
@@ -58,6 +59,7 @@ const changeArtifactBindingMock = vi.hoisted(() =>
     typeof import("@/shared/api/generated/openapi/sdk.gen").changeArtifactBinding
   >(),
 );
+const listAgentsMock = vi.hoisted(() => vi.fn());
 const getAgentMock = vi.hoisted(() => vi.fn());
 const getArtifactMock = vi.hoisted(() =>
   vi.fn<typeof import("@/shared/api/generated/openapi/sdk.gen").getArtifact>(),
@@ -118,6 +120,7 @@ vi.mock("@/shared/api/generated/openapi/sdk.gen", async (importOriginal) => ({
   listAgentInstructionVersions: listAgentInstructionVersionsMock,
   downloadArtifact: downloadArtifactMock,
   changeArtifactBinding: changeArtifactBindingMock,
+  listAgents: listAgentsMock,
   getAgent: getAgentMock,
   getArtifact: getArtifactMock,
   getArtifactImpact: getArtifactImpactMock,
@@ -1055,6 +1058,7 @@ describe("platform store", () => {
       listAgentInstructionVersionsMock,
       downloadArtifactMock,
       changeArtifactBindingMock,
+      listAgentsMock,
       getAgentMock,
       getArtifactMock,
       getArtifactImpactMock,
@@ -1076,6 +1080,128 @@ describe("platform store", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  describe("открытый сотрудник за первой страницей каталога", () => {
+    const projectRef = "project_one";
+    const agent = (index: number, version = 1) =>
+      ({ ref: `agent_${String(index)}`, projectRef, version }) as Agent;
+    const target = agent(51);
+    const agents = Array.from({ length: 50 }, (_, index) => agent(index + 1));
+    const catalog = { agents, page: { nextPageToken: "page_two" } };
+    const exact = (data: Agent) => ({ data, response: new Response() });
+    function open() {
+      selectProjectRef(projectRef);
+      const store = usePlatformStore();
+      store.agents[target.ref] = target;
+      store.agents.agent_52 = agent(52);
+      store.instructionVersions[target.ref] = [];
+      const close = store.trackAgentDetail(projectRef, target.ref);
+      return { store, close };
+    }
+
+    it("перечитывает только 51-го и сохраняет карточку до точного ответа", async () => {
+      const { store } = open();
+      const request = deferred<ReturnType<typeof exact>>();
+      getAgentMock.mockReturnValueOnce(request.promise);
+      store.applyPlatformSnapshot("INSTRUCTIONS", projectRef, { catalog });
+      expect(store.agents[target.ref]).toEqual(target);
+      expect(store.agents.agent_52).toBeUndefined();
+      expect(getAgentMock).toHaveBeenCalledExactlyOnceWith({
+        path: { agentRef: target.ref },
+        signal: expect.any(AbortSignal) as AbortSignal,
+      });
+      request.resolve(exact(agent(51, 2)));
+      await vi.waitFor(() =>
+        expect(store.agents[target.ref]).toEqual(agent(51, 2)),
+      );
+      expect(
+        store.realtimeSnapshot("INSTRUCTIONS", projectRef)?.nextPageToken,
+      ).toBe("page_two");
+    });
+
+    it.each([403, 404, "wrong-project", "wrong-agent"] as const)(
+      "закрывает карточку и очищает версии после ответа %s",
+      async (outcome) => {
+        const { store } = open();
+        getAgentMock.mockResolvedValueOnce(
+          typeof outcome === "number"
+            ? {
+                error: { code: "NOT_FOUND" },
+                response: new Response(null, { status: outcome }),
+              }
+            : exact(
+                outcome === "wrong-project"
+                  ? { ...target, projectRef: "project_other" }
+                  : agent(52),
+              ),
+        );
+        store.applyPlatformSnapshot("AGENT", projectRef, { catalog });
+        await vi.waitFor(() => expect(store.problems.agent).toBeDefined());
+        expect(store.agents[target.ref]).toBeUndefined();
+        expect(store.agents.agent_52).toBeUndefined();
+        expect(store.instructionVersions[target.ref]).toBeUndefined();
+        expect(getAgentMock).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("не перечитывает видимую запись и не восстанавливает отсутствующую в полном каталоге", () => {
+      const { store } = open();
+      store.applyPlatformSnapshot("AGENT", projectRef, {
+        catalog: { ...catalog, agents: [agent(51, 2)] },
+      });
+      expect(store.agents[target.ref]).toEqual(agent(51, 2));
+      store.applyPlatformSnapshot("AGENT", projectRef, { catalog: { agents } });
+      expect(store.agents[target.ref]).toBeUndefined();
+      expect(store.instructionVersions[target.ref]).toBeUndefined();
+      expect(getAgentMock).not.toHaveBeenCalled();
+    });
+
+    it("не возвращает старые данные сотрудника через запоздалый каталог и историю", async () => {
+      const { store } = open();
+      const page = deferred<unknown>();
+      const history = deferred<unknown>();
+      listAgentsMock.mockReturnValueOnce(page.promise);
+      listAgentInstructionVersionsMock.mockReturnValueOnce(history.promise);
+      const oldPage = store.loadAgents(projectRef);
+      const oldVersions = store.loadInstructionVersions(target.ref);
+      getAgentMock.mockResolvedValueOnce({
+        error: { code: "FORBIDDEN" },
+        response: new Response(null, { status: 403 }),
+      });
+      store.applyPlatformSnapshot("AGENT", projectRef, { catalog });
+      await vi.waitFor(() => expect(store.problems.agent?.status).toBe(403));
+      page.resolve({ data: { items: [target] }, response: new Response() });
+      history.resolve({
+        data: { items: [{ ref: "version_old" }] },
+        response: new Response(),
+      });
+      await Promise.all([oldPage, oldVersions]);
+      expect(store.agents[target.ref]).toBeUndefined();
+      expect(store.instructionVersions[target.ref]).toBeUndefined();
+    });
+
+    it.each(["отзыв", "выход", "маршрут", "новый снимок"])(
+      "поздний успех не возвращает карточку после изменения контекста (%s)",
+      async (reason) => {
+        vi.useFakeTimers();
+        const { store, close } = open();
+        const request = deferred<ReturnType<typeof exact>>();
+        getAgentMock.mockReturnValueOnce(request.promise);
+        store.applyPlatformSnapshot("AGENT", projectRef, { catalog });
+        expect(getAgentMock).toHaveBeenCalledOnce();
+        if (reason === "отзыв") store.applyRealtimeAvailability([], projectRef);
+        if (reason === "выход") store.clearOwnerState();
+        if (reason === "маршрут") close();
+        if (reason === "новый снимок")
+          store.applyPlatformSnapshot("AGENT", projectRef, {
+            catalog: { agents },
+          });
+        request.resolve(exact(agent(51, 2)));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(store.agents[target.ref]).toBeUndefined();
+      },
+    );
   });
 
   it("новый scope запускает отдельный resync, не ожидая старую отменённую очередь", async () => {

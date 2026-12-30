@@ -39,6 +39,7 @@ const platform = vi.hoisted(() => ({
   integrationRealtimeRevision: 0,
   loadProject: vi.fn(),
   loadAgent: vi.fn(),
+  trackAgentDetail: vi.fn(() => vi.fn()),
   loadInstructionVersions: vi.fn(),
   loadCapabilities: vi.fn(),
   saveInstructions: vi.fn(),
@@ -97,6 +98,7 @@ afterEach(() => {
 });
 type EditorState = {
   load(): Promise<void>;
+  applyAvatarResponse(ref: string, value: Agent): void;
   instructions: Ref<string>;
   instructionsDirty: Ref<boolean>;
   profileDraft: Ref<{ name: string }>;
@@ -256,6 +258,7 @@ it("не принимает инструкции другого проекта �
   const state = mountEditor();
   await state.load();
   state.instructions.value = "Локальный ввод";
+  state.profileDraft.value.name = "Локальное имя";
   currentPlatform.agents.agent_one = {
     ...agentSnapshot(2, "Чужие инструкции"),
     projectRef: "project_other",
@@ -263,11 +266,15 @@ it("не принимает инструкции другого проекта �
   await nextTick();
   expect(state.agent.value).toBeUndefined();
   expect(state.instructions.value).toBe("");
+  expect(state.profileDraft.value.name).toBe("");
   currentPlatform.agents.agent_one = agentSnapshot(3, "Доступный черновик");
   await nextTick();
   expect(state.instructions.value).toBe("Доступный черновик");
   Reflect.deleteProperty(currentPlatform.agents, "agent_one");
   await nextTick();
+  state.applyAvatarResponse("agent_one", agentSnapshot(4, "Поздний ответ"));
+  await nextTick();
+  expect(state.agent.value).toBeUndefined();
   expect(state.instructions.value).toBe("");
 });
 
@@ -275,7 +282,17 @@ it("не переносит поздний snapshot инструкций в др
   currentPlatform.agents.agent_one = agentSnapshot();
   const state = mountEditor();
   await state.load();
+  expect(platform.trackAgentDetail).toHaveBeenLastCalledWith(
+    "project_one",
+    "agent_one",
+  );
+  const release: unknown = platform.trackAgentDetail.mock.results.at(-1)?.value;
   currentRoute.params = { agentRef: "agent_two", projectRef: "project_two" };
+  expect(release).toHaveBeenCalledOnce();
+  expect(platform.trackAgentDetail).toHaveBeenLastCalledWith(
+    "project_two",
+    "agent_two",
+  );
   currentPlatform.agents.agent_one = agentSnapshot(
     2,
     "Поздний старый черновик",
