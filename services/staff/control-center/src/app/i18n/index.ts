@@ -3364,6 +3364,12 @@ const ru = {
     streamRecovering: "Восстанавливаем обновления…",
     streamOffline: "Обновления недоступны · показаны последние данные",
     selectedNode: "Выбранный узел",
+    retryNodeTitle: "{name} · неудачная попытка {attempt}",
+    retryNodeWarning:
+      "Сотрудник мог выполнить часть действий до сбоя. Проверьте историю и внешние системы. Повторится только этот ход в той же сессии. Завершённые этапы и решения сохранятся.",
+    retryNodeReviewed: "Я сверил прошлые действия и подтверждаю повтор",
+    retryNode: "Повторить ход координатора",
+    retryWorkflow: "Запустить процесс заново",
     noEvents: "События появятся после начала выполнения",
     connections: "связи графа",
     nodeList: "Список узлов",
@@ -4936,6 +4942,11 @@ const ru = {
       "run.view": {
         name: "Просматривать запуски",
         description: "Читать состояние и результаты разрешённых запусков.",
+      },
+      "run.retry": {
+        name: "Повторять ход координатора",
+        description:
+          "Возобновлять остановленный процесс с выбранного хода координатора после сверки прошлых действий.",
       },
       "run.cancel.own": {
         name: "Отменять свои запуски",
@@ -10041,6 +10052,12 @@ const en = {
     streamRecovering: "Restoring updates…",
     streamOffline: "Updates unavailable · showing last received data",
     selectedNode: "Selected node",
+    retryNodeTitle: "{name} · failed attempt {attempt}",
+    retryNodeWarning:
+      "Some actions may have completed before the failure. Check the history and external systems. Only this turn will run again in the same session. Completed steps and decisions will be preserved.",
+    retryNodeReviewed: "I reviewed the previous actions and confirm this retry",
+    retryNode: "Retry coordinator turn",
+    retryWorkflow: "Restart workflow",
     noEvents: "Events will appear after execution starts",
     connections: "graph connections",
     nodeList: "Node list",
@@ -11583,6 +11600,11 @@ const en = {
       "run.view": {
         name: "View runs",
         description: "Read state and results of eligible runs.",
+      },
+      "run.retry": {
+        name: "Retry a coordinator turn",
+        description:
+          "Resume a failed workflow from the selected coordinator turn after reviewing prior actions.",
       },
       "run.cancel.own": {
         name: "Cancel own runs",

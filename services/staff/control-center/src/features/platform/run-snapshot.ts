@@ -186,6 +186,7 @@ function snapshotRetryPredecessors(
     predecessors = new Set<string>();
   const serverTargets = new Set<string>(),
     serverSlots = new Set<string>();
+  const coordinatorRetries = new Set<string>();
   let serverVersion: string | undefined;
   for (const edge of graph.edges) {
     if (edge.serverWorkflowRetry !== undefined) {
@@ -217,6 +218,45 @@ function snapshotRetryPredecessors(
       continue;
     const old = oldNode && runs.get(oldNode.runRef),
       fresh = newNode && runs.get(newNode.runRef);
+    if (
+      edge.type === "RETRY_OF" &&
+      oldNode &&
+      newNode &&
+      old &&
+      old.ref === graph.runRef &&
+      old.ref === fresh?.ref &&
+      old.target.type === "WORKFLOW" &&
+      old.source === "CONTROL_CENTER"
+    ) {
+      if (
+        coordinatorRetries.size >= 2 ||
+        coordinatorRetries.has(oldNode.ref) ||
+        !old.sessionRef ||
+        old.rootRunRef !== old.ref ||
+        edge.runRef !== old.ref ||
+        oldNode.type !== "AGENT_EXECUTION" ||
+        newNode.type !== oldNode.type ||
+        oldNode.state !== "FAILED" ||
+        !oldNode.agentRef ||
+        newNode.agentRef !== oldNode.agentRef ||
+        !oldNode.turnRef ||
+        !newNode.turnRef ||
+        newNode.turnRef === oldNode.turnRef ||
+        newNode.parentNodeRef !== oldNode.ref ||
+        !Number.isSafeInteger(oldNode.attempt) ||
+        oldNode.attempt < 2 ||
+        newNode.attempt !== oldNode.attempt + 1 ||
+        !graph.edges.some(
+          (parent) =>
+            parent.targetNodeRef === oldNode.ref &&
+            parent.sourceNodeRef === oldNode.parentNodeRef &&
+            (parent.type === "CONTINUES" || parent.type === "RETRY_OF"),
+        )
+      )
+        throw new Error("Invalid coordinator retry lineage");
+      coordinatorRetries.add(oldNode.ref);
+      continue;
+    }
     if (
       edge.type === "RETRY_OF" &&
       old &&

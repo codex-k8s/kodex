@@ -78,6 +78,8 @@ import { canApproveIntegrationPreview } from "@/features/workboard/integration-e
 import RunChatSessions from "@/features/runs/RunChatSessions.vue";
 import { useChatSessionLabel } from "@/shared/lib/chat-session-label";
 import RunActivityDrawer from "@/features/runs/RunActivityDrawer.vue";
+import CoordinatorRetry from "@/features/runs/CoordinatorRetry.vue";
+import { failedContinuation } from "@/features/runs/coordinator-retry";
 import RunGraphCanvas from "@/features/runs/RunGraphCanvas.vue";
 import { hasUnknownAction } from "@/features/runs/run-progress";
 import RunProgress from "@/features/runs/RunProgress.vue";
@@ -844,6 +846,43 @@ const retryStorageUnavailable = computed(() =>
 const retryBlocked = computed(
   () =>
     retryStorageUnavailable.value || runSessionRecoveryBlocked(actionRun.value),
+);
+const coordinatorRetry = computed(() => {
+  const root = run.value,
+    snapshot = graph.value;
+  if (
+    supportReadOnly ||
+    !root ||
+    !snapshot ||
+    !activityVisible.value ||
+    !logicalChat.value ||
+    logicalChatProblem.value ||
+    refreshProblem.value ||
+    targetReadProblem.value ||
+    unresolvedSession.value ||
+    unresolvedGraphTarget.value ||
+    activityTarget.value?.ref !== root.ref ||
+    activityTarget.value.sessionRef !== root.sessionRef ||
+    retryBlocked.value
+  )
+    return;
+  return failedContinuation(root, snapshot, graphChatNodeRef.value);
+});
+async function coordinatorQueued(nodeRef: string) {
+  const anchor = runRef.value;
+  const generation = mutationGeneration;
+  await load(anchor);
+  if (mutationCurrent(generation, anchor)) {
+    selectedRef.value = nodeRef;
+    if (!fullChat.value) openActivity(nodeRef);
+  }
+}
+const retryLabel = computed(() =>
+  translator.t(
+    actionRun.value?.target.type === "WORKFLOW"
+      ? "runs.retryWorkflow"
+      : "runs.retry",
+  ),
 );
 const retryExplanation = computed(() =>
   !supportReadOnly &&
@@ -3506,15 +3545,15 @@ onBeforeUnmount(() => {
           !retryBlocked
         "
         :class="fullChat ? 'icon-button' : 'button button--primary'"
-        :aria-label="$t('runs.retry')"
-        :title="retryExplanation || $t('runs.retry')"
+        :aria-label="retryLabel"
+        :title="retryExplanation || retryLabel"
         :aria-describedby="retryExplanation ? 'run-retry-scope' : undefined"
         type="button"
         :disabled="busy"
         @click="command('RETRY')"
       >
         <RotateCw v-if="fullChat" :size="16" aria-hidden="true" />
-        <template v-else>{{ $t("runs.retry") }}</template>
+        <template v-else>{{ retryLabel }}</template>
       </button></template
     ><AsyncState
       :loading="
@@ -3920,6 +3959,15 @@ onBeforeUnmount(() => {
             @select-session="selectActivitySession"
           >
             <template #composer>
+              <CoordinatorRetry
+                v-if="coordinatorRetry"
+                :key="coordinatorRetry.ref"
+                :run="run"
+                :node="coordinatorRetry"
+                :busy="busy"
+                @pending="busy = $event"
+                @queued="coordinatorQueued"
+              />
               <div v-if="chatReviewRoute" class="run-chat-actions">
                 <RouterLink
                   class="button button--primary"

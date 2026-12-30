@@ -3730,3 +3730,149 @@ for (const { status, code, reason, error } of [
     ]).toEqual([]);
   });
 }
+
+for (const width of [1440, 390]) {
+  test(`повтор координатора после сверки последствий в выбранной сессии ${String(width)}px`, async ({
+    context,
+    page,
+  }) => {
+    const { unexpected, launches, sentMessages } =
+      await installChatNavigationFixture(context, "ACTIVITY", true);
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push(message.text());
+    });
+    const root: Run = {
+      ...workflowRun,
+      state: "FAILED",
+      safeErrorCode: "PROVIDER_UNAVAILABLE",
+      version: 5,
+      lastEventSequence: 1,
+      nextActions: ["RETRY"],
+      sessionReadiness: {
+        sessionRef: workflowRun.sessionRef,
+        storageState: "LIVE",
+        reason: "NO_SESSION_BLOCKER",
+      },
+    };
+    const previous: RunNode = {
+      ...coordinatorNode,
+      agentRef: coordinator.ref,
+      state: "SUCCEEDED",
+    };
+    const failed: RunNode = {
+      ...previous,
+      ref: "nod_failed_turn",
+      turnRef: "trn_failed_turn",
+      parentNodeRef: previous.ref,
+      attempt: 2,
+      state: "FAILED",
+      safeErrorCode: "PROVIDER_UNAVAILABLE",
+    };
+    const graph: RunGraph = {
+      ...workflowGraph,
+      sequence: 1,
+      nodes: [previous, { ...participantNode, state: "SUCCEEDED" }, failed],
+      edges: [
+        {
+          ref: "edg_approved",
+          type: "CONTINUES",
+          label: "",
+          sourceNodeRef: previous.ref,
+          targetNodeRef: failed.ref,
+          runRef: root.ref,
+        },
+      ],
+    };
+    let submitted = 0;
+    const base = `**/api/v1/runs/${root.ref}`;
+    await page.route(base, (route) => route.fulfill({ json: root }));
+    await page.route(`${base}/graph*`, (route) =>
+      route.fulfill({ json: { run: root, graph } }),
+    );
+    await page.route(`${base}/nodes/${failed.ref}/retry`, async (route) => {
+      const request = route.request();
+      if (request.method() === "GET") {
+        await route.fulfill({
+          json: {
+            runRef: root.ref,
+            nodeRef: failed.ref,
+            nodeVersion: 7,
+            failurePhase: "UNKNOWN",
+            effectState: "UNKNOWN",
+            retryDisposition: "REVIEW_REQUIRED",
+            allowed: submitted === 0,
+          },
+        });
+        return;
+      }
+      expect(request.method()).toBe("POST");
+      expect(request.headers()["if-match"]).toBe('"7"');
+      expect(request.headers()["idempotency-key"]).toBeTruthy();
+      expect(request.headers()["x-csrf-token"]).toBe("s".repeat(43));
+      expect(request.postDataJSON()).toEqual({ effectsReviewed: true });
+      submitted++;
+      const fresh: RunNode = {
+        ...previous,
+        ref: "nod_fresh_turn",
+        turnRef: "trn_fresh_turn",
+        parentNodeRef: failed.ref,
+        attempt: 3,
+        state: "QUEUED",
+      };
+      graph.edges.push({
+        ref: "edg_retry_01",
+        runRef: root.ref,
+        sourceNodeRef: failed.ref,
+        targetNodeRef: fresh.ref,
+        type: "RETRY_OF",
+        label: "",
+      });
+      graph.nodes.push(fresh);
+      graph.revision = root.graphRevision = 2;
+      root.version++;
+      root.state = "RUNNING";
+      root.nextActions = ["CANCEL"];
+      delete root.safeErrorCode;
+      await route.fulfill({ json: { run: root, graph } });
+    });
+    await page.setViewportSize({ width, height: 960 });
+    const path = `/projects/${alpha.project.ref}/runs/${workflowRun.ref}`;
+    await page.goto(path);
+    await page.getByRole("button", { name: "Ход работы", exact: true }).click();
+    const activity = page.getByRole("dialog", {
+      name: "Ход работы",
+      exact: true,
+    });
+    await activity
+      .getByRole("combobox", { name: "Сессия" })
+      .selectOption(workflowRun.sessionRef);
+    const repeat = activity.getByRole("button", {
+      name: "Повторить ход координатора",
+      exact: true,
+    });
+    await expect(
+      activity.getByText(/Сотрудник мог выполнить часть действий до сбоя/),
+    ).toBeVisible();
+    await expect(repeat).toBeDisabled();
+    await activity
+      .getByRole("checkbox", {
+        name: "Я сверил прошлые действия и подтверждаю повтор",
+      })
+      .check();
+    await expect(repeat).toBeEnabled();
+    expect(submitted).toBe(0);
+    await repeat.click();
+    await expect.poll(() => submitted).toBe(1);
+    await expect(page.locator('[data-edge-type="RETRY_OF"]')).toHaveCount(1);
+    await expect(
+      page.getByRole("button", { name: "Повторить ход координатора" }),
+    ).toHaveCount(0);
+    await expect(page).toHaveURL(path);
+    expect(launches).toEqual([]);
+    expect(sentMessages).toEqual([]);
+    expect(errors).toEqual([]);
+    expect(unexpected).toEqual([]);
+  });
+}
