@@ -4,8 +4,8 @@ title: Egress gateway
 type: service
 status: approved
 owner: security
-version: 1.4.0
-updated: 2026-12-29
+version: 1.4.1
+updated: 2026-12-30
 ---
 
 # Egress gateway
@@ -193,10 +193,17 @@ Wildcard, suffix/pattern, IP literal, uppercase/trailing-dot alias и любой
 | DNS NXDOMAIN, timeout, truncated без TCP recovery, loop, CNAME/answer overflow, mixed public/private либо private-only | Server-owned A/AAAA resolver с полной validation snapshot | Fail closed; unsafe snapshot не кэшируется |
 | Public snapshot сменяется private после TTL | Повторный resolve после expiry и revalidation каждого cached address перед dial | Rebinding отклонён; dial получает только literal AddrPort |
 | Caller пытается выбрать policy, version или destination | Immutable loaded policy и expected version/digest Deployment | Request не расширяет authority |
-| Компрометация gateway | Нет application secrets, SA token, RBAC, host access; restricted runtime, resource bounds и exact external destinations | Скомпрометированный процесс ограничен утверждёнными FQDN:443 и не получает application identity потребителя |
+| Штатная передача HTTPS через CONNECT | Сам шлюз проверяет разрешённое имя, SNI и фактический адрес до соединения | Допуск по FQDN обеспечен только при доверенном исполнении кода шлюза |
+| Компрометация процесса шлюза | Сохраняются изоляция Pod, ограничения ресурсов и итоговая NetworkPolicy. Нет токена ServiceAccount, прав RBAC, доступа к хосту и реквизитов потребителя | У правила TCP/443 нет ограничения по адресу назначения. Код внутри процесса не связан его собственными проверками FQDN, SNI, DNS и лимитами соединений. Служебные ключи самого шлюза входят в область инцидента |
 | Slowloris, oversized input, half-open tunnel, connection flood | Header/ClientHello bounds, deadlines, global/per-source limits, cancel/join | Нет неограниченных goroutine и buffers |
 | Policy partial, invalid или digest mismatch | Startup validation и readiness barrier | Process не готов и CONNECT listener не обслуживает трафик |
 | Consumer пытается обойти gateway | Итоговая consumer NetworkPolicy без direct external HTTPS | Consumer достигает только gateway Pod labels:8080 |
+
+Для оценки последствий сверяйте [сетевые правила](../../../deploy/k8s/base/egress-gateway/networkpolicy.yaml)
+и [изоляцию контейнера](../../../deploy/k8s/base/egress-gateway/deployment.yaml)
+с фактически развёрнутым профилем. [Инструкция оператора](../../../docs/runbooks/egress-gateway.md#проверка-сетевой-границы)
+различает контроль процесса и независимые ограничения, включая DNS,
+Traefik и отдельный маршрут чтения общедоступных страниц.
 
 ## Матрица authority
 
