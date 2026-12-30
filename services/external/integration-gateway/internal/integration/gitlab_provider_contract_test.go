@@ -47,19 +47,39 @@ func TestGitLabProviderSubsetContract(t *testing.T) {
 // TestGitLabMergeRequestApprovalScope exercises the scoped GET, exact object binding and safe output through an ordinary adapter claim.
 // TestGitLabMergeRequestApprovalScope проверяет GET в заданной области, точную привязку объекта и безопасный вывод через обычный вызов адаптера.
 func TestGitLabMergeRequestApprovalScope(t *testing.T) {
+	// pending represents the entire CE response without any approval.
+	// pending содержит полный ответ CE без одобрений.
+	const pending = `{"user_has_approved":false,"user_can_approve":true,"approved":false,"approved_by":[]}`
+	// detail supplies the expected identity without adding fields to the tool result.
+	// detail подтверждает цель запроса без расширения результата инструмента.
+	const detail = `{"project_id":20,"iid":4,"title":"Change","state":"opened","web_url":"https://git.example.invalid/team/service/-/merge_requests/4"}`
 	for _, scenario := range []struct {
 		name     string
 		body     string
 		expected string
+		detail   string
 	}{
 		{"satisfied without rules", `{"project_id":20,"iid":4,"approved":true,"approvals_required":0,"approvals_left":0,"approved_by":[]}`,
-			`{"approved":true,"approvals_left":0,"approvals_required":0,"approver_count":0,"merge_request_iid":4,"project_id":20}`},
+			`{"approved":true,"approvals_left":0,"approvals_required":0,"approver_count":0,"merge_request_iid":4,"project_id":20}`, ""},
 		{"pending without optional counts", `{"project_id":20,"iid":4,"approved":false,"approved_by":[{"user":{"name":"synthetic-name"}}]}`,
-			`{"approved":false,"approver_count":1,"merge_request_iid":4,"project_id":20}`},
-		{"foreign project", `{"project_id":21,"iid":4,"approved":true}`, ""},
-		{"different merge request", `{"project_id":20,"iid":5,"approved":true}`, ""},
-		{"missing state", `{"project_id":20,"iid":4}`, ""},
-		{"malformed approver", `{"project_id":20,"iid":4,"approved":true,"approved_by":[null]}`, ""},
+			`{"approved":false,"approver_count":1,"merge_request_iid":4,"project_id":20}`, ""},
+		{"foreign project", `{"project_id":21,"iid":4,"approved":true}`, "", ""},
+		{"different merge request", `{"project_id":20,"iid":5,"approved":true}`, "", ""},
+		{"missing state", `{"project_id":20,"iid":4}`, "", ""},
+		{"malformed approver", `{"project_id":20,"iid":4,"approved":true,"approved_by":[null]}`, "", ""},
+		{"CE pending", pending, `{"approved":false,"approver_count":0,"merge_request_iid":4,"project_id":20}`, detail},
+		{"CE approved", `{"user_has_approved":true,"user_can_approve":false,"approved":true,"approved_by":[{"user":{"id":8}}]}`, `{"approved":true,"approver_count":1,"merge_request_iid":4,"project_id":20}`, detail},
+		{"CE inaccessible request", pending, "", "forbidden"},
+		{"CE different project", pending, "", `{"project_id":21,"iid":4}`},
+		{"CE different request", pending, "", `{"project_id":20,"iid":5}`},
+		{"CE missing identity", pending, "", `{"iid":4}`},
+		{"CE duplicate identity", pending, "", `{"project_id":20,"iid":4,"iid":4}`},
+		{"CE partial pair", `{"iid":4,"user_has_approved":false,"user_can_approve":true,"approved":false,"approved_by":[]}`, "", ""},
+		{"CE null pair", `{"project_id":null,"iid":null,"user_has_approved":false,"user_can_approve":true,"approved":false,"approved_by":[]}`, "", ""},
+		{"CE incomplete state", `{"user_has_approved":false,"approved":false,"approved_by":[]}`, "", ""},
+		{"CE inconsistent count", `{"user_has_approved":false,"user_can_approve":true,"approved":true,"approved_by":[]}`, "", ""},
+		{"CE null flag", `{"user_has_approved":null,"user_can_approve":true,"approved":false,"approved_by":[]}`, "", ""},
+		{"CE duplicate flag", `{"user_has_approved":false,"user_can_approve":true,"approved":false,"approved":false,"approved_by":[]}`, "", ""},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			adapter := testAdapter(t)
@@ -68,7 +88,7 @@ func TestGitLabMergeRequestApprovalScope(t *testing.T) {
 				map[string]any{"project_id": 20, "project_path": "team/service", "merge_request_iid": 4})
 			request.Credential = testCredential(t, adapter, "synthetic-gitlab-personal-key")
 			verifyWire := gitLabWireValidator(t, request)
-			reads := 0
+			reads, details := 0, 0
 			adapter.nativeHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.Method != http.MethodGet || r.URL.Host != "git.example.invalid" || r.Header.Get("Authorization") != "Bearer synthetic-gitlab-personal-key" {
 					t.Fatal("request escaped the scoped GET or credential")
@@ -82,6 +102,12 @@ func TestGitLabMergeRequestApprovalScope(t *testing.T) {
 				case "/api/v4/projects/20/merge_requests/4/approvals":
 					reads++
 					body = scenario.body
+				case "/api/v4/projects/20/merge_requests/4":
+					details++
+					if scenario.detail == "forbidden" {
+						return &http.Response{StatusCode: http.StatusForbidden, Body: http.NoBody, Request: r}, nil
+					}
+					body = scenario.detail
 				default:
 					t.Fatalf("unexpected provider path: %s", r.URL.Path)
 				}
@@ -92,12 +118,16 @@ func TestGitLabMergeRequestApprovalScope(t *testing.T) {
 				return response, nil
 			})}
 			result, err := adapter.Execute(t.Context(), request)
-			if reads != 1 {
-				t.Fatalf("expected one exact approvals GET, got %d", reads)
+			if reads != 1 || details > 1 || (details == 1) != (scenario.detail != "") {
+				t.Fatalf("unexpected GET count: approvals=%d detail=%d", reads, details)
 			}
 			if scenario.expected == "" {
 				var safe *SafeError
-				if !errors.As(err, &safe) || safe.Code != "INTEGRATION_RESPONSE_INVALID" || result.Receipt.EffectKey != "" {
+				code := providerResponseInvalidCode
+				if scenario.detail == "forbidden" {
+					code = "INTEGRATION_AUTH_REJECTED"
+				}
+				if !errors.As(err, &safe) || safe.Code != code || result.Receipt.EffectKey != "" {
 					t.Fatal("invalid approval response issued a receipt", err)
 				}
 				return
