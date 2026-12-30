@@ -638,11 +638,44 @@ for (const width of [1440, 390, 2900]) {
     finishAccountChoice?.();
     await expect(saveRuntime).toBeEnabled();
     await page.getByRole("button", { name: "Добавить альтернативу" }).click();
+    const alternative = page.getByRole("group", {
+      name: "Дополнительная модель 1",
+      exact: true,
+    });
     await expect(
-      page.getByRole("combobox", { name: "Профиль и провайдер" }),
+      alternative.getByText("Профиль и провайдер", { exact: true }),
     ).toBeVisible();
+    const profileLabel = "Выберите runtime-профиль";
+    const alternativeProfile = alternative.getByRole("button", {
+      name: profileLabel,
+      exact: true,
+    });
+    await expect(alternativeProfile).toHaveText("Профиль каталога");
     await expect(saveRuntime).toBeDisabled();
-    await page.getByRole("button", { name: "Убрать альтернативу" }).click();
+    await alternativeProfile.click();
+    const profiles = page.getByRole("dialog", { name: profileLabel });
+    await expect(profiles.getByRole("option")).toHaveCount(3);
+    await expect(
+      profiles.getByRole("option", { name: /Недоступный профиль/ }),
+    ).toHaveCount(0);
+    await profiles
+      .getByRole("option", { name: /Профиль каталога 2.*openai-codex/ })
+      .click();
+    await expect(alternativeProfile).toHaveText("Профиль каталога 2");
+    await expect(saveRuntime).toBeDisabled();
+    await expect(
+      page
+        .getByRole("article")
+        .filter({ has: providerTrigger })
+        .getByRole("button", { name: "Очистить выбор", exact: true }),
+    ).toHaveCount(0);
+    await alternative
+      .getByRole("button", { name: "Убрать альтернативу" })
+      .click();
+    await expect(alternative).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: profileLabel, exact: true }),
+    ).toHaveText("Профиль каталога");
     await expect(saveRuntime).toBeEnabled();
     const selectedUsage = page.locator(
       ".provider-selector__selected .provider-usage",

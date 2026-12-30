@@ -123,6 +123,7 @@ function chooseProfile(value: string | null | readonly string[]): void {
         :load-page="loadProfiles"
         :placeholder="copy.chooseProfile"
         :search-placeholder="copy.searchProfile"
+        :clearable="false"
         :disabled="disabled || !runtimes.length"
         @update:model-value="chooseProfile"
       />
