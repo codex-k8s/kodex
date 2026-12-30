@@ -64,6 +64,7 @@ it.each([
   "stale",
   "folder",
   "model-choice",
+  "retry-model-with-file",
   "folder-revoked",
   "folder-stale",
   "folder-missing",
@@ -151,6 +152,28 @@ it.each([
     };
     const before = mount();
     form.form.task = "Черновик до входа";
+    const model = "choice_" + "1".repeat(64);
+    const attachment = {
+      finalize: () => Promise.resolve("aset_final"),
+      clear: vi.fn(),
+    };
+    if (change === "retry-model-with-file") {
+      await vi.waitFor(() => expect(form.canSubmit.value).toBe(true));
+      const eligibility = { eligible: true, modelChoices: [{ ref: model }] };
+      checkEligibility.mockResolvedValue(eligibility);
+      form.attachmentEligibility.value = eligibility;
+      form.modelChoice.value = model;
+      form.attachmentComposer.value = attachment;
+      launch.mockRejectedValueOnce(new Error("Lost response"));
+      await form.submit();
+      expect(launch).toHaveBeenCalledOnce();
+      expect(launch.mock.calls[0]?.[0]).toMatchObject({
+        modelChoiceRef: model,
+        attachmentSetRef: "aset_final",
+      });
+      expect(launch.mock.calls[0]?.[1]).toBeTruthy();
+      expect(attachment.clear).not.toHaveBeenCalled();
+    }
     recordLoginReturnPath(storage, {
       state: "fresh",
       path: path + "&code=ignored",
@@ -168,6 +191,18 @@ it.each([
     try {
       await vi.waitFor(() => expect(form.canSubmit.value).toBe(true));
       expect(form.form.task).toBe("Черновик до входа");
+      if (change === "retry-model-with-file") {
+        expect(form.modelChoice.value).toBe(model);
+        expect(launch).toHaveBeenCalledOnce();
+        form.attachmentComposer.value = attachment;
+        await form.submit();
+        expect(launch).toHaveBeenCalledTimes(2);
+        expect(launch.mock.calls[1]).toEqual(launch.mock.calls[0]);
+        expect(attachment.clear).toHaveBeenCalledOnce();
+        expect(form.modelChoice.value).toBe("");
+        expect(form.form.task).toBe("");
+        return;
+      }
       expect(launch).not.toHaveBeenCalled();
       if (change === "model-choice") {
         const ref = "choice_" + "1".repeat(64);
