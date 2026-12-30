@@ -110,6 +110,91 @@ func testPublicAccessQueryScopes(t *testing.T, ctx context.Context, repository *
 		}
 	})
 	project, hidden := createProject("access-query-project"), createProject("access-query-hidden")
+	t.Run("project member role grants one project only", func(t *testing.T) {
+		input := ownerInput
+		input.ExternalActorID = "20000000-0000-4000-8000-000000009332"
+		input.ExternalDisplayName = "Member without projects"
+		if _, err := repository.ResolveProofAuthority(ctx, input); !errors.Is(err, domainerrs.ErrForbidden) {
+			t.Fatalf("unassigned participant: %v", err)
+		}
+		candidates, _, err := service.ListAccessSubjects(ctx, owner, query.Filter{Query: input.ExternalDisplayName, Page: query.Page{Size: 10}}, "USER")
+		if err != nil || len(candidates) != 1 {
+			t.Fatalf("participant lookup: %v", err)
+		}
+		subjectRef := candidates[0].Ref
+		execute := newComponentCommandExecutor(t, ctx, service, "project-member-")
+		execute(command.AddPlatformMembership, owner, "organization", nil, command.PlatformMembershipInput{UserRef: subjectRef, Role: "MEMBER", Active: true})
+		actor := resolvedTestPrincipal(t, ctx, repository, input, "control-api-gateway")
+		checkOverview := func(count int32) {
+			t.Helper()
+			overview, err := service.GetOverview(ctx, actor, "")
+			if err != nil || overview.ProjectCount != count {
+				t.Fatalf("project count: got %d want %d err=%v", overview.ProjectCount, count, err)
+			}
+			assertProjectReadParity(t, ctx, repository, actor, count, project.Ref, hidden.Ref)
+			if _, err := service.GetOverview(ctx, actor, hidden.Ref); !errors.Is(err, domainerrs.ErrNotFound) {
+				t.Fatalf("foreign project overview: %v", err)
+			}
+		}
+		checkOverview(0)
+		roleFilter := query.Filter{Query: "Участник", Aliases: []string{"i18n:SYSTEM_ROLE_MEMBER", "i18n:SYSTEM_ROLE_PROJECT_MEMBER"}, Page: query.Page{Size: 1}}
+		var member entity.AccessRole
+		for {
+			roles, next, err := service.ListAccessRoles(ctx, owner, roleFilter, false)
+			if err != nil || len(roles) != 1 {
+				t.Fatalf("role page: count=%d err=%v", len(roles), err)
+			}
+			role := roles[0]
+			if role.Kind != "SYSTEM" {
+				t.Fatal("project membership role leaked into catalog")
+			}
+			if role.CurrentVersion.Name == "i18n:SYSTEM_ROLE_PROJECT_MEMBER" {
+				if member.Ref != "" || role.CurrentVersion.Revision != 1 || !reflect.DeepEqual(role.CurrentVersion.AllowedScopes, []string{"PROJECT"}) || !reflect.DeepEqual(role.CurrentVersion.PermissionKeys, []string{"project.view"}) {
+					t.Fatal("unexpected project role definition")
+				}
+				member = role
+			}
+			if next == "" {
+				break
+			}
+			if roleFilter.Page.Token >= next {
+				t.Fatal("non-advancing role cursor")
+			}
+			roleFilter.Page.Token = next
+		}
+		if member.Ref == "" {
+			t.Fatal("missing project member role")
+		}
+		scope := entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref}
+		reject := func(key, ref string, target entity.AccessScope, want error) {
+			t.Helper()
+			result, err := service.Execute(ctx, command.Command{Kind: command.CreateAccessBinding, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "project-member-deny-" + key}, Payload: command.AccessBindingInput{SubjectKind: "USER", SubjectRef: subjectRef, RoleVersionRef: ref, Scope: target}})
+			if !errors.Is(err, want) || result.AccessBinding != nil {
+				t.Fatalf("unexpected grant %s: %v", key, err)
+			}
+		}
+		reject("organization", member.CurrentVersion.Ref, entity.AccessScope{Kind: "ORGANIZATION"}, domainerrs.ErrInvalid)
+		for _, ref := range []string{project.Ref, hidden.Ref} {
+			bindings, _, err := service.ListAccessBindings(ctx, owner, query.AccessBindingFilter{ProjectRef: ref, Page: query.Page{Size: 10}})
+			if err != nil || len(bindings) != 1 || bindings[0].PresentationKind != "PROJECT_MEMBERSHIP" {
+				t.Fatalf("membership history: %v", err)
+			}
+			reject(ref, bindings[0].RoleVersion.Ref, scope, domainerrs.ErrNotFound)
+		}
+		custom := createRoleImageAccessRole(t, ctx, service, owner, "project-member-duplicate", "Участник проекта", []string{"project.view"}, []string{"PROJECT"})
+		latest := execute(command.CreateAccessRoleVersion, owner, "update", &custom.Version, command.AccessRoleInput{RoleRef: custom.Ref, Name: "Наблюдатель", PermissionKeys: []string{"project.view"}, AllowedScopes: []string{"PROJECT"}}).AccessRole
+		reject("previous", custom.CurrentVersion.Ref, scope, domainerrs.ErrVersionMismatch)
+		execute(command.ArchiveAccessRole, owner, "archive", &latest.Version, command.AccessRoleInput{RoleRef: latest.Ref})
+		reject("archive", latest.CurrentVersion.Ref, scope, domainerrs.ErrNotFound)
+		checkOverview(0)
+		binding := createRoleImageAccessBinding(t, ctx, service, owner, "project-member-grant", subjectRef, member.CurrentVersion.Ref, scope)
+		checkOverview(1)
+		if _, err := service.GetOverview(ctx, actor, project.Ref); err != nil {
+			t.Fatalf("assigned project overview: %v", err)
+		}
+		execute(command.RevokeAccessBinding, owner, "revoke", &binding.Version, command.AccessBindingInput{BindingRef: binding.Ref})
+		checkOverview(0)
+	})
 	candidateInput := platformrepo.ProofPrincipalInput{ExternalActorID: "20000000-0000-4000-8000-000000009330", ExternalTenantID: ownerInput.ExternalTenantID, ExternalDisplayName: "Public query viewer", CallerWorkload: "control-api-gateway", Operation: ownerInput.Operation}
 	if _, err := repository.ResolveProofAuthority(ctx, candidateInput); !errors.Is(err, domainerrs.ErrForbidden) {
 		t.Fatalf("unbound principal accepted: %v", err)

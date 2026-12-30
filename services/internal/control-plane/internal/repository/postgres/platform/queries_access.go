@@ -7,6 +7,10 @@ var (
 	// queryAccessBootstrapInsertPermission вставляет определение разрешения при первом bootstrap и оставляет существующий ключ без изменения; разрешение никому не выдаёт.
 	//go:embed sql/access_bootstrap_insert_permission.sql
 	queryAccessBootstrapInsertPermission string
+	// queryAccessBootstrapProjectMember creates only a missing project member role for the installation subject, without bindings.
+	// queryAccessBootstrapProjectMember создаёт только отсутствующую роль участника проекта от имени системного субъекта без привязок.
+	//go:embed sql/access_bootstrap_project_member.sql
+	queryAccessBootstrapProjectMember string
 	// queryAccessInsertRole creates an application role with tenant, kind, optional stable key and creator, returning its initial state/version; no permissions are attached yet.
 	// queryAccessInsertRole создаёт прикладную роль с организацией, видом, необязательным стабильным ключом и создателем, возвращая исходные состояние и версию; разрешения ещё не прикреплены.
 	//go:embed sql/access_insert_role.sql
@@ -63,8 +67,8 @@ var (
 	// queryAccessLockOwnerGrant блокирует инициатора и одно действующее прямое назначение владельца до фиксации.
 	//go:embed sql/access_lock_owner_grant.sql
 	queryAccessLockOwnerGrant string
-	// queryAccessResolveRoleVersion resolves one tenant role-version descriptor by ref with role and creator metadata; it does not require the role to be ACTIVE.
-	// queryAccessResolveRoleVersion разрешает один описатель версии роли организации по ссылке с данными роли и создателя; ACTIVE состояние роли не требует.
+	// queryAccessResolveRoleVersion locks the active role for a grant and checks whether the revision is current. Project membership roles are excluded.
+	// queryAccessResolveRoleVersion блокирует активную роль при выдаче и проверяет актуальность версии. Служебные роли проектного членства исключены.
 	//go:embed sql/access_resolve_role_version.sql
 	queryAccessResolveRoleVersion string
 	// queryAccessListBindings pages tenant binding views by ref with optional revoked/subject/role/project/search filters and resolved resource refs; it does not evaluate present-time permission eligibility.

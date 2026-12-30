@@ -296,6 +296,9 @@ func (repository *Repository) bootstrapOnce(ctx context.Context) (failure error)
 		if err := repository.reconcileIntegrationDefinitions(ctx, tx); err != nil {
 			return err
 		}
+		if err := repository.reconcileProjectMemberRole(ctx, tx); err != nil {
+			return err
+		}
 		if err := repository.reconcileStandardOIDCPolicy(ctx, tx); err != nil {
 			return err
 		}
@@ -381,6 +384,9 @@ func (repository *Repository) bootstrapOnce(ctx context.Context) (failure error)
 		return bootstrapFailure("seed system assistant role definition", err)
 	}
 	if err := repository.reconcileIntegrationDefinitions(ctx, tx); err != nil {
+		return err
+	}
+	if err := repository.reconcileProjectMemberRole(ctx, tx); err != nil {
 		return err
 	}
 	if err := repository.reconcileStandardOIDCPolicy(ctx, tx); err != nil {

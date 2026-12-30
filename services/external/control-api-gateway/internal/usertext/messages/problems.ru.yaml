@@ -826,6 +826,10 @@ SYSTEM_ROLE_MEMBER:
   other: Участник
 SYSTEM_ROLE_MEMBER_DESCRIPTION:
   other: Использует назначенные проекты и ресурсы
+SYSTEM_ROLE_PROJECT_MEMBER:
+  other: Участник проекта
+SYSTEM_ROLE_PROJECT_MEMBER_DESCRIPTION:
+  other: Просмотр выбранного проекта без прав на управление
 SYSTEM_ROLE_AUDITOR:
   other: Аудитор
 SYSTEM_ROLE_AUDITOR_DESCRIPTION:

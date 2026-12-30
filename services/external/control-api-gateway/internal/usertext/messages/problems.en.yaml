@@ -826,6 +826,10 @@ SYSTEM_ROLE_MEMBER:
   other: Member
 SYSTEM_ROLE_MEMBER_DESCRIPTION:
   other: Uses assigned projects and resources
+SYSTEM_ROLE_PROJECT_MEMBER:
+  other: Project member
+SYSTEM_ROLE_PROJECT_MEMBER_DESCRIPTION:
+  other: View the selected project without management permissions
 SYSTEM_ROLE_AUDITOR:
   other: Auditor
 SYSTEM_ROLE_AUDITOR_DESCRIPTION:

@@ -26,6 +26,7 @@ type accessRoleSearchRecorder struct{ *httptest.ResponseRecorder }
 func (recorder *accessRoleSearchRecorder) Localize(messageID string) string {
 	return map[string]string{
 		"SYSTEM_ROLE_MEMBER":             "Участник",
+		"SYSTEM_ROLE_PROJECT_MEMBER":     "Участник проекта",
 		"SYSTEM_ROLE_MEMBER_DESCRIPTION": "Использует назначенные проекты и ресурсы",
 	}[messageID]
 }
@@ -36,7 +37,7 @@ func (recorder *accessRoleSearchRecorder) Localize(messageID string) string {
 // описания в канонические ключи локализации без псевдонимов для постороннего текста.
 func TestAccessRoleQueryAliasesUseLocalizedPresentation(t *testing.T) {
 	writer := &accessRoleSearchRecorder{ResponseRecorder: httptest.NewRecorder()}
-	if actual := accessRoleQueryAliases(writer, "участ"); !reflect.DeepEqual(actual, []string{"i18n:SYSTEM_ROLE_MEMBER"}) {
+	if actual := accessRoleQueryAliases(writer, "участ"); !reflect.DeepEqual(actual, []string{"i18n:SYSTEM_ROLE_MEMBER", "i18n:SYSTEM_ROLE_PROJECT_MEMBER"}) {
 		t.Fatalf("localized role name aliases=%v", actual)
 	}
 	if actual := accessRoleQueryAliases(writer, "назначенные проекты"); !reflect.DeepEqual(actual, []string{"i18n:SYSTEM_ROLE_MEMBER_DESCRIPTION"}) {

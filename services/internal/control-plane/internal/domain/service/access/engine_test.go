@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 )
 
@@ -199,5 +200,24 @@ func TestEvaluateAppliesBoundedWindowAndOIDCGroup(t *testing.T) {
 	}
 	if decision := Evaluate(subject, "agent.launch", target, "", []entity.AccessBinding{binding}, until); decision.Allowed {
 		t.Fatalf("expired group binding was applied: %#v", decision)
+	}
+}
+
+// TestValidateBindingRechecksPermissionRegistry rejects obsolete or scope-incompatible permissions
+// on previously stored versions even when the remaining keys permit the target project.
+// TestValidateBindingRechecksPermissionRegistry отклоняет устаревшие и несовместимые с областью права
+// сохранённых версий даже при наличии других ключей, разрешающих целевой проект.
+func TestValidateBindingRechecksPermissionRegistry(t *testing.T) {
+	t.Parallel()
+	input := command.AccessBindingInput{SubjectRef: "user", SubjectKind: "USER", RoleVersionRef: "version", Scope: entity.AccessScope{Kind: "PROJECT", ProjectRef: "project"}}
+	role := entity.AccessRoleVersion{Name: "Project member", AllowedScopes: []string{"PROJECT"}, PermissionKeys: []string{"project.view"}}
+	if err := ValidateBinding(input, role, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"artifact.manage", "run.cancel.any", "unknown", "organization.view", "project.view"} {
+		role.PermissionKeys = []string{"project.view", key}
+		if err := ValidateBinding(input, role, time.Now()); err == nil {
+			t.Errorf("grant accepted %s", key)
+		}
 	}
 }
