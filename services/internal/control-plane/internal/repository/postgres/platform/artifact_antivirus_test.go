@@ -38,8 +38,17 @@ var queryArtifactAntivirusUnprovenContent string
 // digest-mismatch switches для local/component tests. ClamAV-looking metadata — fixture data, не
 // заменяющая production scanner composition либо real AV acceptance.
 type componentArtifactScanner struct {
-	err                error
+	err, readyErr      error
 	infected, mismatch bool
+}
+
+// Ready models an outage independently of synthetic per-file verdicts.
+// Ready имитирует сбой доступности независимо от результата проверки каждого файла.
+func (scanner componentArtifactScanner) Ready(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return scanner.readyErr
 }
 
 // ScanReader returns injected failure first, checks initial context, then hashes at most size+1

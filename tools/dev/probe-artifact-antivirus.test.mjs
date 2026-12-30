@@ -18,6 +18,8 @@ test("AV control requires real clean and positive EICAR exit statuses", () => {
     assert.throws(() => verifyScannerControl(clean, result), /EICAR_CONTROL_FAILED/);
 });
 
+const [weekday, day, month, year, time] = new Date().toUTCString().replace(",", "").split(" ");
+const current = `ClamAV 1.5.4/28226/${weekday} ${month} ${day} ${time} ${year}`;
 const expected = createHash("sha256").update(readFileSync(new URL("../../deploy/k8s/base/control-plane/skill-scanner/clamd.conf", import.meta.url))).digest("hex");
 
 // Ответы API и clamdscan полностью синтетические. Оба потока проверки остаются в памяти.
@@ -60,7 +62,7 @@ function fixture(replicas, maxSurge = 2) {
     assert.equal(command[command.indexOf("-c") + 1], "skill-scanner");
     if (command.includes("sha256sum")) return { status: 0, stdout: expected + "  clamd.conf\n" };
     assert.ok(command.includes("clamdscan"));
-    if (command.includes("--version")) return { status: 0, stdout: "ClamAV 1.4.0\n" };
+    if (command.includes("--version")) return { status: 0, stdout: current + "\n" };
     assert.equal(kind, "-i");
     const positive = input.includes("EICAR-STANDARD");
     controls.push([name, positive]);
@@ -194,7 +196,7 @@ case "$5 $6" in
   "exec -i") read -r line || true
     if [[ "$line" == *EICAR-STANDARD* ]]; then echo "stdin: Eicar FOUND"; exit 1; fi
     echo "stdin: OK" ;;
-  "exec "*) if [[ "$*" == *sha256sum* ]]; then echo "${expected}  clamd.conf"; else echo "ClamAV 1.4"; fi ;;
+  "exec "*) if [[ "$*" == *sha256sum* ]]; then echo "${expected}  clamd.conf"; else echo "${current}"; fi ;;
   *) exit 1 ;;
 esac
 `, {mode:0o700});
@@ -223,4 +225,23 @@ esac
   profile.users[0].user.exec = {command:"forbidden"};
   writeFileSync(config, JSON.stringify(profile));
   reject();
+});
+
+test("Требует свежую неизменную базу при готовом Pod", () => {
+  for (const [value, code] of [
+    ["ClamAV 1.5.4", "VERSION_UNAVAILABLE"],
+    ["ClamAV 1.5.4/123/Wed Jan 01 00:00:00 2020", "DATABASE_STALE"],
+    ["ClamAV 1.5.4/123/Wed Jan 01 00:00:00 2098", "DATABASE_STALE"],
+    [current.replace("/28226/", "/28227/"), "DATABASE_CHANGED"],
+  ]) {
+    const model = fixture(2);
+    const run = (...args) => {
+      if (args[1].includes("--version") && (code !== "DATABASE_CHANGED" || model.controls.length)) {
+        return { status: 0, stdout: value };
+      }
+      return model.run(...args);
+    };
+    assert.throws(() => probe("isolated", run), { message: "ANTIVIRUS_" + code });
+    assert.equal(model.controls.length, code === "DATABASE_CHANGED" ? 2 : 0);
+  }
 });

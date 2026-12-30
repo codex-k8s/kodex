@@ -1,3 +1,4 @@
+import { unzipSync } from "fflate";
 import { legacyExcelPage } from "./legacy-excel";
 import * as codepages from "xlsx/dist/cpexcel.full.mjs";
 import {
@@ -26,6 +27,36 @@ export type OfficePreviewRequest =
       rowOffset?: number;
       columnOffset?: number;
     };
+type CellFill = { backgroundColor: string; color: string };
+type SheetFills = Record<number, Record<number, CellFill>>;
+
+// Из оформления книги переносим только цвет сплошной заливки.
+// Контрастный текст остаётся читаемым независимо от темы интерфейса.
+function solidFill(style: unknown): CellFill | undefined {
+  const pattern = style as
+    | { patternType?: unknown; fgColor?: { rgb?: unknown } }
+    | undefined;
+  const rgb = pattern?.fgColor?.rgb;
+  if (
+    pattern?.patternType !== "solid" ||
+    typeof rgb !== "string" ||
+    !/^[0-9a-f]{6}$/i.test(rgb)
+  )
+    return;
+  const linear = (index: number) => {
+    const channel = parseInt(rgb.slice(index, index + 2), 16) / 255;
+    return channel <= 0.04045
+      ? channel / 12.92
+      : ((channel + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance =
+    0.2126 * linear(0) + 0.7152 * linear(2) + 0.0722 * linear(4);
+  return {
+    backgroundColor: `#${rgb}`,
+    color: luminance > 0.179 ? "#000" : "#fff",
+  };
+}
+
 export type OfficePreviewResult =
   | { kind: "doc"; pages: string[] }
   | { kind: "spreadsheet"; names: string[] }
@@ -36,6 +67,7 @@ export type OfficePreviewResult =
       print: boolean;
       columns: string[];
       rows: string[][];
+      fills?: SheetFills;
       firstRow: number;
       rowCount: number;
       rowOffset: number;
@@ -54,6 +86,37 @@ const compoundFile = CFB as {
     options: { type: "array" },
   ): Parameters<typeof readBinaryWordText>[0];
 };
+
+// SheetJS при cellStyles принудительно включает sheetStubs. В ODS это
+// разворачивает повторяющиеся пустые диапазоны, в XLS создаёт пустые ячейки.
+// Проверяем только каталог ZIP без распаковки. Маркеры OpenDocument имеют
+// приоритет так же, как при выборе обработчика книги в SheetJS.
+function isXmlWorkbook(bytes: Uint8Array): boolean {
+  if (
+    bytes[0] !== 0x50 ||
+    bytes[1] !== 0x4b ||
+    bytes[2] !== 3 ||
+    bytes[3] !== 4
+  )
+    return false;
+  const markers = { workbook: false, types: false, other: false };
+  unzipSync(bytes, {
+    filter: ({ name }) => {
+      const key = name.toLowerCase().replaceAll("\\", "/");
+      if (key === "xl/workbook.xml") markers.workbook = true;
+      if (key === "[content_types].xml") markers.types = true;
+      if (
+        key === "meta-inf/manifest.xml" ||
+        key === "objectdata.xml" ||
+        key === "index/document.iwa" ||
+        key === "xl/workbook.bin"
+      )
+        markers.other = true;
+      return false;
+    },
+  });
+  return markers.types && markers.workbook && !markers.other;
+}
 
 function preview(request: OfficePreviewRequest): OfficePreviewResult {
   if (request.kind === "doc") {
@@ -90,6 +153,7 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
       type: "array",
       cellFormula: false,
       cellHTML: false,
+      cellStyles: isXmlWorkbook(bytes),
       bookVBA: false,
       bookDeps: false,
       dense: true,
@@ -106,6 +170,7 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
   const columnsPerPart = request.print ? 6 : 40;
   const sheet = workbook?.Sheets[request.name];
   const rows: string[][] = [];
+  const fills: SheetFills = {};
   const columns: string[] = [];
   if (!sheet?.["!ref"])
     return {
@@ -189,6 +254,8 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
         const cell =
           dense?.[row]?.[firstColumn + offset] ??
           (sheet[address] as CellObject | undefined);
+        const fill = solidFill(cell?.s);
+        if (fill) (fills[row - firstRow] ??= {})[offset] = fill;
         return (cell?.w ?? String(cell?.v ?? "")).slice(0, 1000);
       }),
     );
@@ -200,6 +267,7 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
     print: request.print,
     columns,
     rows,
+    fills,
     firstRow: firstRow + 1,
     rowOffset,
     columnOffset,

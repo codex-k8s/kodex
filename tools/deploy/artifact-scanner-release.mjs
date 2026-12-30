@@ -76,7 +76,9 @@ export function scannerReleasePlan(deployment, previous, data) {
     previous.metadata.name === config.configMap.name && previous.metadata.uid && !previous.metadata.deletionTimestamp &&
     previous.metadata.labels?.["app.kubernetes.io/part-of"] === "kodex" &&
     scanner?.volumeMounts?.some(mount => mount.name === config.name && mount.mountPath === "/etc/kodex-skill-scanner" && mount.readOnly === true) &&
-    equal(scanner.command,["/usr/sbin/clamd"]) && equal(scanner.args,["--config-file=/etc/kodex-skill-scanner/clamd.conf"]) &&
+    ((equal(scanner.command,["/usr/sbin/clamd"]) && equal(scanner.args,["--config-file=/etc/kodex-skill-scanner/clamd.conf"])) ||
+      (equal(scanner.command,["sh","/etc/kodex-skill-scanner/healthcheck.sh"]) && equal(scanner.args,["supervise"]) &&
+       !scanner.startupProbe && !scanner.readinessProbe && !scanner.livenessProbe)) &&
     temporary?.emptyDir && ["128Mi","2Gi"].includes(temporary.emptyDir.sizeLimit), "SCANNER_CONFIGURATION_BOUNDARY_INVALID");
   ensure(data && Object.keys(data).sort().join() === "clamd.conf,healthcheck.sh" &&
     Object.values(data).every(value => typeof value === "string" && value.length > 0 && value.length < 32768), "SCANNER_DATA_INVALID");

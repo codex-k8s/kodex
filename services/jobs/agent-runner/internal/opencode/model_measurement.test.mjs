@@ -5,7 +5,8 @@ import { measuredModelRequest } from "./model_measurement.mjs";
 // Внешняя модель заменена контролируемым fetch только для проверки границ wrapper.
 // Отдельный native harness проверяет этот же hook внутри настоящего pinned OpenCode.
 async function fixture(api, send, run, snapshot, limits = {}) {
-  const keys = ["KODEX_MODEL_MEASUREMENT_URL", "KODEX_MCP_PROXY_TOKEN", "KODEX_NATIVE_REVISION", "KODEX_MODEL_REQUEST_SECONDS"];
+  const keys = ["KODEX_MODEL_MEASUREMENT_URL", "KODEX_MCP_PROXY_TOKEN", "KODEX_NATIVE_REVISION", "KODEX_MODEL_REQUEST_SECONDS",
+    "KODEX_MODEL_FIRST_DELTA_SECONDS", "KODEX_MODEL_IDLE_SECONDS", "KODEX_MODEL_TURN_DEADLINE_MS"];
   const previous = Object.fromEntries(keys.map(key => [key, process.env[key]])), previousFetch = globalThis.fetch;
   const reports = [];
   const paths = { CHAT_COMPLETIONS: "/chat/completions", RESPONSES: "/responses", MESSAGES: "/messages" };
@@ -14,6 +15,11 @@ async function fixture(api, send, run, snapshot, limits = {}) {
   process.env.KODEX_NATIVE_REVISION = "b".repeat(64);
   if (limits.seconds === undefined) delete process.env.KODEX_MODEL_REQUEST_SECONDS;
   else process.env.KODEX_MODEL_REQUEST_SECONDS = String(limits.seconds);
+  for (const [name, value] of [["KODEX_MODEL_FIRST_DELTA_SECONDS", limits.first], ["KODEX_MODEL_IDLE_SECONDS", limits.idle],
+    ["KODEX_MODEL_TURN_DEADLINE_MS", limits.deadline]]) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = String(value);
+  }
   globalThis.fetch = async (url, init) => {
     if (new URL(url).pathname === "/model-inputs" && snapshot) return snapshot.handle(init);
     assert.equal(String(url), process.env.KODEX_MODEL_MEASUREMENT_URL);
@@ -65,7 +71,7 @@ test("отмена и повторный HTTP attempt имеют отдельн�
  await fixture("CHAT_COMPLETIONS",async()=>new Response(new ReadableStream({pull(controller){controller.enqueue(new TextEncoder().encode("data: {}\n\n"));},cancel(){cancelled++;}},{highWaterMark:0}),{headers:{"content-type":"text/event-stream"}}),async(request,reports)=>{
   for(let index=0;index<2;index++){const response=await request();const reader=response.body.getReader();await reader.read();await reader.cancel();}
   assert.equal(cancelled,2);assert.equal(reports.length,2);assert.notEqual(reports[0].ref,reports[1].ref);
-  for(const value of reports){assert.equal(value.outcome,"CANCELLED");assert.equal(value.completeness,"PARTIAL");assert.equal(value.ttft_ms,undefined);}
+  for(const value of reports){assert.equal(value.outcome,"CANCELLED");assert.equal(value.cancel_source,"CONSUMER");assert.equal(value.completeness,"PARTIAL");assert.equal(value.ttft_ms,undefined);}
  });
 });
 
@@ -138,6 +144,8 @@ test("у каждой попытки модели собственный сро�
     caller.abort();
     await assert.rejects(retry.text(), { name: "AbortError" });
     assert.deepEqual(reports.map(item => item.outcome), ["FAILED", "CANCELLED"]);
+    assert.equal(reports[0].failure, "REQUEST_TIMEOUT");
+    assert.equal(reports[1].cancel_source, "SDK");
     assert.notEqual(reports[0].ref, reports[1].ref);
   }, undefined, { seconds: 7, signal: caller.signal });
 });
@@ -154,7 +162,7 @@ test("без ограничения используется исходный с
     await fixture("CHAT_COMPLETIONS", async () => { calls++; }, async (request, reports) => {
       await assert.rejects(request(), /timeout is invalid/);
       assert.equal(calls, 0);
-      assert.equal(reports[0].outcome, "FAILED");
+      assert.equal(reports.length, 0);
     }, undefined, { seconds });
   }
 });
@@ -236,4 +244,102 @@ for (const [status, payload, failure] of [
     assert.equal(reports[0].failure, failure);
     assert.doesNotMatch(JSON.stringify(reports), /PRIVATE_|https?:|example\.invalid/);
   }, {body: {stream: true}, handle: async () => new Response(null, {status: 204})});
+});
+
+test("имя функции до аргументов отмечает прогресс, но не попадает в измерения", async () => {
+  for (const name of ["", "private_function"]) {
+    const event = {choices: [{delta: {tool_calls: [{index: 0, function: {name}}]}}]};
+    const body = `data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`;
+    await fixture("CHAT_COMPLETIONS", async () => new Response(body, {
+      headers: {"content-type": "text/event-stream"},
+    }), async (request, reports) => {
+      assert.equal(await (await request()).text(), body);
+      assert.equal(reports.length, 1);
+      assert.equal(Number.isInteger(reports[0].ttft_ms), name !== "");
+      assert.doesNotMatch(JSON.stringify(reports), /private_function/);
+    });
+  }
+});
+
+// Провайдер с интервалами меньше простоя. Даже исправное соединение
+// прерывается по общему времени, а служебный пакет не продлевает прогресс.
+const reasoning = 'data: {"choices":[{"delta":{"reasoning_content":"private_reasoning"}}]}\n\n';
+const argumentsPart = 'data: {"choices":[{"delta":{"tool_calls":[{"function":{"arguments":"private_arg"}}]}}]}\n\n';
+const heartbeat = ': ping\n\ndata: {"choices":[{"delta":{"role":"assistant"}}]}\n\n';
+
+for (const [mode, failure] of [
+  ["silent", "IDLE_TIMEOUT"],
+  ["ping", "IDLE_TIMEOUT"],
+  ["no_delta", "FIRST_DELTA_TIMEOUT"],
+  ["turn", "TURN_DEADLINE"],
+  ["busy", "REQUEST_TIMEOUT"],
+  ["normal", undefined],
+]) test(`граница SSE · ${mode}`, {timeout: 8500}, async () => {
+  let calls = 0, closed = 0, timer;
+  const encoder = new TextEncoder();
+  const limits = { seconds: 5, first: 1, idle: 1 };
+  if (mode === "turn") limits.deadline = Date.now() + 530;
+  try {
+    await fixture("CHAT_COMPLETIONS", async () => {
+      calls++;
+      return new Response(new ReadableStream({
+        start(controller) {
+          if (mode !== "no_delta") controller.enqueue(encoder.encode(reasoning));
+          let count = 0;
+          timer = setInterval(() => {
+            if (mode === "silent") return;
+            if (mode === "normal" && count++ === 6) {
+              clearInterval(timer);
+              controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+              controller.close();
+              return;
+            }
+            const useful = mode === "busy" || mode === "turn" || mode === "normal";
+            controller.enqueue(encoder.encode(useful ? argumentsPart : heartbeat));
+          }, 210);
+        },
+        cancel() { closed++; clearInterval(timer); },
+      }), {headers: {"content-type": "text/event-stream"}});
+    }, async (request, reports) => {
+      const response = await request();
+      if (failure) await assert.rejects(response.text(), {name: "TimeoutError"});
+      else assert.match(await response.text(), /\[DONE\]/);
+      assert.equal(calls, 1);
+      assert.equal(closed, failure ? 1 : 0);
+      assert.equal(reports.length, 1);
+      const [report] = reports;
+      assert.equal(report.failure, failure);
+      assert.equal(report.outcome, failure ? "FAILED" : "COMPLETED");
+      assert.doesNotMatch(JSON.stringify(report), /private_/);
+      if (mode === "no_delta") {
+        assert.equal(report.ttft_ms, undefined);
+        assert.equal(report.max_gap_ms, undefined);
+      } else {
+        assert.ok(report.ttft_ms >= 0);
+        assert.ok(report.max_gap_ms <= report.duration_ms - report.ttft_ms);
+        if (failure === "IDLE_TIMEOUT") assert.ok(report.max_gap_ms >= 950);
+        else assert.ok(report.max_gap_ms < 1000);
+      }
+    }, undefined, limits);
+  } finally { clearInterval(timer); }
+});
+
+test("исчерпанный срок хода не создаёт новое обращение", async () => {
+  let calls = 0;
+  await fixture("MESSAGES", () => { calls++; }, async (request, reports) => {
+    await assert.rejects(request(), {name:"TimeoutError"});
+    assert.equal(calls, 0);
+    assert.equal(reports.length, 0);
+  }, undefined, {deadline:Date.now()-1});
+});
+
+test("отмена до передачи транспорту не создаёт попытку", async () => {
+  const caller = new AbortController();
+  caller.abort();
+  let calls = 0;
+  await fixture("MESSAGES", () => { calls++; }, async (request, reports) => {
+    await assert.rejects(request(), {name:"AbortError"});
+    assert.equal(calls, 0);
+    assert.equal(reports.length, 0);
+  }, undefined, {signal:caller.signal});
 });

@@ -733,6 +733,117 @@ describe("browser-session realtime multiplexer", () => {
     store.closeAll();
   });
 
+  it("отзыв организации закрывает проект, не пытаясь снова войти после отказа", async () => {
+    const { memoryStorage } = await import("@/test-utils/memory-storage");
+    const { setUnauthorizedHandler } = await import("@/shared/api/problem");
+    const { ownerInvalidationSignal } =
+      await import("@/shared/api/owner-lifetime");
+    const { useSessionStore } = await import("@/features/session/store");
+    const { disposePinia } = await import("pinia");
+    const use = vi.fn<(plugin: ReturnType<typeof createPinia>) => void>();
+    vi.stubGlobal(
+      "document",
+      Object.assign(new EventTarget(), {
+        visibilityState: "visible",
+        hidden: false,
+        documentElement: { dataset: {} },
+      }),
+    );
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), {
+        setTimeout: window.setTimeout,
+        clearTimeout: window.clearTimeout,
+        localStorage: memoryStorage(),
+        sessionStorage: memoryStorage(),
+      }),
+    );
+    vi.stubGlobal("BroadcastChannel", undefined);
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    // Настоящий main.ts связывает сигнал потери сеанса с очисткой хранилищ.
+    // Вместо отрисовки и внешних запросов оставляем только регистрацию Pinia.
+    const mount = vi.fn();
+    vi.doMock("vue", async () => ({
+      ...(await vi.importActual<typeof import("vue")>("vue")),
+      createApp: () => ({ use, mount }),
+    }));
+    vi.doMock("@/app/i18n", () => ({ i18n: {} }));
+    vi.doMock("@/app/router", () => ({ router: { beforeEach: vi.fn() } }));
+    vi.doMock("@/App.vue", () => ({ default: {} }));
+    vi.doMock("@/shared/api/client", () => ({ configureApiClient: vi.fn() }));
+    vi.doMock("@/shared/config/runtime", () => ({
+      loadRuntimeConfig: vi.fn(),
+    }));
+    setUnauthorizedHandler(null);
+    try {
+      await import("@/main");
+      await flushProcessing();
+      expect(mount).toHaveBeenCalledOnce();
+      const pinia = use.mock.calls[0]?.[0];
+      expect(pinia).toBeDefined();
+      const session = useSessionStore(pinia);
+      const platform = usePlatformStore(pinia);
+      const store = useRealtimeStore(pinia);
+      session.phase = "authenticated";
+      const scope = ownerInvalidationSignal();
+      ticketApi.requestRealtimeTicket.mockClear();
+      store.openPlatform();
+      await flushProcessing();
+      const first = socketAt(0);
+      await readyRelease(first, false);
+      platform.applyPlatformSnapshot("PROJECT", undefined, {
+        catalog: {
+          projects: [{ ref: "project_open", version: 1 }],
+          nextActions: [],
+        },
+      });
+      hydrateRun(platform, "run_realtime01", 1);
+      expect(platform.projects.project_open).toBeDefined();
+      expect(platform.graphs.run_realtime01).toBeDefined();
+      await unavailablePlatform(first);
+      expect(session.phase).toBe("authenticated");
+      expect(platform.projects.project_open).toBeDefined();
+      expect(platform.graphs.run_realtime01).toBeDefined();
+      expect(scope.aborted).toBe(false);
+      runScheduled(1000);
+      await flushProcessing();
+      const second = socketAt(1);
+      second.open();
+      second.message({
+        type: "SESSION_PROBLEM",
+        requestRef: requestRef(second),
+        status: 401,
+        code: "SESSION_EXPIRED",
+        title: "Session expired",
+        retryable: false,
+      });
+      await flushProcessing();
+      expect(session.phase).toBe("unauthenticated");
+      expect(platform.graphs.run_realtime01).toBeUndefined();
+      expect(scope.aborted).toBe(true);
+      expect(platform.projects.project_open).toBeUndefined();
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("focus"));
+      await flushProcessing();
+      expect(ticketApi.requestRealtimeTicket).toHaveBeenCalledTimes(2);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(scheduled.size).toBe(0);
+    } finally {
+      setUnauthorizedHandler(null);
+      const pinia = use.mock.calls[0]?.[0];
+      if (pinia) disposePinia(pinia);
+      for (const id of [
+        "vue",
+        "@/app/i18n",
+        "@/app/router",
+        "@/App.vue",
+        "@/shared/api/client",
+        "@/shared/config/runtime",
+      ])
+        vi.doUnmock(id);
+    }
+  });
   it("terminal SESSION_PROBLEM останавливает reconnect", async () => {
     const store = useRealtimeStore();
     store.openPlatform();
@@ -2447,6 +2558,170 @@ describe("browser-session realtime multiplexer", () => {
         { runRef: "run_realtime02", afterSequence: 4 },
       ],
     });
+    store.closeAll();
+  });
+
+  it("обновляет разрешения за пределами первой страницы один раз на новую дельту", async () => {
+    const platform = usePlatformStore();
+    const store = useRealtimeStore();
+    store.openPlatform();
+    await flushProcessing();
+    const socket = socketAt(0);
+    socket.open();
+    const stream = {
+      requestRef: requestRef(socket),
+      streamKind: "PLATFORM",
+      streamRef: "PLATFORM",
+    };
+    const snapshot = {
+      definitions: { definitions: [], page: {} },
+      connections: { connections: [], page: { nextPageToken: "next" } },
+    };
+    socket.message({
+      ...stream,
+      type: "PLATFORM_SNAPSHOT",
+      cursor: 7,
+      mode: "BOOTSTRAP",
+      kind: "INTEGRATION_CONNECTION",
+      snapshot,
+    });
+    socket.message({
+      ...stream,
+      type: "PLATFORM_READY",
+      cursor: 7,
+      availableKinds: ["INTEGRATION_CONNECTION"],
+    });
+    await flushProcessing();
+    const before = platform.integrationRealtimeRevision;
+    for (const cursor of [8, 8]) {
+      socket.message({
+        ...stream,
+        type: "PLATFORM_SNAPSHOT",
+        mode: "DELTA",
+        kind: "INTEGRATION_GRANT",
+        eventName: "INTEGRATION_GRANT_CHANGED",
+        cursor,
+        snapshot,
+      });
+    }
+    await flushProcessing();
+    expect(store.platformSequence).toBe(8);
+    expect(platform.integrationRealtimeRevision).toBe(before + 1);
+    expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+    store.closeAll();
+  });
+
+  it("после разрыва перечитывает выдачи вне первой страницы один раз на новую позицию", async () => {
+    const platform = usePlatformStore();
+    const store = useRealtimeStore();
+    store.openPlatform();
+    const bootstrap = async (
+      index: number,
+      cursor: number,
+      version: number,
+    ) => {
+      if (index) store.refreshSession();
+      await flushProcessing();
+      const socket = socketAt(index);
+      socket.open();
+      expect(resumeRequest(socket).platformSnapshotRequired).toBe(true);
+      const stream = {
+        requestRef: requestRef(socket),
+        streamKind: "PLATFORM",
+        streamRef: "PLATFORM",
+        cursor,
+      };
+      socket.message({
+        ...stream,
+        type: "PLATFORM_SNAPSHOT",
+        mode: "BOOTSTRAP",
+        kind: "WORKFLOW",
+        snapshot: { catalog: { workflows: [], page: {} } },
+      });
+      socket.message({
+        ...stream,
+        type: "PLATFORM_SNAPSHOT",
+        mode: "BOOTSTRAP",
+        kind: "INTEGRATION_CONNECTION",
+        snapshot: {
+          definitions: { definitions: [], page: {} },
+          connections: {
+            connections: [{ ref: "first", version }],
+            page: { nextPageToken: "next" },
+          },
+        },
+      });
+      socket.message({
+        ...stream,
+        type: "PLATFORM_READY",
+        availableKinds: ["WORKFLOW", "INTEGRATION_CONNECTION"],
+      });
+      await flushProcessing();
+      expect(store.platformSequence).toBe(cursor);
+      expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+    };
+    await bootstrap(0, 7, 1);
+    const before = platform.integrationRealtimeRevision;
+    await bootstrap(1, 8, 1);
+    expect(platform.integrationRealtimeRevision).toBe(before + 1);
+    await bootstrap(2, 8, 1);
+    expect(platform.integrationRealtimeRevision).toBe(before + 1);
+    await bootstrap(3, 9, 2);
+    expect(platform.integrationRealtimeRevision).toBe(before + 2);
+    store.closeAll();
+  });
+
+  it("принимает дельту черновика инструкций без перезагрузки каталогов", async () => {
+    const platform = usePlatformStore();
+    const reload = vi.spyOn(platform, "reloadPlatformState");
+    const store = useRealtimeStore();
+    store.openPlatform();
+    await flushProcessing();
+    const socket = socketAt(0);
+    socket.open();
+    const stream = {
+      requestRef: requestRef(socket),
+      streamKind: "PLATFORM",
+      streamRef: "PLATFORM",
+    };
+    socket.message({
+      ...stream,
+      type: "PLATFORM_READY",
+      cursor: 7,
+      availableKinds: ["AGENT"],
+    });
+    for (const cursor of [8, 8, 9]) {
+      socket.message({
+        ...stream,
+        type: "PLATFORM_SNAPSHOT",
+        mode: "DELTA",
+        kind: "AGENT",
+        eventName: "AGENT_INSTRUCTIONS_DRAFT_CHANGED",
+        cursor,
+        snapshot: {
+          catalog: {
+            agents: [{ ref: "agt_realtime01", version: cursor }],
+            page: {},
+          },
+          overview: {
+            overview: {
+              activeRuns: [],
+              pendingGates: [],
+              recentArtifacts: [],
+              pendingGateCount: 0,
+            },
+          },
+        },
+      });
+    }
+    await flushProcessing();
+    expect(store.platformSequence).toBe(9);
+    expect(Object.values(platform.agents)).toMatchObject([
+      { ref: "agt_realtime01", version: 9 },
+    ]);
+    expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(reload).not.toHaveBeenCalled();
     store.closeAll();
   });
 

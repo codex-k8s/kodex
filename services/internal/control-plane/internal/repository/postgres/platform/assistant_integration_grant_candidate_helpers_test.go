@@ -15,6 +15,35 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// TestAssistantGrantAvailability checks the precedence of package, connection and
+// recipient failures. Only ordinary operations on fully ready targets may be granted.
+// TestAssistantGrantAvailability проверяет приоритет причин отказа пакета, подключения
+// и получателя. Разрешить можно только обычную операцию при готовности всех участников.
+func TestAssistantGrantAvailability(t *testing.T) {
+	// read is the ordinary operation used to isolate readiness from the bundle restriction.
+	// read задаёт обычную операцию для проверки готовности без ограничения на публикацию пакета.
+	const read = "github.repository.metadata.read"
+	for _, check := range []struct {
+		operation                                   string
+		executable, connectionReady, recipientReady bool
+		reason                                      string
+	}{
+		{repositoryBundleOperation, false, false, false, "PACKAGE_UNAVAILABLE"},
+		{repositoryBundleOperation, false, true, true, "PACKAGE_UNAVAILABLE"},
+		{repositoryBundleOperation, true, false, true, "RECIPIENT_UNAVAILABLE"},
+		{repositoryBundleOperation, true, true, true, "RECIPIENT_UNAVAILABLE"},
+		{read, false, true, true, "PACKAGE_UNAVAILABLE"},
+		{read, true, false, false, "CONNECTION_UNAVAILABLE"},
+		{read, true, true, false, "RECIPIENT_UNAVAILABLE"},
+		{read, true, true, true, "READY"},
+	} {
+		grantable, reason := assistantGrantAvailability(check.operation, check.executable, check.connectionReady, check.recipientReady)
+		if grantable != (check.reason == "READY") || reason != check.reason {
+			t.Errorf("candidate %#v returned grantable=%t reason=%s", check, grantable, reason)
+		}
+	}
+}
+
 // assistantGrantRowFixture carries one synthetic six-column owner row without database access.
 // assistantGrantRowFixture хранит одну синтетическую шестиколоночную owner row без доступа к БД.
 type assistantGrantRowFixture struct {

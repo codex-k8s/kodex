@@ -103,6 +103,9 @@ func (repository *Repository) authorizeRuntimeWebReadOnce(ctx context.Context, p
 	if err != nil {
 		return assistantLockedReadError(err, concealAccessDenial(err, errs.ErrForbidden))
 	}
+	if err := repository.requireArtifactScanner(ctx); err != nil {
+		return err
+	}
 	now := time.Now()
 	if !now.Before(expiresAt) || (!runAccessUntil.IsZero() && !now.Before(runAccessUntil)) ||
 		(!agentAccessUntil.IsZero() && !now.Before(agentAccessUntil)) {

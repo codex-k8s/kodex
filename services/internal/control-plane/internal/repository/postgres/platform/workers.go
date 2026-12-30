@@ -1731,6 +1731,9 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 		return nil, serializableTransactionError(err, mapWriteError(err))
 	}
 	if resolvedRef == invocationRef {
+		if err := repository.requireArtifactScanner(ctx); err != nil {
+			return nil, err
+		}
 		var pinErr error
 		if definitionKey == "email" {
 			pinErr = repository.pinEmailInvocationMailboxTx(ctx, tx, scope, resolvedRef)

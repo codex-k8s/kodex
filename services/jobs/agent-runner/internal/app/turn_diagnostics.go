@@ -28,6 +28,15 @@ func logActivity(ctx context.Context, logger *slog.Logger, activity runtimecontr
 		if m.TTFTMS != nil {
 			fields = append(fields, slog.Int64("ttft_ms", *m.TTFTMS))
 		}
+		if m.MaxGapMS != nil {
+			fields = append(fields, slog.Int64("max_gap_ms", *m.MaxGapMS))
+		}
+		if m.Failure != "" {
+			fields = append(fields, slog.String("failure", m.Failure))
+		}
+		if m.CancelSource != "" {
+			fields = append(fields, slog.String("cancel_source", m.CancelSource))
+		}
 	case activity.ToolCall != nil:
 		kind = "tool_call"
 		tool := activity.ToolCall
@@ -116,4 +125,15 @@ func preparationStage(err error) string {
 		return failure.stage
 	}
 	return "unknown"
+}
+
+// measurementDeliveryContext allows a late receipt for an expired turn, never for a new model call.
+// The absolute grace is shared by all late measurements. Shutdown and lease checks remain authoritative.
+// measurementDeliveryContext даёт время на квитанцию после истечения хода, без нового запроса модели.
+// Все поздние измерения используют один абсолютный срок. Остановка процесса и проверка аренды сохраняют силу.
+func measurementDeliveryContext(lifecycle, turn context.Context, input model.Input) (context.Context, context.CancelFunc) {
+	if deadline, ok := turn.Deadline(); ok && model.TurnTimedOut(turn, input) {
+		return context.WithDeadline(lifecycle, deadline.Add(2*time.Second))
+	}
+	return context.WithCancel(turn)
 }

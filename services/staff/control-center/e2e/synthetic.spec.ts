@@ -2052,6 +2052,46 @@ for (const { width, height, part, title, integrationCheck } of [
           exact: true,
         });
         await expect(saveDraft).toBeEnabled();
+        const compactSections = page.locator(".environment-section-select");
+        const selectTimeouts = async () => {
+          if (await compactSections.isVisible()) {
+            await compactSections.selectOption("timeouts");
+          } else {
+            await page.locator("#environment-tab-policy").click();
+            await page.getByRole("tab", { name: "Сроки", exact: true }).click();
+          }
+          await page
+            .locator(".timeout-group summary")
+            .filter({ hasText: "Выполнение" })
+            .click();
+        };
+        const selectGeneral = async () => {
+          if (await compactSections.isVisible())
+            await compactSections.selectOption("GENERAL");
+          else await page.locator("#environment-tab-general").click();
+        };
+        const firstFragment = page.getByLabel("Ожидание первого фрагмента", {
+          exact: true,
+        });
+        const idle = page.getByLabel("Пауза между фрагментами", {
+          exact: true,
+        });
+        await selectTimeouts();
+        await expect(firstFragment).toHaveValue("");
+        await expect(idle).toHaveValue("");
+        await expect(
+          page
+            .locator(".timeout-group")
+            .filter({ hasText: "Ожидание первого фрагмента" }),
+        ).toContainText("900 с");
+        await firstFragment.fill("31");
+        await idle.fill("17");
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth,
+          ),
+        ).toBe(true);
+        await selectGeneral();
         await saveDraft.click();
         await expect(page).toHaveURL(/draftRef=draft_synthetic_environment/);
         await expect(page.locator(".environment-draft-state")).toContainText(
@@ -2084,6 +2124,10 @@ for (const { width, height, part, title, integrationCheck } of [
         await expect(
           page.locator(".environment-draft-state time"),
         ).toHaveAttribute("datetime", "2026-09-05T00:05:00Z");
+        await selectTimeouts();
+        await expect(firstFragment).toHaveValue("31");
+        await expect(idle).toHaveValue("17");
+        await selectGeneral();
         await page
           .getByLabel("Название", { exact: true })
           .fill("Изменения перед выходом");

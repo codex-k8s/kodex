@@ -403,6 +403,8 @@ func environmentPolicySchema() map[string]any {
 		"imagePullSeconds":           map[string]any{"type": "integer", "minimum": 5, "maximum": 300},
 		"workspaceInitSeconds":       map[string]any{"type": "integer", "minimum": 5, "maximum": 300},
 		"modelRequestSeconds":        map[string]any{"type": "integer", "minimum": 5, "maximum": runtimecontract.MaximumRuntimeStageSeconds},
+		"modelFirstDeltaSeconds":     map[string]any{"type": "integer", "minimum": 1, "maximum": runtimecontract.MaximumRuntimeStageSeconds},
+		"modelIdleSeconds":           map[string]any{"type": "integer", "minimum": 1, "maximum": runtimecontract.MaximumRuntimeStageSeconds},
 		"toolSeconds":                map[string]any{"type": "integer", "minimum": 2, "maximum": 60},
 		"commandSeconds":             map[string]any{"type": "integer", "minimum": 1, "maximum": 45},
 		"stopSeconds":                map[string]any{"type": "integer", "minimum": 1, "maximum": 10},

@@ -349,6 +349,7 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 		}
 		return completeFailure(ctx, input, client, code)
 	}
+	lifecycle := ctx
 	ctx = prepared.ctx
 	runtime.logger.InfoContext(ctx, "runtime turn prepared", "duration_ms", time.Since(start).Milliseconds())
 	defer prepared.cancel()
@@ -390,7 +391,9 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 		} else if activity.ProviderProcess != nil {
 			err = client.ProviderProcess(ctx, input, *activity.ProviderProcess)
 		} else if activity.ModelMeasurement != nil {
-			err = client.ModelMeasurement(ctx, input, *activity.ModelMeasurement)
+			delivery, release := measurementDeliveryContext(lifecycle, ctx, input)
+			err = client.ModelMeasurement(delivery, input, *activity.ModelMeasurement)
+			release()
 		} else if activity.ModelInput != nil {
 			// Снимок имеет собственный исход хранения, независимо от результата сотрудника.
 			snapshotErr := client.ModelInput(ctx, input, *activity.ModelInput)

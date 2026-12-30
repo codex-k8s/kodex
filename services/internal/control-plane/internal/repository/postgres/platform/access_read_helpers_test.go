@@ -142,8 +142,8 @@ func TestAccessRoleQueryBoundaries(t *testing.T) {
 		{name: "unicode overflow", text: strings.Repeat("я", 201)}, {name: "invalid UTF8", text: string([]byte{255})},
 		{name: "NUL", text: "x\x00"}, {name: "native newline", text: "x\ny", want: true},
 		{name: "known alias", aliases: []string{alias}, want: true}, {name: "unknown alias", aliases: []string{"owner"}},
-		{name: "ten duplicates", aliases: strings.Split(strings.TrimSuffix(strings.Repeat(alias+",", 10), ","), ","), want: true},
-		{name: "eleven duplicates", aliases: strings.Split(strings.TrimSuffix(strings.Repeat(alias+",", 11), ","), ",")},
+		{name: "twelve duplicates", aliases: strings.Split(strings.TrimSuffix(strings.Repeat(alias+",", 12), ","), ","), want: true},
+		{name: "thirteen duplicates", aliases: strings.Split(strings.TrimSuffix(strings.Repeat(alias+",", 13), ","), ",")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := validAccessRoleQuery(tc.text, tc.aliases); got != tc.want {

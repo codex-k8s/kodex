@@ -21,6 +21,9 @@ const servicePort=name=>({name,port:8086,targetPort:name,protocol:'TCP'});
 const peer={namespaceSelector:{matchLabels:{'kubernetes.io/metadata.name':namespace}},podSelector:{matchLabels:{
  'app.kubernetes.io/name':workload,'app.kubernetes.io/component':'interaction-adapter'}}};
 const ingress={from:[peer],ports:[{protocol:'TCP',port:8086}]};
+// В web-only один peer обслуживает Telegram и Mattermost. Проверяем всю
+// пару из render, но в networkSpec разрешаем добавлять только Telegram.
+const combinedIngress={from:[peer],ports:[...ingress.ports,{protocol:'TCP',port:8088}]};
 const cpPeer={podSelector:{matchLabels:{'app.kubernetes.io/name':workload}}};
 const identity=value=>`${value.apiVersion}|${value.kind}|${value.metadata.name}`;
 const one=(values,predicate)=>{const matches=values.filter(predicate);fail(matches.length===1,'TELEGRAM_RUNTIME_SOURCE_CLOSURE_INVALID');return matches[0];};
@@ -68,7 +71,9 @@ function runtimeInputProjection(resources,schema){
   same(named(asset(resources,'Service','egress-gateway').spec.ports,selectedName),servicePort(selectedName)),
   'TELEGRAM_RUNTIME_PORT_INVALID');
  const egPolicy=asset(resources,'NetworkPolicy',policyNames[0]);
- fail(egPolicy.spec.ingress.some(rule=>same(rule,ingress)),'TELEGRAM_RUNTIME_NETWORK_SOURCE_INVALID');
+ const telegramRules=egPolicy.spec.ingress.filter(rule=>rule.ports?.some(port=>port.port===8086));
+ fail(telegramRules.length===1&&(same(telegramRules[0],ingress)||(current&&same(telegramRules[0],combinedIngress))),
+  'TELEGRAM_RUNTIME_NETWORK_SOURCE_INVALID');
  const sourceRole=asset(resources,'Role','internal-rpc-authority-publisher');
  fail(sourceRole.rules.length===1&&same(sourceRole.rules[0].apiGroups,[''])&&same(sourceRole.rules[0].resources,['secrets'])&&
   same(sourceRole.rules[0].verbs,['get','update'])&&secretNames.every(name=>sourceRole.rules[0].resourceNames.includes(name)),

@@ -655,14 +655,35 @@ func (repository *Repository) CompleteRuntimeSecretOperation(ctx context.Context
 	if !validRuntimeSecretWorkPrincipal(principal, "platform.runtime-secrets.operations.complete") || input.OperationRef == "" || !validRuntimeSecretClaimant(input.ClaimantID) || input.ClaimGeneration < 1 {
 		return entity.RuntimeSecret{}, errs.ErrForbidden
 	}
-	current, tx, err := repository.runtimeSecretOperationTransaction(ctx, principal)
+	current, err := repository.resolveScope(ctx, principal)
 	if err != nil {
 		return entity.RuntimeSecret{}, err
+	}
+	var operationID, kind string
+	if err := repository.pool.QueryRow(ctx, queryRuntimeSecretCompletionTarget, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "operation_ref": input.OperationRef,
+	}).Scan(&operationID, &kind); errors.Is(err, pgx.ErrNoRows) {
+		return entity.RuntimeSecret{}, errs.ErrNotFound
+	} else if err != nil {
+		return entity.RuntimeSecret{}, errs.ErrUnavailable
+	}
+	isolation := pgx.Serializable
+	if kind == "REVOKE" {
+		// A winning admission holds SHARE without updating the secret. The reference check needs a fresh snapshot after FOR UPDATE returns.
+		// Победивший допуск держит SHARE без изменения секрета. Проверке ссылок нужен свежий снимок после получения FOR UPDATE.
+		isolation = pgx.ReadCommitted
+	}
+	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: isolation})
+	if err != nil {
+		return entity.RuntimeSecret{}, errs.ErrUnavailable
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	locked, err := repository.lockRuntimeSecretOperation(ctx, tx, current.organizationID, input.OperationRef)
 	if err != nil {
 		return entity.RuntimeSecret{}, err
+	}
+	if locked.id != operationID || locked.kind != kind {
+		return entity.RuntimeSecret{}, errs.ErrConflict
 	}
 	if err := repository.authorizeRuntimeSecretOperationOwner(ctx, tx, current, locked); err != nil {
 		return entity.RuntimeSecret{}, err

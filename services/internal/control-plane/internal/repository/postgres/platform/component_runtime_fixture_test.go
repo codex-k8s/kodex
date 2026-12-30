@@ -115,6 +115,7 @@ func newRunComponentFixture(t *testing.T, ctx context.Context, pool *pgxpool.Poo
 // управляет жизненным циклом вызывающего.
 func configureSyntheticRuntimeComponentRepository(t *testing.T, r *Repository) {
 	t.Helper()
+	configureComponentArtifactScanner(t, r)
 	profile := runtimecontract.ModelProviderConfiguration{Schema: runtimecontract.ModelProviderConfigurationSchema, ManagedBy: "git", SourceRevision: strings.Repeat("a", 40), Engine: "opencode", EngineVersion: runtimecontract.OpenCodeVersion, ToolMode: "managed_mcp", ProviderID: "synthetic", BaseURL: "https://model.example.invalid/v1", AddressCIDRs: []string{"192.0.2.1/32"}, Models: []runtimecontract.ModelProviderModel{{ID: "gpt-5", ContextWindowTokens: 32768, MaximumOutputTokens: 1024}}}
 	if err := r.ConfigureModelProvider(profile, "gpt-5"); err != nil {
 		t.Fatal(err)

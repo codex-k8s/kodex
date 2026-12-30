@@ -126,7 +126,7 @@ func (server *Server) UploadArtifact(stream controlplanev1.PlatformCommandServic
 // сотрудника, проект и ожидаемую версию перед доменной мутацией.
 func (server *Server) UploadAgentAvatar(stream controlplanev1.PlatformCommandService_UploadAgentAvatarServer) error {
 	adapter := &agentAvatarUploadAdapter{stream: stream}
-	upload, err := receiveArtifactUpload(adapter)
+	upload, err := receiveArtifactUpload(adapter, server.admitUpload(stream, controlplanev1.PlatformCommandService_UploadAgentAvatar_FullMethodName, true))
 	if err != nil {
 		return err
 	}
@@ -262,12 +262,22 @@ type artifactUploadServer interface {
 	SendAndClose(*controlplanev1.UploadArtifactResponse) error
 }
 
-// uploadArtifact validates the byte stream before resolving the actor and
-// invokes the domain service only after scope and digest checks succeed.
-// uploadArtifact проверяет байтовый поток до определения actor и вызывает
-// доменный сервис только после проверки области и дайджеста.
+// admitUpload resolves the stream principal only after the interceptor verified its first frame.
+// admitUpload получает участника потока только после проверки первого кадра перехватчиком.
+func (server *Server) admitUpload(stream interface{ Context() context.Context }, method string, avatar bool) func(*controlplanev1.UploadArtifactMetadata) error {
+	return func(metadata *controlplanev1.UploadArtifactMetadata) error {
+		p, err := principal(stream.Context(), method)
+		if err != nil {
+			return err
+		}
+		return transportError(server.service.CheckUploadStream(stream.Context(), p, mutation(metadata.GetMutation()).IdempotencyKey, avatar))
+	}
+}
+
+// uploadArtifact verifies admission before spooling and scope and digest before publication.
+// uploadArtifact проверяет допуск до записи на диск, затем область и дайджест до публикации.
 func (server *Server) uploadArtifact(stream artifactUploadServer, fullMethod string, projectRequired bool) error {
-	upload, err := receiveArtifactUpload(stream)
+	upload, err := receiveArtifactUpload(stream, server.admitUpload(stream, fullMethod, false))
 	if err != nil {
 		return err
 	}
@@ -356,7 +366,7 @@ func (upload *receivedArtifactUpload) close() {
 // requires a matching terminal commit before returning a rewound file.
 // receiveArtifactUpload сохраняет ограниченный поток, хеширует точные байты и
 // требует совпадающий завершающий commit до возврата файла с начальной позиции.
-func receiveArtifactUpload(stream artifactUploadStream) (*receivedArtifactUpload, error) {
+func receiveArtifactUpload(stream artifactUploadStream, admit func(*controlplanev1.UploadArtifactMetadata) error) (*receivedArtifactUpload, error) {
 	first, err := stream.Recv()
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "artifact metadata is required")
@@ -373,6 +383,9 @@ func receiveArtifactUpload(stream artifactUploadStream) (*receivedArtifactUpload
 	}
 	if metadata.GetSizeBytes() > repository.MaximumArtifactBytes {
 		return nil, status.Error(codes.ResourceExhausted, "artifact size exceeds the declared limit")
+	}
+	if err := admit(metadata); err != nil {
+		return nil, err
 	}
 	file, err := os.CreateTemp("", "kodex-artifact-upload-*")
 	if err != nil {

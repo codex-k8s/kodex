@@ -298,6 +298,8 @@ globalThis.fetch = async (url) => {
         for mode, source, target in (
             ("forward", upgrade.WORKFLOW_JOURNAL_EFFECT_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA),
             ("images", upgrade.MODEL_CHOICE_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA),
+            ("forward", upgrade.MODEL_CHOICE_SCHEMA, upgrade.GITHUB_REVIEW_URL_SCHEMA),
+            ("images", upgrade.GITHUB_REVIEW_URL_SCHEMA, upgrade.GITHUB_REVIEW_URL_SCHEMA),
             ("adoption", upgrade.WORKFLOW_FILE_PROVENANCE_SCHEMA, upgrade.WORKFLOW_FILE_PROVENANCE_SCHEMA),
         ):
             with self.subTest(mode=mode):

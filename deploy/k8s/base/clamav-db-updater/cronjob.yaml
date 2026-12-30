@@ -14,7 +14,7 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      backoffLimit: 2
+      backoffLimit: 0
       activeDeadlineSeconds: 900
       ttlSecondsAfterFinished: 604800
       template:
@@ -40,20 +40,7 @@ spec:
             - name: freshclam
               image: docker.io/clamav/clamav@sha256:0e31ce089574268aefa0b543767d66b70240ab51ed49eec53e07f18d5629d817
               imagePullPolicy: IfNotPresent
-              command: ["/bin/sh", "-ec"]
-              args:
-                - |
-                  config=/etc/kodex-freshclam/freshclam.conf
-                  if [ -n "${KODEX_CLAMAV_UI_MIRRORS:-}" ] && [ -f /etc/kodex-clamav-owner/freshclam.conf ]; then
-                    config=/etc/kodex-clamav-owner/freshclam.conf
-                    mirror=$(sed -n 's/^PrivateMirror //p' "$config")
-                    if [ -z "$mirror" ]; then mirror=https://database.clamav.net; fi
-                    case ",$KODEX_CLAMAV_UI_MIRRORS," in
-                      *,"$mirror",*) ;;
-                      *) printf '%s\n' 'Configured mirror is outside the installation allowlist' >&2; exit 1 ;;
-                    esac
-                  fi
-                  exec freshclam --config-file="$config" --stdout
+              command: ["/bin/sh", "/etc/kodex-freshclam/update.sh"]
               resources:
                 requests: {cpu: 100m, memory: 256Mi}
                 limits: {cpu: "1", memory: 1Gi}

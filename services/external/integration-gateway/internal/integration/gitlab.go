@@ -480,19 +480,24 @@ func (adapter *Adapter) readGitLabMergeRequestApprovals(ctx context.Context, req
 		return Result{}, &SafeError{Code: "INTEGRATION_REQUEST_REJECTED"}
 	}
 	iid := strconv.FormatInt(input.IID, 10)
-	body, err := adapter.gitLabJSON(ctx, request, capability, configuration, http.MethodGet, projectPath+"/merge_requests/"+iid+"/approvals", nil, nil, "")
+	mrPath := projectPath + "/merge_requests/" + iid
+	body, err := adapter.gitLabJSON(ctx, request, capability, configuration, http.MethodGet, mrPath+"/approvals", nil, nil, "")
+	if err != nil {
+		return Result{}, err
+	}
+	fields, err := gitLabPermissionObject(body)
 	if err != nil {
 		return Result{}, err
 	}
 	var provider struct {
-		IID               int64       `json:"iid"`
-		ProjectID         int64       `json:"project_id"`
+		UserHasApproved   *bool       `json:"user_has_approved"`
+		UserCanApprove    *bool       `json:"user_can_approve"`
 		Approved          *bool       `json:"approved"`
 		ApprovalsRequired *int64      `json:"approvals_required"`
 		ApprovalsLeft     *int64      `json:"approvals_left"`
 		ApprovedBy        []*struct{} `json:"approved_by"`
 	}
-	if decodeProviderJSON(body, &provider) != nil || provider.IID != input.IID || provider.ProjectID != projectID || provider.Approved == nil {
+	if decodeProviderJSON(body, &provider) != nil || provider.Approved == nil || fields["approved"] == nil {
 		return Result{}, &SafeError{Code: "INTEGRATION_RESPONSE_INVALID"}
 	}
 	output := map[string]any{"project_id": projectID, "merge_request_iid": input.IID, "approved": *provider.Approved}
@@ -509,6 +514,28 @@ func (adapter *Adapter) readGitLabMergeRequestApprovals(ctx context.Context, req
 			}
 		}
 		output["approver_count"] = len(provider.ApprovedBy)
+	}
+	// Community Edition omits both IDs. Only its exact four-field response permits a separate identity read.
+	// Community Edition не возвращает оба ID. Отдельная сверка допустима только для точного формата из четырёх полей.
+	if fields["project_id"] == nil && fields["iid"] == nil {
+		if len(fields) != 4 || fields["user_has_approved"] == nil || fields["user_can_approve"] == nil || fields["approved_by"] == nil ||
+			provider.UserHasApproved == nil || provider.UserCanApprove == nil || provider.ApprovedBy == nil ||
+			*provider.Approved != (len(provider.ApprovedBy) > 0) || *provider.UserHasApproved && !*provider.Approved {
+			return Result{}, &SafeError{Code: providerResponseInvalidCode}
+		}
+		detail, err := adapter.gitLabJSON(ctx, request, capability, configuration, http.MethodGet, mrPath, nil, nil, "")
+		if err != nil {
+			return Result{}, err
+		}
+		fields, err = gitLabPermissionObject(detail)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	actualProject, projectOK := gitLabPermissionID(fields, "project_id")
+	actualIID, iidOK := gitLabPermissionID(fields, "iid")
+	if !projectOK || !iidOK || actualProject != projectID || actualIID != input.IID {
+		return Result{}, &SafeError{Code: providerResponseInvalidCode}
 	}
 	return providerResult(request, "gitlab-mr-approvals:"+strconv.FormatInt(projectID, 10)+":"+iid, output)
 }

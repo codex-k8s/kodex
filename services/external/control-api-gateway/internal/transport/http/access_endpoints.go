@@ -47,8 +47,8 @@ func (server *Server) ListAccessRoles(writer http.ResponseWriter, request *http.
 	writeReadRPCResult(writer, response, err, "", "roles")
 }
 
-// accessRoleQueryAliases finds matches in ten fixed localized role name/description messages and returns only their i18n identifiers. Missing localizer or blank search returns nil; aliases aid search and never establish authorization.
-// accessRoleQueryAliases ищет совпадения в десяти фиксированных переводах имён и описаний ролей и возвращает только их i18n-идентификаторы. Без localizer и при пустом поиске даёт nil; aliases помогают поиску, но не авторизации.
+// accessRoleQueryAliases finds matches in twelve fixed localized role name/description messages and returns only their i18n identifiers. Missing localizer or blank search returns nil; aliases aid search and never establish authorization.
+// accessRoleQueryAliases ищет совпадения в двенадцати фиксированных переводах имён и описаний ролей и возвращает только их i18n-идентификаторы. Без localizer и при пустом поиске даёт nil; aliases помогают поиску, но не авторизации.
 func accessRoleQueryAliases(writer http.ResponseWriter, search string) []string {
 	localizer, ok := writer.(interface{ Localize(string) string })
 	needle := strings.ToLower(strings.TrimSpace(search))
@@ -60,6 +60,7 @@ func accessRoleQueryAliases(writer http.ResponseWriter, search string) []string 
 		"SYSTEM_ROLE_ADMINISTRATOR", "SYSTEM_ROLE_ADMINISTRATOR_DESCRIPTION",
 		"SYSTEM_ROLE_OPERATOR", "SYSTEM_ROLE_OPERATOR_DESCRIPTION",
 		"SYSTEM_ROLE_MEMBER", "SYSTEM_ROLE_MEMBER_DESCRIPTION",
+		"SYSTEM_ROLE_PROJECT_MEMBER", "SYSTEM_ROLE_PROJECT_MEMBER_DESCRIPTION",
 		"SYSTEM_ROLE_AUDITOR", "SYSTEM_ROLE_AUDITOR_DESCRIPTION",
 	}
 	aliases := make([]string, 0, len(messageIDs))

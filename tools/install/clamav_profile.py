@@ -24,8 +24,18 @@ def one(resources, kind, name):
 
 def validate_scanner(pod, claim='clamav-database'):
     scanners = [c for c in pod['containers'] if c['name'] == 'skill-scanner']
-    require(len(scanners) == 1 and re.fullmatch(r'docker.io/clamav/clamav@sha256:[a-f0-9]{64}', scanners[0]['image']) and
-            scanners[0].get('command') == ['/usr/sbin/clamd'], 'CANONICAL_PINNED_CLAMAV_REQUIRED')
+    require(len(scanners) == 1 and re.fullmatch(r'docker.io/clamav/clamav@sha256:[a-f0-9]{64}', scanners[0]['image']),
+            'CANONICAL_PINNED_CLAMAV_REQUIRED')
+    scanner = scanners[0]
+    # Хранимые планы прежней версии остаются проверяемыми без перезаписи.
+    legacy = scanner.get('command') == ['/usr/sbin/clamd']
+    if not legacy:
+        require(scanner.get('command') == ['sh', '/etc/kodex-skill-scanner/healthcheck.sh'] and
+                scanner.get('args') == ['supervise'] and
+                not {'startupProbe', 'readinessProbe', 'livenessProbe'}.intersection(scanner),
+                'CANONICAL_SCANNER_SUPERVISOR_REQUIRED')
+    socket = {'name': 'skill-scanner-socket', 'mountPath': '/run/kodex-skill-scanner'}
+    database = {'name': 'skill-scanner-database', 'mountPath': '/var/lib/clamav', 'readOnly': True}
     volumes = {v['name']:v for v in pod.get('volumes', []) if v['name'] in VOLUMES}
     require(set(volumes) == VOLUMES and volumes['skill-scanner-database'].get('persistentVolumeClaim') == {'claimName':claim,'readOnly':True},
             'CANONICAL_CLAMAV_DATABASE_MOUNT_REQUIRED')
@@ -33,8 +43,13 @@ def validate_scanner(pod, claim='clamav-database'):
         mounts = [m for m in c.get('volumeMounts', []) if m['name'] in VOLUMES]
         require(not mounts or c['name'] in ['control-plane', 'skill-scanner'], 'FOREIGN_CLAMAV_VOLUME_CONSUMER')
         if c['name'] == 'control-plane':
-            require(len(mounts) == 1 and mounts[0]['name'] == 'skill-scanner-socket' and mounts[0]['mountPath'] == '/run/kodex-skill-scanner',
+            require(mounts == [socket] if legacy else len(mounts) == 2 and socket in mounts and database in mounts,
                     'CANONICAL_SCANNER_CLIENT_MOUNT_REQUIRED')
+        if c['name'] == 'skill-scanner' and not legacy:
+            config = {'name': 'skill-scanner-config', 'mountPath': '/etc/kodex-skill-scanner', 'readOnly': True}
+            require(len(mounts) == 4 and len({m['name'] for m in mounts}) == 4 and
+                    socket in mounts and database in mounts and config in mounts,
+                    'CANONICAL_SCANNER_SERVER_MOUNT_REQUIRED')
 
 
 def local_storage(resources):
@@ -83,6 +98,8 @@ def local_storage(resources):
     for container in job['spec']['template']['spec']['containers']:
         if 'env' in container:
             container['env'] = [entry for entry in container['env'] if entry['name'] != 'KODEX_CLAMAV_UI_MIRRORS']
+        if container.get('command') == ['/bin/sh', '/etc/kodex-freshclam/update.sh']:
+            change_env(container, 'KODEX_CLAMAV_BOOTSTRAP', 'true')
     require(not bootstrap_jobs or bootstrap_jobs == [job], 'EXACT_CLAMAV_BOOTSTRAP_REQUIRED')
     if not bootstrap_jobs:resources.append(job)
     return resources

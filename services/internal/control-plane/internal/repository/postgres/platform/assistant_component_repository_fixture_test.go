@@ -33,6 +33,7 @@ func newConfiguredAssistantComponentRepository(t *testing.T, pool *pgxpool.Pool,
 		t.Fatal(err)
 	}
 	pinHistoricalGitHubComponent(t, repository)
+	configureComponentArtifactScanner(t, repository)
 	profile := runtimecontract.ModelProviderConfiguration{Schema: runtimecontract.ModelProviderConfigurationSchema, ManagedBy: "git", SourceRevision: strings.Repeat("a", 40), Engine: "opencode", EngineVersion: runtimecontract.OpenCodeVersion, ToolMode: "managed_mcp", ProviderID: "synthetic", BaseURL: "https://model.example.invalid/v1", AddressCIDRs: []string{"192.0.2.1/32"}, Models: []runtimecontract.ModelProviderModel{{ID: model, ContextWindowTokens: 32768, MaximumOutputTokens: 1024}}}
 	if err := repository.ConfigureModelProvider(profile, model); err != nil {
 		t.Fatal(err)

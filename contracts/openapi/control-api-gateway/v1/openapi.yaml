@@ -15564,6 +15564,8 @@ components:
         imagePullSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
         workspaceInitSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
         modelRequestSeconds: { type: integer, format: int64, minimum: 5, maximum: 604800 }
+        modelFirstDeltaSeconds: { type: integer, format: int64, minimum: 1, maximum: 604800 }
+        modelIdleSeconds: { type: integer, format: int64, minimum: 1, maximum: 604800 }
         toolSeconds: { type: integer, format: int64, minimum: 2, maximum: 60 }
         commandSeconds: { type: integer, format: int64, minimum: 1, maximum: 45 }
         stopSeconds: { type: integer, format: int64, minimum: 1, maximum: 10 }
@@ -15648,6 +15650,8 @@ components:
         imagePullSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
         workspaceInitSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
         modelRequestSeconds: { type: integer, format: int64, minimum: 5, maximum: 604800 }
+        modelFirstDeltaSeconds: { type: integer, format: int64, minimum: 1, maximum: 604800 }
+        modelIdleSeconds: { type: integer, format: int64, minimum: 1, maximum: 604800 }
         toolSeconds: { type: integer, format: int64, minimum: 2, maximum: 60 }
         commandSeconds: { type: integer, format: int64, minimum: 1, maximum: 45 }
         stopSeconds: { type: integer, format: int64, minimum: 1, maximum: 10 }
@@ -20084,6 +20088,8 @@ components:
         durationMs:
           { type: integer, format: int64, minimum: 0, maximum: 604800000 }
         ttftMs: { type: integer, format: int64, minimum: 0, maximum: 604800000 }
+        maxGapMs: { type: integer, format: int64, minimum: 0, maximum: 604800000 }
+        cancelSource: { type: string, enum: [SDK, CONSUMER] }
         usage: { $ref: "#/components/schemas/TokenUsage" }
     ModelMeasurementSource:
       type: string
@@ -20093,7 +20099,7 @@ components:
       enum: [NORMAL, COMPACTION, AUXILIARY]
     ModelMeasurementFailure:
       type: string
-      enum: [AUTH, RATE_LIMIT, SERVER, REQUEST, TIMEOUT, TRANSPORT, STREAM_CLOSED, STREAM_INVALID, PROVIDER_ERROR, UNKNOWN]
+      enum: [AUTH, RATE_LIMIT, SERVER, REQUEST, TIMEOUT, FIRST_DELTA_TIMEOUT, IDLE_TIMEOUT, REQUEST_TIMEOUT, TURN_DEADLINE, TRANSPORT, STREAM_CLOSED, STREAM_INVALID, PROVIDER_ERROR, UNKNOWN]
     ModelMeasurementOutcome:
       type: string
       enum: [COMPLETED, FAILED, CANCELLED]
@@ -26299,6 +26305,14 @@ components:
           maxItems: 16
           items: { type: string, maxLength: 512 }
         unavailable: { type: boolean }
+        scannerStatus: { type: string, enum: [READY, EXPIRING, STALE, FUTURE, UNAVAILABLE] }
+        signatureVersion: { type: string, pattern: "^[0-9]{1,10}$" }
+        signatureTime: { type: string, format: date-time }
+        updaterStatus: { type: string, enum: [UPDATED, CURRENT, STALE, CDN_BLOCKED, FAILED, UNKNOWN] }
+        updateAttempt: { type: string, format: date-time }
+        updateSuccess: { type: string, format: date-time }
+        updateNext: { type: string, format: date-time }
+        downloadedVersion: { type: string, pattern: "^[0-9]{1,10}$" }
     SetArtifactScanningRequest:
       type: object
       additionalProperties: false

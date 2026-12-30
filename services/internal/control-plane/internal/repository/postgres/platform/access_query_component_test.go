@@ -110,6 +110,95 @@ func testPublicAccessQueryScopes(t *testing.T, ctx context.Context, repository *
 		}
 	})
 	project, hidden := createProject("access-query-project"), createProject("access-query-hidden")
+	t.Run("project member role grants one project only", func(t *testing.T) {
+		input := ownerInput
+		input.ExternalActorID = "20000000-0000-4000-8000-000000009332"
+		input.ExternalDisplayName = "Member without projects"
+		if _, err := repository.ResolveProofAuthority(ctx, input); !errors.Is(err, domainerrs.ErrForbidden) {
+			t.Fatalf("unassigned participant: %v", err)
+		}
+		candidates, _, err := service.ListAccessSubjects(ctx, owner, query.Filter{Query: input.ExternalDisplayName, Page: query.Page{Size: 10}}, "USER")
+		if err != nil || len(candidates) != 1 {
+			t.Fatalf("participant lookup: %v", err)
+		}
+		subjectRef := candidates[0].Ref
+		execute := newComponentCommandExecutor(t, ctx, service, "project-member-")
+		execute(command.AddPlatformMembership, owner, "organization", nil, command.PlatformMembershipInput{UserRef: subjectRef, Role: "MEMBER", Active: true})
+		actor := resolvedTestPrincipal(t, ctx, repository, input, "control-api-gateway")
+		checkOverview := func(count int32) {
+			t.Helper()
+			overview, err := service.GetOverview(ctx, actor, "")
+			if err != nil || overview.ProjectCount != count {
+				t.Fatalf("project count: got %d want %d err=%v", overview.ProjectCount, count, err)
+			}
+			assertProjectReadParity(t, ctx, repository, actor, count, project.Ref, hidden.Ref)
+			if _, err := service.GetOverview(ctx, actor, hidden.Ref); !errors.Is(err, domainerrs.ErrNotFound) {
+				t.Fatalf("foreign project overview: %v", err)
+			}
+		}
+		checkOverview(0)
+		roleFilter := query.Filter{Query: "Участник", Aliases: []string{"i18n:SYSTEM_ROLE_MEMBER", "i18n:SYSTEM_ROLE_PROJECT_MEMBER"}, Page: query.Page{Size: 1}}
+		var member entity.AccessRole
+		for {
+			roles, next, err := service.ListAccessRoles(ctx, owner, roleFilter, false)
+			if err != nil || len(roles) != 1 {
+				t.Fatalf("role page: count=%d err=%v", len(roles), err)
+			}
+			role := roles[0]
+			if role.Kind != "SYSTEM" {
+				t.Fatal("project membership role leaked into catalog")
+			}
+			if role.CurrentVersion.Name == "i18n:SYSTEM_ROLE_PROJECT_MEMBER" {
+				if member.Ref != "" || role.CurrentVersion.Revision != 1 || !reflect.DeepEqual(role.CurrentVersion.AllowedScopes, []string{"PROJECT"}) || !reflect.DeepEqual(role.CurrentVersion.PermissionKeys, []string{"project.view"}) {
+					t.Fatal("unexpected project role definition")
+				}
+				member = role
+			}
+			if next == "" {
+				break
+			}
+			if roleFilter.Page.Token >= next {
+				t.Fatal("non-advancing role cursor")
+			}
+			roleFilter.Page.Token = next
+		}
+		if member.Ref == "" {
+			t.Fatal("missing project member role")
+		}
+		scope := entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref}
+		reject := func(key, ref string, target entity.AccessScope, want error) {
+			t.Helper()
+			result, err := service.Execute(ctx, command.Command{Kind: command.CreateAccessBinding, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "project-member-deny-" + key}, Payload: command.AccessBindingInput{SubjectKind: "USER", SubjectRef: subjectRef, RoleVersionRef: ref, Scope: target}})
+			if !errors.Is(err, want) || result.AccessBinding != nil {
+				t.Fatalf("unexpected grant %s: %v", key, err)
+			}
+		}
+		reject("organization", member.CurrentVersion.Ref, entity.AccessScope{Kind: "ORGANIZATION"}, domainerrs.ErrInvalid)
+		for _, ref := range []string{project.Ref, hidden.Ref} {
+			bindings, _, err := service.ListAccessBindings(ctx, owner, query.AccessBindingFilter{ProjectRef: ref, Page: query.Page{Size: 10}})
+			if err != nil || len(bindings) != 1 || bindings[0].PresentationKind != "PROJECT_MEMBERSHIP" {
+				t.Fatalf("membership history: %v", err)
+			}
+			reject(ref, bindings[0].RoleVersion.Ref, scope, domainerrs.ErrNotFound)
+		}
+		custom := createRoleImageAccessRole(t, ctx, service, owner, "project-member-duplicate", "Участник проекта", []string{"project.view"}, []string{"PROJECT"})
+		latest := execute(command.CreateAccessRoleVersion, owner, "update", &custom.Version, command.AccessRoleInput{RoleRef: custom.Ref, Name: "Наблюдатель", PermissionKeys: []string{"project.view"}, AllowedScopes: []string{"PROJECT"}}).AccessRole
+		reject("previous", custom.CurrentVersion.Ref, scope, domainerrs.ErrVersionMismatch)
+		execute(command.ArchiveAccessRole, owner, "archive", &latest.Version, command.AccessRoleInput{RoleRef: latest.Ref})
+		reject("archive", latest.CurrentVersion.Ref, scope, domainerrs.ErrNotFound)
+		checkOverview(0)
+		binding := createRoleImageAccessBinding(t, ctx, service, owner, "project-member-grant", subjectRef, member.CurrentVersion.Ref, scope)
+		checkOverview(1)
+		if _, err := service.GetOverview(ctx, actor, project.Ref); err != nil {
+			t.Fatalf("assigned project overview: %v", err)
+		}
+		execute(command.RevokeAccessBinding, owner, "revoke", &binding.Version, command.AccessBindingInput{BindingRef: binding.Ref})
+		checkOverview(0)
+		t.Run("historical version can only narrow binding conditions", func(t *testing.T) {
+			testHistoricalBindingConditions(t, ctx, service, owner, subjectRef, scope)
+		})
+		checkOverview(0)
+	})
 	candidateInput := platformrepo.ProofPrincipalInput{ExternalActorID: "20000000-0000-4000-8000-000000009330", ExternalTenantID: ownerInput.ExternalTenantID, ExternalDisplayName: "Public query viewer", CallerWorkload: "control-api-gateway", Operation: ownerInput.Operation}
 	if _, err := repository.ResolveProofAuthority(ctx, candidateInput); !errors.Is(err, domainerrs.ErrForbidden) {
 		t.Fatalf("unbound principal accepted: %v", err)
@@ -304,4 +393,62 @@ func testPublicAccessQueryScopes(t *testing.T, ctx context.Context, repository *
 			}
 		}
 	})
+}
+
+// testHistoricalBindingConditions checks edits after publication of a new role revision.
+// Expired grants cannot be revived, active grants can be narrowed, and revocation stays available.
+// testHistoricalBindingConditions проверяет изменение привязок после выпуска новой версии роли.
+// Истёкшие права нельзя вернуть, действующие можно сузить, отзыв остаётся доступен.
+func testHistoricalBindingConditions(t *testing.T, ctx context.Context, service *platformservice.Service, owner value.Principal, subjectRef string, scope entity.AccessScope) {
+	t.Helper()
+	execute := newComponentCommandExecutor(t, ctx, service, "historical-binding-")
+	role := createRoleImageAccessRole(t, ctx, service, owner, "historical-binding-role", "Ограниченный доступ", []string{"run.cancel.own"}, []string{"PROJECT"})
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	start, expired, end := now.Add(-time.Hour), now.Add(-time.Second), now.Add(time.Hour)
+	bind := func(key string, until time.Time) *entity.AccessBinding {
+		t.Helper()
+		return execute(command.CreateAccessBinding, owner, key, nil, command.AccessBindingInput{
+			SubjectKind: "USER", SubjectRef: subjectRef, RoleVersionRef: role.CurrentVersion.Ref, Scope: scope,
+			Conditions: entity.AccessConditions{ValidFrom: &start, ValidUntil: &until, RequireOwner: true},
+		}).AccessBinding
+	}
+	// The validator tolerates one minute of clock skew, so no sleeps or direct database changes are needed.
+	// Проверка допускает минутное расхождение часов, поэтому ожидание и прямая запись в базу не нужны.
+	past := bind("expired", expired)
+	active := bind("active", end)
+	latest := execute(command.CreateAccessRoleVersion, owner, "revision", &role.Version, command.AccessRoleInput{
+		RoleRef: role.Ref, Name: "Новая версия", PermissionKeys: []string{"run.cancel.own"}, AllowedScopes: []string{"PROJECT"},
+	}).AccessRole
+	deny := func(key string, binding *entity.AccessBinding, conditions entity.AccessConditions) {
+		t.Helper()
+		result, err := service.Execute(ctx, command.Command{Kind: command.ChangeAccessBinding, Principal: owner,
+			Mutation: value.Mutation{ExpectedVersion: &binding.Version, IdempotencyKey: "historical-binding-deny-" + key},
+			Payload:  command.AccessBindingInput{BindingRef: binding.Ref, RoleVersionRef: role.CurrentVersion.Ref, Scope: scope, Conditions: conditions},
+		})
+		if !errors.Is(err, domainerrs.ErrVersionMismatch) || result.AccessBinding != nil {
+			t.Fatalf("widened historical grant %s: %v", key, err)
+		}
+	}
+	deny("remove-expiry", past, entity.AccessConditions{ValidFrom: &start, RequireOwner: true})
+	deny("extend-expiry", past, entity.AccessConditions{ValidFrom: &start, ValidUntil: &end, RequireOwner: true})
+	deny("remove-start", active, entity.AccessConditions{ValidUntil: &end, RequireOwner: true})
+	deny("remove-owner", active, entity.AccessConditions{ValidFrom: &start, ValidUntil: &end})
+	narrowFrom, narrowUntil := now.Add(-time.Minute), now.Add(time.Minute)
+	narrowed := execute(command.ChangeAccessBinding, owner, "narrow", &active.Version, command.AccessBindingInput{
+		BindingRef: active.Ref, RoleVersionRef: role.CurrentVersion.Ref, Scope: scope,
+		Conditions: entity.AccessConditions{ValidFrom: &narrowFrom, ValidUntil: &narrowUntil, RequireOwner: true},
+	}).AccessBinding
+	if narrowed.Version != active.Version+1 || narrowed.RoleVersion.Ref != role.CurrentVersion.Ref ||
+		!narrowed.Conditions.RequireOwner || narrowed.Conditions.ValidFrom == nil || !narrowed.Conditions.ValidFrom.Equal(narrowFrom) ||
+		narrowed.Conditions.ValidUntil == nil || !narrowed.Conditions.ValidUntil.Equal(narrowUntil) {
+		t.Fatal("narrow edit changed pin or conditions")
+	}
+	execute(command.RevokeAccessBinding, owner, "revoke", &narrowed.Version, command.AccessBindingInput{BindingRef: narrowed.Ref})
+	renewed := execute(command.ChangeAccessBinding, owner, "renew", &past.Version, command.AccessBindingInput{
+		BindingRef: past.Ref, RoleVersionRef: latest.CurrentVersion.Ref, Scope: scope,
+	}).AccessBinding
+	if renewed.RoleVersion.Ref != latest.CurrentVersion.Ref || renewed.Conditions.ValidUntil != nil {
+		t.Fatal("explicit renewal did not use latest revision")
+	}
+	execute(command.RevokeAccessBinding, owner, "revoke-renewal", &renewed.Version, command.AccessBindingInput{BindingRef: renewed.Ref})
 }

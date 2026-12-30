@@ -12,7 +12,6 @@ import (
 	"io"
 	"net"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -94,6 +93,16 @@ func readReply(connection net.Conn) (string, error) {
 // version требует ответ ClamAV с framing, положительной database revision и датой не старше
 // семи дней и не более суток в будущем; принятый ответ закрепляет обе проверки вокруг scan.
 func (client *Client) version(ctx context.Context) (string, error) {
+	reply, status := client.inspect(ctx)
+	if status.ScannerStatus != "READY" && status.ScannerStatus != "EXPIRING" {
+		return "", errProtocol
+	}
+	return reply, nil
+}
+
+// readVersion returns the private protocol response only to the local parser.
+// readVersion передаёт исходный ответ протокола только локальному анализатору.
+func (client *Client) readVersion(ctx context.Context) (string, error) {
 	connection, closeConnection, err := client.connect(ctx)
 	if err != nil {
 		return "", err
@@ -104,17 +113,6 @@ func (client *Client) version(ctx context.Context) (string, error) {
 	}
 	reply, err := readReply(connection)
 	if err != nil || !strings.HasPrefix(reply, "ClamAV ") {
-		return "", errProtocol
-	}
-	parts := strings.SplitN(reply, "/", 3)
-	if len(parts) != 3 || parts[1] == "" {
-		return "", errProtocol
-	}
-	if revision, err := strconv.ParseUint(parts[1], 10, 64); err != nil || revision == 0 {
-		return "", errProtocol
-	}
-	date, err := time.Parse("Mon Jan _2 15:04:05 2006", parts[2])
-	if err != nil || time.Since(date) > 7*24*time.Hour || time.Until(date) > 24*time.Hour {
 		return "", errProtocol
 	}
 	return reply, nil

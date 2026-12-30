@@ -277,6 +277,9 @@ func (repository *Repository) PreviewExecutionFile(ctx context.Context, principa
 		if !executionPreviewMediaType(content.file.MediaType) || maximum < 1 || maximum > 16384 {
 			return result, 0, errs.ErrInvalid
 		}
+		if err := repository.requireArtifactScanner(ctx); err != nil {
+			return result, 0, err
+		}
 		object, err := repository.objects.Get(ctx, content.key, content.version)
 		if err != nil {
 			return result, 0, mapObjectStorageError(err)

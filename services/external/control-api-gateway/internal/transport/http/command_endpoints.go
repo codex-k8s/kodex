@@ -872,20 +872,20 @@ func (server *Server) uploadArtifact(w http.ResponseWriter, r *http.Request, upl
 		return
 	}
 	if err = stream.Send(&controlplanev1.UploadArtifactRequest{Part: &controlplanev1.UploadArtifactRequest_Metadata{Metadata: &controlplanev1.UploadArtifactMetadata{Mutation: m, ProjectRef: upload.projectRef, RunRef: upload.runRef, FolderPath: upload.folderPath, FileName: upload.fileName, MediaType: r.Header.Get("Content-Type"), SizeBytes: r.ContentLength}}}); err != nil {
-		writeRPCProblem(w, err)
+		writeRPCProblem(w, uploadSendError(err, stream.CloseAndRecv))
 		return
 	}
 	received, sha256Digest, err := forwardArtifactBody(r.Body, r.ContentLength, func(chunk []byte) error {
 		return stream.Send(&controlplanev1.UploadArtifactRequest{Part: &controlplanev1.UploadArtifactRequest_Chunk{Chunk: chunk}})
 	})
-	if writeArtifactUploadError(w, err) {
+	if writeArtifactUploadError(w, uploadSendError(err, stream.CloseAndRecv)) {
 		return
 	}
 	if err := stream.Send(&controlplanev1.UploadArtifactRequest{Part: &controlplanev1.UploadArtifactRequest_Commit{Commit: &controlplanev1.UploadArtifactCommit{
 		SizeBytes: received,
 		Sha256:    sha256Digest,
 	}}}); err != nil {
-		writeRPCProblem(w, err)
+		writeRPCProblem(w, uploadSendError(err, stream.CloseAndRecv))
 		return
 	}
 	response, err := stream.CloseAndRecv()
@@ -921,6 +921,17 @@ func (client organizationArtifactUploadClient) CloseAndRecv() (*controlplanev1.U
 		return nil, err
 	}
 	return &controlplanev1.UploadArtifactResponse{Artifact: response.GetArtifact()}, nil
+}
+
+// uploadSendError collects the actual server refusal when a client-stream Send sees an early EOF.
+// uploadSendError получает причину отказа сервера, если Send клиентского потока досрочно вернул EOF.
+func uploadSendError[T any](err error, receive func() (T, error)) error {
+	if errors.Is(err, io.EOF) {
+		if _, reason := receive(); reason != nil {
+			return reason
+		}
+	}
+	return err
 }
 
 // writeArtifactUploadError preserves upload failure precedence: length mismatch, body-read sentinel, then the existing closed RPC problem mapper. It returns false and performs no write for nil; true means an error response was attempted, not delivered or rolled back. Avatar and artifact streams retain their own commit/close lifecycle.

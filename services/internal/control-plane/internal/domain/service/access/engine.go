@@ -157,6 +157,11 @@ func ValidateRole(input command.AccessRoleInput) error {
 // и временным условиям. RequireOwner требует хотя бы одного поддерживающего
 // разрешения; существование субъекта, владение ролью и авторизация проверяются снаружи.
 func ValidateBinding(input command.AccessBindingInput, role entity.AccessRoleVersion, now time.Time) error {
+	if err := ValidateRole(command.AccessRoleInput{
+		Name: role.Name, PermissionKeys: role.PermissionKeys, AllowedScopes: role.AllowedScopes,
+	}); err != nil {
+		return err
+	}
 	if !knownSubjectKind(input.SubjectKind) || strings.TrimSpace(input.SubjectRef) == "" || strings.TrimSpace(input.RoleVersionRef) == "" ||
 		!contains(role.AllowedScopes, input.Scope.Kind) || ValidateScope(input.Scope) != nil || ValidateConditions(input.Conditions, now) != nil {
 		return errors.New("access binding is invalid")

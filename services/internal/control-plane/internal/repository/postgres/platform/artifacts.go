@@ -22,6 +22,37 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// CheckUploadStream rejects new streams before spooling. An existing receipt permits only
+// digest verification. The final transaction still checks the exact intent and current access.
+// CheckUploadStream отказывает до записи нового потока на диск. Найденная квитанция позволяет
+// лишь сверить дайджест. Итоговая транзакция проверяет точный запрос и действующие права.
+func (repository *Repository) CheckUploadStream(ctx context.Context, principal value.Principal, key string, avatar bool) error {
+	operation := "artifact.upload"
+	check := repository.requireArtifactScanner
+	if avatar {
+		operation = "agent.avatar.upload"
+		check = repository.requireLoadedScanner
+	}
+	if err := check(ctx); err == nil {
+		return nil
+	}
+	current, err := repository.resolveScope(ctx, principal)
+	if err != nil {
+		return err
+	}
+	var digest string
+	var payload []byte
+	err = repository.pool.QueryRow(ctx, queryArtifactsUploadartifactSelectIdempotencyReceiptsOrganizationIdActorIdOperation,
+		current.organizationID, current.actorID, operation, key).Scan(&digest, &payload)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errs.ErrArtifactScannerUnavailable
+	}
+	if err != nil {
+		return errs.ErrUnavailable
+	}
+	return nil
+}
+
 // UploadArtifact scans and stores one authorized upload outside its owner transaction, then binds
 // the exact object version to the artifact/receipt; an unknown COMMIT preserves the version on error.
 // UploadArtifact проверяет и сохраняет одну разрешённую загрузку вне owner transaction, затем связывает

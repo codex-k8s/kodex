@@ -5,12 +5,15 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	port "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	serviceplatform "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/workflow"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
@@ -194,4 +197,58 @@ func TestWorkflowMetadataDraftComponent(t *testing.T) {
 	if counts("archive-empty") != archiveCounts {
 		t.Fatal("closed terminal archive replay or read changed owner state")
 	}
+
+	t.Run("assistant-bounded-graph", func(t *testing.T) {
+		// Шесть последовательных этапов без внешней публикации и запуска.
+		params := assistantServerWorkflowFixture(t)
+		params["projectRef"], params["coordinatorAgentRef"] = project.Ref, coordinator.Ref
+		steps := make([]any, 6)
+		for index := range steps {
+			step := assistantServerWorkflowFixture(t)["steps"].([]any)[0].(map[string]any)
+			step["key"], step["agentRef"], step["purpose"] = fmt.Sprintf("step%d", index), coordinator.Ref, strings.Repeat("я", 600)
+			if index > 0 {
+				step["dependsOn"] = []any{fmt.Sprintf("step%d", index-1)}
+			}
+			steps[index] = step
+		}
+		params["steps"] = steps
+		parsed, err := assistantWorkflow(params)
+		if err != nil || parsed.Draft == nil {
+			t.Fatal("parse compact six-step graph", err)
+		}
+		remaining := workflow.MaximumServerTextBytes - workflow.ServerTextBytes(*parsed.Draft)
+		if remaining < 1 {
+			t.Fatal("invalid budget fixture")
+		}
+		params["purpose"] = parsed.Purpose + strings.Repeat("x", remaining)
+		bounded, err := assistantWorkflow(params)
+		if err != nil || bounded.Draft == nil || workflow.ServerTextBytes(*bounded.Draft) != 8192 {
+			t.Fatal("parse exact six-step budget", err)
+		}
+		params["purpose"] = bounded.Purpose + "x"
+		if _, err := assistantWorkflow(params); !errors.Is(err, errs.ErrInvalid) || errs.AssistantPlanField(err) != "WORKFLOW_TEXT_BUDGET" {
+			t.Fatal("missing budget diagnostic", err)
+		}
+		reject := func(kind command.Kind, key string, version *int64, input command.WorkflowInput) {
+			t.Helper()
+			invalid := *input.Draft
+			invalid.Steps = append([]entity.WorkflowStep(nil), invalid.Steps...)
+			invalid.Steps[0].RequiredCapabilityKeys = []string{"github.pull_request.review.list", "github.pull_request.review.list"}
+			input.Draft = &invalid
+			before := counts(key)
+			if _, err := mutate(owner, kind, key, version, input); !errors.Is(err, errs.ErrInvalid) || counts(key) != before {
+				t.Fatal("duplicate capability changed workflow, receipt, audit, event or run", err)
+			}
+		}
+		reject(command.CreateWorkflow, "duplicate-create", nil, bounded)
+		saved := execute(command.CreateWorkflow, "bounded-create", nil, bounded).Workflow
+		if saved == nil || saved.Draft == nil {
+			t.Fatal("missing bounded draft")
+		}
+		reject(command.UpdateWorkflow, "duplicate-update", &saved.Version, command.WorkflowInput{Ref: saved.Ref, Draft: saved.Draft})
+		read, err := service.GetWorkflow(ctx, owner, saved.Ref)
+		if err != nil || read.Draft == nil || len(read.Draft.Steps) != 6 || read.Version != saved.Version || workflow.ServerTextBytes(*read.Draft) != 8192 || len(read.Draft.Steps[0].RequiredCapabilityKeys) != 0 {
+			t.Fatal("bounded workflow changed after rejection", err)
+		}
+	})
 }

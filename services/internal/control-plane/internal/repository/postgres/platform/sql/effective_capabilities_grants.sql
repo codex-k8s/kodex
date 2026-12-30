@@ -2,7 +2,7 @@
 SELECT grant_row.ref,grant_row.version,grant_row.capability_key,
  connection.ref,connection.version,connection.definition_key,
  connection.definition_version,connection.definition_digest,connection.name,
- grant_row.enabled AND connection.enabled AND (
+ connection.enabled AND (
    (connection.credential_policy='PROJECT_SHARED' AND connection.state='CONNECTED') OR
    (connection.credential_policy='INITIATOR_REQUIRED' AND control_plane.integration_connection_configuration_ready(connection.id))
  )
@@ -19,6 +19,6 @@ JOIN control_plane.integration_connections connection ON connection.id=grant_row
  AND connection.organization_id=grant_row.organization_id
 JOIN control_plane.integration_definitions definition ON definition.stable_key=connection.definition_key
 WHERE grant_row.organization_id=$1::uuid AND grant_row.target_kind='AGENT'
- AND grant_row.target_ref=$2
+ AND grant_row.target_ref=$2 AND grant_row.enabled
 ORDER BY connection.ref,grant_row.capability_key,grant_row.ref
 LIMIT 4097;

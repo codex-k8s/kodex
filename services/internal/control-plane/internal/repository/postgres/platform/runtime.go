@@ -83,6 +83,9 @@ func (repository *Repository) ReadExecutionArtifact(ctx context.Context, princip
 		item.SizeBytes < 0 || item.SizeBytes > platformrepo.MaximumArtifactBytes {
 		return platformrepo.ArtifactDownload{}, errs.ErrConflict
 	}
+	if err := repository.requireArtifactScanner(dbctx); err != nil {
+		return platformrepo.ArtifactDownload{}, err
+	}
 	object, err := repository.objects.Get(ctx, objectKey, objectVersion)
 	if err != nil {
 		return platformrepo.ArtifactDownload{}, mapObjectStorageError(err)
@@ -280,6 +283,11 @@ func (repository *Repository) recordRunToolCall(ctx context.Context, tx pgx.Tx, 
 			return commandOutcome{}, err
 		}
 	}
+	if payload.State == "RUNNING" && payload.Tool != runtimecontract.WorkspacePolicyTool && runtimeToolNeedsScanner(payload.Tool) {
+		if err := repository.requireArtifactScanner(ctx); err != nil {
+			return commandOutcome{}, err
+		}
+	}
 	previous, err := latestRuntimeActivity(ctx, tx, scope, lease, "TOOL", payload.CallRef)
 	if err != nil {
 		return commandOutcome{}, err
@@ -455,6 +463,8 @@ func toolCapabilityMatches(tool, capability string, integration, configurationAs
 // и Secret descriptors являются внутренними candidate data, не источниками permission или secret
 // values; до claim output выполняются свежие eligibility и materialization.
 type claimableExecution struct {
+	currentPreparation                 bool
+	scannerPosition                    scannerClaimPosition
 	schedulingFits, schedulingPossible bool
 	preparationFits, schedulingBlocked bool
 	schedulingSummary                  string
@@ -615,9 +625,13 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 	if payload.SchedulingCapacity != nil {
 		queryLimit = 16
 	}
+	previous, after := repository.scannerClaimStart(ctx, scope.organizationID, payload.SchedulingCapacity != nil)
+	scannerUnavailable := after.nodeID != ""
 	rows, err := tx.Query(ctx, queryRuntimeClaimExecutionSelectClaimableAgentExecutions,
 		scope.organizationID, queryLimit, repository.roleImages.RoleRuntimeContractRevision,
-		repository.roleImages.RoleRuntimeContractSHA256, repository.roleImages.WorkspaceStorageProfile, capacityJSON, repository.roleImages.DefaultImageDigest)
+		repository.roleImages.RoleRuntimeContractSHA256, repository.roleImages.WorkspaceStorageProfile, capacityJSON, repository.roleImages.DefaultImageDigest,
+		after.nodeID, after.through, after.priority, after.fitTime, after.ordinary, after.createdAt,
+		payload.PreviousImagePreparationRef, payload.WorkloadInstance)
 	if err != nil {
 		return commandOutcome{}, fmt.Errorf("select claimable executions: %v: %w", err, errs.ErrUnavailable)
 	}
@@ -657,7 +671,9 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			&candidate.rawEnvironmentValues, &candidate.rawSecretProjections, &candidate.rawEnvironmentTools,
 			&candidate.managedWorkspace, &candidate.rawResourcePolicy, &candidate.rawVolumePolicy, &candidate.rawNetworkPolicy, &candidate.rawKubernetesAccessProfile,
 			&candidate.resourcesDigest, &candidate.volumesDigest, &candidate.networkDigest, &candidate.rbacDigest,
-			&candidate.schedulingFits, &candidate.schedulingPossible, &candidate.schedulingSummary, &candidate.preparationFits, &candidate.schedulingBlocked, &candidate.workMessagePump); err != nil {
+			&candidate.schedulingFits, &candidate.schedulingPossible, &candidate.schedulingSummary, &candidate.preparationFits, &candidate.schedulingBlocked, &candidate.workMessagePump,
+			&candidate.scannerPosition.priority, &candidate.scannerPosition.fitTime, &candidate.scannerPosition.ordinary,
+			&candidate.scannerPosition.createdAt, &candidate.scannerPosition.through, &candidate.currentPreparation); err != nil {
 			return commandOutcome{}, fmt.Errorf("scan claimable execution: %v: %w", err, errs.ErrUnavailable)
 		}
 		claimable = append(claimable, candidate)
@@ -699,10 +715,12 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		}
 	}
 	claimedRoots := make(map[string]string)
+	inspected := 0
 	for _, candidate := range claimable {
 		if len(items) >= int(payload.Limit) || prepared != nil {
 			break
 		}
+		inspected++
 		if failedRoots[candidate.rootRunID] {
 			continue
 		}
@@ -1153,6 +1171,15 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			instructions = materializedPrompt.Prompt
 			capabilities = materializedPrompt.EffectiveCapabilities
 			integrationGrants = filterIntegrationGrants(integrationGrants, capabilities)
+			if inputAttachmentSetRef != "" || len(attachmentSets) > 0 || len(artifacts) > 0 ||
+				runtimeNeedsScanner(environmentPolicy, len(environmentTools), candidate.capabilities, capabilities, integrationGrants) {
+				if scannerUnavailable {
+					return commandOutcome{}, errs.ErrArtifactScannerUnavailable
+				}
+				if err := repository.requireArtifactScanner(ctx); err != nil {
+					return commandOutcome{}, err
+				}
+			}
 			legacyRework, err := isLegacyReworkNodeTx(ctx, tx, scope, nodeID)
 			if err != nil {
 				return commandOutcome{}, err
@@ -1484,6 +1511,10 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		if err := candidateTx.Rollback(ctx); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}
+		if errors.Is(candidateErr, errs.ErrArtifactScannerUnavailable) {
+			scannerUnavailable = true
+			continue
+		}
 		if errors.Is(candidateErr, errManagedMCPHealthPending) || runtimeSessionEffectsPending(candidateErr) {
 			continue
 		}
@@ -1535,6 +1566,26 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		}).Scan(&result.PreviousImagePreparationRetired); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}
+	}
+	// Advance past inspected rows only. A shorter exhausted page wraps, and a concurrent poll
+	// cannot move a newer search position backwards. All claims still require the owner transaction.
+	// Продвигаемся только за рассмотренные строки. Исчерпанная короткая страница завершает проход.
+	// Параллельный опрос не сдвигает новую позицию назад. Все выдачи требуют транзакции владельца.
+	// A direct reply to an outstanding preparation does not consume any rows from the scan.
+	// Адресный ответ по текущей подготовке не расходует строки очередной страницы.
+	if repository.scannerClaim != nil && (len(claimable) == 0 || !claimable[0].currentPreparation) {
+		var next *scannerClaimPosition
+		if scannerUnavailable && inspected > 0 && (inspected < len(claimable) || inspected == int(queryLimit)) {
+			last := &claimable[inspected-1]
+			position := last.scannerPosition
+			position.organizationID, position.nodeID = scope.organizationID, last.nodeID
+			position.withCapacity = payload.SchedulingCapacity != nil
+			if after.nodeID == "" {
+				position.through = nil
+			}
+			next = &position
+		}
+		repository.scannerClaim.CompareAndSwap(previous, next)
 	}
 	return commandOutcome{result: result, projectID: firstProjectID, projectRef: firstProjectRef, resourceKind: "RUNTIME_CLAIM",
 		resourceRef: firstRunRef, summary: "i18n:RUNTIME_WORK_CLAIMS_MATERIALIZED",
@@ -2614,10 +2665,14 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 		}).Scan(&gateID); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}
-		if textReview == nil {
-			if err := repository.enqueueGateInteractionDeliveries(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), gateID); err != nil {
-				return commandOutcome{}, err
-			}
+		enqueue := repository.enqueueGateInteractionDeliveries
+		if textReview != nil {
+			// A subscribed status and protected run link carry neither proposal text nor decision authority.
+			// Статус и защищённая ссылка по подписке не содержат текста предложения и не дают права на решение.
+			enqueue = repository.enqueueTelegramDeliveryTx
+		}
+		if err := enqueue(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), gateID); err != nil {
+			return commandOutcome{}, err
 		}
 		if _, err := tx.Exec(ctx, queryRuntimeCompleteexecutionUpdateRunsStateVersionUpdatedAt, lease["rootRunID"]); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
@@ -2882,6 +2937,9 @@ func (repository *Repository) delegateExecution(ctx context.Context, tx pgx.Tx, 
 	var agentID, agentName, role string
 	if err := tx.QueryRow(ctx, queryRuntimeDelegateexecutionSelectAgentsOrganizationIdProjectIdRef, scope.organizationID, lease["projectID"], payload.TargetAgentRef).Scan(&agentID, &agentName, &role); err != nil {
 		return commandOutcome{}, errs.ErrNotFound
+	}
+	if err := repository.requireArtifactScanner(ctx); err != nil {
+		return commandOutcome{}, err
 	}
 	childRef, _ := newRef("run")
 	var initiatorID, parentRunID string

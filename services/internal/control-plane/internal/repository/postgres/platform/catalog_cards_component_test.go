@@ -124,6 +124,15 @@ func testCatalogCardProjections(t *testing.T, ctx context.Context, repository *R
 	if err != nil || len(hiddenList) != 1 || !reflect.DeepEqual(hiddenList[0], hidden) {
 		t.Fatalf("hidden project catalog parity: %v", err)
 	}
+	execute(command.ChangeAgentGrant, "revoke-last", command.AgentBindingInput{AgentRef: second.Ref, BindingRef: "grant_card_projection", Enabled: false}, &second.Version)
+	revoked, err := service.GetProject(ctx, owner, project.Ref)
+	if err != nil || revoked.IntegrationState != "NONE" {
+		t.Fatalf("last grant revoked: state=%s err=%v", revoked.IntegrationState, err)
+	}
+	projects, _, _, err = service.ListProjects(ctx, owner, query.Filter{Query: project.Name})
+	if err != nil || len(projects) != 1 || !reflect.DeepEqual(projects[0], revoked) {
+		t.Fatalf("revoked grant project catalog parity: %v", err)
+	}
 	actor, err := repository.ResolvePrincipal(ctx, reader)
 	if err != nil {
 		t.Fatal(err)

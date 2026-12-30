@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: Доменные события web-first control-plane
-  version: 2.1.0
+  version: 2.2.0
   description: |
     Авторитетные безопасные факты универсального control-plane. События
     фиксируются с бизнес-состоянием в одной PostgreSQL-транзакции, публикуются
@@ -285,6 +285,7 @@ components:
             - PROJECT_METADATA_CHANGED
             - AGENT_CHANGED
             - AGENT_RUNTIME_CHANGED
+            - AGENT_INSTRUCTIONS_DRAFT_CHANGED
             - ARTIFACT_CHANGED
             - INSTRUCTIONS_PUBLISHED
             - WORKFLOW_CHANGED

@@ -5,14 +5,18 @@ package generated
 type ModelMeasurementFailure string
 
 const (
-	ModelMeasurementFailureAuth          ModelMeasurementFailure = "AUTH"
-	ModelMeasurementFailureRateLimit     ModelMeasurementFailure = "RATE_LIMIT"
-	ModelMeasurementFailureServer        ModelMeasurementFailure = "SERVER"
-	ModelMeasurementFailureRequest       ModelMeasurementFailure = "REQUEST"
-	ModelMeasurementFailureTimeout       ModelMeasurementFailure = "TIMEOUT"
-	ModelMeasurementFailureTransport     ModelMeasurementFailure = "TRANSPORT"
-	ModelMeasurementFailureStreamClosed  ModelMeasurementFailure = "STREAM_CLOSED"
-	ModelMeasurementFailureStreamInvalid ModelMeasurementFailure = "STREAM_INVALID"
-	ModelMeasurementFailureProviderError ModelMeasurementFailure = "PROVIDER_ERROR"
-	ModelMeasurementFailureUnknown       ModelMeasurementFailure = "UNKNOWN"
+	ModelMeasurementFailureAuth              ModelMeasurementFailure = "AUTH"
+	ModelMeasurementFailureRateLimit         ModelMeasurementFailure = "RATE_LIMIT"
+	ModelMeasurementFailureServer            ModelMeasurementFailure = "SERVER"
+	ModelMeasurementFailureRequest           ModelMeasurementFailure = "REQUEST"
+	ModelMeasurementFailureTimeout           ModelMeasurementFailure = "TIMEOUT"
+	ModelMeasurementFailureFirstDeltaTimeout ModelMeasurementFailure = "FIRST_DELTA_TIMEOUT"
+	ModelMeasurementFailureIdleTimeout       ModelMeasurementFailure = "IDLE_TIMEOUT"
+	ModelMeasurementFailureRequestTimeout    ModelMeasurementFailure = "REQUEST_TIMEOUT"
+	ModelMeasurementFailureTurnDeadline      ModelMeasurementFailure = "TURN_DEADLINE"
+	ModelMeasurementFailureTransport         ModelMeasurementFailure = "TRANSPORT"
+	ModelMeasurementFailureStreamClosed      ModelMeasurementFailure = "STREAM_CLOSED"
+	ModelMeasurementFailureStreamInvalid     ModelMeasurementFailure = "STREAM_INVALID"
+	ModelMeasurementFailureProviderError     ModelMeasurementFailure = "PROVIDER_ERROR"
+	ModelMeasurementFailureUnknown           ModelMeasurementFailure = "UNKNOWN"
 )

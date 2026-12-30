@@ -132,6 +132,16 @@ func validRepositoryPath(value string, allowEmpty bool) bool {
 // githubCatalogPage применяет ограниченный повтор чтения, проверяет количество и NextPage ответа и нормализует nil-срез SDK до общей проекции.
 // Принимается только точная следующая страница в пределах 10000; выбор данных провайдера и вышестоящая область репозитория и capability не меняются.
 func githubCatalogPage[T any](ctx context.Context, capability integrationpackage.Capability, request Request, limit, page int, call func() ([]T, *github.Response, error)) (Result, error) {
+	items, next, err := githubReadPage(ctx, capability, limit, page, call)
+	if err != nil {
+		return Result{}, err
+	}
+	return catalogPageProjection(request, page, items, next)
+}
+
+// githubReadPage checks provider pagination before ordinary and review-specific projections.
+// githubReadPage проверяет разбивку на страницы до обычной проекции и выдачи рецензий.
+func githubReadPage[T any](ctx context.Context, capability integrationpackage.Capability, limit, page int, call func() ([]T, *github.Response, error)) ([]T, int, error) {
 	next := 0
 	items, err := githubRead(ctx, capability, func() ([]T, *github.Response, error) {
 		items, response, err := call()
@@ -141,15 +151,15 @@ func githubCatalogPage[T any](ctx context.Context, capability integrationpackage
 		return items, response, err
 	})
 	if err != nil {
-		return Result{}, err
+		return nil, 0, err
 	}
 	if len(items) > limit || next != 0 && (next != page+1 || next > 10000) {
-		return Result{}, &SafeError{Code: "INTEGRATION_RESPONSE_INVALID"}
+		return nil, 0, &SafeError{Code: "INTEGRATION_RESPONSE_INVALID"}
 	}
 	if items == nil {
 		items = []T{}
 	}
-	return catalogPageProjection(request, page, items, next)
+	return items, next, nil
 }
 
 // executeGitHubCatalog dispatches pinned-repository content, branch and commit operations, delegating directory/content and collaboration paths explicitly.

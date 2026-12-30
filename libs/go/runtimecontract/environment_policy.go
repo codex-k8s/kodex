@@ -106,6 +106,8 @@ type RuntimeResourcePolicy struct {
 	ImagePullSeconds           *int64                       `json:"image_pull_seconds,omitempty"`
 	WorkspaceInitSeconds       *int64                       `json:"workspace_init_seconds,omitempty"`
 	ModelRequestSeconds        *int64                       `json:"model_request_seconds,omitempty"`
+	ModelFirstDeltaSeconds     *int64                       `json:"model_first_delta_seconds,omitempty"`
+	ModelIdleSeconds           *int64                       `json:"model_idle_seconds,omitempty"`
 	ToolSeconds                *int64                       `json:"tool_seconds,omitempty"`
 	CommandSeconds             *int64                       `json:"command_seconds,omitempty"`
 	StopSeconds                *int64                       `json:"stop_seconds,omitempty"`
@@ -271,6 +273,8 @@ func NormalizeRuntimeEnvironmentPolicy(input RuntimeEnvironmentPolicy) (RuntimeE
 		&input.Resources.ImagePullSeconds,
 		&input.Resources.WorkspaceInitSeconds,
 		&input.Resources.ModelRequestSeconds,
+		&input.Resources.ModelFirstDeltaSeconds,
+		&input.Resources.ModelIdleSeconds,
 		&input.Resources.ToolSeconds,
 		&input.Resources.CommandSeconds,
 		&input.Resources.StopSeconds,

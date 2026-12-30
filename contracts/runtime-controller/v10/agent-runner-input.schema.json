@@ -2493,6 +2493,8 @@
         "image_pull_seconds": { "type": "integer", "minimum": 5, "maximum": 300 },
         "workspace_init_seconds": { "type": "integer", "minimum": 5, "maximum": 300 },
         "model_request_seconds": { "type": "integer", "minimum": 5, "maximum": 604800 },
+        "model_first_delta_seconds": { "type": "integer", "minimum": 1, "maximum": 604800 },
+        "model_idle_seconds": { "type": "integer", "minimum": 1, "maximum": 604800 },
         "tool_seconds": { "type": "integer", "minimum": 2, "maximum": 60 },
         "command_seconds": { "type": "integer", "minimum": 1, "maximum": 45 },
         "stop_seconds": { "type": "integer", "minimum": 1, "maximum": 10 },

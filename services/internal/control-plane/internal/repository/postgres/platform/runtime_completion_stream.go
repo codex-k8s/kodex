@@ -70,6 +70,13 @@ func (repository *Repository) receiveCompletion(ctx context.Context, current sco
 			}
 			continue
 		}
+		// Admission covers the first file. Never start another one on that earlier observation.
+		// Первый файл проверен при допуске. До приёма следующего заново проверяем готовность.
+		if i > 0 {
+			if err := repository.requireArtifactScanner(ctx); err != nil {
+				return nil, err
+			}
+		}
 		prepared, receipt, err := repository.stageCompletionFile(ctx, current, stringMap(lease, "projectRef"), payload.Stream, i, a)
 		switch err {
 		case errResultBlocked:

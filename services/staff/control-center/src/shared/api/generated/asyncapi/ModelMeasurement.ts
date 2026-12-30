@@ -16,5 +16,7 @@ export interface ModelMeasurement {
   completeness: ModelMeasurementCompleteness;
   durationMs?: number;
   ttftMs?: number;
+  maxGapMs?: number;
+  cancelSource?: string;
   usage?: TokenUsage;
 }

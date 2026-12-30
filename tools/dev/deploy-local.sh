@@ -1008,7 +1008,9 @@ bootstrap_clamav_database() {
       "metadata":($job.metadata // {}),
       "spec":$job.spec
     } |
-    .metadata.namespace = "kodex-system"
+    .metadata.namespace = "kodex-system" |
+    (.spec.template.spec.containers[] | select(.command[1] == "/etc/kodex-freshclam/update.sh")).env +=
+      [{"name":"KODEX_CLAMAV_BOOTSTRAP","value":"true"}]
   ' "$render" >"$output"
   [[ -s "$output" ]] || fail 'ClamAV bootstrap Job source is absent'
   digest=$(sha256sum "$output" | awk '{print $1}')

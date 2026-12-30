@@ -86,6 +86,20 @@ func TestWorkflowNativeCommentEvidence(t *testing.T) {
 	if reason != "" || result.Verdict != "CHANGES_REQUIRED" || result.Digest != proof.Digest || result.ReceiptRef != declaration.ReceiptRef {
 		t.Fatal("negative native facts lost", reason)
 	}
+	linked := proof
+	linked.Summary = strings.TrimSuffix(proof.Summary, "}") + `,"url":"https://github.com/owner/repo/pull/42#pullrequestreview-123"}`
+	linked.Digest = workflowResultSHA([]byte(linked.Summary))
+	if result, reason := acceptWorkflowCommentResult(req, declaration, linked, workflowEvidenceSubjectFixture()); reason != "" || result.Digest != linked.Digest {
+		t.Fatal("linked review receipt rejected", reason)
+	}
+	for _, value := range []string{`"https://github.com/owner/other/pull/42#pullrequestreview-123"`, `"https://github.com/owner/repo/pull/42#pullrequestreview-124"`, `"https://github.com/owner/repo/pull/43#pullrequestreview-123"`, `" "`, `null`} {
+		changed := proof
+		changed.Summary = strings.TrimSuffix(proof.Summary, "}") + `,"url":` + value + "}"
+		changed.Digest = workflowResultSHA([]byte(changed.Summary))
+		if _, reason := acceptWorkflowCommentResult(req, declaration, changed, workflowEvidenceSubjectFixture()); reason != workflowReceiptInvalid {
+			t.Fatal("invalid review link accepted")
+		}
+	}
 	for _, mutate := range []func(*workflowIntegrationResult){
 		func(v *workflowIntegrationResult) { v.Operation = "github.pull_request.review.read" },
 		func(v *workflowIntegrationResult) { v.ProviderRef = "github-review:124" },

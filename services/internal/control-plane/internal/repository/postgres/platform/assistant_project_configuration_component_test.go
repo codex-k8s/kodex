@@ -240,7 +240,7 @@ func testAssistantProjectConfiguration(t *testing.T, ctx context.Context, r *Rep
 	if err != nil || instructionTarget.DraftInstructions == nil || instructionTarget.DraftInstructions.State != "DRAFT" {
 		t.Fatal("project helper instruction draft readback", err)
 	}
-	assertInstructionRealtimeEvent(t, ctx, r, instructionTarget, instructionEvents, "AGENT_CHANGED")
+	assertInstructionRealtimeEvent(t, ctx, r, instructionTarget, instructionEvents, "AGENT_INSTRUCTIONS_DRAFT_CHANGED")
 	resolvedOwner, err := r.ResolvePrincipal(ctx, owner)
 	if err != nil {
 		t.Fatal(err)

@@ -39,6 +39,15 @@ func (fault *resultFolderFault) Put(ctx context.Context, input objectstorage.Put
 	return receipt, err
 }
 
+// Ready can simulate an outage after one scan, before the next file is consumed.
+// Ready имитирует сбой после первой проверки, до приёма следующего файла.
+func (fault *resultFolderFault) Ready(ctx context.Context) error {
+	if fault.mode == "offline" && fault.scans > 0 {
+		return errs.ErrUnavailable
+	}
+	return ctx.Err()
+}
+
 // ScanReader varies only the second synthetic verdict to exercise rollback after an accepted leaf.
 // ScanReader меняет только второй синтетический вердикт для проверки отката после принятия первого файла.
 func (fault *resultFolderFault) ScanReader(ctx context.Context, reader io.Reader, size int64) (value.ArtifactScan, error) {

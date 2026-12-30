@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
   title: 'GitLab Self-Managed: ограниченный REST API v4'
-  version: 1.3.0
-  description: Самостоятельно описанный subset по официальным docs/source v19.2.9.
+  version: 1.4.0
+  description: Самостоятельно описанный subset по официальным docs/source v19.2.9 и проверке согласований на CE 19.7.0.
     Только необходимые поля и операции; это не официальный полный OpenAPI и не grant.
 servers:
 - url: https://git.example.invalid/api/v4
@@ -11,8 +11,10 @@ security:
 x-provenance:
   kind: independently-authored-verified-subset
   documentedVersion: 19.2.9
+  testedApprovalsVersion: 19.7.0-ce
   upstreamSchemaCopied: false
   sources:
+  - https://docs.gitlab.com/19.7/api/merge_request_approvals/
   - https://github.com/gitlabhq/gitlabhq/blob/v19.2.9/doc/api/personal_access_tokens.md
   - https://github.com/gitlabhq/gitlabhq/blob/v19.2.9/doc/api/projects.md
   - https://github.com/gitlabhq/gitlabhq/blob/v19.2.9/doc/api/groups.md
@@ -31,6 +33,21 @@ components:
       scheme: bearer
   schemas:
     MergeRequestApprovals:
+      oneOf:
+      - $ref: '#/components/schemas/MergeRequestApprovalsEE'
+      - $ref: '#/components/schemas/MergeRequestApprovalsCE'
+    MergeRequestApprovalsCE:
+      type: object
+      required: [user_has_approved, user_can_approve, approved, approved_by]
+      additionalProperties: false
+      properties:
+        user_has_approved: {type: boolean}
+        user_can_approve: {type: boolean}
+        approved: {type: boolean}
+        approved_by:
+          type: array
+          items: {type: object, additionalProperties: true}
+    MergeRequestApprovalsEE:
       type: object
       required: [project_id, iid, approved]
       additionalProperties: true
@@ -285,6 +302,7 @@ components:
     MergeRequest:
       type: object
       properties:
+        project_id: {type: integer, format: int64, minimum: 1, maximum: 9007199254740991}
         iid:
           type: integer
           format: int64
@@ -979,7 +997,7 @@ paths:
   /projects/{project}/merge_requests/{merge_request_iid}/approvals:
     get:
       operationId: gitlab.merge_request.approval.read
-      description: Читает согласования одного MR после проверки числового ID проекта и IID. Имена из approved_by остаются у провайдера.
+      description: Для EE проверяем ID проекта и IID в ответе. Для CE оба идентификатора обязательны при дополнительном чтении самого MR по тому же пути без /approvals.
       parameters:
       - $ref: '#/components/parameters/Project'
       - $ref: '#/components/parameters/MergeRequestIID'

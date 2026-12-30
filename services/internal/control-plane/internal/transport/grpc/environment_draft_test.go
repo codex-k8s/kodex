@@ -144,10 +144,12 @@ func TestEnvironmentDraftRejectsInvalidPolicyAsInvalidArgument(t *testing.T) {
 // TestStageTimeoutsDraftRoundTrip проверяет сохранение всех сроков для полного и неполного набора ресурсов и отказ при расхождении полей.
 func TestStageTimeoutsDraftRoundTrip(t *testing.T) {
 	policy := runtimecontract.DefaultRuntimeEnvironmentPolicyWithoutDigests()
-	values := [...]int64{25, 22, 360, 57, 38, 4, 19, 114, 118}
+	values := [...]int64{25, 22, 360, 57, 38, 4, 19, 114, 118, 180, 120}
 	policy.Resources.ImagePullSeconds = &values[0]
 	policy.Resources.WorkspaceInitSeconds = &values[1]
 	policy.Resources.ModelRequestSeconds = &values[2]
+	policy.Resources.ModelFirstDeltaSeconds = &values[9]
+	policy.Resources.ModelIdleSeconds = &values[10]
 	policy.Resources.ToolSeconds = &values[3]
 	policy.Resources.CommandSeconds = &values[4]
 	policy.Resources.StopSeconds = &values[5]
@@ -166,9 +168,13 @@ func TestStageTimeoutsDraftRoundTrip(t *testing.T) {
 			t.Fatalf("stage deadlines changed on readback: %v", err)
 		}
 		if overrides := draft.Specification.Policy.ResourceOverrides; overrides != nil {
-			overrides.ModelRequestSeconds = overrides.ToolSeconds
-			if _, err := domainEnvironmentDraftSpecification(draft.Specification); err == nil {
-				t.Fatal("contradictory timeouts accepted")
+			for _, field := range []**int64{&overrides.ModelRequestSeconds, &overrides.ModelFirstDeltaSeconds, &overrides.ModelIdleSeconds} {
+				saved := *field
+				*field = overrides.ToolSeconds
+				if _, err := domainEnvironmentDraftSpecification(draft.Specification); err == nil {
+					t.Fatal("contradictory timeouts accepted")
+				}
+				*field = saved
 			}
 		}
 	}

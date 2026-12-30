@@ -107,9 +107,15 @@ func checkWebReadMode(t *testing.T, mode string) {
 		SubjectKind: "USER", SubjectRef: resolvedReader.ActorID, RoleVersionRef: role.CurrentVersion.Ref,
 		Scope: entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref},
 	}).AccessBinding
-	run := execute(command.LaunchRun, reader, "run", nil, command.LaunchRunInput{
-		ProjectRef: project.Ref, Task: "Use the web read capability.", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref},
-	}).Run
+	launch := command.LaunchRunInput{ProjectRef: project.Ref, Task: "Say hello", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}
+	if err := repository.ConfigureArtifactScanner(componentArtifactScanner{readyErr: errs.ErrUnavailable}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: reader, Mutation: value.Mutation{IdempotencyKey: "web-read-run"}, Payload: launch}); !errors.Is(err, errs.ErrArtifactScannerUnavailable) {
+		t.Fatal("web launch did not require a ready scanner", err)
+	}
+	configureComponentArtifactScanner(t, repository)
+	run := execute(command.LaunchRun, reader, "run", nil, launch).Run
 	claims := execute(command.ClaimExecution, worker, "claim", nil, command.LeaseInput{WorkloadInstance: "web-read-component", Limit: 1}).RuntimeItems
 	if len(claims) != 1 || stringMap(claims[0], "runRef") != run.Ref {
 		t.Fatal("expected the exact ordinary runtime claim")
@@ -163,6 +169,14 @@ func checkWebReadMode(t *testing.T, mode string) {
 			t.Fatalf("workspace policy %s: want %v, got %v", key, want, err)
 		}
 	}
+	if err := repository.ConfigureArtifactScanner(componentArtifactScanner{readyErr: errs.ErrUnavailable}); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AuthorizeRuntimeWebRead(ctx, authorizer, lease, digest, allowedURL); !errors.Is(err, errs.ErrArtifactScannerUnavailable) {
+		t.Fatal("web request did not require a ready scanner", err)
+	}
+	workspacePolicy("offline", errs.ErrArtifactScannerUnavailable)
+	configureComponentArtifactScanner(t, repository)
 	workspacePolicy("allowed", nil)
 	if managed {
 		policy := command.RunToolCallInput{

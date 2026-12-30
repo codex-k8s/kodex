@@ -2,6 +2,7 @@ package websockettransport
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -186,14 +187,11 @@ func TestBootstrapScopeAndRevocation(t *testing.T) {
 				}
 				return
 			case "hidden":
-				if !slices.Equal(owner.scopes, []string{"", m.projectRef}) {
+				if err != nil || !slices.Equal(owner.scopes, []string{""}) || !slices.Equal(kinds, []generated.PlatformResourceKind{"PROJECT"}) {
 					t.Fatal("hidden project fallback shared its organization-wide overview")
 				}
-				for _, value := range platformWakeRaceFrames(frames) {
-					frame := value.(generated.PlatformSnapshotEnvelope)
-					if frame.Snapshot.Overview != nil && (frame.Kind == "PROJECT") != (frame.Snapshot.Overview.Overview.AgentCount == 1) {
-						t.Fatal("projectless fallback contaminated a scoped frame")
-					}
+				if !slices.Equal(owner.reads, []string{"project", "overview", "cursor"}) {
+					t.Fatal("hidden project bypassed cursor or queried scoped resources")
 				}
 			case "overview-denied", "large-denied":
 				if !slices.Equal(kinds, []generated.PlatformResourceKind{"WORKFLOW"}) {
@@ -306,5 +304,102 @@ func TestCanceledBootstrapBeforeOverview(t *testing.T) {
 	kinds, err := m.sendPlatformBootstrap()
 	if !errors.Is(err, context.Canceled) || len(kinds) != 0 || len(frames.frames) != 0 || m.platformCursor != 7 || m.platformAvailable || len(owner.scopes) != 0 {
 		t.Fatal("canceled bootstrap continued past the last individual read")
+	}
+}
+
+// TestBootstrapAfterProjectLoss reproduces a scoped catalog returning NotFound after access revocation.
+// TestBootstrapAfterProjectLoss воспроизводит NotFound зависимого каталога после отзыва доступа.
+func TestBootstrapAfterProjectLoss(t *testing.T) {
+	for _, scenario := range []string{"revoked", "missing", "moved", "unavailable"} {
+		t.Run(scenario, func(t *testing.T) {
+			owner := &bootstrapOwner{current: 7, organization: "org_fixture01"}
+			m, frames := bootstrapSession(t, owner)
+			owner.fail = func(out any) error {
+				switch out.(type) {
+				case *cp.GetProjectResponse:
+					if scenario == "unavailable" {
+						return status.Error(codes.Unavailable, "temporary failure")
+					}
+					if scenario == "revoked" {
+						return status.Error(codes.PermissionDenied, "revoked")
+					}
+					return status.Error(codes.NotFound, "missing")
+				case *cp.GetPlatformEventCursorResponse:
+					if scenario == "moved" {
+						out.(*cp.GetPlatformEventCursorResponse).CurrentSequence++
+					}
+				case *cp.ListAgentsResponse:
+					return status.Error(codes.NotFound, "project missing")
+				}
+				return nil
+			}
+			kinds, err := m.sendPlatformBootstrap()
+			if scenario == "unavailable" {
+				if status.Code(err) != codes.Unavailable || len(frames.frames) != 0 {
+					t.Fatal("dependency failure misreported as revocation")
+				}
+				return
+			}
+			if err != nil || !slices.Equal(kinds, []generated.PlatformResourceKind{"PROJECT"}) || len(frames.frames) != 1 || slices.Contains(owner.reads, "agent") {
+				t.Fatalf("project loss did not reach client: reads=%v kinds=%v error=%v", owner.reads, kinds, err)
+			}
+			frame := platformWakeRaceFrames(frames)[0].(generated.PlatformSnapshotEnvelope)
+			if frame.Snapshot.SelectedProject != nil || frame.Snapshot.Overview == nil || frame.ProjectRef == nil || *frame.ProjectRef != m.projectRef || len(owner.scopes) == 0 || owner.scopes[0] != "" {
+				t.Fatal("projectless fallback lost scope")
+			}
+			if scenario == "moved" && len(owner.scopes) != 2 {
+				t.Fatal("moved cursor reused stale overview")
+			}
+		})
+	}
+}
+
+// TestBootstrapRevokeBetweenListAndGet revokes the selected project after its list row was read.
+// TestBootstrapRevokeBetweenListAndGet отзывает доступ после чтения строки проекта из списка.
+func TestBootstrapRevokeBetweenListAndGet(t *testing.T) {
+	for _, scenario := range []string{"expiry", "moved"} {
+		t.Run(scenario, func(t *testing.T) {
+			owner := &bootstrapOwner{current: 7, organization: "org_fixture01"}
+			m, frames := bootstrapSession(t, owner)
+			calls := 0
+			withdrawn := false
+			old := &cp.Project{Version: 4, IntegrationState: "NONE", Lifecycle: cp.EntityLifecycle_ENTITY_LIFECYCLE_ACTIVE, Ref: m.projectRef, Name: "old_visible_name"}
+			sibling := &cp.Project{Version: 2, IntegrationState: "NONE", Lifecycle: cp.EntityLifecycle_ENTITY_LIFECYCLE_ACTIVE, Ref: "prj_allowed01", Name: "allowed_project"}
+			owner.fail = func(out any) error {
+				switch v := out.(type) {
+				case *cp.ListProjectsResponse:
+					v.Projects = []*cp.Project{sibling}
+					if !withdrawn {
+						v.Projects = append(v.Projects, old)
+					}
+				case *cp.GetProjectResponse:
+					calls++
+					if calls == 1 && scenario == "moved" {
+						v.Project = old
+						return nil
+					}
+					withdrawn = true
+					return status.Error(codes.NotFound, "revoked after list")
+				case *cp.GetPlatformEventCursorResponse:
+					if scenario == "moved" {
+						v.CurrentSequence = 8
+						owner.current = 8
+					}
+				}
+				return nil
+			}
+			_, err := m.sendPlatformBootstrap()
+			if err != nil || !withdrawn || len(frames.frames) != 1 {
+				t.Fatal("unexpected fallback")
+			}
+			f := platformWakeRaceFrames(frames)[0].(generated.PlatformSnapshotEnvelope)
+			raw, err := json.Marshal(f.Snapshot.Catalog)
+			if err != nil || !strings.Contains(string(raw), sibling.Name) {
+				t.Fatal("missing visible sibling")
+			}
+			if f.Snapshot.SelectedProject != nil || strings.Contains(string(raw), old.Name) || strings.Contains(string(raw), old.Ref) {
+				t.Error("selected project remains in catalog after owner denial")
+			}
+		})
 	}
 }

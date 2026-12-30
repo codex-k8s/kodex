@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 )
 
 // TestGitHubReviewLargeIdentifierRoundtrip preserves a review ID above signed 32-bit range, full body/state/commit and effect reference across create/read/list fixture operations.
@@ -97,5 +100,121 @@ func TestGitHubReviewUnsafeIdentifierRemainsUnknownWithoutRetry(t *testing.T) {
 	var unknown *UnknownOutcomeError
 	if !errors.As(err, &unknown) || unknown.stage != "response_validation" || calls != 1 {
 		t.Fatalf("unsafe response changed boundary err=%v calls=%d", err, calls)
+	}
+}
+
+// TestGitHubReviewLinks exercises scoped review operations with the native SDK and in-memory transport.
+// It binds the URL to the exact review and never retries a write or discloses a partial page.
+// TestGitHubReviewLinks проводит операции рецензирования через SDK и транспорт в памяти.
+// Сверяет ссылку с точной рецензией, исключает повтор записи и выдачу неполной страницы.
+func TestGitHubReviewLinks(t *testing.T) {
+	url := "https://github.com/acme/repo/pull/3#pullrequestreview-5708140672"
+	body := strings.Repeat("Проверено. ", 180)
+	for _, action := range []string{"create", "read", "list"} {
+		t.Run(action, func(t *testing.T) {
+			fixture := pdlcGitHub{t: t, head: strings.Repeat("a", 40), push: true}
+			input := map[string]any{"pull_request_number": 3}
+			method, path := "GET", "/repos/acme/repo/pulls/3/reviews"
+			switch action {
+			case "create":
+				input["event"], input["sha"], input["body"] = "COMMENT", fixture.head, body
+				method = "POST"
+			case "read":
+				input["review_id"] = int64(5708140672)
+				path += "/5708140672"
+			}
+			adapter, request := fixture.session("reviewer", "github.pull_request.review."+action, input)
+			if action == "create" {
+				request.ApprovalPolicy = "HUMAN_SCOPED"
+			}
+			link, calls := url, 0
+			observedBody, observedState, observedHead := body, "COMMENTED", fixture.head
+			adapter.githubHTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path != path {
+					return fixture.serve(r)
+				}
+				calls++
+				if r.Method != method || r.URL.Scheme != "https" || r.URL.Host != "api.github.com" || r.Header.Get("Authorization") != "Bearer fixture-reviewer" {
+					t.Fatal("unexpected review request")
+				}
+				result := map[string]any{"id": int64(5708140672), "state": observedState, "body": observedBody, "commit_id": observedHead, "html_url": link, "url": "https://api.github.com/reviews/other"}
+				var reply any = result
+				if action == "list" {
+					reply = []any{map[string]any{"id": 7, "state": "COMMENTED", "body": "First", "commit_id": fixture.head, "html_url": "https://github.com/acme/repo/pull/3#pullrequestreview-7"}, result}
+				}
+				raw, err := json.Marshal(reply)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return &http.Response{Request: r, StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(raw)))}, nil
+			})
+			if action == "create" {
+				unapproved := request
+				unapproved.ApprovalPolicy = "NONE"
+				if _, err := adapter.Execute(t.Context(), unapproved); err == nil || calls != 0 {
+					t.Fatal("unapproved write reached GitHub")
+				}
+				for _, field := range []*string{&observedBody, &observedState, &observedHead} {
+					original := *field
+					*field = "changed"
+					calls = 0
+					result, err := adapter.Execute(t.Context(), request)
+					if calls != 1 || !IsUnknownOutcome(err) || result.Summary != "" || result.Receipt.ProviderEffectRef != "" {
+						t.Fatal("changed review confirmed or retried", err)
+					}
+					*field = original
+				}
+			}
+			for _, bad := range []string{"", url + "?token=unexpected", strings.Replace(url, "https:", "http:", 1), strings.Replace(url, "github.com", "github.com.example.org", 1), strings.Replace(url, "github.com", "other@github.com", 1), strings.Replace(url, "repo/", "other/", 1), strings.Replace(url, "pull/3", "pull/4", 1), url + "0", strings.Replace(url, "3#", "%33#", 1)} {
+				link, calls = bad, 0
+				result, err := adapter.Execute(t.Context(), request)
+				var unknown *UnknownOutcomeError
+				var safe *SafeError
+				if calls != 1 || result.Summary != "" || result.Receipt.ProviderEffectRef != "" ||
+					action == "create" && (!errors.As(err, &unknown) || unknown.stage != "response_validation") ||
+					action != "create" && (!errors.As(err, &safe) || safe.Code != "INTEGRATION_RESPONSE_INVALID") {
+					t.Fatalf("invalid review response: calls=%d err=%v", calls, err)
+				}
+			}
+			for _, historical := range []bool{false, true} {
+				link, calls = url, 0
+				wantURL := url
+				if historical {
+					previous, ok := integrationpackage.ResolveShippedRevision(adapter.definitions["github"], "6.5.0", "6a404eba08a820759d68b67e44eef1a3750743f6505491428b56e5d979340545")
+					if !ok {
+						t.Fatal("missing historical GitHub contract")
+					}
+					raw, err := json.Marshal(previous)
+					if err != nil {
+						t.Fatal(err)
+					}
+					request.DefinitionPackage, request.DefinitionVersion, request.DefinitionDigest = raw, previous.Metadata.Version, previous.Digest
+					wantURL = ""
+				}
+				result, err := adapter.Execute(t.Context(), request)
+				if err != nil || calls != 1 || result.Receipt.ResponseDigest != fmt.Sprintf("%x", sha256.Sum256([]byte(result.Summary))) {
+					t.Fatalf("review receipt lost: historical=%t calls=%d err=%v", historical, calls, err)
+				}
+				var got githubReviewView
+				if action == "list" {
+					var page struct {
+						Items  string `json:"items"`
+						Number int    `json:"pull_request_number"`
+						Count  int    `json:"count"`
+					}
+					var items []githubReviewView
+					if json.Unmarshal([]byte(result.Summary), &page) != nil || page.Count != 2 || json.Unmarshal([]byte(page.Items), &items) != nil || len(items) != 2 ||
+						!historical && page.Number != 3 || historical && page.Number != 0 {
+						t.Fatal("review page lost identity")
+					}
+					got = items[1]
+				} else if json.Unmarshal([]byte(result.Summary), &got) != nil || result.Receipt.ProviderEffectRef != "github-review:5708140672" {
+					t.Fatal("invalid review receipt")
+				}
+				if got.ID != 5708140672 || got.Body != body || got.State != "COMMENTED" || got.CommitID != fixture.head || got.URL != wantURL || historical && strings.Contains(result.Summary, "url") {
+					t.Fatal("review projection changed")
+				}
+			}
+		})
 	}
 }

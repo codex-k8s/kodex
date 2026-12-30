@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
@@ -255,45 +256,48 @@ func (server *Server) projectPlatformCatalog(ctx context.Context, kind, projectR
 		if readErr != nil {
 			return nil, readErr
 		}
-		snapshot, projectErr := snapshotWithCatalog(response, localize)
+		trash, trashErr := server.query.ListTrashedProjects(ctx, &controlplanev1.ListTrashedProjectsRequest{Page: platformPage()})
+		if trashErr != nil && status.Code(trashErr) != codes.NotFound && status.Code(trashErr) != codes.PermissionDenied {
+			return nil, trashErr
+		}
+		snapshot := make(map[string]any)
+		if projectRef != "" {
+			selected, selectedErr := server.query.GetProject(scoped, &controlplanev1.GetProjectRequest{ProjectRef: projectRef})
+			switch status.Code(selectedErr) {
+			case codes.NotFound, codes.PermissionDenied:
+				// Access may have expired between ListProjects and GetProject even without a cursor change.
+				// Доступ мог истечь между ListProjects и GetProject даже без смены курсора.
+				response.Projects = slices.DeleteFunc(response.Projects, func(project *controlplanev1.Project) bool {
+					return project.GetRef() == projectRef
+				})
+				overview, overviewErr := server.projectPlatformOverview(ctx, kind, "", localize)
+				if overviewErr != nil {
+					return nil, overviewErr
+				}
+				snapshot["overview"] = overview
+			case codes.OK:
+				selectedProjection, projectionErr := projectSnapshotPart(selected, localize)
+				if projectionErr != nil {
+					return nil, projectionErr
+				}
+				snapshot["selectedProject"] = selectedProjection
+			default:
+				return nil, selectedErr
+			}
+		}
+		catalog, projectErr := projectSnapshotPart(response, localize)
 		if projectErr != nil {
 			return nil, projectErr
 		}
-		trash, trashErr := server.query.ListTrashedProjects(ctx, &controlplanev1.ListTrashedProjectsRequest{Page: platformPage()})
 		if trashErr == nil {
 			trashCatalog, projectionErr := projectSnapshotPart(trash, localize)
 			if projectionErr != nil {
 				return nil, projectionErr
 			}
-			catalog := snapshot["catalog"].(map[string]any)
 			catalog["trashedProjects"] = trashCatalog["projects"]
 			catalog["trashPage"] = trashCatalog["page"]
-		} else if code := status.Code(trashErr); code != codes.NotFound && code != codes.PermissionDenied {
-			return nil, trashErr
 		}
-		if projectRef != "" {
-			selected, selectedErr := server.query.GetProject(scoped, &controlplanev1.GetProjectRequest{ProjectRef: projectRef})
-			if selectedErr != nil {
-				if code := status.Code(selectedErr); code != codes.NotFound && code != codes.PermissionDenied {
-					return nil, selectedErr
-				}
-				overview, overviewErr := server.query.GetOverview(ctx, &controlplanev1.GetOverviewRequest{})
-				if overviewErr != nil {
-					return nil, overviewErr
-				}
-				overviewProjection, projectionErr := projectSnapshotPart(overview, localize)
-				if projectionErr != nil {
-					return nil, projectionErr
-				}
-				snapshot["overview"] = overviewProjection
-				return snapshot, nil
-			}
-			selectedProjection, projectionErr := projectSnapshotPart(selected, localize)
-			if projectionErr != nil {
-				return nil, projectionErr
-			}
-			snapshot["selectedProject"] = selectedProjection
-		}
+		snapshot["catalog"] = catalog
 		return snapshot, nil
 	case "AGENT", "INSTRUCTIONS":
 		response, readErr := server.query.ListAgents(scoped, &controlplanev1.ListAgentsRequest{ProjectRef: projectRef, Page: platformPage()})
@@ -785,6 +789,11 @@ func (multiplexer *sessionMultiplexer) sendPlatformBootstrap() ([]generated.Plat
 			return nil, errOutboundOverflow
 		}
 		available = append(available, generated.PlatformResourceKind(kind))
+		// This also covers a fresh independent read after a cursor race invalidated the prepared group.
+		// После смены курсора этот же отказ действует и при независимом чтении без подготовленной группы.
+		if kind == "PROJECT" && multiplexer.projectRef != "" && envelope.Snapshot.SelectedProject == nil {
+			break
+		}
 	}
 	return available, nil
 }

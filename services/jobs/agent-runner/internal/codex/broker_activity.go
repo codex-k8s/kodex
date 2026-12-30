@@ -18,7 +18,7 @@ import (
 const (
 	// providerBrokerVersion pins the closed frame format; readers reject every other version.
 	// providerBrokerVersion закрепляет закрытый формат кадров; читатель отклоняет любую другую версию.
-	providerBrokerVersion = 4
+	providerBrokerVersion = 5
 	// maximumPublishedMessages caps distinct message IDs per stream independently of tool activity.
 	// maximumPublishedMessages ограничивает число разных сообщений потока отдельно от вызовов инструментов.
 	maximumPublishedMessages = 1024

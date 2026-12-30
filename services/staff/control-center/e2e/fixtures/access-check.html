@@ -96,6 +96,13 @@
               creating.value
                 ? h(BindingEditorDialog, {
                     ...props,
+                    initialSubject: fixture.initialSubject,
+                    defaultProjectRef: fixture.defaultProjectRef,
+                    onSave: (input) =>
+                      fetch("/fixture/binding", {
+                        method: "POST",
+                        body: JSON.stringify(input),
+                      }),
                     onClose: () => {
                       creating.value = false;
                     },

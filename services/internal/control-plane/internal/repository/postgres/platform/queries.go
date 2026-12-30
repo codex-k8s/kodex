@@ -2150,7 +2150,14 @@ func projectOrdinaryWorkMessagePump(event *entity.RunEvent, pumpTurnRef string) 
 func projectChatEvent(event *entity.RunEvent) {
 	event.ModelRequestStatus = nil
 	if value := event.Delta.ModelMeasurement; value != nil && value.Source == "HTTP_REQUEST" && event.Type == "TURN_PROGRESS" && event.Delta.Execution != nil && value.Validate() == nil {
-		event.ModelRequestStatus = &entity.ModelRequestStatus{Phase: value.Phase, Outcome: value.Outcome, Failure: value.Failure, Started: value.TTFTMS != nil}
+		// Keep the public failure category stable for connected clients. The original measurement retains the precise deadline.
+		// Публичная категория остаётся общей для подключённых клиентов. Точная причина сохраняется в исходном измерении.
+		failure := value.Failure
+		switch failure {
+		case "FIRST_DELTA_TIMEOUT", "IDLE_TIMEOUT", "REQUEST_TIMEOUT", "TURN_DEADLINE":
+			failure = "TIMEOUT"
+		}
+		event.ModelRequestStatus = &entity.ModelRequestStatus{Phase: value.Phase, Outcome: value.Outcome, Failure: failure, Started: value.TTFTMS != nil}
 	}
 	event.Delta.ModelMeasurement = nil
 	if tool := event.ToolCall; tool != nil {
@@ -3369,10 +3376,16 @@ func (repository *Repository) GetAdministration(ctx context.Context, principal v
 				return platformrepo.Administration{}, errs.ErrForbidden
 			}
 		}
+		var settings entity.ArtifactScanningSettings
 		if repository.clamavSettings != nil {
-			settings, _ := repository.clamavSettings.Get(ctx)
-			result.ArtifactScanning = &settings
+			settings, _ = repository.clamavSettings.Get(ctx)
+		} else if repository.artifactAntivirusDisabled {
+			settings.ArtifactMode = "disabled"
+		} else {
+			settings.ArtifactMode = "required"
 		}
+		repository.observeArtifactScanner(ctx, &settings)
+		result.ArtifactScanning = &settings
 	}
 	if !observation.ValidUntil.IsZero() && !time.Now().Before(observation.ValidUntil) {
 		return platformrepo.Administration{}, errs.ErrNotFound

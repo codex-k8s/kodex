@@ -672,7 +672,11 @@ onBeforeUnmount(() => {
                   :key="part.firstRow + index"
                 >
                   <th scope="row">{{ part.firstRow + index }}</th>
-                  <td v-for="(value, column) in row" :key="column">
+                  <td
+                    v-for="(value, column) in row"
+                    :key="column"
+                    :style="part.fills?.[index]?.[column]"
+                  >
                     {{ value }}
                   </td>
                 </tr>

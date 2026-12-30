@@ -58,7 +58,10 @@ import {
   publicationSelection,
   restorePublicationImpact,
 } from "@/features/runtime/publication-impact";
-import type { RevisionImpactPlan } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  Agent,
+  RevisionImpactPlan,
+} from "@/shared/api/generated/openapi/types.gen";
 import {
   readPublicationAttempt,
   rememberPublicationAttempt,
@@ -118,6 +121,7 @@ const task = ref("");
 const avatarFile = ref<File>();
 const busy = ref(false);
 const loaded = ref(false);
+let integrationRevision = platform.integrationRealtimeRevision;
 let contextGeneration = 0;
 function captureScope(): () => boolean {
   const generation = contextGeneration;
@@ -339,8 +343,35 @@ watch(
   [authoritativeInstructions, () => Boolean(agent.value)],
   ([current, available], [previous]) => {
     if (!loaded.value) return;
-    if (!available) instructions.value = "";
-    else if (instructions.value === previous) instructions.value = current;
+    if (!available) {
+      contextGeneration++;
+      busy.value = false;
+      capabilityBusy.value = "";
+      instructionPlan.value = undefined;
+      instructionUnknown.value = false;
+      instructionAttempt.value = undefined;
+      instructions.value = "";
+      profileDraft.value = { ...currentProfile.value };
+      task.value = "";
+      avatarFile.value = undefined;
+    } else if (instructions.value === previous) instructions.value = current;
+  },
+);
+
+// Выдача через подключение не меняет версию сотрудника. Перечитываем его
+// только при открытых возможностях, сохраняя локальные правки остальных вкладок.
+watch(
+  [loaded, activeTab, () => platform.integrationRealtimeRevision],
+  ([ready, tab, revision]) => {
+    if (
+      !ready ||
+      tab !== "access" ||
+      !agent.value ||
+      revision === integrationRevision
+    )
+      return;
+    integrationRevision = revision;
+    void platform.loadAgent(agent.value.ref);
   },
 );
 
@@ -377,6 +408,17 @@ function avatarMutationHeaders(headers: MutationHeaders) {
   };
 }
 
+function applyAvatarResponse(ref: string, value: Agent): void {
+  const current = agent.value;
+  if (
+    current?.ref === ref &&
+    value.ref === ref &&
+    value.projectRef === current.projectRef &&
+    value.version >= current.version
+  )
+    platform.agents[ref] = value;
+}
+
 async function uploadAvatar(file: File): Promise<void> {
   const current = agent.value;
   if (!current) throw new Error("Agent state is unavailable");
@@ -393,7 +435,7 @@ async function uploadAvatar(file: File): Promise<void> {
       }),
     current.version,
   );
-  platform.agents[result.data.ref] = result.data;
+  applyAvatarResponse(current.ref, result.data);
 }
 
 async function clearAvatar(): Promise<void> {
@@ -408,7 +450,7 @@ async function clearAvatar(): Promise<void> {
       }),
     current.version,
   );
-  platform.agents[result.data.ref] = result.data;
+  applyAvatarResponse(current.ref, result.data);
 }
 
 function markAvatarApplied(): void {
@@ -894,9 +936,17 @@ watch(
     if (tab !== activeTab.value) activateTab(tab);
   },
 );
+watch(
+  [projectRef, agentRef],
+  ([project, ref], _previous, onCleanup) => {
+    if (project && ref) onCleanup(platform.trackAgentDetail(project, ref));
+  },
+  { immediate: true, flush: "sync" },
+);
 onMounted(() => void load());
 function resetContext(): void {
   contextGeneration++;
+  integrationRevision = platform.integrationRealtimeRevision;
   busy.value = false;
   loaded.value = false;
   capabilityBusy.value = "";
@@ -949,7 +999,7 @@ onBeforeUnmount(() => {
       <AsyncState
         :loading="platform.loading.agent && !agent"
         :problem="platform.problems.agent"
-        @retry="load"
+        @retry="loaded ? platform.loadAgent(agentRef) : load()"
       >
         <div
           v-if="agent"

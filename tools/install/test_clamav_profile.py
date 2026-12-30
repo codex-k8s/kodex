@@ -32,6 +32,78 @@ def fixture():
 
 
 class ClamAVProfile(unittest.TestCase):
+    def test_supervised_render_and_bootstrap_are_stable_across_profiles(self):
+        base = Path(__file__).resolve().parents[2] / 'deploy/k8s/base'
+        resources = fixture()
+        for index, file in [(0, 'control-plane/deployment.yaml'), (2, 'clamav-db-updater/cronjob.yaml')]:
+            resources[index]['spec'] = yaml.safe_load((base / file).read_text())['spec']
+        self.assertEqual(profile.transform(resources), resources)
+        local = profile.transform(resources, storage_profile='node-local-rwo')
+        self.assertEqual(profile.transform(local, storage_profile='node-local-rwo'), local)
+        self.assertEqual(local[-1]['spec']['template']['spec']['containers'][0]['env'],
+                         [{'name': 'KODEX_CLAMAV_BOOTSTRAP', 'value': 'true'}])
+        self.assertNotIn('env', resources[2]['spec']['jobTemplate']['spec']['template']['spec']['containers'][0])
+        disabled = profile.transform(resources, 'disabled')
+        self.assertEqual(profile.transform(disabled, 'disabled'), disabled)
+        pod = disabled[0]['spec']['template']['spec']
+        self.assertFalse(any(m['name'] in profile.VOLUMES for c in pod['containers'] for m in c.get('volumeMounts', [])))
+        for key in ['command', 'args', 'startupProbe', 'livenessProbe', 'readinessProbe', 'control-plane', 'skill-scanner']:
+            broken = copy.deepcopy(resources)
+            pod = broken[0]['spec']['template']['spec']
+            if key in ['control-plane', 'skill-scanner']:
+                container = next(c for c in pod['containers'] if c['name'] == key)
+                next(m for m in container['volumeMounts'] if m['name'] == 'skill-scanner-database')['readOnly'] = False
+            else:
+                next(c for c in pod['containers'] if c['name'] == 'skill-scanner')[key] = ['false']
+            with self.subTest(key=key), self.assertRaises(Rejected):
+                profile.transform(broken)
+
+    def test_update_persists_only_closed_status_and_separates_bootstrap_from_cron(self):
+        source = Path(__file__).resolve().parents[2] / 'deploy/k8s/base/clamav-db-updater/update.sh'
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            script = source.read_text().replace('db=/var/lib/clamav', 'db="$TEST_ROOT"')
+            (root/'update.sh').write_text(script)
+            (root/'freshclam').write_text('''#!/bin/sh
+case "$*" in
+  *--version*) printf 'ClamAV 1.5.4/%s/%s\\n' "$(cat "$TEST_ROOT/version")" "$STAMP" ;;
+  *) echo "$NEXT" > "$TEST_ROOT/version"; echo "$MESSAGE"; exit "$RC" ;;
+esac
+''')
+            (root/'date').write_text('''#!/bin/sh
+if [ "$2" = -D ]; then
+  case "$5" in cooldown) echo 1800060000 ;; '') exit 1 ;; *) echo "$5" ;; esac
+else
+  echo 1800000000
+fi
+''')
+            for name in ['date','freshclam']:
+                (root/name).chmod(0o700)
+            status = root/'.kodex-update'
+            (root/'version').write_text('100')
+            status.write_text('unknown input never copied')
+            def attempt(expected, number, rc=0, message='', age=0, bootstrap=False, success=1800000000):
+                env = dict(PATH=folder + ':/usr/bin:/bin', TEST_ROOT=folder, NEXT=str(number), STAMP=str(1800000000-age),
+                           MESSAGE=message + ' private-marker', RC=str(rc), KODEX_CLAMAV_BOOTSTRAP=str(bootstrap).lower())
+                result = subprocess.run(['sh',str(root/'update.sh')],env=env,capture_output=True,text=True,timeout=5)
+                self.assertEqual(result.returncode, int(expected not in ['CURRENT','UPDATED'] and not bootstrap), result.stderr)
+                self.assertNotIn('private-marker', result.stdout+result.stderr+status.read_text())
+                next_time = 1800060000 if 'cool-down' in message else 1800000000
+                next_time = ((next_time - 420)//21600 + 1)*21600 + 420
+                self.assertEqual(status.read_text(), f'{expected} 1800000000 {success} {next_time} {number}\n')
+            attempt('CURRENT', 100, success=0)
+            attempt('UPDATED', 101)
+            attempt('CURRENT', 101, age=604800)
+            attempt('STALE', 101, age=604801)
+            attempt('CURRENT', 101, age=-86400)
+            attempt('STALE', 101, age=-86401)
+            attempt('FAILED', 101, rc=2)
+            attempt('CDN_BLOCKED', 101, rc=1, message='HTTP/1.1 403 Forbidden')
+            attempt('CDN_BLOCKED', 101, message='You are still on cool-down until after: cooldown\n')
+            attempt('CDN_BLOCKED', 101, rc=1, message='HTTP/2 429', bootstrap=True)
+            attempt('FAILED', 101, rc=2, bootstrap=True)
+            attempt('UPDATED', 102, message='Cool-down expired, ok to try again.')
+
     def test_cli_check_never_materializes_or_ignores_disabled_mode_for_other_operations(self):
         from test_authority_registry import fixture as authority_fixture
         with tempfile.TemporaryDirectory()as directory:

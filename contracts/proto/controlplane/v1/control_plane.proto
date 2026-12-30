@@ -1450,6 +1450,9 @@ message ModelMeasurement {
   TokenUsage usage = 8;
   // Закрытая категория отказа транспорта. Не даёт полномочий на повтор запроса.
   string failure = 9;
+  // Самая длинная пауза после первой дельты. Причина отмены видна только на наблюдаемой границе.
+  optional int64 max_gap_ms = 10;
+  string cancel_source = 11;
 }
 
 message RunEventExecution {
@@ -7054,6 +7057,8 @@ message RuntimeResourcePolicy {
   optional int64 image_pull_seconds = 12;
   optional int64 workspace_init_seconds = 13;
   optional int64 model_request_seconds = 14;
+  optional int64 model_first_delta_seconds = 23;
+  optional int64 model_idle_seconds = 24;
   optional int64 tool_seconds = 15;
   optional int64 command_seconds = 16;
   optional int64 stop_seconds = 17;
@@ -7086,6 +7091,8 @@ message RuntimeResourcePolicyInput {
   optional int64 image_pull_seconds = 12;
   optional int64 workspace_init_seconds = 13;
   optional int64 model_request_seconds = 14;
+  optional int64 model_first_delta_seconds = 23;
+  optional int64 model_idle_seconds = 24;
   optional int64 tool_seconds = 15;
   optional int64 command_seconds = 16;
   optional int64 stop_seconds = 17;
@@ -11433,6 +11440,14 @@ message ArtifactScanningSettings {
   int64 observed_version = 5;
   repeated string allowed_mirrors = 6;
   bool unavailable = 7;
+  string scanner_status = 8;
+  string signature_version = 9;
+  string signature_time = 10;
+  string updater_status = 11;
+  string update_attempt = 12;
+  string update_success = 13;
+  string update_next = 14;
+  string downloaded_version = 15;
 }
 
 message FileLimits {

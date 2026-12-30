@@ -39,12 +39,18 @@ func (server *Server) SetArtifactScanning(ctx context.Context, request *controlp
 // castArtifactScanning returns an unavailable marker if the delegated settings source failed.
 // castArtifactScanning возвращает признак недоступности при сбое источника настроек.
 func castArtifactScanning(settings entity.ArtifactScanningSettings) *controlplanev1.ArtifactScanningSettings {
-	if settings.Version == 0 {
-		return &controlplanev1.ArtifactScanningSettings{Unavailable: true}
-	}
 	return &controlplanev1.ArtifactScanningSettings{
-		MirrorUrl: settings.MirrorURL, ArtifactMode: settings.ArtifactMode, ScanTimeoutSeconds: settings.ScanTimeoutSeconds,
+		Unavailable: settings.Version == 0,
+		MirrorUrl:   settings.MirrorURL, ArtifactMode: settings.ArtifactMode, ScanTimeoutSeconds: settings.ScanTimeoutSeconds,
 		Version: settings.Version, ObservedVersion: settings.ObservedVersion, AllowedMirrors: settings.Mirrors,
+		ScannerStatus:     settings.Scanner.ScannerStatus,
+		SignatureVersion:  settings.Scanner.SignatureVersion,
+		SignatureTime:     settings.Scanner.SignatureTime,
+		UpdaterStatus:     settings.Scanner.UpdaterStatus,
+		UpdateAttempt:     settings.Scanner.UpdateAttempt,
+		UpdateSuccess:     settings.Scanner.UpdateSuccess,
+		UpdateNext:        settings.Scanner.UpdateNext,
+		DownloadedVersion: settings.Scanner.DownloadedVersion,
 	}
 }
 

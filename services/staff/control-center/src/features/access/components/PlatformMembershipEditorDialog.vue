@@ -156,6 +156,13 @@ function save(): void {
         <input v-model="active" type="checkbox" :disabled="busy" />
         {{ $t("access.platformMembershipEditor.active") }}
       </label>
+      <p
+        v-if="membership?.active && !active"
+        role="status"
+        class="platform-member-editor__hint"
+      >
+        {{ $t("access.platformMembershipEditor.deactivationHint") }}
+      </p>
       <ProblemNotice v-if="problem" :problem="problem" compact />
     </div>
     <template #actions>

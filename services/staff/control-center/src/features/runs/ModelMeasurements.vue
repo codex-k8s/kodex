@@ -41,6 +41,7 @@ const rows = computed(() => {
       {
         phase,
         requests: requests.length,
+        attempts: requests,
         failures: requests.flatMap((request, index) =>
           request.outcome === "FAILED" ? [{ index: index + 1, request }] : [],
         ),
@@ -130,6 +131,37 @@ const rows = computed(() => {
         </tbody>
       </table>
     </div>
+    <details
+      v-for="row in rows.filter((entry) => entry.requests)"
+      :key="row.phase"
+      class="model-measurements__timing"
+    >
+      <summary>
+        {{ t(`modelMeasurements.${row.phase}`) }} ·
+        {{ t("modelMeasurements.timing") }}
+      </summary>
+      <ol>
+        <li v-for="(attempt, index) in row.attempts" :key="index">
+          <strong>{{
+            t(`modelMeasurements.${attempt.cancelSource ?? attempt.outcome}`)
+          }}</strong>
+          <span v-if="attempt.failure">{{
+            t(`modelMeasurements.failure.${attempt.failure}`)
+          }}</span>
+          <span
+            v-for="metric in [
+              { key: 'total', value: attempt.durationMs },
+              { key: 'first', value: attempt.ttftMs },
+              { key: 'gap', value: attempt.maxGapMs },
+            ]"
+            :key="metric.key"
+          >
+            {{ t(`modelMeasurements.${metric.key}`) }} ·
+            {{ metric.value ?? t("modelMeasurements.unknown") }}
+          </span>
+        </li>
+      </ol>
+    </details>
     <p>{{ t("modelMeasurements.cost") }}</p>
   </details>
 </template>
@@ -145,6 +177,17 @@ td {
   padding: 0.35rem 0.5rem;
   text-align: start;
   white-space: nowrap;
+}
+.model-measurements__timing {
+  margin-block-start: 0.5rem;
+}
+.model-measurements__timing li {
+  margin-block: 0.375rem;
+  overflow-wrap: anywhere;
+}
+.model-measurements__timing span {
+  display: inline-block;
+  margin-inline-start: 0.625rem;
 }
 small {
   display: block;

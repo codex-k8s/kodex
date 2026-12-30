@@ -54,5 +54,20 @@ func (repository *Repository) UpdateArtifactScanning(ctx context.Context, princi
 		ctx, cancel = context.WithDeadline(ctx, deadline)
 		defer cancel()
 	}
-	return repository.clamavSettings.Update(ctx, spec, *mutation.ExpectedVersion, current.actorID, mutation.IdempotencyKey)
+	settings, err := repository.clamavSettings.Update(ctx, spec, *mutation.ExpectedVersion, current.actorID, mutation.IdempotencyKey)
+	if err == nil {
+		repository.observeArtifactScanner(ctx, &settings)
+	}
+	return settings, err
+}
+
+// observeArtifactScanner adds local diagnostics only after the administration permission check.
+// observeArtifactScanner добавляет локальную диагностику после проверки права администрирования.
+func (repository *Repository) observeArtifactScanner(ctx context.Context, settings *entity.ArtifactScanningSettings) {
+	settings.Scanner = value.ArtifactScannerStatus{ScannerStatus: "UNAVAILABLE", UpdaterStatus: "UNKNOWN"}
+	if probe, ok := repository.artifactScanner.(interface {
+		Status(context.Context) value.ArtifactScannerStatus
+	}); ok {
+		settings.Scanner = probe.Status(ctx)
+	}
 }

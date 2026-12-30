@@ -691,6 +691,63 @@ func (e ArtifactScanningSettingsArtifactMode) Valid() bool {
 	}
 }
 
+// Defines values for ArtifactScanningSettingsScannerStatus.
+const (
+	ArtifactScanningSettingsScannerStatusEXPIRING    ArtifactScanningSettingsScannerStatus = "EXPIRING"
+	ArtifactScanningSettingsScannerStatusFUTURE      ArtifactScanningSettingsScannerStatus = "FUTURE"
+	ArtifactScanningSettingsScannerStatusREADY       ArtifactScanningSettingsScannerStatus = "READY"
+	ArtifactScanningSettingsScannerStatusSTALE       ArtifactScanningSettingsScannerStatus = "STALE"
+	ArtifactScanningSettingsScannerStatusUNAVAILABLE ArtifactScanningSettingsScannerStatus = "UNAVAILABLE"
+)
+
+// Valid indicates whether the value is a known member of the ArtifactScanningSettingsScannerStatus enum.
+func (e ArtifactScanningSettingsScannerStatus) Valid() bool {
+	switch e {
+	case ArtifactScanningSettingsScannerStatusEXPIRING:
+		return true
+	case ArtifactScanningSettingsScannerStatusFUTURE:
+		return true
+	case ArtifactScanningSettingsScannerStatusREADY:
+		return true
+	case ArtifactScanningSettingsScannerStatusSTALE:
+		return true
+	case ArtifactScanningSettingsScannerStatusUNAVAILABLE:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ArtifactScanningSettingsUpdaterStatus.
+const (
+	ArtifactScanningSettingsUpdaterStatusCDNBLOCKED ArtifactScanningSettingsUpdaterStatus = "CDN_BLOCKED"
+	ArtifactScanningSettingsUpdaterStatusCURRENT    ArtifactScanningSettingsUpdaterStatus = "CURRENT"
+	ArtifactScanningSettingsUpdaterStatusFAILED     ArtifactScanningSettingsUpdaterStatus = "FAILED"
+	ArtifactScanningSettingsUpdaterStatusSTALE      ArtifactScanningSettingsUpdaterStatus = "STALE"
+	ArtifactScanningSettingsUpdaterStatusUNKNOWN    ArtifactScanningSettingsUpdaterStatus = "UNKNOWN"
+	ArtifactScanningSettingsUpdaterStatusUPDATED    ArtifactScanningSettingsUpdaterStatus = "UPDATED"
+)
+
+// Valid indicates whether the value is a known member of the ArtifactScanningSettingsUpdaterStatus enum.
+func (e ArtifactScanningSettingsUpdaterStatus) Valid() bool {
+	switch e {
+	case ArtifactScanningSettingsUpdaterStatusCDNBLOCKED:
+		return true
+	case ArtifactScanningSettingsUpdaterStatusCURRENT:
+		return true
+	case ArtifactScanningSettingsUpdaterStatusFAILED:
+		return true
+	case ArtifactScanningSettingsUpdaterStatusSTALE:
+		return true
+	case ArtifactScanningSettingsUpdaterStatusUNKNOWN:
+		return true
+	case ArtifactScanningSettingsUpdaterStatusUPDATED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AssistantContextDescriptorAllowedOperations.
 const (
 	AssistantContextDescriptorAllowedOperationsARCHIVEAGENT                                 AssistantContextDescriptorAllowedOperations = "ARCHIVE_AGENT"
@@ -6679,6 +6736,24 @@ func (e ModelInputSnapshotStatus) Valid() bool {
 	}
 }
 
+// Defines values for ModelMeasurementCancelSource.
+const (
+	CONSUMER ModelMeasurementCancelSource = "CONSUMER"
+	SDK      ModelMeasurementCancelSource = "SDK"
+)
+
+// Valid indicates whether the value is a known member of the ModelMeasurementCancelSource enum.
+func (e ModelMeasurementCancelSource) Valid() bool {
+	switch e {
+	case CONSUMER:
+		return true
+	case SDK:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelMeasurementCompleteness.
 const (
 	ModelMeasurementCompletenessCOMPLETE ModelMeasurementCompleteness = "COMPLETE"
@@ -6702,16 +6777,20 @@ func (e ModelMeasurementCompleteness) Valid() bool {
 
 // Defines values for ModelMeasurementFailure.
 const (
-	ModelMeasurementFailureAUTH          ModelMeasurementFailure = "AUTH"
-	ModelMeasurementFailurePROVIDERERROR ModelMeasurementFailure = "PROVIDER_ERROR"
-	ModelMeasurementFailureRATELIMIT     ModelMeasurementFailure = "RATE_LIMIT"
-	ModelMeasurementFailureREQUEST       ModelMeasurementFailure = "REQUEST"
-	ModelMeasurementFailureSERVER        ModelMeasurementFailure = "SERVER"
-	ModelMeasurementFailureSTREAMCLOSED  ModelMeasurementFailure = "STREAM_CLOSED"
-	ModelMeasurementFailureSTREAMINVALID ModelMeasurementFailure = "STREAM_INVALID"
-	ModelMeasurementFailureTIMEOUT       ModelMeasurementFailure = "TIMEOUT"
-	ModelMeasurementFailureTRANSPORT     ModelMeasurementFailure = "TRANSPORT"
-	ModelMeasurementFailureUNKNOWN       ModelMeasurementFailure = "UNKNOWN"
+	ModelMeasurementFailureAUTH              ModelMeasurementFailure = "AUTH"
+	ModelMeasurementFailureFIRSTDELTATIMEOUT ModelMeasurementFailure = "FIRST_DELTA_TIMEOUT"
+	ModelMeasurementFailureIDLETIMEOUT       ModelMeasurementFailure = "IDLE_TIMEOUT"
+	ModelMeasurementFailurePROVIDERERROR     ModelMeasurementFailure = "PROVIDER_ERROR"
+	ModelMeasurementFailureRATELIMIT         ModelMeasurementFailure = "RATE_LIMIT"
+	ModelMeasurementFailureREQUEST           ModelMeasurementFailure = "REQUEST"
+	ModelMeasurementFailureREQUESTTIMEOUT    ModelMeasurementFailure = "REQUEST_TIMEOUT"
+	ModelMeasurementFailureSERVER            ModelMeasurementFailure = "SERVER"
+	ModelMeasurementFailureSTREAMCLOSED      ModelMeasurementFailure = "STREAM_CLOSED"
+	ModelMeasurementFailureSTREAMINVALID     ModelMeasurementFailure = "STREAM_INVALID"
+	ModelMeasurementFailureTIMEOUT           ModelMeasurementFailure = "TIMEOUT"
+	ModelMeasurementFailureTRANSPORT         ModelMeasurementFailure = "TRANSPORT"
+	ModelMeasurementFailureTURNDEADLINE      ModelMeasurementFailure = "TURN_DEADLINE"
+	ModelMeasurementFailureUNKNOWN           ModelMeasurementFailure = "UNKNOWN"
 )
 
 // Valid indicates whether the value is a known member of the ModelMeasurementFailure enum.
@@ -6719,11 +6798,17 @@ func (e ModelMeasurementFailure) Valid() bool {
 	switch e {
 	case ModelMeasurementFailureAUTH:
 		return true
+	case ModelMeasurementFailureFIRSTDELTATIMEOUT:
+		return true
+	case ModelMeasurementFailureIDLETIMEOUT:
+		return true
 	case ModelMeasurementFailurePROVIDERERROR:
 		return true
 	case ModelMeasurementFailureRATELIMIT:
 		return true
 	case ModelMeasurementFailureREQUEST:
+		return true
+	case ModelMeasurementFailureREQUESTTIMEOUT:
 		return true
 	case ModelMeasurementFailureSERVER:
 		return true
@@ -6734,6 +6819,8 @@ func (e ModelMeasurementFailure) Valid() bool {
 	case ModelMeasurementFailureTIMEOUT:
 		return true
 	case ModelMeasurementFailureTRANSPORT:
+		return true
+	case ModelMeasurementFailureTURNDEADLINE:
 		return true
 	case ModelMeasurementFailureUNKNOWN:
 		return true
@@ -15643,17 +15730,31 @@ type ArtifactRevisionPage struct {
 
 // ArtifactScanningSettings defines model for ArtifactScanningSettings.
 type ArtifactScanningSettings struct {
-	AllowedMirrors     *[]string                             `json:"allowedMirrors,omitempty"`
-	ArtifactMode       *ArtifactScanningSettingsArtifactMode `json:"artifactMode,omitempty"`
-	MirrorUrl          *string                               `json:"mirrorUrl,omitempty"`
-	ObservedVersion    *int64                                `json:"observedVersion,omitempty"`
-	ScanTimeoutSeconds *int                                  `json:"scanTimeoutSeconds,omitempty"`
-	Unavailable        *bool                                 `json:"unavailable,omitempty"`
-	Version            *int64                                `json:"version,omitempty"`
+	AllowedMirrors     *[]string                              `json:"allowedMirrors,omitempty"`
+	ArtifactMode       *ArtifactScanningSettingsArtifactMode  `json:"artifactMode,omitempty"`
+	DownloadedVersion  *string                                `json:"downloadedVersion,omitempty"`
+	MirrorUrl          *string                                `json:"mirrorUrl,omitempty"`
+	ObservedVersion    *int64                                 `json:"observedVersion,omitempty"`
+	ScanTimeoutSeconds *int                                   `json:"scanTimeoutSeconds,omitempty"`
+	ScannerStatus      *ArtifactScanningSettingsScannerStatus `json:"scannerStatus,omitempty"`
+	SignatureTime      *time.Time                             `json:"signatureTime,omitempty"`
+	SignatureVersion   *string                                `json:"signatureVersion,omitempty"`
+	Unavailable        *bool                                  `json:"unavailable,omitempty"`
+	UpdateAttempt      *time.Time                             `json:"updateAttempt,omitempty"`
+	UpdateNext         *time.Time                             `json:"updateNext,omitempty"`
+	UpdateSuccess      *time.Time                             `json:"updateSuccess,omitempty"`
+	UpdaterStatus      *ArtifactScanningSettingsUpdaterStatus `json:"updaterStatus,omitempty"`
+	Version            *int64                                 `json:"version,omitempty"`
 }
 
 // ArtifactScanningSettingsArtifactMode defines model for ArtifactScanningSettings.ArtifactMode.
 type ArtifactScanningSettingsArtifactMode string
+
+// ArtifactScanningSettingsScannerStatus defines model for ArtifactScanningSettings.ScannerStatus.
+type ArtifactScanningSettingsScannerStatus string
+
+// ArtifactScanningSettingsUpdaterStatus defines model for ArtifactScanningSettings.UpdaterStatus.
+type ArtifactScanningSettingsUpdaterStatus string
 
 // AssistantContextDescriptor defines model for AssistantContextDescriptor.
 type AssistantContextDescriptor struct {
@@ -19218,16 +19319,21 @@ type ModelInputSnapshotStatus string
 
 // ModelMeasurement defines model for ModelMeasurement.
 type ModelMeasurement struct {
-	Completeness ModelMeasurementCompleteness `json:"completeness"`
-	DurationMs   *int64                       `json:"durationMs,omitempty"`
-	Failure      *ModelMeasurementFailure     `json:"failure,omitempty"`
-	Outcome      ModelMeasurementOutcome      `json:"outcome"`
-	Phase        ModelMeasurementPhase        `json:"phase"`
-	Ref          string                       `json:"ref"`
-	Source       ModelMeasurementSource       `json:"source"`
-	TtftMs       *int64                       `json:"ttftMs,omitempty"`
-	Usage        *TokenUsage                  `json:"usage,omitempty"`
+	CancelSource *ModelMeasurementCancelSource `json:"cancelSource,omitempty"`
+	Completeness ModelMeasurementCompleteness  `json:"completeness"`
+	DurationMs   *int64                        `json:"durationMs,omitempty"`
+	Failure      *ModelMeasurementFailure      `json:"failure,omitempty"`
+	MaxGapMs     *int64                        `json:"maxGapMs,omitempty"`
+	Outcome      ModelMeasurementOutcome       `json:"outcome"`
+	Phase        ModelMeasurementPhase         `json:"phase"`
+	Ref          string                        `json:"ref"`
+	Source       ModelMeasurementSource        `json:"source"`
+	TtftMs       *int64                        `json:"ttftMs,omitempty"`
+	Usage        *TokenUsage                   `json:"usage,omitempty"`
 }
+
+// ModelMeasurementCancelSource defines model for ModelMeasurement.CancelSource.
+type ModelMeasurementCancelSource string
 
 // ModelMeasurementCompleteness defines model for ModelMeasurementCompleteness.
 type ModelMeasurementCompleteness string
@@ -21842,6 +21948,8 @@ type RuntimeResourcePolicy struct {
 	ImagePullSeconds           *int64 `json:"imagePullSeconds,omitempty"`
 	MemoryLimitMib             int64  `json:"memoryLimitMib"`
 	MemoryRequestMib           int64  `json:"memoryRequestMib"`
+	ModelFirstDeltaSeconds     *int64 `json:"modelFirstDeltaSeconds,omitempty"`
+	ModelIdleSeconds           *int64 `json:"modelIdleSeconds,omitempty"`
 	ModelRequestSeconds        *int64 `json:"modelRequestSeconds,omitempty"`
 	PodStartupSeconds          *int64 `json:"podStartupSeconds,omitempty"`
 	ResultTransferSeconds      *int64 `json:"resultTransferSeconds,omitempty"`
@@ -21874,6 +21982,8 @@ type RuntimeResourcePolicyInput struct {
 	ImagePullSeconds           *int64 `json:"imagePullSeconds,omitempty"`
 	MemoryLimitMib             *int64 `json:"memoryLimitMib,omitempty"`
 	MemoryRequestMib           *int64 `json:"memoryRequestMib,omitempty"`
+	ModelFirstDeltaSeconds     *int64 `json:"modelFirstDeltaSeconds,omitempty"`
+	ModelIdleSeconds           *int64 `json:"modelIdleSeconds,omitempty"`
 	ModelRequestSeconds        *int64 `json:"modelRequestSeconds,omitempty"`
 	PodStartupSeconds          *int64 `json:"podStartupSeconds,omitempty"`
 	ResultTransferSeconds      *int64 `json:"resultTransferSeconds,omitempty"`

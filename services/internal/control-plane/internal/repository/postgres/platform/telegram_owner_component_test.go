@@ -499,6 +499,7 @@ func TestTelegramSubscriptionOwnerComponent(t *testing.T) {
 	testTelegramLimitsComponent(t, ctx, pool, r, service, projectRef)
 	testTelegramConcurrentAdmissionComponent(t, ctx, pool, r, service)
 	testTelegramNativeGateComponent(t)
+	t.Run("failed-workflow", testTelegramFailedRunComponent)
 	testTelegramApproverAuthorityComponent(t, ctx, pool, r, service)
 	testTelegramManagedHealthOnlyComponent(t, ctx, r, service, projectRef)
 	if _, err := pool.Exec(ctx, telegramExpireFixture, subscription.Ref); err != nil {

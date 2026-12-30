@@ -1387,7 +1387,7 @@ func (repository *Repository) changeInstructions(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return commandOutcome{}, err
 	}
-	event := "AGENT_CHANGED"
+	event := "AGENT_INSTRUCTIONS_DRAFT_CHANGED"
 	if input.Kind == command.PublishInstructions || input.Kind == command.RollbackInstructions {
 		event = "INSTRUCTIONS_PUBLISHED"
 	}
@@ -2140,6 +2140,9 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 			return commandOutcome{}, err
 		}
 	}
+	if err := repository.requireLaunchScanner(ctx, tx, scope, projectID, payload.ProjectRef, targetAgentRefs, personalWorkflow, attachmentSet.ID != ""); err != nil {
+		return commandOutcome{}, err
+	}
 	personalSubjectID := interactiveModelAccountSubject(source, scope.actorID)
 	sessionRef := payload.SessionRef
 	var sessionID, providerAccountID string
@@ -2871,7 +2874,7 @@ func platformEventKind(eventName string) string {
 	switch eventName {
 	case "PROJECT_CHANGED", "PROJECT_METADATA_CHANGED":
 		return "PROJECT"
-	case "AGENT_CHANGED", "AGENT_RUNTIME_CHANGED":
+	case "AGENT_CHANGED", "AGENT_RUNTIME_CHANGED", "AGENT_INSTRUCTIONS_DRAFT_CHANGED":
 		return "AGENT"
 	case "RUNTIME_ENVIRONMENT_CHANGED":
 		return "RUNTIME_ENVIRONMENT"

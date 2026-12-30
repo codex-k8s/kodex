@@ -324,6 +324,8 @@ func transportError(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, errs.ErrArtifactScannerUnavailable):
+		return statusErrorWithReason(codes.Unavailable, "artifact scanner is unavailable", "ARTIFACT_SCANNER_UNAVAILABLE")
 	case errors.Is(err, context.Canceled):
 		return status.Error(codes.Canceled, "request was canceled")
 	case errors.Is(err, context.DeadlineExceeded):

@@ -427,3 +427,139 @@ for (const owner of [false, true]) {
     },
   );
 }
+
+test("проектная привязка показывает подходящие роли сразу и продолжает список по курсору", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const subject = {
+    ref: "member",
+    kind: "USER",
+    displayName: "Участник",
+    active: true,
+    oidcGroupRefs: [],
+  };
+  const project = { ref: "prj_owned", name: "Выбранный проект", purpose: "" };
+  const row = (
+    name: string,
+    ref: string,
+    permission: string,
+    scope: string,
+  ) => ({
+    ref,
+    kind: ref === "system-project" ? "SYSTEM" : "CUSTOM",
+    state: "ACTIVE",
+    currentVersion: {
+      ref: ref + "_version",
+      roleRef: ref,
+      name,
+      revision: 1,
+      permissionKeys: [permission],
+      allowedScopes: [scope],
+      createdAt: "2026-12-01T10:00:00Z",
+    },
+  });
+  const first = [
+    ...Array.from({ length: 6 }, (_, index) =>
+      row(
+        "Участник",
+        "org" + String(index),
+        "organization.view",
+        "ORGANIZATION",
+      ),
+    ),
+    row("Наблюдатель приёмки", "custom", "project.view", "PROJECT"),
+    row("Участник проекта", "system-project", "project.view", "PROJECT"),
+    row("Старая роль", "stale", "artifact.manage", "PROJECT"),
+    row("Несовместимая роль", "wrong", "organization.view", "PROJECT"),
+  ];
+  const writes: unknown[] = [];
+  const cursors: string[] = [];
+  await page.route("https://kodex.test/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/config/runtime-config.json")
+      return route.fulfill({ json: syntheticRuntimeConfig() });
+    if (url.pathname === "/e2e/fixtures/access-check.json")
+      return route.fulfill({
+        json: {
+          subject,
+          project,
+          initialSubject: subject,
+          defaultProjectRef: project.ref,
+          permissions: [
+            {
+              key: "project.view",
+              allowedScopes: ["PROJECT"],
+              resourceKinds: ["PROJECT"],
+            },
+            {
+              key: "organization.view",
+              allowedScopes: ["ORGANIZATION"],
+              resourceKinds: ["ORGANIZATION"],
+            },
+          ],
+        },
+      });
+    if (url.pathname === "/api/v1/administration/access/roles") {
+      expect(url.searchParams.get("query")).toBeNull();
+      expect(Number(url.searchParams.get("pageSize"))).toBeGreaterThanOrEqual(
+        20,
+      );
+      const cursor = url.searchParams.get("pageToken") ?? "";
+      cursors.push(cursor);
+      return route.fulfill({
+        json: cursor
+          ? {
+              items: [
+                row("Следующая страница", "next", "project.view", "PROJECT"),
+              ],
+            }
+          : { items: first, nextPageToken: "tail" },
+      });
+    }
+    if (url.pathname === "/fixture/binding") {
+      writes.push(route.request().postDataJSON());
+      return route.fulfill({ json: {} });
+    }
+    return forwardSyntheticStaticRequest(route);
+  });
+  await page.goto("/e2e/fixtures/access-check.html");
+  await page.getByRole("button", { name: "Создать", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Новая привязка роли" });
+  const picker = dialog.getByRole("button", {
+    name: "Версия роли",
+    exact: true,
+  });
+  const submit = dialog.getByRole("button", { name: "Создать привязку" });
+  await picker.click();
+  const options = page.getByRole("listbox").getByRole("option");
+  await expect(options.first()).toContainText("Наблюдатель приёмки");
+  await expect(
+    page.getByRole("option", { name: /^Участник v/ }).first(),
+  ).toBeDisabled();
+  await options.last().scrollIntoViewIfNeeded();
+  await expect(
+    page.getByRole("option", { name: /Следующая страница/ }),
+  ).toBeVisible();
+  expect(cursors).toEqual(["", "tail"]);
+  for (const name of ["Старая роль", "Несовместимая роль"]) {
+    await page.getByRole("option", { name: new RegExp(name) }).click();
+    await expect(submit).toBeDisabled();
+    await picker.click();
+  }
+  await page.getByRole("option", { name: /Участник проекта/ }).click();
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect
+    .poll(() => writes)
+    .toEqual([
+      {
+        subjectKind: "USER",
+        subjectRef: subject.ref,
+        roleVersionRef: "system-project_version",
+        scope: { kind: "PROJECT", projectRef: project.ref },
+        conditions: { requireOwner: false },
+      },
+    ]);
+  await page.unrouteAll({ behavior: "wait" });
+});

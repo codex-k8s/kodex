@@ -281,6 +281,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
   let releaseUpdate: ReleaseUpdateWatch | undefined;
   let platformSnapshotReady = false;
   let platformBootstrapCursor: number | undefined;
+  let integrationCursor: number | undefined;
   const platform = usePlatformStore();
   const runtime = useRuntimeStore();
   const providers = useProvidersStore();
@@ -852,11 +853,22 @@ export const useRealtimeStore = defineStore("realtime", () => {
           envelope.mode === "DELTA",
         );
       } else {
+        // При восстановлении пропущенный отзыв за первой страницей приходит
+        // как снимок подключений без отдельной дельты. Другие части снимка
+        // уже могли продвинуть общую позицию до чтения подключений.
+        const integrations =
+          kind === "INTEGRATION_CONNECTION" || kind === "INTEGRATION_GRANT";
         platform.applyPlatformSnapshot(
           kind,
           envelope.projectRef,
           envelope.snapshot,
+          integrations &&
+            (envelope.mode === "DELTA" ||
+              (integrationCursor !== undefined &&
+                cursor !== integrationCursor &&
+                Boolean(platform.integrationConnectionNextPageToken))),
         );
+        if (integrations) integrationCursor = cursor;
       }
       if (activeSocket(socket)) {
         if (
@@ -869,6 +881,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
           envelope.mode === "DELTA" &&
           (envelope.eventName === "AGENT_CHANGED" ||
             envelope.eventName === "AGENT_RUNTIME_CHANGED" ||
+            envelope.eventName === "AGENT_INSTRUCTIONS_DRAFT_CHANGED" ||
             envelope.eventName === "INSTRUCTIONS_PUBLISHED")
         )
           void useAssistantStore().invalidateProjectAssistantFromRealtime(
@@ -1668,6 +1681,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
       Reflect.deleteProperty(state, runRef);
     platformWanted = false;
     platformSequence.value = 0;
+    integrationCursor = undefined;
     maintenanceChangeSequence.value = 0;
     platformSnapshotReady = false;
     platformBootstrapCursor = undefined;

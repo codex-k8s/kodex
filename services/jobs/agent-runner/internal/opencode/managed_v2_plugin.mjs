@@ -120,6 +120,22 @@ export default {
       return Effect.void;
     }));
     yield* ctx.tool.hook("execute.after", event => Effect.sync(() => skills.observe(event)));
+    // Старый ответ с дельтой, обрыв и тайм-аут не доказывают, что запрос
+    // можно выполнить заново. Единственный повтор допускаем только для
+    // фактического HTTP 429 до чтения потока в пределах того же бюджета.
+    const rejected = new Map();
+    yield* ctx.session.hook("retry", event => Effect.sync(() => {
+      const prior = rejected.get(event.sessionID);
+      rejected.delete(event.sessionID);
+      if (!event.decision.retry || !prior || event.attempt !== 2 ||
+          event.error.status !== 429 || event.error.type !== "provider.rate-limit" ||
+          !Number.isFinite(event.decision.delay) || event.decision.delay < 0 ||
+          performance.now() + event.decision.delay >= prior.until) {
+        event.decision = {retry: false};
+        return;
+      }
+      rejected.set(event.sessionID, {...prior, retry: true});
+    }));
     const post = globalThis.fetch;
     yield* ctx.session.hook("http.request", event => Effect.promise(async signal => {
       const request = event.request;
@@ -162,7 +178,15 @@ export default {
       applyCachePolicy(body, route);
       const phase = event.kind === "primary" ? "NORMAL" : event.kind === "compaction" ? "COMPACTION" : "AUXILIARY";
       const rewritten = { method: "POST", headers: request.headers, body: JSON.stringify(body), signal: AbortSignal.any([signal, request.signal]), redirect: "error" };
-      event.response = await measuredModelRequest(post, route.target, rewritten, route.api, phase, body, event.kind);
+      const prior = rejected.get(event.sessionID);
+      rejected.delete(event.sessionID);
+      const retry = prior?.retry && prior.kind === event.kind;
+      const until = retry ? prior.until : performance.now() + Math.min(
+        Number(process.env.KODEX_MODEL_REQUEST_SECONDS ?? 900) * 1000,
+        Number(process.env.KODEX_MODEL_TURN_DEADLINE_MS ?? Infinity) - Date.now());
+      event.response = await measuredModelRequest(post, route.target, rewritten, route.api, phase, body, event.kind,
+        retry ? until : undefined);
+      if (!retry && event.response.status === 429) rejected.set(event.sessionID, {kind: event.kind, until});
     }));
   }),
 };

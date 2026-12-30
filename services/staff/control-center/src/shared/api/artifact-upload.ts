@@ -42,6 +42,8 @@ export function artifactUploadProblem(
 }
 
 export function artifactProblemKey(problem: AppProblem): string | undefined {
+  if (problem.code === "ARTIFACT_SCANNER_UNAVAILABLE")
+    return "serverMessages.ARTIFACT_SCANNER_UNAVAILABLE";
   if (problem.code === "FILE_SIZE_LIMIT_EXCEEDED")
     return "serverMessages.FILE_SIZE_LIMIT_EXCEEDED";
   if (problem.code === "ARTIFACT_UPLOAD_TIMEOUT")

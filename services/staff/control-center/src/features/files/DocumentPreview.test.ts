@@ -7,7 +7,8 @@ import {
   type SetupContext,
 } from "vue";
 import { createI18n } from "vue-i18n";
-import { utils, write } from "xlsx";
+import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
+import { read, utils, write } from "xlsx";
 import * as codepages from "xlsx/dist/cpexcel.full.mjs";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 import DocumentPreview from "./DocumentPreview.vue";
@@ -15,6 +16,11 @@ import type {
   OfficePreviewRequest,
   OfficePreviewResult,
 } from "./office-preview.worker";
+
+vi.mock("xlsx", async (importOriginal) => {
+  const xlsx = await importOriginal<typeof import("xlsx")>();
+  return { ...xlsx, read: vi.fn(xlsx.read) };
+});
 
 type SheetPage = Extract<OfficePreviewResult, { kind: "sheet" }>;
 interface Preview {
@@ -146,6 +152,85 @@ async function mount(source: Blob = body) {
 }
 
 describe("Предпросмотр книги Excel", () => {
+  it.each(["ods", "xls", "xlsb", "xlsx"] as const)(
+    "включает пустые ячейки со стилями только для формата XLSX, вход %s",
+    async (bookType) => {
+      const data = write(book, { bookType, type: "array" }) as ArrayBuffer;
+      const { state } = await mount(new Blob([data]));
+      expect(state.table.value?.rows[0]).toEqual(["1", "Запись 1"]);
+      expect(vi.mocked(read).mock.lastCall?.[1]?.cellStyles).toBe(
+        bookType === "xlsx",
+      );
+    },
+  );
+
+  it("не включает стили в OpenDocument даже при наличии пути xl/workbook.xml", async () => {
+    const files = unzipSync(
+      new Uint8Array(
+        write(book, { bookType: "ods", type: "array" }) as ArrayBuffer,
+      ),
+    );
+    const xml = files["content.xml"];
+    if (!xml) throw new Error("Missing ODS fixture");
+    files["content.xml"] = strToU8(
+      strFromU8(xml).replace(
+        "</table:table-row>",
+        '<table:covered-table-cell table:number-columns-repeated="4096"/></table:table-row>',
+      ),
+    );
+    files["xl/workbook.xml"] = strToU8("<workbook/>");
+    files["[Content_Types].xml"] = strToU8("<Types/>");
+    const { state } = await mount(new Blob([new Uint8Array(zipSync(files))]));
+    expect(state.table.value?.rows[0]).toEqual(["1", "Запись 1"]);
+    expect(vi.mocked(read).mock.lastCall?.[1]?.cellStyles).toBe(false);
+    const parsed = vi.mocked(read).mock.results.at(-1);
+    expect(
+      parsed?.type === "return" &&
+        parsed.value.Sheets["Заказы"]?.["!data"]?.[0],
+    ).toHaveLength(2);
+  });
+
+  it.each([
+    ["FFFFC857", { backgroundColor: "#FFC857", color: "#000" }],
+    ["FF130432", { backgroundColor: "#130432", color: "#fff" }],
+    ["FFred;--", undefined],
+  ] as const)(
+    "переносит только цвет пустой ячейки из XLSX в оба вида (%s)",
+    async (rgb, expected) => {
+      // Запись XLSX в SheetJS CE не создаёт пользовательское оформление.
+      const files = unzipSync(new Uint8Array(await body.arrayBuffer()));
+      const styles = "xl/styles.xml";
+      const sheet = "xl/worksheets/sheet1.xml";
+      if (!files[styles] || !files[sheet])
+        throw new Error("Missing XLSX fixture");
+      files[styles] = strToU8(
+        strFromU8(files[styles])
+          .replace('<fills count="2">', '<fills count="3">')
+          .replace(
+            "</fills>",
+            `<fill><patternFill patternType="solid"><fgColor rgb="${rgb}"/></patternFill></fill></fills>`,
+          )
+          .replace('<cellXfs count="1">', '<cellXfs count="2">')
+          .replace(
+            "</cellXfs>",
+            '<xf numFmtId="0" fontId="0" fillId="2" borderId="0" xfId="0" applyFill="1"/></cellXfs>',
+          ),
+      );
+      files[sheet] = strToU8(
+        strFromU8(files[sheet])
+          .replace('ref="A1:B198"', 'ref="A1:C198"')
+          .replace('</row><row r="3">', '<c r="C2" s="1"/></row><row r="3">'),
+      );
+      const { state, print } = await mount(
+        new Blob([new Uint8Array(zipSync(files))]),
+      );
+      expect(state.table.value?.rows[1]).toEqual(["2", "Запись 2", ""]);
+      expect(state.table.value?.fills?.[1]?.[2]).toEqual(expected);
+      expect(state.table.value?.fills?.[1]?.[1]).toBeUndefined();
+      await print();
+      expect(state.printPages.value.get(0)?.fills?.[1]?.[2]).toEqual(expected);
+    },
+  );
   it.each([
     [1251, "Счёт"],
     [866, "Объём"],

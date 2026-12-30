@@ -119,10 +119,16 @@ export function observeFrame(
     if (direction !== "received") return;
     if (frame.type === "SESSION_PROBLEM" || frame.type === "STREAM_PROBLEM")
       proof.problems++;
-    if (frame.type === "PLATFORM_INVALIDATED" || frame.type === "RUN_EVENT")
-      proof.businessEvents++;
-    if (frame.type === "PLATFORM_INVALIDATED") {
-      if (!Number.isSafeInteger(frame.cursor) || Number(frame.cursor) < 0)
+    // Начальные части ещё не приняты до PLATFORM_READY. Позиции RUN независимы.
+    const delta = frame.type === "PLATFORM_SNAPSHOT" && frame.mode === "DELTA";
+    if (delta || frame.type === "RUN_EVENT") proof.businessEvents++;
+    if (
+      delta ||
+      frame.type === "PLATFORM_CURSOR" ||
+      frame.type === "PLATFORM_READY"
+    ) {
+      const minimum = frame.type === "PLATFORM_CURSOR" ? 1 : 0;
+      if (!Number.isSafeInteger(frame.cursor) || Number(frame.cursor) < minimum)
         throw new Error("Invalid cursor");
       proof.maximumPlatformCursor = Math.max(
         proof.maximumPlatformCursor,

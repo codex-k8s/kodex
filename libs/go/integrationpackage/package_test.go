@@ -73,7 +73,7 @@ func TestLoadShippedDefinitions(t *testing.T) {
 		t.Fatalf("LoadShipped() returned %d definitions; want 30", len(definitions))
 	}
 	github := definitions["github"]
-	if github.Digest == "" || github.Metadata.Version != "6.5.0" || github.Spec.Credential.SecretKey != "token" {
+	if github.Digest == "" || github.Metadata.Version != "6.6.0" || github.Spec.Credential.SecretKey != "token" {
 		t.Fatal("GitHub definition metadata is incomplete")
 	}
 	for _, key := range []string{"github.repository.metadata.read", "github.issue.create", "github.issue.update"} {

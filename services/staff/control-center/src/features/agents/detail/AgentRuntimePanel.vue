@@ -764,6 +764,7 @@ onBeforeUnmount(reset);
               :load-page="loadProviderPage"
               :placeholder="copy.runtime.chooseProvider"
               :search-placeholder="copy.runtime.searchProvider"
+              :clearable="false"
               :disabled="!canEditRuntime || busy || providers.length === 0"
               @update:model-value="chooseProvider"
             />
@@ -856,6 +857,7 @@ onBeforeUnmount(reset);
               :load-page="loadRuntimePage"
               :placeholder="copy.runtime.chooseProfile"
               :search-placeholder="copy.runtime.searchProfile"
+              :clearable="false"
               :disabled="
                 !canEditRuntime || busy || matchingRuntimes.length === 0
               "

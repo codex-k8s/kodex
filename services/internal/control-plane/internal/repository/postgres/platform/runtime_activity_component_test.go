@@ -446,6 +446,24 @@ func TestChatModelRequestStatus(t *testing.T) {
 	}
 }
 
+// TestChatTimeoutProjection keeps the live status readable during an upgrade while preserving the original cause for diagnostics.
+// TestChatTimeoutProjection сохраняет читаемость статуса при обновлении и исходную причину для диагностики.
+func TestChatTimeoutProjection(t *testing.T) {
+	var zero int64
+	for _, failure := range []string{"FIRST_DELTA_TIMEOUT", "IDLE_TIMEOUT", "REQUEST_TIMEOUT", "TURN_DEADLINE", "TIMEOUT"} {
+		input := runtimecontract.ModelMeasurement{Ref: diagnosticFixtureRequestRef, Source: "HTTP_REQUEST", Phase: "NORMAL", Outcome: "FAILED", Failure: failure, Completeness: "PARTIAL", DurationMS: &zero}
+		if failure == "IDLE_TIMEOUT" {
+			input.TTFTMS = &zero
+		}
+		event := entity.RunEvent{Type: "TURN_PROGRESS", Delta: entity.RunEventDelta{ModelMeasurement: &input, Execution: &entity.RunEventExecution{}}}
+		projectChatEvent(&event)
+		status := event.ModelRequestStatus
+		if status == nil || status.Failure != "TIMEOUT" || status.Started != (input.TTFTMS != nil) || input.Failure != failure || event.Delta.ModelMeasurement != nil {
+			t.Errorf("unexpected chat status for %s", failure)
+		}
+	}
+}
+
 // queryExpiredInputFixture ages a copy of the exact request without modifying the original parts.
 // queryExpiredInputFixture создаёт просроченную копию выбранного запроса без изменения исходных частей.
 //

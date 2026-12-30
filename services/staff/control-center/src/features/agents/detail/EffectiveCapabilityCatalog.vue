@@ -144,6 +144,7 @@ watch(
     props.workflowRef,
     props.workflowVersionRef,
     props.stepKey,
+    platform.integrationRealtimeRevision,
     query.value,
   ],
   refresh,

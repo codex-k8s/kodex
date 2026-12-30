@@ -58,6 +58,7 @@ func TestRunnerInputSchemaV10MatchesRuntimePayload(t *testing.T) {
 		resources := document["environment_policy"].(map[string]any)["resources"].(map[string]any)
 		for key, maximum := range map[string]int{
 			"image_preparation_seconds": 604800, "turn_seconds": 604800, "model_request_seconds": 604800,
+			"model_first_delta_seconds": 604800, "model_idle_seconds": 604800,
 			"pod_startup_seconds": 300, "image_pull_seconds": 300, "workspace_init_seconds": 300,
 			"tool_seconds": 60, "command_seconds": 45, "stop_seconds": 10, "checkpoint_seconds": 20,
 			"result_transfer_seconds": 120, "terminal_report_seconds": 120,
@@ -102,6 +103,8 @@ func TestRunnerInputSchemaV10ManagedPolicies(t *testing.T) {
 			execution := testExecution(false)
 			policy := runtimecontract.DefaultRuntimeEnvironmentPolicy()
 			policy.ManagedWorkspace = true
+			first, idle := int64(1), int64(604800)
+			policy.Resources.ModelFirstDeltaSeconds, policy.Resources.ModelIdleSeconds = &first, &idle
 			policy.Resources.WorkspacePermissions = &runtimecontract.RuntimeWorkspacePermissions{Read: true, Create: true, Update: true, Remove: true, PublishFiles: true}
 			policy.Resources.WorkspacePackages = &runtimecontract.RuntimeWorkspacePackages{
 				Mode: runtimecontract.WorkspacePackagesMirrors, PythonIndexURL: "https://packages.example.com/simple/",
@@ -121,6 +124,8 @@ func TestRunnerInputSchemaV10ManagedPolicies(t *testing.T) {
 				t.Fatal(err)
 			}
 			wire := testRuntimeEnvironmentPolicyProto(policy)
+			wire.Resources.ModelFirstDeltaSeconds = policy.Resources.ModelFirstDeltaSeconds
+			wire.Resources.ModelIdleSeconds = policy.Resources.ModelIdleSeconds
 			wire.Resources.WorkspacePermissions = runtimepolicywire.WorkspacePermissionsToProto(policy.Resources.WorkspacePermissions)
 			wire.Resources.WorkspacePackages = runtimepolicywire.WorkspacePackagesToProto(policy.Resources.WorkspacePackages)
 			if mode == runtimecontract.RuntimeWebAccessPublicReadOnly {

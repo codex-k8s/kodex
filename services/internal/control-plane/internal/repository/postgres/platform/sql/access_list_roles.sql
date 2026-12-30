@@ -10,6 +10,12 @@ JOIN control_plane.subjects creator ON creator.id = rv.created_by
 LEFT JOIN control_plane.access_bindings b ON b.role_version_id = rv.id
 WHERE r.organization_id = @organization_id::uuid
   AND (@include_archived OR r.state = 'ACTIVE')
+  AND NOT EXISTS (
+      SELECT 1
+      FROM control_plane.application_role_versions mv
+      JOIN control_plane.access_bindings mb ON mb.role_version_id = mv.id
+      WHERE mv.role_id = r.id AND mb.presentation_kind = 'PROJECT_MEMBERSHIP'
+  )
   AND (@query = '' OR rv.name ILIKE '%' || @query || '%'
                     OR rv.description ILIKE '%' || @query || '%'
                     OR rv.name = ANY(@query_aliases::text[])

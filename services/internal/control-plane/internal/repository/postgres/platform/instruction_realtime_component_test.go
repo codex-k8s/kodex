@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	_ "embed"
 	"testing"
 
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
@@ -10,14 +11,18 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
 
-// instructionRealtimeEventCount counts persisted AGENT_CHANGED and INSTRUCTIONS_PUBLISHED outbox
-// events for the exact fixture agent, without proving broker delivery.
-// instructionRealtimeEventCount считает сохранённые события outbox AGENT_CHANGED и
-// INSTRUCTIONS_PUBLISHED точного тестового агента, не доказывая доставку через брокер.
+// instructionRealtimeEvents reads only the count and latest metadata for one agent across both producer versions.
+// instructionRealtimeEvents читает только число и последние метаданные событий сотрудника для обеих версий производителя.
+//
+//go:embed testdata/sql/instruction__realtime_events.sql
+var instructionRealtimeEvents string
+
+// instructionRealtimeEventCount measures committed events without requiring delivery by the broker.
+// instructionRealtimeEventCount считает зафиксированные события без ожидания доставки брокером.
 func instructionRealtimeEventCount(t *testing.T, ctx context.Context, repository *Repository, agentRef string) int {
 	t.Helper()
 	var count int
-	if err := repository.pool.QueryRow(ctx, `SELECT count(*) FROM control_plane.outbox_events WHERE convert_from(payload,'UTF8')::jsonb->>'aggregateRef'=$1 AND convert_from(payload,'UTF8')::jsonb->>'eventName' IN ('AGENT_CHANGED','INSTRUCTIONS_PUBLISHED')`, agentRef).Scan(&count); err != nil {
+	if err := repository.pool.QueryRow(ctx, instructionRealtimeEvents, agentRef).Scan(&count, nil, nil, nil, nil); err != nil {
 		t.Fatal("read instruction realtime event count", err)
 	}
 	return count
@@ -29,13 +34,14 @@ func instructionRealtimeEventCount(t *testing.T, ctx context.Context, repository
 // именем, проецируемым видом, проектом и версией агента.
 func assertInstructionRealtimeEvent(t *testing.T, ctx context.Context, repository *Repository, agent entity.Agent, before int, name string) {
 	t.Helper()
-	if count := instructionRealtimeEventCount(t, ctx, repository, agent.Ref); count != before+1 {
-		t.Fatalf("instruction change emitted %d events, want one", count-before)
-	}
+	var count int
 	var eventName, kind, projectRef string
 	var version int64
-	if err := repository.pool.QueryRow(ctx, `SELECT event->>'eventName',event->'data'->>'kind',COALESCE(event->>'projectRef',''),(event->>'aggregateVersion')::bigint FROM (SELECT sequence,convert_from(payload,'UTF8')::jsonb AS event FROM control_plane.outbox_events) events WHERE event->>'aggregateRef'=$1 AND event->>'eventName' IN ('AGENT_CHANGED','INSTRUCTIONS_PUBLISHED') ORDER BY sequence DESC LIMIT 1`, agent.Ref).Scan(&eventName, &kind, &projectRef, &version); err != nil {
+	if err := repository.pool.QueryRow(ctx, instructionRealtimeEvents, agent.Ref).Scan(&count, &eventName, &kind, &projectRef, &version); err != nil {
 		t.Fatal("read instruction realtime event", err)
+	}
+	if count != before+1 {
+		t.Fatalf("instruction change emitted %d events, want one", count-before)
 	}
 	if eventName != name || kind != platformEventKind(name) || projectRef != agent.ProjectRef || version != agent.Version {
 		t.Fatalf("instruction realtime event lost exact target: name=%s kind=%s project=%s version=%d", eventName, kind, projectRef, version)
@@ -73,7 +79,7 @@ func testAssistantInstructionRealtime(t *testing.T, ctx context.Context, reposit
 	if err != nil || agent.DraftInstructions == nil || agent.DraftInstructions.Content != instructions || agent.DraftInstructions.State != "DRAFT" {
 		t.Fatal("instruction plan authoritative readback", err)
 	}
-	assertInstructionRealtimeEvent(t, ctx, repository, agent, before, "AGENT_CHANGED")
+	assertInstructionRealtimeEvent(t, ctx, repository, agent, before, "AGENT_INSTRUCTIONS_DRAFT_CHANGED")
 	if _, err := service.Execute(ctx, apply); err != nil {
 		t.Fatal("replay instruction plan", err)
 	}

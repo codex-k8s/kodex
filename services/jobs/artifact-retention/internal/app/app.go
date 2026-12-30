@@ -101,10 +101,6 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	}
 	defer func() { resultErr = errors.Join(resultErr, control.Close()) }()
 	captures := capture.NewProcessor(preparedRepository, controlowner.NewCapture(cp.NewManagedKubernetesOwnerServiceClient(control.ManagedKubernetesCaptureConnection())))
-	if err := captures.Check(startup, config.InstanceID); err != nil {
-		pool.Close()
-		return err
-	}
 	readiness := serviceruntime.NewReadiness()
 	readiness.Set(true, "ready")
 	metrics.SetReady(true)
@@ -121,7 +117,7 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	workers := serviceruntime.StartWorkers(
 		lifecycle,
 		technical.Worker(),
-		monitorReadiness(pool, objects, readiness, metrics, logger, config, captures),
+		monitorReadiness(pool, objects, readiness, metrics, logger, config),
 		runRetentionLoop(processor, retentionMetrics, logger, config),
 		runPreparedLoop(prepared.NewProcessor(preparedRepository, objects), logger, config),
 		runPreparedLoop(prepared.NewProcessor(retentionpostgres.NewKubernetesCleanup(preparedRepository), objects), logger, config),
@@ -206,11 +202,11 @@ type dependencyChecker interface {
 	Check(context.Context) error
 }
 
-// monitorReadiness periodically checks PostgreSQL, object storage, prepared statements and the protected capture producer
-// before publishing a local readiness snapshot and bounded availability metrics.
-// RU: monitorReadiness периодически проверяет PostgreSQL, объектное хранилище, prepared statements и защищённый capture producer
-// перед публикацией локального снимка готовности и ограниченных метрик доступности.
-func monitorReadiness(pool *pgxpool.Pool, objects dependencyChecker, readiness *serviceruntime.Readiness, metrics *sharedobservability.Metrics, logger *slog.Logger, config Config, captures *capture.Processor) serviceruntime.Worker {
+// monitorReadiness checks storage and PostgreSQL for retention. The capture loop
+// verifies its protected producer and antivirus before each claim independently.
+// monitorReadiness проверяет хранилище и PostgreSQL для очистки. Цикл захвата
+// отдельно проверяет защищённый путь и антивирус перед получением каждой задачи.
+func monitorReadiness(pool *pgxpool.Pool, objects dependencyChecker, readiness *serviceruntime.Readiness, metrics *sharedobservability.Metrics, logger *slog.Logger, config Config) serviceruntime.Worker {
 	return func(ctx context.Context) error {
 		ticker := time.NewTicker(config.ReadinessInterval)
 		defer ticker.Stop()
@@ -225,9 +221,6 @@ func monitorReadiness(pool *pgxpool.Pool, objects dependencyChecker, readiness *
 			}
 			if err == nil {
 				err = retentionpostgres.New(pool).CheckManual(check)
-			}
-			if err == nil {
-				err = captures.Check(check, config.InstanceID)
 			}
 			cancel()
 			if err == nil {

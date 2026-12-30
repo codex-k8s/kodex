@@ -39,6 +39,8 @@ type ModelMeasurement struct {
 	Completeness string      `json:"completeness"`
 	DurationMS   *int64      `json:"duration_ms,omitempty"`
 	TTFTMS       *int64      `json:"ttft_ms,omitempty"`
+	MaxGapMS     *int64      `json:"max_gap_ms,omitempty"`
+	CancelSource string      `json:"cancel_source,omitempty"`
 	Usage        *TokenUsage `json:"usage,omitempty"`
 }
 
@@ -52,12 +54,19 @@ func (measurement ModelMeasurement) Validate() error {
 		measurement.Failure != "" && measurement.Source != "HTTP_REQUEST" {
 		return ErrModelMeasurement
 	}
-	for _, duration := range []*int64{measurement.DurationMS, measurement.TTFTMS} {
+	for _, duration := range []*int64{measurement.DurationMS, measurement.TTFTMS, measurement.MaxGapMS} {
 		if duration != nil && (*duration < 0 || *duration > MaximumRuntimeStageSeconds*1000) {
 			return ErrModelMeasurement
 		}
 	}
 	if measurement.TTFTMS != nil && (measurement.DurationMS == nil || *measurement.TTFTMS > *measurement.DurationMS) {
+		return ErrModelMeasurement
+	}
+	if measurement.MaxGapMS != nil && (measurement.TTFTMS == nil || *measurement.MaxGapMS > *measurement.DurationMS-*measurement.TTFTMS) {
+		return ErrModelMeasurement
+	}
+	if measurement.CancelSource != "" && (measurement.Source != "HTTP_REQUEST" || measurement.Outcome != "CANCELLED" ||
+		!containsString([]string{"SDK", "CONSUMER"}, measurement.CancelSource)) {
 		return ErrModelMeasurement
 	}
 	switch measurement.Source {
@@ -137,5 +146,5 @@ func (measurement *ModelMeasurement) UnmarshalJSON(raw []byte) error {
 func ValidModelRequestStatus(phase, outcome, failure string) bool {
 	return containsString([]string{"NORMAL", "COMPACTION", "AUXILIARY"}, phase) &&
 		containsString([]string{"COMPLETED", "FAILED", "CANCELLED"}, outcome) &&
-		(failure == "" || outcome == "FAILED" && containsString([]string{"AUTH", "RATE_LIMIT", "SERVER", "REQUEST", "TIMEOUT", "TRANSPORT", "STREAM_CLOSED", "STREAM_INVALID", "PROVIDER_ERROR", "UNKNOWN"}, failure))
+		(failure == "" || outcome == "FAILED" && containsString([]string{"AUTH", "RATE_LIMIT", "SERVER", "REQUEST", "TIMEOUT", "FIRST_DELTA_TIMEOUT", "IDLE_TIMEOUT", "REQUEST_TIMEOUT", "TURN_DEADLINE", "TRANSPORT", "STREAM_CLOSED", "STREAM_INVALID", "PROVIDER_ERROR", "UNKNOWN"}, failure))
 }

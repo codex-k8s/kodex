@@ -2345,6 +2345,10 @@ const ru = {
     imagePullSeconds: "Загрузка образа при запуске",
     workspaceInitSeconds: "Подготовка рабочей области",
     modelRequestSeconds: "Одно обращение к модели",
+    modelFirstDeltaSeconds: "Ожидание первого фрагмента",
+    modelIdleSeconds: "Пауза между фрагментами",
+    modelTimeoutsHelp:
+      "По умолчанию на запрос отводится 900 с, на первый фрагмент — 180 с, на паузу между фрагментами — 120 с. Учитываются текст, рассуждения и аргументы инструментов. В Chat Completions учитывается и имя функции. Служебные сообщения не продлевают ожидание. Все сроки ограничены оставшимся временем запроса и хода.",
     toolSeconds: "Вызов инструмента MCP",
     commandSeconds: "Команда в рабочей области",
     stopSeconds: "Запрос остановки",
@@ -3091,6 +3095,8 @@ const ru = {
       resume: "Возобновить",
       resumeRequest: "Возобновление исполнения",
       paused: "На паузе",
+      pausedNotice:
+        "Сообщения для сессий на паузе будут доставлены после возобновления.",
       cancel: "Отменить доставку",
       retry: "Повторить отправку",
       edit: "Вернуть текст в черновик",
@@ -3121,6 +3127,8 @@ const ru = {
       reasons: {
         WORKSPACE_SNAPSHOT_FAILED: "@:serverMessages.WORKSPACE_SNAPSHOT_FAILED",
         ATTACHMENT_ACCESS_DENIED: "У участника нет доступа к файлу.",
+        ARTIFACT_SCANNER_UNAVAILABLE:
+          "@:serverMessages.ARTIFACT_SCANNER_UNAVAILABLE",
         FILE_SIZE_LIMIT_EXCEEDED: "@:serverMessages.FILE_SIZE_LIMIT_EXCEEDED",
         ATTACHMENT_FORMAT_UNSUPPORTED:
           "Формат файла недоступен для этой доставки.",
@@ -4512,7 +4520,7 @@ const ru = {
       access: "Доступ",
       inspectEffectiveFor: "Эффективный доступ: {name}",
       editPlatformRole: "Изменить роль",
-      removeFromOrganization: "Удалить из организации",
+      removeFromOrganization: "Отозвать членство в организации",
       noPlatformRole: "Не назначена",
       groupRole: "Через группу «{name}»",
       membershipActive: "Членство в организации активно",
@@ -4540,11 +4548,13 @@ const ru = {
       scope:
         "Эти полномочия действуют только в выбранном Проекте. Платформенная роль здесь не меняется.",
       active: "Членство активно",
+      deactivationHint:
+        "Отдельные назначения ролей пользователю и группам сохранятся.",
       permissions: "Полномочия в Проекте",
       edit: "Изменить членство",
       revoke: "Отозвать членство",
       revokeConfirm:
-        "Отозвать членство участника «{name}» в этом Проекте? Его доступ будет закрыт.",
+        "Отозвать членство пользователя «{name}» в этом проекте? Отдельные назначения ролей пользователю и группам сохранятся.",
     },
     platformMembershipEditor: {
       createTitle: "Добавить участника",
@@ -4560,14 +4570,16 @@ const ru = {
       chooseUser: "Выбрать пользователя",
       role: "Роль в платформе",
       active: "Активен",
+      deactivationHint:
+        "Отключение членства в организации прекращает членство во всех проектах. Отдельные назначения ролей пользователю и группам сохранятся.",
       create: "Добавить",
     },
     confirmation: {
       archiveRoleTitle: "Архивировать роль",
       revokeBindingTitle: "Отозвать назначение",
-      revokePlatformMembershipTitle: "Удалить из организации",
+      revokePlatformMembershipTitle: "Отозвать членство в организации",
       revokePlatformMembership:
-        "Удалить {name} из организации? Доступ Kodex будет отозван; учётная запись Keycloak останется.",
+        "Отозвать членство в организации у пользователя «{name}»? Членство во всех проектах тоже прекратится. Отдельные назначения ролей пользователю и группам сохранятся. Учётная запись Keycloak останется.",
       working: "Выполняем…",
       archive: "Архивировать",
       revoke: "Отозвать",
@@ -4720,8 +4732,9 @@ const ru = {
       operationCount: "Типизированных операций: {count}",
       routeApprovalOwner:
         "Только владелец может назначить роль с правом одобрять маршруты провайдеров. Выберите другую роль или обратитесь к владельцу.",
+      organizationOnly: "Назначается в разделе доступа к организации.",
       permissionRegistryUnavailable:
-        "Эта версия роли содержит устаревшие полномочия. Выпустите новую версию роли без них либо выберите другую актуальную роль. Существующее назначение не изменено.",
+        "Эта версия роли содержит устаревшие или несовместимые с областью полномочия. Выпустите новую версию роли без них либо выберите другую актуальную роль. Существующее назначение не изменено.",
       create: "Создать привязку",
     },
     effective: {
@@ -5399,6 +5412,39 @@ const ru = {
       file: "Максимальный размер файла, МиБ (1–512)",
     },
     artifactScanning: {
+      diagnostics: {
+        engine: "Сканер этой реплики",
+        managed: "Источник обновлений и режим проверки заданы при установке.",
+        loaded: "База в памяти",
+        age: "Возраст базы",
+        ageHours: "{hours} ч",
+        attempt: "Последняя проверка обновлений",
+        success: "Последняя загрузка",
+        next: "Повтор не раньше",
+        download: "База на диске",
+        update: "Обновление сигнатур",
+        unknown: "Нет данных",
+        waiting:
+          "Загрузка на диск завершена. Дождитесь применения базы сканером.",
+        blocked:
+          "Загрузка файлов и запуски с доступом к новым файлам приостановлены. Проверьте источник обновлений и состояние сканера.",
+        health: {
+          READY: "Готов к проверке",
+          EXPIRING: "База устареет в течение суток. Проверьте обновления.",
+          STALE: "База старше семи суток",
+          FUTURE:
+            "Дата базы более чем на сутки в будущем. Проверьте часы сервера.",
+          UNAVAILABLE: "Нет корректного ответа сканера",
+        },
+        updater: {
+          UPDATED: "Новая база загружена",
+          CURRENT: "База актуальна",
+          STALE: "Обновление завершено без свежей базы",
+          CDN_BLOCKED: "CDN ограничила доступ к обновлениям",
+          FAILED: "Ошибка обновления",
+          UNKNOWN: "Нет данных об обновлении",
+        },
+      },
       title: "Антивирусная проверка",
       artifactMode: "Обычные файлы",
       required: "Проверять",
@@ -9133,6 +9179,10 @@ const en = {
     imagePullSeconds: "Image pull during startup",
     workspaceInitSeconds: "Workspace initialization",
     modelRequestSeconds: "One model request",
+    modelFirstDeltaSeconds: "Wait for the first fragment",
+    modelIdleSeconds: "Pause between fragments",
+    modelTimeoutsHelp:
+      "Defaults allow 900 s per request, 180 s for the first fragment and 120 s between fragments. Text, reasoning and tool arguments count as progress. Chat Completions also counts a function name. Keepalives do not extend the wait. The remaining request and turn time cap each wait.",
     toolSeconds: "MCP tool call",
     commandSeconds: "Workspace command",
     stopSeconds: "Stop request",
@@ -9711,6 +9761,8 @@ const en = {
       resume: "Resume",
       resumeRequest: "Execution resumed",
       paused: "Paused",
+      pausedNotice:
+        "Messages for paused sessions will be delivered after you resume them.",
       cancel: "Cancel delivery",
       retry: "Retry delivery",
       edit: "Restore message draft",
@@ -9740,6 +9792,8 @@ const en = {
       reasons: {
         WORKSPACE_SNAPSHOT_FAILED: "@:serverMessages.WORKSPACE_SNAPSHOT_FAILED",
         ATTACHMENT_ACCESS_DENIED: "This participant cannot access the file.",
+        ARTIFACT_SCANNER_UNAVAILABLE:
+          "@:serverMessages.ARTIFACT_SCANNER_UNAVAILABLE",
         FILE_SIZE_LIMIT_EXCEEDED: "@:serverMessages.FILE_SIZE_LIMIT_EXCEEDED",
         ATTACHMENT_FORMAT_UNSUPPORTED:
           "This file format is unavailable for this delivery.",
@@ -11128,7 +11182,7 @@ const en = {
       access: "Access",
       inspectEffectiveFor: "Effective access: {name}",
       editPlatformRole: "Edit role",
-      removeFromOrganization: "Remove from organization",
+      removeFromOrganization: "Revoke organization membership",
       noPlatformRole: "Not assigned",
       groupRole: "Via group “{name}”",
       membershipActive: "Active organization membership",
@@ -11156,11 +11210,12 @@ const en = {
       scope:
         "These permissions apply only to the selected Project. The platform role is not changed here.",
       active: "Membership active",
+      deactivationHint: "Separate user and group role assignments will remain.",
       permissions: "Project permissions",
       edit: "Edit membership",
       revoke: "Revoke membership",
       revokeConfirm:
-        "Revoke {name}'s membership in this Project? Their access will be closed.",
+        "Revoke {name}'s membership in this project? Separate user and group role assignments will remain.",
     },
     platformMembershipEditor: {
       createTitle: "Add member",
@@ -11176,14 +11231,16 @@ const en = {
       chooseUser: "Choose a user",
       role: "Platform role",
       active: "Active",
+      deactivationHint:
+        "Disabling organization membership also ends membership in all projects. Separate user and group role assignments will remain.",
       create: "Add",
     },
     confirmation: {
       archiveRoleTitle: "Archive role",
       revokeBindingTitle: "Revoke assignment",
-      revokePlatformMembershipTitle: "Remove from organization",
+      revokePlatformMembershipTitle: "Revoke organization membership",
       revokePlatformMembership:
-        "Remove {name} from the organization? Kodex access will be revoked; the Keycloak account remains.",
+        "Revoke organization membership for {name}? All project memberships will also end. Separate user and group role assignments and the Keycloak account will remain.",
       working: "Working…",
       archive: "Archive",
       revoke: "Revoke",
@@ -11334,8 +11391,9 @@ const en = {
       operationCount: "Typed operations: {count}",
       routeApprovalOwner:
         "Only the owner can assign a role that allows provider route approval. Choose a different role or contact the owner.",
+      organizationOnly: "Assign this role in organization access.",
       permissionRegistryUnavailable:
-        "This role version contains obsolete permissions. Publish a new role version without them or select another current role. The existing binding has not changed.",
+        "This role version contains obsolete or incompatible permissions. Publish a new role version without them or select another current role. The existing binding has not changed.",
       create: "Create binding",
     },
     effective: {
@@ -11992,6 +12050,40 @@ const en = {
       file: "Maximum file size, MiB (1–512)",
     },
     artifactScanning: {
+      diagnostics: {
+        engine: "Scanner on this replica",
+        managed:
+          "The update source and scanning mode are managed by the installation.",
+        loaded: "Loaded database",
+        age: "Database age",
+        ageHours: "{hours} h",
+        attempt: "Last update check",
+        success: "Last download",
+        next: "Retry no earlier than",
+        download: "Database on disk",
+        update: "Signature update",
+        unknown: "Unknown",
+        waiting:
+          "Download complete. Wait for the scanner to load the database.",
+        blocked:
+          "Uploads and runs with access to new files are paused. Check the update source and scanner.",
+        health: {
+          READY: "Ready to scan",
+          EXPIRING: "Signatures expire within 24 hours. Check for updates.",
+          STALE: "Signatures older than seven days",
+          FUTURE:
+            "Signature date more than a day in the future. Check the server clock.",
+          UNAVAILABLE: "No valid scanner response",
+        },
+        updater: {
+          UPDATED: "New database downloaded",
+          CURRENT: "Database is current",
+          STALE: "Update finished without fresh signatures",
+          CDN_BLOCKED: "CDN blocked the update",
+          FAILED: "Update failed",
+          UNKNOWN: "No update data",
+        },
+      },
       title: "Malware scanning",
       artifactMode: "Ordinary files",
       required: "Require scanning",

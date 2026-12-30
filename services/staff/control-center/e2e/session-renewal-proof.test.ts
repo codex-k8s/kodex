@@ -155,12 +155,43 @@ describe("безопасное доказательство естественн
     second.readyCursors = [10];
     expect(resumedAfterRenewal([first, second])).toBe(true);
   });
+  it.each([
+    { type: "PLATFORM_READY" },
+    { type: "PLATFORM_CURSOR" },
+    { type: "PLATFORM_SNAPSHOT", mode: "DELTA" },
+  ])("не допускает возврат до принятого $type", (frame) => {
+    const first = socketProof();
+    const next = socketProof();
+    observeFrame(first, ready(7), "received");
+    observeFrame(first, JSON.stringify({ ...frame, cursor: 9 }), "received");
+    observeFrame(first, JSON.stringify({ ...frame, cursor: 8 }), "received");
+    first.closed = true;
+    observeFrame(next, resume(7), "sent");
+    observeFrame(next, ready(9), "received");
+    expect(resumedAfterRenewal([first, next])).toBe(false);
+    expect(first.maximumPlatformCursor).toBe(9);
+    observeFrame(first, JSON.stringify({ ...frame, cursor: -1 }), "received");
+    expect(first.malformed).toBe(1);
+  });
+  it("отделяет незавершённый снимок, запрос сверки и курсор запуска от принятой позиции платформы", () => {
+    const proof = socketProof();
+    observeFrame(proof, ready(7), "received");
+    for (const frame of [
+      { type: "PLATFORM_SNAPSHOT", mode: "BOOTSTRAP" },
+      { type: "PLATFORM_RESYNC_REQUIRED" },
+      { type: "RUN_EVENT" },
+    ])
+      observeFrame(proof, JSON.stringify({ ...frame, cursor: 10 }), "received");
+    expect(proof.maximumPlatformCursor).toBe(7);
+    expect(proof.businessEvents).toBe(1);
+  });
   it("считает бизнес-события без содержимого и без заявления полноты", () => {
     const proof = socketProof();
     observeFrame(
       proof,
       JSON.stringify({
-        type: "PLATFORM_INVALIDATED",
+        type: "PLATFORM_SNAPSHOT",
+        mode: "DELTA",
         cursor: 8,
         payload: "sensitive-sentinel",
       }),

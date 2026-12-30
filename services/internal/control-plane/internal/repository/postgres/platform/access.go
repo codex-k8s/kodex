@@ -332,14 +332,14 @@ func (repository *Repository) ListAccessRoles(ctx context.Context, principal val
 	return readAccessRowsPage(ctx, tx, rows, boundedPage(filter.Page), scanAccessRole, func(item entity.AccessRole) string { return item.Ref })
 }
 
-// validAccessRoleQueryAliases accepts at most ten entries from the explicit system-role
+// validAccessRoleQueryAliases accepts at most twelve entries from the explicit system-role
 // name/description localization keys. It allows an empty list and does not impose uniqueness or
 // expand arbitrary localization aliases.
-// validAccessRoleQueryAliases допускает не более десяти значений из явных ключей перевода имён и
+// validAccessRoleQueryAliases допускает не более двенадцати значений из явных ключей перевода имён и
 // описаний системных ролей. Пустой список разрешён; уникальность не проверяется и произвольные
 // псевдонимы не расширяются.
 func validAccessRoleQueryAliases(aliases []string) bool {
-	if len(aliases) > 10 {
+	if len(aliases) > 12 {
 		return false
 	}
 	for _, alias := range aliases {
@@ -348,6 +348,7 @@ func validAccessRoleQueryAliases(aliases []string) bool {
 			"i18n:SYSTEM_ROLE_ADMINISTRATOR", "i18n:SYSTEM_ROLE_ADMINISTRATOR_DESCRIPTION",
 			"i18n:SYSTEM_ROLE_OPERATOR", "i18n:SYSTEM_ROLE_OPERATOR_DESCRIPTION",
 			"i18n:SYSTEM_ROLE_MEMBER", "i18n:SYSTEM_ROLE_MEMBER_DESCRIPTION",
+			"i18n:SYSTEM_ROLE_PROJECT_MEMBER", "i18n:SYSTEM_ROLE_PROJECT_MEMBER_DESCRIPTION",
 			"i18n:SYSTEM_ROLE_AUDITOR", "i18n:SYSTEM_ROLE_AUDITOR_DESCRIPTION":
 		default:
 			return false
@@ -1087,6 +1088,31 @@ func (repository *Repository) insertAccessRoleVersion(ctx context.Context, tx pg
 	return versionID, returnedRef, nil
 }
 
+// reconcileProjectMemberRole seeds one project-only role on fresh installations and upgrades.
+// The installation lock serializes bootstrap. Existing roles, versions and grants are left untouched.
+// reconcileProjectMemberRole создаёт одну проектную роль при первой установке и обновлении.
+// Блокировка установки сериализует запуск. Существующие роли, версии и выдачи сохраняются.
+func (repository *Repository) reconcileProjectMemberRole(ctx context.Context, tx pgx.Tx) error {
+	roleRef, err := newRef("arole")
+	if err != nil {
+		return err
+	}
+	var roleID string
+	var current scope
+	err = tx.QueryRow(ctx, queryAccessBootstrapProjectMember, pgx.StrictNamedArgs{"ref": roleRef}).Scan(&roleID, &current.organizationID, &current.actorID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return bootstrapFailure("seed project member role", err)
+	}
+	_, _, err = repository.insertAccessRoleVersion(ctx, tx, current, roleID, roleRef, 1, 0, command.AccessRoleInput{
+		Name: "i18n:SYSTEM_ROLE_PROJECT_MEMBER", Description: "i18n:SYSTEM_ROLE_PROJECT_MEMBER_DESCRIPTION",
+		PermissionKeys: []string{"project.view"}, AllowedScopes: []string{"PROJECT"}, ChangeComment: "i18n:SYSTEM_ROLE_BOOTSTRAP",
+	})
+	return err
+}
+
 // bootstrapAccess seeds the closed permission catalog, five system roles and their first
 // revisions, then an organization owner binding for the supplied system service subject. This is
 // bootstrap inside an existing transaction, without an independent commit or runtime self-grant
@@ -1260,7 +1286,12 @@ func (repository *Repository) changeAccessBinding(ctx context.Context, tx pgx.Tx
 	} else if payload.BindingRef != "" {
 		return commandOutcome{}, errs.ErrInvalid
 	}
-	roleVersionID, roleVersion, err := repository.resolveAssignableRoleVersion(ctx, tx, current, payload.RoleVersionRef)
+	preservePin := input.Kind == command.ChangeAccessBinding && existing.Version == *input.Mutation.ExpectedVersion &&
+		existing.RoleVersion.Ref == payload.RoleVersionRef &&
+		existing.Scope.Kind == payload.Scope.Kind && existing.Scope.ProjectRef == payload.Scope.ProjectRef &&
+		existing.Scope.ResourceKind == payload.Scope.ResourceKind && existing.Scope.ResourceRef == payload.Scope.ResourceRef &&
+		preservesBindingConditions(existing.Conditions, payload.Conditions)
+	roleVersionID, roleVersion, err := repository.resolveAssignableRoleVersion(ctx, tx, current, payload.RoleVersionRef, preservePin)
 	if err != nil {
 		return commandOutcome{}, err
 	}
@@ -1333,18 +1364,34 @@ func lockOwnerGrantAuthority(ctx context.Context, tx pgx.Tx, current scope) erro
 	return nil
 }
 
+// preservesBindingConditions allows an edit of a pinned revision only within the prior time
+// window and without relaxing ownership. Missing bounds are open. ValidateBinding separately
+// checks that the proposed interval and owner condition are valid for the role.
+// preservesBindingConditions разрешает изменение закреплённой версии только в прежних временных
+// пределах и без ослабления условия владельца. Отсутствие границы означает открытый интервал.
+// ValidateBinding отдельно проверяет допустимость интервала и условия владельца для роли.
+func preservesBindingConditions(previous, proposed entity.AccessConditions) bool {
+	if previous.ValidFrom != nil && (proposed.ValidFrom == nil || proposed.ValidFrom.Before(*previous.ValidFrom)) {
+		return false
+	}
+	if previous.ValidUntil != nil && (proposed.ValidUntil == nil || proposed.ValidUntil.After(*previous.ValidUntil)) {
+		return false
+	}
+	return !previous.RequireOwner || proposed.RequireOwner
+}
+
 // resolveAssignableRoleVersion verifies the exact tenant revision before a grant.
 // Historical system owner versions remain privileged even without newer permission keys.
 // resolveAssignableRoleVersion проверяет точную версию роли организации перед выдачей.
 // Старые версии системной роли владельца сохраняют особый статус даже без новых ключей прав.
-func (repository *Repository) resolveAssignableRoleVersion(ctx context.Context, tx pgx.Tx, current scope, ref string) (string, entity.AccessRoleVersion, error) {
+func (repository *Repository) resolveAssignableRoleVersion(ctx context.Context, tx pgx.Tx, current scope, ref string, preservePin bool) (string, entity.AccessRoleVersion, error) {
 	var id string
-	var ownerRole bool
+	var ownerRole, latest bool
 	var item entity.AccessRoleVersion
 	var creator entity.User
 	if err := tx.QueryRow(ctx, queryAccessResolveRoleVersion, pgx.NamedArgs{"organization_id": current.organizationID, "role_version_ref": ref}).Scan(
 		&id, &item.Ref, &item.RoleRef, &item.Revision, &item.Name, &item.Description, &item.PermissionKeys,
-		&item.AllowedScopes, &item.ChangeComment, &item.CreatedAt, &creator.Ref, &creator.DisplayName, &creator.EmailMasked, &ownerRole,
+		&item.AllowedScopes, &item.ChangeComment, &item.CreatedAt, &creator.Ref, &creator.DisplayName, &creator.EmailMasked, &ownerRole, &latest,
 	); errors.Is(err, pgx.ErrNoRows) {
 		return "", entity.AccessRoleVersion{}, errs.ErrNotFound
 	} else if err != nil {
@@ -1354,6 +1401,9 @@ func (repository *Repository) resolveAssignableRoleVersion(ctx context.Context, 
 		if err := lockOwnerGrantAuthority(ctx, tx, current); err != nil {
 			return "", entity.AccessRoleVersion{}, err
 		}
+	}
+	if !latest && !preservePin {
+		return "", entity.AccessRoleVersion{}, errs.ErrVersionMismatch
 	}
 	item.CreatedBy = creator
 	return id, item, nil

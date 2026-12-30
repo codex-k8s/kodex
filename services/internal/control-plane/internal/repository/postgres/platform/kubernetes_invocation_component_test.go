@@ -82,13 +82,29 @@ func TestKubernetesInvocationOwnerComponent(t *testing.T) {
 	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "kube-invocation-agent", "Kubernetes reader")
 	connection = *execute(command.ChangeIntegrationGrant, owner, "grant", &connection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, AgentRef: agent.Ref, CapabilityKey: "kubernetes.identity", ApprovalPolicy: "NONE", Enabled: true, KubernetesNamespace: "@cluster"}).Connection
 	connection = *execute(command.ChangeIntegrationGrant, owner, "logs-grant", &connection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, AgentRef: agent.Ref, CapabilityKey: "kubernetes.logs", ApprovalPolicy: "NONE", Enabled: true, KubernetesNamespace: "review"}).Connection
-	run := execute(command.LaunchRun, owner, "launch", nil, command.LaunchRunInput{ProjectRef: project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, Task: "Observe selected synthetic Kubernetes identity"}).Run
+	launch := command.LaunchRunInput{ProjectRef: project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, Task: "Observe selected synthetic Kubernetes identity"}
+	if err := repository.ConfigureArtifactScanner(componentArtifactScanner{readyErr: errs.ErrUnavailable}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "kube-invocation-launch"}, Payload: launch}); !errors.Is(err, errs.ErrArtifactScannerUnavailable) {
+		t.Fatal("enabled integration grant did not require a ready scanner", err)
+	}
+	configureComponentArtifactScanner(t, repository)
+	run := execute(command.LaunchRun, owner, "launch", nil, launch).Run
 	worker := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.claim"}, "runtime-controller")
 	leases := execute(command.ClaimExecution, worker, "runtime", nil, command.LeaseInput{WorkloadInstance: "kube-invocation-runtime", Limit: 1}).RuntimeItems
 	if len(leases) != 1 || stringMap(leases[0], "runRef") != run.Ref {
 		t.Fatal("claim actual Kubernetes runtime revision")
 	}
-	invocation, err := service.ResolveIntegrationInvocation(ctx, worker, map[string]string{"run_ref": run.Ref, "node_ref": stringMap(leases[0], "nodeRef"), "connection_ref": connection.Ref, "capability_key": "kubernetes.identity", "idempotency_key": "kube-invocation-read"}, map[string]any{})
+	request := map[string]string{"run_ref": run.Ref, "node_ref": stringMap(leases[0], "nodeRef"), "connection_ref": connection.Ref, "capability_key": "kubernetes.identity", "idempotency_key": "kube-invocation-read"}
+	if err := repository.ConfigureArtifactScanner(componentArtifactScanner{readyErr: errs.ErrUnavailable}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.ResolveIntegrationInvocation(ctx, worker, request, map[string]any{}); !errors.Is(err, errs.ErrArtifactScannerUnavailable) {
+		t.Fatal("new integration invocation did not require a ready scanner", err)
+	}
+	configureComponentArtifactScanner(t, repository)
+	invocation, err := service.ResolveIntegrationInvocation(ctx, worker, request, map[string]any{})
 	if err != nil || stringMap(invocation, "state") != "READY" {
 		t.Fatal("resolve exact Kubernetes owner invocation", err)
 	}

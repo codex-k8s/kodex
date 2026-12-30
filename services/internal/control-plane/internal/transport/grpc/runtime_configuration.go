@@ -256,6 +256,8 @@ func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPoli
 			!reflect.DeepEqual(resources.ImagePullSeconds, overrides.ImagePullSeconds) ||
 			!reflect.DeepEqual(resources.WorkspaceInitSeconds, overrides.WorkspaceInitSeconds) ||
 			!reflect.DeepEqual(resources.ModelRequestSeconds, overrides.ModelRequestSeconds) ||
+			!reflect.DeepEqual(resources.ModelFirstDeltaSeconds, overrides.ModelFirstDeltaSeconds) ||
+			!reflect.DeepEqual(resources.ModelIdleSeconds, overrides.ModelIdleSeconds) ||
 			!reflect.DeepEqual(resources.ToolSeconds, overrides.ToolSeconds) ||
 			!reflect.DeepEqual(resources.CommandSeconds, overrides.CommandSeconds) ||
 			!reflect.DeepEqual(resources.StopSeconds, overrides.StopSeconds) ||
@@ -299,18 +301,20 @@ func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPoli
 		ManagedWorkspace: input.GetManagedWorkspace(),
 		Resources: runtimecontract.RuntimeResourcePolicy{
 			ImagePreparationSeconds: resources.ImagePreparationSeconds, PodStartupSeconds: resources.PodStartupSeconds, TurnSeconds: resources.TurnSeconds,
-			ImagePullSeconds:      resources.ImagePullSeconds,
-			WorkspaceInitSeconds:  resources.WorkspaceInitSeconds,
-			ModelRequestSeconds:   resources.ModelRequestSeconds,
-			ToolSeconds:           resources.ToolSeconds,
-			CommandSeconds:        resources.CommandSeconds,
-			StopSeconds:           resources.StopSeconds,
-			CheckpointSeconds:     resources.CheckpointSeconds,
-			ResultTransferSeconds: resources.ResultTransferSeconds,
-			TerminalReportSeconds: resources.TerminalReportSeconds,
-			WorkspacePackages:     runtimepolicywire.WorkspacePackagesFromProto(resources.GetWorkspacePackages()),
-			WorkspacePermissions:  workspacePermissions,
-			WorkspaceLimits:       workspaceLimits, WorkspaceCommands: workspaceCommands,
+			ImagePullSeconds:       resources.ImagePullSeconds,
+			WorkspaceInitSeconds:   resources.WorkspaceInitSeconds,
+			ModelRequestSeconds:    resources.ModelRequestSeconds,
+			ModelFirstDeltaSeconds: resources.ModelFirstDeltaSeconds,
+			ModelIdleSeconds:       resources.ModelIdleSeconds,
+			ToolSeconds:            resources.ToolSeconds,
+			CommandSeconds:         resources.CommandSeconds,
+			StopSeconds:            resources.StopSeconds,
+			CheckpointSeconds:      resources.CheckpointSeconds,
+			ResultTransferSeconds:  resources.ResultTransferSeconds,
+			TerminalReportSeconds:  resources.TerminalReportSeconds,
+			WorkspacePackages:      runtimepolicywire.WorkspacePackagesFromProto(resources.GetWorkspacePackages()),
+			WorkspacePermissions:   workspacePermissions,
+			WorkspaceLimits:        workspaceLimits, WorkspaceCommands: workspaceCommands,
 			CPURequestMilli: resources.GetCpuRequestMilli(), CPULimitMilli: resources.GetCpuLimitMilli(),
 			MemoryRequestMiB: resources.GetMemoryRequestMib(), MemoryLimitMiB: resources.GetMemoryLimitMib(),
 			EphemeralStorageRequestMiB: resources.GetEphemeralStorageRequestMib(),
@@ -339,6 +343,8 @@ func resolveEnvironmentResourceOverrides(input *controlplanev1.RuntimeResourcePo
 		ImagePullSeconds:           input.ImagePullSeconds,
 		WorkspaceInitSeconds:       input.WorkspaceInitSeconds,
 		ModelRequestSeconds:        input.ModelRequestSeconds,
+		ModelFirstDeltaSeconds:     input.ModelFirstDeltaSeconds,
+		ModelIdleSeconds:           input.ModelIdleSeconds,
 		ToolSeconds:                input.ToolSeconds,
 		CommandSeconds:             input.CommandSeconds,
 		StopSeconds:                input.StopSeconds,

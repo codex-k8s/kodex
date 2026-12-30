@@ -58,6 +58,9 @@ const (
 	// heartbeatInterval schedules fifteen-second reconciliation ticks, not a guarantee that dependency work completes within that interval.
 	// heartbeatInterval задаёт сверку каждые пятнадцать секунд, а не гарантию завершения зависимостей за этот интервал.
 	heartbeatInterval = 15 * time.Second
+	// heartbeatRelayGrace covers one 250 ms relay poll and a short delivery margin, only for an idle heartbeat one cursor behind.
+	// heartbeatRelayGrace покрывает опрос ретранслятора раз в 250 мс и небольшой запас доставки только при пустой очереди и отставании на одну позицию.
+	heartbeatRelayGrace = 300 * time.Millisecond
 	// maximumHeartbeatWakes caps one heartbeat's initially captured wake prefix at four, leaving later arrivals for subsequent processing.
 	// maximumHeartbeatWakes ограничивает исходный префикс одного heartbeat четырьмя сигналами, оставляя новые поступления дальнейшей обработке.
 	maximumHeartbeatWakes = 4
@@ -91,6 +94,9 @@ var (
 	// errOutboundOverflow reports failed bounded queue admission, not failure of an already acknowledged durable write.
 	// errOutboundOverflow обозначает отказ допуска ограниченной очереди, а не ошибку уже подтверждённой устойчивой записи.
 	errOutboundOverflow = errors.New("realtime outbound queue overflow")
+	// errOrganizationDenied marks only an explicit denial from the organization cursor RPC. A project or catalog denial must never invalidate the entire session.
+	// errOrganizationDenied отмечает явный отказ именно при чтении курсора организации. Отказ проекта или каталога не должен завершать весь сеанс.
+	errOrganizationDenied = errors.New("platform organization access denied")
 	// errPeerClosed classifies reader-observed peer close or context cancellation without exposing raw transport errors to a browser problem.
 	// errPeerClosed обозначает замеченные reader закрытие peer либо отмену без раскрытия сырых транспортных ошибок браузеру.
 	errPeerClosed = errors.New("realtime peer closed")
@@ -343,6 +349,7 @@ type runSubscription struct {
 type sessionMultiplexer struct {
 	server                  *Server
 	ctx                     context.Context
+	expiresAt               time.Time
 	requestRef              string
 	localize                func(string) string
 	outbound                chan<- outboundFrame
@@ -493,7 +500,7 @@ func (server *Server) serveSession(parent context.Context, connection *websocket
 	})
 
 	multiplexer := &sessionMultiplexer{
-		server: server, ctx: streamContext, requestRef: resume.RequestRef,
+		server: server, ctx: streamContext, expiresAt: expiresAt, requestRef: resume.RequestRef,
 		localize: localize, outbound: outbound, commands: commands, readErrors: readErrors,
 		platformSignals: make(chan platformSignal, 128), runSignals: make(chan string, maximumRunSubscriptions),
 		overflow: make(chan struct{}, 1), platformRequestRef: resume.RequestRef,
@@ -502,7 +509,11 @@ func (server *Server) serveSession(parent context.Context, connection *websocket
 	defer multiplexer.closeSubscriptions()
 	if err := multiplexer.initialize(resume); err != nil {
 		if streamContext.Err() == nil {
-			multiplexer.terminate("PLATFORM_UNAVAILABLE", websocket.StatusTryAgainLater)
+			if errors.Is(err, errOrganizationDenied) {
+				multiplexer.terminate("SESSION_EXPIRED", websocket.StatusPolicyViolation)
+			} else {
+				multiplexer.terminate("PLATFORM_UNAVAILABLE", websocket.StatusTryAgainLater)
+			}
 		}
 		return
 	}
@@ -604,6 +615,8 @@ func (multiplexer *sessionMultiplexer) readPlatformCursor(ctx context.Context, f
 	}
 	var reason string
 	switch {
+	case status.Code(err) == codes.PermissionDenied:
+		return nil, errOrganizationDenied
 	case err != nil:
 		reason = "dependency"
 	case !safeRef.MatchString(cursor.GetOrganizationRef()) ||
@@ -948,7 +961,7 @@ func (multiplexer *sessionMultiplexer) applyPlatformSignalWithReaders(ctx contex
 	}
 	if err != nil {
 		if status.Code(err) == codes.PermissionDenied {
-			if signal.Kind == "PROVIDER_ACCOUNT" || projectMetadataChanged {
+			if signal.Kind == "PROVIDER_ACCOUNT" || projectMetadataChanged || eventName == generated.PlatformEventNameAgentInstructionsDraftChanged {
 				return multiplexer.synchronizePlatformWithFloor(ctx, refresh, signal.Sequence)
 			}
 			if signal.EventName == "RUN_CHANGED" && !refresh(ctx) {
@@ -984,17 +997,14 @@ func platformSignalOutsideScope(signal platformSignal, selectedProjectRef string
 	return signal.ProjectRef != selectedProjectRef
 }
 
-// advancePlatformCursor queues a metadata-only envelope with the signal's optional project and commits the local cursor only after admission; no owner resource body is forwarded.
-// advancePlatformCursor ставит metadata-конверт с необязательным проектом сигнала и меняет локальный курсор только после допуска; тело ресурса владельца не передаётся.
+// advancePlatformCursor omits project identity without a permitted projection and advances only after enqueue.
+// advancePlatformCursor без разрешённой проекции исключает идентификатор проекта и продвигает курсор только после постановки кадра в очередь.
 func (multiplexer *sessionMultiplexer) advancePlatformCursor(signal platformSignal) bool {
 	eventName := generated.PlatformEventName(signal.EventName)
 	envelope := generated.PlatformCursorEnvelope{
 		Type: "PLATFORM_CURSOR", RequestRef: multiplexer.platformRequestRef,
 		StreamKind: "PLATFORM", StreamRef: platformStreamRef, Cursor: signal.Sequence,
 		EventName: eventName, Kind: generated.PlatformResourceKind(signal.Kind),
-	}
-	if signal.ProjectRef != "" {
-		envelope.ProjectRef = &signal.ProjectRef
 	}
 	if !multiplexer.send(envelope) {
 		return false
@@ -1003,16 +1013,10 @@ func (multiplexer *sessionMultiplexer) advancePlatformCursor(signal platformSign
 	return true
 }
 
-// synchronizePlatform reconciles the owner platform cursor under the socket context, without treating queued wakes as authoritative state.
-// synchronizePlatform сверяет курсор платформы владельца в контексте сокета, не считая очередь сигналов авторитетным состоянием.
+// synchronizePlatform lets an initially idle heartbeat account for one committed but not yet relayed event.
+// synchronizePlatform при пустой исходной очереди heartbeat учитывает одно сохранённое событие, ещё не переданное ретранслятором.
 func (multiplexer *sessionMultiplexer) synchronizePlatform() bool {
-	return multiplexer.synchronizePlatformWithin(multiplexer.ctx)
-}
-
-// synchronizePlatformWithin uses the supplied context and standard registered-run refresher for cursor recovery.
-// synchronizePlatformWithin использует переданный контекст и обычное обновление зарегистрированных запусков для восстановления курсора.
-func (multiplexer *sessionMultiplexer) synchronizePlatformWithin(ctx context.Context) bool {
-	return multiplexer.synchronizePlatformWithRefresh(ctx, multiplexer.refreshSubscribedRunsWithin)
+	return multiplexer.reconcilePlatformCursor(multiplexer.ctx, multiplexer.refreshSubscribedRunsWithin, 0, true)
 }
 
 // synchronizePlatformWithRefresh delegates cursor reconciliation with no minimum authority-wake floor, allowing a verified contiguous queued backlog to avoid false resync.
@@ -1024,9 +1028,50 @@ func (multiplexer *sessionMultiplexer) synchronizePlatformWithRefresh(ctx contex
 // synchronizePlatformWithFloor rejects owner/rollback/minimum-cursor mismatch, otherwise accepts equal state or verified queued coverage when no floor is required. A real gap/floor emits AUTHORITATIVE_READ_REQUIRED, updates the local cursor and refreshes registered runs; this requests browser rejoin rather than rereading every platform catalog here.
 // synchronizePlatformWithFloor отвергает несовпадение владельца, откат или меньший обязательный курсор, иначе принимает равное состояние либо проверенное покрытие очереди без floor. Разрыв или floor выдаёт AUTHORITATIVE_READ_REQUIRED, меняет локальный курсор и обновляет запуски; это запрос browser rejoin, а не перечитывание всех каталогов здесь.
 func (multiplexer *sessionMultiplexer) synchronizePlatformWithFloor(ctx context.Context, refresh func(context.Context) bool, minimumCursor int64) bool {
+	return multiplexer.reconcilePlatformCursor(ctx, refresh, minimumCursor, false)
+}
+
+// reconcilePlatformCursor only accepts a delayed RUN after the same owner confirms the exact position again.
+// A missing or ambiguous wake forces recovery with the first observed position as a mandatory floor.
+// reconcilePlatformCursor принимает запоздалый RUN только после повторного подтверждения точной позиции владельцем.
+// При отсутствии сигнала или неоднозначности восстановление обязательно начиная с первой подтверждённой позиции.
+func (multiplexer *sessionMultiplexer) reconcilePlatformCursor(ctx context.Context, refresh func(context.Context) bool, minimumCursor int64, idleHeartbeat bool) bool {
 	cursor, err := multiplexer.readPlatformCursor(ctx, minimumCursor)
+	if err == nil && idleHeartbeat && minimumCursor == 0 && cursor.GetCurrentSequence() == multiplexer.platformCursor+1 && len(multiplexer.platformSignals) == 0 {
+		if !multiplexer.expiresAt.IsZero() {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, multiplexer.expiresAt)
+			defer cancel()
+		}
+		signal, ok := multiplexer.awaitHeartbeatWake(ctx)
+		if !ok {
+			return false
+		}
+		minimumCursor = max(cursor.GetCurrentSequence(), signal.Sequence)
+		check, cancel := context.WithTimeout(ctx, heartbeatWakeTimeout)
+		cursor, err = multiplexer.readPlatformCursor(check, minimumCursor)
+		if err == nil {
+			err = check.Err()
+		}
+		cancel()
+		if !multiplexer.heartbeatActive(ctx) {
+			return false
+		}
+		if err == nil && signal.Kind == "RUN" && signal.EventName == "RUN_CHANGED" && signal.Sequence == multiplexer.platformCursor+1 &&
+			cursor.GetCurrentSequence() == signal.Sequence && len(multiplexer.platformSignals) == 0 {
+			multiplexer.platformAvailable = true
+			catalog, stop := context.WithTimeout(ctx, heartbeatRunCatalogTimeout)
+			defer stop()
+			_, ok := multiplexer.drainPlatformWakes(catalog, &signal, 1)
+			return ok
+		}
+	}
 	if err != nil {
 		multiplexer.platformAvailable = false
+		if errors.Is(err, errOrganizationDenied) {
+			multiplexer.terminate("SESSION_EXPIRED", websocket.StatusPolicyViolation)
+			return false
+		}
 		return multiplexer.sendStreamProblem(multiplexer.platformRequestRef, "PLATFORM", platformStreamRef, multiplexer.platformCursor, "PLATFORM_UNAVAILABLE")
 	}
 	multiplexer.platformAvailable = true
@@ -1050,6 +1095,40 @@ func (multiplexer *sessionMultiplexer) synchronizePlatformWithFloor(ctx context.
 	// A missed organization wake need not change Run.version or the run cursor.
 	// Пропущенный организационный сигнал не обязательно меняет Run.version или курсор запуска.
 	return refresh(ctx)
+}
+
+// awaitHeartbeatWake waits without the queue mutex. Timeout yields an empty signal to trigger a second owner check and resync.
+// awaitHeartbeatWake ждёт без блокировки очереди. По тайм-ауту пустой сигнал требует повторной сверки с владельцем и полной синхронизации.
+func (multiplexer *sessionMultiplexer) awaitHeartbeatWake(ctx context.Context) (platformSignal, bool) {
+	timer := time.NewTimer(heartbeatRelayGrace)
+	defer timer.Stop()
+	var signal platformSignal
+	select {
+	case <-ctx.Done():
+	case <-multiplexer.overflow:
+		multiplexer.terminate("BACKPRESSURE_EXCEEDED", websocket.StatusTryAgainLater)
+		return signal, false
+	case <-timer.C:
+	case signal = <-multiplexer.platformSignals:
+	}
+	return signal, multiplexer.heartbeatActive(ctx)
+}
+
+// heartbeatActive checks expiry and overload again after concurrent wake delivery or cursor revalidation.
+// heartbeatActive повторно проверяет срок сеанса и перегрузку после одновременного поступления сигнала или сверки курсора.
+func (multiplexer *sessionMultiplexer) heartbeatActive(ctx context.Context) bool {
+	if multiplexer.ctx.Err() != nil {
+		return false
+	}
+	if ctx.Err() != nil || (!multiplexer.expiresAt.IsZero() && !time.Now().Before(multiplexer.expiresAt)) {
+		multiplexer.terminate("SESSION_EXPIRED", websocket.StatusPolicyViolation)
+		return false
+	}
+	if len(multiplexer.overflow) > 0 {
+		multiplexer.terminate("BACKPRESSURE_EXCEEDED", websocket.StatusTryAgainLater)
+		return false
+	}
+	return true
 }
 
 // enqueuePlatformSignal serializes nonblocking bounded wake admission with coverage inspection; a full queue sets overflow instead of blocking the NATS callback.
@@ -1270,11 +1349,20 @@ func (multiplexer *sessionMultiplexer) drainPlatformWakes(ctx context.Context, f
 // heartbeat drains the bounded wake prefix, reconciles the owner cursor, projects STT availability, reconciles the active Telegram watch and emits heartbeat frames only for available platform/run streams. It skips same-tick delta-only revival of a failed full snapshot; the bootstrap-read error used for STT projection is ignored here.
 // heartbeat обрабатывает ограниченный префикс, сверяет курсор владельца, проецирует STT, сверяет активное наблюдение Telegram и выдаёт heartbeat только доступным потокам. В том же tick запрещено восстановление failed full snapshot одними delta; ошибка bootstrap-чтения для STT здесь игнорируется.
 func (multiplexer *sessionMultiplexer) heartbeat(now time.Time) bool {
-	if available, ok := multiplexer.drainHeartbeatWakes(); !ok || !available {
-		return ok
+	if len(multiplexer.platformSignals) == 0 {
+		if !multiplexer.heartbeatActive(multiplexer.ctx) || !multiplexer.synchronizePlatform() {
+			return false
+		}
+	} else {
+		if available, ok := multiplexer.drainHeartbeatWakes(); !ok || !available {
+			return ok
+		}
+		if !multiplexer.synchronizePlatformWithRefresh(multiplexer.ctx, multiplexer.refreshSubscribedRunsWithin) {
+			return false
+		}
 	}
-	if !multiplexer.synchronizePlatform() {
-		return false
+	if !multiplexer.platformAvailable {
+		return true
 	}
 	bootstrap, _ := multiplexer.server.query.GetBootstrapState(multiplexer.ctx, &controlplanev1.GetBootstrapStateRequest{})
 	availability := multiplexer.server.projectSpeechAvailability(multiplexer.ctx, bootstrap.GetState().GetSpeechTranscription())
