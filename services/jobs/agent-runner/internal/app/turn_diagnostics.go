@@ -48,7 +48,7 @@ func logActivity(ctx context.Context, logger *slog.Logger, activity runtimecontr
 			switch operation {
 			case runtimecontract.WorkspaceToolList, runtimecontract.WorkspaceToolRead, runtimecontract.WorkspaceToolWrite,
 				runtimecontract.WorkspaceToolMkdir, runtimecontract.WorkspaceToolRemove, runtimecontract.WorkspaceToolDownload,
-				runtimecontract.WorkspaceToolInstall, runtimecontract.WorkspaceToolExecute, runtimecontract.WorkspaceToolCheckout:
+				runtimecontract.WorkspaceToolInstall, runtimecontract.WorkspaceToolExecute, runtimecontract.WorkspaceToolCheckout, runtimecontract.WorkspaceToolGit:
 				fields = append(fields, slog.String("operation", operation))
 			}
 		}

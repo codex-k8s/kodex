@@ -51,6 +51,12 @@ function workspaceFacts(tools, facts) {
       timeout_seconds_max: facts.timeout_seconds_max,
     };
   }
+  const git = tools.workspace_workspace_git?.input?.properties;
+  if (workspace.run_workspace_tool && git) {
+    workspace.git = { tool: "workspace_workspace_git", provider: git.provider.enum,
+      connection_ref: git.connection_ref.enum, operation: git.operation.enum,
+      local: "workspace_run_workspace_tool", directory: "work/<repository>" };
+  }
   if (permissions.read) {
     if (tools.workspace_list_workspace_files) workspace.list = { tool: "workspace_list_workspace_files", path: "work" };
     if (facts.initial_inputs) workspace.initial_inputs = facts.initial_inputs.map(path => ({

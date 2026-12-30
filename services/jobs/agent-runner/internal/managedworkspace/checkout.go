@@ -218,7 +218,16 @@ func checkoutGrants(input runtimecontract.RunnerInput, connection string) (map[s
 // gateway JSON result. Human Gate, missing scopes, 401, unknown outcome и partial text закрыты.
 func (handler *Handler) repositoryRead(ctx context.Context, id, grant string, fields map[string]any) (map[string]any, error) {
 	result, err := handler.owner(ctx, id, "invoke_integration", map[string]any{"grant_ref": grant, "input": fields})
-	if err != nil || result["ok"] != true || result["admissionBlocked"] == true || result["owner_decision_required"] == true {
+	if err != nil {
+		return nil, errCheckout
+	}
+	return repositoryResult(result)
+}
+
+// repositoryResult decodes only a successful bounded gateway reply, never partial approval data.
+// repositoryResult разбирает только ограниченный успешный ответ шлюза без частичных решений.
+func repositoryResult(result map[string]any) (map[string]any, error) {
+	if result["ok"] != true || result["admissionBlocked"] == true || result["owner_decision_required"] == true {
 		return nil, errCheckout
 	}
 	text, ok := result["result"].(string)

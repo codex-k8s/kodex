@@ -91,6 +91,8 @@ func WorkspaceActivityRequest(tool string, raw json.RawMessage) map[string]any {
 		if input.Arguments != nil && len(input.Arguments) <= 64 {
 			fields["argv"] = projectedArguments(input.Arguments)
 		}
+	case WorkspaceToolGit:
+		return nil
 	case WorkspaceToolCheckout:
 		if activityPath(input.Destination) {
 			fields["path"] = input.Destination

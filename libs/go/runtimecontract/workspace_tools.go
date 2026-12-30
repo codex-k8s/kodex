@@ -156,6 +156,12 @@ func RuntimeWorkspaceToolNames(input RunnerInput) []string {
 	if RuntimeWorkspaceCheckoutAvailable(input) {
 		names = append(names, WorkspaceToolCheckout)
 	}
+	for _, grant := range input.IntegrationGrants {
+		if RuntimeWorkspaceGitGrant(input, grant.ConnectionRef, grant.Operation) != "" {
+			names = append(names, WorkspaceToolGit)
+			break
+		}
+	}
 	return names
 }
 

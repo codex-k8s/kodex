@@ -49,6 +49,9 @@ var errExecutor = errors.New("managed workspace command is unavailable")
 // ExecutorRequest — закрытый role-to-executor protocol. Initialization и quiescence принадлежат
 // доверенному lifecycle; model data ограничены аргументами RUN.
 type ExecutorRequest struct {
+	// Proposal is restricted to the private loopback CLI adapter and cannot accompany model arguments.
+	// Proposal доступен только локальному посреднику CLI и несовместим с аргументами модели.
+	Proposal *gitProposalCall `json:"proposal,omitempty"`
 	// PackagePort enables tighter confinement exclusively for a controller-mediated install.
 	// PackagePort включает усиленную изоляцию только для установки через контроллер.
 	PackagePort int `json:"package_port,omitempty"`
@@ -417,7 +420,7 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 		return CommandResult{}, errExecutor
 	}
 	if request.Action == "INITIALIZE" {
-		if request.PackagePort != 0 || request.CommandLimitSeconds < 0 || request.CommandLimitSeconds > maximumCommandSeconds || !request.Policy.Valid() || request.Command != "" || len(request.Arguments) != 0 || request.Directory != "" || request.TimeoutSeconds != 0 || len(request.Commands) > 128 || (request.Policy.Expanded() && len(request.Commands) != 0) {
+		if request.Proposal != nil || request.PackagePort != 0 || request.CommandLimitSeconds < 0 || request.CommandLimitSeconds > maximumCommandSeconds || !request.Policy.Valid() || request.Command != "" || len(request.Arguments) != 0 || request.Directory != "" || request.TimeoutSeconds != 0 || len(request.Commands) > 128 || (request.Policy.Expanded() && len(request.Commands) != 0) {
 			return CommandResult{}, errExecutor
 		}
 		if _, err := hexDigest(request.Binding); err != nil {
@@ -456,7 +459,7 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 		return CommandResult{}, errExecutor
 	}
 	if request.Action == "QUIESCE" {
-		if request.PackagePort != 0 || request.Command != "" || len(request.Arguments) != 0 || request.Directory != "" || request.TimeoutSeconds != 0 {
+		if request.Proposal != nil || request.PackagePort != 0 || request.Command != "" || len(request.Arguments) != 0 || request.Directory != "" || request.TimeoutSeconds != 0 {
 			return CommandResult{}, errExecutor
 		}
 		executor.closed = true
@@ -571,6 +574,22 @@ func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot 
 		}
 		childArguments = append(childArguments, packageCommandFlag, strconv.Itoa(request.PackagePort))
 	}
+	home := ""
+	if proposal := request.Proposal; proposal != nil {
+		if request.PackagePort != 0 || request.Directory != "work" || len(request.Arguments) != 0 ||
+			request.Command != "gh" && request.Command != "glab" || proposal.Port < 1024 || proposal.Port > 65535 ||
+			!gitBranchPattern.MatchString(proposal.Route) || strings.Contains(proposal.Route, "/") ||
+			len(proposal.Input) == 0 || len(proposal.Input) > 32<<10 {
+			return CommandResult{}, errExecutor
+		}
+		home, err = proposalHome()
+		if err != nil {
+			return CommandResult{}, errCommandStart
+		}
+		defer os.RemoveAll(home)
+		childArguments = append(childArguments, proposalCommandFlag, strconv.Itoa(proposal.Port))
+		request.Arguments = proposal.arguments()
+	}
 	childArguments = append(childArguments, request.Command)
 	root, err := unix.Open(workRoot, unix.O_DIRECTORY|unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
@@ -599,6 +618,11 @@ func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot 
 	}
 	command.Dir = "/proc/self/fd/" + strconv.Itoa(int(cwd.Fd()))
 	command.Stdin = bytes.NewReader(nil)
+	if request.Proposal != nil {
+		command.Dir = home
+		command.Env = proposalEnvironment(home, request.Command)
+		command.Stdin = bytes.NewReader(request.Proposal.Input)
+	}
 	output := &cappedOutput{}
 	command.Stdout = output
 	command.Stderr = stderrWriter{capture: output}

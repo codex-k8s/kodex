@@ -470,6 +470,8 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 			return nil, errCommandUnknown
 		}
 		result = commandResult
+	case runtimecontract.WorkspaceToolGit:
+		result, err = handler.git(ctx, id, arguments, argumentCount)
 	case runtimecontract.WorkspaceToolCheckout:
 		result, err = handler.checkout(ctx, id, arguments)
 	default:
