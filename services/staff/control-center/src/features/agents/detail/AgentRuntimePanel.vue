@@ -6,6 +6,11 @@ import { useRoute } from "vue-router";
 import { usePlatformStore } from "@/features/platform/store";
 
 import CodeEditorSurface from "@/features/agents/detail/CodeEditorSurface.vue";
+import {
+  localOptionPage,
+  runtimeProfileOptions,
+  selectedOrUnavailable,
+} from "./runtime-options";
 import AgentAlternativeModelAccount from "./AgentAlternativeModelAccount.vue";
 import OverlayExecutionPreferences from "./OverlayExecutionPreferences.vue";
 import OverlayHistoryPanel from "./OverlayHistoryPanel.vue";
@@ -187,13 +192,8 @@ const providerOptions = computed<AsyncEntityOption[]>(() =>
     };
   }),
 );
-const runtimeOptions = computed<AsyncEntityOption[]>(() =>
-  matchingRuntimes.value.map((runtime) => ({
-    ref: runtime.ref,
-    title: runtime.name,
-    description: `${runtime.provider} · ${runtime.model}`,
-    meta: runtime.revision,
-  })),
+const runtimeOptions = computed(() =>
+  runtimeProfileOptions(matchingRuntimes.value),
 );
 const selectedProviderOption = computed(() =>
   selectedOrUnavailable(
@@ -427,48 +427,6 @@ function sync(preserveRuntime = false, preserveOverlay = false): void {
     overlayContent.value =
       value.draftOverlay?.content ?? value.publishedOverlay.content;
   notify(runtimeDirty.value || overlayDirty.value ? "DRAFT" : "APPLIED");
-}
-
-function selectedOrUnavailable(
-  ref: string,
-  options: readonly AsyncEntityOption[],
-  unavailable: string,
-): AsyncEntityOption | undefined {
-  if (!ref) return undefined;
-  return (
-    options.find((item) => item.ref === ref) ?? {
-      ref,
-      title: ref,
-      description: unavailable,
-      disabled: true,
-    }
-  );
-}
-
-function localOptionPage(
-  options: readonly AsyncEntityOption[],
-  query: string,
-  cursor?: string,
-  pageSize = 20,
-): AsyncEntityOptionPage {
-  const normalized = query.trim().toLocaleLowerCase();
-  const filtered = normalized
-    ? options.filter((item) =>
-        [item.title, item.description, item.meta]
-          .filter(Boolean)
-          .some((value) => value?.toLocaleLowerCase().includes(normalized)),
-      )
-    : [...options];
-  const offset = Number.parseInt(cursor ?? "0", 10);
-  const safeOffset = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
-  const items = filtered.slice(safeOffset, safeOffset + pageSize);
-  const nextOffset = safeOffset + items.length;
-  return {
-    items,
-    ...(nextOffset < filtered.length
-      ? { nextPageToken: String(nextOffset) }
-      : {}),
-  };
 }
 
 function loadProviderPage(
