@@ -172,7 +172,7 @@ func decidePullAuthorizationForProfiles(
 func pullProfiles() map[string]pullProfile {
 	return map[string]pullProfile{
 		"kodex-image-registry-pull-probe":      {"/identity/probe-dockerconfig.json", []string{"kodex/control-plane"}},
-		"kodex-buildkit-base-pull":             {"/identity/buildkit-dockerconfig.json", []string{"kodex/dockerfile", "kodex/agent-runner", "kodex/role-base-documents"}},
+		"kodex-buildkit-base-pull":             {"/identity/buildkit-dockerconfig.json", []string{"kodex/dockerfile", "kodex/agent-runner", "kodex/role-base-documents", "kodex/application-builder"}},
 		"integration-gateway-application-read": {"/identity/application-dockerconfig.json", []string{"kodex/applications"}},
 		"role-image-builder-input-read":        {"/identity/input-dockerconfig.json", []string{"kodex/role-image-inputs"}},
 		"kodex-node-pull-installer":            {"/identity/pull-dockerconfigjson", nodePullRepositories()},

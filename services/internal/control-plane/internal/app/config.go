@@ -487,9 +487,11 @@ func validApplicationProfile(config Config) bool {
 	if config.ApplicationBuilderImage == "" && config.ApplicationStagingRepository == "" && config.ApplicationPromotedRepository == "" && config.ApplicationSignerSHA256 == "" {
 		return true
 	}
-	return validPinnedImageReference(config.ApplicationBuilderImage) && validImageRepository(config.ApplicationStagingRepository) &&
-		validImageRepository(config.ApplicationPromotedRepository) && validSHA256(config.ApplicationSignerSHA256) &&
-		config.ApplicationStagingRepository != config.ApplicationPromotedRepository &&
+	return validPinnedImageReference(config.ApplicationBuilderImage) &&
+		strings.HasPrefix(config.ApplicationBuilderImage, "kodex-image-registry.kodex-system.svc.cluster.local:5000/kodex/application-builder@sha256:") &&
+		config.ApplicationStagingRepository == "kodex-image-registry-push.kodex-system.svc.cluster.local:5001/staging/applications" &&
+		config.ApplicationPromotedRepository == "kodex-image-registry.kodex-system.svc.cluster.local:5000/kodex/applications" &&
+		validSHA256(config.ApplicationSignerSHA256) &&
 		config.ApplicationStagingRepository != config.StagingImageRepository && config.ApplicationStagingRepository != config.PromotedImageRepository &&
 		config.ApplicationPromotedRepository != config.StagingImageRepository && config.ApplicationPromotedRepository != config.PromotedImageRepository
 }

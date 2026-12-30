@@ -160,7 +160,7 @@ func allowedEvidenceRequest(commonName, method, path string) bool {
 			commonName == "kodex-image-registry-evidence-probe"
 	}
 	if commonName == "kodex-image-registry-evidence-probe" || method == http.MethodDelete ||
-		!pathInRegistryRepository(path, "evidence/role-image-admission") || strings.ContainsAny(path, "\r\n\\") {
+		(!pathInRegistryRepository(path, "evidence/role-image-admission") && !pathInRegistryRepository(path, "evidence/application-admission")) || strings.ContainsAny(path, "\r\n\\") {
 		return false
 	}
 	if commonName == "image-promotion" {

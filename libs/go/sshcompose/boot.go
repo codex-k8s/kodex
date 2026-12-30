@@ -167,7 +167,7 @@ func validCommittedContainer(target Target, root string, receipt Receipt, eviden
 		}
 	}
 	if target.Protocol() == ApplicationProtocol {
-		return !source && state && receipt.MatchesTarget(target) && receipt.ConfigDigest != "" && evidence.ConfigDigest == receipt.ConfigDigest
+		return !source && state && receipt.MatchesTarget(target) && (applicationImagePins{Config: receipt.ConfigDigest, Manifest: receipt.PlatformDigest}).matches(evidence.ConfigDigest)
 	}
 	return source && state && receipt.TargetRef == target.Ref && receipt.ProjectRef == target.ProjectRef
 }

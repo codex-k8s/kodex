@@ -76,6 +76,7 @@ type applicationRow struct {
 	id, ref, nodeID, projectID, connectionID, connectionRef, actorRef, operation, state, invocationState string
 	version, generation                                                                                  int64
 	now                                                                                                  time.Time
+	recovery                                                                                             bool
 	invocationExpiry                                                                                     *time.Time
 	deadline                                                                                             *time.Time
 	snapshot                                                                                             sshcompose.Snapshot
@@ -132,7 +133,7 @@ func (repository *Repository) lockApplication(ctx context.Context, tx pgx.Tx, cu
 		"invocation_fence": sshcompose.Digest([]byte(b.Fence)), "invocation_instance": b.WorkloadInstance,
 		"pending": selection.pending, "request_hash": selection.requestHash,
 	}).Scan(&row.id, &row.ref, &row.nodeID, &row.projectID, &row.connectionID, &row.connectionRef, &row.actorRef,
-		&row.operation, &bounded, &snapshot, &row.state, &row.version, &row.generation, &input, &lease, &row.deadline, &evidence, &row.source, &row.now, &row.invocationState, &row.invocationExpiry)
+		&row.operation, &bounded, &snapshot, &row.state, &row.version, &row.generation, &input, &lease, &row.deadline, &evidence, &row.source, &row.now, &row.invocationState, &row.invocationExpiry, &row.recovery)
 	if errors.Is(err, pgx.ErrNoRows) && selection.pending != "" {
 		return applicationRow{}, nil
 	}
@@ -194,7 +195,7 @@ func (repository *Repository) RegisterApplicationSource(ctx context.Context, p v
 		if err != nil {
 			return empty, err
 		}
-		if row.operation != "application.build" || key != b.InvocationRef {
+		if row.recovery || row.operation != "application.build" || key != b.InvocationRef {
 			return empty, errs.ErrForbidden
 		}
 		cfg := repository.roleImages
@@ -228,6 +229,9 @@ func (repository *Repository) ReadApplicationRelease(ctx context.Context, p valu
 		invocation, err := repository.lockApplication(ctx, tx, current, applicationSelection{ref: b.InvocationRef, binding: b})
 		if err != nil {
 			return empty, err
+		}
+		if invocation.operation == "application.build" && invocation.state == "BUILD_PENDING" && invocation.version == 1 && invocation.generation == 0 {
+			return invocation.receipt(), nil
 		}
 		if invocation.operation != "application.status" && invocation.operation != "ssh.compose.deploy" || invocation.snapshot.ApplicationReleaseRef == "" {
 			return empty, errs.ErrForbidden

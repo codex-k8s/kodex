@@ -6,7 +6,7 @@ SELECT i.id::text, i.ref, i.node_id::text, r.project_id::text, i.connection_id::
        COALESCE(i.application_state,''), COALESCE(i.application_version,0), COALESCE(i.application_generation,0),
        i.application_input, i.application_lease, i.application_deadline, i.application_evidence,
        CASE WHEN @read_source::boolean THEN i.application_source ELSE NULL END,
-       clock_timestamp(), i.state, LEAST(i.lease_expires_at,i.ssh_compose_deadline)
+       clock_timestamp(), i.state, LEAST(i.lease_expires_at,i.ssh_compose_deadline), i.claimed_recovery_read_only
 FROM control_plane.integration_invocations i
 JOIN control_plane.integration_connections c ON c.organization_id=i.organization_id AND c.id=i.connection_id
 JOIN control_plane.integration_definitions d ON d.stable_key=c.definition_key

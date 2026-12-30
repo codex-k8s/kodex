@@ -191,7 +191,11 @@ func (helper Helper) Serve(ctx context.Context, input io.ReadCloser, output io.W
 		}
 		return json.NewEncoder(output).Encode(Response{Version: permit.Version, TargetRef: helper.Target.Ref, Ready: true, Receipt: &receipt})
 	}
-	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	probe := 5 * time.Second
+	if permit.Version == ApplicationProtocol {
+		probe = 12 * time.Second
+	}
+	bounded, cancel := context.WithTimeout(ctx, probe)
 	ready := helper.Runner.Rootless(bounded)
 	cancel()
 	if !ready {
@@ -304,12 +308,12 @@ func (helper Helper) Serve(ctx context.Context, input io.ReadCloser, output io.W
 	}()
 	releaseDirectory := filepath.Join(helper.RootDirectory, "releases", permit.BundleSHA256)
 	var compose []byte
-	var configDigest string
+	var pins applicationImagePins
 	pull := "always"
 	if transfer != nil {
 		pull = "never"
 		releaseDirectory = filepath.Join(helper.RootDirectory, "releases", permit.Application.InputSHA256)
-		configDigest, err = transfer.prepare(deployment, *permit.Application)
+		pins, err = transfer.prepare(deployment, *permit.Application)
 		if err == nil {
 			err = privateDirectories(releaseDirectory)
 		}
@@ -324,14 +328,14 @@ func (helper Helper) Serve(ctx context.Context, input io.ReadCloser, output io.W
 	}
 	mutex.Lock()
 	if err == nil && deployment.Err() == nil {
-		receipt.ConfigDigest = configDigest
+		receipt.ConfigDigest, receipt.PlatformDigest = pins.Config, pins.Manifest
 		receipt, err = journal.Complete(receipt, "RUNNING", "", false)
 	}
 	mutex.Unlock()
 	started := false
 	if err == nil && deployment.Err() == nil && transfer != nil {
 		started = true
-		err = loader.LoadApplication(deployment, filepath.Join(transfer.directory, "image.tar"), manifest.Image, configDigest)
+		err = loader.LoadApplication(deployment, filepath.Join(transfer.directory, "image.tar"), manifest.Image, pins)
 	}
 	if err == nil && deployment.Err() == nil {
 		started = true

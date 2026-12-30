@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/codex-k8s/kodex/libs/go/objectstorage/objectstoragetest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -25,10 +24,7 @@ func TestRoleImageAdmissionMaintenanceComponent(t *testing.T) {
 		t.Fatal("open isolated admission maintenance fixture")
 	}
 	defer pool.Close()
-	repository, err := New(pool, "openai-codex", "gpt-5", objectstoragetest.New())
-	if err != nil {
-		t.Fatal(err)
-	}
+	repository := newConfiguredAssistantComponentRepository(t, pool, "gpt-5")
 	if err := repository.ConfigureRoleImages(syntheticRoleImageComponentConfig()); err != nil {
 		t.Fatal(err)
 	}

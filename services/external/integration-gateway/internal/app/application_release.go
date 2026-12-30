@@ -12,8 +12,7 @@ import (
 // applicationRelease accesses only an exact owner-selected source or release, without requesting an SSH key.
 // applicationRelease обращается только к выбранным владельцем исходникам либо выпуску без запроса ключа SSH.
 func (worker *sshComposeWorker) applicationRelease(ctx context.Context, claim *cp.IntegrationInvocationClaim, b *cp.SSHComposeLeaseBinding, snapshot sshcompose.Snapshot) (integration.Result, error) {
-	if snapshot.Version != sshcompose.ApplicationProtocol || snapshot.Target.Protocol() != snapshot.Version || snapshot.Source == nil ||
-		claim.GetWorkMode() == cp.IntegrationInvocationWorkMode_INTEGRATION_INVOCATION_WORK_MODE_RECOVER_READ_ONLY {
+	if snapshot.Version != sshcompose.ApplicationProtocol || snapshot.Target.Protocol() != snapshot.Version || snapshot.Source == nil {
 		return integration.Result{}, sshcompose.ErrorInvalid
 	}
 	var receipt *cp.ApplicationReleaseReceipt
@@ -21,6 +20,13 @@ func (worker *sshComposeWorker) applicationRelease(ctx context.Context, claim *c
 	switch claim.GetOperation() {
 	case "application.build":
 		expected = b.GetInvocationRef()
+		if claim.GetWorkMode() == cp.IntegrationInvocationWorkMode_INTEGRATION_INVOCATION_WORK_MODE_RECOVER_READ_ONLY {
+			receipt = worker.readRegistration(ctx, b)
+			if receipt == nil {
+				return integration.Result{}, &integration.UnknownOutcomeError{}
+			}
+			break
+		}
 		bundle, err := worker.adapter.ReadSSHComposeRelease(ctx, snapshot)
 		if err != nil {
 			return integration.Result{}, err
@@ -31,10 +37,10 @@ func (worker *sshComposeWorker) applicationRelease(ctx context.Context, claim *c
 		}
 		defer clear(source)
 		response, err := worker.control.ApplicationReleases.RegisterApplicationSource(ctx, &cp.RegisterApplicationSourceRequest{Binding: b, Mutation: &cp.MutationContext{IdempotencyKey: expected}, SourceBundle: source})
-		if err != nil {
-			return integration.Result{}, &integration.UnknownOutcomeError{}
-		}
 		receipt = response.GetReceipt()
+		if err != nil {
+			receipt = worker.readRegistration(ctx, b)
+		}
 		if receipt.GetTreeSha() != bundle.TreeSHA || receipt.GetSourceSha256() != sshcompose.Digest(source) || receipt.GetState() != "BUILD_PENDING" {
 			return integration.Result{}, &integration.UnknownOutcomeError{}
 		}
@@ -62,4 +68,15 @@ func (worker *sshComposeWorker) applicationRelease(ctx context.Context, claim *c
 		return integration.Result{}, err
 	}
 	return integration.Result{Summary: string(raw), Receipt: integration.Receipt{EffectKey: claim.GetEffectKey(), InputDigest: claim.GetInputDigest(), ProviderEffectRef: "application:" + expected, ResponseDigest: sshcompose.Digest(raw)}}, nil
+}
+
+// readRegistration recovers only the durable receipt and never fetches or registers source a second time.
+// readRegistration восстанавливает только сохранённую квитанцию без повторного получения или записи исходников.
+func (worker *sshComposeWorker) readRegistration(ctx context.Context, b *cp.SSHComposeLeaseBinding) *cp.ApplicationReleaseReceipt {
+	response, err := worker.control.ApplicationReleases.ReadApplicationRelease(ctx, &cp.ReadApplicationReleaseRequest{Binding: b})
+	r := response.GetReceipt()
+	if err != nil || response.GetTransferExpiresAt() != nil || r.GetReleaseRef() != b.GetInvocationRef() || r.GetState() != "BUILD_PENDING" || r.GetVersion() != 1 {
+		return nil
+	}
+	return r
 }

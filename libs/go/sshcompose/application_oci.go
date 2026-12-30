@@ -126,7 +126,7 @@ func applicationDocuments(app ApplicationDeployment, document func(bool, string,
 		}
 	}
 	if err != nil || applicationJSON(raw, m.Config.Digest, &config) != nil || config.OS != "linux" || config.Architecture != "amd64" || config.Variant != "" || config.RootFS.Type != "layers" || len(config.RootFS.DiffIDs) != 1 ||
-		len(config.Config.Entrypoint) != 0 || len(config.Config.Volumes) != 0 || config.Config.WorkingDir != "/app" || len(config.Config.Cmd) != 1 || config.Config.Cmd[0] != "/app/server" || config.Config.Labels["kodex.dev/application-input"] != app.InputSHA256 {
+		len(config.Config.Entrypoint) != 0 || len(config.Config.Volumes) != 0 || config.Config.WorkingDir != "/" || len(config.Config.Cmd) != 1 || config.Config.Cmd[0] != "/app/server" || config.Config.Labels["kodex.dev/application-input"] != app.InputSHA256 {
 		return empty, empty, nil, ErrorInvalid
 	}
 	return m.Config, m.Layers[0], raw, nil
@@ -167,37 +167,60 @@ func StreamApplication(ctx context.Context, app ApplicationDeployment, open Appl
 	return nil
 }
 
+// applicationImagePins binds both forms of an immutable Docker image ID to verified OCI bytes.
+// applicationImagePins связывает обе формы идентификатора Docker с проверенными байтами OCI.
+type applicationImagePins struct {
+	Config, Manifest string
+}
+
+// matches accepts the verified configuration ID or the exact OCI platform manifest selected by containerd.
+// matches принимает проверенный ID конфигурации либо точный манифест платформы OCI, выбранный containerd.
+func (p applicationImagePins) matches(id string) bool {
+	valid := func(value string) bool {
+		return strings.HasPrefix(value, "sha256:") && digestPattern.MatchString(strings.TrimPrefix(value, "sha256:"))
+	}
+	return valid(p.Config) && valid(p.Manifest) && (id == p.Config || id == p.Manifest)
+}
+
 // prepareApplicationArchive independently verifies each descriptor, platform, layer and diff ID.
 // It creates a private Docker archive without extracting repository paths onto the host.
 // prepareApplicationArchive независимо проверяет каждый дескриптор, платформу, слой и diff ID.
 // Создаёт закрытый архив Docker без распаковки путей репозитория на сервер.
-func prepareApplicationArchive(ctx context.Context, app ApplicationDeployment, in io.Reader, directory string, output io.Writer) (string, error) {
+func prepareApplicationArchive(ctx context.Context, app ApplicationDeployment, in io.ReadSeeker, directory string, output io.Writer) (applicationImagePins, error) {
 	reader := io.LimitReader(in, MaximumApplicationBytes+1)
-	config, layer, raw, err := applicationDocuments(app, func(_ bool, _ string, size int64) ([]byte, error) {
+	var platform []byte
+	config, layer, raw, err := applicationDocuments(app, func(manifest bool, _ string, size int64) ([]byte, error) {
 		var n uint32
 		if binary.Read(reader, binary.BigEndian, &n) != nil || n == 0 || n > maximumApplicationMetadata || size != 0 && int64(n) != size {
 			return nil, ErrorInvalid
 		}
 		b := make([]byte, n)
 		_, err := io.ReadFull(reader, b)
+		if manifest {
+			platform = b
+		}
 		return b, err
 	})
 	if err != nil {
-		return "", err
+		return applicationImagePins{}, err
 	}
 	file, err := os.CreateTemp(directory, ".layer-")
 	if err != nil {
-		return "", err
+		return applicationImagePins{}, err
 	}
 	defer file.Close()
 	if os.Remove(file.Name()) != nil {
-		return "", ErrorInvalid
+		return applicationImagePins{}, ErrorInvalid
+	}
+	offset, err := in.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return applicationImagePins{}, err
 	}
 	compressed, plain := sha256.New(), sha256.New()
 	limited := &io.LimitedReader{R: reader, N: layer.Size}
 	gz, err := gzip.NewReader(io.TeeReader(limited, compressed))
 	if err != nil {
-		return "", ErrorInvalid
+		return applicationImagePins{}, ErrorInvalid
 	}
 	defer gz.Close()
 	n, err := io.Copy(io.MultiWriter(file, plain), io.LimitReader(gz, maximumApplicationLayer+1))
@@ -210,28 +233,45 @@ func prepareApplicationArchive(ctx context.Context, app ApplicationDeployment, i
 	}
 	if err != nil || n > maximumApplicationLayer || limited.N != 0 || end != io.EOF || ctx.Err() != nil ||
 		"sha256:"+hex.EncodeToString(compressed.Sum(nil)) != layer.Digest || json.Unmarshal(raw, &root) != nil || len(root.RootFS.DiffIDs) != 1 || "sha256:"+hex.EncodeToString(plain.Sum(nil)) != root.RootFS.DiffIDs[0] {
-		return "", ErrorInvalid
+		return applicationImagePins{}, ErrorInvalid
 	}
 	if !applicationLayer(io.NewSectionReader(file, 0, n)) {
-		return "", ErrorInvalid
+		return applicationImagePins{}, ErrorInvalid
 	}
-	configName := strings.TrimPrefix(config.Digest, "sha256:") + ".json"
-	layerName := hex.EncodeToString(plain.Sum(nil)) + "/layer.tar"
+	if _, err = in.Seek(offset, io.SeekStart); err != nil {
+		return applicationImagePins{}, err
+	}
+	// Docker с containerd использует ID манифеста. Пересборка из несжатого слоя меняет этот ID.
+	pins := applicationImagePins{Config: config.Digest, Manifest: "sha256:" + Digest(platform)}
+	blob := func(digest string) string { return "blobs/sha256/" + strings.TrimPrefix(digest, "sha256:") }
+	configName, layerName := blob(config.Digest), blob(layer.Digest)
+	tag := strings.TrimPrefix(app.ManifestDigest, "sha256:")
+	descriptor := map[string]any{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": pins.Manifest, "size": len(platform),
+		"platform": map[string]string{"os": "linux", "architecture": "amd64"}, "annotations": map[string]string{"io.containerd.image.name": app.LocalImage(), "org.opencontainers.image.ref.name": tag}}
+	index, _ := json.Marshal(map[string]any{"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": []any{descriptor}})
+	layout := []byte(`{"imageLayoutVersion":"1.0.0"}`)
 	manifest, _ := json.Marshal([]map[string]any{{"Config": configName, "RepoTags": []string{app.LocalImage()}, "Layers": []string{layerName}}})
 	tw := tar.NewWriter(output)
 	for _, entry := range []struct {
 		name string
 		size int64
 		r    io.Reader
-	}{{configName, int64(len(raw)), bytes.NewReader(raw)}, {layerName, n, io.NewSectionReader(file, 0, n)}, {"manifest.json", int64(len(manifest)), bytes.NewReader(manifest)}} {
+	}{
+		{"oci-layout", int64(len(layout)), bytes.NewReader(layout)},
+		{"index.json", int64(len(index)), bytes.NewReader(index)},
+		{blob(pins.Manifest), int64(len(platform)), bytes.NewReader(platform)},
+		{configName, int64(len(raw)), bytes.NewReader(raw)},
+		{layerName, layer.Size, in},
+		{"manifest.json", int64(len(manifest)), bytes.NewReader(manifest)},
+	} {
 		if ctx.Err() != nil || tw.WriteHeader(&tar.Header{Name: entry.name, Mode: 0600, Size: entry.size}) != nil {
-			return "", ErrorInvalid
+			return applicationImagePins{}, ErrorInvalid
 		}
 		if _, err := io.CopyN(tw, entry.r, entry.size); err != nil {
-			return "", err
+			return applicationImagePins{}, err
 		}
 	}
-	return config.Digest, tw.Close()
+	return pins, tw.Close()
 }
 
 // applicationLayer accepts only the executable and its directory from the fixed scratch recipe.

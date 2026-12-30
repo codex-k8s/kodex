@@ -154,6 +154,7 @@ func (repository *Repository) ClaimApplicationStage(ctx context.Context, p value
 			work.Source, work.BuilderImage = row.source, input.BuilderImage
 		} else {
 			work.StagingReference = cfg.ApplicationStagingRepository + "@" + row.evidence.ManifestDigest
+			work.BuilderImage = row.input.BuilderImage
 		}
 		if stage == value.ApplicationPromotion {
 			work.DestinationRepository = cfg.ApplicationPromotedRepository

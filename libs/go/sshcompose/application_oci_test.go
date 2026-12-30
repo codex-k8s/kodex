@@ -39,7 +39,7 @@ func fixtureApplicationOCI(t *testing.T, arch, name string) (ApplicationDeployme
 		blobs[digest] = raw
 		return applicationDescriptor{MediaType: "application/vnd.oci.image." + kind, Digest: digest, Size: int64(len(raw))}
 	}
-	config, _ := json.Marshal(map[string]any{"architecture": arch, "os": "linux", "config": map[string]any{"WorkingDir": "/app", "Cmd": []string{"/app/server"}, "Labels": map[string]string{"kodex.dev/application-input": label}}, "rootfs": map[string]any{"type": "layers", "diff_ids": []string{"sha256:" + Digest(layer.Bytes())}}})
+	config, _ := json.Marshal(map[string]any{"architecture": arch, "os": "linux", "config": map[string]any{"WorkingDir": "/", "Cmd": []string{"/app/server"}, "Labels": map[string]string{"kodex.dev/application-input": label}}, "rootfs": map[string]any{"type": "layers", "diff_ids": []string{"sha256:" + Digest(layer.Bytes())}}})
 	manifest, _ := json.Marshal(applicationManifest{MediaType: "application/vnd.oci.image.manifest.v1+json", SchemaVersion: 2, Config: descriptor("config.v1+json", config), Layers: []applicationDescriptor{descriptor("layer.v1.tar+gzip", compressed.Bytes())}})
 	platform := descriptor("manifest.v1+json", manifest)
 	platform.Platform.OS, platform.Platform.Architecture = "linux", "amd64"
@@ -63,7 +63,7 @@ func TestApplicationArchivePinsAndLimits(t *testing.T) {
 	}
 	dir := t.TempDir()
 	config, err := prepareApplicationArchive(t.Context(), app, bytes.NewReader(wire.Bytes()), dir, io.Discard)
-	if err != nil || !strings.HasPrefix(config, "sha256:") {
+	if err != nil || !config.matches(config.Config) || !config.matches(config.Manifest) || config.matches(app.ManifestDigest) {
 		t.Fatal("valid archive rejected")
 	}
 	raw := wire.Bytes()
@@ -89,7 +89,7 @@ func TestApplicationArchivePinsAndLimits(t *testing.T) {
 	if StreamApplication(t.Context(), escaped, badPath, &wire) != nil {
 		t.Fatal("fixture transport")
 	}
-	if _, err := prepareApplicationArchive(t.Context(), escaped, &wire, dir, io.Discard); err == nil {
+	if _, err := prepareApplicationArchive(t.Context(), escaped, bytes.NewReader(wire.Bytes()), dir, io.Discard); err == nil {
 		t.Fatal("foreign layer path")
 	}
 	transfer, err := beginApplicationTransfer(dir)
@@ -122,13 +122,13 @@ func (*applicationFixtureRunner) Rootless(context.Context) bool { return true }
 
 // LoadApplication checks that verification produced a nonempty import file before recording the effect.
 // LoadApplication проверяет создание непустого архива до регистрации эффекта.
-func (r *applicationFixtureRunner) LoadApplication(_ context.Context, path, image, digest string) error {
+func (r *applicationFixtureRunner) LoadApplication(_ context.Context, path, image string, pins applicationImagePins) error {
 	info, err := os.Stat(path)
 	if err != nil || info.Size() == 0 {
 		return ErrorInvalid
 	}
 	r.imports++
-	r.digest, r.image = digest, image
+	r.digest, r.image = pins.Config, image
 	return nil
 }
 

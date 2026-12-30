@@ -26,6 +26,19 @@ class PublicTargetTest(unittest.TestCase):
                 "host_key": "ssh-ed25519 " + base64.b64encode(key).decode(), "published_port": "8080", "runtime_image": "docker.io/library/python@sha256:" + "a" * 64,
                 "ssh_secret_ref": "sec_fixture_1838"}
 
+    def test_application_target_is_independent_of_a_release(self):
+        """Стабильный профиль v2 отделён от v1 и сохраняет цель при смене секрета."""
+        configuration = self.configuration()
+        original = target_from_configuration(configuration)
+        configuration["runtime_image"] = "APPLICATION"
+        application = target_from_configuration(configuration)
+        self.assertNotEqual(original["ref"], application["ref"])
+        configuration["ssh_secret_ref"] = "sec_fixture_1942"
+        self.assertEqual(application, target_from_configuration(configuration))
+        configuration["runtime_image"] = "APPLICATION:latest"
+        with self.assertRaises(ValueError):
+            target_from_configuration(configuration)
+
     def test_fifo_rejected_before_blocking_read(self):
         """Любое открытие канала без писателя должно быть неблокирующим, в том числе при повторной сверке."""
         original = os.open

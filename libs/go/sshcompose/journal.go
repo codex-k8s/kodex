@@ -13,26 +13,27 @@ import (
 // Receipt records one reserved deployment and its safe terminal evidence durably.
 // Receipt устойчиво хранит один зарезервированный deploy и безопасный итог.
 type Receipt struct {
-	Application   *ApplicationDeployment `json:"application,omitempty"`
-	ConfigDigest  string                 `json:"configDigest,omitempty"`
-	Version       int                    `json:"version"`
-	TargetRef     string                 `json:"targetRef"`
-	ProjectRef    string                 `json:"projectRef"`
-	DeploymentRef string                 `json:"deploymentRef"`
-	EffectKey     string                 `json:"effectKey"`
-	InputDigest   string                 `json:"inputDigest"`
-	MergedSHA     string                 `json:"mergedSha"`
-	TreeSHA       string                 `json:"treeSha"`
-	BundleSHA256  string                 `json:"bundleSha256"`
-	Image         string                 `json:"image"`
-	Generation    int64                  `json:"generation"`
-	ExpiresAt     int64                  `json:"expiresAt"`
-	Deadline      int64                  `json:"deadline"`
-	State         string                 `json:"state"`
-	HealthOK      bool                   `json:"healthOk"`
-	SafeErrorCode string                 `json:"safeErrorCode,omitempty"`
-	StartedAt     int64                  `json:"startedAt"`
-	FinishedAt    int64                  `json:"finishedAt,omitempty"`
+	Application    *ApplicationDeployment `json:"application,omitempty"`
+	PlatformDigest string                 `json:"platformDigest,omitempty"`
+	ConfigDigest   string                 `json:"configDigest,omitempty"`
+	Version        int                    `json:"version"`
+	TargetRef      string                 `json:"targetRef"`
+	ProjectRef     string                 `json:"projectRef"`
+	DeploymentRef  string                 `json:"deploymentRef"`
+	EffectKey      string                 `json:"effectKey"`
+	InputDigest    string                 `json:"inputDigest"`
+	MergedSHA      string                 `json:"mergedSha"`
+	TreeSHA        string                 `json:"treeSha"`
+	BundleSHA256   string                 `json:"bundleSha256"`
+	Image          string                 `json:"image"`
+	Generation     int64                  `json:"generation"`
+	ExpiresAt      int64                  `json:"expiresAt"`
+	Deadline       int64                  `json:"deadline"`
+	State          string                 `json:"state"`
+	HealthOK       bool                   `json:"healthOk"`
+	SafeErrorCode  string                 `json:"safeErrorCode,omitempty"`
+	StartedAt      int64                  `json:"startedAt"`
+	FinishedAt     int64                  `json:"finishedAt,omitempty"`
 }
 
 // Journal owns an exclusive host lock and atomic receipt files outside releases.
@@ -255,10 +256,10 @@ func (journal *Journal) write(receipt Receipt) error {
 // validVersion исключает чтение квитанции приложения как обычного образа окружения.
 func (receipt Receipt) validVersion() bool {
 	if receipt.Version == ProtocolVersion {
-		return receipt.Application == nil && receipt.ConfigDigest == ""
+		return receipt.Application == nil && receipt.ConfigDigest == "" && receipt.PlatformDigest == ""
 	}
 	return receipt.Version == ApplicationProtocol && receipt.Application != nil && receipt.Application.Validate() == nil && receipt.Image == receipt.Application.LocalImage() &&
-		(receipt.State != "SUCCEEDED" || strings.HasPrefix(receipt.ConfigDigest, "sha256:") && digestPattern.MatchString(strings.TrimPrefix(receipt.ConfigDigest, "sha256:")))
+		(receipt.State != "SUCCEEDED" || (applicationImagePins{Config: receipt.ConfigDigest, Manifest: receipt.PlatformDigest}).matches(receipt.ConfigDigest))
 }
 
 // matchesProfile includes the image, its admission and the fixed service in recovery and renewal checks.

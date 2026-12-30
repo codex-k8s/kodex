@@ -42,7 +42,7 @@ func acceptWorkflowDeploymentResult(requirement entity.WorkflowResultRequirement
 	var receipt sshcompose.Receipt
 	receiptKeys := []string{"version", "targetRef", "projectRef", "deploymentRef", "effectKey", "inputDigest", "mergedSha", "treeSha", "bundleSha256", "image", "generation", "expiresAt", "deadline", "state", "healthOk", "safeErrorCode", "startedAt", "finishedAt"}
 	if target.Protocol() == sshcompose.ApplicationProtocol {
-		receiptKeys = append(receiptKeys, "application", "configDigest")
+		receiptKeys = append(receiptKeys, "application", "configDigest", "platformDigest")
 	}
 	_, valid = workflowResultObject([]byte(output.Receipt), []string{"version", "targetRef", "projectRef", "deploymentRef", "effectKey", "inputDigest", "mergedSha", "treeSha", "bundleSha256", "image", "generation", "state", "healthOk", "startedAt", "finishedAt"}, receiptKeys)
 	if !valid || sshcompose.Decode([]byte(output.Receipt), &receipt, 16384) != nil || !receipt.MatchesTarget(target) ||

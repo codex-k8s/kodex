@@ -55,7 +55,7 @@ func (f *sshComposeComponentFixture) exerciseApplicationRead(t *testing.T, gatew
 
 // exerciseApplicationStages uses real owner commands and modeled external receipts in a disposable database.
 // exerciseApplicationStages выполняет штатные команды владельца с модельными внешними квитанциями во временной БД.
-func (f *sshComposeComponentFixture) exerciseApplicationStages(t *testing.T, gateway value.Principal, claim map[string]any, target sshcompose.Target, sha string) entity.ApplicationReleaseReceipt {
+func (f *sshComposeComponentFixture) exerciseApplicationStages(t *testing.T, gateway value.Principal, claim map[string]any, target sshcompose.Target, sha string, recoverReceipt bool, next func() map[string]any) entity.ApplicationReleaseReceipt {
 	t.Helper()
 	b := applicationBinding(claim)
 	files := []sshcompose.File{}
@@ -77,6 +77,22 @@ func (f *sshComposeComponentFixture) exerciseApplicationStages(t *testing.T, gat
 	if err != nil || retry != r {
 		t.Fatal("registration replay changed the intent")
 	}
+	if recoverReceipt {
+		completeSSHFixtureInvocation(t, f, gateway, claim, "", "", true)
+		claim = next()
+		recovered := applicationBinding(claim)
+		if stringMap(claim, "workMode") != "RECOVER_READ_ONLY" || recovered.Generation <= b.Generation || recovered.InvocationRef != b.InvocationRef {
+			t.Fatal("application write replayed")
+		}
+		if _, err = f.service.RegisterApplicationSource(f.ctx, register, recovered, b.InvocationRef, source); err == nil {
+			t.Fatal("recovery permitted registration")
+		}
+		reader := f.principal(t, "integration-gateway", "platform.application-releases.receipt.read")
+		retry, err = f.service.ReadApplicationRelease(f.ctx, reader, recovered)
+		if err != nil || retry != r {
+			t.Fatalf("durable application readback failed: %v", err)
+		}
+	}
 	f.completeApplicationInvocation(t, gateway, claim, r)
 	for _, phase := range []struct {
 		stage value.ApplicationStage
@@ -84,6 +100,15 @@ func (f *sshComposeComponentFixture) exerciseApplicationStages(t *testing.T, gat
 	}{{value.ApplicationBuild, "build"}, {value.ApplicationAdmission, "admission"}, {value.ApplicationPromotion, "promotion"}} {
 		principal := func(action string) value.Principal {
 			return f.principal(t, string(phase.stage), "platform.application-releases."+phase.name+"."+action)
+		}
+		controller := f.principal(t, "image-admission-controller", "platform.role-images.supply-work.get")
+		controller, err = f.repository.ResolvePrincipal(f.ctx, controller)
+		if err != nil {
+			t.Fatalf("resolve image admission controller: %v", err)
+		}
+		hint, err := f.repository.GetSupplyWorkAvailability(f.ctx, controller)
+		if err != nil || hint.AdmissionAvailable != (phase.stage == value.ApplicationAdmission) || hint.PromotionAvailable != (phase.stage == value.ApplicationPromotion) {
+			t.Fatalf("unexpected application controller hint for %s: %v", phase.name, err)
 		}
 		instance := "application-worker"
 		w, err := f.service.ClaimApplicationStage(f.ctx, principal("claim"), phase.stage, instance, "claim-"+phase.name)

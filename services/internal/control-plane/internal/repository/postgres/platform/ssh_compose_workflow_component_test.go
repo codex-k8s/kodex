@@ -23,7 +23,7 @@ import (
 // exact deployment acceptance и read-only recovery без SSH, Docker либо модели.
 // Synthetic provider completions проверяют owner boundary, но не live health.
 func TestSSHComposeWorkflowComponent(t *testing.T) {
-	for _, mode := range []string{"application", "pdlc-publication", "accepted-deployment", "origin-first", "origin-source-revoked", "known-success-rejoin", "unknown-readonly", "source-acl-revoked"} {
+	for _, mode := range []string{"application", "application-recovery", "pdlc-publication", "accepted-deployment", "origin-first", "origin-source-revoked", "known-success-rejoin", "unknown-readonly", "source-acl-revoked"} {
 		t.Run(mode, func(t *testing.T) { testSSHComposeWorkflow(t, mode) })
 	}
 }
@@ -35,7 +35,7 @@ func TestSSHComposeWorkflowComponent(t *testing.T) {
 func testSSHComposeWorkflow(t *testing.T, mode string) {
 	fixture := newSSHComposeComponentFixture(t)
 	public := fixture.enableSSHComposeComponentDefinition(t)
-	if mode == "application" {
+	if mode == "application" || mode == "application-recovery" {
 		fixture.configureApplicationProfile()
 	}
 	configureComponentArtifactScanner(t, fixture.repository)
@@ -217,7 +217,7 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	inspectClaim := sshClaim()
 	tree, bundle := strings.Repeat("b", 40), strings.Repeat("c", 64)
 	if fixture.application {
-		released := fixture.exerciseApplicationStages(t, gitWorker, inspectClaim, target, sha)
+		released := fixture.exerciseApplicationStages(t, gitWorker, inspectClaim, target, sha, mode == "application-recovery", sshClaim)
 		tree, bundle = released.TreeSHA, released.SourceSHA256
 		inspector = resolve(sre, connection.Ref, "application.status", "ssh-ready", map[string]any{"release_ref": released.Ref})
 		fixture.exerciseApplicationRead(t, gitWorker, sshClaim(), released, false)
@@ -332,6 +332,7 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	remote := sshcompose.Receipt{Version: 1, TargetRef: target.Ref, ProjectRef: target.ProjectRef, DeploymentRef: snapshot.DeploymentRef, EffectKey: snapshot.DeploymentEffectKey, InputDigest: snapshot.DeploymentInputDigest, MergedSHA: sha, TreeSHA: tree, BundleSHA256: bundle, Image: target.RuntimeImage, Generation: generation, State: "SUCCEEDED", HealthOK: true, StartedAt: now - 1, FinishedAt: now, ExpiresAt: now + 20, Deadline: now + 100}
 	if fixture.application {
 		remote.Version, remote.Application, remote.ConfigDigest, remote.Image = sshcompose.ApplicationProtocol, snapshot.Application, "sha256:"+strings.Repeat("e", 64), snapshot.Application.LocalImage()
+		remote.PlatformDigest = "sha256:" + strings.Repeat("f", 64)
 		if !strings.Contains(raw, snapshot.Application.ManifestDigest) || !strings.Contains(raw, snapshot.Application.AdmissionSHA256) {
 			t.Fatal("missing admission coordinates")
 		}

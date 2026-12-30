@@ -92,7 +92,7 @@ func ApplicationRecipe(builder string) ([]byte, error) {
 		"WORKDIR /workspace\nCOPY . .\n" +
 		"RUN --network=none GOTOOLCHAIN=local GOWORK=off GOPROXY=off CGO_ENABLED=0 go build -buildvcs=false -trimpath -o /out/server .\n" +
 		"FROM scratch\nCOPY --from=build /out/server /app/server\n" +
-		"WORKDIR /app\nCMD [\"/app/server\"]\n"), nil
+		"CMD [\"/app/server\"]\n"), nil
 }
 
 // ApplicationInput commits source, recipe, target and the origin of the employee authority.

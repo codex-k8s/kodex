@@ -70,19 +70,19 @@ func (a *applicationTransfer) appendChunk(chunk ApplicationChunk) error {
 
 // prepare verifies all descriptors and creates a single local import archive with no registry URLs.
 // prepare проверяет дескрипторы и создаёт один локальный архив для импорта без адресов реестра.
-func (a *applicationTransfer) prepare(ctx context.Context, app ApplicationDeployment) (string, error) {
+func (a *applicationTransfer) prepare(ctx context.Context, app ApplicationDeployment) (applicationImagePins, error) {
 	select {
 	case <-a.ready:
 	case <-ctx.Done():
-		return "", ErrorInvalid
+		return applicationImagePins{}, ErrorInvalid
 	}
 	out, err := os.OpenFile(filepath.Join(a.directory, "image.tar"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		return "", err
+		return applicationImagePins{}, err
 	}
 	digest, err := prepareApplicationArchive(ctx, app, io.NewSectionReader(a.wire, 0, a.offset), a.directory, out)
 	if out.Close() != nil || err != nil {
-		return "", ErrorInvalid
+		return applicationImagePins{}, ErrorInvalid
 	}
 	return digest, nil
 }
@@ -90,17 +90,17 @@ func (a *applicationTransfer) prepare(ctx context.Context, app ApplicationDeploy
 // applicationLoader verifies the immutable image ID immediately after rootless import.
 // applicationLoader проверяет неизменяемый идентификатор образа сразу после импорта без root.
 type applicationLoader interface {
-	LoadApplication(context.Context, string, string, string) error
+	LoadApplication(context.Context, string, string, applicationImagePins) error
 }
 
-// LoadApplication uses only the local archive and confirms the imported tag by its exact configuration digest.
-// LoadApplication использует только локальный архив и сверяет загруженную метку по дайджесту конфигурации.
-func (d DockerRunner) LoadApplication(ctx context.Context, path, image, digest string) error {
+// LoadApplication uses only the local archive and confirms the imported tag by its exact OCI identity.
+// LoadApplication использует только локальный архив и сверяет загруженную метку по точной привязке OCI.
+func (d DockerRunner) LoadApplication(ctx context.Context, path, image string, pins applicationImagePins) error {
 	if d.Run(ctx, []string{"docker", "image", "load", "--input", path}) != nil {
 		return ErrorInvalid
 	}
 	raw, err := readDocker(ctx, 256, "image", "inspect", "--format", "{{.Id}}", image)
-	if err != nil || strings.TrimSpace(string(raw)) != digest {
+	if err != nil || !pins.matches(strings.TrimSpace(string(raw))) {
 		return ErrorInvalid
 	}
 	return nil

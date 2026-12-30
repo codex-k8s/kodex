@@ -150,7 +150,7 @@ func (repository *Repository) issueSSHComposePermit(ctx context.Context, tx pgx.
 		expires = runtimeDeadline.EffectiveDeadlineAt
 	}
 	if operation == "application.build" || operation == "application.status" {
-		if renew || recovery || purpose != "" {
+		if renew || recovery || (purpose != "" && !(purpose == "STATUS" && operation == "application.build")) {
 			return nil, errs.ErrForbidden
 		}
 		return map[string]any{"snapshot": rawSnapshot, "expiresAt": expires}, nil

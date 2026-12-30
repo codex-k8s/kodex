@@ -126,12 +126,16 @@ WHERE i.organization_id=$1::uuid
       -- После последнего согласования корень уже RUNNING. Для SSH продолжение
       -- создаётся только по итогу действия, поэтому до него проверяем исходный ход.
       $5::boolean AND root.state='RUNNING' AND r.state='SUCCEEDED' AND n.state='SUCCEEDED'
-      AND n.finished_at IS NOT NULL AND i.operation='ssh.compose.deploy' AND i.risk='WRITE'
+      AND n.finished_at IS NOT NULL
+      AND ((i.operation='ssh.compose.deploy' AND i.risk='WRITE'
+            AND i.ssh_compose_snapshot->>'deploymentRef'=i.ref
+            AND i.ssh_compose_snapshot->>'deploymentEffectKey'=i.effect_key
+            AND i.ssh_compose_snapshot->>'deploymentInputDigest'=i.input_digest)
+        OR (i.operation='application.build' AND i.risk='SENSITIVE' AND i.capability_key=i.operation
+            AND i.ssh_compose_snapshot->>'version'='2'
+            AND i.ssh_compose_snapshot->'target'->>'runtimeImage'='APPLICATION'))
       AND ((i.state='READY' AND i.generation=0 AND NOT i.ssh_compose_recovery)
         OR (i.state='UNKNOWN_OUTCOME' AND i.generation>0))
-      AND i.ssh_compose_snapshot->>'deploymentRef'=i.ref
-      AND i.ssh_compose_snapshot->>'deploymentEffectKey'=i.effect_key
-      AND i.ssh_compose_snapshot->>'deploymentInputDigest'=i.input_digest
       AND NOT EXISTS (SELECT 1 FROM control_plane.run_edges continuation
         WHERE continuation.organization_id=i.organization_id AND continuation.root_run_id=root.id
           AND continuation.source_node_id=n.id AND continuation.type='CONTINUES')
@@ -296,6 +300,10 @@ WHERE i.organization_id=$1::uuid
     i.state='UNKNOWN_OUTCOME'
     AND ((c.definition_key='synthetic' AND i.operation='synthetic.journal.write')
       OR (c.definition_key='ssh-compose' AND i.operation='ssh.compose.deploy')
+      -- Восстановление регистрации читает только уже сохранённую квитанцию.
+      OR ($5::boolean AND c.definition_key='ssh-compose' AND i.operation='application.build'
+          AND i.capability_key=i.operation AND i.generation<4 AND i.application_state='BUILD_PENDING'
+          AND i.application_version=1 AND i.application_generation=0)
       OR (c.definition_key='gitlab' AND i.operation=i.capability_key AND i.generation<4
         AND i.operation IN ('gitlab.issue.create','gitlab.merge_request.create','gitlab.git.push','gitlab.git.propose'))
       OR (c.definition_key='github' AND i.operation=i.capability_key AND i.generation<4
