@@ -277,6 +277,26 @@ func TestProjectAssistantIntegrationGrantsComponent(t *testing.T) {
 					t.Fatalf("incompatible package candidate lost closed diagnostic: capability=%s grantable=%t reason=%s enabled=%t", item.Capability.Key, item.Grantable, item.Reason, item.CurrentGrantEnabled)
 				}
 			}
+			for _, check := range []struct {
+				ref, digest, reason string
+			}{
+				{old.Ref, bound.ManagedRevision.Digest, "PACKAGE_UNAVAILABLE"},
+				{connection.Ref, future.Digest, "RECIPIENT_UNAVAILABLE"},
+			} {
+				system, err := updatedService.GetSystemAssistantIntegrationGrantCandidates(ctx, owner, check.ref, repositoryBundleOperation, query.Page{Size: 1})
+				if err != nil || len(system.Items) != 1 || system.DefinitionDigest != check.digest {
+					t.Fatalf("system assistant lost the pinned bundle candidate: %v", err)
+				}
+				projectPage, err := updatedService.GetProjectAssistantIntegrationGrantCandidates(ctx, owner, project.Ref, check.ref, repositoryBundleOperation, query.Page{Size: 1})
+				if err != nil || len(projectPage.Items) != 1 || projectPage.DefinitionDigest != check.digest {
+					t.Fatalf("project assistant lost the pinned bundle candidate: %v", err)
+				}
+				for _, item := range []entity.SystemAssistantIntegrationGrantCandidate{system.Items[0], projectPage.Items[0]} {
+					if item.Capability.Key != repositoryBundleOperation || item.Grantable || item.Reason != check.reason {
+						t.Fatalf("bundle candidate grantable=%t reason=%s, want disabled with %s", item.Grantable, item.Reason, check.reason)
+					}
+				}
+			}
 			first, err := updatedService.GetProjectAssistantIntegrationGrantCandidates(ctx, owner, project.Ref, old.Ref, "", query.Page{Size: 1})
 			if err != nil || first.NextPageToken == "" {
 				t.Fatal("diagnostic package cursor missing", err)
@@ -357,12 +377,20 @@ func TestProjectAssistantIntegrationGrantsComponent(t *testing.T) {
 					ConnectionRef: old.Ref, CapabilityKey: "github.repository.metadata.read", Enabled: true, ApprovalPolicy: "NONE"}}}); !errors.Is(err, errs.ErrForbidden) {
 				t.Fatalf("metadata reader enabled unsupported package: %v", err)
 			}
+			if _, err := updatedService.Execute(ctx, command.Command{Kind: command.ChangeSystemAssistantIntegrationGrant, Principal: owner,
+				Mutation: value.Mutation{IdempotencyKey: "system-retired-enable-denied", ExpectedVersion: &retired.ConnectionVersion},
+				Payload:  command.SystemAssistantIntegrationGrantInput{ConnectionRef: old.Ref, CapabilityKey: "github.repository.metadata.read", Enabled: true, ApprovalPolicy: "NONE"}}); !errors.Is(err, errs.ErrForbidden) {
+				t.Fatalf("system assistant enabled unsupported package: %v", err)
+			}
 		})
 		if _, err := pool.Exec(ctx, `UPDATE control_plane.integration_connections SET definition_digest=repeat('8',64),version=version+1 WHERE ref=$1`, old.Ref); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := read(connection.Name, 40); err == nil || errors.Is(err, errIntegrationPackageUnavailable) {
 			t.Fatalf("corrupt current pins were silently omitted: %v", err)
+		}
+		if _, err := service.GetSystemAssistantIntegrationGrantCandidates(ctx, owner, old.Ref, repositoryBundleOperation, query.Page{Size: 1}); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("system assistant exposed metadata with corrupt pins: %v", err)
 		}
 		// Отказ query/SQL чтения также не превращается в успешный пустой catalog.
 		cancelled, cancelRead := context.WithCancel(ctx)

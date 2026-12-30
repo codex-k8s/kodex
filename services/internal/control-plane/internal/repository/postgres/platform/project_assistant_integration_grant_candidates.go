@@ -120,19 +120,7 @@ func (repository *Repository) projectAssistantIntegrationGrantCandidatesTx(ctx c
 		item := grants[capability.Key]
 		item.ResourceScope, item.ResourceScopeDigest = publicScopes[capability.Key], publicDigests[capability.Key]
 		item.CurrentApprovalScopePaths = append([]string{}, item.CurrentApprovalScopePaths...)
-		item.Grantable = executable && connectionReady && target.ready
-		item.Reason = "READY"
-		if !connectionReady {
-			item.Reason = "CONNECTION_UNAVAILABLE"
-		} else if !target.ready {
-			item.Reason = "RECIPIENT_UNAVAILABLE"
-		}
-		if !executable {
-			item.Reason = "PACKAGE_UNAVAILABLE"
-		}
-		if executable && capability.Operation == repositoryBundleOperation {
-			item.Grantable, item.Reason = false, "RECIPIENT_UNAVAILABLE"
-		}
+		item.Grantable, item.Reason = assistantGrantAvailability(capability.Operation, executable, connectionReady, target.ready)
 		item.Capability, err = integrationGrantCapabilityProjection(capability, definitionKey,
 			configuration["scope_kind"], minimums[capability.Key])
 		if err != nil {

@@ -13,6 +13,26 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// assistantGrantAvailability reports whether an assistant may receive a new grant. An
+// incompatible package takes precedence over recipient restrictions in both catalogs.
+// The decision describes the candidate only and leaves any persisted grant untouched.
+// assistantGrantAvailability определяет доступность нового назначения помощнику. В обоих
+// каталогах несовместимость пакета имеет приоритет над ограничениями получателя.
+// Решение касается только кандидата и сохраняет сведения об уже выданном назначении.
+func assistantGrantAvailability(operation string, executable, connectionReady, recipientReady bool) (bool, string) {
+	bundle := operation == repositoryBundleOperation
+	switch {
+	case !executable:
+		return false, "PACKAGE_UNAVAILABLE"
+	case !connectionReady && !bundle:
+		return false, "CONNECTION_UNAVAILABLE"
+	case bundle || !recipientReady:
+		return false, "RECIPIENT_UNAVAILABLE"
+	default:
+		return true, "READY"
+	}
+}
+
 // scanAssistantIntegrationGrants consumes the already owner-scoped six-column query, closes rows
 // before checking iteration errors and discards partial grants on any scan/read failure.
 // scanAssistantIntegrationGrants читает уже ограниченный владельцем запрос из шести колонок,

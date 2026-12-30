@@ -60,7 +60,7 @@ func (repository *Repository) GetSystemAssistantIntegrationGrantCandidates(ctx c
 		}
 		return result, errs.ErrUnavailable
 	}
-	definition, err := repository.integrationPackage(ctx, tx, current.organizationID, connectionRef, definitionKey, result.DefinitionVersion, result.DefinitionDigest)
+	definition, executable, err := repository.assistantRecipientCatalogPackage(ctx, tx, current.organizationID, connectionRef, definitionKey, result.DefinitionVersion, result.DefinitionDigest)
 	if err != nil {
 		return result, err
 	}
@@ -93,16 +93,7 @@ func (repository *Repository) GetSystemAssistantIntegrationGrantCandidates(ctx c
 			}
 		}
 		item.CurrentApprovalScopePaths = append([]string{}, item.CurrentApprovalScopePaths...)
-		item.Grantable = connectionReady && target.ready
-		item.Reason = "READY"
-		if !connectionReady {
-			item.Reason = "CONNECTION_UNAVAILABLE"
-		} else if !target.ready {
-			item.Reason = "RECIPIENT_UNAVAILABLE"
-		}
-		if capability.Operation == repositoryBundleOperation {
-			item.Grantable, item.Reason = false, "RECIPIENT_UNAVAILABLE"
-		}
+		item.Grantable, item.Reason = assistantGrantAvailability(capability.Operation, executable, connectionReady, target.ready)
 		item.Capability, err = integrationGrantCapabilityProjection(capability, definitionKey,
 			configuration["scope_kind"], minimums[capability.Key])
 		if err != nil {
