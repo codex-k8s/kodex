@@ -1,4 +1,5 @@
 import type {
+  Artifact,
   AttachmentSet,
   AttachmentSetPurpose,
 } from "@/shared/api/generated/openapi/types.gen";
@@ -7,6 +8,7 @@ import {
   attachmentMutationBatches,
   createAttachmentDraft,
   finalizeAttachmentDraft,
+  readAttachmentSet,
   removeAttachmentItems,
 } from "@/shared/api/attachment-sets";
 
@@ -17,9 +19,17 @@ export interface AttachmentSetDraftStoreState {
   error?: unknown;
 }
 
+interface FinalizedSelection {
+  ref: string;
+  artifacts: readonly Artifact[];
+}
+
 export interface AttachmentSetDraftStore {
   state: () => AttachmentSetDraftStoreState;
-  reconcile: (references: readonly string[]) => Promise<void>;
+  reconcile: (
+    references: readonly string[],
+    previous?: FinalizedSelection,
+  ) => Promise<void>;
   retry: () => Promise<void>;
   finalize: () => Promise<string | undefined>;
   reset: () => void;
@@ -43,6 +53,7 @@ export function createAttachmentSetDraftStore(options: {
   let attachmentSet: AttachmentSet | undefined;
   let references: string[] = [];
   let desiredReferences: string[] = [];
+  let previousSet: FinalizedSelection | undefined;
   let busy = false;
   let pending = 0;
   let error: unknown;
@@ -74,6 +85,44 @@ export function createAttachmentSetDraftStore(options: {
     }
     // Пока сервер принимает одну ревизию, следующая загрузка может уже завершиться.
     const target = desiredReferences;
+    // Повтор после потери ответа должен сохранить точное тело команды.
+    // Ссылка из вкладки не подтверждает доступ к набору или его состав.
+    if (!attachmentSet && target.length && previousSet) {
+      const { ref, artifacts } = previousSet;
+      const saved = await readAttachmentSet(ref, controller.signal);
+      if (generationAtStart !== generation || target !== desiredReferences)
+        return;
+      if (
+        saved.ref !== ref ||
+        saved.state !== "FINALIZED" ||
+        saved.superseded ||
+        saved.projectRef !== projectRef ||
+        saved.source !== "CONTROL_CENTER" ||
+        saved.purpose !== purpose ||
+        !/^[a-f0-9]{64}$/.test(saved.manifestDigest ?? "") ||
+        saved.itemCount !== target.length ||
+        saved.items.length !== target.length ||
+        artifacts.length !== target.length ||
+        saved.items.some((item, index) => {
+          const file = artifacts[index];
+          return (
+            !file ||
+            file.projectRef !== projectRef ||
+            file.ref !== target[index] ||
+            item.position !== index + 1 ||
+            item.artifactRef !== file.ref ||
+            item.artifactRevision !== file.revision ||
+            item.artifactVersion !== file.version ||
+            item.sizeBytes !== file.sizeBytes ||
+            item.digest !== file.digest
+          );
+        })
+      )
+        throw new Error("Finalized attachment selection changed");
+      attachmentSet = saved;
+      references = [...target];
+      return;
+    }
     if (
       target.length &&
       (!attachmentSet ||
@@ -150,7 +199,11 @@ export function createAttachmentSetDraftStore(options: {
     return queue;
   }
 
-  async function reconcile(nextReferences: readonly string[]): Promise<void> {
+  async function reconcile(
+    nextReferences: readonly string[],
+    previous?: FinalizedSelection,
+  ): Promise<void> {
+    previousSet = previous;
     desiredReferences = uniqueReferences(nextReferences);
     await schedule();
   }
@@ -203,6 +256,7 @@ export function createAttachmentSetDraftStore(options: {
     attachmentSet = undefined;
     references = [];
     desiredReferences = [];
+    previousSet = undefined;
     busy = false;
     pending = 0;
     error = undefined;

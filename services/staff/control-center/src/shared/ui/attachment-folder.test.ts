@@ -192,6 +192,7 @@ it("отклоняет чужую область, неполный набор и
 interface Composer {
   enqueue(files: File[]): void;
   updateExistingRefs(refs: string[]): void;
+  retrySync(): void;
   rememberExisting(item: existing.AttachmentArtifactPickerItem): void;
   handleFolder(event: Event): void;
   approveFolder(): void;
@@ -204,15 +205,16 @@ interface Composer {
   items: Ref<AttachmentUploadQueueItem[]>;
   finalize(map?: string): Promise<string | undefined>;
 }
-function fixture() {
+function fixture(purpose = "RUN_INPUT", draftTurn?: string) {
   let ui!: Composer;
   const props = reactive({
     projectRef: "project_1",
-    purpose: "RUN_INPUT",
+    purpose,
     externalSelections: [],
     reservedBytes: 0,
     draftOwner: "owner",
     draftContext: "new",
+    draftTurn,
     folderTask: "Задание",
   });
   const app = createNoopRenderer().createApp(
@@ -526,6 +528,128 @@ it("не подмешивает поздний ответ восстановле
     expect(ui.state.value.count).toBe(2);
     expect(ui.state.value.fileRefs).toEqual([]);
     expect(ui.folderProblem.value).toBe("");
+    expect(create).not.toHaveBeenCalled();
+  } finally {
+    app.unmount();
+  }
+});
+
+it.each(["RUN_INPUT", "SESSION_TURN"] as const)(
+  "восстанавливает тот же набор %s после потери ответа и снимает привязку после подтверждения",
+  async (purpose) => {
+    vi.stubGlobal("window", { sessionStorage: memoryStorage() });
+    const file = await artifact(local("report.txt"), "ref_report");
+    const item = { id: file.ref, label: file.fileName, artifact: file };
+    const set = { ...finalized([file]), purpose };
+    const draft = { state: "DRAFT" } as AttachmentSet;
+    const create = vi
+      .spyOn(sets, "createAttachmentDraft")
+      .mockResolvedValue(draft);
+    vi.spyOn(sets, "addAttachmentItems").mockResolvedValue(draft);
+    const seal = vi
+      .spyOn(sets, "finalizeAttachmentDraft")
+      .mockResolvedValue(set);
+    vi.spyOn(existing, "restoreAttachmentArtifact").mockResolvedValue(item);
+    const read = vi.spyOn(sets, "readAttachmentSet").mockResolvedValue(set);
+    const target = purpose === "SESSION_TURN" ? "session/run-1" : undefined;
+    const first = fixture(purpose, target);
+    try {
+      first.ui.rememberExisting(item);
+      first.ui.updateExistingRefs([file.ref]);
+      await vi.waitFor(() => expect(first.ui.state.value.ready).toBe(true));
+      await expect(first.ui.finalize()).resolves.toBe(set.ref);
+    } finally {
+      first.app.unmount();
+    }
+    const second = fixture(purpose, target);
+    try {
+      await vi.waitFor(() => expect(second.ui.state.value.ready).toBe(true));
+      expect(read).toHaveBeenCalledWith(set.ref, expect.any(AbortSignal));
+      await expect(second.ui.finalize()).resolves.toBe(set.ref);
+      expect(create).toHaveBeenCalledOnce();
+      expect(seal).toHaveBeenCalledOnce();
+      if (target) {
+        second.props.draftTurn = "session/run-2";
+        await nextTick();
+        await vi.waitFor(() => expect(second.ui.state.value.ready).toBe(true));
+        expect(second.ui.state.value.count).toBe(0);
+        await expect(second.ui.finalize()).resolves.toBeUndefined();
+      } else second.ui.clear();
+    } finally {
+      second.app.unmount();
+    }
+    const last = fixture(purpose);
+    try {
+      await vi.waitFor(() => expect(last.ui.state.value.ready).toBe(true));
+      expect(last.ui.state.value.count).toBe(0);
+      await expect(last.ui.finalize()).resolves.toBeUndefined();
+      expect(read).toHaveBeenCalledOnce();
+    } finally {
+      last.app.unmount();
+    }
+  },
+);
+
+it("проверяет неизменность набора при повторе и не создаёт замену при ошибке", async () => {
+  const storage = memoryStorage();
+  vi.stubGlobal("window", { sessionStorage: storage });
+  const file = await artifact(local("report.txt"), "ref_report");
+  const set = finalized([file]);
+  const context = JSON.stringify(["project_1", "RUN_INPUT", "new"]);
+  const key =
+    "kodex.tab." + JSON.stringify(["owner", context, "attachment-draft"]);
+  storage.setItem(
+    key,
+    JSON.stringify({ refs: [file.ref], finalizedRef: set.ref }),
+  );
+  const create = vi
+    .spyOn(sets, "createAttachmentDraft")
+    .mockRejectedValue(new Error("Unexpected draft"));
+  vi.spyOn(existing, "restoreAttachmentArtifact").mockResolvedValue({
+    id: file.ref,
+    label: file.fileName,
+    artifact: file,
+  });
+  const read = vi
+    .spyOn(sets, "readAttachmentSet")
+    .mockRejectedValueOnce(new Error("Unavailable"));
+  const { ui, app, props } = fixture();
+  try {
+    await vi.waitFor(() => expect(ui.state.value.hasErrors).toBe(true));
+    for (const mismatch of [
+      { projectRef: "other" },
+      { ref: "other" },
+      { purpose: "SESSION_TURN" as const },
+      { superseded: true },
+      {
+        items: set.items.map((item) => ({
+          ...item,
+          artifactRevision: item.artifactRevision + 1,
+        })),
+      },
+    ]) {
+      read.mockResolvedValueOnce({ ...set, ...mismatch });
+      ui.retrySync();
+      await vi.waitFor(() => expect(ui.state.value.busy).toBe(false));
+      expect(ui.state.value.ready).toBe(false);
+      await expect(ui.finalize()).rejects.toThrow();
+    }
+    const pending = createDeferred<AttachmentSet>();
+    read.mockReturnValueOnce(pending.promise);
+    ui.retrySync();
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(7));
+    props.draftContext = "other-chat";
+    await nextTick();
+    pending.resolve(set);
+    await vi.waitFor(() => expect(ui.state.value.ready).toBe(true));
+    expect(ui.state.value.count).toBe(0);
+    await expect(ui.finalize()).resolves.toBeUndefined();
+    expect(create).not.toHaveBeenCalled();
+    props.draftContext = "new";
+    read.mockResolvedValueOnce(set);
+    await vi.waitFor(() =>
+      expect(ui.state.value.attachmentSetRef).toBe(set.ref),
+    );
     expect(create).not.toHaveBeenCalled();
   } finally {
     app.unmount();

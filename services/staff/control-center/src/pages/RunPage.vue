@@ -4039,6 +4039,7 @@ onBeforeUnmount(() => {
                     />
                     <RunModelHistory
                       v-if="
+                        canDebug &&
                         canContinueDirectly &&
                         !canDeliverWorkMessage &&
                         activityTarget &&
@@ -4296,6 +4297,14 @@ onBeforeUnmount(() => {
                       :key="activityDraftContext()"
                       :draft-owner="runTabOwner()"
                       :draft-context="activityDraftContext()"
+                      :draft-turn="
+                        !canDeliverWorkMessage && targetedChatSession
+                          ? JSON.stringify([
+                              targetedChatSession.sessionRef,
+                              targetedChatSession.runRef,
+                            ])
+                          : undefined
+                      "
                       compact
                       purpose="SESSION_TURN"
                       :work-message="canDeliverWorkMessage"

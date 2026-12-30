@@ -77,6 +77,7 @@ const props = withDefaults(
     externalSelections?: readonly ExistingAttachmentSelection[];
     draftOwner?: string;
     draftContext?: string;
+    draftTurn?: string;
     folderTask?: string;
   }>(),
   {
@@ -226,7 +227,14 @@ const restored = ref(false);
 const restoring = ref(false);
 let draftRead: AbortController | undefined;
 const reattach = ref(false);
-const draft = useTabValue(
+const restoreIncomplete = ref(false);
+const draft = useTabValue<{
+  refs: string[];
+  incomplete: boolean;
+  folder: boolean;
+  finalizedRef?: string;
+  finalizedTurn?: string;
+}>(
   () => (props.draftContext ? (props.draftOwner ?? "") : ""),
   () => JSON.stringify([props.projectRef, props.purpose, props.draftContext]),
   "attachment-draft",
@@ -247,11 +255,27 @@ const draft = useTabValue(
     );
     return {
       refs: [...new Set(refs)],
+      ...("finalizedRef" in value &&
+      typeof value.finalizedRef === "string" &&
+      /^[A-Za-z0-9_-]{1,128}$/.test(value.finalizedRef)
+        ? { finalizedRef: value.finalizedRef }
+        : {}),
+      ...("finalizedTurn" in value && typeof value.finalizedTurn === "string"
+        ? { finalizedTurn: value.finalizedTurn }
+        : {}),
       incomplete: "incomplete" in value && value.incomplete === true,
       folder: false,
     };
   },
 );
+function savedSetRef(references: readonly string[]): string | undefined {
+  const saved = draft.value;
+  return saved.refs.length === references.length &&
+    saved.refs.every((ref, index) => ref === references[index])
+    ? saved.finalizedRef
+    : undefined;
+}
+
 const dragActive = computed(() => dragDepth.value > 0);
 const existingLoader = computed(() => {
   if (props.loadExisting) return props.loadExisting;
@@ -385,6 +409,7 @@ const state = computed<AttachmentComposerState>(() => ({
     Boolean(draftState.value.error),
   overLimit: selectionState.value.overLimit,
   ready:
+    !restoreIncomplete.value &&
     !folderMissing.value &&
     !folderError.value &&
     (!hasFolder.value || (folderApproved.value && !folderProblem.value)) &&
@@ -421,6 +446,8 @@ watch(state, (value) => emit("change", { ...value }), {
 // начинаться со второго документа и вынуждал снимать его и добавлять снова.
 const deferDraftSync = computed(
   () =>
+    restoring.value ||
+    restoreIncomplete.value ||
     blocked.value ||
     selectionState.value.busy ||
     selectionState.value.hasErrors ||
@@ -429,7 +456,19 @@ const deferDraftSync = computed(
 watch(
   [sendReferences, deferDraftSync],
   ([references, deferred]) => {
-    if (!deferred) void attachmentSetStore.reconcile(references);
+    if (deferred) return;
+    const ref = savedSetRef(references);
+    void attachmentSetStore.reconcile(
+      references,
+      ref
+        ? {
+            ref,
+            artifacts: references.flatMap(
+              (id) => knownExisting.value.get(id)?.artifact ?? [],
+            ),
+          }
+        : undefined,
+    );
   },
   { immediate: true },
 );
@@ -459,6 +498,14 @@ watch(
   () => props.reservedBytes,
   () => queue.process(),
 );
+// Текст относится к чату целиком. Уже отправленный комплект файлов
+// допустим для повтора только в исходном запуске и сессии.
+watch(
+  () => props.draftTurn,
+  (turn) => {
+    if (draft.value.finalizedRef && draft.value.finalizedTurn !== turn) clear();
+  },
+);
 watch(
   () =>
     [
@@ -477,6 +524,10 @@ watch(
       return;
     }
     const saved = draft.value;
+    if (saved.finalizedRef && saved.finalizedTurn !== props.draftTurn) {
+      clear();
+      return;
+    }
     const controller = new AbortController();
     draftRead = controller;
     onCleanup(() => controller.abort());
@@ -503,6 +554,8 @@ watch(
     draftRead = undefined;
     knownExisting.value = selections;
     existingRefs.value = [...selections.keys()];
+    restoreIncomplete.value =
+      !!saved.finalizedRef && selections.size !== saved.refs.length;
     restoring.value = false;
     restored.value = true;
   },
@@ -517,13 +570,19 @@ const stopDraftTracking = watch(
     folderMissing,
   ],
   ([references, queued, needsReattach, loaded, missing]) => {
-    if (!(props.draftOwner && props.draftContext && loaded)) return;
+    if (
+      !(props.draftOwner && props.draftContext && loaded) ||
+      restoreIncomplete.value
+    )
+      return;
     // Восстановление только ссылок сделало бы отправку папки без карты возможной.
     if (hasFolder.value || missing) {
       draft.value = { refs: [], incomplete: false, folder: true };
       return;
     }
+    const finalizedRef = savedSetRef(references);
     draft.value = {
+      ...(finalizedRef ? { finalizedRef, finalizedTurn: props.draftTurn } : {}),
       folder: false,
       refs: references.filter(
         (ref) => !props.externalSelections.some((item) => item.ref === ref),
@@ -677,6 +736,7 @@ function detachExisting(reference: string): void {
 }
 
 function clearLocal(): void {
+  restoreIncomplete.value = false;
   folderMissing.value = false;
   folderApproved.value = false;
   folderError.value = "";
@@ -722,6 +782,24 @@ async function finalize(expectedMap?: string): Promise<string | undefined> {
     folderError.value = folderText.value.changed;
     throw new Error(folderError.value);
   }
+  if (
+    reference &&
+    props.draftOwner &&
+    props.draftContext &&
+    !expectedMap &&
+    !props.workMessage &&
+    !props.externalSelections.length &&
+    (props.purpose === "RUN_INPUT" ||
+      props.purpose === "WORKFLOW_INPUT" ||
+      props.purpose === "SESSION_TURN")
+  ) {
+    draft.value = {
+      ...draft.value,
+      refs: [...sendReferences.value],
+      finalizedRef: reference,
+      finalizedTurn: props.draftTurn,
+    };
+  }
   return reference;
 }
 
@@ -756,7 +834,10 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
       <button
         class="button button--ghost"
         type="button"
-        @click="reattach = false"
+        @click="
+          reattach = false;
+          restoreIncomplete = false;
+        "
       >
         {{ $t("common.close") }}
       </button>
