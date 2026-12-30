@@ -1593,6 +1593,9 @@ func (service *Service) Execute(ctx context.Context, input command.Command) (com
 // executeResolved requires a known kind and nonnil payload, checks assistant-turn content, assigns mutation operation and a bounded credential-specific intent shape, then validates mutation. It protects the system assistant and exact scheduler operations before repository execution; the closed kind list is not a replacement for command-specific owner authorization.
 // executeResolved требует известный вид и ненулевой payload, проверяет содержимое хода помощника, назначает операцию изменения и специальную ограниченную форму намерения для реквизитов, затем проверяет изменение. До исполнения в репозитории защищает системного помощника и точные операции планировщика; закрытый список видов не заменяет авторизацию конкретной команды владельцем.
 func (service *Service) executeResolved(ctx context.Context, input command.Command) (command.Result, error) {
+	if input.Kind == command.RetryRunNode && !retryCaller(input.Principal, "platform.command.runs.node.retry") {
+		return command.Result{}, errs.ErrForbidden
+	}
 	if op := command.AutomationPermission(input.Kind); op != "" && (input.Principal.CallerWorkload != "control-api-gateway" || input.Principal.Permission != op || input.Principal.ProjectRef == "") {
 		return command.Result{}, errs.ErrForbidden
 	}
@@ -1916,7 +1919,7 @@ func knownCommand(kind command.Kind) bool {
 		command.ChangeAgentCapability, command.ChangeAgentGrant,
 		command.CreateWorkflow, command.UpdateWorkflow,
 		command.ValidateWorkflow, command.PublishWorkflow, command.ArchiveWorkflow,
-		command.LaunchRun, command.AddSessionTurn, command.CancelRun, command.RetryRun,
+		command.LaunchRun, command.AddSessionTurn, command.CancelRun, command.RetryRun, command.RetryRunNode,
 		command.ResolveOwnerGate, command.ChangeArtifactBinding, command.DeleteArtifact,
 		command.RestoreArtifact, command.CreateAttachmentSetDraft, command.AddAttachmentSetItems,
 		command.RemoveAttachmentSetItems, command.FinalizeAttachmentSet, command.CreateSchedule,

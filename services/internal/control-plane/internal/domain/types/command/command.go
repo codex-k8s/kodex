@@ -1712,6 +1712,7 @@ type CompletionStream interface {
 // конечный переход и не дают доступа к файловой системе узла; владелец проверяет и фиксирует
 // результат.
 type CompleteExecutionInput struct {
+	FailurePhase, EffectState, RetryDisposition   string `json:",omitempty"`
 	LeaseRef, Fence, ResultSummary, SafeErrorCode string
 	Generation                                    int64
 	Success                                       bool

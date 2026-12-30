@@ -46,7 +46,7 @@ func (server *Server) CompleteExecution(stream cp.RuntimeWorkService_CompleteExe
 		return transportError(errs.ErrInvalid)
 	}
 	files := make([]runtimecontract.RunnerArtifact, len(request.GetArtifacts()))
-	payload := command.CompleteExecutionInput{LeaseRef: request.GetLeaseRef(), Fence: request.GetFence(), Generation: request.GetGeneration(), Success: request.GetSuccess(), ResultSummary: request.GetResultSummary(), SafeErrorCode: request.GetSafeErrorCode(), Usage: usageFromProto(request.GetUsage()), NativeSession: native}
+	payload := command.CompleteExecutionInput{LeaseRef: request.GetLeaseRef(), Fence: request.GetFence(), Generation: request.GetGeneration(), Success: request.GetSuccess(), ResultSummary: request.GetResultSummary(), SafeErrorCode: request.GetSafeErrorCode(), Usage: usageFromProto(request.GetUsage()), NativeSession: native, FailurePhase: request.GetFailurePhase(), EffectState: request.GetEffectState(), RetryDisposition: request.GetRetryDisposition()}
 	for i, item := range request.GetArtifacts() {
 		files[i] = runtimecontract.RunnerArtifact{FolderPath: item.GetFolderPath(), FileName: item.GetFileName(), MediaType: item.GetMediaType(), SizeBytes: item.GetSizeBytes(), SHA256: item.GetSha256()}
 		payload.Artifacts = append(payload.Artifacts, command.CompletedArtifact{FolderPath: item.GetFolderPath(), FileName: item.GetFileName(), MediaType: item.GetMediaType(), SizeBytes: item.GetSizeBytes(), SHA256: item.GetSha256()})

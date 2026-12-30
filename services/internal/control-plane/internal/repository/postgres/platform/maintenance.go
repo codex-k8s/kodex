@@ -68,7 +68,7 @@ func lockMaintenanceAdmission(ctx context.Context, tx pgx.Tx) (bool, error) {
 // Отказ выдаётся только после проверки полномочий и имеющейся квитанции.
 func lockMaintenanceCommand(ctx context.Context, tx pgx.Tx, kind command.Kind) (bool, error) {
 	switch kind {
-	case command.LaunchRun, command.AddSessionTurn, command.AddAssistantTurn, command.RetryRun:
+	case command.LaunchRun, command.AddSessionTurn, command.AddAssistantTurn, command.RetryRun, command.RetryRunNode:
 		return lockMaintenanceAdmission(ctx, tx)
 	case command.AcceptInteractionMessage, command.ClaimExecution:
 		// В этих обработчиках допуск зависит от типа входящего события или истории корневого запуска.

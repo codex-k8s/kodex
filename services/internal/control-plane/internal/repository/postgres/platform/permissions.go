@@ -188,6 +188,12 @@ func (repository *Repository) authorizeCommand(ctx context.Context, tx pgx.Tx, c
 		return repository.authorizeProjectAssistantConnection(ctx, tx, current, payload, true)
 	case command.ResolveOwnerGate:
 		return repository.authorizeOwnerGateCommand(ctx, tx, current, input.Payload)
+	case command.RetryRunNode:
+		p, ok := input.Payload.(command.RunNodeRetryInput)
+		if !ok || !p.EffectsReviewed || input.Mutation.ExpectedVersion == nil {
+			return errs.ErrInvalid
+		}
+		return repository.authorizeCoordinatorRetry(ctx, tx, current, p.RunRef, p.NodeRef)
 	case command.RetryRun:
 		if handled, err := repository.authorizeAssistantRetry(ctx, tx, current, input); handled {
 			return err

@@ -511,6 +511,8 @@ func (repository *Repository) applyCommand(ctx context.Context, tx pgx.Tx, scope
 		return repository.launchRun(ctx, tx, scope, input)
 	case command.AddSessionTurn:
 		return repository.addSessionTurn(ctx, tx, scope, input)
+	case command.RetryRunNode:
+		return repository.retryRunNode(ctx, tx, scope, input)
 	case command.CancelRun, command.RetryRun:
 		return repository.changeRun(ctx, tx, scope, input)
 	case command.ResolveOwnerGate:

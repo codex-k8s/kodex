@@ -74,6 +74,12 @@ func (repository *Repository) attachGraphRuns(ctx context.Context, tx pgx.Tx, cu
 	if err != nil {
 		return err
 	}
+	if root.Target.Type == "WORKFLOW" {
+		reworkLinks, err = attachCoordinatorProofs(ctx, tx, current, graph, reworkLinks)
+		if err != nil {
+			return err
+		}
+	}
 	predecessors, valid := graphRetryPredecessorsWithRework(graph, byRef, reworkLinks)
 	if !valid {
 		return errs.ErrUnavailable
@@ -137,6 +143,16 @@ func graphRetryPredecessorsWithRework(graph *entity.RunGraph, runs map[string]en
 		old, oldRunOK := runs[oldNode.RunRef]
 		fresh, newRunOK := runs[newNode.RunRef]
 		if proof, exists := reworkLinks[edge.Ref]; exists {
+			if proof.PriorRun == graph.RunRef && proof.Run == graph.RunRef &&
+				oldRunOK && newRunOK && old.Ref == graph.RunRef && fresh.Ref == graph.RunRef &&
+				old.Target.Type == "WORKFLOW" && old.Source == "CONTROL_CENTER" &&
+				edge.Type == "RETRY_OF" && edge.RunRef == graph.RunRef &&
+				oldNode.Type == "AGENT_EXECUTION" && newNode.Type == oldNode.Type && oldNode.State == "FAILED" &&
+				oldNode.Ref == proof.PriorNode && newNode.Ref == proof.Node && newNode.ParentNodeRef == oldNode.Ref &&
+				oldNode.AgentRef != "" && newNode.AgentRef == oldNode.AgentRef && newNode.Attempt == oldNode.Attempt+1 &&
+				newNode.TurnRef != "" && oldNode.TurnRef != "" && newNode.TurnRef != oldNode.TurnRef {
+				continue
+			}
 			if !oldOK || !newOK || !oldRunOK || !newRunOK || links[fresh.Ref] != "" || !validChildRetryGraphLink(graph.RunRef, edge, oldNode, newNode, old, fresh, proof) {
 				return nil, false
 			}

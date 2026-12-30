@@ -2716,6 +2716,16 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 			return commandOutcome{}, errs.ErrUnavailable
 		}
 	}
+	var retry *coordinatorDecision
+	if !payload.Success && !rootAlreadyTerminal && runState == "FAILED" && targetType == "WORKFLOW" && stringMap(lease, "runID") == lockedRootID {
+		retry, err = repository.captureCoordinatorFailure(ctx, tx, scope, lease, payload)
+		if err != nil {
+			return commandOutcome{}, err
+		}
+		if retry != nil {
+			runState = "RUNNING"
+		}
+	}
 	if !payload.Success && !rootAlreadyTerminal && (runState == "FAILED" || runState == "CANCELLED") {
 		if runState == "FAILED" {
 			if _, err := tx.Exec(ctx, queryRuntimeCompleteexecutionFailRootRun, lease["rootRunID"], truncate(payload.ResultSummary, 4000), truncate(payload.SafeErrorCode, 100), ""); err != nil {
@@ -2793,6 +2803,11 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 	event, err := repository.emitRunEventWithBinding(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), stringMap(lease, "nodeRef"), "TURN_COMPLETED", stringMap(lease, "nodeRef"), "", "", "", nil, nil, nonEmptyResult(payload), runState, nodeState, "", runEventEvidence{modelCost: modelCost})
 	if err != nil {
 		return commandOutcome{}, err
+	}
+	if retry != nil {
+		if _, err = repository.queueCoordinatorRetry(ctx, tx, scope, *retry, false); err != nil {
+			return commandOutcome{}, err
+		}
 	}
 	for _, item := range terminalGraphTransitions {
 		eventKind, gateRef, nodeState := "RUN_STATE_CHANGED", "", ""

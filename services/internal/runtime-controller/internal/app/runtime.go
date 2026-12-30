@@ -459,6 +459,7 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 			cancelProjection()
 			startupDeadline = projection.ExpiresAt
 			failureStage := "credential_projection"
+			projectionFailure := projectionErr
 			if projectionErr == nil {
 				failureStage = "ensure_turn"
 				credentials := workload.CredentialProjection{
@@ -490,7 +491,7 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 				}
 				runtime.logger.With(errorclass.Cause(projectionErr)).WarnContext(ctx, "runtime turn materialization failed", attributes...)
 				<-runtime.capacity
-				runtime.failClaim(ctx, input, execution, materializationFailureCode)
+				runtime.deliverTurnFailure(ctx, input, materializationFailureCode, "", nil, projectionFailure)
 				continue
 			}
 		}
@@ -941,6 +942,14 @@ func (runtime *runtime) completeFailure(base context.Context, input runtimecontr
 // deliverFailureCompletion повторяет неизменённый запрос только при временных ошибках. Конфликт квитанции останавливает доставку без очистки.
 // Init observation меняет лишь closed summary и безопасный diagnostic log после ACK.
 func (runtime *runtime) deliverFailureCompletion(base context.Context, input runtimecontract.RunnerInput, code, diagnosticCode string, initialization *workload.InitializationObservation) {
+	runtime.deliverTurnFailure(base, input, code, diagnosticCode, initialization, nil)
+}
+
+// deliverTurnFailure accepts a separate error only from the credential request that precedes Pod construction.
+// The worker never infers safety from the public failure code, an exit reason or an ambiguous Pod publication.
+// deliverTurnFailure принимает отдельную ошибку только от запроса реквизитов перед созданием Pod.
+// Безопасность не выводится из общего кода, причины выхода или неоднозначной публикации Pod.
+func (runtime *runtime) deliverTurnFailure(base context.Context, input runtimecontract.RunnerInput, code, diagnosticCode string, initialization *workload.InitializationObservation, projectionFailure error) {
 	safeCode := safeRuntimeErrorCode(code)
 	if input.ExecutionDeadline != nil && code == "RUNTIME_TIMEOUT" {
 		safeCode = code
@@ -953,6 +962,11 @@ func (runtime *runtime) deliverFailureCompletion(base context.Context, input run
 		summary = runtimecontract.InitializationFailureSummary(initialization.Stage, initialization.Reason)
 	}
 	request := &controlplanev1.CompleteExecutionManifest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: stableIdempotency(input.LeaseRef, "failure:"+code)}, LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, Success: false, ResultSummary: summary, SafeErrorCode: safeCode}
+	request.FailurePhase, request.EffectState, request.RetryDisposition = "UNKNOWN", "UNKNOWN", "REVIEW_REQUIRED"
+	if code == materializationFailureCode && input.Mode == runtimecontract.RunnerModeTurn && !input.IsSystemAssistant() && input.LeaseGeneration == 1 && transientControlPlaneFailure(projectionFailure) {
+		request.FailurePhase, request.EffectState, request.RetryDisposition = "BEFORE_TURN_SUBMISSION", "NONE", "AUTO_SAFE"
+	}
+
 	var err error
 	for attempt := 0; attempt < failureCompletionMaximumTries; attempt++ {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(base), runtime.config.RequestTimeout)

@@ -846,3 +846,42 @@ func TestTrackKeepsStorageReasonOnlyForSamePod(t *testing.T) {
 		})
 	}
 }
+
+// TestProjectionFailureEvidence keeps ambiguous Pod publication, provider and later lease failures out of automatic retry.
+// TestProjectionFailureEvidence исключает автоповтор при неясной публикации Pod, сбое провайдера и повторной выдаче аренды.
+func TestProjectionFailureEvidence(t *testing.T) {
+	for _, test := range []struct {
+		name, code string
+		generation int64
+		projection error
+		automatic  bool
+	}{
+		{"before-pod", materializationFailureCode, 1, status.Error(codes.Unavailable, "unavailable"), true},
+		{"before-pod-deadline", materializationFailureCode, 1, status.Error(codes.DeadlineExceeded, "timeout"), true},
+		{"permission", materializationFailureCode, 1, status.Error(codes.PermissionDenied, "denied"), false},
+		{"prior-lease", materializationFailureCode, 2, status.Error(codes.Unavailable, "unavailable"), false},
+		{"publication", materializationFailureCode, 1, nil, false},
+		{"provider", "PROVIDER_UNAVAILABLE", 1, nil, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input := runtimeTrackingInput()
+			input.Mode, input.LeaseGeneration = runtimecontract.RunnerModeTurn, test.generation
+			client := &runtimeWorkClientStub{}
+			coordinator := callback.NewCoordinator()
+			coordinator.Register(input)
+			runtime := trackingRuntime(client, &turnLifecycleStub{}, coordinator)
+			runtime.deliverTurnFailure(t.Context(), input, test.code, "", nil, test.projection)
+			if client.count() != 1 {
+				t.Fatal("missing failure")
+			}
+			request := client.requests[0]
+			if test.automatic {
+				if request.FailurePhase != "BEFORE_TURN_SUBMISSION" || request.EffectState != "NONE" || request.RetryDisposition != "AUTO_SAFE" {
+					t.Fatal("missing evidence")
+				}
+			} else if request.FailurePhase != "UNKNOWN" || request.EffectState != "UNKNOWN" || request.RetryDisposition != "REVIEW_REQUIRED" {
+				t.Fatal("ambiguous retry")
+			}
+		})
+	}
+}

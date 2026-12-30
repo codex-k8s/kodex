@@ -314,6 +314,9 @@ func executionDeadlineReceiptError(result command.Result) error {
 // положительный размер. Алфавит хеша здесь не проверяется; чтения storage, публикации и
 // авторизации нет.
 func validateRuntimeCompletion(payload command.CompleteExecutionInput) error {
+	if !validFailureEvidence(payload) {
+		return errs.ErrInvalid
+	}
 	if (payload.SafeErrorCode == runtimecontract.InitializationFailureCode && (payload.Success || !runtimecontract.ValidInitializationFailureSummary(payload.ResultSummary))) ||
 		(runtimecontract.IsInitializationFailureSummary(payload.ResultSummary) && payload.SafeErrorCode != runtimecontract.InitializationFailureCode) {
 		return errs.ErrInvalid
