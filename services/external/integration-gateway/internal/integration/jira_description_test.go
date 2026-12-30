@@ -28,6 +28,9 @@ const jiraWikiFixture = "h2. Описание\n||Поле||Значение||\n|
 // jiraDescriptionFixture covers the maximum source and proposal after JSON escaping, preserving ordinary Wiki scenarios.
 // jiraDescriptionFixture покрывает максимальные размеры после экранирования JSON и обычные сценарии с разметкой Wiki.
 func jiraDescriptionFixture(scenario string) (string, string) {
+	if scenario == "lost-empty" {
+		return "", jiraWikiFixture
+	}
 	if scenario == "prepare-overflow" {
 		return strings.Repeat("\"", 32768), jiraWikiFixture
 	}
@@ -57,13 +60,15 @@ func jiraDescriptionSession(t *testing.T, invocation Request, scenario string, w
 					ExtraData map[string]string
 				}
 			}
-			if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Fields) != 1 || body.Fields["description"] != after || body.HistoryMetadata.Type != jiraDescriptionHistoryType || body.HistoryMetadata.ExtraData["effectKey"] != invocation.EffectKey {
+			decoder := json.NewDecoder(r.Body)
+			decoder.DisallowUnknownFields()
+			if decoder.Decode(&body) != nil || decoder.Decode(new(any)) != io.EOF || len(body.Fields) != 1 || body.Fields["description"] != after || body.HistoryMetadata.Type != jiraDescriptionHistoryType || len(body.HistoryMetadata.ExtraData) != 1 || body.HistoryMetadata.ExtraData["effectKey"] != invocation.EffectKey {
 				t.Fatal("description changed other fields or content")
 			}
 			*writes++
 			resp := &http.Response{StatusCode: 204, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}, Request: r}
 			validateAtlassianWireResponse(t, input, resp)
-			if scenario == "lost" {
+			if strings.HasPrefix(scenario, "lost") {
 				return nil
 			}
 			return resp
@@ -114,11 +119,41 @@ func jiraDescriptionSession(t *testing.T, invocation Request, scenario string, w
 					fields["description"] = "partial"
 				}
 				if r.URL.Query().Get("expand") == "changelog" && scenario != "missing-marker" {
-					author := "actor-1"
-					if scenario == "wrong-actor" {
-						author = "actor-2"
+					item := map[string]any{"field": "description", "fieldtype": "jira", "fromString": before, "toString": after}
+					change := map[string]any{
+						"author": map[string]string{"key": "actor-1"}, "created": jiraAfterTime, "items": []any{item},
+						"historyMetadata": map[string]any{"type": jiraDescriptionHistoryType, "extraData": map[string]string{"effectKey": invocation.EffectKey}},
 					}
-					issue["changelog"] = map[string]any{"histories": []any{map[string]any{"author": map[string]string{"key": author}, "created": jiraAfterTime, "items": []any{map[string]string{"field": "description", "fieldtype": "jira"}}, "historyMetadata": map[string]any{"type": jiraDescriptionHistoryType, "extraData": map[string]string{"effectKey": invocation.EffectKey}}}}}
+					log := map[string]any{"startAt": 0, "total": 1, "maxResults": 10, "histories": []any{change}}
+					switch scenario {
+					case "wrong-actor":
+						change["author"] = map[string]string{"key": "actor-2"}
+					case "lost-empty":
+						item["fromString"] = nil
+					case "missing-from":
+						delete(item, "fromString")
+					case "missing-to":
+						delete(item, "toString")
+					case "small-page":
+						log["maxResults"] = 0
+					case "wrong-from":
+						item["fromString"] = "another source"
+					case "wrong-to":
+						item["toString"] = "another result"
+					case "later-entry":
+						change["created"] = "2026-12-29T11:04:00.000+0400"
+					case "partial-page":
+						log["total"] = 2
+					case "offset":
+						log["startAt"] = 1
+					case "truncated":
+						delete(log, "total")
+					case "duplicate":
+						log["total"], log["histories"] = 2, []any{change, change}
+					case "unrelated-fields":
+						change["items"] = []any{item, map[string]string{"field": "summary", "fieldtype": "jira"}}
+					}
+					issue["changelog"] = log
 				}
 			}
 			out = issue
@@ -132,7 +167,7 @@ func jiraDescriptionSession(t *testing.T, invocation Request, scenario string, w
 // TestJiraDescriptionUpdate verifies the exact source, edit authority, readback and recovery without another PUT.
 // TestJiraDescriptionUpdate сверяет исходник, права редактирования, результат и восстановление без второго PUT.
 func TestJiraDescriptionUpdate(t *testing.T) {
-	for _, scenario := range []string{"prepare", "prepare-limit", "prepare-large", "prepare-overflow", "success", "success-large", "denied", "readonly", "renderer", "limit", "stale", "substitute", "foreign", "moved", "lost", "mismatch", "missing-marker", "wrong-actor", "markdown", "no-profile"} {
+	for _, scenario := range []string{"prepare", "prepare-limit", "prepare-large", "prepare-overflow", "success", "success-large", "denied", "readonly", "renderer", "limit", "stale", "substitute", "foreign", "moved", "lost", "mismatch", "missing-marker", "wrong-actor", "wrong-from", "wrong-to", "missing-from", "missing-to", "later-entry", "partial-page", "small-page", "offset", "truncated", "duplicate", "unrelated-fields", "markdown", "no-profile"} {
 		t.Run(scenario, func(t *testing.T) {
 			adapter := testAdapter(t)
 			credential := testCredential(t, adapter, "synthetic-server-token")
@@ -166,7 +201,8 @@ func TestJiraDescriptionUpdate(t *testing.T) {
 				}
 				return response, nil
 			})}
-			if scenario == "missing-marker" || scenario == "wrong-actor" {
+			switch scenario {
+			case "missing-marker", "wrong-actor", "wrong-from", "wrong-to", "missing-from", "missing-to", "later-entry", "partial-page", "small-page", "offset", "truncated", "duplicate", "unrelated-fields":
 				writes = 1
 				if _, err := adapter.Recover(t.Context(), req); !IsUnknownOutcome(err) || writes != 1 {
 					t.Fatal("unproven recovery reported success", err)
@@ -188,8 +224,8 @@ func TestJiraDescriptionUpdate(t *testing.T) {
 				if err != nil || writes != 0 || json.Unmarshal([]byte(result.Summary), &read) != nil || read["description"] != before || read["updated"] != jiraBeforeTime || read["issue_id"] != "1" || read["description_sha256"] != hex.EncodeToString(hash[:]) {
 					t.Fatal("read receipt lost exact source", err)
 				}
-			case "success", "success-large", "lost":
-				if scenario == "lost" {
+			case "success", "success-large", "lost", "lost-empty":
+				if strings.HasPrefix(scenario, "lost") {
 					if !IsUnknownOutcome(err) {
 						t.Fatal("lost PUT response became a known result", err)
 					}

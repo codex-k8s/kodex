@@ -59,14 +59,18 @@ type jiraDescriptionIssue struct {
 		Description      json.RawMessage
 	}
 	Changelog struct {
-		Histories []struct {
+		StartAt, MaxResults, Total *int
+		Histories                  []struct {
 			Author          struct{ Key string }
 			Created         string
 			HistoryMetadata struct {
 				Type      string
 				ExtraData map[string]string
 			}
-			Items []struct{ Field, FieldType string }
+			Items []struct {
+				Field, FieldType     string
+				FromString, ToString json.RawMessage
+			}
 		}
 	}
 	text, digest string
@@ -214,20 +218,39 @@ func (adapter *Adapter) confirmJiraDescription(ctx context.Context, request Requ
 	if err != nil || source.IsZero() || issue.ID != intent.ID || !jiraDescriptionTime(issue.Fields.Updated).After(source) || strings.ReplaceAll(issue.text, "\r\n", "\n") != intent.Proposed {
 		return Result{}, &UnknownOutcomeError{}
 	}
-	if userKey != "" {
-		matches := 0
-		for _, change := range issue.Changelog.Histories {
-			if change.HistoryMetadata.Type != jiraDescriptionHistoryType || change.HistoryMetadata.ExtraData["effectKey"] != request.EffectKey {
-				continue
-			}
-			if change.Author.Key != userKey || !jiraDescriptionTime(change.Created).After(source) || len(change.Items) != 1 || change.Items[0].Field != "description" || change.Items[0].FieldType != "jira" {
-				return Result{}, &UnknownOutcomeError{}
-			}
-			matches++
-		}
-		if matches != 1 {
-			return Result{}, &UnknownOutcomeError{}
-		}
+	if userKey != "" && !issue.confirmsDescriptionChange(intent, request.EffectKey, userKey, source) {
+		return Result{}, &UnknownOutcomeError{}
 	}
 	return providerResult(request, "jira-description:"+issue.ID, map[string]any{"issue_key": issue.Key, "issue_id": issue.ID, "updated": issue.Fields.Updated, "description_sha256": issue.digest})
+}
+
+// confirmsDescriptionChange requires a complete history and a single exact transition.
+// Partial pages may hide another use of the same marker. Jira reports null for an unset source.
+// confirmsDescriptionChange требует полный журнал и единственное точное изменение.
+// На другой странице может оказаться та же метка. Для пустого исходного поля Jira возвращает null.
+func (issue *jiraDescriptionIssue) confirmsDescriptionChange(intent jiraDescriptionIntent, effectKey, userKey string, source time.Time) bool {
+	log := &issue.Changelog
+	if log.StartAt == nil || *log.StartAt != 0 || log.Total == nil || *log.Total != len(log.Histories) ||
+		log.MaxResults != nil && *log.MaxResults < len(log.Histories) {
+		return false
+	}
+	found := false
+	for _, change := range log.Histories {
+		if change.HistoryMetadata.Type != jiraDescriptionHistoryType || change.HistoryMetadata.ExtraData["effectKey"] != effectKey {
+			continue
+		}
+		created := jiraDescriptionTime(change.Created)
+		if found || change.Author.Key != userKey || !created.After(source) || created.After(jiraDescriptionTime(issue.Fields.Updated)) || len(change.Items) != 1 {
+			return false
+		}
+		item := change.Items[0]
+		var before, after string
+		if item.Field != "description" || item.FieldType != "jira" ||
+			json.Unmarshal(item.FromString, &before) != nil || json.Unmarshal(item.ToString, &after) != nil ||
+			strings.ReplaceAll(before, "\r\n", "\n") != *intent.Before || strings.ReplaceAll(after, "\r\n", "\n") != intent.Proposed {
+			return false
+		}
+		found = true
+	}
+	return found
 }
