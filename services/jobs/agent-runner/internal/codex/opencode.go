@@ -154,6 +154,16 @@ func OpenCodeConfiguration(input model.Input, bridgeURL string) ([]byte, error) 
 	return raw, nil
 }
 
+// mayBindRestoredTurnModel restricts model changes to ordinary turns after checkpoint verification.
+// Control Plane has already authorized the route and pinned the checkpoint in this lease.
+// mayBindRestoredTurnModel допускает смену модели только у обычного хода после проверки контрольной точки.
+// Control Plane уже проверил маршрут и закрепил контрольную точку за этой арендой.
+func mayBindRestoredTurnModel(input model.Input) bool {
+	return input.NativeSession != nil && input.Mode == runtimecontract.RunnerModeTurn &&
+		input.AssistantScope == runtimecontract.AssistantScopeNone && input.AssistantProfileRef == "" &&
+		!input.WorkMessagePump && input.RootInitiatorRef != "" && input.ProjectRef != "" && input.TurnRef != ""
+}
+
 // executeOpenCodeTurn invokes the actual native API loop with a fresh current system materialization.
 // It restores only an owner-selected export and publishes state only after positive native writer join.
 // executeOpenCodeTurn вызывает настоящий native API loop со свежей current system materialization.
@@ -364,7 +374,11 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 	boundSession := native.V2Session{ID: boundSessionID, Title: "Kodex managed session"}
 	boundSession.Model.ProviderID, boundSession.Model.ID = input.ModelProvider.ProviderID, input.Model
 	if input.NativeSession != nil {
-		if err := server.Client.ReadV2Session(ctx, boundSession, location); err != nil {
+		bind := server.Client.ReadV2Session
+		if mayBindRestoredTurnModel(input) {
+			bind = server.Client.BindV2TurnModel
+		}
+		if err := bind(ctx, boundSession, location); err != nil {
 			return Result{}, atProviderStage(providerStageThreadBind, err)
 		}
 	} else if err := server.Client.OpenV2Session(ctx, boundSession); err != nil {

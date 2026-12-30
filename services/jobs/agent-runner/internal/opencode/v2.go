@@ -291,13 +291,13 @@ func (client *Client) WaitIdle(ctx context.Context, sessionID string) error {
 	if !nativeSessionPattern.MatchString(sessionID) {
 		return ErrProtocol
 	}
-	return client.noContent(ctx, http.MethodPost, "/api/experimental/session/"+sessionID+"/wait")
+	return client.noContent(ctx, http.MethodPost, "/api/experimental/session/"+sessionID+"/wait", nil)
 }
 
 // noContent rejects an unrelated success response when the native route promises HTTP 204.
 // noContent отклоняет посторонний успешный ответ, если native-операция возвращает HTTP 204.
-func (client *Client) noContent(ctx context.Context, method, path string) error {
-	response, err := client.request(ctx, method, path, nil)
+func (client *Client) noContent(ctx context.Context, method, path string, input any) error {
+	response, err := client.request(ctx, method, path, input)
 	if err != nil {
 		return err
 	}
@@ -426,7 +426,7 @@ func (client *Client) CancelOwnedPending(ctx context.Context, sessionID, message
 	}
 	path := "/api/session/" + sessionID
 	if state == DeliveryPending {
-		if err := client.noContent(ctx, http.MethodDelete, path+"/inbox/"+messageID); err != nil {
+		if err := client.noContent(ctx, http.MethodDelete, path+"/inbox/"+messageID, nil); err != nil {
 			return "", err
 		}
 		state, err = client.readDelivery(ctx, sessionID, messageID, verifyOwnedWorkIntent)
