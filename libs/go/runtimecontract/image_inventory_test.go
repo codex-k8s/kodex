@@ -67,7 +67,7 @@ func TestImageToolInventoryClosedSchemaAndBinding(t *testing.T) {
 			count++
 		}
 	}
-	if count != 38 || len(ImageToolProbes()) != 50 {
+	if count != 38 || len(ImageToolProbes()) != 51 {
 		t.Fatal("required QA registry is incomplete")
 	}
 	for _, test := range []struct {
@@ -171,5 +171,29 @@ func TestLocalWindowInventory(t *testing.T) {
 		if inv.SupportsInputFeature(LocalWindowsInputFeature) != (len(features) == 2 && features[0] == ContextWindowInputFeature) {
 			t.Fatal("invalid feature admission", features)
 		}
+	}
+}
+
+// TestGitLabInventoryCompatibility preserves the original 50-entry manifest and
+// rejects missing predecessors, reordering and unregistered additions.
+// TestGitLabInventoryCompatibility сохраняет исходную ведомость из 50 записей
+// и отклоняет пропуски предшественников, перестановки и посторонние инструменты.
+func TestGitLabInventoryCompatibility(t *testing.T) {
+	manifest := inventoryFixture().Platforms[0].Manifest
+	if tail := manifest.Tools[50]; tail.Name != "glab" || tail.Required {
+		t.Fatal("glab must extend the optional inventory")
+	}
+	manifest.Tools = manifest.Tools[:50]
+	raw, _ := json.Marshal(manifest)
+	if _, err := DecodeImageToolManifest(raw); err != nil {
+		t.Fatal("original manifest rejected", err)
+	}
+	manifest.Tools[49].Name = "glab"
+	if manifest.Validate() == nil {
+		t.Fatal("glab replaced a previous observation")
+	}
+	manifest.Tools = manifest.Tools[:49]
+	if manifest.Validate() == nil {
+		t.Fatal("truncated inventory accepted")
 	}
 }

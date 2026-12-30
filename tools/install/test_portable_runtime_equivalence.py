@@ -168,7 +168,7 @@ const artifact = {manifestDigest: inventory.imageDigest, provenanceSha256: inven
 const result = {digest: artifact.manifestDigest, tools, accepted: check(artifact), commands: commands(artifact),
                 unavailable: check(undefined), changed: check({...artifact, manifestDigest:'sha256:'+'1'.repeat(64)})};
 const invalid = structuredClone(artifact);
-invalid.verifiedToolInventory.platforms[0].tools.pop();
+invalid.verifiedToolInventory.platforms[0].tools.shift();
 console.log(JSON.stringify({...result, invalid:check(invalid)}));
 """
 
@@ -287,7 +287,7 @@ class RuntimeEquivalence(ObservationSandbox, unittest.TestCase):
         result = json.loads(self.cli(["node", "--input-type=module", "-"], data=INVENTORY.encode()))
         self.assertTrue(result["accepted"])
         self.assertFalse(result["unavailable"] or result["changed"] or result["invalid"])
-        self.assertEqual(len(result["tools"]), 50)
+        self.assertEqual(len(result["tools"]), 51)
         (BASE / "observations").write_text(json.dumps(result["tools"]))
         binary = Path("/home/s/.local/state/kodex-dev/observer")
         binary.parent.mkdir(parents=True)
@@ -303,7 +303,7 @@ class RuntimeEquivalence(ObservationSandbox, unittest.TestCase):
         projected = [dict(name=Path(item["path"]).name, version=item["version"]) for item in observations
                      if item["status"] == "VERIFIED"]
         self.assertEqual(projected, result["commands"])
-        self.assertEqual(len(projected), 48)
+        self.assertEqual(len(projected), 49)
         self.assertEqual((BASE / "received").read_text(), result["digest"])
         self.assertTrue((BASE / "removed").exists())
         (BASE / "received").unlink()
@@ -330,7 +330,7 @@ class RuntimeEquivalence(ObservationSandbox, unittest.TestCase):
         tools = manifest["tools"]
         self.assertEqual(manifest["platform"], "linux/amd64")
         self.assertEqual([json.loads(row) for row in rows[1:-1]], tools)
-        self.assertEqual(len(tools), 50)
+        self.assertEqual(len(tools), 51)
         # У namespace нет UID 10001, поэтому даже существующий bash не получает VERIFIED.
         self.assertEqual([item["name"] for item in tools if item["status"] != "MISSING"], ["bash"])
         self.assertEqual(tools[0]["status"], "PROBE_FAILED")

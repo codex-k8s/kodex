@@ -18869,7 +18869,7 @@ components:
         tools:
           type: array
           minItems: 50
-          maxItems: 50
+          maxItems: 51
           items: { $ref: "#/components/schemas/ImageToolObservation" }
     ImageToolObservation:
       type: object
@@ -18919,6 +18919,7 @@ components:
                 playwright-mcp,
                 wscat,
                 codex,
+                opencode,
                 corepack,
                 python3,
                 pip,
@@ -18931,6 +18932,7 @@ components:
                 hadolint,
                 govulncheck,
                 gitleaks,
+                glab,
               ],
           }
         required: { type: boolean }

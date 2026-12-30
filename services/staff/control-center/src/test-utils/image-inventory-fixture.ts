@@ -1,7 +1,6 @@
 import type {
   ImageToolInventory,
   ImageToolObservation,
-  ImagePlatformToolInventory,
 } from "../shared/api/generated/openapi/types.gen";
 
 // Полный синтетический probe snapshot: только тестовые дайджесты и программы.
@@ -43,7 +42,7 @@ const names: ImageToolObservation["name"][] = [
   "chromium",
   "playwright-mcp",
   "wscat",
-  "codex",
+  "opencode",
   "corepack",
   "python3",
   "pip",
@@ -56,6 +55,7 @@ const names: ImageToolObservation["name"][] = [
   "hadolint",
   "govulncheck",
   "gitleaks",
+  "glab",
 ];
 
 export function unavailableInventoryFixture(): ImageToolInventory {
@@ -86,7 +86,7 @@ export function verifiedInventoryFixture(
       sha256: present ? "c".repeat(64) : "",
     };
   });
-  if (tools.length !== 50)
+  if (tools.length !== 51)
     throw new Error("Invalid synthetic inventory cardinality");
   return {
     status: "VERIFIED",
@@ -98,7 +98,7 @@ export function verifiedInventoryFixture(
         platform: "linux/amd64",
         platformDigest: `sha256:${"e".repeat(64)}`,
         manifestSha256: "f".repeat(64),
-        tools: tools as ImagePlatformToolInventory["tools"],
+        tools,
       },
     ],
   };

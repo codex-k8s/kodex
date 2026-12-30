@@ -33,6 +33,9 @@ case "$package" in
   github.com/cli/cli/v2/cmd/gh)
     module=github.com/cli/cli/v2; binary=gh
     linker_flags="-X github.com/cli/cli/v2/internal/build.Version=${version#v}" ;;
+  gitlab.com/gitlab-org/cli/cmd/glab)
+    module=gitlab.com/gitlab-org/cli; binary=glab
+    linker_flags="-X main.version=$version" ;;
   helm.sh/helm/v4/cmd/helm)
     module=helm.sh/helm/v4; binary=helm
     linker_flags="-X helm.sh/helm/v4/internal/version.version=$version" ;;

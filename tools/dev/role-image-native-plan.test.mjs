@@ -18,7 +18,7 @@ for (const dockerfile of ['FROM ' + prior + '\nFROM ' + prior + '\n', 'ARG BASE=
   const changed = structuredClone(document); changed.roleImage.environment.dockerfile = dockerfile;
   assert.throws(() => recipeContent(JSON.stringify(changed), prior, next));
 });
-const probeNames = ['bash', 'curl', 'git', 'gh', 'jq', 'yq', 'ripgrep', 'make', 'just', 'go', 'goimports', 'gofumpt', 'golangci-lint', 'staticcheck', 'goose', 'sqlc', 'buf', 'protoc', 'protoc-gen-go', 'protoc-gen-go-grpc', 'grpcurl', 'mockgen', 'oapi-codegen', 'node', 'npm', 'pnpm', 'yarn', 'typescript', 'eslint', 'prettier', 'vite', 'vue-tsc', 'vitest', 'playwright', 'chromium', 'playwright-mcp', 'wscat', 'codex', 'corepack', 'python3', 'pip', 'kubectl', 'kustomize', 'helm', 'buildctl', 'docker', 'shellcheck', 'hadolint', 'govulncheck', 'gitleaks'];
+const probeNames = ['bash', 'curl', 'git', 'gh', 'jq', 'yq', 'ripgrep', 'make', 'just', 'go', 'goimports', 'gofumpt', 'golangci-lint', 'staticcheck', 'goose', 'sqlc', 'buf', 'protoc', 'protoc-gen-go', 'protoc-gen-go-grpc', 'grpcurl', 'mockgen', 'oapi-codegen', 'node', 'npm', 'pnpm', 'yarn', 'typescript', 'eslint', 'prettier', 'vite', 'vue-tsc', 'vitest', 'playwright', 'chromium', 'playwright-mcp', 'wscat', 'opencode', 'corepack', 'python3', 'pip', 'kubectl', 'kustomize', 'helm', 'buildctl', 'docker', 'shellcheck', 'hadolint', 'govulncheck', 'gitleaks', 'glab'];
 const commandFor = name => name === 'ripgrep' ? 'rg' : name === 'typescript' ? 'tsc' : name;
 const env = () => ({ ref: 'renv_fixture', state: 'ACTIVE', ready: true, readinessBlockers: [], version: 7, name: 'Environment', description: 'Synthetic', currentVersion: { ref: 'renvv_fixture', revision: 4, tools: probeNames.slice(0,38).map((name, i) => ({ name: `tool${i}`, command: commandFor(name), description: 'Synthetic', usageHint: 'Synthetic' })), values: [{ name: 'MODE', value: 'synthetic' }], secretDescriptors: [{ name: 'TOKEN', secretRef: 'rsec_fixture', revision: 6, secretName: 'synthetic', secretUid: 'synthetic' }], policy: { resources: { cpuLimitMilli: 1234 }, volumes: [{ name: 'work', kind: 'EPHEMERAL_DISK', sizeMib: 444, mountPath: '/synthetic' }], network: { denyByDefault: true, egress: ['DNS', 'DNS', 'RUNTIME_CALLBACK', 'PROVIDER_PROXY'].map(destination => ({ destination })), webAccess: { mode: 'ALLOWLIST_READ_ONLY', rules: [{ domainPattern: 'fixture.invalid', protocol: 'HTTPS', port: 443, httpMethods: ['GET'] }] } }, kubernetesAccess: { kind: 'NONE', namespace: 'kodex-runtime' } } } });
 test('ENV сохраняет38 tools, values, policy и exact Secret revision; source не меняется', () => {
@@ -126,7 +126,7 @@ test('Четыре ENV сохраняют38 tools/полные values/policy/exa
   for (const [i, r] of intents.entries()) { assert.equal(r.body.expectedEnvironmentVersion, 7); assert.deepEqual(r.body.specification.tools, x.environments[i].environment.currentVersion.tools); assert.deepEqual(r.body.specification.values, x.environments[i].environment.currentVersion.values); assert.equal(r.body.specification.secretBindings[0].revision, 6); assert.equal(Object.hasOwn(r.headers, 'If-Match'), false); }
   assert.equal(intents[0].path, '/api/v1/organization/runtime-environment-drafts'); assert.equal(intents[1].path, '/api/v1/projects/prj_fixture/runtime-environment-drafts');
 });
-for (const change of [x => x.environments.pop(), x => x.environments[0].artifactDetail.activeArtifact.admissionVerdict = 'PENDING', x => x.environments[0].artifactDetail.activeArtifact.promotionState = 'AUTHORIZED', x => x.environments[0].artifactDetail.activeArtifact.verifiedToolInventory.status = 'UNAVAILABLE', x => x.environments[0].artifactDetail.activeArtifact.verifiedToolInventory.platforms[0].tools.pop(), x => x.environments[0].bindings[0].sourceRevisionRef = 'renvv_foreign', x => x.environments[0].environment.version++, x => x.environments[1].artifactDetail.activeArtifact.organizationRef = 'org_foreign']) test('ENV partial/admission/inventory/pins/scope drift закрыт', () => { const x = environmentsInput(); change(x); assert.throws(() => prepareEnvironments(x)); });
+for (const change of [x => x.environments.pop(), x => x.environments[0].artifactDetail.activeArtifact.admissionVerdict = 'PENDING', x => x.environments[0].artifactDetail.activeArtifact.promotionState = 'AUTHORIZED', x => x.environments[0].artifactDetail.activeArtifact.verifiedToolInventory.status = 'UNAVAILABLE', x => x.environments[0].artifactDetail.activeArtifact.verifiedToolInventory.platforms[0].tools.shift(), x => x.environments[0].bindings[0].sourceRevisionRef = 'renvv_foreign', x => x.environments[0].environment.version++, x => x.environments[1].artifactDetail.activeArtifact.organizationRef = 'org_foreign']) test('ENV partial/admission/inventory/pins/scope drift закрыт', () => { const x = environmentsInput(); change(x); assert.throws(() => prepareEnvironments(x)); });
 test('Inherited38 base commands допускаются с declaredTools=[] только по verified inventory', () => {
   const input = environmentsInput(), frozen = structuredClone(input), requests = prepareEnvironments(input);
   assert.deepEqual(input, frozen);
@@ -149,7 +149,9 @@ for (const mutate of [a => a.verifiedToolInventory.imageDigest = 'sha256:' + 'f'
 for (const mutate of [x => x.environments[0].artifactDetail.recipe.state = 'ARCHIVED', x => x.environments[0].artifactDetail.recipe.activeImageArtifactRef = 'imgart_foreign', x => x.environments[0].artifactDetail.recipe.promotedImageReference = 'pull.foreign.invalid/a@sha256:' + 'c'.repeat(64), x => x.environments[0].artifactDetail.activeArtifact.version = 0, x => x.environments[0].artifactDetail.activeArtifact.buildRef = '', x => x.environments[0].artifactDetail.activeArtifact.promotedAt = 'invalid', x => x.environments[0].artifactDetail.activeArtifact.promotionReceiptSha256 = '', x => delete x.environments[0].artifactDetail.activeArtifact.declaredTools, x => x.environments[0].environment.currentVersion.tools[0].command = 'ripgrep', x => x.environments[0].environment.currentVersion.tools[1].command = x.environments[0].environment.currentVersion.tools[0].command]) test('ActiveArtifact currentscope/promotion/readiness и executable command pins закрыты', () => { const input = environmentsInput(); mutate(input); assert.throws(() => prepareEnvironments(input)); });
 test('Offline закрытый probe catalog соответствует текущему OpenAPI inventory profile', () => {
   const schema = readFileSync(new URL('../../contracts/openapi/control-api-gateway/v1/openapi.yaml', import.meta.url), 'utf8').split('    ImageToolObservation:')[1].split('    RoleImageRecipeCommandReceipt:')[0];
-  const names = /name: \{ type: string, enum: \[([^\]]+)\]/.exec(schema)[1].split(',').map(value => value.trim()); assert.deepEqual(probeNames, names); assert.equal(probeNames.length, 50);
+  const names = /enum:\s*\[([^\]]+)\]/.exec(schema)[1].split(',').map(value => value.trim()).filter(Boolean);
+  assert.deepEqual(probeNames, names.filter(name => name !== 'codex'));
+  assert.equal(probeNames.length, 51);
 });
 for (const change of [x => x.environments[0].environment.ready = false, x => x.environments[0].environment.readinessBlockers.push('UNKNOWN'), x => delete x.environments[0].environment.ready, x => x.environments[0].environment.projectRef = 'prj_wrong', x => delete x.environments[1].environment.projectRef]) test('Native ENV без enabled: readiness и ORG/PROJECT scope закрыты', () => { const x = environmentsInput(); change(x); assert.throws(() => prepareEnvironments(x)); });
 function selectionsInput() {
@@ -176,4 +178,19 @@ for (const [phase, fixture] of [['environments', environmentsInput], ['selection
 for (const mode of ['permissions', 'symlink', 'digest', 'unknown-argument', 'malformed', 'directory']) test('CLI закрытый filesystem/input/argv '+mode, t => {
   const f = cli(t); if (mode === 'permissions') chmodSync(f.inputPath, 0o644); if (mode === 'symlink') { const renamed = join(f.dir, 'original.json'); writeFileSync(renamed, f.bytes, { mode: 0o600 }); rmSync(f.inputPath); symlinkSync(renamed, f.inputPath); } if (mode === 'digest') writeFileSync(f.inputPath, '{}'); if (mode === 'malformed') writeFileSync(f.inputPath, 'synthetic-SECRET'); if (mode === 'directory') chmodSync(f.dir, 0o755);
   const r = f.run('recipes', mode === 'unknown-argument' ? ['--apply', 'yes'] : []); assert.equal(r.status, 1); assert.doesNotMatch(r.stderr, /synthetic-SECRET|dockerfile|token|password/); assert.equal(r.stdout, '');
+});
+
+test('Переиздание сохраняет прежний набор и различает проверку glab на каждой платформе', () => {
+  const artifact = environmentsInput().environments[0].artifactDetail.activeArtifact;
+  const platform = artifact.verifiedToolInventory.platforms[0];
+  platform.inputFeatures = ['context.window_tokens', 'context.local_windows'];
+  assert.equal(verifiedArtifactCommands(artifact).has('glab'), true);
+  const old = structuredClone(platform);
+  old.platform = 'linux/arm64';
+  old.tools.pop();
+  artifact.verifiedToolInventory.platforms.push(old);
+  assert.equal(verifiedArtifactCommands(artifact).has('glab'), false);
+  assert.equal(verifiedArtifactCommands(artifact).has('gh'), true);
+  old.inputFeatures.reverse();
+  assert.throws(() => verifiedArtifactCommands(artifact), /INVENTORY_FEATURES_INVALID/);
 });

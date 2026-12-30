@@ -85,6 +85,7 @@ func ImageToolProbes() []ImageToolProbe {
 		optional(probe("helm", "helm", "version", "--short")), optional(probe("buildctl", "buildctl", "--version")), optional(probe("docker", "docker", "--version")),
 		optional(probe("shellcheck", "shellcheck", "--version")), optional(probe("hadolint", "hadolint", "--version")),
 		optional(probe("govulncheck", "govulncheck", "-version")), optional(probe("gitleaks", "gitleaks", "version")),
+		optional(probe("glab", "glab", "--version")),
 	}
 }
 
@@ -137,15 +138,23 @@ type ImageToolInventory struct {
 // Validate проверяет точный порядок проверок и допустимые состояния; корректные записи MISSING
 // и PROBE_FAILED остаются наблюдениями, а не доказательством готовности инструмента.
 func (manifest ImageToolManifest) Validate() error {
+	probes := ImageToolProbes()
+	// The original v1 has exactly 50 records. Keep the original bytes and ordering
+	// for old digests. Only a new observation can make glab available.
+	// Исходная версия v1 содержит ровно 50 записей. Сохраняем их байты и порядок
+	// для прежних дайджестов. Доступность glab подтверждает только новая проверка.
+	if len(manifest.Tools) == 50 {
+		probes = probes[:50]
+	}
 	if manifest.Schema != ImageInventorySchema || !lowerHexDigestPattern.MatchString(manifest.SpecSHA256) ||
 		!lowerHexDigestPattern.MatchString(manifest.ImmutableBuildSHA256) || !lowerHexDigestPattern.MatchString(manifest.RuntimeContractSHA256) ||
-		(manifest.Platform != "linux/amd64" && manifest.Platform != "linux/arm64") || len(manifest.Tools) != len(ImageToolProbes()) {
+		(manifest.Platform != "linux/amd64" && manifest.Platform != "linux/arm64") || len(manifest.Tools) != len(probes) {
 		return errImageInventory
 	}
 	if len(manifest.InputFeatures) > 0 && !slices.Equal(manifest.InputFeatures, []string{ContextWindowInputFeature}) && !slices.Equal(manifest.InputFeatures, []string{ContextWindowInputFeature, LocalWindowsInputFeature}) {
 		return errImageInventory
 	}
-	for index, probe := range ImageToolProbes() {
+	for index, probe := range probes {
 		item := manifest.Tools[index]
 		if item.Name != probe.Name || item.Required != probe.Required {
 			return errImageInventory

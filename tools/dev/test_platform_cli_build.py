@@ -1,4 +1,4 @@
-"""Offline source-build gh/kubectl/Helm: compiler, staging pins и версии без downloads."""
+"""Offline source-build gh/glab/kubectl/Helm: compiler, staging pins и версии без downloads."""
 import json
 import os
 from pathlib import Path
@@ -13,6 +13,7 @@ DOCKERFILE = ROOT / "services/jobs/agent-runner/Dockerfile"
 SELECTIONS = [
     ("github.com/cli/cli/v2/cmd/gh@v2.95.0", "github.com/cli/cli/v2", "gh", "2.95.0"),
     ("k8s.io/kubernetes/cmd/kubectl@v1.36.2", "k8s.io/kubernetes", "kubectl", "v1.36.2"),
+    ("gitlab.com/gitlab-org/cli/cmd/glab@v1.115.0", "gitlab.com/gitlab-org/cli", "glab", "1.115.0"),
     ("helm.sh/helm/v4/cmd/helm@v4.2.1", "helm.sh/helm/v4", "helm", "v4.2.1"),
 ]
 STAGING = """api apiextensions-apiserver apimachinery apiserver cli-runtime client-go
@@ -76,6 +77,8 @@ if args[:1] == ["build"]:
     binary = pathlib.Path(args[args.index("-o") + 1]).name
     if binary == "gh":
         assert flags == "-X github.com/cli/cli/v2/internal/build.Version=2.95.0"
+    elif binary == "glab":
+        assert flags == "-X main.version=v1.115.0"
     elif binary == "helm":
         assert flags == "-X helm.sh/helm/v4/internal/version.version=v4.2.1"
     elif binary == "kubectl":
@@ -87,7 +90,7 @@ if args[:1] == ["build"]:
     assert os.environ["GOTOOLCHAIN"] == "local"
     assert os.environ["GOSUMDB"] == "sum.golang.org"
     target = pathlib.Path(args[args.index("-o") + 1])
-    runtime = {"gh": "gh version 2.95.0",
+    runtime = {"gh": "gh version 2.95.0", "glab": "glab 1.115.0 ()",
                "kubectl": '{\n  "clientVersion": {\n    "gitVersion": "v1.36.2",\n    "goVersion": "go1.26.12"\n  }\n}',
                "helm": "v4.2.1 go1.26.12"}[binary]
     target.write_text("#!" + sys.executable + "\nimport os, sys\n"
@@ -134,7 +137,7 @@ class PlatformCLI(unittest.TestCase):
     def calls(self):
         return [json.loads(line) for line in (self.directory / "calls").read_text().splitlines()]
 
-    def test_all_three_exact_packages_compiler_and_floors(self):
+    def test_all_exact_packages_compiler_and_floors(self):
         for selection, module, binary, _ in SELECTIONS:
             with self.subTest(selection=selection):
                 result = self.build(selection)
@@ -173,7 +176,7 @@ class PlatformCLI(unittest.TestCase):
 
     def test_full_platform_stage_runtime_versions_and_failed_valid_output(self):
         arguments = dict(re.findall(r"(?m)^ARG (\w+)=(\S+)$", self.stage))
-        self.assertEqual(arguments, {"GH_CLI_VERSION": "2.95.0", "KUBECTL_VERSION": "v1.36.2", "HELM_VERSION": "v4.2.1"})
+        self.assertEqual(arguments, {"GH_CLI_VERSION": "2.95.0", "GLAB_CLI_VERSION": "1.115.0", "KUBECTL_VERSION": "v1.36.2", "HELM_VERSION": "v4.2.1"})
         environment = dict(self.env, **arguments)
         for extra in ({}, {"FIXTURE_RUNTIME_WRONG": "1"}, {"FIXTURE_RUNTIME_FAIL": "1"}):
             result = subprocess.run(["sh", "-c", self.run], env=dict(environment, **extra),

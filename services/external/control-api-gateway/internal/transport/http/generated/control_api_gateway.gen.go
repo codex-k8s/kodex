@@ -2412,6 +2412,7 @@ const (
 	ImageToolObservationNameGh              ImageToolObservationName = "gh"
 	ImageToolObservationNameGit             ImageToolObservationName = "git"
 	ImageToolObservationNameGitleaks        ImageToolObservationName = "gitleaks"
+	ImageToolObservationNameGlab            ImageToolObservationName = "glab"
 	ImageToolObservationNameGo              ImageToolObservationName = "go"
 	ImageToolObservationNameGofumpt         ImageToolObservationName = "gofumpt"
 	ImageToolObservationNameGoimports       ImageToolObservationName = "goimports"
@@ -2430,6 +2431,7 @@ const (
 	ImageToolObservationNameNode            ImageToolObservationName = "node"
 	ImageToolObservationNameNpm             ImageToolObservationName = "npm"
 	ImageToolObservationNameOapiCodegen     ImageToolObservationName = "oapi-codegen"
+	ImageToolObservationNameOpencode        ImageToolObservationName = "opencode"
 	ImageToolObservationNamePip             ImageToolObservationName = "pip"
 	ImageToolObservationNamePlaywright      ImageToolObservationName = "playwright"
 	ImageToolObservationNamePlaywrightMcp   ImageToolObservationName = "playwright-mcp"
@@ -2479,6 +2481,8 @@ func (e ImageToolObservationName) Valid() bool {
 		return true
 	case ImageToolObservationNameGitleaks:
 		return true
+	case ImageToolObservationNameGlab:
+		return true
 	case ImageToolObservationNameGo:
 		return true
 	case ImageToolObservationNameGofumpt:
@@ -2514,6 +2518,8 @@ func (e ImageToolObservationName) Valid() bool {
 	case ImageToolObservationNameNpm:
 		return true
 	case ImageToolObservationNameOapiCodegen:
+		return true
+	case ImageToolObservationNameOpencode:
 		return true
 	case ImageToolObservationNamePip:
 		return true

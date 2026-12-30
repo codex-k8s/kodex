@@ -1,14 +1,13 @@
 import type {
   RoleImageArtifact,
   RoleImageArtifactTool,
-  ImagePlatformToolInventory,
 } from "@/shared/api/generated/openapi/types.gen";
 
 const digest = /^[a-f0-9]{64}$/;
 const imageDigest = /^sha256:[a-f0-9]{64}$/;
 const executablePath =
   /^\/(?:usr\/local\/bin|usr\/bin|bin|usr\/local\/go\/bin)\/([A-Za-z0-9][A-Za-z0-9._+-]{0,159})$/;
-const observationCount: ImagePlatformToolInventory["tools"]["length"] = 50;
+const originalObservationCount = 50;
 const observationStatuses = new Set<string>([
   "VERIFIED",
   "MISSING",
@@ -46,7 +45,9 @@ export function verifiedImageInventoryAvailable(
       !imageDigest.test(platform.platformDigest) ||
       !digest.test(platform.manifestSha256) ||
       !Array.isArray(platform.tools) ||
-      Array.from(platform.tools).length !== observationCount
+      (platform.tools.length !== originalObservationCount &&
+        (platform.tools.length !== originalObservationCount + 1 ||
+          platform.tools[originalObservationCount]?.name !== "glab"))
     )
       return false;
     platforms.add(platform.platform);
@@ -55,6 +56,13 @@ export function verifiedImageInventoryAvailable(
     for (const tool of platform.tools) {
       if (
         names.has(tool.name) ||
+        (tool.name === "glab" &&
+          (platform.tools.length === originalObservationCount ||
+            tool.required ||
+            (tool.status !== "MISSING" &&
+              !["/usr/local/bin/glab", "/usr/bin/glab"].includes(
+                tool.path,
+              )))) ||
         typeof tool.required !== "boolean" ||
         !observationStatuses.has(tool.status)
       )
@@ -68,7 +76,12 @@ export function verifiedImageInventoryAvailable(
         tool.path === "/usr/lib/chromium/chromium"
           ? "chromium"
           : executablePath.exec(tool.path)?.[1];
-      if (!command || commands.has(command) || !digest.test(tool.sha256))
+      if (
+        !command ||
+        (command === "glab" && tool.name !== "glab") ||
+        commands.has(command) ||
+        !digest.test(tool.sha256)
+      )
         return false;
       commands.add(command);
       if (tool.status === "VERIFIED") {

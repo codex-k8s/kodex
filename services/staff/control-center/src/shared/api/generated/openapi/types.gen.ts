@@ -3473,62 +3473,11 @@ export type ImagePlatformToolInventory = {
     platformDigest: string;
     manifestSha256: string;
     inputFeatures?: Array<'context.window_tokens' | 'context.local_windows'>;
-    tools: [
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation
-    ];
+    tools: Array<ImageToolObservation>;
 };
 
 export type ImageToolObservation = {
-    name: 'bash' | 'curl' | 'git' | 'gh' | 'jq' | 'yq' | 'ripgrep' | 'make' | 'just' | 'go' | 'goimports' | 'gofumpt' | 'golangci-lint' | 'staticcheck' | 'goose' | 'sqlc' | 'buf' | 'protoc' | 'protoc-gen-go' | 'protoc-gen-go-grpc' | 'grpcurl' | 'mockgen' | 'oapi-codegen' | 'node' | 'npm' | 'pnpm' | 'yarn' | 'typescript' | 'eslint' | 'prettier' | 'vite' | 'vue-tsc' | 'vitest' | 'playwright' | 'chromium' | 'playwright-mcp' | 'wscat' | 'codex' | 'corepack' | 'python3' | 'pip' | 'kubectl' | 'kustomize' | 'helm' | 'buildctl' | 'docker' | 'shellcheck' | 'hadolint' | 'govulncheck' | 'gitleaks';
+    name: 'bash' | 'curl' | 'git' | 'gh' | 'jq' | 'yq' | 'ripgrep' | 'make' | 'just' | 'go' | 'goimports' | 'gofumpt' | 'golangci-lint' | 'staticcheck' | 'goose' | 'sqlc' | 'buf' | 'protoc' | 'protoc-gen-go' | 'protoc-gen-go-grpc' | 'grpcurl' | 'mockgen' | 'oapi-codegen' | 'node' | 'npm' | 'pnpm' | 'yarn' | 'typescript' | 'eslint' | 'prettier' | 'vite' | 'vue-tsc' | 'vitest' | 'playwright' | 'chromium' | 'playwright-mcp' | 'wscat' | 'codex' | 'opencode' | 'corepack' | 'python3' | 'pip' | 'kubectl' | 'kustomize' | 'helm' | 'buildctl' | 'docker' | 'shellcheck' | 'hadolint' | 'govulncheck' | 'gitleaks' | 'glab';
     required: boolean;
     status: 'VERIFIED' | 'MISSING' | 'PROBE_FAILED';
     path: string;

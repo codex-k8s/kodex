@@ -96,7 +96,7 @@ const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value
 const version = value => Number.isSafeInteger(value) && value > 0;
 const shape = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join() === [...keys].sort().join();
 // Public ImageToolObservation и ImageToolProbes: закрытый профиль v1, не capability.
-const inventoryProbeNames = Object.freeze(['bash', 'curl', 'git', 'gh', 'jq', 'yq', 'ripgrep', 'make', 'just', 'go', 'goimports', 'gofumpt', 'golangci-lint', 'staticcheck', 'goose', 'sqlc', 'buf', 'protoc', 'protoc-gen-go', 'protoc-gen-go-grpc', 'grpcurl', 'mockgen', 'oapi-codegen', 'node', 'npm', 'pnpm', 'yarn', 'typescript', 'eslint', 'prettier', 'vite', 'vue-tsc', 'vitest', 'playwright', 'chromium', 'playwright-mcp', 'wscat', 'codex', 'corepack', 'python3', 'pip', 'kubectl', 'kustomize', 'helm', 'buildctl', 'docker', 'shellcheck', 'hadolint', 'govulncheck', 'gitleaks']);
+const inventoryProbeNames = Object.freeze(['bash', 'curl', 'git', 'gh', 'jq', 'yq', 'ripgrep', 'make', 'just', 'go', 'goimports', 'gofumpt', 'golangci-lint', 'staticcheck', 'goose', 'sqlc', 'buf', 'protoc', 'protoc-gen-go', 'protoc-gen-go-grpc', 'grpcurl', 'mockgen', 'oapi-codegen', 'node', 'npm', 'pnpm', 'yarn', 'typescript', 'eslint', 'prettier', 'vite', 'vue-tsc', 'vitest', 'playwright', 'chromium', 'playwright-mcp', 'wscat', 'opencode', 'corepack', 'python3', 'pip', 'kubectl', 'kustomize', 'helm', 'buildctl', 'docker', 'shellcheck', 'hadolint', 'govulncheck', 'gitleaks', 'glab']);
 function inventoryProbePaths(name) {
   if (name === 'chromium') return ['/usr/lib/chromium/chromium', '/usr/local/bin/chromium', '/usr/local/bin/chromium-browser', '/usr/local/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome'];
   if (name === 'playwright-mcp') return ['/usr/local/bin/playwright-mcp', '/usr/local/bin/mcp-server-playwright', '/usr/bin/playwright-mcp', '/usr/bin/mcp-server-playwright'];
@@ -108,10 +108,17 @@ export function verifiedArtifactCommands(artifact) {
   check(shape(inventory, ['status', 'sha256', 'imageDigest', 'provenanceSha256', 'platforms']) && inventory.status === 'VERIFIED' && digest(inventory.sha256) && inventory.imageDigest === artifact.manifestDigest && inventory.provenanceSha256 === artifact.provenanceSha256 && Array.isArray(inventory.platforms) && inventory.platforms.length >= 1 && inventory.platforms.length <= 2, 'INVENTORY_BINDING_INVALID');
   const platforms = new Set(); let common;
   for (const platform of inventory.platforms) {
-    check(shape(platform, ['platform', 'platformDigest', 'manifestSha256', 'tools']) && ['linux/amd64', 'linux/arm64'].includes(platform.platform) && !platforms.has(platform.platform) && /^sha256:[a-f0-9]{64}$/.test(platform.platformDigest ?? '') && digest(platform.manifestSha256) && Array.isArray(platform.tools) && platform.tools.length === inventoryProbeNames.length, 'INVENTORY_PLATFORM_INVALID');
+    const keys = ['platform', 'platformDigest', 'manifestSha256', 'tools'];
+    if (platform && Object.hasOwn(platform, 'inputFeatures')) {
+      keys.push('inputFeatures');
+      const features = platform.inputFeatures;
+      check(Array.isArray(features) && features.length <= 2 &&
+        features.every((value, i) => value === ['context.window_tokens', 'context.local_windows'][i]), 'INVENTORY_FEATURES_INVALID');
+    }
+    check(shape(platform, keys) && ['linux/amd64', 'linux/arm64'].includes(platform.platform) && !platforms.has(platform.platform) && /^sha256:[a-f0-9]{64}$/.test(platform.platformDigest ?? '') && digest(platform.manifestSha256) && Array.isArray(platform.tools) && (platform.tools.length === 50 || platform.tools.length === inventoryProbeNames.length), 'INVENTORY_PLATFORM_INVALID');
     platforms.add(platform.platform); const commands = new Set();
     for (const [index, tool] of platform.tools.entries()) {
-      check(shape(tool, ['name', 'status', 'path', 'version', 'sha256', 'required']) && tool.name === inventoryProbeNames[index] && tool.required === (index < 38) && ['VERIFIED', 'MISSING', 'PROBE_FAILED'].includes(tool.status), 'INVENTORY_OBSERVATION_INVALID');
+      check(shape(tool, ['name', 'status', 'path', 'version', 'sha256', 'required']) && (tool.name === inventoryProbeNames[index] || (platform.tools.length === 50 && index === 37 && tool.name === 'codex')) && tool.required === (index < 38) && ['VERIFIED', 'MISSING', 'PROBE_FAILED'].includes(tool.status), 'INVENTORY_OBSERVATION_INVALID');
       if (tool.status === 'MISSING') { check(tool.path === '' && tool.version === '' && tool.sha256 === '', 'INVENTORY_OBSERVATION_INVALID'); continue; }
       check(inventoryProbePaths(tool.name).includes(tool.path) && digest(tool.sha256), 'INVENTORY_OBSERVATION_INVALID');
       if (tool.status === 'PROBE_FAILED') { check(tool.version === '', 'INVENTORY_OBSERVATION_INVALID'); continue; }

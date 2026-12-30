@@ -352,6 +352,17 @@ class BuildLocalRunnerProfile(unittest.TestCase):
         for executable in required:
             self.assertIn(executable, dockerfile + manifest)
 
+    def test_developer_commands_and_browser_checks_are_in_the_full_image(self):
+        full = (ROOT / "services/jobs/agent-runner/Dockerfile").read_text().split(" AS full-runtime\n", 1)[1]
+        for executable in ("git", "gh", "glab"):
+            self.assertIn(f"\n\t{executable} --version >/dev/null;", full)
+        self.assertIn("GLAB_CONFIG_DIR=/usr/share/kodex/glab-probe glab --version", full)
+        for script in ("check-developer-tools.sh", "check-browser.mjs"):
+            self.assertIn(f"COPY --chmod=0444 services/jobs/agent-runner/{script} /opt/kodex/{script}", full)
+        checks = full.split("USER 10002:29000", 1)[1].split("USER 10001:10001", 1)[0]
+        self.assertIn("/bin/sh /opt/kodex/check-developer-tools.sh", checks)
+        self.assertIn("RUN --network=none cd /tmp", checks)
+
     def test_only_opencode_runtime_is_built(self):
         dockerfile = (ROOT / "services/jobs/agent-runner/Dockerfile").read_text()
         manifest = (ROOT / "services/jobs/agent-runner/npm-toolchain/package.json").read_text()

@@ -90,6 +90,13 @@ func RunSandboxedTool(args []string) error {
 	if probeNeedsHome(args[0]) {
 		environment = append(environment, "TMPDIR="+home+"/tmp")
 	}
+	// glab reads empty mode-0600 files even for --version. The image provides both
+	// files, and the same Landlock rules still deny all configuration writes.
+	// Даже --version читает два пустых файла 0600 из образа. Landlock по-прежнему
+	// запрещает изменять конфигурацию во время инвентаризации.
+	if args[0] == "/usr/local/bin/glab" || args[0] == "/usr/bin/glab" {
+		environment = append(environment, "GLAB_CONFIG_DIR=/usr/share/kodex/glab-probe")
+	}
 	if unix.Exec(args[0], args, environment) != nil {
 		return errProbeSandboxExec
 	}
