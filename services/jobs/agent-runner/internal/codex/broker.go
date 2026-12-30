@@ -77,11 +77,25 @@ var (
 // brokerRequest переносит версию, снимок исполнения, prompt и локальную MCP capability через UDS.
 // Поля сами не дают полномочий: получатель проверяет peer, input, context и привязки реквизитов.
 type brokerRequest struct {
+	Deadline      time.Time   `json:"deadline"`
 	Version       int         `json:"version"`
 	Input         model.Input `json:"input"`
 	Prompt        []byte      `json:"prompt"`
 	MCPSocket     string      `json:"mcp_socket"`
 	MCPProxyToken string      `json:"mcp_proxy_token"`
+}
+
+// boundExecution retains the caller's remaining budget after workspace preparation.
+// An absent or later peer deadline cannot extend owner, retention or local policy ceilings.
+// boundExecution сохраняет остаток времени после подготовки рабочей области.
+// Отсутствующий или поздний срок отправителя не продлевает ограничения владельца, памяти и локальной политики.
+func (request *brokerRequest) boundExecution(parent context.Context) (context.Context, context.CancelFunc) {
+	local, cancel := model.BoundTurnContext(parent, request.Input)
+	if request.Deadline.IsZero() {
+		return local, cancel
+	}
+	bounded, stop := context.WithDeadline(local, request.Deadline)
+	return bounded, func() { stop(); cancel() }
 }
 
 // brokerResponse separates transport/execution failure class from the Result outcome and optional
@@ -223,7 +237,8 @@ func ExecuteViaBroker(ctx context.Context, input model.Input, prompt []byte, mcp
 	stopContext := bindBrokerConnectionContext(ctx, connection)
 	defer stopContext()
 	encoder := json.NewEncoder(connection)
-	if err := encoder.Encode(brokerRequest{Version: providerBrokerVersion, Input: input, Prompt: prompt,
+	effectiveDeadline, _ := ctx.Deadline()
+	if err := encoder.Encode(brokerRequest{Version: providerBrokerVersion, Deadline: effectiveDeadline.UTC(), Input: input, Prompt: prompt,
 		MCPSocket: mcpSocket, MCPProxyToken: mcpProxyToken}); err != nil {
 		return Result{}, errors.New("send isolated OpenCode provider request")
 	}
@@ -536,8 +551,11 @@ func serveBrokerRequest(ctx context.Context, connection net.Conn, proofObserver 
 	}
 	ctx, commands, joinPeer := bindBrokerCommands(ctx, connection, scanner, request.Input)
 	defer joinPeer()
-	ctx, cancelDeadline := model.BoundTurnContext(ctx, request.Input)
+	ctx, cancelDeadline := request.boundExecution(ctx)
 	defer cancelDeadline()
+	if ctx.Err() != nil {
+		return writeProviderBrokerFailureAtStage(frames, providerStageBrokerRequest, ctx.Err())
+	}
 	auth, err := readProviderAuthentication(request.Input)
 	if err != nil {
 		return writeProviderBrokerFailureAtStage(frames, providerStageAuthRead, err)

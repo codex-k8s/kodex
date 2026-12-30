@@ -162,7 +162,7 @@ test("без ограничения используется исходный с
     await fixture("CHAT_COMPLETIONS", async () => { calls++; }, async (request, reports) => {
       await assert.rejects(request(), /timeout is invalid/);
       assert.equal(calls, 0);
-      assert.equal(reports[0].outcome, "FAILED");
+      assert.equal(reports.length, 0);
     }, undefined, { seconds });
   }
 });
@@ -314,6 +314,17 @@ test("исчерпанный срок хода не создаёт новое о
   await fixture("MESSAGES", () => { calls++; }, async (request, reports) => {
     await assert.rejects(request(), {name:"TimeoutError"});
     assert.equal(calls, 0);
-    assert.equal(reports[0].failure, "TURN_DEADLINE");
+    assert.equal(reports.length, 0);
   }, undefined, {deadline:Date.now()-1});
+});
+
+test("отмена до передачи транспорту не создаёт попытку", async () => {
+  const caller = new AbortController();
+  caller.abort();
+  let calls = 0;
+  await fixture("MESSAGES", () => { calls++; }, async (request, reports) => {
+    await assert.rejects(request(), {name:"AbortError"});
+    assert.equal(calls, 0);
+    assert.equal(reports.length, 0);
+  }, undefined, {signal:caller.signal});
 });

@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -59,5 +60,35 @@ func TestActivityLogCorrelatesValidatedMetadata(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "hidden") {
 		t.Fatal("diagnostics exposed raw input")
+	}
+}
+
+// TestMeasurementDeliveryAfterTurn bounds the drain even with multiple late receipts and process shutdown.
+// TestMeasurementDeliveryAfterTurn ограничивает доставку нескольких поздних квитанций и учитывает остановку процесса.
+func TestMeasurementDeliveryAfterTurn(t *testing.T) {
+	lifecycle, shutdown := context.WithCancel(context.Background())
+	defer shutdown()
+	limit := time.Now().Add(-time.Millisecond)
+	input := model.Input{ExecutionDeadline: &runtimecontract.RuntimeExecutionDeadline{EffectiveDeadlineAt: limit}}
+	turn, stop := model.BoundTurnContext(lifecycle, input)
+	defer stop()
+	for range 2 {
+		receipt, done := measurementDeliveryContext(lifecycle, turn, input)
+		end, ok := receipt.Deadline()
+		if !ok || !end.Equal(limit.Add(2*time.Second)) || receipt.Err() != nil {
+			t.Fatal("late receipt deadline changed")
+		}
+		done()
+	}
+	unrelated, release := measurementDeliveryContext(lifecycle, turn, model.Input{})
+	defer release()
+	if unrelated.Err() != context.DeadlineExceeded {
+		t.Fatal("unrelated deadline gained grace")
+	}
+	shutdown()
+	receipt, done := measurementDeliveryContext(lifecycle, turn, input)
+	defer done()
+	if receipt.Err() != context.Canceled {
+		t.Fatal("shutdown did not cancel late receipt")
 	}
 }

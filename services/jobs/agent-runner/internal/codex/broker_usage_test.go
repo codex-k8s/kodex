@@ -107,3 +107,41 @@ func TestCancelledBrokerConnectionReceivesBoundedFinalMeasurements(t *testing.T)
 		t.Fatal("cancellation discarded already measured usage")
 	}
 }
+
+// TestBrokerRemainingDeadline verifies that preparation time is not granted twice across the socket.
+// TestBrokerRemainingDeadline проверяет, что после передачи через сокет время подготовки не выдаётся повторно.
+func TestBrokerRemainingDeadline(t *testing.T) {
+	seconds := int64(120)
+	request := brokerRequest{Deadline: time.Now().UTC().Add(21 * time.Second)}
+	request.Input.EnvironmentPolicy.Resources.TurnSeconds = &seconds
+	raw, err := json.Marshal(request)
+	var received brokerRequest
+	if err != nil || strictDecode(raw, &received) != nil {
+		t.Fatal("broker deadline round trip failed")
+	}
+	parent := context.Background()
+	ctx, stop := received.boundExecution(parent)
+	defer stop()
+	if end, ok := ctx.Deadline(); !ok || !end.Equal(request.Deadline) {
+		t.Fatal("broker reset prepared turn budget")
+	}
+	received.Deadline = time.Now().Add(3 * time.Hour)
+	bounded, release := received.boundExecution(parent)
+	defer release()
+	if end, ok := bounded.Deadline(); !ok || time.Until(end) > 120*time.Second {
+		t.Fatal("peer extended local policy")
+	}
+	earlier, cancel := context.WithDeadline(parent, time.Now().Add(-time.Second))
+	defer cancel()
+	expired, closeExpired := received.boundExecution(earlier)
+	defer closeExpired()
+	if expired.Err() != context.DeadlineExceeded {
+		t.Fatal("peer extended parent deadline")
+	}
+	received.Deadline = time.Now().Add(-time.Second)
+	elapsed, closeElapsed := received.boundExecution(parent)
+	defer closeElapsed()
+	if elapsed.Err() != context.DeadlineExceeded {
+		t.Fatal("broker started an expired turn")
+	}
+}

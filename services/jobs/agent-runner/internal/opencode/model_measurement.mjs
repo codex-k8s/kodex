@@ -153,11 +153,12 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
     if (init.signal?.aborted) return finish("CANCELLED", undefined, "SDK");
     return finish("FAILED", fallback);
   };
+  // До границы отправки нет обращения к провайдеру и нечего включать в число попыток.
+  init.signal?.throwIfAborted();
+  clock = requestClock(init.signal, body?.stream !== false, retryUntil);
+  if (clock.expired) throw new DOMException("Model execution deadline reached", "TimeoutError");
   let response;
   try {
-    clock = requestClock(init.signal, body?.stream !== false, retryUntil);
-    if (clock.expired) throw new DOMException("Turn deadline reached", "TimeoutError");
-    clock.signal?.throwIfAborted();
     const pending = send(input, clock.managed ? { ...init, signal: clock.signal, timeout: false } : init);
     // Диагностический callback выполняется параллельно с transport. EOF и измерение
     // не удерживаются диагностикой, а незаписанная часть остаётся недоступной.
