@@ -39,6 +39,7 @@ vi.mock("@/features/telegram-notifications/mattermost-api", () => ({
 interface FormState {
   form: { task: string; title: string; targetRef: string };
   selectedArtifactItems: Ref<{ ref: string }[]>;
+  inputContext(): string;
   setSessionMode(mode: "NEW" | "CONTINUE"): void;
   selectSession(run: Run): void;
   attachmentComposer: Ref<{ finalize(): Promise<string>; clear(): void }>;
@@ -234,9 +235,11 @@ it.each([
         expect(resume.mock.calls[1]?.[0]).toBe(second.sessionRef);
         expect(resume.mock.calls[1]?.[2]).not.toBe(resume.mock.calls[0]?.[2]);
         form.attachmentComposer.value = attachment;
+        const secondInput = form.inputContext();
         form.selectedArtifactItems.value = [{ ref: "art_second" }];
         form.selectSession(previous);
-        expect(attachment.clear).toHaveBeenCalledOnce();
+        expect(form.inputContext()).not.toBe(secondInput);
+        expect(attachment.clear).not.toHaveBeenCalled();
         expect(form.selectedArtifactItems.value).toEqual([]);
         form.attachmentComposer.value = {
           finalize: () => Promise.resolve(""),

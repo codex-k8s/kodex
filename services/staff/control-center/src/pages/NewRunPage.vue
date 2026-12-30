@@ -510,16 +510,11 @@ const attachmentPurpose = computed<AttachmentSetPurpose>(() => {
   if (sessionMode.value === "CONTINUE") return "SESSION_TURN";
   return form.targetType === "WORKFLOW" ? "WORKFLOW_INPUT" : "RUN_INPUT";
 });
+const inputContext = () =>
+  JSON.stringify([draftContext(), form.targetType, form.targetRef]);
 const modelChoice = useTabValue(
   launchOwner,
-  () =>
-    JSON.stringify([
-      launchContext(),
-      form.targetType,
-      form.targetRef,
-      sessionMode.value,
-      selectedSession.value?.ref,
-    ]),
+  inputContext,
   "launch-model-choice",
   "",
   tabString,
@@ -740,15 +735,13 @@ function clearInputFiles(): void {
   filePickerOpen.value = false;
 }
 
-// В обычной форме выбор файлов не хранится между сеансами. Очищаем
-// прежний загрузчик до создания нового, пока у него ещё прежняя цель.
-watch(
-  [sessionMode, () => selectedSession.value?.ref],
-  () => {
-    if (!chatLaunch.value) clearInputFiles();
-  },
-  { flush: "sync" },
-);
+// Для другой цели создаётся отдельный загрузчик с ключом черновика.
+// При размонтировании он очищает локальные данные, сохраняя ссылки во вкладке.
+function detachInputFiles(): void {
+  selectedArtifactItems.value = [];
+  filePickerOpen.value = false;
+}
+watch(inputContext, detachInputFiles, { flush: "sync" });
 
 async function removeUnavailableInputFiles(): Promise<void> {
   clearInputFiles();
@@ -758,8 +751,7 @@ async function removeUnavailableInputFiles(): Promise<void> {
 }
 
 function resetTargetContext(): void {
-  if (!chatLaunch.value) clearInputFiles();
-  else selectedArtifactItems.value = [];
+  detachInputFiles();
   selectedSession.value = undefined;
   sessionMode.value = "NEW";
   form.sessionRef = "";
@@ -1574,7 +1566,9 @@ watch(
               <AttachmentComposer
                 v-show="targetSupportsFiles"
                 ref="attachmentComposer"
-                :key="draftContext()"
+                :key="inputContext()"
+                :draft-owner="launchOwner()"
+                :draft-context="inputContext()"
                 :purpose="attachmentPurpose"
                 :project-ref="projectRef"
                 :external-selections="attachmentSelections"
