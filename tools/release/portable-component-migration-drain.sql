@@ -23,7 +23,32 @@ SELECT jsonb_build_object('profile','PORTABLE_COMPONENT_DRAIN_V1','database',cur
  'oldClaimSessions',(SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()
   AND query LIKE '%WITH candidates AS%' AND query LIKE '%UPDATE control_plane.outbox_events e SET state=%')
 ,
- 'activeIntegrationInvocations',(SELECT count(*) FROM control_plane.integration_invocations WHERE state NOT IN ('SUCCEEDED','FAILED','CANCELLED','REJECTED','EXPIRED')),
+ 'activeIntegrationInvocations',(
+    SELECT count(*) FROM control_plane.integration_invocations i
+    WHERE (i.state NOT IN ('SUCCEEDED','FAILED','CANCELLED','REJECTED','EXPIRED')
+      -- История неопределённого эффекта сохраняется. Повторный опрос по этим
+      -- операциям закрывается при четвёртом поколении выдачи. Активный корень,
+      -- узел или неполный отзыв аренды по-прежнему блокируют переход.
+      AND NOT EXISTS (
+        SELECT 1 FROM control_plane.runs r
+        JOIN control_plane.run_nodes n ON n.run_id=r.id AND n.organization_id=r.organization_id
+        WHERE r.id=i.run_id AND n.id=i.node_id AND i.organization_id=r.organization_id
+          AND r.parent_run_id IS NULL AND r.state IN ('SUCCEEDED','CANCELLED','FAILED')
+          AND n.state IN ('SUCCEEDED','CANCELLED','FAILED')
+          AND i.state='UNKNOWN_OUTCOME' AND i.generation=4 AND i.claimed_recovery_read_only
+          AND i.operation=i.capability_key
+          AND i.operation IN ('jira.issue.create','jira.issue.comment.write','jira.issue.description.update',
+            'confluence.page.create','confluence.page.update','gitlab.issue.create','gitlab.merge_request.create')
+          AND i.claimed_workload='integration-gateway' AND i.effect_receipt_id IS NULL
+          AND i.lease_ref IS NULL AND i.effect_fence_digest IS NULL
+          AND i.lease_expires_at IS NULL AND i.workload_instance IS NULL))
+      -- До появления колонки резервное значение берётся из внешнего запроса.
+      -- Не преобразуем строку с двоичным архивом исходников целиком в JSON.
+      OR EXISTS (SELECT 1 FROM (VALUES (NULL::text)) prior(application_state)
+                 WHERE i.operation='application.build' AND
+                 (SELECT application_state FROM (SELECT i.*) current_row)
+                 IN ('BUILD_PENDING','BUILDING','ADMISSION_PENDING','ADMITTING',
+                     'PROMOTION_PENDING','PROMOTING','AUTHORIZED'))),
  'activeIntegrationConnectionTests',(SELECT count(*) FROM control_plane.integration_connection_tests WHERE state IN ('DUE','CLAIMED')),
  'activePersonalCredentialTests',(SELECT count(*) FROM control_plane.integration_personal_credential_tests WHERE state IN ('DUE','CLAIMED','PROBING')),
  'activeRepositoryBundles',(SELECT count(*) FROM control_plane.repository_bundle_publications WHERE state IN ('WAITING_APPROVAL','QUEUED','CLAIMED','EFFECT_STARTED','UNKNOWN_OUTCOME')),
