@@ -192,6 +192,10 @@ func testIntegrationGrantRevocation(t *testing.T, ctx context.Context, repositor
 	if err != nil || list.Total != 0 || len(list.Items) != 0 {
 		t.Fatalf("revoked candidate count: %+v %v", list, err)
 	}
+	beforeRevoke, err := service.GetProject(ctx, owner, project.Ref)
+	if err != nil || beforeRevoke.IntegrationState != "READY" {
+		t.Fatalf("active connections before read revocation: state=%s err=%v", beforeRevoke.IntegrationState, err)
+	}
 	fresh, err = service.GetIntegrationConnection(ctx, owner, connection.Ref)
 	if err != nil {
 		t.Fatal(err)
@@ -216,6 +220,10 @@ func testIntegrationGrantRevocation(t *testing.T, ctx context.Context, repositor
 	revoked, err := service.GetAgentEffectiveCapabilities(ctx, owner, agent.Ref, "", "", filter)
 	if err != nil || revoked.Total != 0 || len(revoked.Items) != 0 {
 		t.Fatalf("revoked read still projected on agent: count=%d err=%v", revoked.Total, err)
+	}
+	afterRevoke, err := service.GetProject(ctx, owner, project.Ref)
+	if err != nil || afterRevoke.IntegrationState != "READY" {
+		t.Fatalf("active connections after read revocation: state=%s err=%v", afterRevoke.IntegrationState, err)
 	}
 	unavailable, err := service.Execute(ctx, command.Command{Kind: command.CreateConnection, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "selector-unavailable"}, Payload: command.ConnectionInput{DefinitionKey: "synthetic", Name: "Selector unavailable connection", PublicConfiguration: map[string]any{"journal": "selector-unavailable"}}})
 	if err != nil {

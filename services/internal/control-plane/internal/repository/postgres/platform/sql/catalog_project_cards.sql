@@ -30,6 +30,9 @@ WITH requested AS MATERIALIZED (
     WHERE c.lifecycle_state='ACTIVE'
       AND (@role IN ('OWNER','ADMINISTRATOR') OR control_plane.catalog_resource_visible(c.organization_id,@actor_id::uuid,'integration.view',
           'INTEGRATION',c.id,NULL,c.created_by,'{}'::jsonb,statement_timestamp()))
+), assigned_connections AS (
+    -- Отзыв остаётся в истории активности, готовность определяют только действующие назначения.
+    SELECT project_id,enabled,state FROM connections WHERE grant_enabled
 ), activity AS (
     SELECT r.project_id,r.updated_at AS at FROM visible_runs r
     UNION ALL
@@ -48,10 +51,10 @@ SELECT p.ref,
        (SELECT count(*)::integer FROM control_plane.owner_gates g JOIN visible_runs r ON r.id=g.root_run_id WHERE r.project_id=p.id AND g.state='OPEN'),
        (SELECT max(activity.at) FROM activity WHERE activity.project_id=p.id),
        CASE
-         WHEN NOT EXISTS(SELECT 1 FROM connections c WHERE c.project_id=p.id) THEN 'NONE'
-         WHEN EXISTS(SELECT 1 FROM connections c WHERE c.project_id=p.id
-                     AND (NOT c.enabled OR NOT c.grant_enabled OR c.state IN ('NOT_CONNECTED','DEGRADED','DISABLED'))) THEN 'DEGRADED'
-         WHEN EXISTS(SELECT 1 FROM connections c WHERE c.project_id=p.id AND c.state<>'CONNECTED') THEN 'UNKNOWN'
+         WHEN NOT EXISTS(SELECT 1 FROM assigned_connections c WHERE c.project_id=p.id) THEN 'NONE'
+         WHEN EXISTS(SELECT 1 FROM assigned_connections c WHERE c.project_id=p.id
+                     AND (NOT c.enabled OR c.state IN ('NOT_CONNECTED','DEGRADED','DISABLED'))) THEN 'DEGRADED'
+         WHEN EXISTS(SELECT 1 FROM assigned_connections c WHERE c.project_id=p.id AND c.state<>'CONNECTED') THEN 'UNKNOWN'
          ELSE 'READY'
        END,
        p.lifecycle='ACTIVE' AND NOT EXISTS (
