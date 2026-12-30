@@ -6,7 +6,10 @@ import {
 } from "vue-router";
 import { assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { captureSetupState } from "@/test-utils/setup-harness";
-import type { AgentRuntimeConfigurationView } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  AgentRuntimeConfigurationView,
+  ProviderAccountCandidateInput,
+} from "@/shared/api/generated/openapi/types.gen";
 import {
   overlaySchemaFixture,
   catalogStatusFixture,
@@ -52,7 +55,13 @@ interface State {
   modelSelection: Ref<ModelSelection | undefined>;
   catalogPinsChanged: Ref<boolean>;
   runtimeDirty: Ref<boolean>;
-  extras: Ref<{ form: RuntimeForm; mode: "AUTO" | "BOTH" | "MANUAL" }[]>;
+  extras: Ref<
+    {
+      candidate?: ProviderAccountCandidateInput;
+      form: RuntimeForm;
+      mode: "AUTO" | "BOTH" | "MANUAL";
+    }[]
+  >;
   overlayContent: Ref<string>;
   modelAvailable: Ref<boolean>;
   providerAccountEligibility: Ref<string>;
@@ -231,59 +240,94 @@ describe("runtime editor: сохранение независимых черно
     expect(state.form.model).toBe("model-two");
     expect(state.busy.value).toBe(false);
   });
-  it("разрешает обновить устаревший pin каталога без фиктивной смены модели", async () => {
-    const state = await panel();
-    const current = runtimeView();
-    const oldDigest = "a".repeat(64);
-    const freshDigest = "b".repeat(64);
-    current.configuration.providerPolicy.accountCandidates = [
-      {
-        accountRef: "account-one",
-        weight: 1,
-        catalogRevision: `mcat_${oldDigest}`,
-        catalogDigest: oldDigest,
-        providerDefinitionKey: "openai-codex",
-        defaultReasoningEffort: "high",
-      },
-    ];
-    state.view.value = current;
-    state.modelSelection.value = {
-      model: "model-one",
-      providerDefinitionKey: "openai-codex",
-      accounts: [
+  it.each(["основной", "резервной"])(
+    "обновляет каталог %s модели без фиктивной смены настроек",
+    async (role) => {
+      const extra = role === "резервной";
+      const current = runtimeView();
+      const oldDigest = "a".repeat(64);
+      const freshDigest = "b".repeat(64);
+      current.configuration.providerPolicy.accountCandidates = [
         {
           accountRef: "account-one",
+          weight: 1,
+          catalogRevision: `mcat_${oldDigest}`,
+          catalogDigest: oldDigest,
           providerDefinitionKey: "openai-codex",
+          defaultReasoningEffort: "high",
+        },
+      ];
+      const alternative = {
+        accountRef: "account-two",
+        weight: 1,
+        model: "model-two",
+        runtimeProfileRef: "profile-two",
+        providerDefinitionKey: "openai-codex",
+        catalogRevision: `mcat_${oldDigest}`,
+        catalogDigest: oldDigest,
+      };
+      if (extra)
+        current.configuration.providerPolicy.accountCandidates.push({
+          ...alternative,
+          defaultReasoningEffort: "high",
+        });
+      api.loadAgentRuntime.mockResolvedValue(current);
+      const state = await panel();
+      const primaryDigest = extra ? oldDigest : freshDigest;
+      state.modelSelection.value = {
+        model: "model-one",
+        providerDefinitionKey: "openai-codex",
+        accounts: [
+          {
+            accountRef: "account-one",
+            providerDefinitionKey: "openai-codex",
+            catalogRevision: `mcat_${primaryDigest}`,
+            catalogDigest: primaryDigest,
+            catalogStatus: catalogStatusFixture,
+            model: {
+              id: "model-one",
+              providerDefinitionKey: "openai-codex",
+              available: true,
+              eligibleProviderAccountRefs: ["account-one"],
+              readinessBlockers: [],
+              reasoningEfforts: ["low", "high"],
+              defaultReasoningEffort: "high",
+            },
+          },
+        ],
+      };
+      state.modelAvailable.value = true;
+      state.providerSubmissionAllowed.value = true;
+      if (extra) {
+        const row = state.extras.value[0];
+        assert.isDefined(row);
+        row.candidate = alternative;
+        expect(state.catalogPinsChanged.value).toBe(false);
+        row.candidate = {
+          ...alternative,
           catalogRevision: `mcat_${freshDigest}`,
           catalogDigest: freshDigest,
-          catalogStatus: catalogStatusFixture,
-          model: {
-            id: "model-one",
-            providerDefinitionKey: "openai-codex",
-            available: true,
-            eligibleProviderAccountRefs: ["account-one"],
-            readinessBlockers: [],
-            reasoningEfforts: ["low", "high"],
-            defaultReasoningEffort: "high",
-          },
-        },
-      ],
-    };
-    state.modelAvailable.value = true;
-    state.providerSubmissionAllowed.value = true;
-    expect(state.catalogPinsChanged.value).toBe(true);
-    api.saveAgentRuntime.mockResolvedValue(runtimeView());
-    await state.saveRuntime();
-    expect(api.saveAgentRuntime).toHaveBeenCalledWith(
-      "agent-one",
-      expect.objectContaining({
-        providerAccounts: [
-          expect.objectContaining({ catalogDigest: freshDigest }),
-        ],
-      }),
-      3,
-    );
-  });
+        };
+      }
+      expect(state.runtimeDirty.value).toBe(false);
+      expect(state.catalogPinsChanged.value).toBe(true);
+      api.saveAgentRuntime.mockResolvedValue(runtimeView());
+      await state.saveRuntime();
+      const expected = [
+        { accountRef: "account-one", catalogDigest: primaryDigest },
+      ];
+      if (extra)
+        expected.push({
+          accountRef: alternative.accountRef,
+          catalogDigest: freshDigest,
+        });
+      expect(api.saveAgentRuntime.mock.calls[0]).toMatchObject([
+        "agent-one",
+        { providerAccounts: expected },
+        3,
+      ]);
+    },
+  );
   it("сохраняет несохранённую модель при сохранении overlay", async () => {
     const state = await panel();
     state.form.model = "unsaved-model";

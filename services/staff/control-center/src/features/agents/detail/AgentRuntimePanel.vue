@@ -254,6 +254,20 @@ const runtimeDirty = computed(() => {
     })
   );
 });
+function pinsDiffer(
+  saved: ProviderAccountCandidate,
+  latest: Pick<
+    ProviderAccountCandidate,
+    "catalogRevision" | "catalogDigest" | "providerDefinitionKey"
+  >,
+): boolean {
+  return (
+    saved.catalogRevision !== latest.catalogRevision ||
+    saved.catalogDigest !== latest.catalogDigest ||
+    saved.providerDefinitionKey !== latest.providerDefinitionKey
+  );
+}
+
 const catalogPinsChanged = computed(() => {
   const current = view.value?.configuration;
   const selection = modelSelection.value;
@@ -266,17 +280,31 @@ const catalogPinsChanged = computed(() => {
     selection.accounts.length !== form.providerAccounts.length
   )
     return false;
-  return current.providerPolicy.accountCandidates.some((candidate) => {
+  const accounts = current.providerPolicy.accountCandidates;
+  const alternatives = accounts.filter(
+    (item) => item.runtimeProfileRef && item.model,
+  );
+  const primaryChanged = accounts.some((candidate) => {
+    if (candidate.runtimeProfileRef) return false;
     const latest = selection.accounts.find(
       (account) => account.accountRef === candidate.accountRef,
     );
-    return (
-      latest &&
-      (candidate.catalogRevision !== latest.catalogRevision ||
-        candidate.catalogDigest !== latest.catalogDigest ||
-        candidate.providerDefinitionKey !== latest.providerDefinitionKey)
-    );
+    return latest && pinsDiffer(candidate, latest);
   });
+  return (
+    primaryChanged ||
+    extras.value.some(({ candidate }, index) => {
+      const saved = alternatives[index];
+      return (
+        saved &&
+        candidate &&
+        saved.accountRef === candidate.accountRef &&
+        saved.runtimeProfileRef === candidate.runtimeProfileRef &&
+        saved.model === candidate.model &&
+        pinsDiffer(saved, candidate)
+      );
+    })
+  );
 });
 const overlayDirty = computed(
   () =>
