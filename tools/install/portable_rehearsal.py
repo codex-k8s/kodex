@@ -34,6 +34,7 @@ RESTORED = {
     20261230000200: '0e0fa44fdd93d88e57a04250a0c613cdcf58eab0e158c721e9a102d35b461d7b',
     20261230000300: '2c1cacb230c37384e29c29e9d79eca950899118f99d73c27ab0592fde4a82b52',
     20261230000400: 'c1fa65e26efd691eb4d0905dba651dc63238543d9a65df70dbb126613a4fb01b',
+    20261230000500: 'e97757a4f24789e10bc9ba964e07b9d85a5de123f8db8fe00fed5873d192a8fb',
 }
 INVALID = 'REHEARSAL_CATALOG_INVALID'
 FAILED = 'REHEARSAL_FAILED'
@@ -59,6 +60,7 @@ MIGRATIONS = (
     (20261230000200, 'jira_description', 'c7f152eb72ad3895d5e3c9d12abbc40ad4b1393a4c8de9ac92f5a41b167470e7'),
     (20261230000300, 'continuation_revision', '503a469dacf7d92257a1fd342e0712e25b3c224dc9a12d5383b8fdb0d34d5755'),
     (20261230000400, 'workflow_journal_effect', 'e6975bd367eb5bf22ee05461ae6a1fddf099766b848b68328223c9e9ce0df363'),
+    (20261230000500, 'model_choice', 'e96090bd677785060c6318979ec271c478f69c999bb9fb0e918c60f47f57987c'),
 )
 COUNTS = b"""SELECT (SELECT count(*) FROM control_plane.runs),
  (SELECT count(*) FROM control_plane.artifacts),
@@ -84,7 +86,7 @@ MIGRATED = RESTORED | {
 def check(raw, *, migrated=False):
     value = json.loads(raw, object_pairs_hook=wizard.unique_fields)
     version = value.get('gooseVersion')
-    wizard.require(type(version) is int and version in RESTORED, INVALID)
+    wizard.require(type(version) is int and version in RESTORED and version in upgrade.EXACT_CATALOG_PROOFS, INVALID)
     expected = dict(
         database='control_plane',
         readOnly='on',
@@ -109,7 +111,8 @@ def trial(query):
     for target, name, checksum in MIGRATIONS:
         if target <= version:
             continue
-        wizard.require(versions[-1] in upgrade.EXACT_CATALOG_FORWARD[target], INVALID)
+        wizard.require(target in upgrade.EXACT_CATALOG_PROOFS and
+                       versions[-1] in upgrade.EXACT_CATALOG_FORWARD.get(target, ()), INVALID)
         path = wizard.ROOT / 'services/internal/control-plane/cmd/cli/migrations' / f'{target}_{name}.sql'
         sql = path.read_bytes()
         wizard.require(wizard.checksum(sql) == checksum, INVALID)

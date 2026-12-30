@@ -542,7 +542,9 @@ class ImageUpgradeTests(unittest.TestCase):
     def test_room_bundle_matches_all_independent_catalog_measurements(self):
         directory = Path(__file__).resolve().parents[2] / 'services/internal/control-plane/internal/repository/postgres/platform/testdata'
         previous = None
-        for name in ('chat_shares', 'chat_overview', 'private_files', 'chat_rooms', 'support_views', 'chat_room_outputs', 'local_model_providers', 'workflow_gate_pause', 'chat_text_review', 'jira_description', 'continuation_revision', 'workflow_journal_effect'):
+        for name in ('chat_shares', 'chat_overview', 'private_files', 'chat_rooms', 'support_views',
+                     'chat_room_outputs', 'local_model_providers', 'workflow_gate_pause', 'chat_text_review',
+                     'jira_description', 'continuation_revision', 'workflow_journal_effect', 'model_choice'):
             with self.subTest(name=name):
                 measured = json.loads((directory / f'{name}_catalog.json').read_bytes())
                 version = measured['version']
@@ -557,6 +559,8 @@ class ImageUpgradeTests(unittest.TestCase):
 
     def test_each_schema_requires_its_proved_predecessor(self):
         for target, predecessor, skipped in (
+            (upgrade.MODEL_CHOICE_SCHEMA, upgrade.WORKFLOW_JOURNAL_EFFECT_SCHEMA, upgrade.CONTINUATION_REVISION_SCHEMA),
+            (upgrade.MODEL_CHOICE_SCHEMA, upgrade.WORKFLOW_JOURNAL_EFFECT_SCHEMA, upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA),
             (upgrade.WORKFLOW_JOURNAL_EFFECT_SCHEMA, upgrade.CONTINUATION_REVISION_SCHEMA, upgrade.JIRA_DESCRIPTION_SCHEMA),
             (upgrade.WORKFLOW_JOURNAL_EFFECT_SCHEMA, upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA, upgrade.CHAT_ROOM_OUTPUTS_SCHEMA),
             (upgrade.CONTINUATION_REVISION_SCHEMA, upgrade.JIRA_DESCRIPTION_SCHEMA, upgrade.CHAT_ROOM_OUTPUTS_SCHEMA),
