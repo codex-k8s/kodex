@@ -733,6 +733,117 @@ describe("browser-session realtime multiplexer", () => {
     store.closeAll();
   });
 
+  it("отзыв организации закрывает проект, не пытаясь снова войти после отказа", async () => {
+    const { memoryStorage } = await import("@/test-utils/memory-storage");
+    const { setUnauthorizedHandler } = await import("@/shared/api/problem");
+    const { ownerInvalidationSignal } =
+      await import("@/shared/api/owner-lifetime");
+    const { useSessionStore } = await import("@/features/session/store");
+    const { disposePinia } = await import("pinia");
+    const use = vi.fn<(plugin: ReturnType<typeof createPinia>) => void>();
+    vi.stubGlobal(
+      "document",
+      Object.assign(new EventTarget(), {
+        visibilityState: "visible",
+        hidden: false,
+        documentElement: { dataset: {} },
+      }),
+    );
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), {
+        setTimeout: window.setTimeout,
+        clearTimeout: window.clearTimeout,
+        localStorage: memoryStorage(),
+        sessionStorage: memoryStorage(),
+      }),
+    );
+    vi.stubGlobal("BroadcastChannel", undefined);
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    // Настоящий main.ts связывает сигнал потери сеанса с очисткой хранилищ.
+    // Вместо отрисовки и внешних запросов оставляем только регистрацию Pinia.
+    const mount = vi.fn();
+    vi.doMock("vue", async () => ({
+      ...(await vi.importActual<typeof import("vue")>("vue")),
+      createApp: () => ({ use, mount }),
+    }));
+    vi.doMock("@/app/i18n", () => ({ i18n: {} }));
+    vi.doMock("@/app/router", () => ({ router: { beforeEach: vi.fn() } }));
+    vi.doMock("@/App.vue", () => ({ default: {} }));
+    vi.doMock("@/shared/api/client", () => ({ configureApiClient: vi.fn() }));
+    vi.doMock("@/shared/config/runtime", () => ({
+      loadRuntimeConfig: vi.fn(),
+    }));
+    setUnauthorizedHandler(null);
+    try {
+      await import("@/main");
+      await flushProcessing();
+      expect(mount).toHaveBeenCalledOnce();
+      const pinia = use.mock.calls[0]?.[0];
+      expect(pinia).toBeDefined();
+      const session = useSessionStore(pinia);
+      const platform = usePlatformStore(pinia);
+      const store = useRealtimeStore(pinia);
+      session.phase = "authenticated";
+      const scope = ownerInvalidationSignal();
+      ticketApi.requestRealtimeTicket.mockClear();
+      store.openPlatform();
+      await flushProcessing();
+      const first = socketAt(0);
+      await readyRelease(first, false);
+      platform.applyPlatformSnapshot("PROJECT", undefined, {
+        catalog: {
+          projects: [{ ref: "project_open", version: 1 }],
+          nextActions: [],
+        },
+      });
+      hydrateRun(platform, "run_realtime01", 1);
+      expect(platform.projects.project_open).toBeDefined();
+      expect(platform.graphs.run_realtime01).toBeDefined();
+      await unavailablePlatform(first);
+      expect(session.phase).toBe("authenticated");
+      expect(platform.projects.project_open).toBeDefined();
+      expect(platform.graphs.run_realtime01).toBeDefined();
+      expect(scope.aborted).toBe(false);
+      runScheduled(1000);
+      await flushProcessing();
+      const second = socketAt(1);
+      second.open();
+      second.message({
+        type: "SESSION_PROBLEM",
+        requestRef: requestRef(second),
+        status: 401,
+        code: "SESSION_EXPIRED",
+        title: "Session expired",
+        retryable: false,
+      });
+      await flushProcessing();
+      expect(session.phase).toBe("unauthenticated");
+      expect(platform.graphs.run_realtime01).toBeUndefined();
+      expect(scope.aborted).toBe(true);
+      expect(platform.projects.project_open).toBeUndefined();
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("focus"));
+      await flushProcessing();
+      expect(ticketApi.requestRealtimeTicket).toHaveBeenCalledTimes(2);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(scheduled.size).toBe(0);
+    } finally {
+      setUnauthorizedHandler(null);
+      const pinia = use.mock.calls[0]?.[0];
+      if (pinia) disposePinia(pinia);
+      for (const id of [
+        "vue",
+        "@/app/i18n",
+        "@/app/router",
+        "@/App.vue",
+        "@/shared/api/client",
+        "@/shared/config/runtime",
+      ])
+        vi.doUnmock(id);
+    }
+  });
   it("terminal SESSION_PROBLEM останавливает reconnect", async () => {
     const store = useRealtimeStore();
     store.openPlatform();
