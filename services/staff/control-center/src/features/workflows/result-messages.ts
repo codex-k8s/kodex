@@ -49,6 +49,8 @@ export const workflowResultMessages = {
       BLOCKED: "Результат не допускает продолжение процесса",
     },
     evidenceProfile: "Профиль проверки результатов",
+    missingFileSteps:
+      "Включите «Файлы и знания» в расширенных настройках этапов с обязательным файлом. Номера этапов — {steps}.",
     missingFileAccess:
       "Этап требует файл. Чтобы сотрудник мог его создать и передать, выберите «Файлы и знания» в расширенных настройках этапа. Если выбор недоступен, проверьте возможности сотрудника.",
     evidenceStandard: "Стандартный",
@@ -167,6 +169,8 @@ export const workflowResultMessages = {
       BLOCKED: "Result cannot advance the workflow",
     },
     evidenceProfile: "Result verification profile",
+    missingFileSteps:
+      "Select Files and knowledge in the advanced settings for steps that must produce files. Step numbers: {steps}.",
     missingFileAccess:
       "This step requires a file. Select Files and knowledge in the advanced step settings so the employee can create and deliver it. If unavailable, check the employee’s capabilities.",
     evidenceStandard: "Standard",

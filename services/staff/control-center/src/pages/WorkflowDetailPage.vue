@@ -27,6 +27,7 @@ import { requestConfirmation } from "@/shared/ui/confirmation";
 import WorkflowReworkPolicyControl from "@/features/workflows/WorkflowReworkPolicyControl.vue";
 import WorkflowResultContractEditor from "@/features/workflows/WorkflowResultContractEditor.vue";
 import {
+  missingWorkflowFileAccess,
   newWorkflowStepKey,
   validWorkflowDAG,
   workflowEvidenceProfileSteps,
@@ -290,6 +291,26 @@ const needsFirstStep = computed(
   () =>
     workflow.value?.nextActions.includes("VALIDATE") && form.steps.length === 0,
 );
+const missingFileSteps = computed(() =>
+  serverMode.value
+    ? form.steps.flatMap((step, index) =>
+        missingWorkflowFileAccess(
+          step.resultRequirements,
+          step.requiredCapabilityKeys,
+        )
+          ? [index + 1]
+          : [],
+      )
+    : [],
+);
+const fileAccessHintId = `${editorId}-file-access-hint`;
+const fileAccessHint = computed(() =>
+  missingFileSteps.value.length
+    ? t("workflowResults.missingFileSteps", {
+        steps: missingFileSteps.value.join(", "),
+      })
+    : undefined,
+);
 watch(
   () => [
     projectRef.value,
@@ -534,7 +555,8 @@ async function command(action: "VALIDATE" | "PUBLISH" | "ARCHIVE") {
     !workflow.value?.nextActions.includes(action) ||
     busy.value ||
     dirty.value ||
-    (action === "VALIDATE" && needsFirstStep.value)
+    (action === "VALIDATE" && needsFirstStep.value) ||
+    (action !== "ARCHIVE" && fileAccessHint.value)
   )
     return;
   busy.value = true;
@@ -600,10 +622,16 @@ onBeforeUnmount(() => {
           v-if="workflow?.nextActions.includes('VALIDATE')"
           class="button"
           type="button"
-          :disabled="busy || dirty || needsFirstStep"
-          :aria-describedby="needsFirstStep ? firstStepHintId : undefined"
+          :disabled="busy || dirty || needsFirstStep || !!fileAccessHint"
+          :aria-describedby="
+            needsFirstStep
+              ? firstStepHintId
+              : fileAccessHint
+                ? fileAccessHintId
+                : undefined
+          "
           :title="
-            needsFirstStep ? $t('workflows.firstStepRequired') : undefined
+            needsFirstStep ? $t('workflows.firstStepRequired') : fileAccessHint
           "
           @click="command('VALIDATE')"
         >
@@ -612,7 +640,9 @@ onBeforeUnmount(() => {
           v-if="workflow?.nextActions.includes('PUBLISH')"
           class="button button--primary"
           type="button"
-          :disabled="busy || dirty"
+          :disabled="busy || dirty || !!fileAccessHint"
+          :aria-describedby="fileAccessHint ? fileAccessHintId : undefined"
+          :title="fileAccessHint"
           @click="command('PUBLISH')"
         >
           <Upload :size="16" />{{ $t("workflows.publish") }}
@@ -832,6 +862,19 @@ onBeforeUnmount(() => {
             </div>
             <p v-if="needsFirstStep" :id="firstStepHintId" class="empty-inline">
               {{ $t("workflows.firstStepRequired") }}
+            </p>
+            <p
+              v-if="
+                fileAccessHint &&
+                (canEdit ||
+                  workflow.nextActions.includes('PUBLISH') ||
+                  workflow.nextActions.includes('VALIDATE'))
+              "
+              :id="fileAccessHintId"
+              class="field-error"
+              role="status"
+            >
+              {{ fileAccessHint }}
             </p>
             <div class="workflow-step-list">
               <WorkflowStepDisclosure

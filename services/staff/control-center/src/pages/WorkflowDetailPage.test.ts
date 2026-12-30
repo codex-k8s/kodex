@@ -120,6 +120,7 @@ function mount() {
     validDAG: Ref<boolean>;
     dirty: Ref<boolean>;
     needsFirstStep: Ref<boolean>;
+    fileAccessHint: Ref<string | undefined>;
     canLaunch: Ref<boolean>;
     problem: Ref<AppProblem | undefined>;
     load: (preserveDraft?: boolean) => Promise<void>;
@@ -261,6 +262,43 @@ it("не проверяет пустой черновик и сохраняет 
   await state.command("VALIDATE");
   expect(store.changeWorkflow).not.toHaveBeenCalled();
 });
+
+it.each(["VALIDATE", "PUBLISH"] as const)(
+  "останавливает %s при обязательном файле без права на выпуск результата",
+  async (action) => {
+    const current: Workflow = {
+      ...workflow,
+      executionMode: "SERVER_DAG_V1",
+      nextActions: ["EDIT", action],
+      steps: workflow.steps.map((step) => ({
+        ...step,
+        resultRequirements: [
+          {
+            kind: "ARTIFACT",
+            key: "report",
+            fileName: "report.md",
+            mediaType: "text/markdown",
+          },
+        ],
+      })),
+    };
+    store.workflows[workflow.ref] = current;
+    const state = mount();
+    await vi.waitFor(() => expect(state.form.steps).toHaveLength(1));
+    expect(state.dirty.value).toBe(false);
+    expect(state.fileAccessHint.value).toContain("Файлы и знания");
+    expect(state.fileAccessHint.value).toContain("1");
+    await state.command(action);
+    expect(store.changeWorkflow).not.toHaveBeenCalled();
+    const [step] = state.form.steps;
+    if (!step) throw new Error("Missing file producer step");
+    expect(step.requiredCapabilityKeys).toEqual([]);
+    step.requiredCapabilityKeys.push("platform.artifact.manage");
+    expect(state.fileAccessHint.value).toBeUndefined();
+    await state.command(action);
+    expect(store.changeWorkflow).not.toHaveBeenCalled();
+  },
+);
 
 it("передаёт проверку сохранённого черновика с этапом владельцу процесса", async () => {
   const current: Workflow = { ...workflow, nextActions: ["EDIT", "VALIDATE"] };

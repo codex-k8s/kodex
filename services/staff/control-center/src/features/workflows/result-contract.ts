@@ -28,6 +28,21 @@ const byteLength = (value: string) => encoder.encode(value).length;
 export function workflowItem(value: unknown): value is Item {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+export function missingWorkflowFileAccess(
+  requirements: unknown,
+  capabilities: unknown,
+): boolean {
+  return (
+    Array.isArray(requirements) &&
+    requirements.some(
+      (item) => workflowItem(item) && item.kind === "ARTIFACT",
+    ) &&
+    !(
+      Array.isArray(capabilities) &&
+      capabilities.includes("platform.artifact.manage")
+    )
+  );
+}
 export function validWorkflowKey(value: unknown): value is string {
   return (
     typeof value === "string" &&

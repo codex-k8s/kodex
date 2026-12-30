@@ -2,6 +2,7 @@
 import { computed, nextTick, useId } from "vue";
 import { nativeWorkflowEvidenceProfile } from "@/shared/api/workflow-pdlc";
 import {
+  missingWorkflowFileAccess,
   workflowArtifactFileNameIssue,
   workflowItem,
   workflowResultKinds,
@@ -45,13 +46,8 @@ const items = computed(() =>
     ? props.requirements
     : undefined,
 );
-const missingFileAccess = computed(
-  () =>
-    items.value?.some((item) => item.kind === "ARTIFACT") &&
-    !(
-      Array.isArray(props.requiredCapabilities) &&
-      props.requiredCapabilities.includes("platform.artifact.manage")
-    ),
+const missingFileAccess = computed(() =>
+  missingWorkflowFileAccess(items.value, props.requiredCapabilities),
 );
 const artifactFileNameIssues = computed(
   () =>
