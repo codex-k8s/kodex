@@ -79,51 +79,56 @@ updated: 2026-12-30
 
 ## GitLab
 
-[Пакет gitlab 2.1.0](../../contracts/integrations/v1/definitions/gitlab.yaml) · 41 операций.
+[Пакет gitlab 2.1.0](../../contracts/integrations/v1/definitions/gitlab.yaml) · 41 операция.
 
-| Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
-| --- | --- | --- | --- | --- | --- | --- |
-| `gitlab.scope.health.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.project.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.repository.search` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.project.metadata.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.repository.file.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.issue.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.issue.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.issue.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.issue.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.merge_request.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.merge_request.approval.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.merge_request.discussion.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.branch.create` | SENSITIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.commit.create` | SENSITIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.merge_request.create` | SENSITIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.pipeline.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.pipeline.retry` | SENSITIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.branch.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.branch.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.branch.delete` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.commit.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.commit.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.commit.diff` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.repository.tree.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.issue.note.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.issue.note.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.issue.note.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.issue.note.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.issue.note.delete` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.merge_request.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.merge_request.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.merge_request.merge` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.merge_request.discussion.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.pipeline.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.pipeline.cancel` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.job.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.job.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.job.retry` | SENSITIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.job.cancel` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.job.trace.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `gitlab.merge_request.diff.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
+Здесь колонка «Адаптер» отражает отдельный прогон на GitLab CE 19.7.0
+с подстановкой решения в тесте. Отказы и восстановление в этом прогоне
+указаны в [отчёте](beta4-gitlab.md). Проверки полномочий, повторов и
+сквозного пути через сотрудника в Kodex учитываем независимо.
+
+| Операция | Действие | Контракт | Адаптер | Стенд | Отказ | Повтор | Доказательство |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `gitlab.scope.health.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.project.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.repository.search` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.project.metadata.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.repository.file.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.create` | WRITE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.update` | WRITE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.approval.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.discussion.create` | WRITE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.branch.create` | SENSITIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.commit.create` | SENSITIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.create` | SENSITIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.pipeline.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.pipeline.retry` | SENSITIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.branch.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.branch.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.branch.delete` | DESTRUCTIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.commit.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.commit.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.commit.diff` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.repository.tree.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.note.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.note.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.note.create` | WRITE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.note.update` | WRITE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.note.delete` | DESTRUCTIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.update` | WRITE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.merge` | DESTRUCTIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.discussion.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.pipeline.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.pipeline.cancel` | DESTRUCTIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.job.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.job.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.job.retry` | SENSITIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.job.cancel` | DESTRUCTIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.job.trace.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.diff.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
 
 ## Jira Server / Data Center
 
