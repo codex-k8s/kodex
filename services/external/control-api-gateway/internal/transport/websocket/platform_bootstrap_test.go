@@ -2,6 +2,7 @@ package websockettransport
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -348,6 +349,56 @@ func TestBootstrapAfterProjectLoss(t *testing.T) {
 			}
 			if scenario == "moved" && len(owner.scopes) != 2 {
 				t.Fatal("moved cursor reused stale overview")
+			}
+		})
+	}
+}
+
+// TestBootstrapRevokeBetweenListAndGet revokes the selected project after its list row was read.
+// TestBootstrapRevokeBetweenListAndGet отзывает доступ после чтения строки проекта из списка.
+func TestBootstrapRevokeBetweenListAndGet(t *testing.T) {
+	for _, scenario := range []string{"expiry", "moved"} {
+		t.Run(scenario, func(t *testing.T) {
+			owner := &bootstrapOwner{current: 7, organization: "org_fixture01"}
+			m, frames := bootstrapSession(t, owner)
+			calls := 0
+			withdrawn := false
+			old := &cp.Project{Version: 4, IntegrationState: "NONE", Lifecycle: cp.EntityLifecycle_ENTITY_LIFECYCLE_ACTIVE, Ref: m.projectRef, Name: "old_visible_name"}
+			sibling := &cp.Project{Version: 2, IntegrationState: "NONE", Lifecycle: cp.EntityLifecycle_ENTITY_LIFECYCLE_ACTIVE, Ref: "prj_allowed01", Name: "allowed_project"}
+			owner.fail = func(out any) error {
+				switch v := out.(type) {
+				case *cp.ListProjectsResponse:
+					v.Projects = []*cp.Project{sibling}
+					if !withdrawn {
+						v.Projects = append(v.Projects, old)
+					}
+				case *cp.GetProjectResponse:
+					calls++
+					if calls == 1 && scenario == "moved" {
+						v.Project = old
+						return nil
+					}
+					withdrawn = true
+					return status.Error(codes.NotFound, "revoked after list")
+				case *cp.GetPlatformEventCursorResponse:
+					if scenario == "moved" {
+						v.CurrentSequence = 8
+						owner.current = 8
+					}
+				}
+				return nil
+			}
+			_, err := m.sendPlatformBootstrap()
+			if err != nil || !withdrawn || len(frames.frames) != 1 {
+				t.Fatal("unexpected fallback")
+			}
+			f := platformWakeRaceFrames(frames)[0].(generated.PlatformSnapshotEnvelope)
+			raw, err := json.Marshal(f.Snapshot.Catalog)
+			if err != nil || !strings.Contains(string(raw), sibling.Name) {
+				t.Fatal("missing visible sibling")
+			}
+			if f.Snapshot.SelectedProject != nil || strings.Contains(string(raw), old.Name) || strings.Contains(string(raw), old.Ref) {
+				t.Error("selected project remains in catalog after owner denial")
 			}
 		})
 	}
