@@ -73,6 +73,7 @@ const schedule = {
 
 function messages() {
   return {
+    eventRules: { saveScheduleDraft: "Сохранить черновик" },
     common: {
       cancel: "Отмена",
       close: "Закрыть",
@@ -148,6 +149,6 @@ describe("AutomationEditorDialog", () => {
     expect(html).toContain("v2");
     expect(html).not.toContain("undefined");
     expect(html).not.toContain("agent_sales");
-    expect(html).toContain("Сохранить");
+    expect(html).toContain("Сохранить черновик");
   });
 });

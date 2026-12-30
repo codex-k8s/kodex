@@ -3415,6 +3415,25 @@ onBeforeUnmount(() => {
         </span>
       </div>
       <RouterLink
+        v-if="
+          !fullChat &&
+          !supportReadOnly &&
+          hasAuthoritativeSnapshot &&
+          run?.projectRef &&
+          run.ref === run.rootRunRef &&
+          platform.projects[run.projectRef]?.nextActions.includes(
+            'CREATE_SCHEDULE',
+          )
+        "
+        class="button"
+        :to="{
+          name: 'automations',
+          params: { projectRef: run.projectRef },
+          query: { source: 'events', runRef: run.ref },
+        }"
+        >{{ $t("eventRules.runHistory") }}</RouterLink
+      >
+      <RouterLink
         v-if="fullChat && chatHeader?.execution"
         class="icon-button"
         :aria-label="$t('runs.openGraph')"

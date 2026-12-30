@@ -32,6 +32,7 @@ import { providerUsageMessages } from "@/features/providers/usage-messages";
 import { providerLifecycleMessages } from "@/features/providers/lifecycle-messages";
 import { workflowLaunchMessages } from "@/features/platform/workflow-launch";
 import { entityCardMessages } from "@/features/workflows/catalog/messages";
+import { eventRuleMessages } from "@/features/automations/events/messages";
 import { automationPreviewMessages } from "@/features/automations/prompt-preview-messages";
 import { vulnerabilityMessages } from "@/features/role-images/vulnerability-messages";
 import { fileRevisionMessages } from "@/features/files/revision-messages";
@@ -208,6 +209,7 @@ const ru = {
   entityCards: entityCardMessages.ru,
   providerLifecycle: providerLifecycleMessages.ru,
   workflowLaunch: workflowLaunchMessages.ru,
+  eventRules: eventRuleMessages.ru,
   automationPreview: automationPreviewMessages.ru,
   providerUsage: providerUsageMessages.ru,
   ...writeBackMessages.ru,
@@ -6874,6 +6876,7 @@ const en = {
   entityCards: entityCardMessages.en,
   providerLifecycle: providerLifecycleMessages.en,
   workflowLaunch: workflowLaunchMessages.en,
+  eventRules: eventRuleMessages.en,
   automationPreview: automationPreviewMessages.en,
   providerUsage: providerUsageMessages.en,
   ...writeBackMessages.en,

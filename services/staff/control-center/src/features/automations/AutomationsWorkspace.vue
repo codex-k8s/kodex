@@ -31,6 +31,9 @@ import {
 } from "@/features/assistant/events";
 import {
   commandSchedule,
+  keepDraft,
+  publishDraft,
+  restoreCopy,
   loadSchedulePage,
   loadScheduleRevisionPage,
   loadScheduleRunPage,
@@ -52,6 +55,7 @@ import type {
   ScheduleRunOccurrence,
 } from "@/shared/api/generated/openapi/types.gen";
 import { AppProblem, asProblem } from "@/shared/api/problem";
+import { requestConfirmation } from "@/shared/ui/confirmation";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
@@ -77,6 +81,9 @@ const listLoading = ref(false);
 const moreLoading = ref(false);
 const listProblem = ref<AppProblem>();
 const selectedRef = ref("");
+const copyName = ref("");
+const lifecycle = new AbortController();
+const inactive = () => lifecycle.signal.aborted;
 function selectSchedule(scheduleRef: string): void {
   selectedRef.value = scheduleRef;
   emit("select", scheduleRef);
@@ -490,6 +497,7 @@ watch(
 );
 
 watch(selectedRef, () => {
+  copyName.value = "";
   selectedSection.value = "OVERVIEW";
   resetHistory();
 });
@@ -602,10 +610,20 @@ async function loadRuns(reset = false): Promise<void> {
   }
 }
 
-function scheduleLabel(schedule: Schedule): string {
+function targetName(input: ScheduleInput): string {
+  const active = selectedSchedule.value?.target;
+  if (active?.ref === input.targetRef && active.type === input.targetType)
+    return active.displayName;
+  const found =
+    input.targetType === "AGENT"
+      ? platform.agents[input.targetRef]
+      : platform.workflows[input.targetRef];
+  return found?.projectRef === props.projectRef ? found.name : input.targetRef;
+}
+function scheduleLabel(schedule: Schedule | ScheduleInput): string {
   const preset = i18n.t(`automations.presetValue.${schedule.preset}`);
   if (schedule.preset === "CUSTOM")
-    return `${preset} · ${schedule.cronExpression}`;
+    return `${preset} · ${schedule.cronExpression ?? ""}`;
   const day = schedule.dayOfWeek
     ? ` · ${i18n.t(`automations.day.${schedule.dayOfWeek}`)}`
     : "";
@@ -675,6 +693,7 @@ async function refreshExact(ref: string): Promise<Schedule> {
   return platform.schedules[ref] ?? schedule;
 }
 
+const editorCanSubmit = () => editorAllowed.value && editorOpen.value;
 async function submitEditor(
   input: ScheduleInput,
   current?: Schedule,
@@ -688,9 +707,17 @@ async function submitEditor(
   editorBusy.value = true;
   editorProblem.value = undefined;
   try {
-    const result = await saveSchedule(props.projectRef, input, current);
+    const result = current
+      ? await keepDraft(current, input)
+      : await saveSchedule(props.projectRef, input);
+    if (
+      lifecycle.signal.aborted ||
+      result.projectRef !== props.projectRef ||
+      !editorCanSubmit()
+    )
+      return;
     replaceSchedule(result);
-    selectedRef.value = result.ref;
+    selectSchedule(result.ref);
     search.value = "";
     editorOpen.value = false;
     resetHistory();
@@ -701,6 +728,76 @@ async function submitEditor(
     editorProblem.value = nextProblem;
   } finally {
     editorBusy.value = false;
+  }
+}
+
+async function applyRevision(
+  item: Schedule,
+  action: "PUBLISH" | "RESTORE",
+): Promise<void> {
+  const restore = action === "RESTORE";
+  const name = copyName.value.trim();
+  if (
+    commandBusy.value ||
+    !item.nextActions.includes(action) ||
+    (restore ? !name : !item.draft)
+  )
+    return;
+  const title = i18n.t(
+    restore ? "eventRules.restoreSchedule" : "eventRules.publishSchedule",
+  );
+  if (
+    !(await requestConfirmation(
+      {
+        title,
+        message:
+          (restore ? name : (item.draft?.name ?? item.name)) +
+          "\n" +
+          i18n.t(restore ? "eventRules.restoreHint" : "eventRules.publishHint"),
+        confirmLabel: title,
+      },
+      lifecycle.signal,
+    ))
+  )
+    return;
+  if (
+    lifecycle.signal.aborted ||
+    selectedRef.value !== item.ref ||
+    commandBusy.value
+  )
+    return;
+  commandBusy.value = item.ref;
+  problem.value = undefined;
+  try {
+    const current = await refreshExact(item.ref);
+    if (inactive() || selectedRef.value !== item.ref) return;
+    if (
+      current.projectRef !== props.projectRef ||
+      current.version !== item.version ||
+      !current.nextActions.includes(action)
+    ) {
+      throw new AppProblem({
+        status: 409,
+        kind: "conflict",
+        retryable: false,
+        code: "SCHEDULE_VERSION_CONFLICT",
+      });
+    }
+    const result = restore
+      ? await restoreCopy(current, name)
+      : await publishDraft(current);
+    if (inactive() || !scopedSchedule(item.ref)) return;
+    replaceSchedule(result);
+    if (restore) {
+      search.value = "";
+      state.value = "CURRENT";
+      selectSchedule(result.ref);
+    }
+    resetHistory();
+  } catch (error) {
+    problem.value = asProblem(error);
+  } finally {
+    commandBusy.value = "";
   }
 }
 
@@ -776,6 +873,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  lifecycle.abort();
   window.removeEventListener(
     assistantPlanAppliedEvent,
     handleAssistantPlanApplied,
@@ -999,6 +1097,43 @@ onBeforeUnmount(() => {
           </nav>
 
           <div v-if="selectedSection === 'OVERVIEW'">
+            <section v-if="selectedSchedule.draft" class="automation-revision">
+              <strong>{{ $t("eventRules.draftEdited") }}</strong>
+              <p>{{ $t("eventRules.draftHelp") }}</p>
+              <dl>
+                <div>
+                  <dt>{{ $t("eventRules.draft") }}</dt>
+                  <dd>{{ selectedSchedule.draft.name }}</dd>
+                </div>
+                <div>
+                  <dt>{{ custom.target }}</dt>
+                  <dd>{{ targetName(selectedSchedule.draft) }}</dd>
+                </div>
+                <div>
+                  <dt>{{ custom.schedule }}</dt>
+                  <dd>
+                    {{ scheduleLabel(selectedSchedule.draft) }} ·
+                    {{ selectedSchedule.draft.timezone }}
+                  </dd>
+                </div>
+                <div>
+                  <dt>{{ $t("common.input") }}</dt>
+                  <dd>{{ selectedSchedule.draft.automationText }}</dd>
+                </div>
+              </dl>
+              <button
+                v-if="selectedSchedule.nextActions.includes('PUBLISH')"
+                class="button button--primary"
+                :disabled="!!commandBusy"
+                type="button"
+                @click="applyRevision(selectedSchedule, 'PUBLISH')"
+              >
+                {{ $t("eventRules.publishSchedule") }}
+              </button>
+            </section>
+            <strong v-if="selectedSchedule.draft">{{
+              $t("eventRules.published")
+            }}</strong>
             <dl>
               <div>
                 <dt>{{ custom.target }}</dt>
@@ -1196,6 +1331,32 @@ onBeforeUnmount(() => {
             />
           </section>
 
+          <form
+            v-if="
+              selectedSchedule.state === 'ARCHIVED' &&
+              selectedSchedule.nextActions.includes('RESTORE')
+            "
+            class="automation-revision"
+            @submit.prevent="applyRevision(selectedSchedule, 'RESTORE')"
+          >
+            <strong>{{ $t("eventRules.restoreSchedule") }}</strong>
+            <span>{{ $t("eventRules.restoreHint") }}</span>
+            <label class="field"
+              >{{ $t("eventRules.copyName")
+              }}<input
+                v-model="copyName"
+                name="copy-name"
+                required
+                maxlength="160"
+            /></label>
+            <button
+              type="submit"
+              class="button"
+              :disabled="!!commandBusy || !copyName.trim()"
+            >
+              {{ $t("eventRules.restoreSchedule") }}
+            </button>
+          </form>
           <div class="automation-details__actions" :aria-label="custom.actions">
             <button
               v-if="selectedCapabilities?.canEdit"
@@ -1249,6 +1410,9 @@ onBeforeUnmount(() => {
     <AutomationEditorDialog
       :current-user="platform.bootstrap?.currentUser"
       v-if="editorOpen"
+      :draft-target-name="
+        editorSchedule?.draft ? targetName(editorSchedule.draft) : undefined
+      "
       :busy="editorBusy"
       :problem="editorProblem"
       :project-ref="projectRef"
@@ -1284,6 +1448,20 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.automation-revision {
+  display: grid;
+  gap: 0.625rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin-bottom: 1rem;
+  overflow-wrap: anywhere;
+}
+.automation-revision .button {
+  justify-self: start;
+  white-space: normal;
+}
+
 .automations-workspace {
   min-height: 620px;
   overflow: hidden;
