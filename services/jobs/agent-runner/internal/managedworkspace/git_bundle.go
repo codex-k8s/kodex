@@ -4,13 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"github.com/codex-k8s/kodex/libs/go/repositorybundle/gittransfer"
-
 	"errors"
 	"io"
 	"os"
 	"strings"
 
+	"github.com/codex-k8s/kodex/libs/go/repositorybundle/gittransfer"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"golang.org/x/sys/unix"
 )
@@ -149,20 +148,41 @@ func (handler *Handler) gitFetch(ctx context.Context, g gitRequest, raw []byte) 
 	if unix.Fchmodat(fd, stage, 0o2770, 0) != nil {
 		return errGit
 	}
-	if _, err := handler.localGit(ctx, "work", "clone", "--quiet", "--single-branch", "--no-tags", "--no-local", "--branch", g.Branch, "./"+temp, stage); err != nil {
+	// Reserve the staging parent as the role. Git must create both the working tree
+	// and its .git directory as the executor so normal ownership checks stay enabled.
+	// Роль резервирует временный родительский каталог. Исполнитель создаёт и рабочее
+	// дерево, и .git от своего имени, сохраняя штатную проверку владельца в Git.
+	parent, err := handler.store.openDirectory(fd, stage)
+	if err != nil {
 		return errGit
 	}
-	if _, err := handler.localGit(ctx, "work/"+stage, "remote", "remove", "origin"); err != nil {
+	defer unix.Close(parent)
+	checkout := stage + "/tree"
+	if _, err := handler.localGit(ctx, "work", "clone", "--quiet", "--single-branch", "--no-tags", "--no-local", "--branch", g.Branch, "./"+temp, checkout); err != nil {
 		return errGit
 	}
-	head, err := handler.localGit(ctx, "work/"+stage, "rev-parse", "--verify", "HEAD^{commit}")
+	for _, name := range []string{"tree", "tree/.git"} {
+		dir, err := handler.store.openDirectory(parent, name)
+		if err != nil {
+			return errGit
+		}
+		var info unix.Stat_t
+		statErr := unix.Fstat(dir, &info)
+		if unix.Close(dir) != nil || statErr != nil || info.Uid != handler.store.writerUID {
+			return errGit
+		}
+	}
+	if _, err := handler.localGit(ctx, "work/"+checkout, "remote", "remove", "origin"); err != nil {
+		return errGit
+	}
+	head, err := handler.localGit(ctx, "work/"+checkout, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil || head != g.Head {
 		return errGit
 	}
 	if _, _, err := handler.store.totalUsage(ctx, int(lock.Fd())); err != nil || ctx.Err() != nil || handler.closed.Load() {
 		return errGit
 	}
-	if unix.Renameat2(fd, stage, fd, dest, unix.RENAME_NOREPLACE) != nil || unix.Fsync(fd) != nil {
+	if unix.Renameat2(parent, "tree", fd, dest, unix.RENAME_NOREPLACE) != nil || unix.Fsync(parent) != nil || unix.Fsync(fd) != nil {
 		return errGit
 	}
 	return nil

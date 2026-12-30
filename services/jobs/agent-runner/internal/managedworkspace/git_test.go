@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"github.com/codex-k8s/kodex/libs/go/repositorybundle/gittransfer"
-
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,7 +13,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/codex-k8s/kodex/libs/go/repositorybundle/gittransfer"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"golang.org/x/sys/unix"
 )
 
 // gitFixture supplies one connection with action-specific grants and installed image commands.
@@ -91,6 +91,45 @@ func gitFixtureCommand(t *testing.T, directory string, args ...string) string {
 	return strings.TrimSpace(string(raw))
 }
 
+// bindGitExecutor uses the production socket only in an explicitly marked disposable
+// pair of containers. Unit runs assert that clone, not the role, creates the repository.
+// bindGitExecutor подключается к штатному сокету только в помеченной одноразовой паре
+// контейнеров. В обычном тесте создание каталога репозитория остаётся за исполнителем.
+func bindGitExecutor(t *testing.T, h *Handler) bool {
+	t.Helper()
+	if os.Getenv("KODEX_TEST_GIT_EXECUTOR") != "1" {
+		run := h.execute
+		h.execute = func(ctx context.Context, req ExecutorRequest) (CommandResult, error) {
+			if req.Command == "git" && len(req.Arguments) > 1 && strings.HasPrefix(req.Arguments[len(req.Arguments)-2], "./.git-import-") {
+				dst := filepath.Join(h.store.root, req.Directory, req.Arguments[len(req.Arguments)-1])
+				if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+					t.Fatal("role pre-created the repository owned by the executor")
+				}
+			}
+			return run(ctx, req)
+		}
+		return false
+	}
+	marker, err := os.ReadFile("/run/kodex/workspace/synthetic-git")
+	if os.Geteuid() != 10001 || os.Getegid() != 29000 || err != nil || string(marker) != "synthetic" {
+		t.Fatal("dedicated isolated Git fixture required")
+	}
+	entries, err := os.ReadDir(runtimecontract.RuntimeWorkspaceWorkingRoot)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("expected a fresh disposable workspace")
+	}
+	h.store.root = runtimecontract.RuntimeWorkspaceRoot
+	h.store.writerUID = 10002
+	client := NewExecutorClient()
+	t.Cleanup(client.Close)
+	result, err := client.Call(t.Context(), ExecutorRequest{Binding: h.store.input.InputDigest, Action: "INITIALIZE", Commands: runtimecontract.RuntimeWorkspaceSelectedCommands(h.store.input)})
+	if err != nil || result.Status != "READY" {
+		t.Fatal("executor unavailable", err)
+	}
+	h.execute = client.Call
+	return true
+}
+
 // TestGitTransportRoundTrip applies a real incremental bundle to the original repository.
 // A repeated fetch must preserve local edits. No pack reaches the model or the activity stream.
 // TestGitTransportRoundTrip применяет реальный пакет изменений к исходному репозиторию.
@@ -99,6 +138,15 @@ func TestGitTransportRoundTrip(t *testing.T) {
 	for _, provider := range []string{"github", "gitlab"} {
 		t.Run(provider, func(t *testing.T) {
 			h, calls := gitFixture(t, provider)
+			native := bindGitExecutor(t, h)
+			localGit := func(args ...string) string {
+				t.Helper()
+				result, err := h.localGit(t.Context(), "work/source", append([]string{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"}, args...)...)
+				if err != nil {
+					t.Fatal("local Git operation", args[0], err)
+				}
+				return result
+			}
 			remote := t.TempDir()
 			gitFixtureCommand(t, remote, "init", "-q", "--initial-branch=main")
 			gitFixtureCommand(t, remote, "commit", "-qm", "one", "--allow-empty")
@@ -165,6 +213,8 @@ func TestGitTransportRoundTrip(t *testing.T) {
 					gitFixtureCommand(t, remote, "fetch", "--quiet", "./delta.bundle", "refs/heads/kodex/unit:refs/heads/kodex/unit")
 					response["branch"] = "kodex/unit"
 					response["head_sha"] = gitFixtureCommand(t, remote, "rev-parse", "refs/heads/kodex/unit")
+				case "grt_fixture_propose":
+					response["number"], response["url"] = 7, "https://example.invalid/proposals/7"
 				default:
 					t.Fatal("unexpected grant")
 				}
@@ -176,15 +226,21 @@ func TestGitTransportRoundTrip(t *testing.T) {
 				t.Fatal("invalid fetch receipt")
 			}
 			local := filepath.Join(h.store.root, "work", "source")
-			if gitFixtureCommand(t, local, "rev-list", "--count", "HEAD") != "2" || gitFixtureCommand(t, local, "remote") != "" {
+			for _, dir := range []string{local, filepath.Join(local, ".git")} {
+				var st unix.Stat_t
+				if unix.Lstat(dir, &st) != nil || st.Uid != h.store.writerUID || st.Gid != h.store.group {
+					t.Fatal("unexpected checkout ownership")
+				}
+			}
+			if localGit("rev-list", "--count", "HEAD") != "2" || localGit("remote") != "" {
 				t.Fatal("missing history or retained scratch origin")
 			}
-			gitFixtureCommand(t, local, "switch", "-qc", "kodex/unit")
-			if err := os.WriteFile(filepath.Join(local, "note"), []byte("local change"), 0o660); err != nil {
+			localGit("switch", "-qc", "kodex/unit")
+			if _, err := h.store.write(t.Context(), "work/source/note", "local change", "ABSENT"); err != nil {
 				t.Fatal(err)
 			}
 			gitTool(t, h, fetch)
-			if gitFixtureCommand(t, local, "branch", "--show-current") != "kodex/unit" || gitFixtureCommand(t, local, "status", "--short") != "?? note" {
+			if localGit("branch", "--show-current") != "kodex/unit" || localGit("status", "--short") != "?? note" {
 				t.Fatal("existing work was changed")
 			}
 			if large {
@@ -196,11 +252,11 @@ func TestGitTransportRoundTrip(t *testing.T) {
 				if os.WriteFile(filepath.Join(local, "data.bin"), content, 0600) != nil {
 					t.Fatal("write large change")
 				}
-				gitFixtureCommand(t, local, "add", "data.bin")
+				localGit("add", "data.bin")
 			}
-			gitFixtureCommand(t, local, "add", "note")
-			gitFixtureCommand(t, local, "commit", "-qm", "change")
-			head := gitFixtureCommand(t, local, "rev-parse", "HEAD")
+			localGit("add", "note")
+			localGit("commit", "-qm", "change")
+			head := localGit("rev-parse", "HEAD")
 			push := gitArguments(provider, "push", head)
 			push["branch"], push["base_branch"], push["base_sha"], push["expected_old_sha"] = "kodex/unit", "main", base, gitZero
 			if gitTool(t, h, push)["head_sha"] != head || writes != 1 {
@@ -209,13 +265,29 @@ func TestGitTransportRoundTrip(t *testing.T) {
 			if gitFixtureCommand(t, remote, "show", "kodex/unit:note") != "local change" {
 				t.Fatal("missing change")
 			}
+			if large && localGit("rev-parse", "HEAD:data.bin") != gitFixtureCommand(t, remote, "rev-parse", "kodex/unit:data.bin") {
+				t.Fatal("published large blob changed")
+			}
+			if localGit("status", "--porcelain") != "" || localGit("rev-parse", "HEAD:note") != gitFixtureCommand(t, remote, "rev-parse", "kodex/unit:note") {
+				t.Fatal("working tree or published file changed")
+			}
+			if native {
+				proposal := gitArguments(provider, "propose", head)
+				proposal["branch"], proposal["base_branch"], proposal["base_sha"], proposal["title"], proposal["body"] = "kodex/unit", "main", base, "synthetic title", "private fixture"
+				if receipt := gitTool(t, h, proposal); receipt["number"] != int64(7) || receipt["head_sha"] != head {
+					t.Fatal("missing verified proposal")
+				}
+				if entries, err := os.ReadDir(runtimecontract.RuntimeWorkspaceWorkingRoot); err != nil || len(entries) != 1 || entries[0].Name() != "source" {
+					t.Fatal("unremoved temporary Git paths")
+				}
+			}
 			push["head_sha"] = strings.Repeat("d", 40)
 			raw, _ := json.Marshal(push)
 			if _, err := h.call(t.Context(), "wrong-head", runtimecontract.WorkspaceToolGit, raw); err == nil || writes != 1 {
 				t.Fatal("wrong local head reached owner")
 			}
 			logged, _ := json.Marshal(calls)
-			for _, private := range []string{"bundle", encoded, "int_fixture123", head, "local change"} {
+			for _, private := range []string{"bundle", encoded, "int_fixture123", head, "local change", "private fixture"} {
 				if bytes.Contains(logged, []byte(private)) {
 					t.Fatal("private bytes in activity")
 				}
