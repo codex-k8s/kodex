@@ -2084,12 +2084,11 @@ test.describe("web-only fresh installation", () => {
     row = page.locator(".automation-row").filter({ hasText: automationName });
     await row.click();
     if ((await readScheduleRevisionState(page, automationRef)).revision === 1) {
+      const schedulePath = `/api/v1/projects/${projectRef}/automations/schedules/${automationRef}`;
       const edit = page.waitForResponse(
         (response) =>
-          response.request().method() === "PATCH" &&
-          /^\/api\/v1\/schedules\/[^/]+$/.test(
-            new URL(response.url()).pathname,
-          ),
+          response.request().method() === "PUT" &&
+          new URL(response.url()).pathname === `${schedulePath}/draft`,
       );
       await page
         .locator(".automation-details")
@@ -2099,10 +2098,31 @@ test.describe("web-only fresh installation", () => {
         name: "Изменить автоматизацию",
       });
       await editDialog.getByLabel("Задача").fill(automationEditedTask);
-      await editDialog.getByRole("button", { name: "Сохранить" }).click();
+      await editDialog
+        .getByRole("button", { name: "Сохранить черновик", exact: true })
+        .click();
       const edited = await edit;
       expect(edited.status()).toBe(200);
       await expect(editDialog).toHaveCount(0);
+      expect(await readScheduleRevisionState(page, automationRef)).toEqual({
+        revision: 1,
+        task: automationTask,
+      });
+      const draft = page.locator(".automation-revision");
+      await expect(draft).toContainText(automationEditedTask);
+      const publish = { name: "Опубликовать расписание", exact: true };
+      await draft.getByRole("button", publish).click();
+      const confirmation = page.getByRole("dialog", publish);
+      const [published] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.request().method() === "POST" &&
+            new URL(response.url()).pathname === `${schedulePath}/publish`,
+        ),
+        confirmation.getByRole("button", publish).click(),
+      ]);
+      expect(published.status()).toBe(200);
+      await expect(draft).toHaveCount(0);
     }
     expect(await readScheduleRevisionState(page, automationRef)).toEqual({
       revision: 2,
