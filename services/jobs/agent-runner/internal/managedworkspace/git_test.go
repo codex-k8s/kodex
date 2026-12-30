@@ -330,3 +330,23 @@ func TestGitBoundaryRejectsUnboundInput(t *testing.T) {
 		t.Fatal("pending decision incorrectly handled", err)
 	}
 }
+
+// TestGitReservedNames protects other workflows and server-owned markers before any CLI runs.
+// TestGitReservedNames защищает служебные ветки и метки владельца до запуска CLI.
+func TestGitReservedNames(t *testing.T) {
+	g := gitRequest{Provider: "github", RepositoryID: 1, RepositoryName: "owner/source", Directory: "work/source", Operation: "propose", Head: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), BaseBranch: "main", Title: "fixture", Body: "fixture"}
+	for _, name := range []string{"kodex/bundle/internal", "kodex/writeback/internal", "refs/heads/main", "kodex/x.lock", "kodex/.hidden", "kodex/other..branch"} {
+		g.Branch = name
+		if _, err := g.fields(12); err == nil {
+			t.Fatalf("accepted reserved branch %q", name)
+		}
+	}
+	g.Branch = "kodex/unit"
+	if _, err := g.fields(12); err != nil {
+		t.Fatal("valid branch denied")
+	}
+	g.Body = "[kodex-effect:fixture]"
+	if _, err := g.fields(12); err == nil {
+		t.Fatal("accepted a caller-selected marker")
+	}
+}

@@ -105,7 +105,7 @@ func gitBranch(value string) bool {
 // fields сверяет точный набор полей одной операции и собирает запрос владельцу интеграции.
 func (g gitRequest) fields(count int) (map[string]any, error) {
 	name, ok := strings.CutPrefix(g.Directory, "work/")
-	if !ok || !gitBranch(name) || strings.Contains(name, "/") || !gitBranch(g.Branch) || len(g.Head) != 40 || !gitObjectID(g.Head) || g.Head == gitZero {
+	if !ok || !gitBranch(name) || strings.Contains(name, "/") || !gitBranch(g.Branch) || strings.HasPrefix(g.Branch, "refs/") || len(g.Head) != 40 || !gitObjectID(g.Head) || g.Head == gitZero {
 		return nil, errSchema
 	}
 	fields := map[string]any{"branch": g.Branch, "head_sha": g.Head}
@@ -124,18 +124,19 @@ func (g gitRequest) fields(count int) (map[string]any, error) {
 		return nil, errSchema
 	}
 	if g.Operation != "fetch" {
-		if !strings.HasPrefix(g.Branch, "kodex/") || !gitBranch(g.BaseBranch) || g.Branch == g.BaseBranch || len(g.Base) != 40 || !gitObjectID(g.Base) || g.Base == gitZero || g.Base == g.Head {
+		if !strings.HasPrefix(g.Branch, "kodex/") || strings.HasPrefix(g.Branch, "kodex/bundle/") || strings.HasPrefix(g.Branch, "kodex/writeback/") ||
+			!gitBranch(g.BaseBranch) || strings.HasPrefix(g.BaseBranch, "refs/") || g.Branch == g.BaseBranch || len(g.Base) != 40 || !gitObjectID(g.Base) || g.Base == gitZero || g.Base == g.Head {
 			return nil, errSchema
 		}
 		fields["base_branch"], fields["base_sha"] = g.BaseBranch, g.Base
 		switch g.Operation {
 		case "push":
-			if len(g.Old) != 40 || !gitObjectID(g.Old) {
+			if len(g.Old) != 40 || !gitObjectID(g.Old) || g.Old == g.Head {
 				return nil, errSchema
 			}
 			fields["expected_old_sha"] = g.Old
 		case "propose":
-			if strings.TrimSpace(g.Title) == "" || strings.ContainsFunc(g.Title, unicode.IsControl) || strings.ContainsRune(g.Body, 0) || strings.TrimSpace(g.Body) == "" || len(g.Body) > 4096 {
+			if strings.TrimSpace(g.Title) == "" || strings.ContainsFunc(g.Title, unicode.IsControl) || strings.ContainsRune(g.Body, 0) || strings.TrimSpace(g.Body) == "" || strings.Contains(g.Body, "[kodex-effect:") || len(g.Body) > 4096 {
 				return nil, errSchema
 			}
 			fields["title"], fields["body"] = g.Title, g.Body
