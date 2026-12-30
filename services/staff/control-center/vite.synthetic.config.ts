@@ -5,6 +5,9 @@ import base from "./vite.config";
 export default mergeConfig(base, {
   preview: {
     allowedHosts: ["kodex.test"],
+    // Несколько страниц получают модули через один клиент Playwright.
+    // Не переиспользуем простаивающие соединения с локальным сервером статики.
+    headers: { Connection: "close" },
   },
   build: {
     outDir: "dist-synthetic",
