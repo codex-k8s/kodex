@@ -146,6 +146,45 @@ describe("SYSTEM grant controls", () => {
       assistantVersion: 9,
     });
   });
+  it("объясняет недоступность пакета и сохраняет выбор соседнего действия", async () => {
+    api.candidates.mockResolvedValue({
+      items: [
+        { ...candidate, grantable: false, reason: "PACKAGE_UNAVAILABLE" },
+        {
+          ...candidate,
+          capability: {
+            ...candidate.capability,
+            key: "available",
+            name: "Доступно",
+          },
+        },
+      ],
+      total: 2,
+      nextPageToken: "",
+    });
+    const state = await setup();
+    const signal = new AbortController().signal;
+    await state.loadConnections("", undefined, signal);
+    state.chooseConnection({ ref: connection.ref, title: connection.name });
+    const options = await state.loadCapabilities("", undefined, signal);
+    expect(options.items).toMatchObject([
+      {
+        ref: candidate.capability.key,
+        disabled: true,
+        disabledReason: "integrationCandidates.PACKAGE_UNAVAILABLE",
+      },
+      { ref: "available", disabled: false, disabledReason: undefined },
+    ]);
+    state.chooseCapability({
+      ref: candidate.capability.key,
+      title: candidate.capability.name,
+    });
+    expect(state.canSave.value).toBe(false);
+    await state.save();
+    expect(api.save).not.toHaveBeenCalled();
+    state.chooseCapability({ ref: "available", title: "Доступно" });
+    expect(state.candidate.value?.capability.key).toBe("available");
+  });
   it("catalog получает Agent version, а не SystemAssistant heartbeat version", async () => {
     const state = await setup();
     await select(state);
