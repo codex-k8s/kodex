@@ -414,7 +414,10 @@ func TestModelProviderCatalogComponent(t *testing.T) {
 // TestAlternativeProviderAccountLaunchComponent checks ordered automatic fallback, explicit selection and native continuity across accounts and models.
 // TestAlternativeProviderAccountLaunchComponent проверяет порядок резервов, явный выбор и сохранение сессии при смене аккаунта и модели.
 func TestAlternativeProviderAccountLaunchComponent(t *testing.T) {
-	for _, scenario := range []string{"continuity", "revoke-account-before-claim", "revoke-launch-before-claim"} {
+	for _, scenario := range []string{
+		"continuity", "revoke-account-before-claim", "revoke-launch-before-claim",
+		"personal-before-claim", "fixed-remove-account", "fixed-remove-manual", "disable-profile", "revoke-after-eviction",
+	} {
 		t.Run(scenario, func(t *testing.T) { testAlternativeProviderAccountLaunch(t, scenario) })
 	}
 }
@@ -595,7 +598,12 @@ SET enabled=$2,state=CASE WHEN $2 THEN 'AUTHORIZED' ELSE 'DISABLED' END WHERE re
 		var queued *entity.Run
 		viewer := owner
 		switch scenario {
-		case "revoke-account-before-claim":
+		case "revoke-after-eviction":
+			testEvictedModelChoiceRevocation(t, &workflowRecoveryRegression{t: t, ctx: ctx, pool: pool,
+				repository: repository, service: service, owner: owner, worker: worker, projectRef: project.Project.Ref},
+				agent.Ref, choice, secondaryRef)
+			return
+		case "revoke-account-before-claim", "personal-before-claim", "fixed-remove-account", "fixed-remove-manual", "disable-profile":
 			initial, err := manual("start-on-primary", available.ModelChoices[0].Ref)
 			if err != nil || initial.Run == nil {
 				t.Fatal("launch primary model", err)
@@ -613,14 +621,39 @@ SET enabled=$2,state=CASE WHEN $2 THEN 'AUTHORIZED' ELSE 'DISABLED' END WHERE re
 				t.Fatal("accept account switch", err)
 			}
 			queued = continued.Run
-			account, err := service.GetProviderAccount(ctx, owner, secondaryRef)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := service.Execute(ctx, command.Command{Kind: command.RevokeProviderAccount, Principal: owner,
-				Mutation: value.Mutation{IdempotencyKey: "revoke-pinned-account", ExpectedVersion: &account.Version},
-				Payload:  command.ProviderAccountInput{AccountRef: secondaryRef}}); err != nil {
-				t.Fatal("revoke selected account", err)
+			switch scenario {
+			case "personal-before-claim", "fixed-remove-account", "fixed-remove-manual":
+				config := command.AgentRuntimeConfigurationInput{
+					AgentRef: agent.Ref, RuntimeProfileRef: primaryProfile, Model: first.Models[0].ID, ProviderPolicyMode: "FIXED",
+				}
+				switch scenario {
+				case "personal-before-claim":
+					config.ProviderPolicyMode = "PERSONAL"
+				case "fixed-remove-account":
+					primaryCandidate.SelectionMode = ""
+					config.ProviderAccounts = []entity.ProviderAccountCandidate{primaryCandidate}
+				case "fixed-remove-manual":
+					config.ProviderAccounts = []entity.ProviderAccountCandidate{primaryCandidate, secondary}
+				}
+				if _, err := service.Execute(ctx, command.Command{Kind: command.PublishAgentRuntimeConfig, Principal: owner,
+					Mutation: value.Mutation{IdempotencyKey: "replace-policy", ExpectedVersion: &published.RuntimeConfiguration.AgentVersion},
+					Payload:  config}); err != nil {
+					t.Fatal("replace policy before claim", err)
+				}
+			case "disable-profile":
+				if result, err := pool.Exec(ctx, "UPDATE control_plane.runtime_profiles SET enabled=false WHERE stable_key=$1 AND enabled", manualOnly.RuntimeProfileRef); err != nil || result.RowsAffected() != 1 {
+					t.Fatal("disable selected runtime profile", err)
+				}
+			case "revoke-account-before-claim":
+				account, err := service.GetProviderAccount(ctx, owner, secondaryRef)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := service.Execute(ctx, command.Command{Kind: command.RevokeProviderAccount, Principal: owner,
+					Mutation: value.Mutation{IdempotencyKey: "revoke-pinned-account", ExpectedVersion: &account.Version},
+					Payload:  command.ProviderAccountInput{AccountRef: secondaryRef}}); err != nil {
+					t.Fatal("revoke selected account", err)
+				}
 			}
 		case "revoke-launch-before-claim":
 			access := entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Project.Ref}
@@ -786,5 +819,102 @@ WHERE run.ref = $1`, queued.Ref, state, secondaryRef).Scan(&matches); err != nil
 	setEnabled(primaryRef, false)
 	if failed, err := launch("missing-provider-route"); !errors.Is(err, errs.ErrConflict) || failed.Run != nil {
 		t.Fatalf("unavailable routes allowed a launch: %+v, %v", failed.Run, err)
+	}
+}
+
+// testEvictedModelChoiceRevocation keeps the open decision and exact write receipt intact
+// after eviction. Only the replacement lease may be refused once the external write settles.
+// testEvictedModelChoiceRevocation сохраняет открытое решение и точную квитанцию записи
+// после вытеснения. Только после завершения записи допустим отказ в повторной аренде.
+func testEvictedModelChoiceRevocation(t *testing.T, f *workflowRecoveryRegression, agentRef, choice, accountRef string) {
+	t.Helper()
+	ctx, service := f.ctx, f.service
+	gateway := resolvedTestPrincipal(t, ctx, f.repository, platformrepo.ProofPrincipalInput{
+		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation",
+		CallerWorkload: "integration-gateway", Operation: "platform.runtime.integrations.claim",
+	}, "integration-gateway")
+	connection := f.execute(command.CreateConnection, "connection", nil, command.ConnectionInput{
+		DefinitionKey: "synthetic", Name: "Model approval", PublicConfiguration: map[string]any{"journal": "model"},
+	}).Connection
+	var version int64
+	if err := f.pool.QueryRow(ctx, bootstrapComponentConnectIntegrationQuery, connection.Ref).Scan(&version); err != nil {
+		t.Fatal("connect model journal", err)
+	}
+	const capability = "synthetic.journal.write"
+	f.execute(command.ChangeIntegrationGrant, "grant", &version, command.IntegrationGrantInput{
+		ConnectionRef: connection.Ref, CapabilityKey: capability, AgentRef: agentRef, Enabled: true, ApprovalPolicy: "HUMAN_EACH_EFFECT",
+	})
+	run := f.execute(command.LaunchRun, "launch", nil, command.LaunchRunInput{
+		ProjectRef: f.projectRef, Task: "Write once.", Target: entity.RunTarget{Type: "AGENT", Ref: agentRef}, ModelChoiceRef: choice,
+	}).Run
+	lease := claimComponentExecution(t, ctx, service, f.worker, run.Ref, "selected-before-eviction")
+	if stringMap(lease, "providerAccountRef") != accountRef {
+		t.Fatal("wrong account before eviction")
+	}
+	invocation, err := service.ResolveIntegrationInvocation(ctx, f.worker, map[string]string{
+		"run_ref": run.Ref, "node_ref": stringMap(lease, "nodeRef"), "connection_ref": connection.Ref,
+		"capability_key": capability, "idempotency_key": "selected-model-write",
+	}, map[string]any{"action": "UPDATE", "expected_sequence": 1, "value": "updated"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.execute(command.CompleteExecution, "evict", nil, gateInterruptionFixture(lease, "i18n:RUNTIME_ENVIRONMENT_EVICTED"))
+	account, err := service.GetProviderAccount(ctx, f.owner, accountRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.execute(command.RevokeProviderAccount, "revoke", &account.Version, command.ProviderAccountInput{AccountRef: accountRef})
+	ref := stringMap(invocation, "invocationRef")
+	assertWaiting := func(state string) {
+		t.Helper()
+		if len(f.claims("wait-"+state)) != 0 {
+			t.Fatal("replacement lease issued before the receipt")
+		}
+		pending, err := service.GetIntegrationInvocation(ctx, f.worker, ref)
+		if err != nil || stringMap(pending, "state") != state {
+			t.Fatalf("lost pending effect: want=%s error=%v", state, err)
+		}
+	}
+	assertWaiting("WAITING_APPROVAL")
+	gate, err := service.GetOwnerGate(ctx, f.owner, stringMap(invocation, "gateRef"))
+	if err != nil || gate.State != "OPEN" {
+		t.Fatal("lost approval", err)
+	}
+	f.execute(command.ResolveOwnerGate, "approve", &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"})
+	assertWaiting("READY")
+	work, err := service.ClaimIntegrationInvocations(ctx, gateway, "selected-model-gateway", 1)
+	if err != nil || len(work) != 1 || stringMap(work[0], "invocationRef") != ref {
+		t.Fatal("approved write was not claimed", err)
+	}
+	assertWaiting("RUNNING")
+	summary := string(asJSON(map[string]any{"journal": "model", "effect_key": stringMap(work[0], "effectKey"), "sequence": 2, "value": "updated", "count": 1}))
+	if _, err := service.Execute(ctx, command.Command{Kind: command.CompleteIntegrationInvocation, Principal: gateway,
+		Mutation: value.Mutation{IdempotencyKey: "write-receipt"}, Payload: command.IntegrationInvocationInput{
+			InvocationRef: ref, LeaseRef: stringMap(work[0], "leaseRef"), Fence: stringMap(work[0], "fence"),
+			Generation: runtimeRevisionMapInt64(work[0], "generation"), Success: true, ResultSummary: summary,
+			EffectKey: stringMap(work[0], "effectKey"), InputDigest: stringMap(work[0], "inputDigest"),
+			ProviderEffectRef: "synthetic-journal:model", ResponseDigest: workflowResultSHA([]byte(summary)),
+		}}); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := service.GetIntegrationInvocation(ctx, f.worker, ref)
+	if err != nil || stringMap(receipt, "effectReceiptRef") == "" {
+		t.Fatal("missing write receipt", err)
+	}
+	for _, key := range []string{"resume", "resume-again"} {
+		if len(f.claims(key)) != 0 {
+			t.Fatal("revoked model was reissued")
+		}
+		stored, err := service.GetRun(ctx, f.owner, run.Ref)
+		if err != nil || stored.State != "FAILED" || stored.SafeErrorCode != runtimeInputInvalidCode {
+			t.Fatal("requeued turn did not close", err)
+		}
+		if more, err := service.ClaimIntegrationInvocations(ctx, gateway, "selected-model-replay", 1); err != nil || len(more) != 0 {
+			t.Fatal("previous action was reissued", err)
+		}
+		readback, err := service.GetIntegrationInvocation(ctx, f.worker, ref)
+		if err != nil || stringMap(readback, "state") != "SUCCEEDED" || stringMap(readback, "effectReceiptRef") != stringMap(receipt, "effectReceiptRef") {
+			t.Fatal("lost terminal receipt", err)
+		}
 	}
 }
