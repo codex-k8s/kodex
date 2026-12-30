@@ -463,6 +463,7 @@ func toolCapabilityMatches(tool, capability string, integration, configurationAs
 // и Secret descriptors являются внутренними candidate data, не источниками permission или secret
 // values; до claim output выполняются свежие eligibility и materialization.
 type claimableExecution struct {
+	scannerPosition                    scannerClaimPosition
 	schedulingFits, schedulingPossible bool
 	preparationFits, schedulingBlocked bool
 	schedulingSummary                  string
@@ -623,18 +624,12 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 	if payload.SchedulingCapacity != nil {
 		queryLimit = 16
 	}
-	// Prefer text for one poll after a refusal. Every other poll retains the original order
-	// so a constant stream of text cannot prevent recovery of older file executions.
-	// После отказа даём приоритет тексту на один опрос. Через опрос возвращаем прежний порядок,
-	// чтобы непрерывный поток текста не мешал возобновлению прежних заданий с файлами.
-	var preferredCapabilities []string
-	if repository.preferTextClaim != nil && repository.preferTextClaim.Swap(false) {
-		preferredCapabilities = runtimeTextCapabilities()
-	}
-	scannerUnavailable := false
+	previous, after := repository.scannerClaimStart(ctx, scope.organizationID, payload.SchedulingCapacity != nil)
+	scannerUnavailable := after.nodeID != ""
 	rows, err := tx.Query(ctx, queryRuntimeClaimExecutionSelectClaimableAgentExecutions,
 		scope.organizationID, queryLimit, repository.roleImages.RoleRuntimeContractRevision,
-		repository.roleImages.RoleRuntimeContractSHA256, repository.roleImages.WorkspaceStorageProfile, capacityJSON, repository.roleImages.DefaultImageDigest, preferredCapabilities)
+		repository.roleImages.RoleRuntimeContractSHA256, repository.roleImages.WorkspaceStorageProfile, capacityJSON, repository.roleImages.DefaultImageDigest,
+		after.nodeID, after.through, after.priority, after.fitTime, after.ordinary, after.createdAt)
 	if err != nil {
 		return commandOutcome{}, fmt.Errorf("select claimable executions: %v: %w", err, errs.ErrUnavailable)
 	}
@@ -674,7 +669,9 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			&candidate.rawEnvironmentValues, &candidate.rawSecretProjections, &candidate.rawEnvironmentTools,
 			&candidate.managedWorkspace, &candidate.rawResourcePolicy, &candidate.rawVolumePolicy, &candidate.rawNetworkPolicy, &candidate.rawKubernetesAccessProfile,
 			&candidate.resourcesDigest, &candidate.volumesDigest, &candidate.networkDigest, &candidate.rbacDigest,
-			&candidate.schedulingFits, &candidate.schedulingPossible, &candidate.schedulingSummary, &candidate.preparationFits, &candidate.schedulingBlocked, &candidate.workMessagePump); err != nil {
+			&candidate.schedulingFits, &candidate.schedulingPossible, &candidate.schedulingSummary, &candidate.preparationFits, &candidate.schedulingBlocked, &candidate.workMessagePump,
+			&candidate.scannerPosition.priority, &candidate.scannerPosition.fitTime, &candidate.scannerPosition.ordinary,
+			&candidate.scannerPosition.createdAt, &candidate.scannerPosition.through); err != nil {
 			return commandOutcome{}, fmt.Errorf("scan claimable execution: %v: %w", err, errs.ErrUnavailable)
 		}
 		claimable = append(claimable, candidate)
@@ -716,10 +713,12 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		}
 	}
 	claimedRoots := make(map[string]string)
+	inspected := 0
 	for _, candidate := range claimable {
 		if len(items) >= int(payload.Limit) || prepared != nil {
 			break
 		}
+		inspected++
 		if failedRoots[candidate.rootRunID] {
 			continue
 		}
@@ -1511,9 +1510,6 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			return commandOutcome{}, errs.ErrUnavailable
 		}
 		if errors.Is(candidateErr, errs.ErrArtifactScannerUnavailable) {
-			if !scannerUnavailable && preferredCapabilities == nil && repository.preferTextClaim != nil {
-				repository.preferTextClaim.Store(true)
-			}
 			scannerUnavailable = true
 			continue
 		}
@@ -1568,6 +1564,24 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		}).Scan(&result.PreviousImagePreparationRetired); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}
+	}
+	// Advance past inspected rows only. A shorter exhausted page wraps, and a concurrent poll
+	// cannot move a newer search position backwards. All claims still require the owner transaction.
+	// Продвигаемся только за рассмотренные строки. Исчерпанная короткая страница завершает проход.
+	// Параллельный опрос не сдвигает новую позицию назад. Все выдачи требуют транзакции владельца.
+	if repository.scannerClaim != nil {
+		var next *scannerClaimPosition
+		if scannerUnavailable && inspected > 0 && (inspected < len(claimable) || inspected == int(queryLimit)) {
+			last := &claimable[inspected-1]
+			position := last.scannerPosition
+			position.organizationID, position.nodeID = scope.organizationID, last.nodeID
+			position.withCapacity = payload.SchedulingCapacity != nil
+			if after.nodeID == "" {
+				position.through = nil
+			}
+			next = &position
+		}
+		repository.scannerClaim.CompareAndSwap(previous, next)
 	}
 	return commandOutcome{result: result, projectID: firstProjectID, projectRef: firstProjectRef, resourceKind: "RUNTIME_CLAIM",
 		resourceRef: firstRunRef, summary: "i18n:RUNTIME_WORK_CLAIMS_MATERIALIZED",

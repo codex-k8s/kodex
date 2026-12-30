@@ -4,14 +4,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
 
@@ -37,6 +40,7 @@ func (stream scannerOutageStream) Finish() error {
 // TestRuntimeScannerAdmissionComponent имитирует сбои сканера в очереди, активном ходе и при продолжении.
 // В изолированной PostgreSQL владелец сохраняет кандидата и публикует его результат ровно один раз.
 func TestRuntimeScannerAdmissionComponent(t *testing.T) {
+	t.Run("text_after_blocked_pages", testScannerClaimPages)
 	ctx := t.Context()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
 	defer pool.Close()
@@ -95,11 +99,12 @@ func TestRuntimeScannerAdmissionComponent(t *testing.T) {
 	if result := completeClaimedExecution(t, ctx, service, worker, lease, "scanner-simple", false); result.Run.State != "SUCCEEDED" {
 		t.Fatal("text execution failed during scanner outage")
 	}
+	empty("finish-pass")
 	empty("blocked")
-	configureComponentArtifactScanner(t, repository)
 	firstText := execute(command.LaunchRun, owner, "hinted", nil, safe).Run
 	firstLease := claimComponentExecution(t, ctx, service, worker, firstText.Ref, "scanner-hinted")
 	completeClaimedExecution(t, ctx, service, worker, firstLease, "scanner-hinted", false)
+	configureComponentArtifactScanner(t, repository)
 	secondText := execute(command.LaunchRun, owner, "restored", nil, safe).Run
 	lease = claimComponentExecution(t, ctx, service, worker, pending.Ref, "scanner-pending")
 	offline()
@@ -155,4 +160,130 @@ func TestRuntimeScannerAdmissionComponent(t *testing.T) {
 	download.Reader.Close()
 	completeClaimedExecution(t, ctx, service, worker, lease, "scanner-consumer", false)
 	empty("final")
+}
+
+// testScannerClaimPages queues the same file-enabled agent under two principals in separate sessions.
+// Only the second principal lacks file authority. Each text turn must pass despite older blocked pages.
+// testScannerClaimPages ставит одного сотрудника с файлами в очередь от двух инициаторов в разных сессиях.
+// Только у второго нет прав на файлы. Каждый текстовый ход должен пройти за предыдущими заблокированными страницами.
+func testScannerClaimPages(t *testing.T) {
+	ctx := t.Context()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	repository, service, owner, worker, _ := newReadyAssistantComponentService(t, ctx, pool)
+	execute := newComponentCommandExecutor(t, ctx, service, "pages-")
+	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Scanner pages", Language: "ru"}).Project
+	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "scanner-pages", "Queue")
+	execute(command.ChangeAgentCapability, owner, "files", &agent.Version, command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true})
+	identity := platformrepo.ProofPrincipalInput{ExternalActorID: "20000000-0000-4000-8000-000000006421", ExternalTenantID: "20000000-0000-4000-8000-000000000002", ExternalDisplayName: "scanner-pages-actor", CallerWorkload: "control-api-gateway", Operation: "platform.runs.launch"}
+	if _, err := repository.ResolveProofAuthority(ctx, identity); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("unbound actor: %v", err)
+	}
+	subjects, _, err := service.ListAccessSubjects(ctx, owner, query.Filter{Query: identity.ExternalDisplayName}, "USER")
+	if err != nil || len(subjects) != 1 {
+		t.Fatalf("actor registration: %v", err)
+	}
+	previewAuthorityGrant(t, ctx, service, owner, "scanner-pages-text", subjects[0].Ref, []string{"project.view", "agent.view", "agent.launch", "run.view"}, entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref})
+	actor := resolvedTestPrincipal(t, ctx, repository, identity, "control-api-gateway")
+	input := command.LaunchRunInput{ProjectRef: project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, Task: "Напиши слово"}
+	var blocked, text []string
+	for page := range 4 {
+		configureComponentArtifactScanner(t, repository)
+		for range 16 {
+			blocked = append(blocked, execute(command.LaunchRun, owner, fmt.Sprintf("file-%d", len(blocked)), nil, input).Run.Ref)
+		}
+		if err := repository.ConfigureArtifactScanner(componentArtifactScanner{readyErr: errs.ErrUnavailable}); err != nil {
+			t.Fatal(err)
+		}
+		text = append(text, execute(command.LaunchRun, actor, fmt.Sprintf("text-%d", page), nil, input).Run.Ref)
+	}
+	claim := func(key string) []map[string]any {
+		t.Helper()
+		capacity := &command.RuntimeSchedulingCapacity{ObservedAt: time.Now(), Overhead: command.RuntimeNodeCapacity{CPU: 50, Memory: 128 << 20, Pods: 1}, Nodes: []command.RuntimeNodeCapacity{{CPU: 8000, Memory: 16 << 30, Ephemeral: 20 << 30, Pods: 50, TotalCPU: 8000, TotalMemory: 16 << 30, TotalEphemeral: 20 << 30, TotalPods: 50}}}
+		return execute(command.ClaimExecution, worker, key, nil, command.LeaseInput{WorkloadInstance: "runtime-test", Limit: 1, SchedulingCapacity: capacity}).RuntimeItems
+	}
+	completed := 0
+	for poll := range 12 {
+		items := claim(fmt.Sprintf("poll-%d", poll))
+		if len(items) == 0 {
+			continue
+		}
+		if len(items) != 1 || stringMap(items[0], "runRef") != text[completed] {
+			t.Fatal("wrong execution during scanner outage")
+		}
+		if capabilities, ok := items[0]["capabilities"].([]string); !ok || contains(capabilities, runtimecontract.ArtifactCapability) {
+			t.Fatal("text turn gained file authority")
+		}
+		t.Logf("text after %d blocked tasks claimed on poll %d", 16*(completed+1), poll+1)
+		if result := completeClaimedExecution(t, ctx, service, worker, items[0], fmt.Sprintf("pages-text-%d", completed), false); result.Run.State != "SUCCEEDED" {
+			t.Fatal("text did not complete")
+		}
+		completed++
+		if completed == len(text) {
+			break
+		}
+	}
+	if completed != len(text) {
+		t.Fatalf("text starved behind %d blocked tasks after 12 polls", 16*(completed+1))
+	}
+	// A direct run starts its process immediately. Only the execution node waits for a lease.
+	// У прямого запуска процесс стартует сразу. В очереди аренды находится узел исполнения.
+	for _, ref := range blocked {
+		run, graph, err := service.GetRunGraph(ctx, owner, ref)
+		if err != nil || run.State != "RUNNING" {
+			t.Fatalf("blocked run changed: %v", err)
+		}
+		executions := 0
+		for _, node := range graph.Nodes {
+			if node.Type == "AGENT_EXECUTION" {
+				executions++
+				if node.State != "QUEUED" {
+					t.Fatalf("blocked execution left queue: %s", node.State)
+				}
+			}
+		}
+		if executions != 1 {
+			t.Fatal("blocked execution missing or duplicated")
+		}
+	}
+	// A queued text turn must stop qualifying immediately if its actor gains file access.
+	// После выдачи прав на файлы уже поставленный в очередь текст теряет исключение.
+	late := execute(command.LaunchRun, actor, "late-text", nil, input).Run
+	grant := previewAuthorityGrant(t, ctx, service, owner, "scanner-pages-extended", subjects[0].Ref,
+		[]string{"artifact.view", "artifact.download", "artifact.upload", "artifact.bind"},
+		entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref})
+	for poll := range 5 {
+		if len(claim(fmt.Sprintf("extended-%d", poll))) != 0 {
+			t.Fatal("claim reused stale text-only permissions")
+		}
+	}
+	execute(command.RevokeAccessBinding, owner, "remove-files", &grant.Version, command.AccessBindingInput{BindingRef: grant.Ref})
+	var resumed []map[string]any
+	for poll := range 5 {
+		resumed = claim(fmt.Sprintf("limited-%d", poll))
+		if len(resumed) != 0 {
+			break
+		}
+	}
+	if len(resumed) != 1 || stringMap(resumed[0], "runRef") != late.Ref || contains(runtimeRevisionStringSlice(resumed[0]["capabilities"]), runtimecontract.ArtifactCapability) {
+		t.Fatal("next pass did not recheck narrowed permissions")
+	}
+	completeClaimedExecution(t, ctx, service, worker, resumed[0], "pages-late", false)
+	if len(claim("blocked-head")) != 0 {
+		t.Fatal("blocked head unexpectedly claimed")
+	}
+	configureComponentArtifactScanner(t, repository)
+	items := claim("restored")
+	if len(items) != 1 || stringMap(items[0], "runRef") != blocked[0] {
+		t.Fatal("recovery skipped oldest execution")
+	}
+	if !contains(runtimeRevisionStringSlice(items[0]["capabilities"]), runtimecontract.ArtifactCapability) {
+		t.Fatal("recovered execution lost file authority")
+	}
+	completeClaimedExecution(t, ctx, service, worker, items[0], "pages-restored", false)
+	next := claim("next")
+	if len(next) != 1 || stringMap(next[0], "runRef") != blocked[1] {
+		t.Fatal("second poll duplicated or skipped a recovered execution")
+	}
+	completeClaimedExecution(t, ctx, service, worker, next[0], "pages-next", false)
 }

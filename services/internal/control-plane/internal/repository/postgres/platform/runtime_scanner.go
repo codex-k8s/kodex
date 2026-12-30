@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
@@ -131,4 +132,33 @@ func runtimeToolNeedsScanner(tool string) bool {
 	default:
 		return true
 	}
+}
+
+// scannerClaimPosition records the last inspected scheduler key, never a permission decision.
+// The first continued poll bounds the pass by database time so new arrivals cannot delay wraparound.
+// scannerClaimPosition хранит последний рассмотренный ключ планировщика без решений о правах.
+// Первый повторный опрос ограничивает проход временем базы, чтобы приток задач не мешал возврату к началу.
+type scannerClaimPosition struct {
+	organizationID, nodeID string
+	withCapacity           bool
+	priority               []bool
+	fitTime, createdAt     time.Time
+	ordinary               bool
+	through                *time.Time
+}
+
+// scannerClaimStart continues only the same organization's scan with the same scheduling mode
+// after another failed readiness check. Recovery always restores the original queue immediately.
+// scannerClaimStart продолжает поиск в той же организации и режиме планирования только после повторного
+// отказа проверки готовности. Восстановление немедленно возвращает исходную очередь.
+func (repository *Repository) scannerClaimStart(ctx context.Context, organizationID string, withCapacity bool) (*scannerClaimPosition, scannerClaimPosition) {
+	if repository.scannerClaim == nil {
+		return nil, scannerClaimPosition{}
+	}
+	previous := repository.scannerClaim.Load()
+	if previous != nil && previous.organizationID == organizationID && previous.withCapacity == withCapacity &&
+		errors.Is(repository.requireArtifactScanner(ctx), errs.ErrArtifactScannerUnavailable) {
+		return previous, *previous
+	}
+	return previous, scannerClaimPosition{}
 }

@@ -85,9 +85,9 @@ type Repository struct {
 	kubernetesOperatorDigest        string
 	kubernetesCaptureSlots          chan struct{}
 	kubernetesCaptureSpool          *kubernetesCaptureSpoolDirectory
-	// preferTextClaim is shared by repository copies and changes queue order once, never eligibility.
-	// preferTextClaim используется копиями репозитория и однократно меняет лишь порядок выдачи.
-	preferTextClaim *atomic.Bool
+	// scannerClaim shares one bounded search position across copies. It never grants a lease or permission.
+	// scannerClaim хранит одну позицию поиска для копий репозитория. Она не предоставляет аренду или право.
+	scannerClaim *atomic.Pointer[scannerClaimPosition]
 }
 
 // ProviderCredentialConfig contains only immutable Kubernetes Secret identity, resource version
@@ -128,8 +128,8 @@ func New(pool *pgxpool.Pool, defaultRuntimeProvider, defaultRuntimeModel string,
 		return nil, errors.New("load shipped integration definitions")
 	}
 	return &Repository{
-		preferTextClaim: new(atomic.Bool),
-		pool:            pool, defaultRuntimeProvider: defaultRuntimeProvider, defaultRuntimeModel: defaultRuntimeModel,
+		scannerClaim: new(atomic.Pointer[scannerClaimPosition]),
+		pool:         pool, defaultRuntimeProvider: defaultRuntimeProvider, defaultRuntimeModel: defaultRuntimeModel,
 		objects: objects, integrationDefinitions: definitions, runtimeSecretNamespace: "kodex-runtime", runtimeSecretStagingNamespace: "kodex-secret-drafts", kubernetesCaptureSlots: make(chan struct{}, 1),
 	}, nil
 }

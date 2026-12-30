@@ -601,7 +601,9 @@ SELECT n.id::text,
              AND pending.execution_attempt=n.attempt AND pending.state='OPEN'
        ), false) AS probe_fits,
        coalesce(n.progress_summary = 'i18n:RUNTIME_WAITING_SCHEDULER', false),
-       r.work_message_pump
+       r.work_message_pump,
+       queue.priority, queue.fit_time, queue.ordinary, n.created_at,
+       COALESCE($9::timestamptz, statement_timestamp())
 FROM control_plane.run_nodes n
 JOIN control_plane.runs r ON r.id = n.run_id
 JOIN control_plane.runs root ON root.id = r.root_run_id
@@ -782,7 +784,29 @@ CROSS JOIN LATERAL (
         ) demand
     ) per_node
 ) scheduling
+-- Один ключ для обычной очереди и продолжения поиска при отказе сканера.
+-- false раньше true: открытая подготовка, доступные ресурсы, новое ожидание.
+CROSS JOIN LATERAL (
+    SELECT ARRAY[
+               NOT EXISTS (
+                   SELECT 1 FROM control_plane.runtime_image_preparations pending
+                   WHERE pending.organization_id=n.organization_id AND pending.node_id=n.id AND pending.state='OPEN'
+               ),
+               NOT scheduling.fits,
+               scheduling.fits OR n.progress_summary IS NOT DISTINCT FROM scheduling.summary
+           ] AS priority,
+           -- В ресурсном режиме новые диалоги помощника не оттесняют
+           -- ожидающий запуск, который уже помещается.
+           CASE WHEN $6::jsonb IS NOT NULL AND scheduling.fits THEN n.created_at
+                ELSE 'epoch'::timestamptz END AS fit_time,
+           a.system_key IS DISTINCT FROM 'system-assistant' AS ordinary
+) queue
 WHERE n.organization_id = $1::uuid
+  AND ($8::text = '' OR (
+      n.created_at <= COALESCE($9::timestamptz, statement_timestamp())
+      AND (queue.priority, queue.fit_time, queue.ordinary, n.created_at, n.id)
+        > ($10::boolean[], $11::timestamptz, $12::boolean, $13::timestamptz, NULLIF($8::text,'')::uuid)
+  ))
   AND (
       COALESCE((SELECT NOT enabled FROM control_plane.installation_maintenance WHERE singleton),false)
       OR EXISTS (
@@ -972,31 +996,6 @@ WHERE n.organization_id = $1::uuid
         AND earlier.type = 'AGENT_EXECUTION'
         AND earlier.state IN ('QUEUED', 'RUNNING', 'WAITING')
   )
-ORDER BY CASE WHEN EXISTS (
-           SELECT 1 FROM control_plane.runtime_image_preparations pending
-           WHERE pending.organization_id=n.organization_id AND pending.node_id=n.id AND pending.state='OPEN'
-         ) THEN 0 ELSE 1 END,
-         scheduling.fits DESC,
-         -- Подсказка только для порядка ограниченной выборки. Допуск повторно
-         -- вычисляется по фактическим полномочиям каждого кандидата в транзакции.
-         CASE WHEN $8::text[] IS NOT NULL THEN
-             CASE WHEN input_attachment_set.id IS NULL
-                    AND a.capabilities <@ $8::text[]
-                    AND runtime_environment.selected_tools = '[]'::jsonb
-                    AND runtime_environment.network_policy #>> '{web_access,mode}' = 'NONE'
-                    AND NOT EXISTS (
-                        SELECT 1 FROM control_plane.integration_grants g
-                        WHERE g.organization_id = r.organization_id AND g.target_kind = 'AGENT'
-                          AND g.target_ref = a.ref AND g.enabled
-                    ) THEN 0 ELSE 1 END
-         ELSE 0 END,
-         CASE WHEN NOT scheduling.fits AND n.progress_summary IS DISTINCT FROM scheduling.summary
-              THEN 0 ELSE 1 END,
-         -- В ресурсном режиме новые диалоги помощника не оттесняют
-         -- ожидающий запуск, который уже помещается. При равном времени
-         -- и без снимка сохраняется преимущество системного помощника.
-         CASE WHEN $6::jsonb IS NOT NULL AND scheduling.fits THEN n.created_at END,
-         CASE WHEN a.system_key = 'system-assistant' THEN 0 ELSE 1 END,
-         n.created_at, n.id
+ORDER BY queue.priority, queue.fit_time, queue.ordinary, n.created_at, n.id
 FOR UPDATE OF n SKIP LOCKED
 LIMIT $2;
