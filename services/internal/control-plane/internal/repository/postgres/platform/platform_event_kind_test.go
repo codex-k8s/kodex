@@ -130,6 +130,7 @@ func TestPlatformEventKindsMatchContract(t *testing.T) {
 		"PROJECT_METADATA_CHANGED":         "PROJECT",
 		"AGENT_CHANGED":                    "AGENT",
 		"AGENT_RUNTIME_CHANGED":            "AGENT",
+		"AGENT_INSTRUCTIONS_DRAFT_CHANGED": "AGENT",
 		"ARTIFACT_CHANGED":                 "ARTIFACT",
 		"INSTRUCTIONS_PUBLISHED":           "INSTRUCTIONS",
 		"WORKFLOW_CHANGED":                 "WORKFLOW",

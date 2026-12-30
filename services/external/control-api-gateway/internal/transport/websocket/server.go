@@ -948,7 +948,7 @@ func (multiplexer *sessionMultiplexer) applyPlatformSignalWithReaders(ctx contex
 	}
 	if err != nil {
 		if status.Code(err) == codes.PermissionDenied {
-			if signal.Kind == "PROVIDER_ACCOUNT" || projectMetadataChanged {
+			if signal.Kind == "PROVIDER_ACCOUNT" || projectMetadataChanged || eventName == generated.PlatformEventNameAgentInstructionsDraftChanged {
 				return multiplexer.synchronizePlatformWithFloor(ctx, refresh, signal.Sequence)
 			}
 			if signal.EventName == "RUN_CHANGED" && !refresh(ctx) {

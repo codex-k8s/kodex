@@ -51,7 +51,7 @@ func testInstructionBindingLifecycle(t *testing.T, ctx context.Context, r *Repos
 		if err != nil {
 			t.Fatal(err)
 		}
-		event := "AGENT_CHANGED"
+		event := "AGENT_INSTRUCTIONS_DRAFT_CHANGED"
 		if kind == command.PublishInstructions || kind == command.RollbackInstructions {
 			event = "INSTRUCTIONS_PUBLISHED"
 		}

@@ -2450,6 +2450,60 @@ describe("browser-session realtime multiplexer", () => {
     store.closeAll();
   });
 
+  it("принимает дельту черновика инструкций без перезагрузки каталогов", async () => {
+    const platform = usePlatformStore();
+    const reload = vi.spyOn(platform, "reloadPlatformState");
+    const store = useRealtimeStore();
+    store.openPlatform();
+    await flushProcessing();
+    const socket = socketAt(0);
+    socket.open();
+    const stream = {
+      requestRef: requestRef(socket),
+      streamKind: "PLATFORM",
+      streamRef: "PLATFORM",
+    };
+    socket.message({
+      ...stream,
+      type: "PLATFORM_READY",
+      cursor: 7,
+      availableKinds: ["AGENT"],
+    });
+    for (const cursor of [8, 8, 9]) {
+      socket.message({
+        ...stream,
+        type: "PLATFORM_SNAPSHOT",
+        mode: "DELTA",
+        kind: "AGENT",
+        eventName: "AGENT_INSTRUCTIONS_DRAFT_CHANGED",
+        cursor,
+        snapshot: {
+          catalog: {
+            agents: [{ ref: "agt_realtime01", version: cursor }],
+            page: {},
+          },
+          overview: {
+            overview: {
+              activeRuns: [],
+              pendingGates: [],
+              recentArtifacts: [],
+              pendingGateCount: 0,
+            },
+          },
+        },
+      });
+    }
+    await flushProcessing();
+    expect(store.platformSequence).toBe(9);
+    expect(Object.values(platform.agents)).toMatchObject([
+      { ref: "agt_realtime01", version: 9 },
+    ]);
+    expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(reload).not.toHaveBeenCalled();
+    store.closeAll();
+  });
+
   it("продвигает platform cursor для события вне выбранного проекта без HTTP readback", async () => {
     const platform = usePlatformStore();
     const reload = vi.spyOn(platform, "reloadPlatformState");

@@ -869,6 +869,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
           envelope.mode === "DELTA" &&
           (envelope.eventName === "AGENT_CHANGED" ||
             envelope.eventName === "AGENT_RUNTIME_CHANGED" ||
+            envelope.eventName === "AGENT_INSTRUCTIONS_DRAFT_CHANGED" ||
             envelope.eventName === "INSTRUCTIONS_PUBLISHED")
         )
           void useAssistantStore().invalidateProjectAssistantFromRealtime(

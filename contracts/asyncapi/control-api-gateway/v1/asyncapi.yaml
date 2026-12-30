@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: Kodex browser session stream
-  version: 3.2.0
+  version: 3.3.0
   description: |
     Один защищённый owner-scoped WebSocket обслуживает bounded platform
     snapshots и набор точных Run subscriptions одной browser session. Gateway
@@ -913,6 +913,7 @@ components:
           PROJECT_METADATA_CHANGED,
           AGENT_CHANGED,
           AGENT_RUNTIME_CHANGED,
+          AGENT_INSTRUCTIONS_DRAFT_CHANGED,
           ARTIFACT_CHANGED,
           INSTRUCTIONS_PUBLISHED,
           WORKFLOW_CHANGED,

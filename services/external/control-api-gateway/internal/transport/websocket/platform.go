@@ -23,10 +23,11 @@ const installationMaintenanceSignalKind = "INSTALLATION_MAINTENANCE"
 // platformEventNames is the closed event-name to resource-kind mapping for wake decoding; event payloads cannot invent a kind or authorize access to its resources.
 // platformEventNames — закрытая таблица event-name → resource-kind для разбора сигналов; payload события не может выдумать вид или разрешить доступ к ресурсам.
 var platformEventNames = map[string]string{
-	"PROJECT_CHANGED":                "PROJECT",
-	"PROJECT_METADATA_CHANGED":       "PROJECT",
-	"AGENT_CHANGED":                  "AGENT",
-	"AGENT_RUNTIME_CHANGED":          "AGENT",
+	"PROJECT_CHANGED":          "PROJECT",
+	"PROJECT_METADATA_CHANGED": "PROJECT",
+	"AGENT_CHANGED":            "AGENT",
+	"AGENT_RUNTIME_CHANGED":    "AGENT",
+	string(generated.PlatformEventNameAgentInstructionsDraftChanged): "AGENT",
 	"ARTIFACT_CHANGED":               "ARTIFACT",
 	"INSTRUCTIONS_PUBLISHED":         "INSTRUCTIONS",
 	"WORKFLOW_CHANGED":               "WORKFLOW",
@@ -103,6 +104,9 @@ func decodePlatformSignal(payload []byte, organizationRef string) (platformSigna
 		return platformSignal{}, false
 	}
 	if envelope.ProjectRef != "" && !safeRef.MatchString(envelope.ProjectRef) {
+		return platformSignal{}, false
+	}
+	if envelope.EventName == string(generated.PlatformEventNameAgentInstructionsDraftChanged) && envelope.ProjectRef == "" {
 		return platformSignal{}, false
 	}
 	if envelope.EventName == "PROJECT_METADATA_CHANGED" &&

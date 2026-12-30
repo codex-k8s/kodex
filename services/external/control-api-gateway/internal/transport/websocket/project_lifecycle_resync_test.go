@@ -2,6 +2,7 @@ package websockettransport
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/websocket/generated"
@@ -106,6 +107,94 @@ func TestProjectMetadataSignalRefreshesOnlyProjectCatalog(t *testing.T) {
 				delta.EventName == nil || *delta.EventName != generated.PlatformEventNameProjectMetadataChanged ||
 				refreshes != 0 || recorder.cursorReads != 0 {
 				t.Fatal("metadata wake expanded beyond the authorized project catalog delta")
+			}
+		})
+	}
+}
+
+// TestInstructionDraftSignalRequiresFreshEligibleAgentProjection validates the broker wake and distinguishes agent deltas from authority changes and failed scope checks.
+// TestInstructionDraftSignalRequiresFreshEligibleAgentProjection проверяет сигнал брокера и разделяет дельты каталога сотрудников, смену полномочий и отказы проверки области.
+func TestInstructionDraftSignalRequiresFreshEligibleAgentProjection(t *testing.T) {
+	var wake platformBusEnvelope
+	if err := json.Unmarshal(platformSignalBoundFixture(t, "fixture"), &wake); err != nil {
+		t.Fatal(err)
+	}
+	wake.EventName = string(generated.PlatformEventNameAgentInstructionsDraftChanged)
+	wake.OrganizationRef, wake.ProjectRef, wake.AggregateRef = "org_fixture01", "prj_fixture01", "agt_fixture01"
+	wake.Data.Kind, wake.Sequence = "AGENT", 8
+	decode := func(event platformBusEnvelope) (platformSignal, bool) {
+		payload, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decodePlatformSignal(payload, "org_fixture01")
+	}
+	for _, alter := range []func(*platformBusEnvelope){
+		func(w *platformBusEnvelope) { w.ProjectRef = "" },
+		func(w *platformBusEnvelope) { w.OrganizationRef = "org_other0001" },
+		func(w *platformBusEnvelope) { w.Data.Kind = "INSTRUCTIONS" },
+	} {
+		invalid := wake
+		alter(&invalid)
+		if _, ok := decode(invalid); ok {
+			t.Fatal("invalid draft scope or event kind accepted")
+		}
+	}
+	for _, scenario := range []string{"delta", "foreign", "denied", "gap", "agent", "membership"} {
+		t.Run(scenario, func(t *testing.T) {
+			event := wake
+			switch scenario {
+			case "foreign":
+				event.ProjectRef = "prj_other0001"
+			case "gap":
+				event.Sequence++
+			case "agent":
+				event.EventName = "AGENT_CHANGED"
+			case "membership":
+				event.EventName, event.Data.Kind = "MEMBERSHIP_CHANGED", "MEMBERSHIP"
+			}
+			signal, ok := decode(event)
+			if !ok {
+				t.Fatal("valid owner event rejected")
+			}
+			m, owner := platformWakeRaceFixture(t, event.Sequence)
+			reads, refreshes := 0, 0
+			read := func(_ context.Context, envelope generated.PlatformSnapshotEnvelope) (generated.PlatformSnapshotEnvelope, error) {
+				reads++
+				if envelope.ProjectRef == nil || *envelope.ProjectRef != m.projectRef || envelope.Kind != "AGENT" {
+					t.Fatal("unscoped draft projection")
+				}
+				if scenario == "denied" {
+					return generated.PlatformSnapshotEnvelope{}, status.Error(codes.PermissionDenied, "fixture")
+				}
+				return envelope, nil
+			}
+			refresh := func(context.Context) bool { refreshes++; return true }
+			for range 2 {
+				if !m.applyPlatformSignalWithReaders(t.Context(), signal, refresh, read) {
+					t.Fatal("draft signal processing failed")
+				}
+			}
+			frames := platformWakeRaceFrames(owner)
+			if len(frames) != 1 || m.platformCursor != event.Sequence {
+				t.Fatal("wake advanced more than once or lost its cursor")
+			}
+			switch scenario {
+			case "delta":
+				delta, ok := frames[0].(generated.PlatformSnapshotEnvelope)
+				if !ok || reads != 1 || refreshes != 0 || delta.Mode != generated.PlatformSnapshotModeDelta || delta.Cursor != event.Sequence || delta.EventName == nil || *delta.EventName != generated.PlatformEventNameAgentInstructionsDraftChanged {
+					t.Fatal("draft did not emit one authorized agent delta")
+				}
+			case "foreign":
+				cursor, ok := frames[0].(generated.PlatformCursorEnvelope)
+				if !ok || reads != 0 || refreshes != 0 || cursor.Cursor != event.Sequence {
+					t.Fatal("foreign draft exposed catalog data")
+				}
+			default:
+				resync, ok := frames[0].(generated.PlatformResyncEnvelope)
+				if !ok || refreshes != 1 || resync.Cursor != event.Sequence || resync.Reason != "AUTHORITATIVE_READ_REQUIRED" || scenario == "denied" && reads != 1 || scenario != "denied" && reads != 0 {
+					t.Fatal("eligibility change or gap bypassed full resync")
+				}
 			}
 		})
 	}
