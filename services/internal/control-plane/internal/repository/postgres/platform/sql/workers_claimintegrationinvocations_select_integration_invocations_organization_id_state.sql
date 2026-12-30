@@ -297,7 +297,9 @@ WHERE i.organization_id=$1::uuid
     AND ((c.definition_key='synthetic' AND i.operation='synthetic.journal.write')
       OR (c.definition_key='ssh-compose' AND i.operation='ssh.compose.deploy')
       OR (c.definition_key='gitlab' AND i.operation=i.capability_key AND i.generation<4
-        AND i.operation IN ('gitlab.issue.create','gitlab.merge_request.create'))
+        AND i.operation IN ('gitlab.issue.create','gitlab.merge_request.create','gitlab.git.push','gitlab.git.propose'))
+      OR (c.definition_key='github' AND i.operation=i.capability_key AND i.generation<4
+        AND i.operation IN ('github.git.push','github.git.propose'))
       OR (i.generation<4 AND i.operation=i.capability_key AND
         ((c.definition_key='jira-server-dc' AND i.operation IN ('jira.issue.create','jira.issue.comment.write','jira.issue.description.update'))
          OR (c.definition_key='confluence-server-dc' AND i.operation IN ('confluence.page.create','confluence.page.update')))))

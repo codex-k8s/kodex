@@ -183,7 +183,8 @@ func githubGitProposal(ctx context.Context, client *github.Client, r Request, c 
 	body := strings.TrimSpace(g.Body) + "\n\n" + marker
 	match := func(pr *github.PullRequest) (bool, bool) {
 		head, base := pr.GetHead(), pr.GetBase()
-		return strings.Contains(pr.GetBody(), marker), pr.GetNumber() > 0 && pr.GetUser().GetID() == identity.ID && pr.GetTitle() == g.Title && pr.GetBody() == body &&
+		return strings.Contains(pr.GetBody(), marker), pr.GetNumber() > 0 && pr.GetState() == "open" && pr.Draft != nil && !pr.GetDraft() &&
+			pr.GetUser().GetID() == identity.ID && pr.GetTitle() == g.Title && pr.GetBody() == body &&
 			head.GetRef() == g.Branch && head.GetSHA() == g.Head && base.GetRef() == g.BaseBranch && base.GetSHA() == g.Base &&
 			head.GetRepo().GetFullName() == owner+"/"+repo && base.GetRepo().GetFullName() == owner+"/"+repo &&
 			pr.GetHTMLURL() == "https://github.com/"+owner+"/"+repo+"/pull/"+strconv.Itoa(pr.GetNumber())
@@ -256,7 +257,8 @@ func (a *Adapter) gitLabGitProposal(ctx context.Context, r Request, c integratio
 	iid, _ := gitLabPermissionID(found, "iid")
 	link, _ := gitLabPermissionString(found, "web_url")
 	head, _ := gitLabPermissionString(found, "sha")
-	if iid < 1 || head != g.Head || link != strings.TrimSuffix(cfg["base_url"], "/")+"/"+cfg["project_path"]+"/-/merge_requests/"+strconv.FormatInt(iid, 10) ||
+	state, _ := gitLabPermissionString(found, "state")
+	if iid < 1 || state != "opened" || !gitLabPermissionBool(found, "draft", false) || head != g.Head || link != strings.TrimSuffix(cfg["base_url"], "/")+"/"+cfg["project_path"]+"/-/merge_requests/"+strconv.FormatInt(iid, 10) ||
 		!gitLabRecoveryMatches(found, m, input, body, marker, r.Operation) {
 		return Result{}, &UnknownOutcomeError{}
 	}

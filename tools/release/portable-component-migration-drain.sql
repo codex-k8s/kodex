@@ -38,7 +38,8 @@ SELECT jsonb_build_object('profile','PORTABLE_COMPONENT_DRAIN_V1','database',cur
           AND i.state='UNKNOWN_OUTCOME' AND i.generation=4 AND i.claimed_recovery_read_only
           AND i.operation=i.capability_key
           AND i.operation IN ('jira.issue.create','jira.issue.comment.write','jira.issue.description.update',
-            'confluence.page.create','confluence.page.update','gitlab.issue.create','gitlab.merge_request.create')
+            'confluence.page.create','confluence.page.update','gitlab.issue.create','gitlab.merge_request.create',
+            'github.git.push','github.git.propose','gitlab.git.push','gitlab.git.propose')
           AND i.claimed_workload='integration-gateway' AND i.effect_receipt_id IS NULL
           AND i.lease_ref IS NULL AND i.effect_fence_digest IS NULL
           AND i.lease_expires_at IS NULL AND i.workload_instance IS NULL))

@@ -174,6 +174,9 @@ func readWorkflowIntegrationResultTx(ctx context.Context, tx pgx.Tx, current sco
 	}
 	switch result.LineageFailure {
 	case "":
+		if workflowGitWrite(result.Operation) {
+			return result, "", nil
+		}
 		if normalized, valid := workflowGitHubProof(result); valid {
 			return normalized, "", nil
 		}
@@ -270,7 +273,7 @@ func workflowResultSubject(inputs []workflowResultDependency, key string) (entit
 			if (result.Kind == "REVIEW" || result.Kind == "QA") && result.Verdict != "PASS" {
 				return subject, false
 			}
-			if found && (subject.Repository != result.Repository || subject.Number != result.Number || subject.HeadSHA != result.HeadSHA) {
+			if found && (subject.TargetRef != result.TargetRef || subject.Repository != result.Repository || subject.Number != result.Number || subject.HeadSHA != result.HeadSHA) {
 				return subject, false
 			}
 			subject = result
@@ -348,7 +351,7 @@ func acceptWorkflowIntegrationResult(requirement entity.WorkflowResultRequiremen
 		Merged *bool  `json:"merged"`
 		SHA    string `json:"sha"`
 	}
-	if requirement.Kind != "INTEGRATION_RECEIPT" || !found || subject.Repository != requirement.Repository || proof.Operation != requirement.Operation || proof.Operation != "github.pull_request.merge" || !validInput || !validOutput || json.Unmarshal(proof.Input, &input) != nil || input.Number != subject.Number || input.SHA != subject.HeadSHA || json.Unmarshal([]byte(proof.Summary), &merge) != nil || merge.Merged == nil || !*merge.Merged || !workflowservice.CommitPattern.MatchString(merge.SHA) || proof.ProviderRef != "github-pull:"+strconv.FormatInt(subject.Number, 10) {
+	if requirement.Kind != "INTEGRATION_RECEIPT" || !found || subject.TargetRef != "" || subject.Repository != requirement.Repository || proof.Operation != requirement.Operation || proof.Operation != "github.pull_request.merge" || !validInput || !validOutput || json.Unmarshal(proof.Input, &input) != nil || input.Number != subject.Number || input.SHA != subject.HeadSHA || json.Unmarshal([]byte(proof.Summary), &merge) != nil || merge.Merged == nil || !*merge.Merged || !workflowservice.CommitPattern.MatchString(merge.SHA) || proof.ProviderRef != "github-pull:"+strconv.FormatInt(subject.Number, 10) {
 		return entity.WorkflowAcceptedResult{}, workflowMergeRequired
 	}
 	result.Number, result.HeadSHA = subject.Number, merge.SHA

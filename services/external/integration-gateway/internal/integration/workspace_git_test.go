@@ -176,9 +176,9 @@ func testWorkspaceGitCatalog(t *testing.T, provider, op string) {
 				t.Fatal("wrong body")
 			}
 			if gitlab {
-				proposalRow = map[string]any{"id": 5, "iid": 3, "title": "CSV", "sha": head, "web_url": "https://gitlab.example.test/group/project/-/merge_requests/3", "author": map[string]int{"id": 7}, "description": body["description"], "source_branch": body["source_branch"], "target_branch": body["target_branch"], "source_project_id": 1, "target_project_id": 1}
+				proposalRow = map[string]any{"id": 5, "iid": 3, "state": "opened", "draft": false, "title": "CSV", "sha": head, "web_url": "https://gitlab.example.test/group/project/-/merge_requests/3", "author": map[string]int{"id": 7}, "description": body["description"], "source_branch": body["source_branch"], "target_branch": body["target_branch"], "source_project_id": 1, "target_project_id": 1}
 			} else {
-				proposalRow = map[string]any{"number": 3, "title": "CSV", "body": body["body"], "html_url": "https://github.com/acme/repo/pull/3", "user": map[string]int{"id": 7}, "head": map[string]any{"ref": body["head"], "sha": head, "repo": repo}, "base": map[string]any{"ref": body["base"], "sha": base, "repo": repo}}
+				proposalRow = map[string]any{"number": 3, "state": "open", "draft": false, "title": "CSV", "body": body["body"], "html_url": "https://github.com/acme/repo/pull/3", "user": map[string]int{"id": 7}, "head": map[string]any{"ref": body["head"], "sha": head, "repo": repo}, "base": map[string]any{"ref": body["base"], "sha": base, "repo": repo}}
 			}
 			return nil, context.DeadlineExceeded
 		}
@@ -250,8 +250,15 @@ func testWorkspaceGitCatalog(t *testing.T, provider, op string) {
 	if err != nil || posts != 1 || got.Receipt.InputDigest != r.InputDigest || !strings.Contains(got.Summary, head) {
 		t.Fatalf("recovery: %v", err)
 	}
-	proposalRow["title"] = "changed"
-	if _, err := a.Recover(t.Context(), r); !IsUnknownOutcome(err) || posts != 1 {
-		t.Fatal("modified proposal accepted")
+	for _, mismatch := range []struct {
+		key   string
+		value any
+	}{{"state", "closed"}, {"draft", nil}, {"draft", true}, {"title", "changed"}} {
+		old := proposalRow[mismatch.key]
+		proposalRow[mismatch.key] = mismatch.value
+		if _, err := a.Recover(t.Context(), r); !IsUnknownOutcome(err) || posts != 1 {
+			t.Fatalf("invalid proposal accepted after changing %s", mismatch.key)
+		}
+		proposalRow[mismatch.key] = old
 	}
 }

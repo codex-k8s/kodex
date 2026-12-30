@@ -1583,7 +1583,7 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 		}
 	}
 	var workflowAdmission *workflowEffectAdmission
-	if risk == "WRITE" {
+	if risk == "WRITE" || risk == "SENSITIVE" && workflowGitWrite(capability.Operation) {
 		var rejoined map[string]any
 		workflowAdmission, rejoined, err = repository.admitWorkflowEffectTx(ctx, tx, scope, workflowRootID, input, definitionKey, capability.Operation, grantRef, grantVersion, definitionDigest, resourceScopeDigest, approvalPolicy, encodedScope, canonicalInput, semanticInput)
 		if err != nil {
