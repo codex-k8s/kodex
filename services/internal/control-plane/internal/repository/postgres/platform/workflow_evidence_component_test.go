@@ -334,7 +334,8 @@ func runWorkflowEvidenceNative(t *testing.T, mode string) {
 	run := f.execute(command.LaunchRun, "evidence-launch", nil, command.LaunchRunInput{ProjectRef: project.Ref, Task: "Проверить native REVIEW/QA evidence.", Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}}).Run
 	f.runRef = run.Ref
 	authorLease := fixture.claim(author.Ref)
-	pr, err := fixture.resolve(authorLease, "evidence-pr", "github.pull_request.create", map[string]any{"title": "Exact evidence PR", "body": "Native fixture, not external delivery", "head": "qa-evidence", "base": "main", "draft": false})
+	prInput := map[string]any{"title": "Exact evidence PR", "body": "Native fixture, not external delivery", "head": "qa-evidence", "base": "main", "draft": false}
+	pr, err := fixture.resolve(authorLease, "evidence-pr", "github.pull_request.create", prInput)
 	if err != nil {
 		t.Fatal("admit exact author PR", completionOutcomeClass(err))
 	}
@@ -555,7 +556,9 @@ func runWorkflowEvidenceNative(t *testing.T, mode string) {
 	if !found {
 		t.Fatal("business evidence history missing")
 	}
-	if mixed || issue || mode == "qa-changes-no-issue" {
+	if mode == "mixed-valid" {
+		fixture.reworkMixedResult(authorLease, lease, subjectArtifact, prInput, prReceipt, sha)
+	} else if mixed || issue || mode == "qa-changes-no-issue" {
 		if current.State != "RUNNING" && current.State != "WAITING_HUMAN" {
 			t.Fatal("negative QA did not reach canonical exception")
 		}
