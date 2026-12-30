@@ -6,6 +6,8 @@ export const packageFileMessages = {
     verifyIndex: "Проверить каталог",
     entry: "Пакет и версия",
     catalog: "Каталог из Git",
+    gitlabProjectRequired:
+      "Выберите подключение GitLab с доступом к одному проекту.",
     historicalCatalog: "Каталог на момент публикации",
     historicalHint:
       "Этот снимок доступен только для чтения. Чтобы установить другую версию, заново проверьте источник в отдельной конфигурации.",
@@ -53,6 +55,7 @@ export const packageFileMessages = {
     verifyIndex: "Verify catalog",
     entry: "Package and version",
     catalog: "Git catalog",
+    gitlabProjectRequired: "Choose a GitLab connection scoped to one project.",
     historicalCatalog: "Catalog at publication",
     historicalHint:
       "This snapshot is read-only. To install another version, verify the source again in a separate configuration.",

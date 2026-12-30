@@ -163,6 +163,26 @@ describe("проверка внешнего пакета до публикаци
       await state.run("configure");
       expect(read).toHaveBeenCalledOnce();
       expect(state.selectionIssue.value).toBe("gitSource.otherRepository");
+      const gitLab = {
+        ...item,
+        definitionKey: "gitlab",
+        publicConfiguration: {
+          scope_kind: "PROJECT",
+          project_path: "team/packages",
+        },
+      };
+      const group = {
+        ...gitLab,
+        publicConfiguration: { scope_kind: "GROUP", group_path: "team" },
+      };
+      expect(state.connectionOption(group).disabled).toBe(true);
+      state.selected.value = state.connectionOption(gitLab);
+      expect(state.selectionIssue.value).toBeUndefined();
+      read.mockResolvedValueOnce(group);
+      await state.run("configure");
+      expect(state.selectionIssue.value).toBe(
+        "packageFile.gitlabProjectRequired",
+      );
       expect(setItem).not.toHaveBeenCalled();
       expect(execute).not.toHaveBeenCalled();
     } finally {

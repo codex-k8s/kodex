@@ -12,8 +12,13 @@ export function gitSourceScope({
   definitionKey,
   publicConfiguration: config,
 }: Connection) {
-  if (definitionKey === "gitlab" && typeof config.project_path === "string")
-    return [config.project_path];
+  if (definitionKey === "gitlab") {
+    if (config.scope_kind && config.scope_kind !== "PROJECT")
+      return "packageFile.gitlabProjectRequired";
+    return typeof config.project_path === "string"
+      ? [config.project_path]
+      : undefined;
+  }
   if (definitionKey !== "github") return undefined;
   if (config.scope_kind) {
     if (config.scope_kind !== "SELECTED" || !config.service_identity) return [];
@@ -32,10 +37,11 @@ export function gitSourceScope({
 }
 
 export function gitSourceRestriction(
-  scope: readonly string[] | undefined,
+  scope: ReturnType<typeof gitSourceScope>,
   repository: string,
 ) {
   if (!scope) return undefined;
+  if (typeof scope === "string") return scope;
   if (!scope.length) return "gitSource.explicitScope";
   if (repository && !scope.includes(repository))
     return "gitSource.otherRepository";
