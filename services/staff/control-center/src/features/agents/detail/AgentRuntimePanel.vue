@@ -217,31 +217,41 @@ const selectedRuntimeOption = computed(() =>
     copy.value.runtime.unavailableSelection,
   ),
 );
+function sameRoute(left: RuntimeForm, right: RuntimeForm): boolean {
+  return (
+    left.runtimeProfileRef === right.runtimeProfileRef &&
+    left.model === right.model &&
+    left.providerPolicyMode === right.providerPolicyMode &&
+    left.providerAccounts.length === right.providerAccounts.length &&
+    left.providerAccounts.every(({ accountRef, weight }, index) => {
+      const account = right.providerAccounts[index];
+      return account?.accountRef === accountRef && account.weight === weight;
+    })
+  );
+}
+
 const runtimeDirty = computed(() => {
   const current = view.value?.configuration;
   if (!current) return false;
+  const accounts = current.providerPolicy.accountCandidates;
+  if (
+    !sameRoute(form, {
+      runtimeProfileRef: current.runtimeProfileRef,
+      model: current.model,
+      providerPolicyMode: current.providerPolicy.mode,
+      providerAccounts: accounts.filter((item) => !item.runtimeProfileRef),
+    })
+  )
+    return true;
+  if (form.providerPolicyMode !== "FIXED") return false;
+  const saved = savedAlternatives(accounts);
   return (
-    form.runtimeProfileRef !== current.runtimeProfileRef ||
-    form.model !== current.model ||
-    form.providerPolicyMode !== current.providerPolicy.mode ||
-    JSON.stringify(form.providerAccounts) !==
-      JSON.stringify(
-        runtimeCandidates(
-          current.providerPolicy.accountCandidates.filter(
-            (item) => !item.runtimeProfileRef,
-          ),
-        ),
-      ) ||
-    (form.providerPolicyMode === "FIXED" &&
-      (primarySelectable.value !==
-        (current.providerPolicy.accountCandidates[0]?.selectionMode ===
-          "BOTH") ||
-        JSON.stringify(
-          extras.value.map(({ form, mode }) => ({ form, mode })),
-        ) !==
-          JSON.stringify(
-            savedAlternatives(current.providerPolicy.accountCandidates),
-          )))
+    primarySelectable.value !== (accounts[0]?.selectionMode === "BOTH") ||
+    extras.value.length !== saved.length ||
+    extras.value.some(({ form, mode }, index) => {
+      const route = saved[index];
+      return !route || mode !== route.mode || !sameRoute(form, route.form);
+    })
   );
 });
 const catalogPinsChanged = computed(() => {

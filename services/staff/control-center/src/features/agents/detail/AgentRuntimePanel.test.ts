@@ -4,7 +4,7 @@ import {
   routeLocationKey,
   type RouteLocationNormalizedLoaded,
 } from "vue-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { captureSetupState } from "@/test-utils/setup-harness";
 import type { AgentRuntimeConfigurationView } from "@/shared/api/generated/openapi/types.gen";
 import {
@@ -51,6 +51,8 @@ interface State {
   form: RuntimeForm;
   modelSelection: Ref<ModelSelection | undefined>;
   catalogPinsChanged: Ref<boolean>;
+  runtimeDirty: Ref<boolean>;
+  extras: Ref<{ form: RuntimeForm; mode: "AUTO" | "BOTH" | "MANUAL" }[]>;
   overlayContent: Ref<string>;
   modelAvailable: Ref<boolean>;
   providerAccountEligibility: Ref<string>;
@@ -95,6 +97,41 @@ beforeEach(() => {
   api.loadRuntimeCatalog.mockResolvedValue([]);
 });
 describe("runtime editor: сохранение независимых черновиков", () => {
+  it("сверяет сохранённые модели по настройкам и порядку, без ложного черновика", async () => {
+    const current = runtimeView();
+    for (const model of ["flash", "fast"]) {
+      current.configuration.providerPolicy.accountCandidates.push({
+        accountRef: "account-one",
+        runtimeProfileRef: "profile-one",
+        model,
+        weight: 1,
+        selectionMode: "BOTH",
+        defaultReasoningEffort: "high",
+      });
+    }
+    api.loadAgentRuntime.mockResolvedValue(current);
+    const state = await panel();
+    expect(state.runtimeDirty.value).toBe(false);
+    const routes = state.extras.value;
+    routes.reverse();
+    expect(state.runtimeDirty.value).toBe(true);
+    routes.reverse();
+    expect(state.runtimeDirty.value).toBe(false);
+    const first = routes[0];
+    assert.isDefined(first);
+    first.mode = "MANUAL";
+    expect(state.runtimeDirty.value).toBe(true);
+    first.mode = "BOTH";
+    expect(state.runtimeDirty.value).toBe(false);
+    first.form.model = "other";
+    expect(state.runtimeDirty.value).toBe(true);
+    first.form.model = "flash";
+    expect(state.runtimeDirty.value).toBe(false);
+    first.form.providerAccounts = [{ weight: 1, accountRef: "account-one" }];
+    expect(state.runtimeDirty.value).toBe(false);
+    first.form.providerAccounts = [{ accountRef: "account-two", weight: 1 }];
+    expect(state.runtimeDirty.value).toBe(true);
+  });
   it.each(["BOTH", "MANUAL"] as const)(
     "не даёт редактору без роли администратора снять выбор %s",
     async (mode) => {
