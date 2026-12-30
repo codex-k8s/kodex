@@ -185,7 +185,15 @@ func (worker *sshComposeWorker) execute(ctx context.Context, claim *cp.Integrati
 	if !deploy {
 		deploymentBundle = nil
 	}
-	response, err := integration.RunSSHCompose(operation, snapshot.Target, projected.GetPrivateKey(), permit, deploymentBundle, renewal)
+	var response sshcompose.Response
+	if deploy && snapshot.Target.Protocol() == sshcompose.ApplicationProtocol {
+		if !worker.config.ApplicationReadEnabled || snapshot.Application == nil {
+			return integration.Result{}, sshcompose.ErrorInvalid
+		}
+		response, err = integration.RunApplicationSSH(operation, snapshot.Target, projected.GetPrivateKey(), permit, renewal, *snapshot.Application, worker.applicationReader(binding, snapshot))
+	} else {
+		response, err = integration.RunSSHCompose(operation, snapshot.Target, projected.GetPrivateKey(), permit, deploymentBundle, renewal)
+	}
 	return sshComposeResult(claim, snapshot, bundle, response, err)
 }
 

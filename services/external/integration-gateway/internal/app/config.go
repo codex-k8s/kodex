@@ -27,6 +27,7 @@ const (
 // loadConfig applies deployment environment overrides before validation; integration-specific policy remains in owner claims and adapters.
 // RU: loadConfig применяет переменные развёртывания до валидации; политика конкретной интеграции остаётся в owner claims и адаптерах.
 type Config struct {
+	ApplicationReadEnabled           bool          `env:"INTEGRATION_GATEWAY_APPLICATION_READ_ENABLED"`
 	SSHInvocationCapacity            uint32        `env:"INTEGRATION_GATEWAY_SSH_INVOCATION_CAPACITY"`
 	SecretBrokerTarget               string        `env:"INTEGRATION_GATEWAY_SECRET_BROKER_TARGET"`
 	SecretBrokerTLSServerName        string        `env:"INTEGRATION_GATEWAY_SECRET_BROKER_TLS_SERVER_NAME"`
@@ -83,6 +84,11 @@ func loadConfig() (Config, error) {
 	}
 	if err := config.validate(); err != nil {
 		return Config{}, err
+	}
+	if config.ApplicationReadEnabled {
+		if err := checkApplicationRegistry(config.RequestTimeout); err != nil {
+			return Config{}, err
+		}
 	}
 	return config, nil
 }

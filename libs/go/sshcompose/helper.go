@@ -22,8 +22,9 @@ import (
 // Request contains one signed owner permit and source bytes only for initial deploy.
 // Request содержит owner permit и source bytes только для начального deploy.
 type Request struct {
-	Permit SignedPermit `json:"permit"`
-	Bundle *Bundle      `json:"bundle,omitempty"`
+	Chunk  *ApplicationChunk `json:"chunk,omitempty"`
+	Permit SignedPermit      `json:"permit"`
+	Bundle *Bundle           `json:"bundle,omitempty"`
 }
 
 // Response exposes safe readiness or a deployment receipt without command output.
@@ -171,7 +172,7 @@ func (helper Helper) Serve(ctx context.Context, input io.ReadCloser, output io.W
 		return ErrorInvalid
 	}
 	permit, err := Verify(request.Permit, helper.OwnerKeys, time.Now())
-	if err != nil || permit.Target != helper.Target {
+	if err != nil || permit.Target != helper.Target || request.Chunk != nil {
 		return ErrorInvalid
 	}
 	if permit.Purpose == "STATUS" {
@@ -188,7 +189,7 @@ func (helper Helper) Serve(ctx context.Context, input io.ReadCloser, output io.W
 			receipt.State = "UNKNOWN_OUTCOME"
 			receipt.SafeErrorCode = "SSH_DEPLOYMENT_OUTCOME_UNKNOWN"
 		}
-		return json.NewEncoder(output).Encode(Response{Version: ProtocolVersion, TargetRef: helper.Target.Ref, Ready: true, Receipt: &receipt})
+		return json.NewEncoder(output).Encode(Response{Version: permit.Version, TargetRef: helper.Target.Ref, Ready: true, Receipt: &receipt})
 	}
 	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
 	ready := helper.Runner.Rootless(bounded)
@@ -200,19 +201,37 @@ func (helper Helper) Serve(ctx context.Context, input io.ReadCloser, output io.W
 		if request.Bundle != nil {
 			return ErrorInvalid
 		}
-		return json.NewEncoder(output).Encode(Response{Version: ProtocolVersion, TargetRef: helper.Target.Ref, Ready: true})
+		return json.NewEncoder(output).Encode(Response{Version: permit.Version, TargetRef: helper.Target.Ref, Ready: true})
 	}
 	journal, err := OpenJournal(filepath.Join(helper.RootDirectory, "journal"))
 	if err != nil {
 		return err
 	}
 	defer journal.Close()
-	if permit.Purpose != "DEPLOY" || request.Bundle == nil {
+	if permit.Purpose != "DEPLOY" || (request.Bundle != nil) != (permit.Version == ProtocolVersion) {
 		return ErrorInvalid
 	}
-	raw, manifest, err := request.Bundle.Canonical()
-	if err != nil || manifest.Image != helper.Target.RuntimeImage || Digest(raw) != permit.BundleSHA256 || request.Bundle.Repository != permit.Target.Repository || request.Bundle.MergedSHA != permit.MergedSHA || request.Bundle.TreeSHA != permit.TreeSHA {
-		return ErrorInvalid
+	var manifest Manifest
+	var transfer *applicationTransfer
+	var loader applicationLoader
+	if permit.Application != nil {
+		loader, _ = helper.Runner.(applicationLoader)
+		if loader == nil {
+			return ErrorInvalid
+		}
+		manifest = permit.Application.Service.manifest()
+		manifest.Image = permit.Application.LocalImage()
+		transfer, err = beginApplicationTransfer(helper.RootDirectory)
+		if err != nil {
+			return err
+		}
+		defer transfer.close()
+	} else {
+		var raw []byte
+		raw, manifest, err = request.Bundle.Canonical()
+		if err != nil || manifest.Image != helper.Target.RuntimeImage || Digest(raw) != permit.BundleSHA256 || request.Bundle.Repository != permit.Target.Repository || request.Bundle.MergedSHA != permit.MergedSHA || request.Bundle.TreeSHA != permit.TreeSHA {
+			return ErrorInvalid
+		}
 	}
 	receipt, fresh, err := journal.Reserve(permit, manifest.Image)
 	if err != nil {
@@ -222,7 +241,7 @@ func (helper Helper) Serve(ctx context.Context, input io.ReadCloser, output io.W
 		if receipt.State == "RESERVED" || receipt.State == "RUNNING" {
 			receipt.State = "UNKNOWN_OUTCOME"
 		}
-		return json.NewEncoder(output).Encode(Response{Version: ProtocolVersion, TargetRef: helper.Target.Ref, Ready: true, Receipt: &receipt})
+		return json.NewEncoder(output).Encode(Response{Version: permit.Version, TargetRef: helper.Target.Ref, Ready: true, Receipt: &receipt})
 	}
 	deployment, cancelDeployment := context.WithDeadline(ctx, time.Unix(permit.Deadline, 0))
 	defer cancelDeployment()
@@ -253,9 +272,16 @@ func (helper Helper) Serve(ctx context.Context, input io.ReadCloser, output io.W
 		defer close(controlsDone)
 		for scanner.Scan() {
 			var control Request
-			if Decode(scanner.Bytes(), &control, 16384) != nil || control.Bundle != nil {
+			if Decode(scanner.Bytes(), &control, 2*ApplicationChunkSize) != nil || control.Bundle != nil || deployment.Err() != nil {
 				cancelDeployment()
 				return
+			}
+			if control.Chunk != nil {
+				if control.Permit != (SignedPermit{}) || transfer.appendChunk(*control.Chunk) != nil {
+					cancelDeployment()
+					return
+				}
+				continue
 			}
 			renewal, verifyErr := Verify(control.Permit, helper.OwnerKeys, time.Now())
 			if verifyErr != nil || renewal.Target != helper.Target || renewal.InvocationRef != permit.InvocationRef {
@@ -277,23 +303,53 @@ func (helper Helper) Serve(ctx context.Context, input io.ReadCloser, output io.W
 		cancelDeployment()
 	}()
 	releaseDirectory := filepath.Join(helper.RootDirectory, "releases", permit.BundleSHA256)
-	if err = extractBundle(releaseDirectory, *request.Bundle); err == nil {
-		var compose []byte
-		compose, err = Compose(manifest, helper.Target, filepath.Join(releaseDirectory, "source"))
+	var compose []byte
+	var configDigest string
+	pull := "always"
+	if transfer != nil {
+		pull = "never"
+		releaseDirectory = filepath.Join(helper.RootDirectory, "releases", permit.Application.InputSHA256)
+		configDigest, err = transfer.prepare(deployment, *permit.Application)
 		if err == nil {
-			err = writeImmutable(filepath.Join(releaseDirectory, "compose.json"), compose, 0600)
+			err = privateDirectories(releaseDirectory)
 		}
+		if err == nil {
+			compose, err = applicationCompose(*permit.Application, helper.Target)
+		}
+	} else if err = extractBundle(releaseDirectory, *request.Bundle); err == nil {
+		compose, err = Compose(manifest, helper.Target, filepath.Join(releaseDirectory, "source"))
+	}
+	if err == nil {
+		err = writeImmutable(filepath.Join(releaseDirectory, "compose.json"), compose, 0600)
 	}
 	mutex.Lock()
 	if err == nil && deployment.Err() == nil {
+		receipt.ConfigDigest = configDigest
 		receipt, err = journal.Complete(receipt, "RUNNING", "", false)
 	}
 	mutex.Unlock()
 	started := false
+	if err == nil && deployment.Err() == nil && transfer != nil {
+		started = true
+		err = loader.LoadApplication(deployment, filepath.Join(transfer.directory, "image.tar"), manifest.Image, configDigest)
+	}
 	if err == nil && deployment.Err() == nil {
 		started = true
 		project := "kodex_" + Digest([]byte(helper.Target.ProjectRef + "\x00" + helper.Target.Ref))[:16]
-		err = helper.Runner.Run(deployment, []string{"docker", "compose", "--project-name", project, "--file", filepath.Join(releaseDirectory, "compose.json"), "up", "--no-build", "--pull", "always", "--detach", "--wait", "--wait-timeout", strconv.Itoa(int(MaximumLifetime.Seconds() - 5))})
+		err = helper.Runner.Run(deployment, []string{"docker", "compose", "--project-name", project, "--file", filepath.Join(releaseDirectory, "compose.json"), "up", "--no-build", "--pull", pull, "--detach", "--wait", "--wait-timeout", strconv.Itoa(int(MaximumLifetime.Seconds() - 5))})
+		if err == nil && transfer != nil {
+			reader, ok := helper.Runner.(BootEvidenceReader)
+			if !ok {
+				err = ErrorInvalid
+			} else {
+				evidence, readErr := reader.Evidence(deployment, project)
+				mutex.Lock()
+				if readErr != nil || !validCommittedContainer(helper.Target, helper.RootDirectory, receipt, evidence) {
+					err = ErrorInvalid
+				}
+				mutex.Unlock()
+			}
+		}
 	}
 	healthy := false
 	if err == nil && deployment.Err() == nil {
@@ -320,7 +376,7 @@ func (helper Helper) Serve(ctx context.Context, input io.ReadCloser, output io.W
 	state, code := "FAILED", "SSH_DEPLOYMENT_FAILED"
 	if err == nil && deployment.Err() == nil && healthy {
 		state, code = "SUCCEEDED", ""
-	} else if deployment.Err() != nil && started {
+	} else if started && (deployment.Err() != nil || transfer != nil) {
 		state, code = "UNKNOWN_OUTCOME", "SSH_DEPLOYMENT_OUTCOME_UNKNOWN"
 	} else if deployment.Err() != nil {
 		state, code = "CANCELLED", "SSH_DEPLOYMENT_CANCELLED"
@@ -334,7 +390,7 @@ func (helper Helper) Serve(ctx context.Context, input io.ReadCloser, output io.W
 	if completeErr != nil {
 		return completeErr
 	}
-	return json.NewEncoder(output).Encode(Response{Version: ProtocolVersion, TargetRef: helper.Target.Ref, Ready: true, Receipt: &final})
+	return json.NewEncoder(output).Encode(Response{Version: permit.Version, TargetRef: helper.Target.Ref, Ready: true, Receipt: &final})
 }
 
 // localHealth performs one bounded loopback HTTP probe without redirects or proxies.

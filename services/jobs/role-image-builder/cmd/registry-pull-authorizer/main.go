@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"log"
 	"net"
@@ -143,6 +144,15 @@ func decidePullAuthorizationForProfiles(
 	}
 	cn := certificate.Subject.CommonName
 	if profile, ok := profiles[cn]; ok {
+		if cn == "integration-gateway-application-read" && request.URL.Path != "/v2/" {
+			_, digest, ok := strings.Cut(request.URL.Path, "/sha256:")
+			if !ok || len(digest) != 64 || strings.ToLower(digest) != digest || request.URL.RawQuery != "" || request.URL.RawPath != "" {
+				return denyPullRequest("application_digest")
+			}
+			if _, err := hex.DecodeString(digest); err != nil {
+				return denyPullRequest("application_digest")
+			}
+		}
 		return decidePullProfileAuthorization(request, profile, registryHost)
 	}
 	if !authorizedNodePull(request, certificate, registryHost) {
@@ -161,10 +171,11 @@ func decidePullAuthorizationForProfiles(
 // обычные узлы используют отдельную проверку реквизитов с привязкой к сертификату.
 func pullProfiles() map[string]pullProfile {
 	return map[string]pullProfile{
-		"kodex-image-registry-pull-probe": {"/identity/probe-dockerconfig.json", []string{"kodex/control-plane"}},
-		"kodex-buildkit-base-pull":        {"/identity/buildkit-dockerconfig.json", []string{"kodex/dockerfile", "kodex/agent-runner", "kodex/role-base-documents"}},
-		"role-image-builder-input-read":   {"/identity/input-dockerconfig.json", []string{"kodex/role-image-inputs"}},
-		"kodex-node-pull-installer":       {"/identity/pull-dockerconfigjson", nodePullRepositories()},
+		"kodex-image-registry-pull-probe":      {"/identity/probe-dockerconfig.json", []string{"kodex/control-plane"}},
+		"kodex-buildkit-base-pull":             {"/identity/buildkit-dockerconfig.json", []string{"kodex/dockerfile", "kodex/agent-runner", "kodex/role-base-documents"}},
+		"integration-gateway-application-read": {"/identity/application-dockerconfig.json", []string{"kodex/applications"}},
+		"role-image-builder-input-read":        {"/identity/input-dockerconfig.json", []string{"kodex/role-image-inputs"}},
+		"kodex-node-pull-installer":            {"/identity/pull-dockerconfigjson", nodePullRepositories()},
 	}
 }
 

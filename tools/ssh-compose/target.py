@@ -72,7 +72,7 @@ def target_from_configuration(configuration):
     if not re.fullmatch(r"[1-9][0-9]{3,4}", port) or not 1024 <= int(port) <= 65535:
         raise ValueError("published port rejected")
     image = configuration["runtime_image"]
-    if not re.fullmatch(r"[a-z0-9][a-z0-9./:_-]{0,240}@sha256:[a-f0-9]{64}", image):
+    if image != "APPLICATION" and not re.fullmatch(r"[a-z0-9][a-z0-9./:_-]{0,240}@sha256:[a-f0-9]{64}", image):
         raise ValueError("pinned runtime image required")
     scope = {key: value for key, value in configuration.items() if key != "ssh_secret_ref"}
     reference = "ssh_" + hashlib.sha256(canonical(scope)).hexdigest()[:32]

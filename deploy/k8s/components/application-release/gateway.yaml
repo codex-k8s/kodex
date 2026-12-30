@@ -1,0 +1,21 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: integration-gateway
+spec:
+  template:
+    spec:
+      containers:
+        - name: integration-gateway
+          env:
+            - name: INTEGRATION_GATEWAY_APPLICATION_READ_ENABLED
+              value: "true"
+          volumeMounts:
+            - name: application-read
+              mountPath: /var/run/secrets/kodex/integration-gateway/application-read
+              readOnly: true
+      volumes:
+        - name: application-read
+          secret:
+            secretName: integration-gateway-application-read
+            defaultMode: 0440

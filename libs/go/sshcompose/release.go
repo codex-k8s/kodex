@@ -218,6 +218,23 @@ func Compose(manifest Manifest, target Target, releaseDirectory string) ([]byte,
 	if manifest.Validate() != nil || target.Validate() != nil || manifest.Image != target.RuntimeImage || !strings.HasPrefix(releaseDirectory, "/") || strings.ContainsAny(releaseDirectory, "$:\r\n\x00") {
 		return nil, ErrorInvalid
 	}
+	return renderCompose(manifest, target, releaseDirectory)
+}
+
+// applicationCompose fixes the local image and never mounts a source tree on the destination.
+// applicationCompose закрепляет локальный образ и исключает подключение исходников на цели.
+func applicationCompose(app ApplicationDeployment, target Target) ([]byte, error) {
+	if app.Validate() != nil || target.Validate() != nil || target.Protocol() != ApplicationProtocol {
+		return nil, ErrorInvalid
+	}
+	manifest := app.Service.manifest()
+	manifest.Image = app.LocalImage()
+	return renderCompose(manifest, target, "")
+}
+
+// renderCompose applies identical limits and persistent state to both protocol versions.
+// renderCompose применяет одинаковые ограничения и постоянное хранилище к обеим версиям протокола.
+func renderCompose(manifest Manifest, target Target, releaseDirectory string) ([]byte, error) {
 	service := map[string]any{
 		"image": manifest.Image, "command": manifest.Command, "working_dir": "/app", "user": "0:0",
 		"read_only": true, "cap_drop": []string{"ALL"}, "security_opt": []string{"no-new-privileges:true"},
@@ -227,6 +244,10 @@ func Compose(manifest Manifest, target Target, releaseDirectory string) ([]byte,
 		"volumes":     []any{map[string]any{"type": "bind", "source": releaseDirectory, "target": "/app", "read_only": true}, map[string]any{"type": "volume", "source": "state", "target": "/state"}},
 		"tmpfs":       []string{"/tmp:rw,noexec,nosuid,size=32m,uid=65532,gid=65532"},
 		"environment": map[string]string{"PORT": integer(manifest.ContainerPort), "STATE_DIR": "/state", "PYTHONDONTWRITEBYTECODE": "1"},
+	}
+	if target.Protocol() == ApplicationProtocol {
+		service["volumes"] = []any{map[string]any{"type": "volume", "source": "state", "target": "/state"}}
+		service["pull_policy"] = "never"
 	}
 	return json.Marshal(map[string]any{"services": map[string]any{"app": service}, "volumes": map[string]any{"state": map[string]any{}}})
 }

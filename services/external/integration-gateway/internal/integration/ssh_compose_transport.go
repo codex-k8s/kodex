@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/sshcompose"
@@ -26,7 +27,7 @@ func RunSSHCompose(ctx context.Context, target sshcompose.Target, key, permitJSO
 
 // runSSHCompose keeps the production exact-address protocol while permitting an isolated loopback transport fixture.
 // runSSHCompose сохраняет production exact-address протокол и позволяет изолированную loopback transport fixture.
-func runSSHCompose(ctx context.Context, target sshcompose.Target, key, permitJSON []byte, bundle *sshcompose.Bundle, renew SSHComposeRenewal, dial func(context.Context, string, string) (net.Conn, error)) (sshcompose.Response, error) {
+func runSSHCompose(ctx context.Context, target sshcompose.Target, key, permitJSON []byte, bundle *sshcompose.Bundle, renew SSHComposeRenewal, dial func(context.Context, string, string) (net.Conn, error), streams ...applicationSSHStream) (sshcompose.Response, error) {
 	if dial == nil || target.Validate() != nil || len(key) == 0 || len(key) > 16384 {
 		return sshcompose.Response{}, sshcompose.ErrorInvalid
 	}
@@ -89,10 +90,19 @@ func runSSHCompose(ctx context.Context, target sshcompose.Target, key, permitJSO
 		return sshcompose.Response{}, sshcompose.ErrorInvalid
 	}
 	session.Stderr = io.Discard
-	if session.Start("kodex-ssh-compose-v1") != nil {
+	if len(streams) > 1 || len(streams) == 1 && (bundle != nil || target.Protocol() != sshcompose.ApplicationProtocol || streams[0].open == nil || renew == nil || streams[0].deployment.Validate() != nil) {
 		return sshcompose.Response{}, sshcompose.ErrorInvalid
 	}
-	if json.NewEncoder(input).Encode(sshcompose.Request{Permit: permit, Bundle: bundle}) != nil {
+	if session.Start(target.SSHCommand()) != nil {
+		return sshcompose.Response{}, sshcompose.ErrorInvalid
+	}
+	var writeMu sync.Mutex
+	send := func(frame sshcompose.Request) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return json.NewEncoder(input).Encode(frame)
+	}
+	if send(sshcompose.Request{Permit: permit, Bundle: bundle}) != nil {
 		return sshcompose.Response{}, &UnknownOutcomeError{}
 	}
 	renewContext, cancelRenew := context.WithCancel(ctx)
@@ -114,26 +124,87 @@ func runSSHCompose(ctx context.Context, target sshcompose.Target, key, permitJSO
 				raw, err := renew(bounded)
 				cancel()
 				var signed sshcompose.SignedPermit
-				if err != nil || sshcompose.Decode(raw, &signed, 16384) != nil || json.NewEncoder(input).Encode(sshcompose.Request{Permit: signed}) != nil {
+				if err != nil || sshcompose.Decode(raw, &signed, 16384) != nil || send(sshcompose.Request{Permit: signed}) != nil {
 					_ = connection.Close()
 					return
 				}
 			}
 		}
 	}()
+	streamDone := make(chan error, 1)
+	if len(streams) == 1 {
+		go func() {
+			writer := &applicationFrameWriter{ctx: renewContext, send: send}
+			err := sshcompose.StreamApplication(renewContext, streams[0].deployment, streams[0].open, writer)
+			if err == nil {
+				err = send(sshcompose.Request{Chunk: &sshcompose.ApplicationChunk{Offset: writer.offset, End: true}})
+			}
+			if err != nil {
+				_ = connection.Close()
+			}
+			streamDone <- err
+		}()
+	} else {
+		streamDone <- nil
+	}
 	raw, readErr := io.ReadAll(io.LimitReader(output, 16385))
 	cancelRenew()
-	_ = input.Close()
+	if writeMu.TryLock() {
+		_ = input.Close()
+		writeMu.Unlock()
+	} else {
+		_ = connection.Close()
+	}
 	if readErr != nil || len(raw) > 16384 {
 		_ = connection.Close()
 	}
 	<-renewDone
-	if readErr != nil || session.Wait() != nil || ctx.Err() != nil {
+	if streamErr := <-streamDone; streamErr != nil || readErr != nil || session.Wait() != nil || ctx.Err() != nil {
 		return sshcompose.Response{}, &UnknownOutcomeError{}
 	}
 	var response sshcompose.Response
-	if sshcompose.Decode(bytes.TrimSpace(raw), &response, 16384) != nil || response.Version != sshcompose.ProtocolVersion || response.TargetRef != target.Ref || !response.Ready {
+	if sshcompose.Decode(bytes.TrimSpace(raw), &response, 16384) != nil || response.Version != target.Protocol() || response.TargetRef != target.Ref || !response.Ready {
 		return sshcompose.Response{}, &UnknownOutcomeError{}
 	}
 	return response, nil
+}
+
+// applicationSSHStream pairs one authorized blob source with the admission selected by the owner.
+// applicationSSHStream связывает разрешённый источник объектов с выбранным владельцем допуском.
+type applicationSSHStream struct {
+	deployment sshcompose.ApplicationDeployment
+	open       sshcompose.ApplicationBlobReader
+}
+
+// RunApplicationSSH confines image transfer to SSHv2 deploys with an active renewal path.
+// RunApplicationSSH разрешает передачу образа только для выкладки SSHv2 с действующим продлением.
+func RunApplicationSSH(ctx context.Context, target sshcompose.Target, key, permit []byte, renew SSHComposeRenewal, app sshcompose.ApplicationDeployment, open sshcompose.ApplicationBlobReader) (sshcompose.Response, error) {
+	return runSSHCompose(ctx, target, key, permit, nil, renew, (&net.Dialer{Timeout: 5 * time.Second}).DialContext, applicationSSHStream{deployment: app, open: open})
+}
+
+// applicationFrameWriter bounds each independent frame and checks cancellation before committing its bytes.
+// applicationFrameWriter ограничивает каждый кадр и проверяет отмену до отправки его байтов.
+type applicationFrameWriter struct {
+	ctx    context.Context
+	send   func(sshcompose.Request) error
+	offset int64
+}
+
+// Write serializes contiguous fragments while allowing a renewal between any two frames.
+// Write последовательно отправляет фрагменты с возможностью продления между соседними кадрами.
+func (w *applicationFrameWriter) Write(raw []byte) (int, error) {
+	n := 0
+	for len(raw) > 0 {
+		size := min(len(raw), sshcompose.ApplicationChunkSize)
+		if w.ctx.Err() != nil || w.offset+int64(size) > sshcompose.MaximumApplicationBytes {
+			return n, sshcompose.ErrorInvalid
+		}
+		if err := w.send(sshcompose.Request{Chunk: &sshcompose.ApplicationChunk{Offset: w.offset, Data: raw[:size]}}); err != nil {
+			return n, err
+		}
+		n += size
+		w.offset += int64(size)
+		raw = raw[size:]
+	}
+	return n, nil
 }
