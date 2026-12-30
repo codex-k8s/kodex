@@ -2290,7 +2290,18 @@ watch([targetedChatScope, recipientRetry], async ([scope], _, onCleanup) => {
       targetReadLoading.value = false;
   }
 });
-const modelChoice = ref("");
+const modelChoice = useTabValue(
+  runTabOwner,
+  () =>
+    JSON.stringify([
+      activityDraftContext(),
+      activityTarget.value?.sessionRef,
+      activityTarget.value?.ref,
+    ]),
+  "run-chat-model-choice",
+  "",
+  tabString,
+);
 const modelChoices =
   ref<Awaited<ReturnType<typeof loadAttachmentEligibility>>["modelChoices"]>();
 const choiceStale = computed(() =>
@@ -2319,17 +2330,6 @@ const turnAttachmentScope = computed(() => {
     targetVersion: current.target.version,
   };
 });
-watch(
-  [
-    () => activityTarget.value?.sessionRef,
-    () => activityTarget.value?.ref,
-    () => platform.bootstrap?.currentUser.ref,
-  ],
-  () => {
-    modelChoice.value = "";
-  },
-  { flush: "sync" },
-);
 const turnAttachmentScopeKey = computed(() =>
   turnAttachmentScope.value ? JSON.stringify(turnAttachmentScope.value) : "",
 );
@@ -2775,6 +2775,7 @@ async function continueRun() {
     );
     if (!stillSelected()) return;
     pendingContinuation.value = { input: "", key: "" };
+    if (modelChoice.value === modelChoiceRef) modelChoice.value = "";
     if (turn.value.trim() === input.task) turn.value = "";
     composer?.clear();
     void refreshAfterContinuation();

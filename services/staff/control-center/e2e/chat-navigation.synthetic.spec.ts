@@ -2426,6 +2426,12 @@ test("выбор модели следующего хода доступен б�
   await page
     .getByRole("textbox", { name: "Дополнительное задание" })
     .fill("Продолжи с тем же файлом");
+  await page.reload();
+  await expect(model).toHaveValue("choice_" + "2".repeat(64));
+  await expect(
+    page.getByRole("textbox", { name: "Дополнительное задание" }),
+  ).toHaveValue("Продолжи с тем же файлом");
+  expect(continuedTurns).toHaveLength(0);
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
   await expect
     .poll(() => continuedTurns.map((turn) => turn.modelChoiceRef))

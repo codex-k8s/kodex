@@ -499,7 +499,20 @@ const attachmentPurpose = computed<AttachmentSetPurpose>(() => {
   if (sessionMode.value === "CONTINUE") return "SESSION_TURN";
   return form.targetType === "WORKFLOW" ? "WORKFLOW_INPUT" : "RUN_INPUT";
 });
-const modelChoice = ref("");
+const modelChoice = useTabValue(
+  launchOwner,
+  () =>
+    JSON.stringify([
+      launchContext(),
+      form.targetType,
+      form.targetRef,
+      sessionMode.value,
+      selectedSession.value?.ref,
+    ]),
+  "launch-model-choice",
+  "",
+  tabString,
+);
 const attachmentEligibility = ref<RunAttachmentEligibility>();
 const attachmentEligibilityBusy = ref(false);
 const attachmentEligibilityProblem = ref<AppProblem>();
@@ -517,7 +530,6 @@ watch(
     () => selectedSession.value?.ref,
   ],
   () => {
-    modelChoice.value = "";
     imageContextVersion++;
     if (imageReviewRequired.value) problem.value = undefined;
   },
@@ -914,6 +926,11 @@ async function submit(): Promise<void> {
         )
       : await platform.launch(submission, key);
     if (!current()) return;
+    if (
+      imageContext === imageContextVersion &&
+      modelChoice.value === modelChoiceRef
+    )
+      modelChoice.value = "";
     clearInputFiles();
     launchReceipt.value = { input: "", key: "" };
     if (form.title.trim() === title) form.title = "";
