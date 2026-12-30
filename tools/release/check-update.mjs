@@ -108,6 +108,8 @@ function readInstallation(path) {
 function verificationOptions(required, args, optional = []) {
   const values = options(required, args, [...optional, "public-key", "signer-sha256", "source-profile"]);
   const profile = readSourceProfile(values, readBoundedFile);
+  if (values["source-profile-sha256"] !== undefined && values["source-profile-sha256"] !== profile?.profileSHA256)
+    throw new Error("UPDATE_SOURCE_CHANGED");
   if (profile) return { ...values, profile, "signer-sha256": profile.signerSHA256 };
   if ((values["public-key"] === undefined) !== (values["signer-sha256"] === undefined))
     throw new Error("UPDATE_SIGNER_REJECTED");
@@ -540,7 +542,7 @@ function verifyStagedRelease(values) {
 
 function main([command, ...args]) {
   if (command === "acquire" || command === "review") {
-    return acquireRelease(verificationOptions(["tag", "output-parent"], args, ["bundle"]));
+    return acquireRelease(verificationOptions(["tag", "output-parent"], args, ["bundle", "source-profile-sha256"]));
   }
   if (command === "prepare") {
     return prepareRelease(options(["tag", "release-lock", "release-lock-sha256", "private-key", "signer-sha256", "output-parent"], args, ["repository"]));
@@ -576,7 +578,7 @@ function main([command, ...args]) {
     return { tag: latestUpdateTag(tags, values.channel) ?? null };
   }
   if (command === "verify") {
-    return checkLocalFiles(verificationOptions(["manifest", "signature", "tag", "source-sha", "release-lock", "installed"], args, ["directory"]));
+    return checkLocalFiles(verificationOptions(["manifest", "signature", "tag", "source-sha", "release-lock", "installed"], args, ["directory", "source-profile-sha256"]));
   }
   throw new Error("UPDATE_COMMAND_REJECTED");
 }

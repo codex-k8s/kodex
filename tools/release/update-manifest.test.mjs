@@ -710,7 +710,8 @@ test("приватный форк проходит чтение, подгото�
   chmodSync(config.gitTokenFile, 0o644);
   assert.equal(run("acquire", acquire).status, 1);
   chmodSync(config.gitTokenFile, 0o600);
-  const acquired = success(run("acquire", acquire));
+  const pinned = { ...acquire, "source-profile-sha256": createHash("sha256").update(readFileSync(profilePath)).digest("hex") };
+  const acquired = success(run("acquire", pinned));
   assert.equal(acquired.repository, repository);
   const report = success(run("record", scheduled));
   assert.equal(report.status, "SAME_SCHEMA_CANDIDATE");
@@ -739,6 +740,7 @@ test("приватный форк проходит чтение, подгото�
   assert.equal(success(run("status", scheduled)).status, "CONFIGURATION_CHANGED");
   assert.equal(run("verify-stage", verify).stderr.trim(), "UPDATE_MANIFEST_REJECTED");
   configure({ gitTokenFile: put("new-read-only", "fixture-read") });
+  assert.equal(run("acquire", pinned).stderr.trim(), "UPDATE_SOURCE_CHANGED");
   assert.equal(run("acquire", fromStage).stderr.trim(), "UPDATE_STAGE_RECEIPT_MISMATCH");
   assert.equal(success(run("acquire", { ...acquire, bundle: acquired.directory })).sourceSHA, sourceSHA);
   assert.equal(run("verify-stage", verify).stderr.trim(), "UPDATE_STAGE_RECEIPT_MISMATCH");

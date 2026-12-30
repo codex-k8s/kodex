@@ -76,9 +76,10 @@ INGRESS = ("ingress_namespace", "ingress_deployment", "ingress_service")
 TLS_IPS = {"tls_ipv4": (4, "KODEX_PUBLIC_TLS_ALLOWED_IPV4_ADDRESSES"),
            "tls_ipv6": (6, "KODEX_PUBLIC_TLS_ALLOWED_IPV6_ADDRESSES")}
 FLAGS = set(OPTIONS) | set(INGRESS) | {"oidc_ca_file"}
-OPTIONAL = FLAGS | set(TLS_IPS)
+SIGNED = {"signed_tag", "signed_bundle", "source_profile", "source_profile_sha256"}
+OPTIONAL = FLAGS | set(TLS_IPS) | SIGNED
 TARGET_FIELDS = {"context", "kubeconfig", "render"}
-TARGET_OPTIONAL = set(INGRESS) | set(TLS_IPS) | {"oidc_ca_file"}
+TARGET_OPTIONAL = set(INGRESS) | set(TLS_IPS) | {"oidc_ca_file", "signed_bundle", "source_profile"}
 
 
 class Rejected(Exception):
@@ -204,14 +205,43 @@ def validate(config):
         require(len(set(addresses)) == len(addresses) and
                 all(address.version == TLS_IPS[name][0] and "%" not in str(address) for address in addresses),
                 "PUBLIC_TLS_ADDRESS_LIST_REJECTED")
+    if SIGNED & config.keys():
+        require({"signed_tag", "signed_bundle"} <= config.keys() and config["signed_tag"]
+                and config["signed_tag"].isprintable(), "SIGNED_RELEASE_REQUIRED")
+        private_directory(path_of(config["signed_bundle"]))
+        if "source_profile" in config:
+            raw = source_bytes(config)
+            config = config | {"source_profile_sha256": checksum(raw)}
+        else:
+            require("source_profile_sha256" not in config, "SIGNED_RELEASE_REQUIRED")
     return config
+
+
+def source_bytes(config):
+    raw = input_bytes(config, "source_profile", 8192, private=True)
+    require("source_profile_sha256" not in config or checksum(raw) == config["source_profile_sha256"],
+            "RELEASE_SOURCE_CHANGED")
+    return raw
+
+
+def release_selection(config):
+    """При переносе сохраняем только выбор издателя. Локальные пути остаются на исходной машине."""
+    if "signed_tag" not in config:
+        return {}
+    result = {"signed_tag": config["signed_tag"]}
+    if "source_profile" in config:
+        source = json.loads(source_bytes(config), object_pairs_hook=unique_fields)
+        identity = [source[key] for key in ("repository", "channel", "signerSHA256")]
+        result["issuer_sha256"] = checksum(json.dumps(identity, separators=(",", ":")).encode())
+    return result
 
 
 def read_portable_profile(path):
     profile = read_json(path)
-    require(type(profile) is dict and profile.keys() == PORTABLE_FIELDS and
+    require(type(profile) is dict and PORTABLE_FIELDS <= profile.keys() <= PORTABLE_FIELDS | {"signed_tag", "issuer_sha256"} and
             profile["schema"] == PORTABLE_FORMAT and
-            all(isinstance(profile[key], str) for key in PORTABLE_FIELDS - {"options"}) and
+            all(isinstance(profile[key], str) for key in profile.keys() - {"options"}) and
+            ("issuer_sha256" not in profile or ("signed_tag" in profile and HEX.fullmatch(profile["issuer_sha256"]))) and
             profile["identity"] in IDENTITY and profile["tls"] in TLS and
             HEX.fullmatch(profile["render_sha256"]) and HEX.fullmatch(profile["release_lock_sha256"]) and
             re.fullmatch(r"[a-f0-9]{40}", profile["source_sha"]), "PORTABLE_PROFILE_REJECTED")
@@ -224,14 +254,19 @@ def read_portable_profile(path):
 def restored_configuration(profile, target):
     require(type(target) is dict and TARGET_FIELDS <= target.keys() <= TARGET_FIELDS | TARGET_OPTIONAL,
             "PORTABLE_TARGET_INPUTS_REJECTED")
-    return validate({
+    require(("signed_tag" in profile) == ("signed_bundle" in target) and
+            ("issuer_sha256" in profile) == ("source_profile" in target), "SIGNED_RELEASE_REQUIRED")
+    config = validate({
         "schema": FORMAT,
+        **({"signed_tag": profile["signed_tag"]} if "signed_tag" in profile else {}),
         "identity": profile["identity"],
         "tls": profile["tls"],
         "render_sha256": profile["render_sha256"],
         **profile["options"],
         **target,
     })
+    require(release_selection(config).get("issuer_sha256") == profile.get("issuer_sha256"), "RELEASE_SOURCE_CHANGED")
+    return config
 
 
 def verified_render(config):
@@ -303,6 +338,8 @@ def installation_command(config, mode, state, *, target, completion=None, worklo
                "--readback-upgrade-from", str(render.parent), "--render-sha256", config["render_sha256"],
                "--expected-installation-namespace", target["namespaceUID"]]
     if mode != "plan":
+        for name in sorted(SIGNED & config.keys()):
+            cmd += ["--" + name.replace("_", "-"), config[name]]
         cmd += ["--kubeconfig", config["kubeconfig"], "--context", config["context"],
                 "--expected-cluster-uid", target["clusterUID"]]
     if config.get("clamav_mirrors"):
@@ -531,7 +568,20 @@ def target_state(config):
 
 
 def plan(config, state):
-    verified_render(config)
+    raw = verified_render(config)
+    if "signed_tag" in config:
+        # План локальный. Перед записью штатный установщик дополнительно сверит живой тег.
+        from verified_installed_release import verified_render_installation, verify_package, verify_release_images
+        evidence = {"tag": config["signed_tag"], "directory": config["signed_bundle"]}
+        if "source_profile" in config:
+            evidence["sourceProfile"] = config["source_profile"]
+        try:
+            resources = [resource for resource in safe_render_documents(raw) if resource is not None]
+            declaration = verified_render_installation(resources)["data"]
+            _, lock = verify_package(evidence, declaration, source_digest=config.get("source_profile_sha256"))
+            verify_release_images(resources, lock)
+        except (ProfileRejected, yaml.YAMLError) as error:
+            raise Rejected("SIGNED_RELEASE_REJECTED") from error
     result = installer(config, "plan", state)
     require(result["identityMode"] == config["identity"] and result["publicTLSMode"] == config["tls"],
             "SELECTED_PROFILE_DIFFERS_FROM_RENDER")
@@ -541,6 +591,7 @@ def plan(config, state):
 def portable_profile_for(config, candidate):
     return {
         "schema": PORTABLE_FORMAT,
+        **release_selection(config),
         "identity": config["identity"],
         "tls": config["tls"],
         "render_sha256": candidate["renderSHA256"],
@@ -1122,6 +1173,10 @@ def collect(portable_profile=None):
             if addresses := ask(f"Публичные IPv{version} (Enter — пропустить)"):
                 target[field] = addresses
     if portable_profile is not None:
+        if "signed_tag" in portable_profile:
+            target["signed_bundle"] = ask("Каталог подписанного выпуска на этой машине")
+        if "issuer_sha256" in portable_profile:
+            target["source_profile"] = ask("Файл доверенного источника на этой машине")
         return restored_configuration(portable_profile, target)
     return validate({"schema": FORMAT, "identity": identity, "tls": tls, "render_sha256": render_sha256, **target})
 
@@ -1131,6 +1186,10 @@ def show_receipt(receipt):
     config = receipt["configuration"]
     target = receipt["target"]
     print(f"  {IDENTITY[config['identity']]} · {TLS[config['tls']]}")
+    if "signed_tag" in config:
+        print(f"  Подписанный выпуск {config['signed_tag']}")
+        if "source_profile_sha256" in config:
+            print(f"  SHA-256 профиля источника {config['source_profile_sha256']}")
     print(f"  Контекст {config['context']} · кластер {target['clusterUID']}")
     print(f"  Ревизия {candidate['sourceSHA']}")
     print(f"  SHA-256 render\n    {candidate['renderSHA256']}")
@@ -1265,7 +1324,13 @@ def run(args, state):
     require((args.phase == "restore-profile") == (args.target_inputs is not None) and
             (args.phase != "restore-profile" or args.portable_profile is not None), "PORTABLE_PROFILE_ARGUMENTS_REJECTED")
     profile = read_portable_profile(path_of(args.portable_profile)) if args.portable_profile is not None else None
-    config = validate(read_json(path_of(args.config))) if args.config is not None else None
+    signed = {key: value for key, value in vars(args).items() if key in SIGNED and value is not None}
+    require(not signed or profile is None, "PORTABLE_PROFILE_ARGUMENTS_REJECTED")
+    config = None
+    if args.config is not None:
+        local = read_json(path_of(args.config))
+        require(type(local) is dict and not (signed and SIGNED & local.keys()), "CONFIGURATION_SCHEMA_REJECTED")
+        config = validate(local | signed)
     if args.phase == "restore-profile":
         return restore_profile(profile, read_json(path_of(args.target_inputs)), state)
     if args.phase is None:
@@ -1273,6 +1338,13 @@ def run(args, state):
         import readline  # Позволяет исправить уже введённый путь в терминале.
 
         readline.set_auto_history(False)
+        if signed and config is None:
+            saved = state / "installation.json"
+            if saved.exists():
+                config = validate(read_json(saved))
+                require(all(config.get(key) == value for key, value in signed.items()), "WORK_DIRECTORY_PROFILE_CHANGED")
+            else:
+                config = validate(collect() | signed)
         result = interactive(config, state, portable_profile=profile)
         verified = {
             "APPLIED_AND_READ_BACK": "Платформа установлена. Штатная сверка завершена.",
@@ -1301,6 +1373,10 @@ def run(args, state):
 
 
 def failure_help(code):
+    if code in ("SIGNED_RELEASE_REQUIRED", "SIGNED_RELEASE_REJECTED", "SOURCE_PROFILE_FILE_UNAVAILABLE"):
+        return "Сверьте тег и подписанный комплект. Для выпуска организации укажите отдельный доверенный профиль."
+    if code == "RELEASE_SOURCE_CHANGED":
+        return "Источник изменился. Повторите проверку выпуска и составьте новый план в отдельном каталоге."
     if code == "READBACK_SUMMARY_WRITE_FAILED":
         return "Не удалось записать сводку. Проверьте права на рабочий каталог и повторите только сверку состояния."
     if code == "WORK_DIRECTORY_IN_USE":
@@ -1355,6 +1431,9 @@ def failure_help(code):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-directory", required=True, help="Существующий приватный каталог с правами 0700")
+    parser.add_argument("--signed-tag", help="Точный тег локального подписанного комплекта")
+    parser.add_argument("--signed-bundle", help="Приватный каталог с манифестом, подписью и ведомостью выпуска")
+    parser.add_argument("--source-profile", help="Доверенный профиль источника организации вне каталога выпуска")
     parser.add_argument("--config", help="Приватный профиль установки JSON, сохранённый мастером")
     parser.add_argument("--portable-profile", help="Переносимый JSON для восстановления настроек")
     parser.add_argument("--target-inputs", help="Приватный JSON с параметрами целевой среды для restore-profile")

@@ -71,7 +71,7 @@ def verify_release_images(resources, lock, *, fresh=False):
     require_web_only_target(resources, rejection="RELEASE_SNAPSHOT_PROFILE_MISMATCH")
 
 
-def verify_package(evidence, declaration):
+def verify_package(evidence, declaration, *, source_digest=None):
     """Проверяет один неизменяемый снимок подписи, lock и публичного ключа."""
     directory = path_of(evidence["directory"])
     require(directory.resolve() == directory and directory.is_dir(), "RELEASE_SNAPSHOT_PACKAGE_PATH_REJECTED")
@@ -84,16 +84,19 @@ def verify_package(evidence, declaration):
         folder = Path(temporary)
         for name, content in assets.items():
             (folder / name).write_bytes(content)
+        identity = []
         if "sourceProfile" in evidence:
             # Подпись проверяется по копии. Граница доверия относится к исходному каталогу.
-            identity = ["--source-profile", str(path_of(evidence["sourceProfile"])), "--directory", str(directory)]
-        else:
+            identity = ["--source-profile", str(path_of(evidence["sourceProfile"]))]
+            if source_digest is not None:
+                identity += ["--source-profile-sha256", source_digest]
+        elif "publicKey" in evidence:
             (folder / "public.pem").write_bytes(read_file(path_of(evidence["publicKey"]), 4096))
             identity = ["--public-key", str(folder / "public.pem"), "--signer-sha256", evidence["signerSHA256"]]
         (folder / "initial.json").write_text(json.dumps({"profile": lock["profile"], "schemaHeads": heads, "tag": None}),
                                             encoding="utf-8")
         result = subprocess.run(["node", str(VERIFIER), "verify",
-                                 "--manifest", str(folder / "release-manifest.json"),
+                                 "--directory", str(directory), "--manifest", str(folder / "release-manifest.json"),
                                  "--signature", str(folder / "release-manifest.sig"),
                                  *identity,
                                  "--release-lock", str(folder / "release-lock.json"),
