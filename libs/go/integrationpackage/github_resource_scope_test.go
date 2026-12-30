@@ -2,6 +2,7 @@ package integrationpackage
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -34,7 +35,7 @@ func TestGitHubScopePackagePinsRepositoryAndApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	definition := definitions["github"]
-	if definition.Metadata.Version != "6.5.0" || len(definition.Spec.Capabilities) != 49 {
+	if definition.Metadata.Version != "6.6.0" || len(definition.Spec.Capabilities) != 49 {
 		t.Fatal("GitHub successor package incomplete")
 	}
 	for _, capability := range definition.Spec.Capabilities {
@@ -62,13 +63,38 @@ func TestGitHubScopePackagePinsRepositoryAndApproval(t *testing.T) {
 	if !ok || historical.Digest != "bd6d504e4fc1d19d5c083f8585115c04ec75852b7879ad19ed54dc41cbe9a1da" || historical.Spec.Capabilities[0].ResourceScope.Kind != "GITHUB_REPOSITORY" {
 		t.Fatal("historical6.4 package changed")
 	}
+	scoped, ok := ResolveShippedRevision(definition, "6.5.0", "6a404eba08a820759d68b67e44eef1a3750743f6505491428b56e5d979340545")
+	if !ok || len(scoped.Spec.Capabilities) != len(definition.Spec.Capabilities) {
+		t.Fatal("historical repository scope package changed")
+	}
 	for _, old := range historical.Spec.Capabilities {
-		current, exists := definition.Capability(old.Key)
+		current, exists := scoped.Capability(old.Key)
 		if !exists || !reflect.DeepEqual(current.InputFields[2:], old.InputFields) || !reflect.DeepEqual(current.OutputFields, old.OutputFields) || !reflect.DeepEqual(current.Execution, old.Execution) {
 			t.Fatalf("resource successor changed native operation protocol: %s", old.Key)
 		}
 	}
-
+	for _, old := range scoped.Spec.Capabilities {
+		current, exists := definition.Capability(old.Key)
+		if !exists {
+			t.Fatal("missing operation", old.Key)
+		}
+		switch old.Key {
+		case "github.pull_request.review.create", "github.pull_request.review.read", "github.pull_request.review.list":
+			field := Field{Key: "url", Type: "STRING", Format: "PLAIN", Required: true, MaximumLength: 2048}
+			old.OutputFields = append([]Field(nil), old.OutputFields...)
+			if old.Key == "github.pull_request.review.list" {
+				field = Field{Key: "pull_request_number", Type: "INTEGER", Required: true, Minimum: 1, Maximum: 2147483647}
+				if !strings.Contains(current.OutputFields[0].Help, "url") {
+					t.Fatal("review list contract omits URL")
+				}
+				old.OutputFields[0].Help = current.OutputFields[0].Help
+			}
+			old.OutputFields = append(old.OutputFields, field)
+		}
+		if !reflect.DeepEqual(old, current) {
+			t.Fatalf("unexpected change to GitHub operation %s", old.Key)
+		}
+	}
 }
 
 // TestGitHubDiscoveryRejectsMalformedPages keeps untrusted provider fields and missing identity out of safe self-service observations.

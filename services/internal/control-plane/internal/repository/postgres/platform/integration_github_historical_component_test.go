@@ -14,6 +14,7 @@ import (
 	port "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	serviceplatform "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -25,8 +26,8 @@ import (
 //go:embed testdata/sql/integration_github_historical_fixture.sql
 var queryIntegrationGitHubHistoricalFixture string
 
-// TestIntegrationGitHubHistoricalAdmissionComponent verifies native candidate and grant parity for both immutable GitHub releases without inheriting autonomous writes, accepting substituted digests, or exposing another tenant's resources.
-// TestIntegrationGitHubHistoricalAdmissionComponent проверяет согласованность native каталога и выдачи grant двух неизменяемых выпусков GitHub без наследования автономных записей, подмены digest и выдачи ресурсов другого tenant.
+// TestIntegrationGitHubHistoricalAdmissionComponent verifies native candidate and grant parity for immutable GitHub releases without inheriting autonomous writes, accepting substituted digests, or exposing another tenant's resources.
+// TestIntegrationGitHubHistoricalAdmissionComponent проверяет согласованность native каталога и выдачи grant неизменяемых выпусков GitHub без наследования автономных записей, подмены digest и выдачи ресурсов другого tenant.
 func TestIntegrationGitHubHistoricalAdmissionComponent(t *testing.T) {
 	definitions, err := integrationpackage.LoadShipped()
 	if err != nil {
@@ -39,6 +40,7 @@ func TestIntegrationGitHubHistoricalAdmissionComponent(t *testing.T) {
 		{"6.2.0", "96809e1f78320bc5788eb0e39c672818d8b37d03efbf91f1f083936161eb7a13"},
 		{"6.3.0", "72833e586647539dc1b33bbefa80605c22c6847cc7689fe0a626e28d64c55af5"},
 		{"6.4.0", "bd6d504e4fc1d19d5c083f8585115c04ec75852b7879ad19ed54dc41cbe9a1da"},
+		{"6.5.0", "6a404eba08a820759d68b67e44eef1a3750743f6505491428b56e5d979340545"},
 	} {
 		t.Run(historical.version, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
@@ -55,7 +57,16 @@ func TestIntegrationGitHubHistoricalAdmissionComponent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			connection, err := service.Execute(ctx, command.Command{Kind: command.CreateConnection, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "historical-connection"}, Payload: command.ConnectionInput{DefinitionKey: "github", Name: "Historical repository", PublicConfiguration: map[string]any{"owner": "fixture", "repository": "repository"}}})
+			connectionInput := command.ConnectionInput{DefinitionKey: "github", Name: "Historical repository", PublicConfiguration: map[string]any{"owner": "fixture", "repository": "repository"}}
+			if historical.version == "6.5.0" {
+				currentGitHubComponent(t)(r)
+				if err := r.Bootstrap(ctx); err != nil {
+					t.Fatal("bootstrap scoped GitHub repository", err)
+				}
+				connectionInput.CredentialPolicy = entity.IntegrationCredentialProjectShared
+				connectionInput.PublicConfiguration = map[string]any{"scope_kind": "ALL_ACCESSIBLE", "service_identity": "synthetic-service"}
+			}
+			connection, err := service.Execute(ctx, command.Command{Kind: command.CreateConnection, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "historical-connection"}, Payload: connectionInput})
 			if err != nil {
 				t.Fatal(err)
 			}

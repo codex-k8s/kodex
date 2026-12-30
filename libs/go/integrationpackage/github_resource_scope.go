@@ -60,6 +60,15 @@ func ValidGitHubRepositoryName(name string) bool {
 	return true
 }
 
+// ValidGitHubReviewURL verifies the provider value against the selected repository,
+// pull request and exact numeric review ID. It never follows or substitutes the URL.
+// ValidGitHubReviewURL сверяет полученную ссылку с выбранным репозиторием, номером
+// запроса и идентификатором рецензии. Не открывает ссылку и не подменяет её.
+func ValidGitHubReviewURL(value, repository string, number, reviewID int64) bool {
+	return ValidGitHubRepositoryName(repository) && number > 0 && number <= 2147483647 && reviewID > 0 && reviewID <= 9007199254740991 &&
+		value == "https://github.com/"+repository+"/pull/"+strconv.FormatInt(number, 10)+"#pullrequestreview-"+strconv.FormatInt(reviewID, 10)
+}
+
 // ParseGitHubResourceScope requires explicit mutually exclusive modes; configuration never supplies credential authority.
 // ParseGitHubResourceScope требует явных взаимоисключающих режимов; конфигурация не выдаёт полномочий ключа.
 func ParseGitHubResourceScope(configuration map[string]string) (GitHubResourceScope, error) {

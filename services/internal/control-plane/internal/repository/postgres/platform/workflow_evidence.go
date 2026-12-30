@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	workflowservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/workflow"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -313,7 +314,7 @@ func acceptWorkflowCommentResult(requirement entity.WorkflowResultRequirement, d
 	subject, found := workflowEvidenceSubject(inputs, requirement.SubjectStepKey)
 	var scope map[string]string
 	_, validInput := workflowResultObject(proof.Input, []string{"pull_request_number", "sha", "event", "body"}, []string{"pull_request_number", "sha", "event", "body"})
-	_, validOutput := workflowResultObject([]byte(proof.Summary), []string{"id", "body", "state", "commit_id"}, []string{"id", "body", "state", "commit_id"})
+	fields, validOutput := workflowResultObject([]byte(proof.Summary), []string{"id", "body", "state", "commit_id"}, []string{"id", "body", "state", "commit_id", "url"})
 	var input struct {
 		Number           int64 `json:"pull_request_number"`
 		SHA, Event, Body string
@@ -321,6 +322,7 @@ func acceptWorkflowCommentResult(requirement entity.WorkflowResultRequirement, d
 	var output struct {
 		ID          int64 `json:"id"`
 		Body, State string
+		URL         string `json:"url"`
 		CommitID    string `json:"commit_id"`
 	}
 	if !found || declaration.HeadSHA != subject.HeadSHA || proof.Operation != "github.pull_request.review.create" ||
@@ -328,6 +330,7 @@ func acceptWorkflowCommentResult(requirement entity.WorkflowResultRequirement, d
 		!validInput || !validOutput || json.Unmarshal(proof.Input, &input) != nil || json.Unmarshal([]byte(proof.Summary), &output) != nil ||
 		input.Number != subject.Number || input.SHA != subject.HeadSHA || input.Event != "COMMENT" || strings.TrimSpace(input.Body) == "" ||
 		output.Body != input.Body || output.State != "COMMENTED" || output.CommitID != subject.HeadSHA || output.ID < 1 || output.ID > 9007199254740991 ||
+		fields["url"] != nil && !integrationpackage.ValidGitHubReviewURL(output.URL, subject.Repository, subject.Number, output.ID) ||
 		proof.ProviderRef != "github-review:"+strconv.FormatInt(output.ID, 10) || proof.Digest != workflowResultSHA([]byte(proof.Summary)) {
 		return entity.WorkflowAcceptedResult{}, workflowReceiptInvalid
 	}

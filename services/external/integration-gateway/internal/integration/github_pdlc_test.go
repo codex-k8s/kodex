@@ -161,7 +161,7 @@ func (f *pdlcGitHub) serve(r *http.Request) (*http.Response, error) {
 		if f.actor != "reviewer" || f.review["event"] != "COMMENT" || f.review["commit_id"] != f.head {
 			f.t.Fatal("review target changed")
 		}
-		f.review["id"], f.review["state"] = 5, "COMMENTED"
+		f.review["id"], f.review["state"], f.review["html_url"] = 5, "COMMENTED", "https://github.com/acme/repo/pull/3#pullrequestreview-5"
 		return reply(f.review)
 	case "PUT /repos/acme/repo/pulls/3/merge":
 		in := read()
@@ -192,7 +192,7 @@ func (f *pdlcGitHub) session(actor, operation string, input map[string]any) (*Ad
 	credential.Ref = "icr_" + actor
 	input["repository_id"], input["repository_full_name"] = 17, "acme/repo"
 	request := pinnedInvocationRequest(f.t, adapter.definitions["github"], operation, input, credential)
-	if request.DefinitionVersion != "6.5.0" || request.ResourceKind != "GITHUB_SCOPE" {
+	if request.DefinitionVersion != "6.6.0" || request.ResourceKind != "GITHUB_SCOPE" {
 		f.t.Fatal("missing current GitHub profile")
 	}
 	request.PersonalCredentialAdmission = true
@@ -293,7 +293,7 @@ func TestGitHubPDLC(t *testing.T) {
 		t.Fatal("checks do not cover the candidate")
 	}
 	verdict := execute("reviewer", "github.pull_request.review.create", map[string]any{"pull_request_number": 3, "sha": review["sha"], "event": "COMMENT", "body": "Verified the CSV import guide."}, "github-review:5")
-	if verdict["commit_id"] != review["sha"] || verdict["state"] != "COMMENTED" {
+	if verdict["commit_id"] != review["sha"] || verdict["state"] != "COMMENTED" || verdict["url"] != f.review["html_url"] {
 		t.Fatal("review lost its subject")
 	}
 	merge := map[string]any{"pull_request_number": 3, "sha": verdict["commit_id"], "merge_method": "squash"}

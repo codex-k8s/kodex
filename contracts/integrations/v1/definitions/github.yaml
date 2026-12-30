@@ -2,7 +2,7 @@ apiVersion: integrations.kodex.io/v1
 kind: IntegrationPackage
 metadata:
   key: github
-  version: 6.5.0
+  version: 6.6.0
   origin: SHIPPED
 spec:
   name: GitHub
@@ -2073,6 +2073,7 @@ spec:
       maximum: 10000
     outputFields:
     - key: items
+      help: Массив JSON с полями id, body, state, commit_id и проверенной ссылкой url каждой рецензии.
       type: STRING
       format: PLAIN
       required: true
@@ -2087,6 +2088,11 @@ spec:
       required: false
       minimum: 1
       maximum: 10000
+    - key: pull_request_number
+      type: INTEGER
+      required: true
+      minimum: 1
+      maximum: 2147483647
     execution:
       idempotency: READ_ONLY
       timeoutSeconds: 30
@@ -2161,6 +2167,11 @@ spec:
       format: PLAIN
       required: true
       maximumLength: 256
+    - key: url
+      type: STRING
+      format: PLAIN
+      required: true
+      maximumLength: 2048
     execution:
       idempotency: READ_ONLY
       timeoutSeconds: 30
@@ -2251,6 +2262,11 @@ spec:
       format: PLAIN
       required: true
       maximumLength: 256
+    - key: url
+      type: STRING
+      format: PLAIN
+      required: true
+      maximumLength: 2048
     execution:
       idempotency: EFFECT_KEY
       timeoutSeconds: 30

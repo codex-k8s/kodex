@@ -227,12 +227,64 @@ type githubReviewView struct {
 	Body     string `json:"body"`
 	State    string `json:"state"`
 	CommitID string `json:"commit_id"`
+	URL      string `json:"url,omitempty"`
 }
 
-// projectGitHubReview copies safe review fields through SDK getters; operation-specific identity and outcome checks remain with its caller.
-// RU: projectGitHubReview копирует безопасные поля review через SDK getters; идентичность и результат операции проверяет вызывающий.
-func projectGitHubReview(value *github.PullRequestReview) githubReviewView {
-	return githubReviewView{value.GetID(), value.GetBody(), value.GetState(), value.GetCommitID()}
+// githubReviewLinks uses the pinned output contract, including managed packages with their own version numbers.
+// githubReviewLinks опирается на закреплённые поля ответа, включая управляемые пакеты с собственными номерами версий.
+func githubReviewLinks(capability integrationpackage.Capability) bool {
+	for _, field := range capability.OutputFields {
+		if field.Key == "url" || field.Key == "pull_request_number" {
+			return true
+		}
+	}
+	return false
+}
+
+// projectGitHubReview preserves historical summaries and admits only the provider URL for the exact review in linked summaries.
+// projectGitHubReview сохраняет исторические ответы и допускает только полученную от GitHub ссылку на точную рецензию.
+func projectGitHubReview(value *github.PullRequestReview, repository string, number int, linked bool) (githubReviewView, bool) {
+	view := githubReviewView{ID: value.GetID(), Body: value.GetBody(), State: value.GetState(), CommitID: value.GetCommitID()}
+	if linked {
+		view.URL = value.GetHTMLURL()
+		if !integrationpackage.ValidGitHubReviewURL(view.URL, repository, int64(number), view.ID) {
+			return githubReviewView{}, false
+		}
+	}
+	return view, true
+}
+
+// githubReviewPage validates the entire page before serializing it. A single foreign link invalidates all items.
+// githubReviewPage проверяет всю страницу перед сериализацией. Одна чужая ссылка исключает выдачу всех записей.
+func githubReviewPage(ctx context.Context, client *github.Client, owner, repo string, request Request, capability integrationpackage.Capability, in githubCatalogInput, options github.ListOptions) (Result, error) {
+	items, next, err := githubReadPage(ctx, capability, in.Limit, in.Cursor, func() ([]*github.PullRequestReview, *github.Response, error) {
+		return client.PullRequests.ListReviews(ctx, owner, repo, in.Number, &options)
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	linked := githubReviewLinks(capability)
+	views := make([]githubReviewView, 0, len(items))
+	for _, item := range items {
+		view, valid := projectGitHubReview(item, owner+"/"+repo, in.Number, linked)
+		if !valid {
+			return Result{}, &SafeError{Code: "INTEGRATION_RESPONSE_INVALID"}
+		}
+		views = append(views, view)
+	}
+	if !linked {
+		return catalogPageProjection(request, in.Cursor, views, next)
+	}
+	body, err := json.Marshal(views)
+	if err != nil {
+		return Result{}, &SafeError{Code: "INTEGRATION_RESPONSE_INVALID"}
+	}
+	return providerResult(request, request.Operation+":"+strconv.Itoa(in.Cursor), struct {
+		Items  string `json:"items"`
+		Count  int    `json:"count"`
+		Next   int    `json:"next_cursor,omitempty"`
+		Number int    `json:"pull_request_number"`
+	}{string(body), len(views), next, in.Number})
 }
 
 // githubCommentView contains only a comment's provider ID and full body after the operation has checked its selected issue association.
@@ -317,14 +369,7 @@ func (adapter *Adapter) executeGitHubCollaboration(ctx context.Context, client *
 			SHA    string `json:"sha"`
 		}{result.GetMerged(), result.GetSHA()})
 	case "github.pull_request.review.list":
-		return githubCatalogPage(ctx, capability, request, in.Limit, in.Cursor, func() ([]githubReviewView, *github.Response, error) {
-			items, response, err := client.PullRequests.ListReviews(ctx, owner, repo, in.Number, &options)
-			views := make([]githubReviewView, 0, len(items))
-			for _, item := range items {
-				views = append(views, projectGitHubReview(item))
-			}
-			return views, response, err
-		})
+		return githubReviewPage(ctx, client, owner, repo, request, capability, in, options)
 	case "github.pull_request.review.read":
 		item, err := githubRead(ctx, capability, func() (*github.PullRequestReview, *github.Response, error) {
 			return client.PullRequests.GetReview(ctx, owner, repo, in.Number, in.ReviewID)
@@ -332,10 +377,11 @@ func (adapter *Adapter) executeGitHubCollaboration(ctx context.Context, client *
 		if err != nil {
 			return Result{}, err
 		}
-		if item == nil || item.GetID() != in.ReviewID {
+		view, valid := projectGitHubReview(item, owner+"/"+repo, in.Number, githubReviewLinks(capability))
+		if !valid || item == nil || item.GetID() != in.ReviewID {
 			return Result{}, &SafeError{Code: "INTEGRATION_RESPONSE_INVALID"}
 		}
-		return providerResult(request, "github-review:"+strconv.FormatInt(in.ReviewID, 10), projectGitHubReview(item))
+		return providerResult(request, "github-review:"+strconv.FormatInt(in.ReviewID, 10), view)
 	case "github.pull_request.review.create":
 		item, response, err := client.PullRequests.CreateReview(ctx, owner, repo, in.Number, &github.PullRequestReviewRequest{CommitID: github.Ptr(in.SHA), Body: github.Ptr(in.Body), Event: github.Ptr(in.Event)})
 		if err := githubMutationError(response, err); err != nil {
@@ -344,7 +390,15 @@ func (adapter *Adapter) executeGitHubCollaboration(ctx context.Context, client *
 		if item == nil || item.GetID() <= 0 {
 			return Result{}, &UnknownOutcomeError{}
 		}
-		return providerResult(request, "github-review:"+strconv.FormatInt(item.GetID(), 10), projectGitHubReview(item))
+		linked := githubReviewLinks(capability)
+		view, valid := projectGitHubReview(item, owner+"/"+repo, in.Number, linked)
+		if linked {
+			state := map[string]string{"COMMENT": "COMMENTED", "APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED"}[in.Event]
+			if !valid || view.CommitID != in.SHA || view.Body != in.Body || view.State != state {
+				return Result{}, &UnknownOutcomeError{stage: "response_validation"}
+			}
+		}
+		return providerResult(request, "github-review:"+strconv.FormatInt(item.GetID(), 10), view)
 	case "github.issue.comment.list", "github.issue.comment.read", "github.issue.comment.update", "github.issue.comment.delete",
 		"github.pull_request.comment.list", "github.pull_request.comment.read", "github.pull_request.comment.update":
 		wantsPull := strings.HasPrefix(request.Operation, "github.pull_request.comment.")
