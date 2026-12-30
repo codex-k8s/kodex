@@ -187,7 +187,7 @@ func (repository *Repository) requireRuntimeArtifactWrite(ctx context.Context, t
 	if err := repository.requireArtifactUploadAccess(ctx, tx, current, stringMap(lease, "projectRef")); err != nil {
 		return errs.ErrForbidden
 	}
-	return nil
+	return repository.requireArtifactScanner(ctx)
 }
 
 // cleanupPreparedObjects keeps receipts when requested; otherwise attempts version-specific

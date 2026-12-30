@@ -83,6 +83,9 @@ func (repository *Repository) ReadExecutionArtifact(ctx context.Context, princip
 		item.SizeBytes < 0 || item.SizeBytes > platformrepo.MaximumArtifactBytes {
 		return platformrepo.ArtifactDownload{}, errs.ErrConflict
 	}
+	if err := repository.requireArtifactScanner(dbctx); err != nil {
+		return platformrepo.ArtifactDownload{}, err
+	}
 	object, err := repository.objects.Get(ctx, objectKey, objectVersion)
 	if err != nil {
 		return platformrepo.ArtifactDownload{}, mapObjectStorageError(err)
@@ -277,6 +280,11 @@ func (repository *Repository) recordRunToolCall(ctx context.Context, tx pgx.Tx, 
 			return commandOutcome{}, errs.ErrInvalid
 		}
 		if err := repository.requireRuntimeArtifactWrite(ctx, tx, scope, lease); err != nil {
+			return commandOutcome{}, err
+		}
+	}
+	if payload.State == "RUNNING" && payload.Tool != runtimecontract.WorkspacePolicyTool && runtimeToolNeedsScanner(payload.Tool) {
+		if err := repository.requireArtifactScanner(ctx); err != nil {
 			return commandOutcome{}, err
 		}
 	}
@@ -615,9 +623,18 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 	if payload.SchedulingCapacity != nil {
 		queryLimit = 16
 	}
+	// Prefer text for one poll after a refusal. Every other poll retains the original order
+	// so a constant stream of text cannot prevent recovery of older file executions.
+	// После отказа даём приоритет тексту на один опрос. Через опрос возвращаем прежний порядок,
+	// чтобы непрерывный поток текста не мешал возобновлению прежних заданий с файлами.
+	var preferredCapabilities []string
+	if repository.preferTextClaim != nil && repository.preferTextClaim.Swap(false) {
+		preferredCapabilities = runtimeTextCapabilities()
+	}
+	scannerUnavailable := false
 	rows, err := tx.Query(ctx, queryRuntimeClaimExecutionSelectClaimableAgentExecutions,
 		scope.organizationID, queryLimit, repository.roleImages.RoleRuntimeContractRevision,
-		repository.roleImages.RoleRuntimeContractSHA256, repository.roleImages.WorkspaceStorageProfile, capacityJSON, repository.roleImages.DefaultImageDigest)
+		repository.roleImages.RoleRuntimeContractSHA256, repository.roleImages.WorkspaceStorageProfile, capacityJSON, repository.roleImages.DefaultImageDigest, preferredCapabilities)
 	if err != nil {
 		return commandOutcome{}, fmt.Errorf("select claimable executions: %v: %w", err, errs.ErrUnavailable)
 	}
@@ -1153,6 +1170,15 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			instructions = materializedPrompt.Prompt
 			capabilities = materializedPrompt.EffectiveCapabilities
 			integrationGrants = filterIntegrationGrants(integrationGrants, capabilities)
+			if inputAttachmentSetRef != "" || len(attachmentSets) > 0 || len(artifacts) > 0 ||
+				runtimeNeedsScanner(environmentPolicy, len(environmentTools), candidate.capabilities, capabilities, integrationGrants) {
+				if scannerUnavailable {
+					return commandOutcome{}, errs.ErrArtifactScannerUnavailable
+				}
+				if err := repository.requireArtifactScanner(ctx); err != nil {
+					return commandOutcome{}, err
+				}
+			}
 			legacyRework, err := isLegacyReworkNodeTx(ctx, tx, scope, nodeID)
 			if err != nil {
 				return commandOutcome{}, err
@@ -1483,6 +1509,13 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		}
 		if err := candidateTx.Rollback(ctx); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
+		}
+		if errors.Is(candidateErr, errs.ErrArtifactScannerUnavailable) {
+			if !scannerUnavailable && preferredCapabilities == nil && repository.preferTextClaim != nil {
+				repository.preferTextClaim.Store(true)
+			}
+			scannerUnavailable = true
+			continue
 		}
 		if errors.Is(candidateErr, errManagedMCPHealthPending) || runtimeSessionEffectsPending(candidateErr) {
 			continue
@@ -2614,10 +2647,14 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 		}).Scan(&gateID); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}
-		if textReview == nil {
-			if err := repository.enqueueGateInteractionDeliveries(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), gateID); err != nil {
-				return commandOutcome{}, err
-			}
+		enqueue := repository.enqueueGateInteractionDeliveries
+		if textReview != nil {
+			// A subscribed status and protected run link carry neither proposal text nor decision authority.
+			// Статус и защищённая ссылка по подписке не содержат текста предложения и не дают права на решение.
+			enqueue = repository.enqueueTelegramDeliveryTx
+		}
+		if err := enqueue(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), gateID); err != nil {
+			return commandOutcome{}, err
 		}
 		if _, err := tx.Exec(ctx, queryRuntimeCompleteexecutionUpdateRunsStateVersionUpdatedAt, lease["rootRunID"]); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
@@ -2882,6 +2919,9 @@ func (repository *Repository) delegateExecution(ctx context.Context, tx pgx.Tx, 
 	var agentID, agentName, role string
 	if err := tx.QueryRow(ctx, queryRuntimeDelegateexecutionSelectAgentsOrganizationIdProjectIdRef, scope.organizationID, lease["projectID"], payload.TargetAgentRef).Scan(&agentID, &agentName, &role); err != nil {
 		return commandOutcome{}, errs.ErrNotFound
+	}
+	if err := repository.requireArtifactScanner(ctx); err != nil {
+		return commandOutcome{}, err
 	}
 	childRef, _ := newRef("run")
 	var initiatorID, parentRunID string

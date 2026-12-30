@@ -977,6 +977,19 @@ ORDER BY CASE WHEN EXISTS (
            WHERE pending.organization_id=n.organization_id AND pending.node_id=n.id AND pending.state='OPEN'
          ) THEN 0 ELSE 1 END,
          scheduling.fits DESC,
+         -- Подсказка только для порядка ограниченной выборки. Допуск повторно
+         -- вычисляется по фактическим полномочиям каждого кандидата в транзакции.
+         CASE WHEN $8::text[] IS NOT NULL THEN
+             CASE WHEN input_attachment_set.id IS NULL
+                    AND a.capabilities <@ $8::text[]
+                    AND runtime_environment.selected_tools = '[]'::jsonb
+                    AND runtime_environment.network_policy #>> '{web_access,mode}' = 'NONE'
+                    AND NOT EXISTS (
+                        SELECT 1 FROM control_plane.integration_grants g
+                        WHERE g.organization_id = r.organization_id AND g.target_kind = 'AGENT'
+                          AND g.target_ref = a.ref AND g.enabled
+                    ) THEN 0 ELSE 1 END
+         ELSE 0 END,
          CASE WHEN NOT scheduling.fits AND n.progress_summary IS DISTINCT FROM scheduling.summary
               THEN 0 ELSE 1 END,
          -- В ресурсном режиме новые диалоги помощника не оттесняют

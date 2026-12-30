@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	port "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
@@ -179,5 +180,74 @@ func testTelegramFailedRunComponent(t *testing.T) {
 	after, err := f.service.GetRun(f.ctx, f.owner, f.runRef)
 	if err != nil || after.State != failed.State || after.Version != failed.Version || after.SafeErrorCode != failed.SafeErrorCode {
 		t.Fatal("successful notification changed the failed workflow", err)
+	}
+}
+
+// TestTelegramTextReviewGateComponent opens a private proposal with a separate status subscription.
+// A replay must retain one generic link, with no external decision, Markdown or integration invocation.
+// TestTelegramTextReviewGateComponent открывает личное предложение с отдельной подпиской на статус.
+// Повтор оставляет одну общую ссылку без внешнего решения, текста предложения или вызова интеграции.
+func TestTelegramTextReviewGateComponent(t *testing.T) {
+	ctx := t.Context()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	repository, service, owner, worker, _ := newReadyAssistantComponentService(t, ctx, pool)
+	if err := repository.ConfigureInteractionPublicOrigin("https://kodex.example.test"); err != nil {
+		t.Fatal(err)
+	}
+	execute := newComponentCommandExecutor(t, ctx, service, "telegram-review-")
+	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Review", Language: "ru"}).Project
+	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "telegram-review-writer", "Writer")
+	execute(command.ChangeAgentCapability, owner, "allow", &agent.Version, command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: runtimecontract.TextReviewCapability, Enabled: true})
+	connection := telegramCreateFixtureConnection(t, ctx, repository, service, map[string]any{"base_url": integrationpackage.TelegramAPIOrigin, "bot_id": float64(123456), "chat_id": "-1001234", "topic": "77", "quiet_enabled": false}, "telegram-text-review")
+	subscriber := telegramFixturePrincipal(t, ctx, repository, "platform.command.telegram-subscription.configure", project.Ref, false)
+	subscription, err := service.ConfigureTelegramSubscription(ctx, subscriber, value.Mutation{IdempotencyKey: "telegram-review-subscribe"}, port.TelegramSubscriptionConfigure{ProjectRef: project.Ref, ConnectionRef: connection.Ref, Enabled: true, EventTypes: []string{"HUMAN_GATE"}, DurationSeconds: 3600, MaxEffects: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch := command.LaunchRunInput{ProjectRef: project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, Task: "Передать текст на согласование", Notifications: &command.RunNotificationSelection{ChannelRefs: []string{subscription.Ref}, ExplicitPersonal: true}}
+	run := execute(command.LaunchRun, owner, "launch", nil, launch).Run
+	lease := claimComponentExecution(t, ctx, service, worker, run.Ref, "telegram-review")
+	input := command.LeaseInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation")}
+	call := command.RunToolCallInput{LeaseRef: input.LeaseRef, Fence: input.Fence, Generation: input.Generation, Tool: runtimecontract.TextReviewTool, CapabilityRef: runtimecontract.TextReviewCapability, CallRef: "tcl_telegram_review", SafeParameters: map[string]any{"purpose": "Внутреннее решение", "source": "CURRENT_FINAL"}, State: "RUNNING", Revision: 1}
+	execute(command.RecordRunToolCall, worker, "select-start", nil, call)
+	call.Revision, call.State, call.SafeResult = 2, "SUCCEEDED", "PENDING_FINAL"
+	execute(command.RecordRunToolCall, worker, "select-end", nil, call)
+	proposal := "# Внутренняя редакция\nМатериалы для владельца"
+	input.Message = &entity.RunMessage{Ref: "msg_telegram_review", Revision: 1, Text: proposal, Phase: "FINAL"}
+	execute(command.ReportExecutionProgress, worker, "message", nil, input)
+	done := command.CompleteExecutionInput{LeaseRef: input.LeaseRef, Fence: input.Fence, Generation: input.Generation, NativeSession: nativeCheckpointForClaimFixture(lease), Usage: turnUsageFixture(), Success: true, ResultSummary: proposal}
+	for range 2 {
+		if result := execute(command.CompleteExecution, worker, "complete", nil, done).Run; result.State != "WAITING_HUMAN" {
+			t.Fatal("proposal is not waiting for a decision")
+		}
+	}
+	deliveryWorker := telegramFixturePrincipal(t, ctx, repository, "platform.interactions.deliveries.claim", "", true)
+	claims, err := service.ClaimInteractionDeliveries(ctx, deliveryWorker, "telegram-review", 2)
+	if err != nil || len(claims) != 1 {
+		t.Fatalf("expected one Telegram delivery after replay, got %d: %v", len(claims), err)
+	}
+	claim := claims[0]
+	snapshot, ok := claim["telegram"].(integrationpackage.TelegramDeliverySnapshot)
+	if !ok || snapshot.EventType != "HUMAN_GATE" || snapshot.SubscriptionRef != subscription.Ref || snapshot.RunRef != run.Ref || snapshot.GateVersion != 1 {
+		t.Fatal("unexpected subscription or source")
+	}
+	text, err := integrationpackage.TelegramNotificationText(snapshot, "ru")
+	if err != nil || text != "Запуск ожидает решения владельца.\nhttps://kodex.example.test/projects/"+project.Ref+"/runs/"+run.Ref {
+		t.Fatal("unexpected text review notification", err)
+	}
+	gate, err := service.GetOwnerGate(ctx, owner, snapshot.GateRef)
+	if err != nil || gate.TextReview == nil || gate.TextReview.Markdown != proposal || gate.IntegrationIntent != nil {
+		t.Fatal("notification changed the proposal", err)
+	}
+	_, _, gateway := resolveIntegrationEffectTestPrincipals(t, ctx, repository)
+	if effects, err := service.ClaimIntegrationInvocations(ctx, gateway, "review-gateway", 1); err != nil || len(effects) != 0 {
+		t.Fatal("status notification authorized external work", err)
+	}
+	execute(command.ResolveOwnerGate, owner, "approve", &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"})
+	deliveryWorker = telegramFixturePrincipal(t, ctx, repository, "platform.interactions.deliveries.begin", "", true)
+	begin := port.InteractionDeliveryBeginInput{DeliveryRef: stringMap(claim, "deliveryRef"), LeaseRef: stringMap(claim, "leaseRef"), Fence: stringMap(claim, "fence"), Generation: claim["generation"].(int64), InputDigest: stringMap(claim, "inputDigest")}
+	if result, err := service.BeginInteractionDelivery(ctx, deliveryWorker, begin); !errors.Is(err, errs.ErrConflict) || result.Allowed {
+		t.Fatal("resolved proposal retained an unsent status", err)
 	}
 }

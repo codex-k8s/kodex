@@ -2140,6 +2140,9 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 			return commandOutcome{}, err
 		}
 	}
+	if err := repository.requireLaunchScanner(ctx, tx, scope, projectID, payload.ProjectRef, targetAgentRefs, personalWorkflow, attachmentSet.ID != ""); err != nil {
+		return commandOutcome{}, err
+	}
 	personalSubjectID := interactiveModelAccountSubject(source, scope.actorID)
 	sessionRef := payload.SessionRef
 	var sessionID, providerAccountID string

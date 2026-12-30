@@ -1499,6 +1499,9 @@ func (repository *Repository) addAssistantTurnWithAttachmentPolicy(ctx context.C
 		personalLaunchTargets([]string{identity.Ref}, nil), personalLaunchContext{source: "SYSTEM_ASSISTANT", assistantScope: identity.Scope}); err != nil {
 		return commandOutcome{}, err
 	}
+	if err := repository.requireLaunchScanner(ctx, tx, scope, projectID, projectRef, []string{identity.Ref}, nil, payload.AttachmentSetRef != ""); err != nil {
+		return commandOutcome{}, err
+	}
 	dispatchPriority := int16(0)
 	if payload.DeliveryMode == "INTERRUPT_ACTIVE" {
 		dispatchPriority = 1
