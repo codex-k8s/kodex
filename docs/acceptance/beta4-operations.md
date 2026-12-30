@@ -11,6 +11,10 @@ updated: 2026-12-30
 Исходные 220 операций на 3a216fc6b дополнены шестью операциями Git
 из [#2594](https://github.com/codex-k8s/kodex/issues/2594).
 На a7d8ed771 всего 226 операций в 13 пакетах.
+Профиль APPLICATION [#1942](beta4-application-release.md) добавляет две
+операции SSH Compose. После их регистрации в пакете 1.1.0 в каталоге
+228 операций. До включения совместимого профиля доступ к новым операциям
+остаётся закрытым.
 Сверять с изменениями определений и с
 фактически установленными версиями перед каждым прогоном. Реальные Server/DC
 и Cloud проверяются отдельно. Прохождение одной редакции не переносится в другую.
@@ -361,10 +365,12 @@ updated: 2026-12-30
 
 ## SSH Compose
 
-[Пакет ssh-compose 1.0.0](../../contracts/integrations/v1/definitions/ssh-compose.yaml) · 3 операций.
+[Пакет ssh-compose 1.1.0](../../contracts/integrations/v1/definitions/ssh-compose.yaml) · 5 операций.
 
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
 | `ssh.compose.inspect` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
 | `ssh.compose.deploy` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.compose.status` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
+| `ssh.compose.status` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | [Проверка SSHv1](beta4-ssh.md) |
+| `application.build` | SENSITIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | [Профиль выпуска](beta4-application-release.md) |
+| `application.status` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | [Профиль выпуска](beta4-application-release.md) |

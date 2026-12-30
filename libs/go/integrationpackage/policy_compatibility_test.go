@@ -56,6 +56,14 @@ func TestPolicySuccessorsPreserveHistoricalAuthority(t *testing.T) {
 				if key != "github" && exists && cap.ApprovalPolicy != old.ApprovalPolicy {
 					t.Fatal("default policy broadened")
 				}
+				if key == "ssh-compose" {
+					expected, known := map[string]string{"ssh.compose.inspect": "NONE", "ssh.compose.deploy": "HUMAN_EACH_EFFECT", "ssh.compose.status": "NONE", "application.build": "HUMAN_EACH_EFFECT", "application.status": "NONE"}[cap.Key]
+					if !known || cap.ResourceScope.Kind != "SSH_TARGET" || cap.ApprovalScope != nil || len(cap.AllowedApprovalPolicies) != 1 ||
+						cap.ApprovalPolicy != expected || !cap.AllowsApprovalPolicy(expected) || exists != (cap.Key != "application.build" && cap.Key != "application.status") {
+						t.Fatal("SSH application policy or historical scope changed", cap.Key)
+					}
+					continue
+				}
 				if key == "github" {
 					if cap.ResourceScope.Kind != "GITHUB_SCOPE" || cap.Risk == "READ" && (!cap.AllowsApprovalPolicy("NONE") || cap.ApprovalPolicy != "NONE") || cap.Risk != "READ" && cap.AllowsApprovalPolicy("NONE") {
 						t.Fatal("GitHub successor widened explicit scope or policy")

@@ -99,3 +99,27 @@ func TestSSHComposeReferenceInputs(t *testing.T) {
 		}
 	}
 }
+
+// TestApplicationReleaseInput rejects caller-supplied image, target and grant selectors.
+// TestApplicationReleaseInput запрещает передавать через вход образ, цель и ссылки на разрешения.
+func TestApplicationReleaseInput(t *testing.T) {
+	packages, err := LoadShipped()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for operation, field := range map[string]string{"application.build": "merge_invocation_ref", "application.status": "release_ref"} {
+		cap, ok := packages["ssh-compose"].Capability(operation)
+		if !ok {
+			t.Fatal("missing operation", operation)
+		}
+		valid := "{\"" + field + "\":\"inv_source\"}"
+		if _, err := cap.ValidateInput([]byte(valid)); err != nil {
+			t.Fatal("valid release input rejected", operation, err)
+		}
+		for _, invalid := range []string{"{}", valid[:len(valid)-1] + `,"target_ref":"another"}`, valid[:len(valid)-1] + `,"grant_ref":"another"}`, valid[:len(valid)-1] + `,"image":"mutable:latest"}`} {
+			if _, err := cap.ValidateInput([]byte(invalid)); err == nil {
+				t.Fatal("invalid release input accepted", operation)
+			}
+		}
+	}
+}

@@ -2,7 +2,7 @@ apiVersion: integrations.kodex.io/v1
 kind: IntegrationPackage
 metadata:
   key: ssh-compose
-  version: 1.0.0
+  version: 1.1.0
   origin: SHIPPED
 spec:
   name: SSH Compose
@@ -75,3 +75,45 @@ spec:
       outputFields:
         - {key: receipt, type: STRING, format: PLAIN, required: true, maximumLength: 16384}
       execution: {idempotency: READ_ONLY, timeoutSeconds: 20, maxAttempts: 1, retryBackoffMilliseconds: 250}
+    - key: application.build
+      name: Запросить сборку приложения
+      description: Закрепляет принятый commit GitHub для сборки вне сервера назначения. Возвращает ссылку на выпуск.
+      operation: application.build
+      risk: SENSITIVE
+      approvalPolicy: HUMAN_EACH_EFFECT
+      allowedApprovalPolicies: [HUMAN_EACH_EFFECT]
+      resourceScope: {kind: SSH_TARGET, connectionFields: [project_ref, owner, repository, address, user, host_key, published_port, runtime_image]}
+      inputFields:
+        - {key: merge_invocation_ref, type: STRING, format: IDENTIFIER, required: true, maximumLength: 128}
+      outputFields:
+        - {key: release_ref, type: STRING, format: IDENTIFIER, required: true, maximumLength: 128}
+        - {key: state, type: STRING, format: IDENTIFIER, required: true, maximumLength: 32}
+        - {key: target_ref, type: STRING, format: IDENTIFIER, required: true, maximumLength: 128}
+        - {key: merged_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40}
+        - {key: tree_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40}
+        - {key: bundle_sha256, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
+        - {key: recipe_sha256, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
+        - {key: image_digest, type: STRING, format: IDENTIFIER, required: false, maximumLength: 71}
+        - {key: admission_sha256, type: STRING, format: IDENTIFIER, required: false, maximumLength: 64}
+      execution: {idempotency: EFFECT_KEY, timeoutSeconds: 30, maxAttempts: 1, retryBackoffMilliseconds: 250}
+    - key: application.status
+      name: Проверить выпуск приложения
+      description: Показывает состояние сборки и квитанцию допуска. Для выкладки передайте ссылку на успешную проверку в ssh.compose.deploy.
+      operation: application.status
+      risk: READ
+      approvalPolicy: NONE
+      allowedApprovalPolicies: [NONE]
+      resourceScope: {kind: SSH_TARGET, connectionFields: [project_ref, owner, repository, address, user, host_key, published_port, runtime_image]}
+      inputFields:
+        - {key: release_ref, type: STRING, format: IDENTIFIER, required: true, maximumLength: 128}
+      outputFields:
+        - {key: release_ref, type: STRING, format: IDENTIFIER, required: true, maximumLength: 128}
+        - {key: state, type: STRING, format: IDENTIFIER, required: true, maximumLength: 32}
+        - {key: target_ref, type: STRING, format: IDENTIFIER, required: true, maximumLength: 128}
+        - {key: merged_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40}
+        - {key: tree_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40}
+        - {key: bundle_sha256, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
+        - {key: recipe_sha256, type: STRING, format: IDENTIFIER, required: true, maximumLength: 64}
+        - {key: image_digest, type: STRING, format: IDENTIFIER, required: false, maximumLength: 71}
+        - {key: admission_sha256, type: STRING, format: IDENTIFIER, required: false, maximumLength: 64}
+      execution: {idempotency: READ_ONLY, timeoutSeconds: 30, maxAttempts: 1, retryBackoffMilliseconds: 250}

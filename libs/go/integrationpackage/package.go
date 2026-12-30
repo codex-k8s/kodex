@@ -472,6 +472,15 @@ func validSSHComposeReference(capability Capability) bool {
 		return false
 	}
 	switch capability.Operation {
+	case "application.build":
+		return field.Key == "merge_invocation_ref" && field.Required && capability.Risk == string(RiskSensitive) &&
+			capability.ApprovalPolicy == string(ApprovalHumanEachEffect) && len(capability.AllowedApprovalPolicies) == 1 &&
+			capability.AllowedApprovalPolicies[0] == string(ApprovalHumanEachEffect) &&
+			capability.Execution.Idempotency == string(IdempotencyEffectKey) && capability.Execution.LeaseProfile == ""
+	case "application.status":
+		if field.Key != "release_ref" || !field.Required {
+			return false
+		}
 	case "ssh.compose.deploy":
 		return field.Key == "inspect_invocation_ref" && field.Required && capability.Execution.LeaseProfile == "SSH_COMPOSE_V1"
 	case "ssh.compose.inspect":
