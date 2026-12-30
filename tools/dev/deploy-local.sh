@@ -2244,8 +2244,9 @@ PY
       .spec.selector["app.kubernetes.io/name"] == "egress-gateway" and
       .spec.selector["app.kubernetes.io/component"] == "platform-egress" and
       (.spec.selector["kodex.dev/integration-egress-generation"] | test("^[1-9][0-9]*$")) and
-      (.spec.ports | length) == 1 and .spec.ports[0].name == "openapi-connect" and
-      .spec.ports[0].port == 8083 and .spec.ports[0].targetPort == "openapi-connect"
+      (.spec.ports | sort_by(.port)) == [
+        {name:"openapi-connect",port:8083,targetPort:"openapi-connect",protocol:"TCP"},
+        {name:"chat-connect",port:8088,targetPort:"chat-connect",protocol:"TCP"}]
     ' >/dev/null || fail 'OpenAPI egress Service does not select one exact generation'
   fi
   if [[ "$stage" == network && "$mode" == apply ]]; then
