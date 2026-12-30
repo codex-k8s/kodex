@@ -20,6 +20,12 @@ enum RuntimeResourceScopeKind {
 // context и никогда не выбираются полями этих запросов.
 
 service PlatformQueryService {
+  rpc ListAutomationRules(ListAutomationRulesRequest) returns (ListAutomationRulesResponse);
+  rpc GetAutomationRule(GetAutomationRuleRequest) returns (GetAutomationRuleResponse);
+  rpc ListAutomationRevisions(ListAutomationRevisionsRequest) returns (ListAutomationRevisionsResponse);
+  rpc ListAutomationEvents(ListAutomationEventsRequest) returns (ListAutomationEventsResponse);
+  rpc ListAutomationReceivers(ListAutomationReceiversRequest) returns (ListAutomationReceiversResponse);
+  rpc PreviewAutomationRule(PreviewAutomationRuleRequest) returns (PreviewAutomationRuleResponse);
   rpc ListEmailMailboxConfigurations(ListEmailMailboxConfigurationsRequest) returns (ListEmailMailboxConfigurationsResponse);
   rpc GetEmailMailboxConfiguration(GetEmailMailboxConfigurationRequest) returns (GetEmailMailboxConfigurationResponse);
   rpc ListEmailMailboxCredentials(ListEmailMailboxCredentialsRequest) returns (ListEmailMailboxCredentialsResponse);
@@ -148,6 +154,24 @@ service PlatformQueryService {
 }
 
 service PlatformCommandService {
+  rpc CreateAutomationRule(CreateAutomationRuleRequest) returns (CreateAutomationRuleResponse);
+  rpc SaveAutomationDraft(SaveAutomationDraftRequest) returns (SaveAutomationDraftResponse);
+  rpc PublishAutomationRule(PublishAutomationRuleRequest) returns (PublishAutomationRuleResponse);
+  rpc RotateAutomationKey(RotateAutomationKeyRequest) returns (RotateAutomationKeyResponse);
+  rpc PauseAutomationRule(PauseAutomationRuleRequest) returns (PauseAutomationRuleResponse);
+  rpc ResumeAutomationRule(ResumeAutomationRuleRequest) returns (ResumeAutomationRuleResponse);
+  rpc ArchiveAutomationRule(ArchiveAutomationRuleRequest) returns (ArchiveAutomationRuleResponse);
+  rpc RestoreAutomationRule(RestoreAutomationRuleRequest) returns (RestoreAutomationRuleResponse);
+  rpc CreateAutomationReceiver(CreateAutomationReceiverRequest) returns (CreateAutomationReceiverResponse);
+  rpc UpdateAutomationReceiver(UpdateAutomationReceiverRequest) returns (UpdateAutomationReceiverResponse);
+  rpc SetAutomationReceiverEnabled(SetAutomationReceiverEnabledRequest) returns (SetAutomationReceiverEnabledResponse);
+  rpc TestAutomationReceiver(TestAutomationReceiverRequest) returns (TestAutomationReceiverResponse);
+  rpc RetryAutomationAction(RetryAutomationActionRequest) returns (RetryAutomationActionResponse);
+  rpc CancelAutomationEvent(CancelAutomationEventRequest) returns (CancelAutomationEventResponse);
+  rpc ReprocessAutomationEvent(ReprocessAutomationEventRequest) returns (ReprocessAutomationEventResponse);
+  rpc SaveScheduleDraft(SaveScheduleDraftRequest) returns (SaveScheduleDraftResponse);
+  rpc PublishScheduleDraft(PublishScheduleDraftRequest) returns (PublishScheduleDraftResponse);
+  rpc RestoreSchedule(RestoreScheduleRequest) returns (RestoreScheduleResponse);
   rpc CreateChatRoom(CreateChatRoomRequest) returns (CreateChatRoomResponse);
   rpc ReplaceChatRoomMembers(ReplaceChatRoomMembersRequest) returns (ReplaceChatRoomMembersResponse);
   rpc SendChatRoomMessage(SendChatRoomMessageRequest) returns (SendChatRoomMessageResponse);
@@ -523,6 +547,8 @@ service SessionArchiveWorkService {
 // Внешние channel/user/post ID являются locator metadata и никогда не
 // определяют organization, Project, target или право Human Gate.
 service InteractionWorkService {
+  rpc ReceiveAutomationEvent(ReceiveAutomationEventRequest) returns (ReceiveAutomationEventResponse);
+  rpc DownloadAutomationFile(DownloadAutomationFileRequest) returns (DownloadAutomationFileResponse);
   rpc ListInteractionSources(ListInteractionSourcesRequest) returns (ListInteractionSourcesResponse);
   rpc ClaimInteractionDeliveries(ClaimInteractionDeliveriesRequest) returns (ClaimInteractionDeliveriesResponse);
   rpc CompleteInteractionDelivery(CompleteInteractionDeliveryRequest) returns (CompleteInteractionDeliveryResponse);
@@ -1800,6 +1826,7 @@ message Schedule {
   string target_digest = 25;
   string automation_text = 26;
   google.protobuf.Struct prompt_inputs = 27;
+  ScheduleDraft draft = 28;
 }
 
 message ScheduleRevision {
@@ -11763,4 +11790,395 @@ message ReadWorkspaceGitFetchRequest {
 
 message ReadWorkspaceGitFetchResponse {
   WorkspaceGitPart part = 1;
+}
+
+// Опубликованные правила и события. Точные значения условий передаются как JSON-текст.
+message AutomationCondition {
+  string op = 1;
+  string path = 2;
+  string value_json = 3;
+  repeated AutomationCondition terms = 4;
+}
+message AutomationField {
+  string key = 1;
+  string path = 2;
+  bool entire = 3;
+  string kind = 4;
+  bool required = 5;
+  string fallback_json = 6;
+}
+message AutomationBranch {
+  string key = 1;
+  bool default = 2;
+  AutomationCondition when = 3;
+  repeated AutomationField fields = 4;
+}
+message AutomationRouting {
+  string mode = 1;
+  repeated AutomationBranch branches = 2;
+}
+message AutomationSource {
+  string kind = 1;
+  repeated string event_types = 2;
+  repeated string outcomes = 3;
+  string target_type = 4;
+  string target_ref = 5;
+  int64 target_version = 6;
+}
+message AutomationFile {
+  string path = 1;
+  string mode = 2;
+  bool required = 3;
+}
+message AutomationTarget {
+  string key = 1;
+  string kind = 2;
+  string target_ref = 3;
+  int64 target_version = 4;
+  string automation_text = 5;
+  string connection_ref = 6;
+  int64 connection_version = 7;
+  repeated AutomationFile files = 8;
+}
+message AutomationDefinition {
+  string name = 1;
+  AutomationSource source = 2;
+  AutomationRouting routing = 3;
+  repeated AutomationTarget targets = 4;
+  int32 max_concurrent = 5;
+  int32 max_attempts = 6;
+}
+message AutomationRevision {
+  int64 revision = 1;
+  string digest = 2;
+  AutomationDefinition rule = 3;
+  google.protobuf.Timestamp created_at = 4;
+}
+message AutomationRule {
+  string ref = 1;
+  string project_ref = 2;
+  int64 version = 3;
+  string name = 4;
+  string state = 5;
+  repeated string next_actions = 6;
+  AutomationDefinition draft = 7;
+  AutomationRevision current_revision = 8;
+  string endpoint = 9;
+  google.protobuf.Timestamp updated_at = 10;
+}
+message AutomationReceiverInput {
+  string name = 1;
+  string origin = 2;
+  string path = 3;
+  string auth_scheme = 4;
+  bool idempotent = 5;
+  bytes signing_key = 6;
+  bytes bearer_token = 7;
+}
+message AutomationReceiver {
+  string ref = 1;
+  string project_ref = 2;
+  int64 version = 3;
+  string name = 4;
+  string origin = 5;
+  string path = 6;
+  string auth_scheme = 7;
+  bool idempotent = 8;
+  bool enabled = 9;
+  repeated string next_actions = 10;
+}
+message AutomationDecision {
+  string key = 1;
+  string reason = 2;
+  string field = 3;
+  string input_json = 4;
+}
+message AutomationEvent {
+  string ref = 1;
+  int64 version = 2;
+  string rule_ref = 3;
+  int64 revision = 4;
+  string event_type = 5;
+  string state = 6;
+  string reason = 7;
+  string parent_run_ref = 8;
+  repeated AutomationAction actions = 9;
+  repeated string next_actions = 10;
+  google.protobuf.Timestamp created_at = 11;
+  string chain_ref = 12;
+  int32 depth = 13;
+}
+message AutomationAction {
+  string ref = 1;
+  int64 version = 2;
+  string branch_key = 3;
+  string reason = 4;
+  string state = 5;
+  string run_ref = 6;
+  int32 attempt = 7;
+  string delivery_ref = 8;
+  repeated string next_actions = 9;
+  repeated AutomationAttempt attempts = 10;
+  google.protobuf.Timestamp next_attempt_at = 11;
+}
+message AutomationAttempt {
+  int32 attempt = 1;
+  string outcome = 2;
+  string code = 3;
+  int32 http_status = 4;
+  google.protobuf.Timestamp created_at = 5;
+  google.protobuf.Timestamp completed_at = 6;
+}
+message AutomationSignature {
+  string delivery_id = 1;
+  int64 timestamp_seconds = 2;
+  bytes signature = 3;
+  string origin = 4;
+}
+message ScheduleDraft {
+  string name = 1;
+  string target_type = 2;
+  string preset = 3;
+  string cron_expression = 4;
+  string timezone = 5;
+  google.protobuf.Struct input = 6;
+  string session_policy = 7;
+  string notification_policy = 8;
+  string time_of_day = 9;
+  string day_of_week = 10;
+  string dst_gap_policy = 11;
+  string dst_fold_policy = 12;
+  string misfire_policy = 13;
+  string overlap_policy = 14;
+  string automation_text = 15;
+  google.protobuf.Struct prompt_inputs = 16;
+  string target_ref = 17;
+}
+message ListAutomationRulesRequest {
+  string project_ref = 1;
+  PageRequest page = 2;
+  string query = 3;
+  string state = 4;
+}
+message ListAutomationRulesResponse {
+  repeated AutomationRule rules = 1;
+  PageInfo page = 2;
+}
+message GetAutomationRuleRequest {
+  string project_ref = 1;
+  string rule_ref = 2;
+}
+message GetAutomationRuleResponse {
+  AutomationRule rule = 1;
+}
+message ListAutomationRevisionsRequest {
+  string project_ref = 1;
+  string rule_ref = 2;
+  PageRequest page = 3;
+}
+message ListAutomationRevisionsResponse {
+  repeated AutomationRevision revisions = 1;
+  PageInfo page = 2;
+}
+message ListAutomationEventsRequest {
+  string project_ref = 1;
+  string rule_ref = 2;
+  PageRequest page = 3;
+  string run_ref = 4;
+}
+message ListAutomationEventsResponse {
+  repeated AutomationEvent events = 1;
+  PageInfo page = 2;
+}
+message ListAutomationReceiversRequest {
+  string project_ref = 1;
+  PageRequest page = 2;
+}
+message ListAutomationReceiversResponse {
+  repeated AutomationReceiver receivers = 1;
+  PageInfo page = 2;
+}
+message PreviewAutomationRuleRequest {
+  string project_ref = 1;
+  AutomationDefinition rule = 2;
+  string sample_json = 3;
+}
+message PreviewAutomationRuleResponse {
+  repeated AutomationDecision decisions = 1;
+}
+message CreateAutomationRuleRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  AutomationDefinition rule = 3;
+}
+message CreateAutomationRuleResponse {
+  AutomationRule rule = 1;
+}
+message SaveAutomationDraftRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string rule_ref = 3;
+  AutomationDefinition rule = 4;
+}
+message SaveAutomationDraftResponse {
+  AutomationRule rule = 1;
+}
+message PublishAutomationRuleRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string rule_ref = 3;
+}
+message PublishAutomationRuleResponse {
+  AutomationRule rule = 1;
+}
+message RotateAutomationKeyRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string rule_ref = 3;
+  bytes signing_key = 4;
+}
+message RotateAutomationKeyResponse {
+  AutomationRule rule = 1;
+}
+message PauseAutomationRuleRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string rule_ref = 3;
+}
+message PauseAutomationRuleResponse {
+  AutomationRule rule = 1;
+}
+message ResumeAutomationRuleRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string rule_ref = 3;
+}
+message ResumeAutomationRuleResponse {
+  AutomationRule rule = 1;
+}
+message ArchiveAutomationRuleRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string rule_ref = 3;
+}
+message ArchiveAutomationRuleResponse {
+  AutomationRule rule = 1;
+}
+message RestoreAutomationRuleRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string rule_ref = 3;
+  string name = 4;
+}
+message RestoreAutomationRuleResponse {
+  AutomationRule rule = 1;
+}
+message CreateAutomationReceiverRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  AutomationReceiverInput receiver = 3;
+}
+message CreateAutomationReceiverResponse {
+  AutomationReceiver receiver = 1;
+}
+message UpdateAutomationReceiverRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string receiver_ref = 3;
+  AutomationReceiverInput receiver = 4;
+}
+message UpdateAutomationReceiverResponse {
+  AutomationReceiver receiver = 1;
+}
+message SetAutomationReceiverEnabledRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string receiver_ref = 3;
+  bool enabled = 4;
+}
+message SetAutomationReceiverEnabledResponse {
+  AutomationReceiver receiver = 1;
+}
+message TestAutomationReceiverRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string receiver_ref = 3;
+  string rule_ref = 4;
+  string branch_key = 5;
+  string sample_json = 6;
+}
+message TestAutomationReceiverResponse {
+  AutomationEvent event = 1;
+}
+message RetryAutomationActionRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string action_ref = 3;
+}
+message RetryAutomationActionResponse {
+  AutomationEvent event = 1;
+}
+message CancelAutomationEventRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string event_ref = 3;
+}
+message CancelAutomationEventResponse {
+  AutomationEvent event = 1;
+}
+message ReprocessAutomationEventRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string event_ref = 3;
+}
+message ReprocessAutomationEventResponse {
+  AutomationEvent event = 1;
+}
+message SaveScheduleDraftRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string schedule_ref = 3;
+  ScheduleDraft draft = 4;
+}
+message SaveScheduleDraftResponse {
+  Schedule schedule = 1;
+}
+message PublishScheduleDraftRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string schedule_ref = 3;
+}
+message PublishScheduleDraftResponse {
+  Schedule schedule = 1;
+}
+message RestoreScheduleRequest {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string schedule_ref = 3;
+  string name = 4;
+}
+message RestoreScheduleResponse {
+  Schedule schedule = 1;
+}
+message ReceiveAutomationEventRequest {
+  string endpoint_ref = 1;
+  AutomationSignature signature = 2;
+  bytes body_json = 3;
+}
+message ReceiveAutomationEventResponse {
+  string event_ref = 1;
+  bool duplicate = 2;
+}
+message DownloadAutomationFileRequest {
+  string delivery_id = 1;
+  string file_ref = 2;
+  AutomationSignature signature = 3;
+  int64 offset = 4;
+  int32 limit = 5;
+}
+message DownloadAutomationFileResponse {
+  bytes content = 1;
+  int64 size = 2;
+  string sha256 = 3;
+  string media_type = 4;
 }

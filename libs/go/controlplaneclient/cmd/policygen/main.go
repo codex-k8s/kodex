@@ -219,12 +219,20 @@ func main() {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
+	interactionOperations := controlplaneclient.InteractionGatewayOperations()
 	builderOperations := controlplaneclient.RoleImageBuilderOperations()
 	admissionOperations := controlplaneclient.ImageAdmissionOperations()
 	promotionOperations := controlplaneclient.ImagePromotionOperations()
 	runtimeOperations := controlplaneclient.RuntimeOperations()
 	integrationOperations := controlplaneclient.IntegrationGatewayOperations()
 	if *policyRevision < workflowPolicyRevision {
+		for _, operations := range []map[string]string{gatewayOperations, interactionOperations} {
+			for operationID := range operations {
+				if strings.HasPrefix(operationID, "platform.command.automations.") || strings.HasPrefix(operationID, "platform.query.automations.") || strings.HasPrefix(operationID, "platform.interactions.automations.") {
+					delete(operations, operationID)
+				}
+			}
+		}
 		for _, operations := range []map[string]string{integrationOperations, runtimeOperations, builderOperations, admissionOperations, promotionOperations} {
 			for operationID := range operations {
 				if strings.HasPrefix(operationID, "platform.application-releases.") || strings.HasPrefix(operationID, "platform.workspace-git.") {
@@ -348,7 +356,7 @@ func main() {
 		worker("session-archive", "control-plane.session-archive", controlplaneclient.SessionArchiveOperations()),
 		worker("artifact-retention", "control-plane.artifact-retention", controlplaneclient.ArtifactRetentionCaptureOperations()),
 		worker("integration-gateway", "control-plane.integration-gateway", integrationOperations),
-		worker("interaction-gateway", "control-plane.interaction-gateway", controlplaneclient.InteractionGatewayOperations()),
+		worker("interaction-gateway", "control-plane.interaction-gateway", interactionOperations),
 		worker("email-bridge", "control-plane.email-bridge", controlplaneclient.EmailBridgeOperations()),
 		worker("role-image-builder", "control-plane.role-image-builder", builderOperations),
 		worker("image-admission", "control-plane.image-admission", admissionOperations),
@@ -693,6 +701,13 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 		return requestProfile{Mode: mode, Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "REQUIRED", Idempotency: "REQUIRED"}
 	case "platform.provider-credentials.device-authorize.get":
 		return requestProfile{Mode: mode, Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "REQUIRED", Idempotency: "FORBIDDEN"}
+	}
+	if strings.HasPrefix(operationID, "platform.command.automations.") {
+		byID := !strings.HasSuffix(operationID, ".create")
+		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: required(byID), Version: required(byID), Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
+	}
+	if strings.HasPrefix(operationID, "platform.query.automations.") || strings.HasPrefix(operationID, "platform.interactions.automations.") {
+		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: required(operationID == "platform.interactions.automations.receive")}
 	}
 	resource := operationID == "platform.command.role-image-impact-plans.prepare" || operationID == "platform.command.runtime-secret-drafts.impact.prepare" || operationID == "platform.query.runtime-revisions.diff" || strings.Contains(operationID, ".get") || strings.Contains(operationID, ".update") || strings.Contains(operationID, ".delete") ||
 		strings.Contains(operationID, ".save") || strings.Contains(operationID, ".discard") ||

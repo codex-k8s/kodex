@@ -378,6 +378,96 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.command.automations.actions.retry",
+      "source_binding_sha256": "7ccd0e62b46ebcc03be684a5158e8cccee44d271dc150ccdc813fa6e0a06545a",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.calendar.publish",
+      "source_binding_sha256": "f571240acba8f05860f00b422593ee99dda119c2a0b0bae487f958f386b02820",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.calendar.restore",
+      "source_binding_sha256": "f72bff298239b268531791a24f40ee13fe704858e83a49dc7a647f40c26f4cf7",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.calendar.save",
+      "source_binding_sha256": "8e53fbdc5f1aac0bb67a74d6201fb4bc0844c81296acb24800fcd17e5dc327f2",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.events.cancel",
+      "source_binding_sha256": "9a18abbf4eb6bc8fc10e0f71480716351f592cdf77cfdbdbc3f3d67b6fd21e91",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.events.reprocess",
+      "source_binding_sha256": "d99f2652ee7583c642f236eb02306f53419a3cd14ba3a2340d602d1929ed49bd",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.receivers.create",
+      "source_binding_sha256": "38c08beb7ae04df20ada6fcce541772df226d8389dabfcbec11ab6779c3beb37",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.receivers.enable",
+      "source_binding_sha256": "6ba7a9dce8b09e32cb18cd2a916265bf504e35b076cb56703ca538804da488f2",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.receivers.test",
+      "source_binding_sha256": "fc09165d329d9e29d59b64241e6d90b2c6b88d1835ca23d1e358926fb7d07706",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.receivers.update",
+      "source_binding_sha256": "1e6d16fd10ac36b758e948258fbef0d99dded11f2fc1a016b1dd713abb88a7eb",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.rules.archive",
+      "source_binding_sha256": "78bb6f3e9d97ca3abaf852ecd54948abe39f786df8b6b289405ddd404bec4084",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.rules.create",
+      "source_binding_sha256": "426bd1e3e08e199962dc4061566721a23fae28381c4e484864df75104d253e79",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.rules.pause",
+      "source_binding_sha256": "274d68f5ae5779b79d9dcf292fec1d933f9df16fd92b08a6aa14367fa1dadc77",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.rules.publish",
+      "source_binding_sha256": "7f3976ec092169ebebe55d7891e25d531db12c0cd4032cccb63986810560ad1f",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.rules.restore",
+      "source_binding_sha256": "10e1de7d97babfc42a99aa7cf124773c9f7b9e7481f102d33ac15b4b88cfc95a",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.rules.resume",
+      "source_binding_sha256": "5f5ad563cee9d8722feb0eb47471a2fe145882a07bc92f945f5afc16c5f4149a",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.rules.rotate",
+      "source_binding_sha256": "4177818033d2c8c08142e66d4ea35242e2f56b4ff7652f3fa74e9d9b96c7a052",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.automations.rules.save",
+      "source_binding_sha256": "39013e7c46b00d252c87848ad3fa43343868e71ee540f8a2c15a4ece8f217c2c",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
       "operation_id": "platform.command.branding.update",
       "actor_mode": "USER_CREDENTIAL_REQUIRED",
       "source_binding_sha256": "5aa020f95db361ebbdd3e98b5bb6d12c423f8105631f5b39f8e4e7135260e4bc"
@@ -1553,6 +1643,16 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.interactions.automations.download",
+      "source_binding_sha256": "8decb8fde7f3b0210bae1c7e1eb052abf546dc80bf868121c86e35b4becbcc90",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
+      "operation_id": "platform.interactions.automations.receive",
+      "source_binding_sha256": "025226a493cbfd32a659c5f0a38339114764145c4f56a63208c6802fa7cd98df",
+      "actor_mode": "SERVICE_OWNER_RESOLVED"
+    },
+    {
       "operation_id": "platform.interactions.connection-tests.claim",
       "source_binding_sha256": "f11aebaa1a7c5c56e288cf08710c06e80eae066afda799046eb1b75ea80326ce",
       "actor_mode": "SERVICE_OWNER_RESOLVED"
@@ -1770,6 +1870,36 @@
     {
       "operation_id": "platform.query.audit.list",
       "source_binding_sha256": "b86a7d1697113fe86bd8b5695eaa49f4eec5db1e4840992d9b33607af7d40c4f",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.automations.events.list",
+      "source_binding_sha256": "4672d8dd86b016d0994a551cff3434d9d51840081fd7ea196bdd5b1a32e41f07",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.automations.receivers.list",
+      "source_binding_sha256": "a383cd8061aba46691b44bbc8ebb7855dee179778246d33829959c4f342b757b",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.automations.revisions.list",
+      "source_binding_sha256": "ad04e61b28c142c06a92b265f089f7f2b09ea46382c4a5d9b98247a99b0763ff",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.automations.rules.get",
+      "source_binding_sha256": "1cb23b11ef33f477aa7acaf336bd52729a551daabf187fe08e79989cf91a864a",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.automations.rules.list",
+      "source_binding_sha256": "3e935c1ea699e4937baee0cd2bf9d6b3ba05653d44cd57f916ef3aec6a55ded3",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.automations.rules.preview",
+      "source_binding_sha256": "cf49aebed2a0cf9056cb285e34ae67d08027b6b2084d3f8a412b22f1b98ea58f",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {

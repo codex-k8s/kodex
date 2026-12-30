@@ -6127,6 +6127,570 @@ paths:
               schema: { $ref: "#/components/schemas/Artifact" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /api/v1/projects/{projectRef}/automations/rules:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+    get:
+      tags:
+        - Automations
+      operationId: listAutomationRules
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageToken'
+        - name: query
+          schema:
+            type: string
+            maxLength: 160
+          in: query
+        - name: state
+          schema:
+            type: string
+            maxLength: 160
+          in: query
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListAutomationRulesPage'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      tags:
+        - Automations
+      operationId: createAutomationRule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutomationDefinition'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '201':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationRule'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/rules/{ruleRef}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/AutomationRuleRef'
+    get:
+      tags:
+        - Automations
+      operationId: getAutomationRule
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationRule'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/rules/{ruleRef}/revisions:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/AutomationRuleRef'
+    get:
+      tags:
+        - Automations
+      operationId: listAutomationRevisions
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListAutomationRevisionsPage'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/events:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+    get:
+      tags:
+        - Automations
+      operationId: listAutomationEvents
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageToken'
+        - name: ruleRef
+          schema:
+            $ref: '#/components/schemas/OpaqueRef'
+          in: query
+        - name: runRef
+          schema:
+            $ref: '#/components/schemas/OpaqueRef'
+          in: query
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListAutomationEventsPage'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/receivers:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+    get:
+      tags:
+        - Automations
+      operationId: listAutomationReceivers
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListAutomationReceiversPage'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      tags:
+        - Automations
+      operationId: createAutomationReceiver
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutomationReceiverInput'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '201':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationReceiver'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/preview:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+    post:
+      tags:
+        - Automations
+      operationId: previewAutomationRule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreviewAutomationRuleInput'
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationPreview'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/rules/{ruleRef}/draft:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/AutomationRuleRef'
+    put:
+      tags:
+        - Automations
+      operationId: saveAutomationDraft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutomationDefinition'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationRule'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/rules/{ruleRef}/publish:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/AutomationRuleRef'
+    post:
+      tags:
+        - Automations
+      operationId: publishAutomationRule
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationRule'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/rules/{ruleRef}/key:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/AutomationRuleRef'
+    post:
+      tags:
+        - Automations
+      operationId: rotateAutomationKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RotateAutomationKeyInput'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationRule'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/rules/{ruleRef}/pause:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/AutomationRuleRef'
+    post:
+      tags:
+        - Automations
+      operationId: pauseAutomationRule
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationRule'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/rules/{ruleRef}/resume:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/AutomationRuleRef'
+    post:
+      tags:
+        - Automations
+      operationId: resumeAutomationRule
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationRule'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/rules/{ruleRef}/archive:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/AutomationRuleRef'
+    post:
+      tags:
+        - Automations
+      operationId: archiveAutomationRule
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationRule'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/rules/{ruleRef}/restore:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/AutomationRuleRef'
+    post:
+      tags:
+        - Automations
+      operationId: restoreAutomationRule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestoreAutomationRuleInput'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationRule'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/receivers/{receiverRef}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/AutomationReceiverRef'
+    put:
+      tags:
+        - Automations
+      operationId: updateAutomationReceiver
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutomationReceiverInput'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationReceiver'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/receivers/{receiverRef}/enabled:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/AutomationReceiverRef'
+    post:
+      tags:
+        - Automations
+      operationId: setAutomationReceiverEnabled
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetAutomationReceiverEnabledInput'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationReceiver'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/receivers/{receiverRef}/test:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/AutomationReceiverRef'
+    post:
+      tags:
+        - Automations
+      operationId: testAutomationReceiver
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TestAutomationReceiverInput'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationEvent'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/actions/{actionRef}/retry:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/AutomationActionRef'
+    post:
+      tags:
+        - Automations
+      operationId: retryAutomationAction
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationEvent'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/events/{eventRef}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/AutomationEventRef'
+    post:
+      tags:
+        - Automations
+      operationId: cancelAutomationEvent
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationEvent'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/events/{eventRef}/reprocess:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/AutomationEventRef'
+    post:
+      tags:
+        - Automations
+      operationId: reprocessAutomationEvent
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationEvent'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/schedules/{scheduleRef}/draft:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/ScheduleRef'
+    put:
+      tags:
+        - Automations
+      operationId: saveScheduleDraft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleInput'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/schedules/{scheduleRef}/publish:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/ScheduleRef'
+    post:
+      tags:
+        - Automations
+      operationId: publishScheduleDraft
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectRef}/automations/schedules/{scheduleRef}/restore:
+    parameters:
+      - $ref: '#/components/parameters/ProjectRef'
+      - $ref: '#/components/parameters/ScheduleRef'
+    post:
+      tags:
+        - Automations
+      operationId: restoreSchedule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestoreScheduleInput'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Результат операции автоматизации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        default:
+          $ref: '#/components/responses/Problem'
   /api/v1/projects/{projectRef}/schedules:
     parameters: [{ $ref: "#/components/parameters/ProjectRef" }]
     get:
@@ -10994,6 +11558,30 @@ components:
               KNOWLEDGE_SOURCE,
               INTERACTION_ATTACHMENT,
             ]
+    AutomationRuleRef:
+      name: ruleRef
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/OpaqueRef'
+    AutomationReceiverRef:
+      name: receiverRef
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/OpaqueRef'
+    AutomationActionRef:
+      name: actionRef
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/OpaqueRef'
+    AutomationEventRef:
+      name: eventRef
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/OpaqueRef'
     ScheduleRef:
       name: scheduleRef
       in: path
@@ -21805,6 +22393,664 @@ components:
         state:
           { type: string, enum: [QUEUED, RUNNING, WAITING_HUMAN, CANCELLING] }
         projectRef: { $ref: "#/components/schemas/OpaqueRef" }
+    AutomationCondition:
+      type: object
+      additionalProperties: false
+      properties:
+        op:
+          type: string
+          maxLength: 160
+          enum:
+            - EQ
+            - NE
+            - GT
+            - GE
+            - LT
+            - LE
+            - EXISTS
+            - MISSING
+            - AND
+            - OR
+        path:
+          type: string
+          maxLength: 1024
+        valueJson:
+          type: string
+          maxLength: 8192
+        terms:
+          type: array
+          maxItems: 128
+          items:
+            $ref: '#/components/schemas/AutomationCondition'
+      required:
+        - op
+    AutomationField:
+      type: object
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          maxLength: 160
+        path:
+          type: string
+          maxLength: 1024
+        entire:
+          type: boolean
+        kind:
+          type: string
+          maxLength: 160
+          enum:
+            - BOOLEAN
+            - STRING
+            - NUMBER
+            - LIST
+            - OBJECT
+        required:
+          type: boolean
+        fallbackJson:
+          type: string
+          maxLength: 8192
+      required:
+        - key
+        - kind
+    AutomationBranch:
+      type: object
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          maxLength: 160
+        default:
+          type: boolean
+        when:
+          $ref: '#/components/schemas/AutomationCondition'
+        fields:
+          type: array
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/AutomationField'
+      required:
+        - key
+    AutomationRouting:
+      type: object
+      additionalProperties: false
+      properties:
+        mode:
+          type: string
+          maxLength: 160
+          enum:
+            - FIRST
+            - ALL
+        branches:
+          type: array
+          maxItems: 16
+          items:
+            $ref: '#/components/schemas/AutomationBranch'
+      required:
+        - mode
+        - branches
+    AutomationSource:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          maxLength: 160
+          enum:
+            - WEBHOOK
+            - RUN_FINISHED
+        eventTypes:
+          type: array
+          maxItems: 32
+          items:
+            type: string
+            maxLength: 160
+        outcomes:
+          type: array
+          maxItems: 3
+          items:
+            type: string
+            maxLength: 160
+        targetType:
+          type: string
+          maxLength: 160
+        targetRef:
+          $ref: '#/components/schemas/OpaqueRef'
+        targetVersion:
+          type: integer
+          format: int64
+          minimum: 1
+      required:
+        - kind
+    AutomationFile:
+      type: object
+      additionalProperties: false
+      properties:
+        path:
+          type: string
+          maxLength: 1024
+        mode:
+          type: string
+          maxLength: 160
+          enum:
+            - INLINE
+            - LINK
+        required:
+          type: boolean
+      required:
+        - path
+        - mode
+        - required
+    AutomationTarget:
+      type: object
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          maxLength: 160
+        kind:
+          type: string
+          maxLength: 160
+          enum:
+            - AGENT
+            - WORKFLOW
+            - WEBHOOK
+        targetRef:
+          $ref: '#/components/schemas/OpaqueRef'
+        targetVersion:
+          type: integer
+          format: int64
+          minimum: 1
+        automationText:
+          type: string
+          maxLength: 32768
+        connectionRef:
+          $ref: '#/components/schemas/OpaqueRef'
+        connectionVersion:
+          type: integer
+          format: int64
+          minimum: 1
+        files:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/AutomationFile'
+      required:
+        - key
+        - kind
+    AutomationDefinition:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          maxLength: 160
+        source:
+          $ref: '#/components/schemas/AutomationSource'
+        routing:
+          $ref: '#/components/schemas/AutomationRouting'
+        targets:
+          type: array
+          maxItems: 16
+          items:
+            $ref: '#/components/schemas/AutomationTarget'
+        maxConcurrent:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 32
+        maxAttempts:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 10
+      required:
+        - name
+        - source
+        - routing
+        - targets
+        - maxConcurrent
+        - maxAttempts
+    AutomationRevision:
+      type: object
+      additionalProperties: false
+      properties:
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+        digest:
+          type: string
+          maxLength: 160
+        rule:
+          $ref: '#/components/schemas/AutomationDefinition'
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - revision
+        - digest
+        - rule
+        - createdAt
+    AutomationRule:
+      type: object
+      additionalProperties: false
+      properties:
+        ref:
+          $ref: '#/components/schemas/OpaqueRef'
+        projectRef:
+          $ref: '#/components/schemas/OpaqueRef'
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+        name:
+          type: string
+          maxLength: 160
+        state:
+          type: string
+          maxLength: 160
+        nextActions:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+            maxLength: 160
+        draft:
+          $ref: '#/components/schemas/AutomationDefinition'
+        currentRevision:
+          $ref: '#/components/schemas/AutomationRevision'
+        endpoint:
+          type: string
+          maxLength: 2048
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - ref
+        - projectRef
+        - version
+        - name
+        - state
+        - nextActions
+        - updatedAt
+    AutomationReceiverInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          maxLength: 160
+        origin:
+          type: string
+          maxLength: 280
+        path:
+          type: string
+          maxLength: 1024
+        authScheme:
+          type: string
+          maxLength: 160
+          enum:
+            - HMAC_SHA256
+            - HMAC_SHA256_BEARER
+        idempotent:
+          type: boolean
+        signingKey:
+          type: string
+          maxLength: 4096
+          writeOnly: true
+          format: password
+        bearerToken:
+          type: string
+          maxLength: 4096
+          writeOnly: true
+          format: password
+      required:
+        - name
+        - origin
+        - path
+        - authScheme
+        - idempotent
+        - signingKey
+    AutomationReceiver:
+      type: object
+      additionalProperties: false
+      properties:
+        ref:
+          $ref: '#/components/schemas/OpaqueRef'
+        projectRef:
+          $ref: '#/components/schemas/OpaqueRef'
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+        name:
+          type: string
+          maxLength: 160
+        origin:
+          type: string
+          maxLength: 280
+        path:
+          type: string
+          maxLength: 1024
+        authScheme:
+          type: string
+          maxLength: 160
+        idempotent:
+          type: boolean
+        enabled:
+          type: boolean
+        nextActions:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+            maxLength: 160
+      required:
+        - ref
+        - projectRef
+        - version
+        - name
+        - origin
+        - path
+        - authScheme
+        - idempotent
+        - enabled
+        - nextActions
+    AutomationDecision:
+      type: object
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          maxLength: 160
+        reason:
+          type: string
+          maxLength: 160
+        field:
+          type: string
+          maxLength: 160
+        inputJson:
+          type: string
+          maxLength: 262144
+      required:
+        - key
+        - reason
+    AutomationEvent:
+      type: object
+      additionalProperties: false
+      properties:
+        ref:
+          $ref: '#/components/schemas/OpaqueRef'
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+        ruleRef:
+          $ref: '#/components/schemas/OpaqueRef'
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+        eventType:
+          type: string
+          maxLength: 160
+        state:
+          type: string
+          maxLength: 160
+        reason:
+          type: string
+          maxLength: 160
+        parentRunRef:
+          $ref: '#/components/schemas/OpaqueRef'
+        actions:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/AutomationAction'
+        nextActions:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+            maxLength: 160
+        createdAt:
+          type: string
+          format: date-time
+        chainRef:
+          $ref: '#/components/schemas/OpaqueRef'
+        depth:
+          type: integer
+          format: int32
+          minimum: 0
+      required:
+        - ref
+        - version
+        - ruleRef
+        - revision
+        - eventType
+        - state
+        - reason
+        - actions
+        - nextActions
+        - createdAt
+        - depth
+    AutomationAction:
+      type: object
+      additionalProperties: false
+      properties:
+        ref:
+          $ref: '#/components/schemas/OpaqueRef'
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+        branchKey:
+          type: string
+          maxLength: 160
+        reason:
+          type: string
+          maxLength: 160
+        state:
+          type: string
+          maxLength: 160
+        runRef:
+          $ref: '#/components/schemas/OpaqueRef'
+        attempt:
+          type: integer
+          format: int32
+          minimum: 0
+        deliveryRef:
+          $ref: '#/components/schemas/OpaqueRef'
+        nextActions:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+            maxLength: 160
+        attempts:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/AutomationAttempt'
+        nextAttemptAt:
+          type: string
+          format: date-time
+      required:
+        - ref
+        - version
+        - branchKey
+        - reason
+        - state
+        - attempt
+        - nextActions
+        - attempts
+    AutomationAttempt:
+      type: object
+      additionalProperties: false
+      properties:
+        attempt:
+          type: integer
+          format: int32
+          minimum: 0
+        outcome:
+          type: string
+          maxLength: 160
+        code:
+          type: string
+          maxLength: 160
+        httpStatus:
+          type: integer
+          format: int32
+          minimum: 0
+        createdAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+      required:
+        - attempt
+        - outcome
+        - code
+        - httpStatus
+        - createdAt
+    ListAutomationRulesPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/AutomationRule'
+        nextPageToken:
+          type: string
+          maxLength: 512
+      required:
+        - items
+        - nextPageToken
+    ListAutomationRevisionsPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/AutomationRevision'
+        nextPageToken:
+          type: string
+          maxLength: 512
+      required:
+        - items
+        - nextPageToken
+    ListAutomationEventsPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/AutomationEvent'
+        nextPageToken:
+          type: string
+          maxLength: 512
+      required:
+        - items
+        - nextPageToken
+    ListAutomationReceiversPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/AutomationReceiver'
+        nextPageToken:
+          type: string
+          maxLength: 512
+      required:
+        - items
+        - nextPageToken
+    PreviewAutomationRuleInput:
+      type: object
+      additionalProperties: false
+      properties:
+        rule:
+          $ref: '#/components/schemas/AutomationDefinition'
+        sampleJson:
+          type: string
+          maxLength: 262144
+      required:
+        - rule
+        - sampleJson
+    AutomationPreview:
+      type: object
+      additionalProperties: false
+      properties:
+        decisions:
+          type: array
+          maxItems: 16
+          items:
+            $ref: '#/components/schemas/AutomationDecision'
+      required:
+        - decisions
+    RotateAutomationKeyInput:
+      type: object
+      additionalProperties: false
+      properties:
+        signingKey:
+          type: string
+          maxLength: 4096
+          writeOnly: true
+          format: password
+      required:
+        - signingKey
+    RestoreAutomationRuleInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          maxLength: 160
+      required:
+        - name
+    SetAutomationReceiverEnabledInput:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+      required:
+        - enabled
+    TestAutomationReceiverInput:
+      type: object
+      additionalProperties: false
+      properties:
+        ruleRef:
+          $ref: '#/components/schemas/OpaqueRef'
+        branchKey:
+          type: string
+          maxLength: 160
+        sampleJson:
+          type: string
+          maxLength: 262144
+      required:
+        - ruleRef
+        - branchKey
+        - sampleJson
+    RestoreScheduleInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          maxLength: 160
+      required:
+        - name
     Schedule:
       type: object
       additionalProperties: false
@@ -21834,6 +23080,7 @@ components:
           nextActions,
         ]
       properties:
+        draft: { $ref: "#/components/schemas/ScheduleInput" }
         ref: { $ref: "#/components/schemas/OpaqueRef" }
         version: { type: integer, format: int64, minimum: 1 }
         projectRef: { $ref: "#/components/schemas/OpaqueRef" }

@@ -637,6 +637,24 @@ func normalizeProtoJSONShape(value map[string]any, descriptor protoreflect.Messa
 // requiredProtoScalarDefault supplies zero/empty defaults only for explicit message-and-field pairs required by the public contract. Other omitted scalars retain absence; financial optional fields deliberately remain omitted rather than inventing data.
 // requiredProtoScalarDefault задаёт нулевые и пустые defaults только для явных пар message/field публичного контракта. Остальные пропущенные scalar сохраняют отсутствие; необязательные финансовые поля намеренно не заполняются выдуманными данными.
 func requiredProtoScalarDefault(descriptor protoreflect.MessageDescriptor, field protoreflect.FieldDescriptor) (any, bool) {
+	switch descriptor.FullName() {
+	case "controlplane.v1.AutomationAction", "controlplane.v1.AutomationEvent", "controlplane.v1.AutomationAttempt":
+		switch field.JSONName() {
+		case "reason", "code":
+			return "", true
+		case "depth", "attempt", "httpStatus":
+			return float64(0), true
+		}
+	case "controlplane.v1.AutomationReceiver":
+		if field.JSONName() == "enabled" || field.JSONName() == "idempotent" {
+			return false, true
+		}
+	case "controlplane.v1.AutomationFile":
+		if field.JSONName() == "required" {
+			return false, true
+		}
+	}
+
 	if descriptor.FullName() == "controlplane.v1.WorkMessage" && field.JSONName() == "mine" {
 		return false, true
 	}
@@ -1418,6 +1436,10 @@ func requiresTerminalCursor(message proto.Message) bool {
 	switch message.(type) {
 	case *controlplanev1.ListIntegrationConnectionsResponse,
 		*controlplanev1.ListSchedulesResponse,
+		*controlplanev1.ListAutomationRulesResponse,
+		*controlplanev1.ListAutomationRevisionsResponse,
+		*controlplanev1.ListAutomationReceiversResponse,
+		*controlplanev1.ListAutomationEventsResponse,
 		*controlplanev1.ListAuditEventsResponse,
 		*controlplanev1.ListScheduleRevisionsResponse,
 		*controlplanev1.ListScheduleRunsResponse,

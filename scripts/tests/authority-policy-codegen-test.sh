@@ -865,6 +865,8 @@ workflow_candidate="$temporary_directory/authority-policy-132.json"
 )
 jq -e --slurpfile predecessor "$rooms_candidate" '
   {
+    "platform.interactions.automations.receive":["interaction-gateway", "REQUIRED"],
+    "platform.interactions.automations.download":["interaction-gateway", "FORBIDDEN"],
     "platform.workspace-git.push.stage":["runtime-controller", "REQUIRED"],
     "platform.workspace-git.push.read":["integration-gateway", "FORBIDDEN"],
     "platform.workspace-git.fetch.stage":["integration-gateway", "REQUIRED"],
@@ -883,10 +885,43 @@ jq -e --slurpfile predecessor "$rooms_candidate" '
     "platform.workflow-deliveries.work.claim":["integration-gateway", "FORBIDDEN"],
     "platform.workflow-deliveries.work.begin":["integration-gateway", "FORBIDDEN"],
     "platform.workflow-deliveries.work.complete":["integration-gateway", "REQUIRED"]
-  } as $expected | ($expected|keys) as $ids |
+  } as $expected | ($expected|keys) as $workers |
+  {
+    "platform.query.automations.rules.list": ["FORBIDDEN", "FORBIDDEN"],
+    "platform.query.automations.rules.get": ["FORBIDDEN", "FORBIDDEN"],
+    "platform.query.automations.revisions.list": ["FORBIDDEN", "FORBIDDEN"],
+    "platform.query.automations.events.list": ["FORBIDDEN", "FORBIDDEN"],
+    "platform.query.automations.receivers.list": ["FORBIDDEN", "FORBIDDEN"],
+    "platform.query.automations.rules.preview": ["FORBIDDEN", "FORBIDDEN"],
+    "platform.command.automations.rules.create": ["FORBIDDEN", "REQUIRED"],
+    "platform.command.automations.rules.save": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.rules.publish": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.rules.rotate": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.rules.pause": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.rules.resume": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.rules.archive": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.rules.restore": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.receivers.create": ["FORBIDDEN", "REQUIRED"],
+    "platform.command.automations.receivers.update": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.receivers.enable": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.receivers.test": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.actions.retry": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.events.cancel": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.events.reprocess": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.calendar.save": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.calendar.publish": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.calendar.restore": ["REQUIRED", "REQUIRED"]
+  } as $ui | ($ui|keys) as $userOps | ($userOps+$workers) as $ids |
+  ([.policy.operation_bindings[] | select(.operation_id as $id | $userOps | index($id))] as $user |
+   ($user|map(.operation_id)|sort)==$userOps and all($user[];
+     .caller_workload_id == "control-api-gateway" and .target_workload_id == "control-plane" and
+     .authority_proof_producer_id == "control-plane.oidc" and .permission == .operation_id and
+     .authority_sources == ["OIDC_SESSION","DOMAIN_STATE"] and .project_required == true and
+     .request_profile == {mode:"UNARY_PROTO_SHA256",resource:$ui[.operation_id][0],version:$ui[.operation_id][0],
+       attempt:"FORBIDDEN",idempotency:$ui[.operation_id][1]})) and
   .policy_revision == 132 and
-  ([.policy.operation_bindings[] | select(.operation_id as $id | $ids | index($id))] as $new |
-   ($new|map(.operation_id)|sort) == ($ids|sort) and all($new[];
+  ([.policy.operation_bindings[] | select(.operation_id as $id | $workers | index($id))] as $new |
+   ($new|map(.operation_id)|sort) == ($workers|sort) and all($new[];
      .caller_workload_id == $expected[.operation_id][0] and .target_workload_id == "control-plane" and
      .authority_proof_producer_id == ("control-plane." + .caller_workload_id) and .permission == .operation_id and
      .authority_sources == ["DOMAIN_STATE"] and .project_required == false and

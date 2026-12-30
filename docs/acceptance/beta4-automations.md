@@ -90,3 +90,50 @@ updated: 2026-12-30
 типе. Проверены граф с общей конечной целью, цикл, превышение глубины
 и исчерпание мест. Подключение этих правил к транзакции публикации,
 приёма и выдачи работы требует отдельной проверки.
+
+## Операции beta.4
+
+Маршруты настройки начинаются с `/api/v1/projects/{projectRef}/automations`.
+Control API Gateway требует пользовательскую сессию и точный проект.
+В Control Plane поступают проверенный субъект и отдельное право метода.
+Каждая команда записи требует ключ повтора, изменение существующей
+сущности также требует If-Match её версии. Сохранение черновика не меняет
+выпущенные правила. При восстановлении создаётся копия. Права на управление
+расписанием не заменяют права на запуск, чтение результатов и передачу файлов.
+
+Для двух полных путей `/api/v1/hooks/` входом служит отдельный HTTPS
+обработчик Interaction Gateway. Прокси Control Center проверяет внутренний
+сертификат шлюза. Шлюз пересылает точное тело, подпись, отметку времени и
+идентификатор. Проект устанавливает владелец по опубликованной настройке,
+а доступ получателя к фрагменту файла — по конкретной доставке. Контекст
+браузера не участвует. Для каждого фрагмента проверяются получатель, срок
+и разрешённая версия. Входное событие после фиксации доступно в журнале.
+
+| HTTP | Метод Control Plane | Право | Проверяемая версия |
+| --- | --- | --- | --- |
+| `GET /rules` | `PlatformQueryService.ListAutomationRules` | `platform.query.automations.rules.list` | — |
+| `GET /rules/{rule}` | `PlatformQueryService.GetAutomationRule` | `platform.query.automations.rules.get` | — |
+| `GET /rules/{rule}/revisions` | `PlatformQueryService.ListAutomationRevisions` | `platform.query.automations.revisions.list` | — |
+| `GET /events` | `PlatformQueryService.ListAutomationEvents` | `platform.query.automations.events.list` | — |
+| `GET /receivers` | `PlatformQueryService.ListAutomationReceivers` | `platform.query.automations.receivers.list` | — |
+| `POST /preview` | `PlatformQueryService.PreviewAutomationRule` | `platform.query.automations.rules.preview` | — |
+| `POST /rules` | `PlatformCommandService.CreateAutomationRule` | `platform.command.automations.rules.create` | — |
+| `PUT /rules/{rule}/draft` | `PlatformCommandService.SaveAutomationDraft` | `platform.command.automations.rules.save` | If-Match |
+| `POST /rules/{rule}/publish` | `PlatformCommandService.PublishAutomationRule` | `platform.command.automations.rules.publish` | If-Match |
+| `POST /rules/{rule}/key` | `PlatformCommandService.RotateAutomationKey` | `platform.command.automations.rules.rotate` | If-Match |
+| `POST /rules/{rule}/pause` | `PlatformCommandService.PauseAutomationRule` | `platform.command.automations.rules.pause` | If-Match |
+| `POST /rules/{rule}/resume` | `PlatformCommandService.ResumeAutomationRule` | `platform.command.automations.rules.resume` | If-Match |
+| `POST /rules/{rule}/archive` | `PlatformCommandService.ArchiveAutomationRule` | `platform.command.automations.rules.archive` | If-Match |
+| `POST /rules/{rule}/restore` | `PlatformCommandService.RestoreAutomationRule` | `platform.command.automations.rules.restore` | If-Match |
+| `POST /receivers` | `PlatformCommandService.CreateAutomationReceiver` | `platform.command.automations.receivers.create` | — |
+| `PUT /receivers/{receiver}` | `PlatformCommandService.UpdateAutomationReceiver` | `platform.command.automations.receivers.update` | If-Match |
+| `POST /receivers/{receiver}/enabled` | `PlatformCommandService.SetAutomationReceiverEnabled` | `platform.command.automations.receivers.enable` | If-Match |
+| `POST /receivers/{receiver}/test` | `PlatformCommandService.TestAutomationReceiver` | `platform.command.automations.receivers.test` | If-Match |
+| `POST /actions/{action}/retry` | `PlatformCommandService.RetryAutomationAction` | `platform.command.automations.actions.retry` | If-Match |
+| `POST /events/{event}/cancel` | `PlatformCommandService.CancelAutomationEvent` | `platform.command.automations.events.cancel` | If-Match |
+| `POST /events/{event}/reprocess` | `PlatformCommandService.ReprocessAutomationEvent` | `platform.command.automations.events.reprocess` | If-Match |
+| `PUT /schedules/{schedule}/draft` | `PlatformCommandService.SaveScheduleDraft` | `platform.command.automations.calendar.save` | If-Match |
+| `POST /schedules/{schedule}/publish` | `PlatformCommandService.PublishScheduleDraft` | `platform.command.automations.calendar.publish` | If-Match |
+| `POST /schedules/{schedule}/restore` | `PlatformCommandService.RestoreSchedule` | `platform.command.automations.calendar.restore` | If-Match |
+| `POST /api/v1/hooks/{endpoint}` | `InteractionWorkService.ReceiveAutomationEvent` | `platform.interactions.automations.receive` | Подпись и время |
+| `POST /api/v1/hooks/files/{delivery}/{file}` | `InteractionWorkService.DownloadAutomationFile` | `platform.interactions.automations.download` | Подпись и время |
