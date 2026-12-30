@@ -2,8 +2,10 @@ package integration
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/codex-k8s/kodex/libs/go/repositorybundle/gittransfer"
 	"io"
 	"net/http"
 	"os"
@@ -80,11 +82,45 @@ func TestWorkspaceGitTransport(t *testing.T) {
 	if _, err = open().publishWorkspaceGit(t.Context(), request, first, false); err == nil || request.permissionEffect.mutationAttempted {
 		t.Fatal("create-only lease not enforced")
 	}
+	payload := make([]byte, gittransfer.PartSize+32768)
+	rand.Read(payload)
+	if os.WriteFile(filepath.Join(local, "data.bin"), payload, 0600) != nil {
+		t.Fatal("write large change")
+	}
+	gitFixtureRun(t, local, nil, "add", "data.bin")
 	next := change("time.go", first.Head)
+	delta, err := base64.StdEncoding.DecodeString(next.Bundle)
+	if err != nil || len(delta) < gittransfer.PartSize {
+		t.Fatal("missing multipart change")
+	}
+	parts := map[string]map[int64]*gittransfer.Part{}
+	request.GitTransfer = func(ctx context.Context, r gittransfer.Request) (gittransfer.Response, error) {
+		if p := r.Part; p != nil {
+			ref := "gitb_" + p.Digest
+			if parts[ref] == nil {
+				parts[ref] = map[int64]*gittransfer.Part{}
+			}
+			copied := *p
+			copied.Content = append([]byte(nil), p.Content...)
+			parts[ref][p.Offset] = &copied
+			return gittransfer.Response{Ref: ref, Next: p.Offset + int64(len(p.Content))}, nil
+		}
+		return gittransfer.Response{Part: parts[r.Ref][r.Offset]}, nil
+	}
+	_, next.BundleRef, err = gittransfer.Export(t.Context(), delta, gittransfer.Request{}, request.GitTransfer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.Bundle = ""
 	if _, err = open().publishWorkspaceGit(t.Context(), request, next, false); err != nil {
 		t.Fatal(err)
 	}
 	request.permissionEffect.mutationAttempted = false
+	large, err := open().exportWorkspaceGit(t.Context(), request, workspaceGitInput{Head: next.Head, Branch: next.Branch})
+	var received workspaceGitInput
+	if err != nil || json.Unmarshal([]byte(large.Summary), &received) != nil || received.Bundle != "" || len(parts[received.BundleRef]) < 2 {
+		t.Fatal("missing multipart history", err)
+	}
 	for _, unsafe := range []workspaceGitInput{
 		change(".gitlab-ci.yml", next.Head),
 		{Base: base, Branch: first.Branch, Head: first.Head, BaseBranch: "main", Previous: next.Head, Bundle: first.Bundle},

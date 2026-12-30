@@ -135,6 +135,12 @@ func (store *fileStore) openDirectory(parent int, relative string) (int, error) 
 // readAt открывает ограниченный single-link regular file через confined descriptor. Devices,
 // FIFO, sockets, чужие владельцы и замеченные изменения во время чтения отклоняются.
 func (store *fileStore) readAt(parent int, name string) ([]byte, error) {
+	return store.readBounded(parent, name, maximumInlineFileBytes)
+}
+
+// readBounded applies the caller's fixed transport limit with the same confinement and metadata checks.
+// readBounded использует фиксированный предел транспорта при тех же проверках изоляции и метаданных.
+func (store *fileStore) readBounded(parent int, name string, limit int64) ([]byte, error) {
 	fd, err := unix.Openat2(parent, name, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NONBLOCK | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
 	if err != nil {
 		return nil, confinedPathError(err)
@@ -143,11 +149,11 @@ func (store *fileStore) readAt(parent int, name string) ([]byte, error) {
 	defer file.Close()
 	var before, after unix.Stat_t
 	if unix.Fstat(fd, &before) != nil || before.Mode&unix.S_IFMT != unix.S_IFREG || before.Nlink != 1 || before.Gid != store.group ||
-		(before.Uid != store.runnerUID && before.Uid != store.writerUID) || before.Mode&0o002 != 0 || before.Size < 0 || before.Size > maximumInlineFileBytes {
+		(before.Uid != store.runnerUID && before.Uid != store.writerUID) || before.Mode&0o002 != 0 || before.Size < 0 || before.Size > limit {
 		return nil, errFiles
 	}
-	data, err := io.ReadAll(io.LimitReader(file, before.Size+1))
-	if err != nil || int64(len(data)) != before.Size || unix.Fstat(fd, &after) != nil || !sameFileMetadata(before, after) {
+	data := make([]byte, before.Size)
+	if _, err := io.ReadFull(file, data); err != nil || unix.Fstat(fd, &after) != nil || !sameFileMetadata(before, after) {
 		return nil, errFiles
 	}
 	return data, nil

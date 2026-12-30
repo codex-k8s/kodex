@@ -2,6 +2,7 @@ package platform
 
 import (
 	"encoding/json"
+	"github.com/codex-k8s/kodex/libs/go/repositorybundle/gittransfer"
 	"net/url"
 	"slices"
 	"strconv"
@@ -62,7 +63,17 @@ func workflowGitPins(step entity.WorkflowStep, operation string, scope, input []
 	if proposal {
 		fields = append(fields, "title", "body")
 	} else {
-		fields = append(fields, "expected_old_sha", "bundle_base64")
+		bundleField := "bundle_base64"
+		var locator struct {
+			Ref string `json:"bundle_ref"`
+		}
+		if json.Unmarshal(input, &locator) == nil && locator.Ref != "" {
+			if !gittransfer.ValidRef(locator.Ref) {
+				return target, false
+			}
+			bundleField = "bundle_ref"
+		}
+		fields = append(fields, "expected_old_sha", bundleField)
 	}
 	var raw struct {
 		Repository string `json:"repository_full_name"`

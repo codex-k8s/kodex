@@ -46,3 +46,14 @@ func RuntimeWorkspaceGitGrant(input RunnerInput, connection, operation string) s
 	}
 	return ref
 }
+
+// RuntimeWorkspaceGitTransfer enables only the dedicated byte channel of an admitted fetch or push.
+// RuntimeWorkspaceGitTransfer разрешает закрытую передачу данных только для допущенного чтения или публикации.
+func RuntimeWorkspaceGitTransfer(input RunnerInput, ref, action string) bool {
+	for _, grant := range input.IntegrationGrants {
+		if (ref == "" || grant.Ref == ref) && (strings.HasSuffix(grant.Operation, ".git.fetch") || strings.HasSuffix(grant.Operation, ".git.push")) && (action == "" || strings.HasSuffix(grant.Operation, ".git."+action)) && RuntimeWorkspaceGitGrant(input, grant.ConnectionRef, grant.Operation) != "" {
+			return true
+		}
+	}
+	return false
+}

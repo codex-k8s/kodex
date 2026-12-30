@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/codex-k8s/kodex/libs/go/repositorybundle/gittransfer"
 	"net/url"
 	"regexp"
 	"slices"
@@ -174,7 +175,12 @@ func (handler *Handler) git(parent context.Context, id string, raw json.RawMessa
 		if err != nil {
 			return nil, err
 		}
-		fields["bundle_base64"] = bundle
+		defer clear(bundle)
+		key, value, err := gittransfer.Export(ctx, bundle, gittransfer.Request{Grant: grant, Target: gittransfer.TargetDigest(fields)}, handler.transfer)
+		if err != nil {
+			return nil, errGit
+		}
+		fields[key] = value
 	case "propose":
 		if handler.gitCheckHead(ctx, g) != nil || handler.gitProposal(ctx, g) != nil {
 			return nil, errGit
@@ -210,7 +216,14 @@ func (handler *Handler) git(parent context.Context, id string, raw json.RawMessa
 	switch g.Operation {
 	case "fetch":
 		bundle, _ := data["bundle_base64"].(string)
-		if handler.gitFetch(ctx, g, bundle) != nil {
+		ref, _ := data["bundle_ref"].(string)
+		invocation, _ := result["invocationRef"].(string)
+		if ref != "" && invocation == "" {
+			return nil, errGit
+		}
+		raw, err := gittransfer.Import(ctx, bundle, gittransfer.Request{Grant: grant, Invocation: invocation, Ref: ref}, handler.transfer)
+		defer clear(raw)
+		if err != nil || handler.gitFetch(ctx, g, raw) != nil {
 			return nil, errGit
 		}
 	case "push":

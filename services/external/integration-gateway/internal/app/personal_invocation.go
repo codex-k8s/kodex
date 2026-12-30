@@ -49,7 +49,7 @@ type invocationExecution struct {
 // executeInvocationClaim не обращается наружу до единственного успешного personal admission.
 // Отказ, потерянный ACK и неверный ответ не создают execution/completion fact; неопределённость
 // сохраняет owner lease lifecycle. Ошибки выполненного adapter наблюдаются до completion.
-func executeInvocationClaim(ctx context.Context, owner personalInvocationAdmissionClient, adapter invocationExecutionAdapter, claim *cp.IntegrationInvocationClaim, config Config) (invocationExecution, error) {
+func executeInvocationClaim(ctx context.Context, owner personalInvocationAdmissionClient, runtime cp.RuntimeWorkServiceClient, adapter invocationExecutionAdapter, claim *cp.IntegrationInvocationClaim, config Config) (invocationExecution, error) {
 	var empty invocationExecution
 	lease := claim.GetLease()
 	observed := time.Now()
@@ -88,7 +88,12 @@ func executeInvocationClaim(ctx context.Context, owner personalInvocationAdmissi
 	if work.GetWorkMode() == cp.IntegrationInvocationWorkMode_INTEGRATION_INVOCATION_WORK_MODE_RECOVER_READ_ONLY {
 		executed.result, executed.operationErr = adapter.Recover(operation, integration.RequestFromInvocation(work))
 	} else if work.GetWorkMode() == cp.IntegrationInvocationWorkMode_INTEGRATION_INVOCATION_WORK_MODE_EXECUTE {
-		executed.result, executed.operationErr = adapter.Execute(operation, integration.RequestFromInvocation(work))
+		request := integration.RequestFromInvocation(work)
+		switch request.Operation {
+		case "github.git.push", "gitlab.git.push", "github.git.fetch", "gitlab.git.fetch":
+			request.GitTransfer = workspaceGitTransfer(runtime, work, config.InstanceID)
+		}
+		executed.result, executed.operationErr = adapter.Execute(operation, request)
 	} else {
 		return empty, errors.New("integration invocation work mode is invalid")
 	}

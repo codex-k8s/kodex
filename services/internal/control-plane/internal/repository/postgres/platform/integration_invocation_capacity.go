@@ -83,6 +83,9 @@ func (repository *Repository) claimCapacityOnce(ctx context.Context, p value.Pri
 	if err := tx.Commit(ctx); err != nil {
 		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
+	if capacity.Ordinary != 0 && len(claims) == 0 {
+		repository.sweepGitTransfers(ctx, current)
+	}
 	return claims, nil
 }
 

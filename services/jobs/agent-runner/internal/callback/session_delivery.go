@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/codex-k8s/kodex/libs/go/repositorybundle/gittransfer"
 	"io"
 	"net/http"
 	"net/url"
@@ -127,7 +128,11 @@ func (client *Client) boundCallbackRequest(ctx context.Context, input model.Inpu
 	if payload != nil {
 		var err error
 		raw, err = json.Marshal(payload)
-		if err != nil || len(raw) > 8<<10 {
+		limit := 8 << 10
+		if _, ok := payload.(gittransfer.Request); ok && method == gittransfer.CallbackMethod {
+			limit = 1 << 20
+		}
+		if err != nil || len(raw) > limit {
 			return nil, errors.New("invalid callback body")
 		}
 		defer clear(raw)
@@ -144,6 +149,8 @@ func (client *Client) boundCallbackRequest(ctx context.Context, input model.Inpu
 	bindExecutionHeaders(request, input, method)
 	transport := client.http
 	switch binding := payload.(type) {
+	case gittransfer.Request:
+		transport = client.files
 	case webFileRequest:
 		transport = client.files
 		request.Header.Set("Accept", "application/octet-stream")

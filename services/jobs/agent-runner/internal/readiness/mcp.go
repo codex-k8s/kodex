@@ -175,7 +175,7 @@ func StartMCPProxy(ctx context.Context, input model.Input, token string, require
 		workspaceHandler, err = managedworkspace.NewHandler(input, workspaceOwnerCall(&http.Client{Transport: localTransport, Timeout: time.Duration(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds+5) * time.Second}, endpoint, workspaceTicket), execute,
 			func(ctx context.Context, call runtimecontract.NativeToolCall) error {
 				return fileClient.RecordNativeToolCall(ctx, input, call)
-			}, logger, fileClient.OpenWebFile)
+			}, logger, fileClient.OpenWebFile, fileClient.GitTransfer(input))
 		if err != nil {
 			fileClient.Close()
 			listener.Close()

@@ -74,6 +74,9 @@ func RuntimeExecutionBindingDigests(input RunnerInput) (string, string, error) {
 	materialization := input
 	materialization.ExecutionBindingDigest, materialization.MCPBindingDigest = "", ""
 	methods := runtimeCallbackMethods[:]
+	if RuntimeWorkspaceGitTransfer(input, "", "") {
+		methods = append(append([]string(nil), methods...), "POST git-transfer")
+	}
 	if RuntimeWebDownloadAvailable(input) {
 		methods = append(append([]string(nil), methods...), "POST web-file")
 	}

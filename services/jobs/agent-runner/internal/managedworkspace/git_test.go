@@ -3,7 +3,9 @@ package managedworkspace
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
+	"crypto/rand"
+	"github.com/codex-k8s/kodex/libs/go/repositorybundle/gittransfer"
+
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -100,6 +102,15 @@ func TestGitTransportRoundTrip(t *testing.T) {
 			remote := t.TempDir()
 			gitFixtureCommand(t, remote, "init", "-q", "--initial-branch=main")
 			gitFixtureCommand(t, remote, "commit", "-qm", "one", "--allow-empty")
+			large := provider == "gitlab"
+			content := make([]byte, gittransfer.PartSize+1327)
+			if large {
+				rand.Read(content)
+				if os.WriteFile(filepath.Join(remote, "data.bin"), content, 0600) != nil {
+					t.Fatal("write large fixture")
+				}
+				gitFixtureCommand(t, remote, "add", "data.bin")
+			}
 			gitFixtureCommand(t, remote, "commit", "-qm", "two", "--allow-empty")
 			base := gitFixtureCommand(t, remote, "rev-parse", "HEAD")
 			gitFixtureCommand(t, remote, "bundle", "create", "initial.bundle", "refs/heads/main")
@@ -107,7 +118,24 @@ func TestGitTransportRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			encoded := base64.StdEncoding.EncodeToString(initial)
+			parts := make(map[string]map[int64]*gittransfer.Part)
+			h.transfer = func(ctx context.Context, r gittransfer.Request) (gittransfer.Response, error) {
+				if p := r.Part; p != nil {
+					ref := "gitb_" + p.Digest
+					if parts[ref] == nil {
+						parts[ref] = map[int64]*gittransfer.Part{}
+					}
+					copy := *p
+					copy.Content = bytes.Clone(p.Content)
+					parts[ref][p.Offset] = &copy
+					return gittransfer.Response{Ref: ref, Next: p.Offset + int64(len(p.Content))}, nil
+				}
+				return gittransfer.Response{Part: parts[r.Ref][r.Offset]}, nil
+			}
+			field, encoded, err := gittransfer.Export(t.Context(), initial, gittransfer.Request{}, h.transfer)
+			if err != nil || large != (field == "bundle_ref") {
+				t.Fatal("unexpected transfer encoding", err)
+			}
 			owner := h.owner
 			writes := 0
 			h.owner = func(ctx context.Context, id, name string, args map[string]any) (map[string]any, error) {
@@ -118,13 +146,18 @@ func TestGitTransportRoundTrip(t *testing.T) {
 				response := map[string]any{"head_sha": fields["head_sha"]}
 				switch args["grant_ref"] {
 				case "grt_fixture_fetch":
-					response["bundle_base64"] = encoded
+					response[field] = encoded
 				case "grt_fixture_push":
 					writes++
 					if fields["expected_old_sha"] != gitZero || fields["base_sha"] != base {
 						t.Fatal("missing publication fences")
 					}
-					data, err := base64.StdEncoding.DecodeString(fields["bundle_base64"].(string))
+					inline, _ := fields["bundle_base64"].(string)
+					ref, _ := fields["bundle_ref"].(string)
+					if large != (ref != "") {
+						t.Fatal("wrong delta encoding")
+					}
+					data, err := gittransfer.Import(ctx, inline, gittransfer.Request{Ref: ref}, h.transfer)
 					if err != nil || os.WriteFile(filepath.Join(remote, "delta.bundle"), data, 0o600) != nil {
 						t.Fatal("missing delta")
 					}
@@ -136,10 +169,10 @@ func TestGitTransportRoundTrip(t *testing.T) {
 					t.Fatal("unexpected grant")
 				}
 				raw, _ := json.Marshal(response)
-				return map[string]any{"ok": true, "result": string(raw)}, nil
+				return map[string]any{"ok": true, "invocationRef": "inv_synthetic", "result": string(raw)}, nil
 			}
 			fetch := gitArguments(provider, "fetch", base)
-			if result := gitTool(t, h, fetch); len(result) != 2 || result["head_sha"] != base {
+			if result := gitTool(t, h, fetch); len(result) != 3 || result["head_sha"] != base {
 				t.Fatal("invalid fetch receipt")
 			}
 			local := filepath.Join(h.store.root, "work", "source")
@@ -153,6 +186,17 @@ func TestGitTransportRoundTrip(t *testing.T) {
 			gitTool(t, h, fetch)
 			if gitFixtureCommand(t, local, "branch", "--show-current") != "kodex/unit" || gitFixtureCommand(t, local, "status", "--short") != "?? note" {
 				t.Fatal("existing work was changed")
+			}
+			if large {
+				initial, err := os.ReadFile(filepath.Join(local, "data.bin"))
+				if err != nil || !bytes.Equal(initial, content) {
+					t.Fatal("different large checkout")
+				}
+				rand.Read(content)
+				if os.WriteFile(filepath.Join(local, "data.bin"), content, 0600) != nil {
+					t.Fatal("write large change")
+				}
+				gitFixtureCommand(t, local, "add", "data.bin")
 			}
 			gitFixtureCommand(t, local, "add", "note")
 			gitFixtureCommand(t, local, "commit", "-qm", "change")

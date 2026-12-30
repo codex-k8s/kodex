@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/codex-k8s/kodex/libs/go/repositorybundle/gittransfer"
 	"io"
 	"net/http"
 	"net/url"
@@ -77,6 +78,7 @@ type CredentialRevision struct {
 // Закрытый healthCheck задают только Test либо registered personal READ probes; переданные
 // identifiers/digests сверяются с executable package и не считаются полномочиями.
 type Request struct {
+	GitTransfer                                                       gittransfer.Call `json:"-"`
 	sharedGitHubHealth                                                *GitHubSharedConnectionTestObservation
 	healthCheck                                                       bool
 	permissionEffect                                                  *permissionEffectObservation

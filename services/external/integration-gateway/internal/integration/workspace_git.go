@@ -3,8 +3,8 @@ package integration
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
+	"github.com/codex-k8s/kodex/libs/go/repositorybundle/gittransfer"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,6 +24,7 @@ type workspaceGitInput struct {
 	Base       string `json:"base_sha"`
 	Previous   string `json:"expected_old_sha"`
 	Bundle     string `json:"bundle_base64"`
+	BundleRef  string `json:"bundle_ref"`
 	Title      string `json:"title"`
 	Body       string `json:"body"`
 }
@@ -31,10 +32,6 @@ type workspaceGitInput struct {
 // workspaceGitZero denotes a create-only compare-and-set. It is never a commit or a deletion request.
 // workspaceGitZero обозначает сравнение при создании ветки. Значение не может задавать коммит или удаление.
 const workspaceGitZero = "0000000000000000000000000000000000000000"
-
-// workspaceGitLimit applies to raw pack bytes inside the bounded synchronous callback.
-// workspaceGitLimit ограничивает число двоичных байтов в синхронном вызове.
-const workspaceGitLimit = 32 << 10
 
 // workspaceGitRef admits plain branch names only. Revision syntax and options never reach Git.
 // workspaceGitRef разрешает обычные имена веток без параметров и выражений выбора ревизий.
@@ -74,7 +71,7 @@ func parseWorkspaceGit(operation string, raw []byte) (workspaceGitInput, error) 
 	}
 	switch operation {
 	case "github.git.push", "gitlab.git.push":
-		if sourceCommitPattern.MatchString(g.Previous) && g.Previous != g.Head && g.Bundle != "" {
+		if sourceCommitPattern.MatchString(g.Previous) && g.Previous != g.Head && ((g.Bundle != "" && g.BundleRef == "") || (g.Bundle == "" && gittransfer.ValidRef(g.BundleRef))) {
 			return g, nil
 		}
 	case "github.git.propose", "gitlab.git.propose":
@@ -149,18 +146,22 @@ func (w *writeBackGitWorkspace) exportWorkspaceGit(ctx context.Context, r Reques
 	}
 	raw, err := w.run(ctx, nil, "bundle", "create", "-", "refs/heads/"+g.Branch)
 	defer clear(raw)
-	if err != nil || len(raw) == 0 || len(raw) > workspaceGitLimit {
+	if err != nil {
 		return Result{}, workspaceGitDenied()
 	}
-	return providerResult(r, r.DefinitionKey+"-git:"+g.Head, map[string]string{"head_sha": g.Head, "bundle_base64": base64.StdEncoding.EncodeToString(raw)})
+	key, value, err := gittransfer.Export(ctx, raw, gittransfer.Request{}, r.GitTransfer)
+	if err != nil {
+		return Result{}, workspaceGitDenied()
+	}
+	return providerResult(r, r.DefinitionKey+"-git:"+g.Head, map[string]string{"head_sha": g.Head, key: value})
 }
 
 // importWorkspaceGit verifies the single advertised head, all prerequisites and the linear ancestry of every incoming commit before touching a remote ref.
 // importWorkspaceGit проверяет единственную вершину, зависимости и линейную историю каждого нового коммита до изменения удалённой ветки.
-func (w *writeBackGitWorkspace) importWorkspaceGit(ctx context.Context, g workspaceGitInput) error {
-	raw, err := base64.StdEncoding.Strict().DecodeString(g.Bundle)
+func (w *writeBackGitWorkspace) importWorkspaceGit(ctx context.Context, g workspaceGitInput, transfer gittransfer.Call) error {
+	raw, err := gittransfer.Import(ctx, g.Bundle, gittransfer.Request{Ref: g.BundleRef}, transfer)
 	defer clear(raw)
-	if err != nil || len(raw) == 0 || len(raw) > workspaceGitLimit || base64.StdEncoding.EncodeToString(raw) != g.Bundle {
+	if err != nil {
 		return workspaceGitDenied()
 	}
 	file := filepath.Join(w.directory, "incoming.bundle")
@@ -225,7 +226,7 @@ func (w *writeBackGitWorkspace) publishWorkspaceGit(ctx context.Context, r Reque
 		if err := w.fetchGitBranch(ctx, g.BaseBranch, g.Base); err != nil {
 			return Result{}, err
 		}
-		if err := w.importWorkspaceGit(ctx, g); err != nil {
+		if err := w.importWorkspaceGit(ctx, g, r.GitTransfer); err != nil {
 			return Result{}, err
 		}
 		base, current, err := w.refs(ctx, g.BaseBranch, g.Branch)

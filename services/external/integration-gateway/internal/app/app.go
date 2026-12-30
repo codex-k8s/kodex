@@ -260,7 +260,7 @@ func processIntegrationWork(ctx context.Context, control *controlplaneclient.Cli
 		return processed, err
 	}
 	for _, claim := range invocations {
-		execution, err := executeInvocationClaim(ctx, control.PersonalCredentials, adapter, claim, config)
+		execution, err := executeInvocationClaim(ctx, control.PersonalCredentials, control.Runtime, adapter, claim, config)
 		if err != nil {
 			return processed, err
 		}

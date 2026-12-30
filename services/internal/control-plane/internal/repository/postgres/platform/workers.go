@@ -1738,6 +1738,11 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 		return nil, serializableTransactionError(err, mapWriteError(err))
 	}
 	if resolvedRef == invocationRef {
+		if capability.Operation == "github.git.push" || capability.Operation == "gitlab.git.push" {
+			if err := bindGitPushTx(ctx, tx, scope, resolvedRef, runID, nodeID, projectID, grantRef, canonicalInput); err != nil {
+				return nil, err
+			}
+		}
 		if err := repository.requireArtifactScanner(ctx); err != nil {
 			return nil, err
 		}
@@ -1911,6 +1916,9 @@ func (repository *Repository) claimIntegrationInvocationsOnce(ctx context.Contex
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, serializableTransactionError(err, errs.ErrUnavailable)
+	}
+	if !sshLane && principal.CallerWorkload == "integration-gateway" && len(result) == 0 {
+		repository.sweepGitTransfers(ctx, scope)
 	}
 	return result, nil
 }
@@ -2162,6 +2170,9 @@ func (repository *Repository) completeIntegrationInvocationTx(ctx context.Contex
 	}
 	var receiptID any
 	if payload.Success {
+		if err := bindGitFetchTx(ctx, tx, scope, projectID, payload); err != nil {
+			return commandOutcome{}, err
+		}
 		generatedReceiptRef, _ := newRef("erc")
 		var storedReceiptRef string
 		var storedReceiptID string
