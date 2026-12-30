@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -17,6 +18,12 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
+
+// queryGitPackageAudit counts one command on one disposable configuration or connection.
+// queryGitPackageAudit считает команды одного вида над тестовой конфигурацией или подключением.
+//
+//go:embed testdata/sql/git_package_audit.sql
+var queryGitPackageAudit string
 
 // testIntegrationGitSourcePreview proves that staged manifest content survives readback without publishing,
 // that stale versions and revoked connection pins are denied, and that apply and archive fence the work.
@@ -133,8 +140,12 @@ func testIntegrationGitSourcePreview(t *testing.T, ctx context.Context, reposito
 	}
 	assertHidden()
 
-	verifyPublishedGitConsumer(t, ctx, repository, service, owner, published)
-	testPublishedCatalogOffline(t, ctx, repository, service, owner, worker, prepare, catalogRef, published.ManagedRevision.Ref)
+	connected, definition := bindPublishedGitConsumer(t, ctx, repository, service, owner, published)
+	testPublishedCatalogOffline(t, ctx, repository, service, owner, worker, prepare, catalogRef, published.ManagedRevision.Ref, func() {
+		assertHidden()
+		revoked := exerciseGitPackageRead(t, ctx, repository, service, connected, definition)
+		removePublishedGitConsumer(t, ctx, repository, service, owner, revoked, configurationRef)
+	})
 
 	draft, err = service.Execute(ctx, command.Command{Kind: command.CreateIntegrationDefinition, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "git-preview-archive-draft"},
@@ -183,7 +194,7 @@ func testIntegrationGitSourcePreview(t *testing.T, ctx context.Context, reposito
 
 // testPublishedCatalogOffline keeps the index readable across a failed refresh, forbids its reuse as a preview and checks physical deletion at detach.
 // testPublishedCatalogOffline проверяет чтение индекса при сбое обновления, запрет установки из истории и удаление индекса при отвязке.
-func testPublishedCatalogOffline(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner, worker value.Principal, prepare command.Command, catalogRef, revisionRef string) {
+func testPublishedCatalogOffline(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner, worker value.Principal, prepare command.Command, catalogRef, revisionRef string, whileOffline func()) {
 	t.Helper()
 	ref := prepare.Payload.(command.ManagedConfigurationGitSourceInput).ConfigurationRef
 	set, _, _, _, err := service.ListManagedConfigurationHistory(ctx, owner, ref, query.Page{Size: 20})
@@ -212,6 +223,7 @@ func testPublishedCatalogOffline(t *testing.T, ctx context.Context, repository *
 	if _, err := service.Execute(ctx, prepare); !errors.Is(err, errs.ErrConflict) {
 		t.Fatalf("reused historical index: %v", err)
 	}
+	whileOffline()
 	if _, err := service.Execute(ctx, command.Command{Kind: command.DetachGitManagedConfiguration, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "detach-offline-catalog", ExpectedVersion: &set.Version}, Payload: command.ManagedConfigurationInput{ConfigurationRef: ref}}); err != nil {
 		t.Fatal(err)
@@ -281,9 +293,9 @@ func testIntegrationGitPreviewConnectionRevocation(t *testing.T, ctx context.Con
 	}
 }
 
-// verifyPublishedGitConsumer binds the reviewed revision, verifies its execution path and checks revocation.
-// verifyPublishedGitConsumer привязывает проверенную ревизию, проверяет исполнение и последующий отзыв доступа.
-func verifyPublishedGitConsumer(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner value.Principal, published command.Result) {
+// bindPublishedGitConsumer replaces a shipped connection definition with the reviewed Git revision.
+// bindPublishedGitConsumer заменяет поставленное определение подключения проверенной ревизией Git.
+func bindPublishedGitConsumer(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner value.Principal, published command.Result) (entity.IntegrationConnection, integrationpackage.Package) {
 	t.Helper()
 	created, err := service.Execute(ctx, command.Command{Kind: command.CreateConnection, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "git-reviewed-create"}, Payload: command.ConnectionInput{DefinitionKey: "synthetic", Name: "Reviewed Git consumer", PublicConfiguration: map[string]any{"journal": "reviewed-git"}}})
@@ -306,8 +318,17 @@ func verifyPublishedGitConsumer(t *testing.T, ctx context.Context, repository *R
 	if _, err := service.Execute(ctx, bind); err != nil {
 		t.Fatal("recover Git package binding", err)
 	}
-	connected, definition := exercisePinnedPackage(t, ctx, repository, service, owner, ref, published, "GIT")
-	active := exerciseGitPackageRead(t, ctx, repository, service, connected, definition)
+	if created.Connection.DefinitionDigest == revision.Digest {
+		t.Fatal("test did not upgrade a shipped connection")
+	}
+	return exercisePinnedPackage(t, ctx, repository, service, owner, ref, published, "GIT")
+}
+
+// removePublishedGitConsumer separates suspension from deletion and checks exact audit cardinality.
+// removePublishedGitConsumer разделяет приостановку и удаление, затем сверяет число записей аудита.
+func removePublishedGitConsumer(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner value.Principal, active entity.IntegrationConnection, configRef string) {
+	t.Helper()
+	ref := active.Ref
 	disabled, err := service.Execute(ctx, command.Command{Kind: command.SetConnectionEnabled, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "git-reviewed-disable", ExpectedVersion: &active.Version}, Payload: command.ConnectionInput{Ref: ref, Enabled: false}})
 	if err != nil || disabled.Connection == nil || disabled.Connection.Enabled || disabled.Connection.State != "DISABLED" {
@@ -316,6 +337,26 @@ func verifyPublishedGitConsumer(t *testing.T, ctx context.Context, repository *R
 	if _, err := service.Execute(ctx, command.Command{Kind: command.TestConnection, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "git-reviewed-retest", ExpectedVersion: &disabled.Connection.Version}, Payload: command.ConnectionInput{Ref: ref}}); !errors.Is(err, errs.ErrConflict) {
 		t.Fatalf("disabled Git consumer must reject new jobs: %v", err)
+	}
+	remove := command.Command{Kind: command.DeleteConnection, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "git-reviewed-delete", ExpectedVersion: &disabled.Connection.Version}, Payload: command.ConnectionInput{Ref: ref}}
+	for range 2 {
+		deleted, err := service.Execute(ctx, remove)
+		if err != nil || deleted.Connection == nil || deleted.Connection.State != "DELETED" || deleted.Connection.Version != disabled.Connection.Version+1 {
+			t.Fatalf("remove disabled Git consumer: %v", err)
+		}
+	}
+	if _, err := service.GetIntegrationConnection(ctx, owner, ref); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("deleted Git consumer remained visible: %v", err)
+	}
+	for kind, resource := range map[command.Kind]string{
+		command.ApplyIntegrationDefinitionGitSourcePreview: configRef, command.RebindIntegrationDefinition: configRef,
+		command.SetConnectionEnabled: ref, command.DeleteConnection: ref,
+	} {
+		var count int64
+		if err := repository.pool.QueryRow(ctx, queryGitPackageAudit, resource, "controlplane."+strings.ToLower(string(kind))).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("audit for %s: count %d, error %v", kind, count, err)
+		}
 	}
 }
 
