@@ -2,7 +2,7 @@ apiVersion: integrations.kodex.io/v1
 kind: IntegrationPackage
 metadata:
   key: github
-  version: 6.7.0
+  version: 6.8.0
   origin: SHIPPED
 spec:
   name: GitHub
@@ -3797,7 +3797,8 @@ spec:
       - { key: head_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40 }
     outputFields:
       - { key: head_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40 }
-      - { key: bundle_base64, type: STRING, format: PLAIN, required: true, maximumLength: 43692 }
+      - { key: bundle_base64, type: STRING, format: PLAIN, required: false, maximumLength: 43692 }
+      - { key: bundle_ref, type: STRING, format: IDENTIFIER, required: false, maximumLength: 69 }
     execution:
       idempotency: READ_ONLY
       timeoutSeconds: 60
@@ -3826,7 +3827,8 @@ spec:
       - { key: base_branch, type: STRING, format: IDENTIFIER, required: true, maximumLength: 128 }
       - { key: base_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40 }
       - { key: expected_old_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40 }
-      - { key: bundle_base64, type: STRING, format: PLAIN, required: true, maximumLength: 43692 }
+      - { key: bundle_base64, type: STRING, format: PLAIN, required: false, maximumLength: 43692 }
+      - { key: bundle_ref, type: STRING, format: IDENTIFIER, required: false, maximumLength: 69 }
     outputFields:
       - { key: head_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40 }
       - { key: branch, type: STRING, format: IDENTIFIER, required: true, maximumLength: 128 }

@@ -473,7 +473,7 @@ func testAdapter(t *testing.T) *Adapter {
 // RU: invocationFixtureDefinition разрешает закреплённое историческое определение оснастки, не меняя registry адаптера, текущие полномочия либо проверку каждого запроса.
 func invocationFixtureDefinition(t *testing.T, definition integrationpackage.Package, capabilityKey string) integrationpackage.Package {
 	t.Helper()
-	if definition.Metadata.Key == "github" && definition.Metadata.Version == "6.7.0" && capabilityKey != "github.identity.read" && capabilityKey != "github.repository.list" {
+	if definition.Metadata.Key == "github" && definition.Metadata.Version == "6.8.0" && capabilityKey != "github.identity.read" && capabilityKey != "github.repository.list" {
 		previous, ok := integrationpackage.ResolveShippedRevision(definition, "6.4.0", "bd6d504e4fc1d19d5c083f8585115c04ec75852b7879ad19ed54dc41cbe9a1da")
 		if !ok {
 			t.Fatal("historical repository protocol unavailable")

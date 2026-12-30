@@ -61,7 +61,7 @@ func TestGitLabHistoricalRevisionDoesNotInheritScopes(t *testing.T) {
 	}
 	current := definitions["gitlab"]
 	previous, err := Parse(gitLabOneTwoOneCompatibility)
-	if err != nil || current.Metadata.Version != "2.2.0" || previous.Metadata.Version != "1.2.1" {
+	if err != nil || current.Metadata.Version != "2.3.0" || previous.Metadata.Version != "1.2.1" {
 		t.Fatal("GitLab exact compatibility fixture unavailable")
 	}
 	resolved, ok := ResolveShippedRevision(current, previous.Metadata.Version, previous.Digest)

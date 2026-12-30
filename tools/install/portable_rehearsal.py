@@ -40,6 +40,7 @@ RESTORED = {
     20261230000800: '4cf2e352ddc10c7b70b85862c0295b11c1160a7d69ed6bc0e3cf04b1122dc76a',
     20261230000900: '48292639e2d52fedfb1ec559f81339284798269486a3e74b9e1b22272096331f',
     20261230001000: '50048ce3c84013bc9f166549f42d3a9f3791cd3bc7265f197eac015c7d1d04b1',
+    20261230001100: 'a7f50edb3080c5da6c1867cf06a1a1d3dc96fd540b460a3267eb6a37597927c1',
 }
 INVALID = 'REHEARSAL_CATALOG_INVALID'
 FAILED = 'REHEARSAL_FAILED'
@@ -71,6 +72,7 @@ MIGRATIONS = (
     (20261230000800, 'application_release', '1cfa45bc8f0c2816465bfa80ba96b9ff9dfe937a54aeb031e3105e1116ede9dc'),
     (20261230000900, 'git_workflow', '93e9b2917e8aef1643a073e02333fdb4176411c7fa7fee45f94eb44fc92623da'),
     (20261230001000, 'automations', '14e0abfcdb905377690f7f092c79cc9a33ce4ef1f0a2b52b615b39b684707eda'),
+    (20261230001100, 'git_transfer', 'a661d74d2b07d82a1c003a97349148dbffc3fa8edf2a42869921a547661697ca'),
 )
 COUNTS = b"""SELECT (SELECT count(*) FROM control_plane.runs),
  (SELECT count(*) FROM control_plane.artifacts),
@@ -81,6 +83,7 @@ COUNTS = b"""SELECT (SELECT count(*) FROM control_plane.runs),
 # После исполнения исходной миграции вложенность AND отличается до следующего
 # восстановления. На каждом этапе допускается только его точный каталог.
 MIGRATED = RESTORED | {
+    20261230001100: 'fe45506a911dab2631323a2d5ab0ec096e1b1aa8382a5ecba436c1f3110058bb',
     20261223000100: '85d00bb413ce10d486209f08eb45060533f4e364f74e1cc8f8e2cb500e0d30ef',
     20261224000100: 'e992f2226a2077fe0386ffa2cdb7fad8ec8b97754bd5164adcd748744bff400a',
     20261224000200: '93c397494ddd59273a2d7d5fe7d562f6eb847326616a0c3f90a0a69255a9d99d',

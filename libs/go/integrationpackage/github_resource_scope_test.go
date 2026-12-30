@@ -35,7 +35,7 @@ func TestGitHubScopePackagePinsRepositoryAndApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	definition := definitions["github"]
-	if definition.Metadata.Version != "6.7.0" || len(definition.Spec.Capabilities) != 52 {
+	if definition.Metadata.Version != "6.8.0" || len(definition.Spec.Capabilities) != 52 {
 		t.Fatal("GitHub successor package incomplete")
 	}
 	for _, capability := range definition.Spec.Capabilities {

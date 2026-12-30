@@ -30,6 +30,12 @@ func TestAutomationsForwardUpgrade(t *testing.T) {
 	checkBeta4Upgrade(t, os.Getenv("KODEX_AUTOMATIONS_UPGRADE_MODE"), "automations")
 }
 
+// TestGitTransferForwardUpgrade verifies both backup modes before and after the private Git transfer migration.
+// TestGitTransferForwardUpgrade проверяет оба режима резервирования до и после добавления передачи Git по частям.
+func TestGitTransferForwardUpgrade(t *testing.T) {
+	checkBeta4Upgrade(t, os.Getenv("KODEX_GIT_TRANSFER_UPGRADE_MODE"), "git_transfer")
+}
+
 // checkBeta4Upgrade checks each installed catalogue before advancing to the next version.
 // checkBeta4Upgrade сверяет каждый установленный каталог до перехода к следующей версии.
 func checkBeta4Upgrade(t *testing.T, mode, target string) {
@@ -53,7 +59,10 @@ func checkBeta4Upgrade(t *testing.T, mode, target string) {
 	if target != "application_release" {
 		chain = append(chain, "git_workflow")
 	}
-	if target == "automations" {
+	if target == "automations" || target == "git_transfer" {
+		chain = append(chain, "automations")
+	}
+	if target == "git_transfer" {
 		chain = append(chain, target)
 	}
 	for index, name := range append(chain, target) {
@@ -66,10 +75,13 @@ func checkBeta4Upgrade(t *testing.T, mode, target string) {
 			t.Fatal(err)
 		}
 		version := int64(expected["version"].(float64))
-		preserve := name == "git_workflow" && index < len(chain)
+		preserve := (name == "git_workflow" || name == "git_transfer") && index < len(chain)
 		functions := `control_plane.guard_workflow_effect_records(),
 			control_plane.workflow_receipt_effect_proof(uuid,uuid,uuid,uuid,uuid,text),
 			control_plane.workflow_receipt_lineage_proof(uuid,uuid,uuid,uuid,uuid,text)`
+		if name == "git_transfer" {
+			functions = "control_plane.integration_policy_legacy_capabilities(text,text,text,text,text)"
+		}
 		if preserve {
 			if _, err := observer.Exec(ctx, "CREATE ROLE git_workflow_fixture NOLOGIN; GRANT EXECUTE ON FUNCTION "+functions+" TO git_workflow_fixture"); err != nil {
 				t.Fatal(err)
@@ -79,13 +91,17 @@ func checkBeta4Upgrade(t *testing.T, mode, target string) {
 			t.Fatal("upgrade application release", err)
 		}
 		if preserve {
+			want := 3
+			if name == "git_transfer" {
+				want = 1
+			}
 			var count int
 			if err := observer.QueryRow(ctx, `
 				SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) acl
 				WHERE p.pronamespace='control_plane'::regnamespace
-				  AND p.proname IN ('guard_workflow_effect_records','workflow_receipt_effect_proof','workflow_receipt_lineage_proof')
-				  AND acl.grantee='git_workflow_fixture'::regrole AND acl.privilege_type='EXECUTE'`).Scan(&count); err != nil || count != 3 {
-				t.Fatal("Git workflow lost user grants", err)
+				  AND p.proname IN ('guard_workflow_effect_records','workflow_receipt_effect_proof','workflow_receipt_lineage_proof','integration_policy_legacy_capabilities')
+				  AND acl.grantee=(SELECT oid FROM pg_roles WHERE rolname='git_workflow_fixture') AND acl.privilege_type='EXECUTE'`).Scan(&count); err != nil || count != want {
+				t.Fatal("Git migration lost user grants", name, count, want, err)
 			}
 			if _, err := observer.Exec(ctx, "REVOKE EXECUTE ON FUNCTION "+functions+" FROM git_workflow_fixture; DROP ROLE git_workflow_fixture"); err != nil {
 				t.Fatal(err)

@@ -128,7 +128,7 @@ class BetaReleaseTest(unittest.TestCase):
     def test_prealpha_11_to_beta_1_requires_signed_forward_upgrade(self):
         self.check_signed_transition(
             'v0.1.0-prealpha.11', 20261229000100, 'v0.1.0-beta.1', 20261230000400,
-            (20261230000400, 20261230000500, 20261230000600, 20261230001000),
+            (20261230000400, 20261230000500, 20261230000600, 20261230001100),
             [(20261229000200, 'wait_for_human'), (20261230000100, 'chat_text_review'),
              (20261230000200, 'jira_description'), (20261230000300, 'continuation_revision'),
              (20261230000400, 'workflow_journal_effect')])
@@ -136,17 +136,17 @@ class BetaReleaseTest(unittest.TestCase):
     def test_beta_1_to_beta_2_requires_signed_forward_upgrade(self):
         self.check_signed_transition(
             'v0.1.0-beta.1', 20261230000400, 'v0.1.0-beta.2', 20261230000500,
-            (20261230000500, 20261230000600, 20261230001000), [(20261230000500, 'model_choice')])
+            (20261230000500, 20261230000600, 20261230001100), [(20261230000500, 'model_choice')])
 
     def test_beta_2_to_beta_3_requires_signed_forward_upgrade(self):
         self.check_signed_transition(
             'v0.1.0-beta.2', 20261230000500, 'v0.1.0-beta.3', 20261230000600,
-            (20261230000600, 20261230001000), [(20261230000600, 'github_review_url')])
+            (20261230000600, 20261230001100), [(20261230000600, 'github_review_url')])
 
     def test_beta_3_to_beta_4_requires_signed_forward_upgrade(self):
         self.check_signed_transition(
-            'v0.1.0-beta.3', 20261230000600, 'v0.1.0-beta.4', 20261230001000,
-            (20261230001000,), [(20261230000700, 'git_workspace'), (20261230000800, 'application_release'), (20261230000900, 'git_workflow'), (20261230001000, 'automations')])
+            'v0.1.0-beta.3', 20261230000600, 'v0.1.0-beta.4', 20261230001100,
+            (20261230001100,), [(20261230000700, 'git_workspace'), (20261230000800, 'application_release'), (20261230000900, 'git_workflow'), (20261230001000, 'automations'), (20261230001100, 'git_transfer')])
 
     def check_signed_transition(self, source_tag, source_version, target_tag, target_version, master_steps, migrations):
         # Оба комплекта подписаны одним тестовым издателем. Снимок воспроизводит
@@ -234,7 +234,7 @@ class SchemaGuideTest(unittest.TestCase):
         expected = (
             20261217000100, 20261217000300, 20261217000400, 20261218000100,
             20261218000200, 20261222000100, 20261222000200, 20261222000300,
-            20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100, 20261224000200, 20261229000100, 20261230000400, 20261230000500, 20261230000600, 20261230001000,
+            20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100, 20261224000200, 20261229000100, 20261230000400, 20261230000500, 20261230000600, 20261230001100,
         )
         self.assertEqual(release.schema_steps(source), expected)
         upgrade = release.upgrade
@@ -270,8 +270,9 @@ class SchemaGuideTest(unittest.TestCase):
             (20261230000600, 'одного шага'),
             (20261230000700, 'Прямой переход запрещён'),
             (20261230000800, 'Прямой переход запрещён'),
-            (20261230000900, 'одного шага'),
-            (20261230001000, 'совпадает'),
+            (20261230000900, 'Прямой переход запрещён'),
+            (20261230001000, 'одного шага'),
+            (20261230001100, 'совпадает'),
             (20261217000200, 'путь к схеме мастера не найден'),
             (release.upgrade.CURRENT_IMAGE_SCHEMA + 1, 'Не выполняйте откат'),
         ):
@@ -288,46 +289,49 @@ class SchemaGuideTest(unittest.TestCase):
                 if source == 20261223000100:
                     self.assertIn('20261224000100 → 20261224000200', details)
                     self.assertIn('129 → 130', details)
-                    self.assertEqual(release.schema_steps(source), (20261224000200, 20261229000100, 20261230000400, 20261230000500, 20261230000600, 20261230001000))
+                    self.assertEqual(release.schema_steps(source), (20261224000200, 20261229000100, 20261230000400, 20261230000500, 20261230000600, 20261230001100))
                 if source == 20261224000200:
                     self.assertIn('130 → 131', details)
                     self.assertIn('выдача результатов', details)
-                    self.assertEqual(release.schema_steps(source), (20261229000100, 20261230000400, 20261230000500, 20261230000600, 20261230001000))
+                    self.assertEqual(release.schema_steps(source), (20261229000100, 20261230000400, 20261230000500, 20261230000600, 20261230001100))
                 if source == 20261228000300:
                     self.assertNotIn('130 → 131', details)
                     self.assertIn('выдачу результатов', details)
-                    self.assertEqual(release.schema_steps(source), (20261228000400, 20261229000100, 20261230000400, 20261230000500, 20261230000600, 20261230001000))
+                    self.assertEqual(release.schema_steps(source), (20261228000400, 20261229000100, 20261230000400, 20261230000500, 20261230000600, 20261230001100))
                 self.assertEqual('в тестовом журнале' in details, 20261230000400 in (release.schema_steps(source) or ()))
                 self.assertEqual('выбора модели на следующий ход' in details,
                                  20261230000500 in (release.schema_steps(source) or ()))
                 self.assertEqual('проверенные ссылки на рецензии' in details,
                                  20261230000600 in (release.schema_steps(source) or ()))
                 self.assertEqual('обмен Git в рабочей области' in details,
-                                 source < 20261230000700 and 20261230001000 in (release.schema_steps(source) or ()))
-                self.assertEqual('Выпуск приложения' in details, source < 20261230000800 and 20261230001000 in (release.schema_steps(source) or ()))
-                self.assertEqual('Автоматизации сохраняют правила' in details, 20261230001000 in (release.schema_steps(source) or ()))
-                self.assertEqual('предложений GitHub и GitLab' in details, source < 20261230000900 and 20261230001000 in (release.schema_steps(source) or ()))
+                                 source < 20261230000700 and 20261230001100 in (release.schema_steps(source) or ()))
+                self.assertEqual('Выпуск приложения' in details, source < 20261230000800 and 20261230001100 in (release.schema_steps(source) or ()))
+                self.assertEqual('Передача Git поддерживает' in details, 20261230001100 in (release.schema_steps(source) or ()))
+                self.assertEqual('Автоматизации сохраняют правила' in details, source < 20261230001000 and 20261230001100 in (release.schema_steps(source) or ()))
+                self.assertEqual('предложений GitHub и GitLab' in details, source < 20261230000900 and 20261230001100 in (release.schema_steps(source) or ()))
                 if source == 20261230000700:
-                    self.assertEqual(release.schema_steps(source), (20261230000800, 20261230000900, 20261230001000))
+                    self.assertEqual(release.schema_steps(source), (20261230000800, 20261230000900, 20261230001000, 20261230001100))
                 if source == 20261230000800:
-                    self.assertEqual(release.schema_steps(source), (20261230000900, 20261230001000))
-                if source in (20261230000600, 20261230000900):
-                    self.assertEqual(release.schema_steps(source), (20261230001000,))
+                    self.assertEqual(release.schema_steps(source), (20261230000900, 20261230001000, 20261230001100))
+                if source == 20261230000900:
+                    self.assertEqual(release.schema_steps(source), (20261230001000, 20261230001100))
+                if source in (20261230000600, 20261230001000):
+                    self.assertEqual(release.schema_steps(source), (20261230001100,))
                 if source == 20261230000500:
-                    self.assertEqual(release.schema_steps(source), (20261230000600, 20261230001000))
+                    self.assertEqual(release.schema_steps(source), (20261230000600, 20261230001100))
                 if source == 20261230000400:
-                    self.assertEqual(release.schema_steps(source), (20261230000500, 20261230000600, 20261230001000))
+                    self.assertEqual(release.schema_steps(source), (20261230000500, 20261230000600, 20261230001100))
                 if source == 20261230000300:
                     self.assertNotIn('история продолжения', details)
-                    self.assertEqual(release.schema_steps(source), (20261230000400, 20261230000500, 20261230000600, 20261230001000))
+                    self.assertEqual(release.schema_steps(source), (20261230000400, 20261230000500, 20261230000600, 20261230001100))
                 if source == 20261229000100:
                     self.assertIn('ожидания решения человека', details)
-                    self.assertEqual(release.schema_steps(source), (20261230000400, 20261230000500, 20261230000600, 20261230001000))
+                    self.assertEqual(release.schema_steps(source), (20261230000400, 20261230000500, 20261230000600, 20261230001100))
                 if source == 20261228000400:
                     self.assertIn('локальные модели по HTTP', details)
-                    self.assertEqual(release.schema_steps(source), (20261229000100, 20261230000400, 20261230000500, 20261230000600, 20261230001000))
+                    self.assertEqual(release.schema_steps(source), (20261229000100, 20261230000400, 20261230000500, 20261230000600, 20261230001100))
                 self.assertIn('Установка и политика RPC не проверялись', details)
-                self.assertEqual('Наличие комплектов не проверялось' in details, source in (20261214000100, 20261223000100, 20261224000100, 20261224000200, 20261228000300, 20261228000400, 20261229000100, 20261230000300, 20261230000400, 20261230000500, 20261230000700, 20261230000800))
+                self.assertEqual('Наличие комплектов не проверялось' in details, source in (20261214000100, 20261223000100, 20261224000100, 20261224000200, 20261228000300, 20261228000400, 20261229000100, 20261230000300, 20261230000400, 20261230000500, 20261230000700, 20261230000800, 20261230000900))
                 self.assertEqual('Если действует политика RPC 125' in details, source == 20261214000100)
                 self.assertEqual('Пробное восстановление' in details, source not in release.rehearsal.RESTORED)
                 self.assertEqual(list(fixture.output.iterdir()), [])
