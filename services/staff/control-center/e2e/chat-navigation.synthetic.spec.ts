@@ -575,6 +575,24 @@ async function installChatNavigationFixture(
         "/api/v1/organization/agents": { items: [continuationAgent], total: 1 },
         [`/api/v1/agents/${continuationAgent.ref}`]: continuationAgent,
         [`/api/v1/runs/${continuationRun.ref}`]: continuationRun,
+        [`/api/v1/runs/${continuationRun.ref}/runtime-revision-diff`]: {
+          current: {
+            ref: "revision_user_choice",
+            runRef: continuationRun.ref,
+            sessionRef: continuationRun.sessionRef,
+            version: 1,
+            attempt: 1,
+            revisionDigest: "2".repeat(64),
+            createdAt: "2026-12-30T06:35:12Z",
+            selection: {
+              accountRef: "pacc_primary",
+              providerDefinitionKey: "first",
+              model: "primary",
+              reason: "USER_CHOICE",
+            },
+          },
+          changes: [],
+        },
         [`/api/v1/runs/${continuationRun.ref}/graph`]: {
           run: continuationRun,
           graph: continuationGraph,
@@ -2422,6 +2440,12 @@ test("выбор модели следующего хода доступен б�
   await expect(model.locator("option:checked")).toContainText(
     "primary · first",
   );
+  await page.getByRole("button", { name: "Маршрут модели" }).click();
+  const history = page.getByRole("dialog", { name: "Маршрут модели" });
+  await expect(history).toContainText("Модель выбрал пользователь.");
+  await expect(history).toContainText("first · primary");
+  await page.keyboard.press("Escape");
+  await expect(history).toHaveCount(0);
   await model.selectOption({ label: "alternative · second" });
   await page
     .getByRole("textbox", { name: "Дополнительное задание" })

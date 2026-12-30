@@ -145,6 +145,7 @@ import {
   workMessageTextAllowed,
 } from "@/features/runs/work-messages";
 import ChatChoiceDropdown from "@/shared/ui/ChatChoiceDropdown.vue";
+import RunModelHistory from "@/features/runs/RunModelHistory.vue";
 import RunModelSelector from "@/features/new-run/components/RunModelSelector.vue";
 import ChatComposer from "@/shared/ui/ChatComposer.vue";
 import ChatDebugButton from "@/shared/ui/ChatDebugButton.vue";
@@ -4035,6 +4036,17 @@ onBeforeUnmount(() => {
                       :choices="modelChoices"
                       :disabled="busy"
                       continuation
+                    />
+                    <RunModelHistory
+                      v-if="
+                        canContinueDirectly &&
+                        !canDeliverWorkMessage &&
+                        activityTarget &&
+                        !supportReadOnly &&
+                        !deliveryAccessRevoked
+                      "
+                      :key="targetedChatScope"
+                      :run="activityTarget"
                     />
                     <ChatChoiceDropdown
                       v-if="canChooseRecipients"
