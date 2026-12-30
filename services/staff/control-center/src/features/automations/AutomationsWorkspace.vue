@@ -736,6 +736,7 @@ async function applyRevision(
   action: "PUBLISH" | "RESTORE",
 ): Promise<void> {
   const restore = action === "RESTORE";
+  if (restore && !canCreate.value) return;
   const name = copyName.value.trim();
   if (
     commandBusy.value ||
@@ -1333,6 +1334,7 @@ onBeforeUnmount(() => {
 
           <form
             v-if="
+              canCreate &&
               selectedSchedule.state === 'ARCHIVED' &&
               selectedSchedule.nextActions.includes('RESTORE')
             "

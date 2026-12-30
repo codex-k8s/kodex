@@ -3,9 +3,11 @@ import { computed, defineAsyncComponent } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import AutomationsWorkspace from "@/features/automations/AutomationsWorkspace.vue";
+import { usePlatformStore } from "@/features/platform/store";
+import { supportViewRef } from "@/shared/api/support-context";
 import PageFrame from "@/shared/ui/PageFrame.vue";
 
-import { supportViewRef } from "@/shared/api/support-context";
+const platform = usePlatformStore();
 const EventsWorkspace = defineAsyncComponent(
   () => import("@/features/automations/events/EventsWorkspace.vue"),
 );
@@ -18,7 +20,15 @@ const initialScheduleRef = computed(() =>
     ? route.query.scheduleRef
     : undefined,
 );
-const canSwitch = computed(() => !assistantForm.value && !supportViewRef());
+const canSwitch = computed(
+  () =>
+    !assistantForm.value &&
+    !supportViewRef() &&
+    !platform.bootstrap?.supportViewRef &&
+    !!platform.projects[projectRef.value]?.nextActions.includes(
+      "CREATE_SCHEDULE",
+    ),
+);
 const events = computed(
   () => canSwitch.value && route.query.source === "events",
 );

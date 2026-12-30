@@ -45,14 +45,20 @@ export function useEventCatalog(
   const canCreate = computed(
     () => !!project.value?.nextActions.includes("CREATE_SCHEDULE"),
   );
+  const canManageReceivers = computed(
+    () =>
+      canCreate.value &&
+      !!project.value?.nextActions.includes("MANAGE_INTEGRATIONS"),
+  );
   const owner = computed(() => {
     const user = platform.bootstrap?.currentUser.ref;
     const organization = platform.bootstrap?.organizationRef;
     return user &&
       organization &&
       project.value?.ref === scope() &&
-      !platform.problems.project
-      ? JSON.stringify([user, organization, scope(), canCreate.value])
+      !platform.problems.project &&
+      canCreate.value
+      ? JSON.stringify([user, organization, scope(), canManageReceivers.value])
       : "";
   });
   const selectedRef = ref(initialRule());
@@ -94,7 +100,7 @@ export function useEventCatalog(
       if (kind === "refresh" || kind === "select") {
         const [page, recipients, rule, list, log] = await Promise.all([
           kind === "refresh" ? listRules(projectRef, "", signal) : rules.value,
-          kind === "refresh"
+          kind === "refresh" && canManageReceivers.value
             ? receiverCatalog(projectRef, signal)
             : receivers.value,
           ref ? readRule(projectRef, ref, signal) : undefined,
@@ -189,6 +195,7 @@ export function useEventCatalog(
   });
   return {
     canCreate,
+    canManageReceivers,
     owner,
     rules,
     history,

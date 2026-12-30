@@ -34,6 +34,7 @@ const emit = defineEmits<{ select: [ref: string] }>();
 const { t, locale } = useI18n();
 const {
   canCreate,
+  canManageReceivers,
   owner,
   rules,
   history,
@@ -95,6 +96,8 @@ function close() {
 }
 watch([owner, selectedRef], () => {
   close();
+  if (!canManageReceivers.value && section.value === "connections")
+    section.value = "history";
   copyName.value = "";
   notice.value = "";
 });
@@ -151,7 +154,7 @@ function openEditor(rule?: AutomationRule) {
   }
 }
 function openSigning(receiver?: AutomationReceiver) {
-  if (!allowed.value || locked.value) return;
+  if (!allowed.value || !canManageReceivers.value || locked.value) return;
   close();
   if (!receiver) {
     modal.value = { kind: "NEW" };
@@ -266,7 +269,11 @@ async function sign(keys: SigningMaterial, registration?: Registration) {
   if (!view) return;
   if (view.kind === "INCOMING")
     await apply(() => api.rotateKey(view.rule, keys));
-  else if (registration && (view.kind === "OUTGOING" || view.kind === "NEW"))
+  else if (
+    canManageReceivers.value &&
+    registration &&
+    (view.kind === "OUTGOING" || view.kind === "NEW")
+  )
     await apply(async () => {
       await api.saveReceiver(
         props.projectRef,
@@ -419,7 +426,11 @@ async function retry(action: AutomationAction) {
             :key="tab"
           >
             <button
-              v-if="selected || tab === 'history' || tab === 'connections'"
+              v-if="
+                tab === 'connections'
+                  ? canManageReceivers
+                  : selected || tab === 'history'
+              "
               type="button"
               class="button"
               :aria-pressed="section === tab"
@@ -563,7 +574,7 @@ async function retry(action: AutomationAction) {
           @retry="retry"
         />
         <RuleReceivers
-          v-if="section === 'connections'"
+          v-if="section === 'connections' && canManageReceivers"
           :items="receivers"
           :allowed="allowed"
           :busy="locked"
