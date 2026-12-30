@@ -45,6 +45,14 @@ func castArtifactScanning(settings entity.ArtifactScanningSettings) *controlplan
 	return &controlplanev1.ArtifactScanningSettings{
 		MirrorUrl: settings.MirrorURL, ArtifactMode: settings.ArtifactMode, ScanTimeoutSeconds: settings.ScanTimeoutSeconds,
 		Version: settings.Version, ObservedVersion: settings.ObservedVersion, AllowedMirrors: settings.Mirrors,
+		ScannerStatus:     settings.Scanner.ScannerStatus,
+		SignatureVersion:  settings.Scanner.SignatureVersion,
+		SignatureTime:     settings.Scanner.SignatureTime,
+		UpdaterStatus:     settings.Scanner.UpdaterStatus,
+		UpdateAttempt:     settings.Scanner.UpdateAttempt,
+		UpdateSuccess:     settings.Scanner.UpdateSuccess,
+		UpdateNext:        settings.Scanner.UpdateNext,
+		DownloadedVersion: settings.Scanner.DownloadedVersion,
 	}
 }
 

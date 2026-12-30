@@ -11433,6 +11433,14 @@ message ArtifactScanningSettings {
   int64 observed_version = 5;
   repeated string allowed_mirrors = 6;
   bool unavailable = 7;
+  string scanner_status = 8;
+  string signature_version = 9;
+  string signature_time = 10;
+  string updater_status = 11;
+  string update_attempt = 12;
+  string update_success = 13;
+  string update_next = 14;
+  string downloaded_version = 15;
 }
 
 message FileLimits {

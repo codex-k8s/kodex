@@ -15,7 +15,19 @@ import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 
 const props = defineProps<{ settings: ArtifactScanningSettings }>();
 const emit = defineEmits<{ refresh: [] }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const prefix = "administration.artifactScanning.diagnostics";
+function instant(timestamp?: string): string {
+  return timestamp
+    ? new Date(timestamp).toLocaleString(locale.value)
+    : t(prefix + ".unknown");
+}
+const hours = computed(() => {
+  const time = current.value.signatureTime;
+  return time
+    ? Math.floor((Date.now() - Date.parse(time)) / 3600000)
+    : undefined;
+});
 const current = ref(props.settings);
 const mirrorUrl = ref("");
 const artifactMode =
@@ -102,6 +114,59 @@ async function save(): Promise<void> {
 <template>
   <section class="panel">
     <h2>{{ $t("administration.artifactScanning.title") }}</h2>
+    <div v-if="current.scannerStatus" role="status" class="scan-health">
+      <strong
+        >{{ t(prefix + ".engine") }} ·
+        {{ t(prefix + ".health." + current.scannerStatus) }}</strong
+      >
+      <p
+        v-if="
+          current.artifactMode === 'required' &&
+          !['READY', 'EXPIRING'].includes(current.scannerStatus)
+        "
+      >
+        {{ t(prefix + ".blocked") }}
+      </p>
+      <dl>
+        <template v-if="current.signatureVersion">
+          <dt>{{ t(prefix + ".loaded") }}</dt>
+          <dd>
+            {{ current.signatureVersion }} ·
+            {{ instant(current.signatureTime) }}
+          </dd>
+          <template v-if="hours !== undefined && hours >= 0">
+            <dt>{{ t(prefix + ".age") }}</dt>
+            <dd>{{ t(prefix + ".ageHours", { hours }) }}</dd>
+          </template>
+        </template>
+        <dt>{{ t(prefix + ".update") }}</dt>
+        <dd>
+          {{ t(prefix + ".updater." + (current.updaterStatus || "UNKNOWN")) }}
+        </dd>
+        <template v-if="current.downloadedVersion">
+          <dt>{{ t(prefix + ".download") }}</dt>
+          <dd>{{ current.downloadedVersion }}</dd>
+        </template>
+        <dt>{{ t(prefix + ".attempt") }}</dt>
+        <dd>{{ instant(current.updateAttempt) }}</dd>
+        <dt>{{ t(prefix + ".success") }}</dt>
+        <dd>{{ instant(current.updateSuccess) }}</dd>
+        <template v-if="current.updateNext">
+          <dt>{{ t(prefix + ".next") }}</dt>
+          <dd>{{ instant(current.updateNext) }}</dd>
+        </template>
+      </dl>
+      <p
+        v-if="
+          current.updaterStatus === 'UPDATED' &&
+          current.downloadedVersion &&
+          current.signatureVersion &&
+          Number(current.downloadedVersion) > Number(current.signatureVersion)
+        "
+      >
+        {{ t(prefix + ".waiting") }}
+      </p>
+    </div>
     <p v-if="current.unavailable" role="status">
       {{ $t("administration.artifactScanning.unavailable") }}
     </p>
@@ -157,7 +222,7 @@ async function save(): Promise<void> {
     <button
       class="button"
       type="button"
-      :disabled="busy"
+      :disabled="busy || (!current.unavailable && dirty)"
       @click="emit('refresh')"
     >
       {{ $t("administration.artifactScanning.refresh") }}
@@ -167,6 +232,28 @@ async function save(): Promise<void> {
 </template>
 
 <style scoped>
+.scan-health {
+  margin-block: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.scan-health dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.35rem 1rem;
+}
+.scan-health dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 640px) {
+  .scan-health dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .scan-health dd {
+    margin-bottom: 0.5rem;
+  }
+}
+
 .scanning-form {
   display: grid;
   gap: 12px;

@@ -3117,6 +3117,8 @@ const ru = {
       reasons: {
         WORKSPACE_SNAPSHOT_FAILED: "@:serverMessages.WORKSPACE_SNAPSHOT_FAILED",
         ATTACHMENT_ACCESS_DENIED: "У участника нет доступа к файлу.",
+        ARTIFACT_SCANNER_UNAVAILABLE:
+          "@:serverMessages.ARTIFACT_SCANNER_UNAVAILABLE",
         FILE_SIZE_LIMIT_EXCEEDED: "@:serverMessages.FILE_SIZE_LIMIT_EXCEEDED",
         ATTACHMENT_FORMAT_UNSUPPORTED:
           "Формат файла недоступен для этой доставки.",
@@ -5395,6 +5397,38 @@ const ru = {
       file: "Максимальный размер файла, МиБ (1–512)",
     },
     artifactScanning: {
+      diagnostics: {
+        engine: "Сканер этой реплики",
+        loaded: "База в памяти",
+        age: "Возраст базы",
+        ageHours: "{hours} ч",
+        attempt: "Последняя проверка обновлений",
+        success: "Последняя загрузка",
+        next: "Повтор не раньше",
+        download: "База на диске",
+        update: "Обновление сигнатур",
+        unknown: "Нет данных",
+        waiting:
+          "Загрузка на диск завершена. Дождитесь применения базы сканером.",
+        blocked:
+          "Загрузка файлов и запуски с доступом к новым файлам приостановлены. Проверьте источник обновлений и состояние сканера.",
+        health: {
+          READY: "Готов к проверке",
+          EXPIRING: "База устареет в течение суток. Проверьте обновления.",
+          STALE: "База старше семи суток",
+          FUTURE:
+            "Дата базы более чем на сутки в будущем. Проверьте часы сервера.",
+          UNAVAILABLE: "Нет корректного ответа сканера",
+        },
+        updater: {
+          UPDATED: "Новая база загружена",
+          CURRENT: "База актуальна",
+          STALE: "Обновление завершено без свежей базы",
+          CDN_BLOCKED: "CDN ограничила доступ к обновлениям",
+          FAILED: "Ошибка обновления",
+          UNKNOWN: "Нет данных об обновлении",
+        },
+      },
       title: "Антивирусная проверка",
       artifactMode: "Обычные файлы",
       required: "Проверять",
@@ -9732,6 +9766,8 @@ const en = {
       reasons: {
         WORKSPACE_SNAPSHOT_FAILED: "@:serverMessages.WORKSPACE_SNAPSHOT_FAILED",
         ATTACHMENT_ACCESS_DENIED: "This participant cannot access the file.",
+        ARTIFACT_SCANNER_UNAVAILABLE:
+          "@:serverMessages.ARTIFACT_SCANNER_UNAVAILABLE",
         FILE_SIZE_LIMIT_EXCEEDED: "@:serverMessages.FILE_SIZE_LIMIT_EXCEEDED",
         ATTACHMENT_FORMAT_UNSUPPORTED:
           "This file format is unavailable for this delivery.",
@@ -11984,6 +12020,38 @@ const en = {
       file: "Maximum file size, MiB (1–512)",
     },
     artifactScanning: {
+      diagnostics: {
+        engine: "Scanner on this replica",
+        loaded: "Loaded database",
+        age: "Database age",
+        ageHours: "{hours} h",
+        attempt: "Last update check",
+        success: "Last download",
+        next: "Retry no earlier than",
+        download: "Database on disk",
+        update: "Signature update",
+        unknown: "Unknown",
+        waiting:
+          "Download complete. Wait for the scanner to load the database.",
+        blocked:
+          "Uploads and runs with access to new files are paused. Check the update source and scanner.",
+        health: {
+          READY: "Ready to scan",
+          EXPIRING: "Signatures expire within 24 hours. Check for updates.",
+          STALE: "Signatures older than seven days",
+          FUTURE:
+            "Signature date more than a day in the future. Check the server clock.",
+          UNAVAILABLE: "No valid scanner response",
+        },
+        updater: {
+          UPDATED: "New database downloaded",
+          CURRENT: "Database is current",
+          STALE: "Update finished without fresh signatures",
+          CDN_BLOCKED: "CDN blocked the update",
+          FAILED: "Update failed",
+          UNKNOWN: "No update data",
+        },
+      },
       title: "Malware scanning",
       artifactMode: "Ordinary files",
       required: "Require scanning",

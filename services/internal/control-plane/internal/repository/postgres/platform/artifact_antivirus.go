@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"time"
@@ -46,6 +47,30 @@ func (repository *Repository) ConfigureArtifactAntivirusMode(mode string) error 
 	return nil
 }
 
+// requireArtifactScanner checks the effective installation policy and the live engine before granting file access.
+// requireArtifactScanner проверяет действующую политику установки и ответ антивируса до выдачи доступа к файлам.
+func (repository *Repository) requireArtifactScanner(ctx context.Context) error {
+	disabled := repository.artifactAntivirusDisabled
+	if repository.clamavSettings != nil {
+		settings, err := repository.clamavSettings.Effective()
+		if err != nil {
+			return fmt.Errorf("%w: effective configuration: %w", errs.ErrArtifactScannerUnavailable, err)
+		}
+		disabled = settings.ArtifactMode == "disabled"
+	}
+	if disabled {
+		return nil
+	}
+	probe, ok := repository.artifactScanner.(interface{ Ready(context.Context) error })
+	if !ok {
+		return errs.ErrArtifactScannerUnavailable
+	}
+	if err := probe.Ready(ctx); err != nil {
+		return fmt.Errorf("%w: engine readiness: %w", errs.ErrArtifactScannerUnavailable, err)
+	}
+	return nil
+}
+
 // scanArtifact validates reader/size/digest, requires a configured scanner, rewinds before and
 // after ScanReader and requires exact reported digest/size plus receipt metadata. Seek/scan errors
 // and mismatched content fail closed; an infected valid report is returned for quarantine rather
@@ -62,7 +87,7 @@ func (repository *Repository) scanArtifact(ctx context.Context, reader io.ReadSe
 	if repository.clamavSettings != nil {
 		settings, err := repository.clamavSettings.Effective()
 		if err != nil {
-			return value.ArtifactScan{}, errs.ErrUnavailable
+			return value.ArtifactScan{}, errs.ErrArtifactScannerUnavailable
 		}
 		disabled = settings.ArtifactMode == "disabled"
 	}
@@ -81,7 +106,7 @@ func (repository *Repository) scanRequiredArtifact(ctx context.Context, reader i
 		return value.ArtifactScan{}, errs.ErrInvalid
 	}
 	if repository.artifactScanner == nil {
-		return value.ArtifactScan{}, errs.ErrUnavailable
+		return value.ArtifactScan{}, errs.ErrArtifactScannerUnavailable
 	}
 	if _, err := reader.Seek(0, io.SeekStart); err != nil {
 		return value.ArtifactScan{}, errs.ErrInvalid
@@ -91,7 +116,7 @@ func (repository *Repository) scanRequiredArtifact(ctx context.Context, reader i
 		return value.ArtifactScan{}, errs.ErrUnavailable
 	}
 	if err != nil {
-		return value.ArtifactScan{}, errs.ErrUnavailable
+		return value.ArtifactScan{}, fmt.Errorf("%w: stream: %w", errs.ErrArtifactScannerUnavailable, err)
 	}
 	if report.Digest != digest || report.SizeBytes != size || report.NotScanned || !validArtifactAntivirus(report) {
 		return value.ArtifactScan{}, errs.ErrConflict

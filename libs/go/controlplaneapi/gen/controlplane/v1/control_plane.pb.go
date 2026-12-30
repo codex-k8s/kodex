@@ -103828,6 +103828,14 @@ type ArtifactScanningSettings struct {
 	ObservedVersion    int64                  `protobuf:"varint,5,opt,name=observed_version,json=observedVersion,proto3" json:"observed_version,omitempty"`
 	AllowedMirrors     []string               `protobuf:"bytes,6,rep,name=allowed_mirrors,json=allowedMirrors,proto3" json:"allowed_mirrors,omitempty"`
 	Unavailable        bool                   `protobuf:"varint,7,opt,name=unavailable,proto3" json:"unavailable,omitempty"`
+	ScannerStatus      string                 `protobuf:"bytes,8,opt,name=scanner_status,json=scannerStatus,proto3" json:"scanner_status,omitempty"`
+	SignatureVersion   string                 `protobuf:"bytes,9,opt,name=signature_version,json=signatureVersion,proto3" json:"signature_version,omitempty"`
+	SignatureTime      string                 `protobuf:"bytes,10,opt,name=signature_time,json=signatureTime,proto3" json:"signature_time,omitempty"`
+	UpdaterStatus      string                 `protobuf:"bytes,11,opt,name=updater_status,json=updaterStatus,proto3" json:"updater_status,omitempty"`
+	UpdateAttempt      string                 `protobuf:"bytes,12,opt,name=update_attempt,json=updateAttempt,proto3" json:"update_attempt,omitempty"`
+	UpdateSuccess      string                 `protobuf:"bytes,13,opt,name=update_success,json=updateSuccess,proto3" json:"update_success,omitempty"`
+	UpdateNext         string                 `protobuf:"bytes,14,opt,name=update_next,json=updateNext,proto3" json:"update_next,omitempty"`
+	DownloadedVersion  string                 `protobuf:"bytes,15,opt,name=downloaded_version,json=downloadedVersion,proto3" json:"downloaded_version,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -103909,6 +103917,62 @@ func (x *ArtifactScanningSettings) GetUnavailable() bool {
 		return x.Unavailable
 	}
 	return false
+}
+
+func (x *ArtifactScanningSettings) GetScannerStatus() string {
+	if x != nil {
+		return x.ScannerStatus
+	}
+	return ""
+}
+
+func (x *ArtifactScanningSettings) GetSignatureVersion() string {
+	if x != nil {
+		return x.SignatureVersion
+	}
+	return ""
+}
+
+func (x *ArtifactScanningSettings) GetSignatureTime() string {
+	if x != nil {
+		return x.SignatureTime
+	}
+	return ""
+}
+
+func (x *ArtifactScanningSettings) GetUpdaterStatus() string {
+	if x != nil {
+		return x.UpdaterStatus
+	}
+	return ""
+}
+
+func (x *ArtifactScanningSettings) GetUpdateAttempt() string {
+	if x != nil {
+		return x.UpdateAttempt
+	}
+	return ""
+}
+
+func (x *ArtifactScanningSettings) GetUpdateSuccess() string {
+	if x != nil {
+		return x.UpdateSuccess
+	}
+	return ""
+}
+
+func (x *ArtifactScanningSettings) GetUpdateNext() string {
+	if x != nil {
+		return x.UpdateNext
+	}
+	return ""
+}
+
+func (x *ArtifactScanningSettings) GetDownloadedVersion() string {
+	if x != nil {
+		return x.DownloadedVersion
+	}
+	return ""
 }
 
 type FileLimits struct {
@@ -114588,7 +114652,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\tnative_id\x18\x06 \x01(\tR\bnativeId\x12\x14\n" +
 	"\x05state\x18\a \x01(\tR\x05state\x12\x16\n" +
 	"\x06reason\x18\b \x01(\tR\x06reason\"\x1f\n" +
-	"\x1dRecordSessionDeliveryResponse\"\xa0\x02\n" +
+	"\x1dRecordSessionDeliveryResponse\"\xe0\x04\n" +
 	"\x18ArtifactScanningSettings\x12\x1d\n" +
 	"\n" +
 	"mirror_url\x18\x01 \x01(\tR\tmirrorUrl\x12#\n" +
@@ -114597,7 +114661,17 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\aversion\x18\x04 \x01(\x03R\aversion\x12)\n" +
 	"\x10observed_version\x18\x05 \x01(\x03R\x0fobservedVersion\x12'\n" +
 	"\x0fallowed_mirrors\x18\x06 \x03(\tR\x0eallowedMirrors\x12 \n" +
-	"\vunavailable\x18\a \x01(\bR\vunavailable\"t\n" +
+	"\vunavailable\x18\a \x01(\bR\vunavailable\x12%\n" +
+	"\x0escanner_status\x18\b \x01(\tR\rscannerStatus\x12+\n" +
+	"\x11signature_version\x18\t \x01(\tR\x10signatureVersion\x12%\n" +
+	"\x0esignature_time\x18\n" +
+	" \x01(\tR\rsignatureTime\x12%\n" +
+	"\x0eupdater_status\x18\v \x01(\tR\rupdaterStatus\x12%\n" +
+	"\x0eupdate_attempt\x18\f \x01(\tR\rupdateAttempt\x12%\n" +
+	"\x0eupdate_success\x18\r \x01(\tR\rupdateSuccess\x12\x1f\n" +
+	"\vupdate_next\x18\x0e \x01(\tR\n" +
+	"updateNext\x12-\n" +
+	"\x12downloaded_version\x18\x0f \x01(\tR\x11downloadedVersion\"t\n" +
 	"\n" +
 	"FileLimits\x12-\n" +
 	"\x13file_size_limit_mib\x18\x01 \x01(\x05R\x10fileSizeLimitMib\x12\x18\n" +

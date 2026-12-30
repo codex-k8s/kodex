@@ -691,6 +691,63 @@ func (e ArtifactScanningSettingsArtifactMode) Valid() bool {
 	}
 }
 
+// Defines values for ArtifactScanningSettingsScannerStatus.
+const (
+	ArtifactScanningSettingsScannerStatusEXPIRING    ArtifactScanningSettingsScannerStatus = "EXPIRING"
+	ArtifactScanningSettingsScannerStatusFUTURE      ArtifactScanningSettingsScannerStatus = "FUTURE"
+	ArtifactScanningSettingsScannerStatusREADY       ArtifactScanningSettingsScannerStatus = "READY"
+	ArtifactScanningSettingsScannerStatusSTALE       ArtifactScanningSettingsScannerStatus = "STALE"
+	ArtifactScanningSettingsScannerStatusUNAVAILABLE ArtifactScanningSettingsScannerStatus = "UNAVAILABLE"
+)
+
+// Valid indicates whether the value is a known member of the ArtifactScanningSettingsScannerStatus enum.
+func (e ArtifactScanningSettingsScannerStatus) Valid() bool {
+	switch e {
+	case ArtifactScanningSettingsScannerStatusEXPIRING:
+		return true
+	case ArtifactScanningSettingsScannerStatusFUTURE:
+		return true
+	case ArtifactScanningSettingsScannerStatusREADY:
+		return true
+	case ArtifactScanningSettingsScannerStatusSTALE:
+		return true
+	case ArtifactScanningSettingsScannerStatusUNAVAILABLE:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ArtifactScanningSettingsUpdaterStatus.
+const (
+	ArtifactScanningSettingsUpdaterStatusCDNBLOCKED ArtifactScanningSettingsUpdaterStatus = "CDN_BLOCKED"
+	ArtifactScanningSettingsUpdaterStatusCURRENT    ArtifactScanningSettingsUpdaterStatus = "CURRENT"
+	ArtifactScanningSettingsUpdaterStatusFAILED     ArtifactScanningSettingsUpdaterStatus = "FAILED"
+	ArtifactScanningSettingsUpdaterStatusSTALE      ArtifactScanningSettingsUpdaterStatus = "STALE"
+	ArtifactScanningSettingsUpdaterStatusUNKNOWN    ArtifactScanningSettingsUpdaterStatus = "UNKNOWN"
+	ArtifactScanningSettingsUpdaterStatusUPDATED    ArtifactScanningSettingsUpdaterStatus = "UPDATED"
+)
+
+// Valid indicates whether the value is a known member of the ArtifactScanningSettingsUpdaterStatus enum.
+func (e ArtifactScanningSettingsUpdaterStatus) Valid() bool {
+	switch e {
+	case ArtifactScanningSettingsUpdaterStatusCDNBLOCKED:
+		return true
+	case ArtifactScanningSettingsUpdaterStatusCURRENT:
+		return true
+	case ArtifactScanningSettingsUpdaterStatusFAILED:
+		return true
+	case ArtifactScanningSettingsUpdaterStatusSTALE:
+		return true
+	case ArtifactScanningSettingsUpdaterStatusUNKNOWN:
+		return true
+	case ArtifactScanningSettingsUpdaterStatusUPDATED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AssistantContextDescriptorAllowedOperations.
 const (
 	AssistantContextDescriptorAllowedOperationsARCHIVEAGENT                                 AssistantContextDescriptorAllowedOperations = "ARCHIVE_AGENT"
@@ -15637,17 +15694,31 @@ type ArtifactRevisionPage struct {
 
 // ArtifactScanningSettings defines model for ArtifactScanningSettings.
 type ArtifactScanningSettings struct {
-	AllowedMirrors     *[]string                             `json:"allowedMirrors,omitempty"`
-	ArtifactMode       *ArtifactScanningSettingsArtifactMode `json:"artifactMode,omitempty"`
-	MirrorUrl          *string                               `json:"mirrorUrl,omitempty"`
-	ObservedVersion    *int64                                `json:"observedVersion,omitempty"`
-	ScanTimeoutSeconds *int                                  `json:"scanTimeoutSeconds,omitempty"`
-	Unavailable        *bool                                 `json:"unavailable,omitempty"`
-	Version            *int64                                `json:"version,omitempty"`
+	AllowedMirrors     *[]string                              `json:"allowedMirrors,omitempty"`
+	ArtifactMode       *ArtifactScanningSettingsArtifactMode  `json:"artifactMode,omitempty"`
+	DownloadedVersion  *string                                `json:"downloadedVersion,omitempty"`
+	MirrorUrl          *string                                `json:"mirrorUrl,omitempty"`
+	ObservedVersion    *int64                                 `json:"observedVersion,omitempty"`
+	ScanTimeoutSeconds *int                                   `json:"scanTimeoutSeconds,omitempty"`
+	ScannerStatus      *ArtifactScanningSettingsScannerStatus `json:"scannerStatus,omitempty"`
+	SignatureTime      *time.Time                             `json:"signatureTime,omitempty"`
+	SignatureVersion   *string                                `json:"signatureVersion,omitempty"`
+	Unavailable        *bool                                  `json:"unavailable,omitempty"`
+	UpdateAttempt      *time.Time                             `json:"updateAttempt,omitempty"`
+	UpdateNext         *time.Time                             `json:"updateNext,omitempty"`
+	UpdateSuccess      *time.Time                             `json:"updateSuccess,omitempty"`
+	UpdaterStatus      *ArtifactScanningSettingsUpdaterStatus `json:"updaterStatus,omitempty"`
+	Version            *int64                                 `json:"version,omitempty"`
 }
 
 // ArtifactScanningSettingsArtifactMode defines model for ArtifactScanningSettings.ArtifactMode.
 type ArtifactScanningSettingsArtifactMode string
+
+// ArtifactScanningSettingsScannerStatus defines model for ArtifactScanningSettings.ScannerStatus.
+type ArtifactScanningSettingsScannerStatus string
+
+// ArtifactScanningSettingsUpdaterStatus defines model for ArtifactScanningSettings.UpdaterStatus.
+type ArtifactScanningSettingsUpdaterStatus string
 
 // AssistantContextDescriptor defines model for AssistantContextDescriptor.
 type AssistantContextDescriptor struct {

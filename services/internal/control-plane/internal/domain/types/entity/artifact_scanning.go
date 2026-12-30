@@ -1,5 +1,7 @@
 package entity
 
+import "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+
 // ArtifactScanningSpec selects verification mode, time budget and an operator-allowed update URL.
 // ArtifactScanningSpec задаёт режим, бюджет времени и адрес обновления из списка оператора.
 type ArtifactScanningSpec struct {
@@ -15,4 +17,5 @@ type ArtifactScanningSettings struct {
 	Version         int64
 	ObservedVersion int64
 	Mirrors         []string
+	Scanner         value.ArtifactScannerStatus `json:"-"`
 }

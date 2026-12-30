@@ -312,3 +312,27 @@ func TestWriteRPCProblemFileSizeLimit(t *testing.T) {
 		})
 	}
 }
+
+// TestScannerProblem checks the public refusal and rejects data from an unrelated error domain.
+// TestScannerProblem проверяет публичный отказ и отклоняет сведения из постороннего домена ошибок.
+func TestScannerProblem(t *testing.T) {
+	const reason = "ARTIFACT_SCANNER_UNAVAILABLE"
+	for _, domain := range []string{controlPlaneErrorDomain, "external.example"} {
+		rpc, err := status.New(codes.Unavailable, "internal-only").WithDetails(&errdetails.ErrorInfo{Domain: domain, Reason: reason})
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorder := httptest.NewRecorder()
+		writeRPCProblem(recorder, rpc.Err())
+		var body struct {
+			Code      string
+			Retryable bool
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if recorder.Code != http.StatusServiceUnavailable || strings.Contains(recorder.Body.String(), "internal-only") || (body.Code == reason) != (domain == controlPlaneErrorDomain) || body.Retryable == (domain == controlPlaneErrorDomain) {
+			t.Fatalf("unexpected scanner response: %+v", body)
+		}
+	}
+}

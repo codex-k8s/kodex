@@ -84,6 +84,9 @@ var (
 	// ErrUnavailable classifies temporary dependency or operation unavailability while allowing diagnostic wrappers to hide the private underlying cause.
 	// ErrUnavailable классифицирует временную недоступность зависимости или операции, позволяя диагностическим обёрткам скрывать закрытую исходную причину.
 	ErrUnavailable = errors.New("temporarily unavailable")
+	// ErrArtifactScannerUnavailable prevents new file effects without failing unrelated reads.
+	// ErrArtifactScannerUnavailable запрещает новые операции с файлами, сохраняя независимые чтения.
+	ErrArtifactScannerUnavailable = fmt.Errorf("artifact scanner: %w", ErrUnavailable)
 	// ErrMailboxPublicationPending distinguishes a mailbox publication still pending from a completed publication or a generic successful operation.
 	// ErrMailboxPublicationPending отличает ещё ожидающую публикацию почтового ящика от завершённой публикации либо обычного успешного действия.
 	ErrMailboxPublicationPending = errors.New("mailbox publication is pending")

@@ -3371,6 +3371,7 @@ func (repository *Repository) GetAdministration(ctx context.Context, principal v
 		}
 		if repository.clamavSettings != nil {
 			settings, _ := repository.clamavSettings.Get(ctx)
+			repository.observeArtifactScanner(ctx, &settings)
 			result.ArtifactScanning = &settings
 		}
 	}

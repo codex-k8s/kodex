@@ -6730,6 +6730,14 @@ export type ArtifactScanningSettings = {
     observedVersion?: number;
     allowedMirrors?: Array<string>;
     unavailable?: boolean;
+    scannerStatus?: 'READY' | 'EXPIRING' | 'STALE' | 'FUTURE' | 'UNAVAILABLE';
+    signatureVersion?: string;
+    signatureTime?: string;
+    updaterStatus?: 'UPDATED' | 'CURRENT' | 'STALE' | 'CDN_BLOCKED' | 'FAILED' | 'UNKNOWN';
+    updateAttempt?: string;
+    updateSuccess?: string;
+    updateNext?: string;
+    downloadedVersion?: string;
 };
 
 export type SetArtifactScanningRequest = {

@@ -114,6 +114,10 @@ func writeRPCProblemAt(writer http.ResponseWriter, err error, stage string) {
 		}
 	case codes.Unavailable:
 		statusCode, name, retryable = http.StatusServiceUnavailable, "UNAVAILABLE", true
+		const scannerReason = "ARTIFACT_SCANNER_UNAVAILABLE"
+		if rpcErrorHasClosedReason(err, scannerReason) {
+			name, retryable = scannerReason, false
+		}
 	case codes.DeadlineExceeded:
 		statusCode, name, retryable = http.StatusGatewayTimeout, "DEADLINE_EXCEEDED", true
 	}

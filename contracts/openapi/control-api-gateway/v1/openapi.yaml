@@ -26298,6 +26298,14 @@ components:
           maxItems: 16
           items: { type: string, maxLength: 512 }
         unavailable: { type: boolean }
+        scannerStatus: { type: string, enum: [READY, EXPIRING, STALE, FUTURE, UNAVAILABLE] }
+        signatureVersion: { type: string, pattern: "^[0-9]{1,10}$" }
+        signatureTime: { type: string, format: date-time }
+        updaterStatus: { type: string, enum: [UPDATED, CURRENT, STALE, CDN_BLOCKED, FAILED, UNKNOWN] }
+        updateAttempt: { type: string, format: date-time }
+        updateSuccess: { type: string, format: date-time }
+        updateNext: { type: string, format: date-time }
+        downloadedVersion: { type: string, pattern: "^[0-9]{1,10}$" }
     SetArtifactScanningRequest:
       type: object
       additionalProperties: false

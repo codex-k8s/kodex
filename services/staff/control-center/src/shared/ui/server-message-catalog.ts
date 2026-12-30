@@ -426,6 +426,10 @@ export const serverTokenTranslations = {
     "Входные данные превышают допустимый размер",
     "Runtime input exceeds the size limit",
   ],
+  ARTIFACT_SCANNER_UNAVAILABLE: [
+    "Антивирусная проверка временно недоступна. Дождитесь восстановления сканера или обратитесь к администратору.",
+    "Virus scanning is temporarily unavailable. Wait for the scanner to recover or contact your administrator.",
+  ],
   FILE_SIZE_LIMIT_EXCEEDED: [
     "Файл слишком большой. Отправьте файл меньшего размера или попросите администратора увеличить лимит.",
     "The file is too large. Send a smaller file or ask an administrator to raise the limit.",
