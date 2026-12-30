@@ -230,6 +230,8 @@ RUNTIME_WORKLOAD_EXITED:
   other: The worker exited with an error. Check which actions have already completed before retrying.
 RUNTIME_ENVIRONMENT_EVICTED:
   other: The execution environment was evicted. Check the cause before retrying.
+RUNTIME_TEMP_STORAGE_EXHAUSTED:
+  other: The executor reached its temporary storage limit. Check build and cache sizes before retrying.
 RUNTIME_MEMORY_EXHAUSTED:
   other: The executor ran out of memory. Check the environment memory limit and the node's available memory before retrying.
 RUNTIME_LIMIT_EXCEEDED:

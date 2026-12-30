@@ -65,6 +65,8 @@ describe("Closed server message keys", () => {
     ["en", "RUNTIME_WORKLOAD_EXITED", "The worker exited with an error"],
     ["ru", "RUNTIME_INTERRUPTED", "Исполнение прервано"],
     ["en", "RUNTIME_INTERRUPTED", "Execution was interrupted"],
+    ["ru", "RUNTIME_TEMP_STORAGE_EXHAUSTED", "лимит временного диска"],
+    ["en", "RUNTIME_TEMP_STORAGE_EXHAUSTED", "temporary storage limit"],
     ["ru", "RUNTIME_ENVIRONMENT_EVICTED", "Окружение исполнения выселено"],
     [
       "en",

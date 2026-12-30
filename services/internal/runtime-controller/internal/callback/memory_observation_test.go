@@ -29,7 +29,7 @@ import (
 // Success,rejected owner commit/replay не дают read/log,private canaries не попадают
 // в diagnostics. Реальный cluster/resource limit не меняется.
 func TestCommittedMemoryObservationIsBoundedReadOnlyAndClosed(t *testing.T) {
-	for _, scenario := range []string{"current OOM", "Evicted", "message only", "missing UID", "lease mismatch", "managed mismatch", "unknown container", "exit137", "previous OOM", "revision mismatch", "missing Pod", "read failure", "success", "owner failure", "replay"} {
+	for _, scenario := range []string{"current OOM", "Evicted", "Storage", "message only", "missing UID", "lease mismatch", "managed mismatch", "unknown container", "exit137", "previous OOM", "revision mismatch", "missing Pod", "read failure", "success", "owner failure", "replay"} {
 		t.Run(scenario, func(t *testing.T) {
 			manager, kube, input, _, _ := providerCredentialRefreshRouteFixture(t)
 			name := runtimecontract.RuntimeTurnPodName(input.LeaseRef)
@@ -46,6 +46,11 @@ func TestCommittedMemoryObservationIsBoundedReadOnlyAndClosed(t *testing.T) {
 			}
 			if scenario == "Evicted" {
 				pod.Status.Reason = "Evicted"
+			}
+			if scenario == "Storage" {
+				pod.Status.ContainerStatuses = nil
+				pod.Status.Reason = "Evicted"
+				pod.Status.Message = `Usage of EmptyDir volume "provider-tmp" exceeds the limit "512Mi". `
 			}
 			if scenario == "missing UID" {
 				pod.UID = ""
@@ -122,11 +127,15 @@ func TestCommittedMemoryObservationIsBoundedReadOnlyAndClosed(t *testing.T) {
 				if !strings.Contains(logs.String(), `"pod_reason":"ENVIRONMENT_EVICTED"`) || !strings.Contains(logs.String(), `"observed_pod_uid":"current-observed-pod-uid"`) {
 					t.Fatal("typed eviction was not independently observed")
 				}
+			} else if scenario == "Storage" {
+				if !strings.Contains(logs.String(), `"pod_reason":"TEMP_STORAGE_EXHAUSTED"`) || !strings.Contains(logs.String(), `"observed_pod_uid":"current-observed-pod-uid"`) {
+					t.Fatal("temporary storage observation lost its reason or UID")
+				}
 			} else if scenario != "current OOM" && strings.Contains(logs.String(), `"pod_observation":"OBSERVED"`) {
 				t.Fatal("unbound or untyped observation claimed a resource reason")
 			}
 
-			for _, private := range []string{"PRIVATE_POD_MESSAGE", "PRIVATE_READ_FAILURE", "PRIVATE_PAYLOAD", "PRIVATE_OWNER_ERROR", input.LeaseFence} {
+			for _, private := range []string{"PRIVATE_POD_MESSAGE", "Usage of EmptyDir", "provider-tmp", "PRIVATE_READ_FAILURE", "PRIVATE_PAYLOAD", "PRIVATE_OWNER_ERROR", input.LeaseFence} {
 				if private != "" && strings.Contains(logs.String(), private) {
 					t.Fatal("memory observation exposed private data")
 				}

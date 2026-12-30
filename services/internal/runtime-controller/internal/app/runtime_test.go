@@ -800,3 +800,49 @@ func TestClaimBudget(t *testing.T) {
 		}
 	}
 }
+
+// storageTurnStub replaces a first storage observation with the final observation before grace expires.
+// storageTurnStub заменяет первую причину нехватки диска последним наблюдением до окончания ожидания.
+type storageTurnStub struct {
+	turnLifecycleStub
+	reads int
+}
+
+// ObserveTurnPod reports an earlier UID once, without changing the owner lease.
+// ObserveTurnPod один раз сообщает предыдущий UID, сохраняя аренду владельца.
+func (turns *storageTurnStub) ObserveTurnPod(context.Context, runtimecontract.RunnerInput, bool) (workload.TurnPodObservation, error) {
+	turns.reads++
+	if turns.reads == 1 {
+		return workload.TurnPodObservation{State: "FAILED", DiagnosticCode: workload.TurnPodTempStorageDiagnostic, ObservedPodUID: "first"}, nil
+	}
+	return turns.observation, nil
+}
+
+// TestTrackKeepsStorageReasonOnlyForSamePod binds the most specific resource cause to a single observed UID.
+// TestTrackKeepsStorageReasonOnlyForSamePod привязывает наиболее точную причину к единственному наблюдаемому UID.
+func TestTrackKeepsStorageReasonOnlyForSamePod(t *testing.T) {
+	for _, tc := range []struct{ uid, reason, summary string }{
+		{"first", workload.TurnPodEvictedDiagnostic, "i18n:RUNTIME_TEMP_STORAGE_EXHAUSTED"},
+		{"first", workload.TurnPodMemoryDiagnostic, "i18n:RUNTIME_MEMORY_EXHAUSTED"},
+		{"replacement", workload.TurnPodEvictedDiagnostic, "i18n:RUNTIME_ENVIRONMENT_EVICTED"},
+	} {
+		t.Run(tc.uid+"/"+tc.reason, func(t *testing.T) {
+			input := runtimeTrackingInput()
+			coordinator := callback.NewCoordinator()
+			done := coordinator.Register(input)
+			client := &runtimeWorkClientStub{}
+			turns := &storageTurnStub{}
+			turns.observation = workload.TurnPodObservation{State: "FAILED", DiagnosticCode: tc.reason, ObservedPodUID: tc.uid}
+			trackingRuntime(client, turns, coordinator).track(t.Context(), input, done, false, time.Time{}, time.Time{})
+			if client.count() != 1 || turns.deletions.Load() != 1 || turns.reads < 2 {
+				t.Fatal("terminal observation changed completion or cleanup cardinality")
+			}
+			client.mu.Lock()
+			defer client.mu.Unlock()
+			request := client.requests[0]
+			if request.GetSuccess() || request.GetSafeErrorCode() != "RUNTIME_UNAVAILABLE" || request.GetResultSummary() != tc.summary || request.GetLeaseRef() != input.LeaseRef || request.GetFence() != input.LeaseFence || request.GetGeneration() != input.LeaseGeneration {
+				t.Fatal("terminal observation lost its resource cause or execution pins")
+			}
+		})
+	}
+}

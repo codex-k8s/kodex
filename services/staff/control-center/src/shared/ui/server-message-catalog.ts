@@ -219,6 +219,10 @@ export const serverTokenTranslations = {
     "Окружение исполнения выселено. Причину следует проверить перед повторным запуском.",
     "The execution environment was evicted. Check the cause before retrying.",
   ],
+  RUNTIME_TEMP_STORAGE_EXHAUSTED: [
+    "Исполнитель исчерпал лимит временного диска. Перед повторным запуском проверьте размер сборки и кеша.",
+    "The executor reached its temporary storage limit. Check build and cache sizes before retrying.",
+  ],
   RUNTIME_MEMORY_EXHAUSTED: [
     "Исполнителю не хватило памяти. Проверьте лимит памяти окружения и свободную память узла перед повторным запуском.",
     "The executor ran out of memory. Check the environment memory limit and the node's available memory before retrying.",

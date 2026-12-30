@@ -50,11 +50,11 @@ func (server *Server) logCommittedProviderDiagnostic(ctx context.Context, input 
 
 // committedPodFailureObservation reads one current cold Pod within a cancellation-
 // independent second before cleanup. Matching metadata and a nonempty observed UID
-// permit only typed OOM/eviction diagnostics; neither history nor cause is inferred.
+// permit only closed OOM and eviction diagnostics for that observation.
 // It never reads the shared warm Pod or changes the immutable completion intent.
 // committedPodFailureObservation читает текущий cold Pod за независимую от отмены
 // секунду до очистки. Совпадение метаданных и непустой наблюдённый UID разрешают лишь
-// типизированную диагностику OOM/выселения без вывода об истории либо причине.
+// закрытые коды OOM и выселения данного наблюдения.
 // Общий warm Pod не читается; неизменяемый intent завершения не меняется.
 func (server *Server) committedPodFailureObservation(ctx context.Context, input runtimecontract.RunnerInput) (string, string, string) {
 	if server.manager == nil {
@@ -64,7 +64,8 @@ func (server *Server) committedPodFailureObservation(ctx context.Context, input 
 	defer cancel()
 	observation, err := server.manager.ObserveTurnPod(probe, input, false)
 	if err == nil && observation.State == "FAILED" && observation.ObservedPodUID != "" &&
-		(observation.DiagnosticCode == workload.TurnPodMemoryDiagnostic || observation.DiagnosticCode == workload.TurnPodEvictedDiagnostic) {
+		(observation.DiagnosticCode == workload.TurnPodMemoryDiagnostic || observation.DiagnosticCode == workload.TurnPodEvictedDiagnostic ||
+			observation.DiagnosticCode == workload.TurnPodTempStorageDiagnostic) {
 		return "OBSERVED", observation.DiagnosticCode, observation.ObservedPodUID
 	}
 	return "UNAVAILABLE", "UNKNOWN", ""

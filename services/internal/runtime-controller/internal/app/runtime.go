@@ -592,7 +592,7 @@ func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.R
 	defer startup.Stop()
 	startupExpired := startup.C
 	var terminalObservedAt time.Time
-	terminalDiagnostic := ""
+	terminalDiagnostic, terminalPodUID := "", ""
 	terminalInitializationKey := ""
 	failedBeforeMain := false
 	var terminalInitialization *workload.InitializationObservation
@@ -749,9 +749,10 @@ func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.R
 			initializationKey := workload.InitializationObservationKey(observation.Initialization)
 			confirmedInitExit := observation.FailedBeforeMain && observation.State == "FAILED" && observation.Initialization != nil &&
 				observation.Initialization.Valid() && observation.Initialization.PodUID == observation.ObservedPodUID
-			if terminalObservedAt.IsZero() || terminalInitializationKey != initializationKey || failedBeforeMain != confirmedInitExit || (confirmedInitExit && terminalDiagnostic != observation.DiagnosticCode) {
+			if terminalObservedAt.IsZero() || terminalPodUID != observation.ObservedPodUID || terminalInitializationKey != initializationKey || failedBeforeMain != confirmedInitExit || (confirmedInitExit && terminalDiagnostic != observation.DiagnosticCode) {
 				failedBeforeMain = confirmedInitExit
 				terminalObservedAt = time.Now()
+				terminalPodUID = observation.ObservedPodUID
 				terminalDiagnostic = observation.DiagnosticCode
 				terminalInitializationKey = initializationKey
 				terminalInitialization = observation.Initialization
@@ -766,11 +767,15 @@ func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.R
 				runtime.deliverFailureCompletion(context.WithoutCancel(parent), input, runtimecontract.InitializationFailureCode, terminalDiagnostic, terminalInitialization)
 				return
 			}
+			switch {
+			case terminalDiagnostic == workload.TurnPodMemoryDiagnostic || observation.DiagnosticCode == workload.TurnPodMemoryDiagnostic:
+				terminalDiagnostic = workload.TurnPodMemoryDiagnostic
+			case terminalDiagnostic == workload.TurnPodTempStorageDiagnostic || observation.DiagnosticCode == workload.TurnPodTempStorageDiagnostic:
+				terminalDiagnostic = workload.TurnPodTempStorageDiagnostic
+			case observation.DiagnosticCode == workload.TurnPodEvictedDiagnostic:
+				terminalDiagnostic = workload.TurnPodEvictedDiagnostic
+			}
 			if time.Since(terminalObservedAt) < runtimecontract.ShorterTimeout(runtime.terminalGrace, resources.TerminalReportSeconds) {
-				if observation.DiagnosticCode == workload.TurnPodMemoryDiagnostic ||
-					(observation.DiagnosticCode == workload.TurnPodEvictedDiagnostic && terminalDiagnostic != workload.TurnPodMemoryDiagnostic) {
-					terminalDiagnostic = observation.DiagnosticCode
-				}
 				continue
 			}
 			select {
@@ -779,12 +784,13 @@ func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.R
 			default:
 			}
 			failureCode := "RUNTIME_WORKLOAD_EXITED"
-			if terminalDiagnostic == workload.TurnPodMemoryDiagnostic || observation.DiagnosticCode == workload.TurnPodMemoryDiagnostic {
+			switch terminalDiagnostic {
+			case workload.TurnPodMemoryDiagnostic:
 				failureCode = "RUNTIME_MEMORY_EXHAUSTED"
-				terminalDiagnostic = workload.TurnPodMemoryDiagnostic
-			} else if terminalDiagnostic == workload.TurnPodEvictedDiagnostic || observation.DiagnosticCode == workload.TurnPodEvictedDiagnostic {
+			case workload.TurnPodTempStorageDiagnostic:
+				failureCode = "RUNTIME_TEMP_STORAGE_EXHAUSTED"
+			case workload.TurnPodEvictedDiagnostic:
 				failureCode = "RUNTIME_ENVIRONMENT_EVICTED"
-				terminalDiagnostic = workload.TurnPodEvictedDiagnostic
 			}
 			runtime.logger.WarnContext(parent, "runtime terminal callback grace expired", "diagnostic_code", terminalDiagnostic,
 				"observed_pod_uid", observation.ObservedPodUID, "run_ref", input.RunRef, "node_ref", input.NodeRef,

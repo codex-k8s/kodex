@@ -51,7 +51,7 @@ def delete_exact(context, kind, value, namespace=None):
     request(context, ['delete', '--raw', endpoint, '-f', '-'],
             {'apiVersion': 'v1', 'kind': 'DeleteOptions',
              'preconditions': {'uid': metadata['uid'], 'resourceVersion': current['metadata']['resourceVersion']}})
-    deadline = time.monotonic() + 35
+    deadline = time.monotonic() + (120 if kind == 'namespaces' else 35)
     while time.monotonic() < deadline:
         result = request(context, ['get', kind, metadata['name'],
             *(['-n', namespace] if namespace is not None else []), '--ignore-not-found', '-o', 'json'])
@@ -177,7 +177,7 @@ def main():
             ('prepare-empty-root', 10001, True, 'test ! -e /probe/private; stat -c "root=%a:%u:%g" /probe'),
             ('prepared-provider', 10002, False, 'umask 077; mkdir /probe/private; chmod 700 /probe/private; chmod g-s /probe/private; printf qa-state > /probe/private/state; stat -c "directory=%a:%u:%g" /probe/private; stat -c "file=%a:%u:%g" /probe/private/state'),
             ('prepared-role', 10001, True, 'stat -c "root=%a:%u:%g" /probe; stat -c "directory=%a:%u:%g" /probe/private; if test -r /probe/private/state; then echo role_can_read=true; else echo role_can_read=false; fi'),
-            ('prepared-readback', 10002, False, 'stat -c "directory=%a:%u:%g" /probe/private; stat -c "file=%a:%u:%g" /probe/private/state')]:
+            ('prepared-readback', 10002, False, 'printf qa-state | cmp - /probe/private/state; stat -c "directory=%a:%u:%g" /probe/private; stat -c "file=%a:%u:%g" /probe/private/state')]:
             current = read(context, 'persistentvolumeclaims', 'prepared', namespace)
             if current['metadata']['uid'] != prepared['metadata']['uid']:
                 raise RuntimeError('PREPARED_PROBE_PVC_REPLACED')
@@ -210,8 +210,9 @@ def main():
                         result['volumesAbsent'] = True
                         break
                     time.sleep(0.5)
-            except (RuntimeError, subprocess.TimeoutExpired):
+            except (RuntimeError, subprocess.TimeoutExpired) as error:
                 result['cleanup'] = 'UNCONFIRMED_RETAINED'
+                result['cleanupReason'] = str(error) if isinstance(error, RuntimeError) else 'KUBERNETES_REQUEST_TIMEOUT'
         print(json.dumps(result))
     return 0 if result['status'] == 'OBSERVED' and result['namespaceAbsent'] and result['volumesAbsent'] else 1
 

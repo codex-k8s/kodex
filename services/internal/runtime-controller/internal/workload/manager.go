@@ -1875,6 +1875,39 @@ const TurnPodMemoryDiagnostic = "CONTAINER_OOM_KILLED"
 // памяти, нагрузке узла либо конкретном ресурсе из закрытого сообщения.
 const TurnPodEvictedDiagnostic = "ENVIRONMENT_EVICTED"
 
+// TurnPodTempStorageDiagnostic is issued only for a verified private /tmp volume eviction.
+// TurnPodTempStorageDiagnostic обозначает подтверждённое выселение из-за отдельного тома /tmp.
+const TurnPodTempStorageDiagnostic = "TEMP_STORAGE_EXHAUSTED"
+
+// temporaryStorageEviction compares the entire kubelet v1.35.5 emptyDirMessageFmt
+// (including its final space) against two fixed mounts. It never extracts fields
+// from the message. An unfamiliar format retains the general eviction diagnosis.
+// temporaryStorageEviction сверяет весь текст emptyDirMessageFmt kubelet v1.35.5
+// (включая пробел в конце) с двумя известными точками монтирования. Из сообщения
+// не извлекаются поля. При другом формате сохраняется общая причина выселения.
+func temporaryStorageEviction(pod *corev1.Pod) bool {
+	if pod.UID == "" || pod.Status.Phase != corev1.PodFailed || pod.Status.Reason != "Evicted" {
+		return false
+	}
+	var name, container string
+	switch pod.Status.Message {
+	case `Usage of EmptyDir volume "provider-tmp" exceeds the limit "512Mi". `:
+		name, container = "provider-tmp", "provider-runtime"
+	case `Usage of EmptyDir volume "workspace-executor-tmp" exceeds the limit "512Mi". `:
+		name, container = workspaceExecutorTmpVolume, workspaceExecutorName
+	default:
+		return false
+	}
+	mounted := slices.ContainsFunc(pod.Spec.Containers, func(c corev1.Container) bool {
+		return c.Name == container && slices.Contains(c.VolumeMounts, corev1.VolumeMount{Name: name, MountPath: "/tmp"})
+	})
+	return mounted && slices.ContainsFunc(pod.Spec.Volumes, func(volume corev1.Volume) bool {
+		dir := volume.EmptyDir
+		return volume.Name == name && dir != nil && dir.Medium == corev1.StorageMediumDefault &&
+			dir.SizeLimit != nil && dir.SizeLimit.String() == "512Mi"
+	})
+}
+
 // unscheduledPod requires a pending unassigned Pod and the explicit scheduler condition, without exporting its text.
 // unscheduledPod требует неназначенный Pod и явный признак планировщика, не передавая текст сообщения.
 func unscheduledPod(pod *corev1.Pod) bool {
@@ -1995,10 +2028,10 @@ func (manager *Manager) TurnPodState(ctx context.Context, input runtimecontract.
 }
 
 // terminalContainerDiagnostic prioritizes current known-container OOMKilled, then
-// typed Pod eviction and generic exits. History, exit137 and messages prove no cause.
+// typed Pod eviction and generic exits. History, exit137 and messages alone prove no cause.
 // terminalContainerDiagnostic отдаёт приоритет текущему OOMKilled известного
 // контейнера, затем типизированному выселению Pod и общим выходам. История, exit137
-// и сообщения не доказывают причину.
+// и сообщения сами по себе не доказывают причину.
 func terminalContainerDiagnostic(pod *corev1.Pod) string {
 	// OOM одного известного контейнера важнее обычного выхода соседа.
 	// Исторический LastTerminationState и один exit137 не доказывают OOM.
@@ -2014,6 +2047,9 @@ func terminalContainerDiagnostic(pod *corev1.Pod) string {
 		}
 	}
 	if pod.Status.Reason == "Evicted" {
+		if temporaryStorageEviction(pod) {
+			return TurnPodTempStorageDiagnostic
+		}
 		return TurnPodEvictedDiagnostic
 	}
 	for _, status := range pod.Status.InitContainerStatuses {

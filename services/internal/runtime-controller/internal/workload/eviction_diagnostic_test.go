@@ -18,7 +18,7 @@ import (
 // чужой Pod, пустой UID и чужие execution pins до выдачи диагноза ресурса.
 // Проверяется UID одного наблюдения, а не историческое владение.
 func TestEvictedObservationRequiresCurrentExecutionMetadata(t *testing.T) {
-	for _, reason := range []string{"Evicted", "OOMKilled"} {
+	for _, reason := range []string{"Evicted", "OOMKilled", "Storage"} {
 		for _, changed := range []string{"none", "uid", "name", "namespace", managedLabel, modeLabel,
 			revisionAnnotation, leaseAnnotation, executionBindingAnnotation, controllerAnnotation,
 			turnHashAnnotation, attemptAnnotation, organizationHashAnnotation, projectHashAnnotation,
@@ -34,12 +34,15 @@ func TestEvictedObservationRequiresCurrentExecutionMetadata(t *testing.T) {
 				pod := manager.runtimePod(input, binding, &credentials, ticketName(input.LeaseRef), turnPodName(input.LeaseRef), "turn")
 				pod.UID = "current-observed-uid"
 				pod.Status.Phase = corev1.PodFailed
-				if reason == "Evicted" {
+				if reason != "OOMKilled" {
 					pod.Status.Reason = "Evicted"
 				} else {
 					pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "provider-runtime", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137}}}}
 				}
 				pod.Status.Message = "PRIVATE_MESSAGE storage memory unknown"
+				if reason == "Storage" {
+					pod.Status.Message = `Usage of EmptyDir volume "provider-tmp" exceeds the limit "512Mi". `
+				}
 				switch changed {
 				case "none":
 				case "uid":
@@ -64,7 +67,7 @@ func TestEvictedObservationRequiresCurrentExecutionMetadata(t *testing.T) {
 					t.Fatal(err)
 				}
 				if changed != "none" {
-					if observed.State != "CONFLICT" || observed.ObservedPodUID != "" || observed.DiagnosticCode == TurnPodMemoryDiagnostic || observed.DiagnosticCode == TurnPodEvictedDiagnostic {
+					if observed.State != "CONFLICT" || observed.ObservedPodUID != "" || observed.DiagnosticCode == TurnPodMemoryDiagnostic || observed.DiagnosticCode == TurnPodEvictedDiagnostic || observed.DiagnosticCode == TurnPodTempStorageDiagnostic {
 						t.Fatal("foreign or unbound Pod acquired a resource diagnosis")
 					}
 					return
@@ -72,6 +75,8 @@ func TestEvictedObservationRequiresCurrentExecutionMetadata(t *testing.T) {
 				want := TurnPodEvictedDiagnostic
 				if reason == "OOMKilled" {
 					want = TurnPodMemoryDiagnostic
+				} else if reason == "Storage" {
+					want = TurnPodTempStorageDiagnostic
 				}
 				if observed.State != "FAILED" || observed.DiagnosticCode != want || observed.ObservedPodUID != "current-observed-uid" {
 					t.Fatal("exact observation lost its closed reason or UID")
@@ -120,5 +125,63 @@ func TestEvictedDiagnosticDoesNotParseMessagesOrWarmHistory(t *testing.T) {
 	observation, err := manager.ObserveTurnPod(t.Context(), input, true)
 	if err != nil || observation.State != "FAILED" || observation.DiagnosticCode != "POD_FAILED" {
 		t.Fatal("shared warm resource history was attributed to this turn")
+	}
+}
+
+// TestTemporaryStorageEvictionRequiresCurrentPrivateMount checks both rendered
+// command and provider budgets. Partial matches and stale status stay generic.
+// TestTemporaryStorageEvictionRequiresCurrentPrivateMount проверяет оба тома
+// текущего Pod. Частичное совпадение и устаревшие статусы не уточняют причину.
+func TestTemporaryStorageEvictionRequiresCurrentPrivateMount(t *testing.T) {
+	manager := newTestManager(t, fake.NewSimpleClientset())
+	input, binding, err := manager.BuildTurnInput(testExecution(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := manager.runtimePod(managedWorkspaceRenderInput(input), binding, nil, "ticket", turnPodName(input.LeaseRef), "turn")
+	for _, volume := range []string{"provider-tmp", workspaceExecutorTmpVolume} {
+		for _, change := range []string{"none", "text", "volume", "medium", "limit", "mount", "phase", "reason", "oom"} {
+			t.Run(volume+"/"+change, func(t *testing.T) {
+				pod := template.DeepCopy()
+				pod.UID = "observed"
+				pod.Status = corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted", Message: `Usage of EmptyDir volume "` + volume + `" exceeds the limit "512Mi". `}
+				want := TurnPodEvictedDiagnostic
+				switch change {
+				case "none":
+					want = TurnPodTempStorageDiagnostic
+				case "text":
+					pod.Status.Message += "PRIVATE"
+				case "volume", "medium", "limit":
+					for i := range pod.Spec.Volumes {
+						v := &pod.Spec.Volumes[i]
+						if v.Name == volume {
+							switch change {
+							case "volume":
+								v.EmptyDir = nil
+							case "medium":
+								v.EmptyDir.Medium = corev1.StorageMediumMemory
+							case "limit":
+								v.EmptyDir.SizeLimit = nil
+							}
+						}
+					}
+				case "mount":
+					for i := range pod.Spec.Containers {
+						pod.Spec.Containers[i].VolumeMounts = nil
+					}
+				case "phase":
+					pod.Status.Phase = corev1.PodRunning
+				case "reason":
+					pod.Status.Reason = ""
+					want = "POD_FAILED"
+				case "oom":
+					pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "provider-runtime", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled"}}}}
+					want = TurnPodMemoryDiagnostic
+				}
+				if got := terminalContainerDiagnostic(pod); got != want {
+					t.Fatalf("unexpected resource reason %q, want %q", got, want)
+				}
+			})
+		}
 	}
 }

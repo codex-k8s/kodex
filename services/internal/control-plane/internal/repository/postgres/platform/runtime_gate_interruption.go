@@ -33,7 +33,7 @@ func interruptedGateCompletion(payload command.CompleteExecutionInput, direct bo
 	case "RUNTIME_TIMEOUT":
 		return payload.ResultSummary == runtimeTimeoutSummary
 	case "RUNTIME_UNAVAILABLE":
-		return contains([]string{runtimeTimeoutSummary, "i18n:RUNTIME_WORKLOAD_EXITED", "i18n:RUNTIME_ENVIRONMENT_EVICTED", "i18n:RUNTIME_MEMORY_EXHAUSTED", runtimeInterruptedSummary, "i18n:RUNTIME_UNAVAILABLE"}, payload.ResultSummary)
+		return contains([]string{runtimeTimeoutSummary, "i18n:RUNTIME_WORKLOAD_EXITED", "i18n:RUNTIME_ENVIRONMENT_EVICTED", "i18n:RUNTIME_TEMP_STORAGE_EXHAUSTED", "i18n:RUNTIME_MEMORY_EXHAUSTED", runtimeInterruptedSummary, "i18n:RUNTIME_UNAVAILABLE"}, payload.ResultSummary)
 	case "PROVIDER_UNAVAILABLE":
 		return (direct || payload.NativeSession != nil) && payload.ResultSummary == "i18n:RUNTIME_PROVIDER_UNAVAILABLE"
 	}

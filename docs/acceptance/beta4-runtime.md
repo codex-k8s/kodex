@@ -4,7 +4,7 @@ title: Инструменты разработчика и проверка Chrom
 type: acceptance
 status: approved
 owner: developer
-version: 1.0.0
+version: 1.1.0
 updated: 2026-12-30
 ---
 
@@ -93,3 +93,57 @@ ServiceAccount и модель отсутствовали. После прове
 В Context7 проверены `/git/htmldocs`, `/websites/cli_github_manual`,
 `/websites/gitlab_cli` и `/microsoft/playwright`. Для CLI сверены также
 модули исходных сборок. У `glab` 1.116.0 минимальная версия Go 1.27.
+
+## Подготовка и прерывание работы
+
+Для [#1856](https://github.com/codex-k8s/kodex/issues/1856)
+в отдельном окружении вызвать `bash /opt/kodex/check-developer-tools.sh --go-cache --race`.
+Нужен образ с компилятором C. Проверка не подключает сеть, не меняет
+`GOCACHE`, `GOMODCACHE`, `TMPDIR` и не очищает чужой кеш. Она собирает
+программу без внешних модулей, запускает её, дважды выполняет тесты и vet.
+Флаг `--race` добавляет ещё один запуск тестов. Размер кеша измеряется после
+этапов в КиБ. Пиковое использование диска и расход исторического Go/SQLite
+проекта этими числами не определяются.
+
+| Проверка | Статус | Наблюдение |
+| --- | --- | --- |
+| Отдельный Pod локального k3d на указанном выше допущенном образе | PASS | UID `01115639-82d8-435a-8c0c-6325a2c7447c`. Новый текст проверки передан через bash в штатный дочерний процесс Go 1.26.10, лимит /tmp 512 MiB. По 59 840 КиБ после первого и второго прохода, 121 136 КиБ с race. Пространство удалено. |
+| Docker с дочерним процессом из ветки и Go 1.26.12 | PASS | Отключённая сеть, отдельный /tmp 512 MiB. По 58 748 КиБ за два прохода без race. |
+| [Диагностика](../operations/runtime-memory-failure.md) | PASS | Локальные тесты сверили оба разрешённых тома, точные признаки kubelet, приоритет OOM, отказ при изменённых привязках, смену UID, сохранение ожидающего решения в PostgreSQL, русское и английское сообщения. Намеренное выселение в кластере не выполнялось. |
+| [#1941](https://github.com/codex-k8s/kodex/issues/1941) | PASS | Два тестовых исполнителя с разными билетами одновременно заняли обе позиции одного хранилища передачи и получили одинаковые байты. Подмена проекта, версии или содержимого той же длины отклонена. PostgreSQL сохранил закрытую причину передачи и UNKNOWN в отдельных сценариях. Историческая причина остаётся UNKNOWN. |
+| [#1953](https://github.com/codex-k8s/kodex/issues/1953), [#1964](https://github.com/codex-k8s/kodex/issues/1964) | PASS | Восьми одноразовым Pod последовательно подключали один из двух отдельных PVC local-path. При подготовленном пустом корне UID 10001 не прочитал файл 0600. После замены Pod UID 10002 подтвердил исходные байты через cmp. В отрицательном контроле без подготовки fsGroup открыл чтение. Отдельно пройдены локальные snapshot, restore с настоящим workspace-writer и volume с повторным чтением метаданных. |
+| [#2352](https://github.com/codex-k8s/kodex/issues/2352) | PASS | Изолированный TLS-реестр и пустой containerd загрузили синтетический образ за 59 226 мс. Отдельный тест контроллера проверил передачу результата подготовки. Проверены переходы в PostgreSQL и правила допуска CEL. |
+| Сеанс сотрудника в новой роли | NOT RUN | Нет общего обновления, вызова модели, воспроизведения исторических бизнес-данных и проверки экрана после живого прерывания. |
+
+Первый запуск пробы PVC вышел за предел ожидания удаления. Отсутствие
+пространства и обоих PV подтверждено отдельным чтением. Повтор с бюджетом
+120 секунд для пространства завершился с `namespaceAbsent=true`,
+`volumesAbsent=true` и `preparedRootPreservedPrivacy=true`. В составе проверки
+нет штатных данных сессий или обращений к рабочим томам.
+
+## Повтор локальных проверок
+
+В корне репозитория с Go 1.26.12, Docker и локальным PostgreSQL для тестов
+выполнить следующие команды. Временный реестр требует локального исполняемого
+файла docker-registry, containerd и ctr.
+
+```bash
+make test-workspace-policy-contract test-runtime-workspace-acceptance
+bash scripts/tests/session-workspace-archive-wire-test.sh
+python3 -B tools/dev/test_workspace_volume_native_probe.py
+timeout 650s python3 -B scripts/tests/runtime-image-cold-2352.py "$(command -v docker-registry)"
+(cd services/internal/runtime-controller && go test -race -p 1 -count=1 ./internal/workload ./internal/callback ./internal/app)
+KODEX_TEST_POSTGRES_STORAGE=ram bash scripts/tests/control-plane-postgres-test.sh '^(TestRuntimeTerminalStorageComponent|TestRuntimeImagePreparationWorkMessageComponent|TestRuntimeImagePreparationComponent|TestRuntimePreparedWriterAdmissionComponent|TestWorkspaceWriterOwnerComponent|TestWorkspacePreMainWriterOwnerComponent|TestWorkflowWorkspaceOwnerComponent|TestWorkspaceUnboundStopOwnerComponent|TestWorkspaceSnapshotAdmissionComponent|TestWorkspaceWriterRecoveryComponent|TestIntegrationGateFeedbackComponent)$'
+KODEX_TEST_POSTGRES_STORAGE=ram bash scripts/tests/control-plane-postgres-test.sh '^(TestRuntimeInitializationCompletionComponent|TestInitializationCompletionUsesClosedOwnerSummary|TestWorkspaceVolume.*|TestImmutableArtifactRevisionComponent|TestWorkflowArtifactQueryBoundaryComponent)$'
+```
+
+[Проверки томов](../operations/runtime-workspace-durability-1953.md)
+используют `tools/dev/workspace-reader-native-test.py`. Для `--mode volume`
+собрать `./cmd/workspace-writer` из `services/jobs/session-archive` с
+`CGO_ENABLED=0`. Для `--mode snapshot` и `--mode restore --roundtrip` использовать
+тестовый файл `go test -c ./internal/archive` с тем же параметром и передать
+при восстановлении `--writer-binary` и `--writer-sha256`. Передавать точные
+абсолютные пути, собственные файлы 0555 и сверенные SHA256. Кластерная проба
+`tools/dev/workspace-volume-native-probe.py` требует точных UID установки,
+пространства и ноды, уже кешированного допущенного образа и разрешения на
+создание и удаление изолированного тестового пространства.
