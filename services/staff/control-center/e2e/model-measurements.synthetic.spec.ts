@@ -24,7 +24,17 @@ for (const width of [390, 1440, 2900])
     });
     await page.goto("/e2e/fixtures/model-measurements.html");
     const summary = page.getByTestId("model-measurements");
-    await summary.locator("summary").click();
+    await summary.locator(":scope > summary").click();
+    const timing = summary
+      .locator("details")
+      .filter({ hasText: "Время запросов, мс" });
+    await timing.locator("summary").click();
+    const attempt = timing.getByRole("listitem");
+    await expect(attempt).toBeVisible();
+    await expect(attempt).toContainText("Запрос завершён");
+    await expect(attempt).toContainText("Всего · 300");
+    await expect(attempt).toContainText("Первый фрагмент · 42");
+    await expect(attempt).toContainText("Максимальная пауза · 115");
     await expect(summary).toContainText("Обычные шаги");
     await expect(summary).toContainText("Сжатие контекста");
     await expect(summary).toContainText("Стоимость неизвестна");

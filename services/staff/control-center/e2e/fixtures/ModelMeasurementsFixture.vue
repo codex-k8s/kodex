@@ -35,6 +35,7 @@ const items: RunActivityItem[] = [
       completeness: "COMPLETE",
       durationMs: 300,
       ttftMs: 42,
+      maxGapMs: 115,
     },
   },
   {
