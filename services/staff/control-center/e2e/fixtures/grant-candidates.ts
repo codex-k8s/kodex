@@ -330,6 +330,21 @@ export async function checkGrantCandidates(
     },
   });
   await expect.poll(() => grants).toBe(1);
+  if (key === "github.read") {
+    // Повторное чтение должно показать единственное выданное разрешение
+    // выбранному сотруднику без повторной отправки формы.
+    await page.reload();
+    await page.getByRole("tab", { name: /^Разрешения\s*1$/ }).click();
+    const row = page.locator(".grant-row");
+    await expect(row).toHaveCount(1);
+    await expect(row.locator(".grant-target strong")).toHaveText(
+      target.agentName,
+    );
+    await expect(row.locator(".grant-capability strong")).toHaveText(
+      target.capabilityName,
+    );
+    expect(grants).toBe(1);
+  }
   expect(new Set(reads)).toEqual(
     new Set(["connections", "projects", "recipients", "capabilities"]),
   );

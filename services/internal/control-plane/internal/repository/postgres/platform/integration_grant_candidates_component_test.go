@@ -147,6 +147,23 @@ func testIntegrationGrantRevocation(t *testing.T, ctx context.Context, repositor
 	if _, err := service.Execute(ctx, grant); err != nil {
 		t.Fatalf("authorized receipt replay: %v", err)
 	}
+	readback, err := service.GetIntegrationConnection(ctx, owner, connection.Ref)
+	if err != nil || readback.Version != fresh.Version+1 || len(readback.Grants) != len(fresh.Grants)+1 {
+		t.Fatalf("replayed grant changed connection more than once: %v", err)
+	}
+	matches := 0
+	for _, item := range readback.Grants {
+		if item.TargetType == "AGENT" && item.TargetRef == agent.Ref && item.CapabilityKey == "synthetic.journal.read" {
+			matches++
+			if !item.Enabled || item.Risk != "READ" || item.ApprovalPolicy != "NONE" ||
+				item.ResourceKind != "SYNTHETIC_JOURNAL" || item.ResourceScope["journal"] != fresh.PublicConfiguration["journal"] {
+				t.Fatal("grant readback lost the selected operation or journal scope")
+			}
+		}
+	}
+	if matches != 1 {
+		t.Fatalf("selected agent received %d read grants", matches)
+	}
 	foreign := actor
 	foreign.AuthorityTenant = "90000000-0000-4000-8000-000000000099"
 	foreignReplay := grant
