@@ -4,7 +4,7 @@ title: Порядок одноимённых сессий при повторн�
 type: acceptance
 status: approved
 owner: developer
-version: 1.0.0
+version: 1.0.1
 updated: 2027-01-01
 ---
 
@@ -59,15 +59,28 @@ OpenAPI TypeScript. В Vitest прошли 10 тестов модели нави
 первоначальная проверка затронула значение самого поля выбора. После ограничения
 сравнения перечнем пунктов проверка прошла.
 
-**FAIL** — адресный ESLint исчерпал лимит кучи Node.js 860 МиБ. Повторный
-запуск ожидается после освобождения ресурсов. Тест HTTP остановлен до
-получения результата на время экспорта образа. **NOT RUN** — тест проекции
-gRPC, изолированный PostgreSQL, повторная сверка генерации, полная проверка
-типов и проверка на работающем стенде.
+Первый адресный ESLint исчерпал лимит кучи Node.js 860 МиБ. Тест HTTP был
+остановлен до результата на время экспорта образа. При первом запуске
+проверки типов закончилась память при стандартной куче Node.js 2 ГиБ.
+Во всех трёх случаях последующий прогон завершился успешно.
 
-План повторной проверки из корня репозитория после сборки:
+| Ревизия | Проверка | Итог |
+|---|---|---|
+| `ff13dc383` | `TestLogicalWorkSessionTitleOrder`, `TestLogicalWorkPageWireBoundary` и `TestLogicalWorkSessionOrdinals` | **PASS**. Порядок передаётся независимо от активности. Прежняя страница читается, смешанная версия, явный ноль, отрицательное значение, пропуск и повтор номера дают 502. |
+| `ff13dc383` | `check-proto-codegen`, `check-sql-boundary`, адресный ESLint и Vitest | **PASS**. 97 тестов в трёх файлах, включая явный выбор адресата, прежний формат и подписи получателей в истории. |
+| `0796038cc` | `npm run typecheck` с кучей Node.js 5 ГиБ | **PASS**. На этой ревизии исходники PWA совпадают с `ff13dc383`. |
+| `0796038cc` | Временный PostgreSQL в памяти, `TestRootRunCursorComponent` и `TestCoordinatorWorkMessageResumeComponent` | **PASS**, 26,786 с после компиляции. При продолжении прежняя сессия перемещается на первое место и сохраняет номер. При доступе только к корню и второй сессии отображается номер 1. После отзыва адресное чтение сессии недоступно. |
+
+Во время прогона PostgreSQL общая ветка перешла на `2fa9a7b53`. Проверено
+совпадение исходников Control Plane, Control API Gateway и контрактов с
+`ff13dc383`. Проверки PWA выше относятся к указанным в таблице ревизиям.
+**NOT RUN** — повторная приёмка через браузер после поставки на стенд.
+
+Для повторения из корня репозитория:
 
 ```bash
+export GOMAXPROCS=1 GOWORK=off
+export KODEX_TEST_POSTGRES_STORAGE=ram KODEX_CONTROL_PLANE_TEST_GO_PARALLELISM=1
 make -j1 check-proto-codegen check-sql-boundary
 (cd services/internal/control-plane && go test -mod=readonly -p 1 -count=1 -run '^TestLogicalWork' ./internal/transport/grpc)
 (cd services/external/control-api-gateway && go test -mod=readonly -p 1 -count=1 -run '^TestLogicalWork' ./internal/transport/http)
@@ -75,4 +88,5 @@ bash scripts/tests/control-plane-postgres-test.sh '^Test(RootRunCursor|Coordinat
 cd services/staff/control-center
 ./node_modules/.bin/eslint --max-warnings 0 src/shared/lib/chat-session-label.ts src/features/chat-navigation/model.test.ts src/features/runs/RunChatSessions.test.ts src/pages/RunPage.mutations.test.ts
 ./node_modules/.bin/vitest run --maxWorkers=1 src/features/chat-navigation/model.test.ts src/features/runs/RunChatSessions.test.ts src/pages/RunPage.mutations.test.ts
+NODE_OPTIONS=--max-old-space-size=5120 npm run typecheck
 ```
