@@ -101,7 +101,8 @@ class RunnerGoToolBuild(unittest.TestCase):
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def test_all_known_modules_upgrade_before_build_and_verified_metadata(self):
-        floors = {"github.com/getkin/kin-openapi": "v0.149.0", "golang.org/x/crypto": "v0.56.0",
+        floors = {"github.com/go-openapi/swag/yamlutils": "v0.27.1",
+                  "github.com/getkin/kin-openapi": "v0.149.0", "golang.org/x/crypto": "v0.56.0",
                   "golang.org/x/image": "v0.45.0", "golang.org/x/oauth2": "v0.27.0", "google.golang.org/grpc": "v1.83.2",
                   "oras.land/oras-go/v2": "v2.6.2", "golang.org/x/mod": "v0.40.0",
                   "golang.org/x/net": "v0.64.0", "golang.org/x/text": "v0.39.0", "github.com/klauspost/compress": "v1.20.2", "github.com/go-jose/go-jose/v4": "v4.1.6",

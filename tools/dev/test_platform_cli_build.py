@@ -52,13 +52,15 @@ if args[:2] == ["mod", "edit"]:
     sys.exit()
 module, version = json.loads((root / "identity").read_text())
 staging = json.loads((root / "staging").read_text())
-image = {"golang.org/x/image": os.environ.get("FIXTURE_IMAGE_VERSION", "v0.20.0")} if module == "gitlab.com/gitlab-org/cli" else {}
+tool_deps = {"golang.org/x/image": os.environ.get("FIXTURE_IMAGE_VERSION", "v0.20.0")} if module == "gitlab.com/gitlab-org/cli" else {}
+if module == "github.com/cli/cli/v2":
+    tool_deps["github.com/go-openapi/swag/yamlutils"] = os.environ.get("FIXTURE_YAML_VERSION", "v0.26.0")
 if args[:2] == ["list", "-m"]:
     if module == "k8s.io/kubernetes": assert len(staging) == 31
     print("kodex.local/runner-tool")
     print(module, version)
     dependencies = (json.loads((root / "dependencies").read_text()) if (root / "dependencies").exists()
-                    else {**staging, **image, "golang.org/x/net": "v0.49.0", "google.golang.org/grpc": "v1.79.3"})
+                    else {**staging, **tool_deps, "golang.org/x/net": "v0.49.0", "google.golang.org/grpc": "v1.79.3"})
     for name, value in dependencies.items():
         print(name, value)
     sys.exit()
@@ -66,7 +68,7 @@ if args[:1] == ["get"]:
     assert len(args) == 2
     assert args[1].rsplit("@", 1)[1] == version
     (root / "package").write_text(args[1].rsplit("@", 1)[0])
-    dependencies = {**staging, **image, "golang.org/x/net": "v0.49.0", "google.golang.org/grpc": "v1.79.3"}
+    dependencies = {**staging, **tool_deps, "golang.org/x/net": "v0.49.0", "google.golang.org/grpc": "v1.79.3"}
     dependencies.update(json.loads((root / "floors").read_text()))
     # grpc floor допускает более высокий transitive net, а не конфликтует.
     dependencies["golang.org/x/net"] = "v0.65.0"
@@ -104,6 +106,7 @@ if args[:2] == ["version", "-m"]:
     print("\tmod\t" + module + "\t" + os.environ.get("FIXTURE_BINARY_VERSION", version) + "\th1:synthetic")
     deps = json.loads((root / "dependencies").read_text())
     if os.environ.get("FIXTURE_UNSAFE_IMAGE"): deps["golang.org/x/image"] = "v0.20.0"
+    if os.environ.get("FIXTURE_UNSAFE_YAML"): deps["github.com/go-openapi/swag/yamlutils"] = "v0.26.0"
     if os.environ.get("FIXTURE_UNSAFE_NET"): deps["golang.org/x/net"] = "v0.49.0"
     for name, value in deps.items(): print("\tdep\t" + name + "\t" + value + "\th1:synthetic")
     if os.environ.get("FIXTURE_REPLACED"): print("\t=>\tlocal.invalid/fork\tv1.0.0\th1:synthetic")
@@ -159,6 +162,17 @@ class PlatformCLI(unittest.TestCase):
                     self.assertEqual(dependencies["golang.org/x/image"], "v0.45.0")
                 else:
                     self.assertNotIn("golang.org/x/image", dependencies)
+
+    def test_gh_requires_fixed_yamlutils_and_preserves_a_newer_release(self):
+        module = "github.com/go-openapi/swag/yamlutils"
+        selection = next(item[0] for item in SELECTIONS if item[2] == "gh")
+        rejected = self.build(selection, FIXTURE_UNSAFE_YAML="1")
+        self.assertIn("DEPENDENCY_VERSION_UNSAFE", rejected.stderr)
+        self.assertFalse((self.output / "gh").exists())
+        self.assertIn(["mod", "edit", f"-require={module}@v0.27.1"], self.calls())
+        accepted = self.build(selection, FIXTURE_YAML_VERSION="v0.29.2")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertEqual(json.loads((self.directory / "dependencies").read_text())[module], "v0.29.2")
 
     def test_glab_keeps_newer_image_and_refuses_outdated_binary(self):
         selection = next(item[0] for item in SELECTIONS if item[2] == "glab")

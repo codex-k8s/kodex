@@ -75,6 +75,7 @@ run_go() {
 # версию, но helper никогда не понижает уже более новую зависимость.
 floors='github.com/andybalholm/brotli v1.2.7
 github.com/getkin/kin-openapi v0.149.0
+github.com/go-openapi/swag/yamlutils v0.27.1
 golang.org/x/crypto v0.56.0
 golang.org/x/image v0.45.0
 golang.org/x/oauth2 v0.27.0
