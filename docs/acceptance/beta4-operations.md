@@ -86,13 +86,13 @@ PASS в столбце «Контракт» не подтверждает под
 | `github.commit.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.commit.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.pull_request.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
-| `github.pull_request.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.pull_request.read` | READ | PASS | PASS | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) · [Стенд](beta4-github.md#рецензия-к-рабочей-ветке) |
 | `github.pull_request.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.pull_request.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.pull_request.merge` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
-| `github.pull_request.review.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
-| `github.pull_request.review.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
-| `github.pull_request.review.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.pull_request.review.list` | READ | PASS | PASS | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) · [Стенд](beta4-github.md#рецензия-к-рабочей-ветке) |
+| `github.pull_request.review.read` | READ | PASS | PASS | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) · [Стенд](beta4-github.md#рецензия-к-рабочей-ветке) |
+| `github.pull_request.review.create` | WRITE | PASS | PASS | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) · [Стенд](beta4-github.md#рецензия-к-рабочей-ветке) |
 | `github.issue.comment.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.issue.comment.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.issue.comment.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
