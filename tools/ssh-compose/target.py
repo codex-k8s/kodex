@@ -58,7 +58,10 @@ def local_target(raw, expected):
     document = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
     if not isinstance(document, dict) or len(document) != 9 or document.pop("port", None) != "22" or "ssh_secret_ref" in document:
         raise ValueError("local target profile rejected")
-    return _target(dict(document, ssh_secret_ref="sec_public_placeholder"), local=True)
+    target = _target(dict(document, ssh_secret_ref="sec_public_placeholder"), local=True)
+    if local_document(target) != raw:
+        raise ValueError("canonical local target required")
+    return target
 
 
 def local_document(target):
@@ -154,7 +157,7 @@ def main():
     local_digest = None
     if arguments.local_target:
         target = local_target(read_public(arguments.local_target, 4096), arguments.local_target_sha256)
-        local_digest = hashlib.sha256(local_document(target)).hexdigest()
+        local_digest = arguments.local_target_sha256
     else:
         if arguments.local_target_sha256 is not None:
             raise ValueError("local target missing")

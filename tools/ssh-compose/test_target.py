@@ -64,6 +64,9 @@ class PublicTargetTest(unittest.TestCase):
                 local_target(invalid, hashlib.sha256(invalid).hexdigest())
         with self.assertRaises(ValueError):
             local_target(raw, "0" * 64)
+        for reformatted in (raw + b"\n", raw.replace(b":", b": ", 1)):
+            with self.assertRaises(ValueError):
+                local_target(reformatted, hashlib.sha256(reformatted).hexdigest())
 
     def test_local_render_pins_workers_and_address(self):
         """Сверяет итоговые привязки и отклоняет расширение сети либо замену проекции."""
@@ -83,6 +86,8 @@ class PublicTargetTest(unittest.TestCase):
                               "spec": {"template": {"metadata": {"labels": labels}, "spec": {"containers": [{"name": name}]}}}})
         apply_profile(resources, raw, digest)
         apply_profile(resources, raw, digest, check=True)
+        self.assertEqual(resources[-2]["data"]["target.json"].encode(), raw)
+        self.assertEqual(resources[1]["spec"]["template"]["spec"]["containers"][0]["env"][1]["value"], digest)
         for modify in (
                 lambda items: items[-1]["spec"]["egress"][0]["ports"][0].update(port=2222),
                 lambda items: items[-1]["spec"]["egress"][0]["to"][0]["ipBlock"].update(cidr="172.23.1.0/24"),

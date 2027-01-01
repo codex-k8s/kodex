@@ -21,6 +21,10 @@ func LocalAdmission(document, expected string) (Admission, error) {
 	if len(document) > 4096 || Digest([]byte(document)) != expected || Decode([]byte(document), &fields, 4096) != nil || len(fields) != 9 || fields["port"] != "22" {
 		return Admission{}, ErrorInvalid
 	}
+	canonical, err := json.Marshal(fields)
+	if err != nil || string(canonical) != document {
+		return Admission{}, ErrorInvalid
+	}
 	target, err := targetFromPublicValues(fields)
 	if err != nil || !target.localIPv4() {
 		return Admission{}, ErrorInvalid

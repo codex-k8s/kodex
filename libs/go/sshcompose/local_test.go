@@ -65,6 +65,11 @@ func TestLocalAdmission(t *testing.T) {
 				t.Fatal("document mismatch accepted")
 			}
 		}
+		for _, formatted := range []string{string(raw) + "\n", strings.Replace(string(raw), ":", ": ", 1)} {
+			if _, err := LocalAdmission(formatted, Digest([]byte(formatted))); err == nil {
+				t.Fatal("non-canonical local admission accepted")
+			}
+		}
 		for _, change := range []struct{ k, v string }{{"address", "127.0.0.1"}, {"address", "8.8.8.8"}, {"address", "169.254.169.254"}, {"address", "::ffff:172.23.1.40"}, {"address", "fd00::1"}, {"address", "172.23.1.40/32"}, {"address", "host.test"}, {"address", "172.23.1.040"}, {"port", "2222"}, {"port", "022"}, {"user", "root"}, {"host_key", target.HostKey + " "}, {"host_key", target.HostKey + " extra"}, {"ssh_secret_ref", "secret_fixture"}} {
 			old, ok := fields[change.k]
 			fields[change.k] = change.v

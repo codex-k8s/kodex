@@ -40,7 +40,7 @@ def main():
         local = dict(configuration, port="22", address="172.23.1.40")
         del local["ssh_secret_ref"]
         local_path = directory / "local.json"
-        local_path.write_text(json.dumps(local))
+        local_path.write_text(json.dumps(local, sort_keys=True, separators=(",", ":")))
         digest = hashlib.sha256(local_path.read_bytes()).hexdigest()
         failures = []
         for profile, isolated in (("web-only", False), ("web-only", True)):
@@ -91,6 +91,7 @@ def main():
                         settings = [entry for entry in container.get("env", []) if entry["name"].startswith("KODEX_SSH_COMPOSE_LOCAL_")]
                         if settings:
                             assert len(settings) == 2 and item["metadata"]["name"] == container["name"]
+                            assert {"name": "KODEX_SSH_COMPOSE_LOCAL_SHA256", "value": digest} in settings
                             consumers.add(container["name"])
                     signing = [volume for volume in pod.get("volumes", []) if volume.get("secret", {}).get("secretName") == "kodex-ssh-compose-signing"]
                     if item["metadata"]["name"] == "control-plane":

@@ -1,13 +1,12 @@
 """Добавляет одну статическую цель испытаний в офлайн-рендер и проверяет итоговые привязки."""
 
 import argparse
-import hashlib
 import ipaddress
 import json
 from pathlib import Path
 import sys
 
-from target import local_document, local_target, network_policy, read_public, unique_object
+from target import local_target, network_policy, read_public, unique_object
 
 
 SERVICES = {"control-plane", "integration-gateway", "control-api-gateway"}
@@ -25,13 +24,11 @@ def require(condition):
 def binding(raw, digest):
     """Из одних проверенных байтов выводит цель, конфигурацию и правило TCP."""
     target = local_target(raw, digest)
-    document = local_document(target)
-    fingerprint = hashlib.sha256(document).hexdigest()
-    name = "ssh-compose-local-" + fingerprint[:24]
+    name = "ssh-compose-local-" + digest[:24]
     config = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name, "namespace": NAMESPACE},
-              "immutable": True, "data": {"target.json": document.decode("ascii")}}
+              "immutable": True, "data": {"target.json": raw.decode("ascii")}}
     environment = [{"name": DOCUMENT, "valueFrom": {"configMapKeyRef": {"name": name, "key": "target.json"}}},
-                   {"name": DIGEST, "value": fingerprint}]
+                   {"name": DIGEST, "value": digest}]
     return config, network_policy(target), environment
 
 
