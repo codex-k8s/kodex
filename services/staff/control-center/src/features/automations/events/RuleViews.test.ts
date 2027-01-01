@@ -8,7 +8,7 @@ import { eventRuleMessages } from "./messages";
 import RuleSigningDialog from "./RuleSigningDialog.vue";
 import EventLog from "./EventLog.vue";
 import RuleEditor from "./RuleEditor.vue";
-import { newRule, previewReasons } from "./form";
+import { newBranch, newField, newRule, previewReasons } from "./form";
 vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
 function html(render: () => VNode, locale: "ru" | "en" = "ru") {
   const app = createSSRApp({ render });
@@ -104,6 +104,53 @@ describe("Автоматизация событий", () => {
     expect(view).toContain(eventRuleMessages.ru.sourceTarget);
     expect(view).not.toContain('type="password"');
     expect(view).not.toContain("eventRules.");
+  });
+  it("подписывает точный ключ в сопоставлении названием поля выбранного процесса", async () => {
+    const initial = newRule();
+    const branch = newBranch("main");
+    initial.branches = [branch];
+    branch.kind = "WORKFLOW";
+    branch.target = {
+      type: "WORKFLOW",
+      ref: "workflow_form",
+      name: "Заявка",
+      version: 3,
+      inputs: [
+        {
+          key: "field-12",
+          label: "Номер заявки",
+          type: "STRING",
+          required: true,
+        },
+        {
+          key: "field-1",
+          label: "Адрес <офиса>",
+          type: "STRING",
+          required: true,
+        },
+      ],
+    };
+    branch.fields = ["field-1", "field-123"].map((key) => ({
+      ...newField(),
+      key,
+    }));
+    const view = await html(() =>
+      h(RuleEditor, {
+        projectRef: "project_report",
+        initial,
+        busy: false,
+        recipients: [],
+        preview: () => Promise.resolve([]),
+      }),
+    );
+    const rows = view.split('class="rule-field"');
+    expect(rows).toHaveLength(3);
+    expect(rows[1]).toContain("Адрес &lt;офиса&gt;");
+    expect(rows[1]).toContain('value="field-1"');
+    expect(rows[1]).not.toContain("Номер заявки");
+    expect(rows[2]).toContain('value="field-123"');
+    expect(rows[2]).not.toContain("Номер заявки");
+    expect(rows[2]).not.toContain("Адрес");
   });
   it.each([true, false])(
     "ограничивает команды и показывает результат попытки, управление %s",

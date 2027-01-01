@@ -198,7 +198,11 @@ function mapInputs(inputs: SourceTarget["inputs"]) {
         {{ $t("eventRules.copyInputs") }}
       </button>
     </div>
-    <RuleFields v-model="branch.fields" :path-list="pathList" />
+    <RuleFields
+      v-model="branch.fields"
+      :path-list="pathList"
+      :inputs="branch.kind === 'WORKFLOW' ? branch.target.inputs : undefined"
+    />
     <section v-if="supportFiles">
       <h4>{{ $t("eventRules.files") }}</h4>
       <p>{{ $t("eventRules.fileHint") }}</p>

@@ -42,6 +42,7 @@ export function useEventCatalog(
   initialRule: () => string,
   run: () => string,
   showingHistory: () => boolean = () => false,
+  historyBlocked: () => boolean = () => false,
 ) {
   const platform = usePlatformStore();
   const project = computed(() => platform.projects[scope()]);
@@ -183,29 +184,36 @@ export function useEventCatalog(
   // не закрывает диалог и не сворачивает уже раскрытые страницы.
   const visible = ref(false);
   watch(
-    () =>
-      visible.value &&
-      owner.value &&
-      showingHistory() &&
-      !loading.value &&
-      !problem.value
-        ? history.value
-        : undefined,
-    (page, _, onCleanup) => {
-      if (!page) return;
+    [
+      showingHistory,
+      () =>
+        visible.value &&
+        owner.value &&
+        !historyBlocked() &&
+        !loading.value &&
+        !problem.value
+          ? history.value
+          : undefined,
+    ],
+    ([showing, page], [wasShowing], onCleanup) => {
+      if (!showing || !page) return;
+      // При входе перечитываем даже пустой журнал. Завершение команды
+      // или начальной загрузки не считается новым входом во вкладку.
       const delay = refreshDelay(page.items);
-      if (!delay) return;
+      if (wasShowing && !delay) return;
       const abort = new AbortController();
       const { signal } = abort;
       const count = page.items.length;
       const projectRef = scope();
       const ruleRef = selectedRef.value;
       const runRef = run();
-      let timer = setTimeout(() => void poll(), delay);
+      let timer: ReturnType<typeof setTimeout> | undefined;
       onCleanup(() => {
         clearTimeout(timer);
         abort.abort();
       });
+      if (wasShowing) timer = setTimeout(() => void poll(), delay);
+      else void poll();
       async function poll() {
         try {
           const read = (token: string) =>
@@ -228,7 +236,7 @@ export function useEventCatalog(
           }
           if (signal.aborted) return;
           // При замене снимка наблюдатель сам выберет интервал или остановится.
-          if (!setSnapshotValue(history, next))
+          if (!setSnapshotValue(history, next) && delay)
             timer = setTimeout(() => void poll(), delay);
         } catch (error) {
           if (signal.aborted) return;

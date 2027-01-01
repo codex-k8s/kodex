@@ -68,7 +68,8 @@ const {
   () => props.projectRef,
   () => props.ruleRef,
   () => props.runRef,
-  () => section.value === "history" && !busy.value && !modal.value,
+  () => section.value === "history",
+  () => busy.value || !!modal.value,
 );
 const allowed = computed(
   () => canCreate.value && !!owner.value && !supportViewRef(),
@@ -131,9 +132,11 @@ watch([selected, receivers, problem, busy], () => {
 
 async function choose(reference: string) {
   if (locked.value) return;
+  // Выбор правила уже загружает журнал вместе со сводкой.
+  const loadingRule = select(reference);
   section.value = reference ? "overview" : "history";
   emit("select", reference);
-  await select(reference);
+  await loadingRule;
 }
 function openEditor(rule?: AutomationRule) {
   if (
@@ -436,7 +439,7 @@ async function retry(action: AutomationAction) {
               type="button"
               class="button"
               :aria-pressed="section === tab"
-              :disabled="busy"
+              :disabled="locked"
               @click="section = tab"
             >
               {{ t("eventRules." + tab) }}

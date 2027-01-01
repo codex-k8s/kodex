@@ -1,7 +1,20 @@
 <script setup lang="ts">
-import { fieldKinds, maxFields, newField, type MappingForm } from "./form";
+import { computed } from "vue";
+import {
+  fieldKinds,
+  maxFields,
+  newField,
+  type MappingForm,
+  type SourceTarget,
+} from "./form";
 import RuleLiteral from "./RuleLiteral.vue";
-defineProps<{ pathList: string }>();
+const props = defineProps<{
+  pathList: string;
+  inputs?: SourceTarget["inputs"];
+}>();
+const labels = computed(
+  () => new Map(props.inputs?.map(({ key, label }) => [key, label])),
+);
 const fields = defineModel<MappingForm[]>({ required: true });
 function chooseEntire(field: MappingForm) {
   field.kind = field.entire ? "OBJECT" : "STRING";
@@ -17,7 +30,12 @@ function chooseEntire(field: MappingForm) {
     <div v-for="(field, index) in fields" :key="index" class="rule-field">
       <div class="rule-grid">
         <label class="field">
-          <span>{{ $t("eventRules.key") }}</span>
+          <span>
+            {{ $t("eventRules.key") }}
+            <template v-if="labels.get(field.key)">
+              · {{ labels.get(field.key) }}</template
+            >
+          </span>
           <input
             v-model="field.key"
             type="text"

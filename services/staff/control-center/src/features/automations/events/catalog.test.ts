@@ -7,6 +7,8 @@ const api = vi.hoisted(() => ({
   listReceivers: vi.fn(),
   events: vi.fn(),
   listRules: vi.fn(),
+  readRule: vi.fn(),
+  revisions: vi.fn(),
 }));
 vi.mock("./api", () => api);
 const project = reactive({ ref: "project", nextActions: ["CREATE_SCHEDULE"] });
@@ -89,32 +91,103 @@ function historyPage(state: string, eventRef = "test", nextPageToken = "") {
   };
 }
 
-function openHistory() {
+function openHistory(rule = "") {
   vi.useFakeTimers();
   vi.stubGlobal("window", new EventTarget());
   const tab = Object.assign(new EventTarget(), { visibilityState: "visible" });
   vi.stubGlobal("document", tab);
-  const showing = ref(true);
+  const showing = ref(!rule);
+  const blocked = ref(false);
+  api.readRule.mockResolvedValue({ ref: rule });
+  api.revisions.mockResolvedValue({ items: [], nextPageToken: "" });
   const run = ref("");
   api.listRules.mockResolvedValue({ items: [], nextPageToken: "" });
-  api.events.mockResolvedValue(historyPage("QUEUED"));
+  api.events.mockResolvedValue(
+    rule ? { items: [], nextPageToken: "" } : historyPage("QUEUED"),
+  );
   let catalog!: ReturnType<typeof useEventCatalog>;
   const app = createNoopRenderer().createApp(
     defineComponent({
       setup() {
         catalog = useEventCatalog(
           () => project.ref,
-          () => "",
+          () => rule,
           () => run.value,
           () => showing.value,
+          () => blocked.value,
         );
         return () => null;
       },
     }),
   );
   app.mount({});
-  return { catalog, showing, run, tab, app };
+  return { catalog, showing, blocked, run, tab, app };
 }
+
+it("при каждом входе со сводки перечитывает пустой и завершённый журнал ровно один раз", async () => {
+  const { catalog, showing, blocked, app } = openHistory("rule");
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.events).toHaveBeenCalledOnce();
+    expect(catalog.history.value.items).toEqual([]);
+    api.events.mockResolvedValue(historyPage("SUCCEEDED", "incoming"));
+    showing.value = true;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.events).toHaveBeenCalledTimes(2);
+    expect(api.events.mock.lastCall?.slice(0, 4)).toEqual([
+      "project",
+      "rule",
+      "",
+      "",
+    ]);
+    expect(catalog.history.value.items[0]?.ref).toBe("incoming");
+    showing.value = false;
+    api.events.mockResolvedValue(historyPage("SUCCEEDED", "new"));
+    showing.value = true;
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(catalog.history.value.items[0]?.ref).toBe("new");
+    expect(api.events).toHaveBeenCalledTimes(3);
+    blocked.value = true;
+    await catalog.refresh();
+    blocked.value = false;
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(api.events).toHaveBeenCalledTimes(4);
+    showing.value = false;
+    showing.value = true;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(api.events).toHaveBeenCalledTimes(5);
+    expect(api.listRules).toHaveBeenCalledTimes(2);
+  } finally {
+    app.unmount();
+  }
+});
+
+it("отменяет чтение при выходе из журнала и не дублирует запрос после тестовой отправки", async () => {
+  const { catalog, showing, blocked, app } = openHistory("rule");
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const old = createDeferred<ReturnType<typeof historyPage>>();
+    api.events.mockReturnValueOnce(old.promise);
+    showing.value = true;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.events).toHaveBeenCalledTimes(2);
+    const signal = api.events.mock.lastCall?.[4] as AbortSignal;
+    showing.value = false;
+    expect(signal.aborted).toBe(true);
+    blocked.value = true;
+    showing.value = true;
+    api.events.mockResolvedValue(historyPage("SUCCEEDED", "test"));
+    await catalog.refresh();
+    blocked.value = false;
+    old.resolve(historyPage("QUEUED", "old"));
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(api.events).toHaveBeenCalledTimes(3);
+    expect(catalog.history.value.items[0]?.ref).toBe("test");
+  } finally {
+    app.unmount();
+  }
+});
 
 it("обновляет незавершённую отправку без блокировки формы и прекращает чтение после квитанции", async () => {
   const { catalog, app } = openHistory();
@@ -150,11 +223,13 @@ it("сохраняет страницы при смене статуса и не
     showing.value = false;
     await vi.advanceTimersByTimeAsync(8000);
     expect(api.events).toHaveBeenCalledTimes(3);
-    showing.value = true;
     api.events
       .mockResolvedValueOnce(first)
       .mockResolvedValueOnce(historyPage("SUCCEEDED", "second"));
-    await vi.advanceTimersByTimeAsync(3000);
+    showing.value = true;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.events).toHaveBeenCalledTimes(5);
+    expect(api.events.mock.lastCall?.[3]).toBe("older");
     expect(catalog.history.value.items.map((row) => row.ref)).toEqual([
       "first",
       "second",
