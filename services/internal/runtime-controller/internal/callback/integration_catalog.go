@@ -19,6 +19,10 @@ import (
 // grants; exact selection выдаёт лишь одну matched grant schema.
 const maximumIntegrationCatalogPage = 8
 
+// workspaceGitGuidance points to the separate Git schema without revealing whether a requested grant exists.
+// workspaceGitGuidance указывает на отдельную схему Git, не раскрывая наличие запрошенного разрешения.
+const workspaceGitGuidance = " Git fetch, push and propose are outside this catalog. Check the allowed operation and connection_ref pairs in the " + runtimecontract.WorkspaceToolGit + " tool schema if available."
+
 // integrationCatalogTool describes three disjoint discovery modes: query/offset
 // index, exact grant ref or exact connection/capability pair. Schema advertisement
 // exposes only snapshot-bound grants and no connection credentials or invocation authority.
@@ -41,7 +45,7 @@ func integrationCatalogTool(inputs ...runtimecontract.RunnerInput) map[string]an
 	}
 	tool := map[string]any{
 		"name":        "get_integration_catalog",
-		"description": "Discover only grants bound to this RuntimeRevision. Call with {} or query and offset for a compact index. Copy grant_ref from one index entry and call again with that grant_ref to read its input schema. Pass the same grant_ref to invoke_integration. Do not guess identifiers from names or OpenAPI operationId.",
+		"description": "Discover grants for invoke_integration in this RuntimeRevision. Call with {} or query and offset for a compact index. Copy grant_ref from one index entry and call again with that grant_ref to read its input schema. Pass the same grant_ref to invoke_integration. Do not guess identifiers from names or OpenAPI operationId." + workspaceGitGuidance,
 		"inputSchema": inputSchema,
 		"outputSchema": objectSchema([]string{"grants"}, map[string]any{
 			"grants":      map[string]any{"type": "array", "maxItems": maximumIntegrationCatalogPage, "items": map[string]any{"type": "object"}},

@@ -398,3 +398,48 @@ func TestSearchActivityPhases(t *testing.T) {
 		}
 	}
 }
+
+// TestCatalogSeparatesWorkspaceGit checks that missing and reserved selectors give identical recovery
+// guidance without implying that Git access was revoked or leaking a connection to the caller.
+// TestCatalogSeparatesWorkspaceGit проверяет одинаковую подсказку для неизвестной операции и закрытого
+// обмена Git. Ответ не должен сообщать об отзыве доступа или раскрывать подключение.
+func TestCatalogSeparatesWorkspaceGit(t *testing.T) {
+	var previous string
+	for _, operation := range []string{"github.git.fetch", "gitlab.git.push", "github.git.propose"} {
+		for _, bound := range []bool{false, true} {
+			client, server, input := newIntegrationErrorFixture()
+			grant := runtimecontract.RunnerIntegrationGrant{
+				Ref: "grt_private01", ConnectionRef: "int_private01", CapabilityKey: operation, Operation: operation,
+			}
+			if bound {
+				input.IntegrationGrants = append(input.IntegrationGrants, grant)
+			}
+			params, err := json.Marshal(map[string]any{"name": "get_integration_catalog", "arguments": map[string]any{"grant_ref": grant.Ref}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			writer := httptest.NewRecorder()
+			server.callTool(writer, httptest.NewRequest("POST", "/", nil), mcpRequest{ID: json.RawMessage(`"catalog"`), Params: params}, input)
+			var wire integrationErrorWire
+			if json.Unmarshal(writer.Body.Bytes(), &wire) != nil || !wire.Result.IsError || wire.Result.StructuredContent["error_code"] != "CATALOG_INPUT_INVALID" || len(client.resolves) != 0 {
+				t.Fatal("catalog selection did not fail locally")
+			}
+			for _, private := range []string{grant.Ref, grant.ConnectionRef, operation, "not bound to this run"} {
+				if strings.Contains(writer.Body.String(), private) {
+					t.Fatal("catalog exposed or misrepresented a private binding")
+				}
+			}
+			guidance, _ := wire.Result.StructuredContent["guidance"].(string)
+			if !strings.Contains(guidance, runtimecontract.WorkspaceToolGit) || previous != "" && guidance != previous {
+				t.Fatal("workspace guidance depends on a hidden binding")
+			}
+			previous = guidance
+		}
+	}
+	for _, tool := range []map[string]any{integrationCatalogTool(), integrationTool()} {
+		description, _ := tool["description"].(string)
+		if !strings.Contains(description, runtimecontract.WorkspaceToolGit) {
+			t.Fatal("generic tool fails to distinguish workspace Git operations")
+		}
+	}
+}
