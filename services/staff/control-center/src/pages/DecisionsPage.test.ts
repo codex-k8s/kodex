@@ -15,6 +15,15 @@ import { renderToString } from "@vue/server-renderer";
 import { createI18n } from "vue-i18n";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { describe, expect, it, vi } from "vitest";
+import { recoverIngressProxySession } from "@/shared/api/proxy-session-recovery";
+vi.mock("@/features/session/store", () => ({
+  useSessionStore: () => ({
+    captureOwnerRead: () => ({
+      deadline: Date.now() + 60000,
+      verify: (_signal: AbortSignal, read: () => Promise<boolean>) => read(),
+    }),
+  }),
+}));
 const gateProjectReadback = vi.hoisted(() => ({ available: true }));
 vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
 vi.mock("@/features/workboard/gate-catalog", () => ({
@@ -240,6 +249,7 @@ async function mountVerification(initial: OwnerGate, direct = false) {
       gate: OwnerGate,
       decision: OwnerGate["allowedDecisions"][number],
     ) => void;
+    gateRecovery: { state: Ref<string>; check(): Promise<void> };
     comments: Ref<Record<string, string>>;
     validationMessages: Ref<Record<string, string>>;
     selectedAttachmentComposer: Ref<AttachmentComposerHandle | undefined>;
@@ -1292,4 +1302,49 @@ describe("DecisionsPage", () => {
       gate.contextSummary = originalContextSummary;
     }
   });
+});
+
+it("проверяет редактор Решений при фоновом 401 и требует нового выбора без автоповтора", async () => {
+  const { app, state, platform, errors } = await mountVerification(gate);
+  const detail = vi
+    .spyOn(navigation, "readAddressedGate")
+    .mockResolvedValue(gate);
+  try {
+    platform.bootstrap = {
+      organizationRef: gate.organizationRef,
+      currentUser: { ref: "usr_owner" },
+    } as NonNullable<typeof platform.bootstrap>;
+    const decide = vi.spyOn(platform, "decide").mockResolvedValue(gate);
+    state.comments.value[gate.ref] = "Уточнить сумму";
+    const response = new Response(null, {
+      status: 401,
+      headers: { "Content-Type": "text/plain" },
+    });
+    Object.defineProperty(response, "url", {
+      value: "https://control.fixture/api/v1/session",
+    });
+    const navigate = vi.fn();
+    const context = {
+      location: {
+        origin: "https://control.fixture",
+        pathname: "/decisions",
+        search: "",
+      },
+      storage: { getItem: () => null, setItem: vi.fn() },
+      navigate,
+    };
+    expect(
+      recoverIngressProxySession("Unauthorized\n", response, context),
+    ).toBe(true);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(state.comments.value).toEqual({});
+    await state.gateRecovery.check();
+    expect(state.comments.value[gate.ref]).toBe("Уточнить сумму");
+    expect(state.selectedDecision.value).toBeUndefined();
+    expect(decide).not.toHaveBeenCalled();
+    expect(errors).toEqual([]);
+  } finally {
+    detail.mockRestore();
+    app.unmount();
+  }
 });

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useGateDraftRecovery } from "@/features/workboard/gate-draft-recovery";
+import GateDraftRecovery from "@/features/workboard/components/GateDraftRecovery.vue";
 import { supportViewRef } from "@/shared/api/support-context";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import { hasStageResult } from "@/features/workboard/stage-result";
@@ -756,7 +758,38 @@ function currentDecision(gate: OwnerGate, decision: DecisionAction): boolean {
       live.allowedDecisions.includes(decision))
   );
 }
+const gateRecovery = useGateDraftRecovery(
+  comments,
+  () => platform.bootstrap,
+  () => {
+    if (supportReadOnly) return [];
+    const items = visibleItems.value
+      .filter((item) => item.canResolve)
+      .map((item) => item.gate);
+    const current = selected.value;
+    if (current?.canResolve)
+      return [
+        current.gate,
+        ...items.filter((gate) => gate.ref !== current.gate.ref),
+      ];
+    return items;
+  },
+  () => route.fullPath,
+  () => {
+    decisionGeneration++;
+    integrationConsents.value = {};
+    verifiedBundleManifests.value = {};
+    attachmentStates.value = {};
+    for (const key of Object.keys(decisionDrafts.value))
+      decisionDrafts.value[key] = null;
+    if (selected.value) markReview(selected.value.gate, false);
+    problem.value = undefined;
+    successMessage.value = "";
+  },
+);
 async function decide(gate: OwnerGate): Promise<void> {
+  if (gateRecovery.blocked.value) return;
+  gateRecovery.dismiss();
   const decision = selectedDecision.value;
   if (
     !decision ||
@@ -909,7 +942,12 @@ const serverMessage = useServerMessage();
 </script>
 
 <template>
+  <GateDraftRecovery
+    v-if="gateRecovery.blocked.value"
+    :recovery="gateRecovery"
+  />
   <PageFrame
+    v-else
     :title="$t('decisions.title')"
     :subtitle="$t('decisions.subtitle')"
   >
@@ -972,6 +1010,9 @@ const serverMessage = useServerMessage();
       compact
       @retry="loadAddressedGate"
     />
+    <p v-if="gateRecovery.state.value === 'restored'" role="status">
+      {{ $t("decisions.draftRestored") }}
+    </p>
     <div v-if="successMessage" class="decision-success" role="status">
       <CheckCircle2 :size="18" aria-hidden="true" />
       <span>{{ successMessage }}</span>

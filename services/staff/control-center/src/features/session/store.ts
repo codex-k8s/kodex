@@ -151,10 +151,11 @@ function ownerSessionRevision(etagValue?: string): number {
   return parsed;
 }
 
-// После расхода одноразового допуска браузер получает другие cookie.
 // Продолжать показ решения можно только тому же пользователю с теми же
 // правами и вне режима просмотра. Неполные данные не подтверждают переход.
-function emailOwner(bootstrap: Partial<BootstrapState>): string | undefined {
+function interactiveOwner(
+  bootstrap: Partial<BootstrapState>,
+): string | undefined {
   if (
     bootstrap.supportViewRef ||
     !bootstrap.organizationRef ||
@@ -492,6 +493,82 @@ export const useSessionStore = defineStore("session", () => {
     if (metadata.value?.generation === value.generation) return true;
     setUnauthenticated();
     return false;
+  }
+  function ownerReadDeadline(): number {
+    return phase.value === "authenticated" &&
+      canObserveSession() &&
+      !maintenanceChannel &&
+      !verifiedSupportRef &&
+      timing
+      ? timing.deadline
+      : 0;
+  }
+
+  // Проверка без смены фазы и без обновления cookie. Между чтениями
+  // одного сеанса сверяем права владельца и запрашиваем ресурс заново.
+  function captureOwnerRead(expected: BootstrapState) {
+    const current = generation;
+    const before = metadata.value;
+    const owner = interactiveOwner(expected);
+    const deadline = ownerReadDeadline();
+    async function verify(
+      signal: AbortSignal,
+      read: () => Promise<boolean>,
+    ): Promise<boolean> {
+      const active = () =>
+        !signal.aborted &&
+        isCurrentSession(current) &&
+        deadline > Date.now() &&
+        ownerReadDeadline() > Date.now() &&
+        !supportViewRef() &&
+        !!owner &&
+        interactiveOwner(expected) === owner;
+      if (!active() || !before || !owner) return false;
+      const readSession = async () => {
+        const started = performance.now();
+        const { data } = await unwrap(
+          getOwnerSession({ signal: requestSignal(signal), cache: "no-store" }),
+        );
+        if (!active()) return;
+        browserSessionTiming(data, Date.now(), performance.now() - started);
+        if (
+          before.generation !== data.generation ||
+          before.sessionRevision !== data.sessionRevision ||
+          !metadata.value ||
+          metadata.value.generation !== data.generation ||
+          metadata.value.sessionRevision !== data.sessionRevision ||
+          metadata.value.version > data.version
+        ) {
+          setUnauthenticated();
+          return;
+        }
+        return data;
+      };
+      const first = await readSession();
+      if (!first || !active()) return false;
+      const bootstrap = await unwrap(
+        getBootstrapState({ signal: requestSignal(signal), cache: "no-store" }),
+      );
+      if (!active()) return false;
+      if (
+        ownerSessionRevision(bootstrap.etag) !== first.sessionRevision ||
+        interactiveOwner(bootstrap.data) !== owner
+      ) {
+        setUnauthenticated();
+        return false;
+      }
+      const allowed = await read();
+      if (!active()) return false;
+      const last = await readSession();
+      return (
+        !!last &&
+        active() &&
+        allowed &&
+        browserSessionIdentity(last) === browserSessionIdentity(first)
+      );
+    }
+
+    return { deadline, verify };
   }
   function currentMetadataRequest(): Promise<void> | undefined {
     return metadataRequest;
@@ -1087,7 +1164,7 @@ export const useSessionStore = defineStore("session", () => {
       if (
         !active() ||
         ownerSessionRevision(bootstrap.etag) !== before.sessionRevision ||
-        emailOwner(bootstrap.data) !== owner
+        interactiveOwner(bootstrap.data) !== owner
       )
         return false;
       const started = performance.now();
@@ -1182,7 +1259,7 @@ export const useSessionStore = defineStore("session", () => {
         pendingEmailConfirmation.value = {
           intent,
           current,
-          owner: emailOwner(bootstrap.data),
+          owner: interactiveOwner(bootstrap.data),
           consumed: false,
           expiresAt: Date.now() + 2 * 60_000,
         };
@@ -1526,6 +1603,7 @@ export const useSessionStore = defineStore("session", () => {
     connectionIdentity,
     renewedElsewhere,
     refreshMetadata,
+    captureOwnerRead,
     setMaintenanceChannel,
     probe,
     beginLogin,

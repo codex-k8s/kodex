@@ -21,7 +21,12 @@ import type {
   Run,
   WorkMessageMode,
 } from "@/shared/api/generated/openapi/types.gen";
-import { AppProblem } from "@/shared/api/problem";
+import {
+  AppProblem,
+  setUnauthorizedHandler,
+  unwrap,
+} from "@/shared/api/problem";
+import { resetOwnerRequests } from "@/shared/api/owner-lifetime";
 import { setSupportContext } from "@/shared/api/support-context";
 import RunPage from "./RunPage.vue";
 
@@ -86,6 +91,22 @@ vi.mock("@/features/runs/work-messages", async (importOriginal) => {
     }),
   };
 });
+
+const recovery = vi.hoisted(() => ({
+  verifyOwnerRead: vi.fn(),
+  read: vi.fn(),
+}));
+vi.mock("@/features/session/store", () => ({
+  useSessionStore: () => ({
+    captureOwnerRead: () => ({
+      deadline: Date.now() + 60000,
+      verify: recovery.verifyOwnerRead,
+    }),
+  }),
+}));
+vi.mock("@/features/workboard/gate-navigation", () => ({
+  readAddressedGate: recovery.read,
+}));
 
 const disposers: Array<() => void> = [];
 afterEach(() => {
@@ -241,6 +262,7 @@ async function page(
     submitChat(mode?: WorkMessageMode): Promise<void>;
     addRecipient(sessionRef: string): Promise<void>;
     comments: Ref<Record<string, string>>;
+    gateRecovery: { state: Ref<string>; check(): Promise<void> };
     reviewValidation: Ref<Record<string, string>>;
     gateCommentInputs: Map<string, { focus(): void }>;
     gateAttachmentStates: Ref<Record<string, { ready: boolean }>>;
@@ -2011,4 +2033,161 @@ it("проверяет 4000 символов обычного решения д�
     comment,
     attachmentSetRef: "files",
   });
+});
+
+function mockSignIn() {
+  const replace = vi.fn();
+  const setItem = vi.fn();
+  Object.assign(window, {
+    location: {
+      origin: "https://control.fixture",
+      pathname: "/runs/run_one",
+      search: "",
+      replace,
+    },
+    sessionStorage: { getItem: () => null, setItem },
+  });
+  return { replace, setItem };
+}
+async function proxyUnauthorized(): Promise<OwnerGate> {
+  const response = new Response(null, {
+    status: 401,
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
+  });
+  Object.defineProperty(response, "url", {
+    value: "https://control.fixture/api/v1/owner-gates/gate_text/resolution",
+  });
+  return (
+    await unwrap<OwnerGate>(
+      Promise.resolve({ response, error: "Unauthorized\n" }),
+    )
+  ).data;
+}
+
+it("при истечении входа на отправке оставляет 4000 символов в памяти до проверки того же решения, без повтора", async () => {
+  const { state, gate, decide } = await graphReview();
+  const { replace, setItem } = mockSignIn();
+  decide.mockImplementationOnce(proxyUnauthorized);
+  const draft = "📝".repeat(3999) + "\n";
+  state.comments.value[gate.ref] = draft + "?";
+  await state.decide(gate, "REQUEST_CHANGES");
+  state.comments.value[gate.ref] = draft;
+  await state.decide(gate, "REQUEST_CHANGES");
+  expect(decide).toHaveBeenCalledOnce();
+  expect(replace).not.toHaveBeenCalled();
+  expect(setItem).not.toHaveBeenCalled();
+  expect(state.comments.value[gate.ref]).toBeUndefined();
+  expect(state.gateRecovery.state.value).toBe("paused");
+  recovery.verifyOwnerRead.mockImplementationOnce(proxyUnauthorized);
+  await state.gateRecovery.check();
+  expect(state.gateRecovery.state.value).toBe("login");
+  expect(replace).not.toHaveBeenCalled();
+  expect(state.comments.value[gate.ref]).toBeUndefined();
+  recovery.read.mockResolvedValueOnce(gate);
+  recovery.verifyOwnerRead.mockImplementationOnce(
+    (_signal: AbortSignal, read: () => Promise<boolean>) => read(),
+  );
+  await state.gateRecovery.check();
+  expect(state.gateRecovery.state.value).toBe("restored");
+  expect(state.comments.value[gate.ref]).toBe(draft);
+  expect(decide).toHaveBeenCalledOnce();
+  state.markReview(gate, true);
+  await state.decide(gate, "REQUEST_CHANGES");
+  expect(decide).toHaveBeenCalledTimes(2);
+  expect(decide).toHaveBeenLastCalledWith(gate, {
+    decision: "REQUEST_CHANGES",
+    comment: draft,
+  });
+});
+
+it.each([
+  { version: 3 },
+  { state: "APPROVED" },
+  { nextActions: [] },
+  { allowedDecisions: ["REJECT"] },
+  { textReview: { sha256: "b".repeat(64) } },
+])("не возвращает ввод при изменении согласования %o", async (change) => {
+  const { state, gate, decide } = await graphReview();
+  const { replace } = mockSignIn();
+  state.comments.value[gate.ref] = "Согласовать после исправления";
+  await expect(proxyUnauthorized()).rejects.toMatchObject({ retryable: false });
+  expect(replace).not.toHaveBeenCalled();
+  recovery.read.mockResolvedValueOnce({ ...gate, ...change });
+  recovery.verifyOwnerRead.mockImplementationOnce(
+    (_signal: AbortSignal, read: () => Promise<boolean>) => read(),
+  );
+  await state.gateRecovery.check();
+  expect(state.gateRecovery.state.value).toBe("discarded");
+  expect(state.comments.value[gate.ref]).toBeUndefined();
+  expect(decide).not.toHaveBeenCalled();
+});
+
+it("при пустом редакторе оставляет штатный вход", async () => {
+  await ordinaryGate();
+  const { replace } = mockSignIn();
+  await expect(proxyUnauthorized()).rejects.toMatchObject({ retryable: false });
+  expect(replace).toHaveBeenCalledExactlyOnceWith(
+    "/oauth2/sign_in?rd=%2Fruns%2Frun_one",
+  );
+});
+
+it("истечение срока стирает отложенный текст и исключает запоздалое восстановление", async () => {
+  const { state, gate, decide } = await ordinaryGate();
+  mockSignIn();
+  vi.useFakeTimers();
+  try {
+    state.comments.value[gate.ref] = "Сверить текст";
+    await expect(proxyUnauthorized()).rejects.toMatchObject({
+      retryable: false,
+    });
+    const deferred = createDeferred<boolean>();
+    recovery.verifyOwnerRead.mockReturnValueOnce(deferred.promise);
+    const check = state.gateRecovery.check();
+    vi.advanceTimersByTime(60000);
+    deferred.resolve(true);
+    await check;
+    expect(state.gateRecovery.state.value).toBe("discarded");
+    expect(state.comments.value[gate.ref]).toBeUndefined();
+    expect(decide).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("отзыв BFF во время проверки очищает черновик, поздний ответ его не восстанавливает", async () => {
+  const { state, gate, decide } = await ordinaryGate();
+  const { replace } = mockSignIn();
+  state.comments.value[gate.ref] = "Сверить текст";
+  await expect(proxyUnauthorized()).rejects.toMatchObject({ retryable: false });
+  const read = createDeferred<boolean>();
+  recovery.verifyOwnerRead.mockReturnValueOnce(read.promise);
+  const check = state.gateRecovery.check();
+  const invalidate = vi.fn(resetOwnerRequests);
+  setUnauthorizedHandler(invalidate);
+  try {
+    const response = new Response(null, {
+      status: 401,
+      headers: { "Content-Type": "application/problem+json" },
+    });
+    Object.defineProperty(response, "url", {
+      value: "https://control.fixture/api/v1/session",
+    });
+    await expect(
+      unwrap(
+        Promise.resolve({
+          response,
+          error: { status: 401, code: "UNAUTHENTICATED" },
+        }),
+      ),
+    ).rejects.toMatchObject({ kind: "unauthorized" });
+    expect(invalidate).toHaveBeenCalledOnce();
+    read.resolve(true);
+    await check;
+    expect(state.comments.value).toEqual({});
+    expect(state.gateRecovery.state.value).toBe("discarded");
+    expect(replace).not.toHaveBeenCalled();
+    expect(decide).not.toHaveBeenCalled();
+  } finally {
+    setUnauthorizedHandler(null);
+  }
 });

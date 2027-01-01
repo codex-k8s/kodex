@@ -4434,6 +4434,18 @@ const ru = {
       "Перечислите проверяемые изменения, необходимые для повторного решения",
     rejectPlaceholder: "Укажите причину, которая будет записана в аудит",
     changesRequired: "Опишите необходимые изменения.",
+    verifySession: "Проверить вход",
+    draftPaused:
+      "Подтвердите вход, чтобы вернуться к комментарию. Текст скрыт и доступен только в этой вкладке до пяти минут, пока действует сеанс. Решение не отправится автоматически.",
+    loginRequired:
+      "Войдите в ту же учётную запись в новой вкладке, затем вернитесь сюда и проверьте вход.",
+    loginSeparate: "Войти в новой вкладке",
+    verifyUnavailable: "Не удалось проверить вход. Попробуйте ещё раз.",
+    discardDraft: "Удалить черновик и обновить",
+    draftDiscarded:
+      "Сеанс, права или согласование не удалось подтвердить. Черновик удалён. Обновите страницу, чтобы проверить состояние решения.",
+    draftRestored:
+      "Комментарий восстановлен. Проверьте текст и вложения, затем отправьте решение вручную.",
     commentTooLong: "Сократите комментарий до 4000 символов.",
     rejectionRequired: "Укажите причину отклонения.",
     attachmentsPending:
@@ -11115,6 +11127,18 @@ const en = {
       "List verifiable changes required before another decision",
     rejectPlaceholder: "Enter the reason to record in the audit trail",
     changesRequired: "Describe the required changes.",
+    verifySession: "Check sign-in",
+    draftPaused:
+      "Check your sign-in to return to the comment. The text is hidden in this tab for up to five minutes while your session is valid. The decision will not be sent again automatically.",
+    loginRequired:
+      "Sign in with the same account in a new tab, then return here and check your sign-in.",
+    loginSeparate: "Open sign-in in a new tab",
+    verifyUnavailable: "Could not check your sign-in. Please try again.",
+    discardDraft: "Discard draft and refresh",
+    draftDiscarded:
+      "Your session, access or decision could not be verified. The draft was discarded. Refresh to check the decision status.",
+    draftRestored:
+      "Comment restored. Check the text and attachments, then submit your decision manually.",
     commentTooLong: "Shorten the comment to 4000 characters.",
     rejectionRequired: "Enter a reason for rejection.",
     attachmentsPending:

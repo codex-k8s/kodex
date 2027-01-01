@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useGateDraftRecovery } from "@/features/workboard/gate-draft-recovery";
+import GateDraftRecovery from "@/features/workboard/components/GateDraftRecovery.vue";
 import { onSupportFilesVerified } from "@/features/files/artifact-catalog-revision";
 import { supportViewRef } from "@/shared/api/support-context";
 import {
@@ -2975,11 +2977,25 @@ function canSubmitReview(
     reviewReady(current)
   );
 }
+const gateRecovery = useGateDraftRecovery(
+  comments,
+  () => platform.bootstrap,
+  () => (supportReadOnly ? [] : openGateList.value),
+  () => runRef.value,
+  () => {
+    integrationConsents.value = {};
+    verifiedBundleManifests.value = {};
+    gateAttachmentStates.value = {};
+    for (const gate of openGateList.value) markReview(gate, false);
+    problem.value = undefined;
+  },
+);
 async function decide(
   gate: OwnerGate,
   decision: "APPROVE" | "REJECT" | "REQUEST_CHANGES" | "CANCEL",
 ) {
   if (
+    gateRecovery.blocked.value ||
     busy.value ||
     !validKubernetesChildGate(gate) ||
     !canSubmitReview(gate, decision) ||
@@ -3001,6 +3017,9 @@ async function decide(
     )
   )
     return;
+  gateRecovery.dismiss();
+  const recoveryGeneration = gateRecovery.generation();
+  const active = () => recoveryGeneration === gateRecovery.generation();
   const generation = mutationGeneration;
   const project = run.value?.projectRef;
   const scopeRef = runRef.value;
@@ -3036,6 +3055,7 @@ async function decide(
   try {
     const attachmentSetRef = await composer?.finalize();
     if (
+      !active() ||
       !mutationCurrent(generation, scopeRef) ||
       !canSubmitReview(currentGate, decision)
     )
@@ -3046,11 +3066,11 @@ async function decide(
       ...(attachmentSetRef ? { attachmentSetRef } : {}),
       ...(integrationApproval ? { integrationApproval } : {}),
     });
-    if (!mutationCurrent(generation, scopeRef)) return;
+    if (!active() || !mutationCurrent(generation, scopeRef)) return;
     Reflect.deleteProperty(comments.value, gate.ref);
     Reflect.deleteProperty(gateAttachmentStates.value, gate.ref);
   } catch (error) {
-    if (!mutationCurrent(generation, scopeRef)) return;
+    if (!active() || !mutationCurrent(generation, scopeRef)) return;
     problem.value = asProblem(error);
     await platform.loadGates(project, rootRun);
   } finally {
@@ -3459,7 +3479,12 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
+  <GateDraftRecovery
+    v-if="gateRecovery.blocked.value"
+    :recovery="gateRecovery"
+  />
   <PageFrame
+    v-else
     class="run-page"
     :class="{
       'run-page--chat': fullChat,
@@ -3874,6 +3899,9 @@ onBeforeUnmount(() => {
           @close="gateDialogOpen = false"
         >
           <div class="gate-dialog">
+            <p v-if="gateRecovery.state.value === 'restored'" role="status">
+              {{ $t("decisions.draftRestored") }}
+            </p>
             <article
               v-for="gate in openGateList"
               :key="gate.ref"

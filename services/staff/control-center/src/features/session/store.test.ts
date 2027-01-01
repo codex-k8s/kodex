@@ -1982,3 +1982,75 @@ describe("BFF session lifecycle", () => {
     expect(session.connectionIdentity).toBe("");
   });
 });
+
+describe("проверка чтения без перехода на вход", () => {
+  const owner = {
+    organizationRef: "org_synthetic",
+    currentUser: { ref: "usr_owner" },
+    platformRole: "OWNER",
+    nextActions: [],
+  } as unknown as BootstrapState;
+  async function pause() {
+    const session = useSessionStore();
+    api.getBootstrapState.mockResolvedValue({ data: owner, etag: '"7"' });
+    await session.probe();
+    api.getOwnerSession.mockClear();
+    api.getBootstrapState.mockClear();
+    return {
+      session,
+      guard: session.captureOwnerRead(owner),
+      read: vi.fn().mockResolvedValue(true),
+    };
+  }
+  test("проверяет текущего владельца и ресурс между двумя GET без записи и смены фазы", async () => {
+    const { session, guard, read } = await pause();
+    expect(await guard.verify(new AbortController().signal, read)).toBe(true);
+    expect(session.phase).toBe("authenticated");
+    expect(read).toHaveBeenCalledOnce();
+    expect(api.getOwnerSession).toHaveBeenCalledTimes(2);
+    expect(api.getBootstrapState).toHaveBeenCalledOnce();
+    expect(api.getBootstrapState).toHaveBeenCalledWith(
+      expect.objectContaining({ cache: "no-store" }),
+    );
+    expect(api.renewOwnerSession).not.toHaveBeenCalled();
+    expect(api.beginOwnerAuthorization).not.toHaveBeenCalled();
+  });
+  test.each([
+    { currentUser: { ref: "usr_other" } },
+    { organizationRef: "org_other" },
+    { supportViewRef: "sup_other" },
+    { platformRole: "MEMBER" },
+    { nextActions: ["CREATE_PROJECT"] },
+  ])("закрывает прежний экран при смене прав %o", async (change) => {
+    const { session, guard, read } = await pause();
+    api.getBootstrapState.mockResolvedValueOnce({
+      data: { ...owner, ...change },
+      etag: '"7"',
+    });
+    expect(await guard.verify(new AbortController().signal, read)).toBe(false);
+    expect(read).not.toHaveBeenCalled();
+    expect(session.phase).toBe("unauthenticated");
+  });
+  test.each(["generation", "sessionRevision", "aborted", "expired"])(
+    "проверка после чтения решения исключает %s",
+    async (cause) => {
+      const { guard, read } = await pause();
+      const controller = new AbortController();
+      read.mockImplementationOnce(() => {
+        if (cause === "aborted") controller.abort();
+        else if (cause === "expired") vi.setSystemTime(guard.deadline);
+        else
+          api.getOwnerSession.mockResolvedValueOnce({
+            data: metadata(
+              cause === "sessionRevision"
+                ? { sessionRevision: 8 }
+                : { generation: "22222222-2222-4222-8222-222222222222" },
+            ),
+          });
+        return Promise.resolve(true);
+      });
+      expect(await guard.verify(controller.signal, read)).toBe(false);
+      expect(read).toHaveBeenCalledOnce();
+    },
+  );
+});
