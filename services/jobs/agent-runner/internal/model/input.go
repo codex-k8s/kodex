@@ -57,8 +57,27 @@ func BoundTurnContext(parent context.Context, input Input) (context.Context, con
 	return context.WithTimeoutCause(parent, time.Duration(*seconds)*time.Second, errTurnTimeout)
 }
 
+// BoundControllerDeadline can only shorten an ordinary turn after progress admission.
+// A pinned workflow, an earlier parent or memory expiry, and a missing receipt keep their clocks.
+// BoundControllerDeadline может только сократить обычный ход после подтверждения прогресса.
+// Срок процесса, более ранняя граница родителя или памяти и отсутствие ответа сохраняют прежние часы.
+func BoundControllerDeadline(parent context.Context, input Input, limit time.Time) (context.Context, context.CancelFunc) {
+	current, bounded := parent.Deadline()
+	if input.ExecutionDeadline != nil || limit.IsZero() || bounded && !limit.Before(current) {
+		return parent, func() {}
+	}
+	return context.WithDeadlineCause(parent, limit, errTurnTimeout)
+}
+
 // TurnTimedOut preserves workflow timeout reporting and identifies the local ordinary-turn limit.
 // TurnTimedOut сохраняет отчёт об истечении срока процесса и учитывает местный предел обычного хода.
 func TurnTimedOut(ctx context.Context, input Input) bool {
-	return errors.Is(ctx.Err(), context.DeadlineExceeded) && (input.ExecutionDeadline != nil || errors.Is(context.Cause(ctx), errTurnTimeout))
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return false
+	}
+	if input.ExecutionDeadline != nil {
+		deadline, ok := ctx.Deadline()
+		return ok && deadline.Equal(input.ExecutionDeadline.EffectiveDeadlineAt)
+	}
+	return errors.Is(context.Cause(ctx), errTurnTimeout)
 }

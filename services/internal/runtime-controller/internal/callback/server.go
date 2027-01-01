@@ -203,6 +203,9 @@ func (coordinator *Coordinator) NextWarm(ctx context.Context, revisionDigest str
 func (coordinator *Coordinator) Complete(leaseRef string) {
 	coordinator.mu.Lock()
 	defer coordinator.mu.Unlock()
+	if waiting := coordinator.providerExecutions[leaseRef].deadlineReady; waiting != nil {
+		close(waiting)
+	}
 	delete(coordinator.providerExecutions, leaseRef)
 	if done := coordinator.done[leaseRef]; done != nil {
 		close(done)
@@ -695,6 +698,11 @@ func (server *Server) progress(writer http.ResponseWriter, request *http.Request
 		server.logger.WarnContext(request.Context(), runtimeProgressRejectionMessage, runtimeProgressRejectionStage, "PROCESS_OBSERVATION", runtimeProgressRejectionCode, "CONFLICT")
 		http.Error(writer, "provider process observation conflict", http.StatusConflict)
 		return
+	}
+	if projection.Progress == "i18n:MODEL_REQUEST_RUNNING" && payload.ProviderProcess == nil {
+		if deadline := server.coordinator.turnDeadline(ctx, input); !deadline.IsZero() {
+			writer.Header().Set(turnDeadlineHeader, deadline.UTC().Format(time.RFC3339Nano))
+		}
 	}
 	writer.WriteHeader(http.StatusNoContent)
 }

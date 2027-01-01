@@ -609,6 +609,13 @@ func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.R
 	var terminalInitialization *workload.InitializationObservation
 	progress, cancelProgress := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
 	turnDeadline, _ := execution.Deadline()
+	if input.ExecutionDeadline == nil {
+		limit := turnDeadline
+		if earlier, ok := parent.Deadline(); ok && !turnDeadline.Before(earlier) {
+			limit = time.Time{}
+		}
+		runtime.coordinator.SetTurnDeadline(input, limit)
+	}
 	displayStartupDeadline := startupDeadline
 	if !turnDeadline.IsZero() && turnDeadline.Before(displayStartupDeadline) {
 		displayStartupDeadline = turnDeadline

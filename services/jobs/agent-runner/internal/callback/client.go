@@ -90,6 +90,33 @@ func (client *Client) Close() {
 // Token возвращает сохранённый execution ticket для доверенной локальной сборки; вызывающий не должен журналировать или раскрывать bearer-реквизит.
 func (client *Client) Token() string { return client.token }
 
+// InitialProgress sends the single start observation and reads an optional controller clock.
+// The receipt stays local to this turn even when the same client serves multiple warm turns.
+// InitialProgress отправляет единственное сообщение о старте и читает необязательный срок контроллера.
+// Подтверждение относится к одному ходу даже при общем клиенте нескольких прогретых ходов.
+func (client *Client) InitialProgress(ctx context.Context, input model.Input) (time.Time, error) {
+	var deadline time.Time
+	err := client.postWithRetry(ctx, input, "/v1/executions/"+url.PathEscape(input.LeaseRef)+"/progress",
+		runtimecontract.RunnerProgressRequest{RuntimeRevisionDigest: input.RuntimeRevisionDigest, Progress: "MODEL_REQUEST_RUNNING"}, nil, &deadline)
+	return deadline, err
+}
+
+// progressDeadline accepts only a single canonical UTC timestamp. Old or malformed receipts
+// carry no clock and cannot change the prior execution budget.
+// progressDeadline принимает только одно каноническое время UTC. Старое или ошибочное
+// подтверждение не сообщает границы и не меняет исходный бюджет исполнения.
+func progressDeadline(header http.Header) time.Time {
+	values := header.Values("X-Kodex-Turn-Deadline")
+	if len(values) != 1 || len(values[0]) > len(time.RFC3339Nano) {
+		return time.Time{}
+	}
+	deadline, err := time.Parse(time.RFC3339Nano, values[0])
+	if err != nil || deadline.UTC().Format(time.RFC3339Nano) != values[0] {
+		return time.Time{}
+	}
+	return deadline
+}
+
 // Progress posts one revision-bound progress code without retrying an ambiguous outcome, even when retry delays are configured on the client.
 // Progress отправляет один привязанный к ревизии код хода без повтора при неопределённом исходе, даже если клиенту заданы задержки повторов.
 func (client *Client) Progress(ctx context.Context, input model.Input, code string) error {
@@ -263,7 +290,7 @@ func (client *Client) NextWarm(ctx context.Context, input model.Input) (model.In
 // post delegates to the shared encoder with no retry delays, preserving one-attempt delivery for non-replayable callback operations.
 // post вызывает общий кодировщик без задержек повторов, сохраняя одну попытку для неповторяемых операций callback.
 func (client *Client) post(ctx context.Context, input model.Input, path string, payload any) error {
-	return client.postWithRetry(ctx, input, path, payload, nil)
+	return client.postWithRetry(ctx, input, path, payload, nil, nil)
 }
 
 // postRetriable uses configured delays or the default schedule without changing the input or payload; the outer caller owns the total delivery context.
@@ -273,12 +300,12 @@ func (client *Client) postRetriable(ctx context.Context, input model.Input, path
 	if delays == nil {
 		delays = defaultCallbackRetryDelays[:]
 	}
-	return client.postWithRetry(ctx, input, path, payload, delays)
+	return client.postWithRetry(ctx, input, path, payload, delays, nil)
 }
 
 // postWithRetry validates body and schedule bounds, encodes once, clears the encoded bytes on return and reuses them across bounded attempts. Only transport errors and the closed transient status set are retried; cancellation interrupts backoff.
 // postWithRetry проверяет пределы тела и расписания, кодирует один раз, очищает байты при выходе и повторно использует их в ограниченных попытках. Повторяются лишь транспортные ошибки и закрытый набор временных статусов; отмена прерывает задержку.
-func (client *Client) postWithRetry(ctx context.Context, input model.Input, path string, payload any, retryDelays []time.Duration) error {
+func (client *Client) postWithRetry(ctx context.Context, input model.Input, path string, payload any, retryDelays []time.Duration, deadline *time.Time) error {
 	raw, err := json.Marshal(payload)
 	if err != nil || len(raw) > runtimecontract.MaximumCompletionWireBytes {
 		return errorclass.Wrap("encode runtime callback request", err)
@@ -287,7 +314,7 @@ func (client *Client) postWithRetry(ctx context.Context, input model.Input, path
 	endpoint := *client.base
 	endpoint.Path = path
 	return client.retryCallback(ctx, retryDelays, callbackAttemptTimeout, func(attempt context.Context) (bool, error) {
-		return client.postOnce(attempt, input, endpoint.String(), raw)
+		return client.postOnce(attempt, input, endpoint.String(), raw, deadline)
 	})
 }
 
@@ -337,7 +364,7 @@ func (client *Client) retryCallback(ctx context.Context, retryDelays []time.Dura
 
 // postOnce sends one ticket-authenticated, execution-bound JSON request, drains only a bounded response prefix and returns safe status-only errors plus retry eligibility, never the upstream body.
 // postOnce отправляет один JSON-запрос с ticket и привязкой исполнения, вычитывает лишь ограниченный префикс ответа и возвращает безопасную ошибку статуса с признаком повтора, но не тело upstream.
-func (client *Client) postOnce(ctx context.Context, input model.Input, endpoint string, raw []byte) (bool, error) {
+func (client *Client) postOnce(ctx context.Context, input model.Input, endpoint string, raw []byte, deadline *time.Time) (bool, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return false, errorclass.Wrap("create runtime callback request", err)
@@ -352,6 +379,9 @@ func (client *Client) postOnce(ctx context.Context, input model.Input, endpoint 
 	}
 	defer response.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 16<<10))
+	if deadline != nil && response.StatusCode == http.StatusNoContent {
+		*deadline = progressDeadline(response.Header)
+	}
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
 		return false, nil
 	}
@@ -425,7 +455,7 @@ func (client *Client) FinancialObservation(ctx context.Context, input model.Inpu
 	defer cancel()
 	endpoint := *client.base
 	endpoint.Path = "/v1/executions/" + url.PathEscape(input.LeaseRef) + "/progress"
-	optional, err := client.postOnce(delivery, input, endpoint.String(), raw)
+	optional, err := client.postOnce(delivery, input, endpoint.String(), raw, nil)
 	if optional {
 		return nil
 	}

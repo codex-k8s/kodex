@@ -406,9 +406,15 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 	if workingPathReady != nil {
 		workingPathReady()
 	}
-	if err := client.Progress(ctx, input, "MODEL_REQUEST_RUNNING"); err != nil {
+	limit, err := client.InitialProgress(ctx, input)
+	if err != nil {
 		runtime.logger.With(errorclass.Cause(err)).WarnContext(ctx, "initial runtime progress callback failed")
 		return err
+	}
+	ctx, stopTurn := model.BoundControllerDeadline(ctx, input, limit)
+	defer stopTurn()
+	if model.TurnTimedOut(ctx, input) {
+		return finishRuntimeTurn(ctx, input, client, runtime, prepared, codex.Result{}, ctx.Err(), false, true)
 	}
 	var prompt []byte
 	if !input.WorkMessagePump {
@@ -453,36 +459,48 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 		activityFailed = activityFailed || err != nil
 		return err
 	})
+	timedOut := model.TurnTimedOut(ctx, input)
 	executionLogger := runtime.logger
 	if result.Outcome != "SUCCEEDED" && result.FailureCode != "" {
 		executionLogger = executionLogger.With("provider_failure_code", providerCompletionFailureCode(result.Outcome, result.FailureCode, result.ProviderDiagnostic(input)))
 	}
-	executionLogger.InfoContext(ctx, "runtime provider execution finished", "duration_ms", time.Since(start).Milliseconds(), "execution_error", executionErr != nil, runtimeExecutionActivityFailedKey, activityFailed, "provider_succeeded", result.Outcome == "SUCCEEDED", "timed_out", model.TurnTimedOut(ctx, input))
+	executionLogger.InfoContext(ctx, "runtime provider execution finished", "duration_ms", time.Since(start).Milliseconds(), "execution_error", executionErr != nil, runtimeExecutionActivityFailedKey, activityFailed, "provider_succeeded", result.Outcome == "SUCCEEDED", "timed_out", timedOut)
 	if executionErr != nil {
 		logRuntimeExecutionFailure(ctx, runtime.logger, executionErr, activityFailed)
 	}
-	start = time.Now()
+	return finishRuntimeTurn(ctx, input, client, runtime, prepared, result, executionErr, activityFailed, timedOut)
+}
+
+// finishRuntimeTurn preserves the execution deadline verdict taken before logging and shutdown.
+// It always attempts the independent writer handshake, even when the budget elapsed before the
+// provider could start. A failed handshake still records a failure and grants no checkpoint.
+// finishRuntimeTurn сохраняет оценку срока до записи журнала и начала остановки. Подтверждение
+// остановки записи запрашивается и при исчерпании бюджета до старта провайдера.
+// Сбой подтверждения по-прежнему фиксируется и не разрешает контрольную точку.
+func finishRuntimeTurn(ctx context.Context, input model.Input, client *callback.Client, runtime turnRuntime, prepared preparedTurn, result codex.Result, executionErr error, activityFailed, timedOut bool) error {
+	start := time.Now()
 	runtime.logger.InfoContext(ctx, "runtime workspace shutdown started")
-	err = quiesceAndPublishWorkspace(ctx, input, result, prepared.proxy, publishWorkspaceQuiescence)
+	err := quiesceAndPublishWorkspace(ctx, input, result, prepared.proxy, publishWorkspaceQuiescence)
 	logWorkspaceStop(ctx, runtime.logger, input, result, start, err)
 	if err != nil {
 		if runtime.workspaceFailure != nil {
 			_ = runtime.workspaceFailure(workspaceBrokerFailure(err, executionErr))
 		}
-		return completeMeasuredFailure(ctx, input, client, result, "RUNTIME_UNAVAILABLE")
+		if !timedOut {
+			return completeMeasuredFailure(ctx, input, client, result, "RUNTIME_UNAVAILABLE")
+		}
 	}
-	if model.TurnTimedOut(ctx, input) {
+	// A later expiry can still deny an unfinished success, never rewrite an earlier failure.
+	// Позднее истечение срока может остановить незавершённый успех, но не заменить прежний отказ.
+	pendingSuccess := result.Outcome == "SUCCEEDED" && executionErr == nil && !activityFailed
+	if timedOut || pendingSuccess && model.TurnTimedOut(ctx, input) {
 		return completeMeasuredFailure(ctx, input, client, result, "RUNTIME_TIMEOUT")
 	}
 	if activityFailed {
 		return completeMeasuredFailure(ctx, input, client, result, "RUNTIME_UNAVAILABLE")
 	}
 	if executionErr != nil {
-		code := runtimeExecutionFailureCode(executionErr)
-		if model.TurnTimedOut(ctx, input) {
-			code = "RUNTIME_TIMEOUT"
-		}
-		return completeMeasuredFailure(ctx, input, client, result, code)
+		return completeMeasuredFailure(ctx, input, client, result, runtimeExecutionFailureCode(executionErr))
 	}
 	return completeExecutedTurn(workspacepolicy.WithPrivateUsage(ctx, prepared.meter.Current()), input, client, result, runtime.checkWorkspace, runtime.logger)
 }
