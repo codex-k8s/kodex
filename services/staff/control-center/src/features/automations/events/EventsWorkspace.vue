@@ -12,6 +12,7 @@ import { supportViewRef } from "@/shared/api/support-context";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { requestConfirmation } from "@/shared/ui/confirmation";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import { eventLabel } from "./history";
 import { useEventCatalog } from "./catalog";
 import { editRule } from "./definition";
 import type { RuleForm } from "./form";
@@ -32,6 +33,22 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ select: [ref: string] }>();
 const { t, locale } = useI18n();
+const section = ref<"overview" | "versions" | "history" | "connections">(
+  props.runRef || !props.ruleRef ? "history" : "overview",
+);
+const modal = shallowRef<
+  | { kind: "EDITOR"; initial?: RuleForm; rule?: AutomationRule }
+  | { kind: "INCOMING"; rule: AutomationRule }
+  | { kind: "OUTGOING"; receiver: AutomationReceiver; initial: Registration }
+  | { kind: "NEW" }
+  | {
+      kind: "TEST";
+      receiver: AutomationReceiver;
+      rule: AutomationRule;
+      branch: string;
+    }
+>();
+const busy = ref(false);
 const {
   canCreate,
   canManageReceivers,
@@ -51,6 +68,7 @@ const {
   () => props.projectRef,
   () => props.ruleRef,
   () => props.runRef,
+  () => section.value === "history" && !busy.value && !modal.value,
 );
 const allowed = computed(
   () => canCreate.value && !!owner.value && !supportViewRef(),
@@ -58,22 +76,6 @@ const allowed = computed(
 const recipients = computed(() =>
   receivers.value.filter((item) => item.enabled),
 );
-const section = ref<"overview" | "versions" | "history" | "connections">(
-  props.runRef || !props.ruleRef ? "history" : "overview",
-);
-const modal = shallowRef<
-  | { kind: "EDITOR"; initial?: RuleForm; rule?: AutomationRule }
-  | { kind: "INCOMING"; rule: AutomationRule }
-  | { kind: "OUTGOING"; receiver: AutomationReceiver; initial: Registration }
-  | { kind: "NEW" }
-  | {
-      kind: "TEST";
-      receiver: AutomationReceiver;
-      rule: AutomationRule;
-      branch: string;
-    }
->();
-const busy = ref(false);
 const failure = ref<AppProblem>();
 const notice = ref("");
 const copyName = ref("");
@@ -318,7 +320,7 @@ async function eventCommand(
   command: "CANCEL" | "REPROCESS",
 ) {
   if (
-    !(await confirm(command, event.eventType)) ||
+    !(await confirm(command, eventLabel(event, t))) ||
     !history.value.items.some(
       (item) =>
         item.ref === event.ref &&

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type {
   AutomationAction,
@@ -6,9 +7,10 @@ import type {
   AutomationEvent,
 } from "@/shared/api/generated/openapi/types.gen";
 import { runPath } from "@/shared/routes";
+import { eventLabel, keepEventFocus } from "./history";
 import { eventRuleMessages } from "./messages";
 import RuleStatus from "./RuleStatus.vue";
-defineProps<{
+const props = defineProps<{
   projectRef: string;
   items: AutomationEvent[];
   rules: AutomationRule[];
@@ -23,21 +25,15 @@ defineEmits<{
   retry: [action: AutomationAction];
 }>();
 const { t, locale } = useI18n();
+const log = ref<HTMLElement>();
+watch(
+  () => props.items,
+  () => {
+    if (log.value) void keepEventFocus(log.value);
+  },
+);
 function date(value: string) {
   return new Date(value).toLocaleString(locale.value);
-}
-function eventLabel(event: AutomationEvent) {
-  if (
-    event.parentRunRef &&
-    ["SUCCEEDED", "FAILED", "CANCELLED"].includes(event.eventType)
-  ) {
-    return (
-      t("eventRules.sourceState") +
-      " · " +
-      t("eventRules.status." + event.eventType)
-    );
-  }
-  return event.eventType;
 }
 function explain(reason: string) {
   return Object.hasOwn(eventRuleMessages.ru.reason, reason)
@@ -46,12 +42,12 @@ function explain(reason: string) {
 }
 </script>
 <template>
-  <div class="rule-log">
+  <div ref="log" class="rule-log" tabindex="-1">
     <p v-if="!items.length && !busy">{{ t("eventRules.emptyHistory") }}</p>
-    <article v-for="event in items" :key="event.ref">
+    <article v-for="event in items" :key="event.ref" tabindex="-1">
       <div class="event-row">
         <time :datetime="event.createdAt">{{ date(event.createdAt) }}</time>
-        <strong>{{ eventLabel(event) }}</strong>
+        <strong>{{ eventLabel(event, t) }}</strong>
         <RuleStatus :state="event.state" />
         <button
           class="button"

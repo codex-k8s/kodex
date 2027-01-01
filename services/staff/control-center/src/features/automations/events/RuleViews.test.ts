@@ -3,6 +3,7 @@ import { createI18n } from "vue-i18n";
 import { renderToString } from "@vue/server-renderer";
 import { describe, it, expect, vi } from "vitest";
 import type { AutomationEvent } from "@/shared/api/generated/openapi/types.gen";
+import { keepEventFocus } from "./history";
 import { eventRuleMessages } from "./messages";
 import RuleSigningDialog from "./RuleSigningDialog.vue";
 import EventLog from "./EventLog.vue";
@@ -164,6 +165,33 @@ describe("Автоматизация событий", () => {
 });
 
 describe("Журнал событий", () => {
+  it("возвращает фокус на событие лишь при исчезновении выбранной команды", async () => {
+    const row = { isConnected: true, focus: vi.fn() };
+    const action = { isConnected: true, closest: () => row };
+    const body = {};
+    const doc = { activeElement: action as object, body };
+    const focus = vi.fn();
+    const log = {
+      ownerDocument: doc,
+      contains: () => true,
+      isConnected: true,
+      focus,
+    } as unknown as HTMLElement;
+    await keepEventFocus(log);
+    expect(row.focus).not.toHaveBeenCalled();
+    const removed = keepEventFocus(log);
+    action.isConnected = false;
+    doc.activeElement = body;
+    await removed;
+    expect(row.focus).toHaveBeenCalledWith({ preventScroll: true });
+    doc.activeElement = action;
+    const moved = keepEventFocus(log);
+    doc.activeElement = {};
+    await moved;
+    expect(row.focus).toHaveBeenCalledOnce();
+    expect(focus).not.toHaveBeenCalled();
+  });
+
   const filtered: AutomationEvent = {
     ref: "event_webhook",
     version: 1,
@@ -207,6 +235,40 @@ describe("Журнал событий", () => {
       locale,
     );
   }
+  it.each(["ru", "en"] as const)(
+    "отличает тестовую доставку от пользовательского типа TEST, %s",
+    async (locale) => {
+      const queued: AutomationEvent = {
+        ...filtered,
+        state: "ROUTED",
+        reason: "",
+        eventType: "TEST",
+        actions: [
+          {
+            ref: "action",
+            version: 1,
+            branchKey: "outgoing",
+            state: "QUEUED",
+            deliveryRef: "delivery",
+            reason: "",
+            attempt: 0,
+            attempts: [],
+            nextActions: [],
+          },
+        ],
+      };
+      const view = await journal(locale, [
+        queued,
+        { ...filtered, ref: "custom", eventType: "TEST" },
+        { ...filtered, ref: "markup", eventType: "<i>ticket.updated</i>" },
+      ]);
+      expect(view).toContain(eventRuleMessages[locale].testDelivery);
+      expect(view.match(/>TEST</g)).toHaveLength(1);
+      expect(view).toContain("&lt;i&gt;ticket.updated&lt;/i&gt;");
+      expect(view).not.toContain("eventRules.");
+    },
+  );
+
   it.each(["ru", "en"] as const)(
     "различает фильтр типа и итога запуска, %s",
     async (locale) => {

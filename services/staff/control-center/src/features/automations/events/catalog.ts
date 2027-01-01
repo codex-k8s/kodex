@@ -1,4 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { refreshDelay } from "./history";
+import { setSnapshotValue } from "@/shared/lib/snapshot-equality";
 import { usePlatformStore } from "@/features/platform/store";
 import type {
   AutomationRule,
@@ -39,6 +41,7 @@ export function useEventCatalog(
   scope: () => string,
   initialRule: () => string,
   run: () => string,
+  showingHistory: () => boolean = () => false,
 ) {
   const platform = usePlatformStore();
   const project = computed(() => platform.projects[scope()]);
@@ -176,18 +179,80 @@ export function useEventCatalog(
     },
     { flush: "sync" },
   );
+  // Читаем только открытый журнал. Тихое обновление не блокирует кнопки,
+  // не закрывает диалог и не сворачивает уже раскрытые страницы.
+  const visible = ref(false);
+  watch(
+    () =>
+      visible.value &&
+      owner.value &&
+      showingHistory() &&
+      !loading.value &&
+      !problem.value
+        ? history.value
+        : undefined,
+    (page, _, onCleanup) => {
+      if (!page) return;
+      const delay = refreshDelay(page.items);
+      if (!delay) return;
+      const abort = new AbortController();
+      const { signal } = abort;
+      const count = page.items.length;
+      const projectRef = scope();
+      const ruleRef = selectedRef.value;
+      const runRef = run();
+      let timer = setTimeout(() => void poll(), delay);
+      onCleanup(() => {
+        clearTimeout(timer);
+        abort.abort();
+      });
+      async function poll() {
+        try {
+          const read = (token: string) =>
+            events(projectRef, ruleRef, runRef, token, signal);
+          let next = await read("");
+          const cursors = new Set<string>();
+          while (
+            !signal.aborted &&
+            next.nextPageToken &&
+            next.items.length < count
+          ) {
+            if (cursors.size >= count || cursors.has(next.nextPageToken))
+              throw new Error("Repeated automation cursor");
+            cursors.add(next.nextPageToken);
+            next = extend(
+              next,
+              await read(next.nextPageToken),
+              (item) => item.ref,
+            );
+          }
+          if (signal.aborted) return;
+          // При замене снимка наблюдатель сам выберет интервал или остановится.
+          if (!setSnapshotValue(history, next))
+            timer = setTimeout(() => void poll(), delay);
+        } catch (error) {
+          if (signal.aborted) return;
+          problem.value = asProblem(error);
+          clear();
+        }
+      }
+    },
+    { flush: "sync" },
+  );
   function refreshWhenVisible() {
-    if (!loading.value && document.visibilityState === "visible")
-      void refresh();
+    visible.value = document.visibilityState === "visible";
+    if (!loading.value && visible.value) void refresh();
   }
   onMounted(() => {
     active = true;
+    visible.value = document.visibilityState === "visible";
     void refresh();
     window.addEventListener("online", refreshWhenVisible);
     document.addEventListener("visibilitychange", refreshWhenVisible);
   });
   onBeforeUnmount(() => {
     active = false;
+    visible.value = false;
     request?.abort();
     window.removeEventListener("online", refreshWhenVisible);
     document.removeEventListener("visibilitychange", refreshWhenVisible);
