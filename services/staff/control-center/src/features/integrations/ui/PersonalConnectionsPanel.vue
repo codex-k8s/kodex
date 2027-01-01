@@ -154,12 +154,15 @@ watch(
     if (previous[0] !== binding) setupPollAttempts = 0;
     if (isLoading || active || stale || failed || setupPollAttempts >= 35)
       return;
+    // Первые результаты показываем быстро. Тот же бюджет в 35 чтений
+    // покрывает и ожидание появления новой версии ключа в шлюзе.
+    const interval = setupPollAttempts < 10 ? 1000 : 5000;
     const timer = setTimeout(() => {
       setupPollAttempts++;
       if (props.focusedConnectionRef)
         void model.refreshCheck(props.focusedConnectionRef);
       else void model.load();
-    }, 1000);
+    }, interval);
     onCleanup(() => clearTimeout(timer));
   },
   { immediate: true },

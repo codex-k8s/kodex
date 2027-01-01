@@ -566,3 +566,51 @@ test("личные настройки получают итог без повт�
   expect(fixture.writes).toBe(1);
   expect(fixture.failures).toEqual([]);
 });
+
+test("долгая проверка замедляет опрос, получает результат и останавливается", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date("2026-12-30T08:00:00Z") });
+  const fixture = await setup(
+    page,
+    {
+      ...connection,
+      credential: {
+        ...credential,
+        credentialConfigured: true,
+        state: "CHECK_REQUIRED",
+      },
+    },
+    false,
+    false,
+    true,
+  );
+  await page.clock.pauseAt(new Date("2026-12-30T08:01:00Z"));
+  await page
+    .getByRole("button", { name: "Проверить доступ", exact: true })
+    .click();
+  const refresh = page
+    .locator("article")
+    .getByRole("button", { name: "Обновить", exact: true });
+  await expect(refresh).toBeEnabled();
+  for (let i = 1; i <= 10; i++) {
+    const response = page.waitForResponse(
+      (r) => r.url().endsWith("/credential") && r.request().method() === "GET",
+    );
+    await page.clock.fastForward(1000);
+    await response;
+    await expect(refresh).toBeEnabled();
+    expect(fixture.reads).toBe(i);
+  }
+  await page.clock.fastForward(4999);
+  expect(fixture.reads).toBe(10);
+  fixture.ready();
+  await page.clock.fastForward(1);
+  await expect(
+    page.getByText("gitlab.identity.read", { exact: true }),
+  ).toBeVisible();
+  await page.clock.fastForward(120000);
+  expect(fixture.reads).toBe(11);
+  expect(fixture.writes).toBe(1);
+  expect(fixture.failures).toEqual([]);
+});
