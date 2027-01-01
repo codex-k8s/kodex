@@ -27,6 +27,9 @@ const (
 // loadConfig applies deployment environment overrides before validation; integration-specific policy remains in owner claims and adapters.
 // RU: loadConfig применяет переменные развёртывания до валидации; политика конкретной интеграции остаётся в owner claims и адаптерах.
 type Config struct {
+	SSHComposeLocalTarget string `env:"KODEX_SSH_COMPOSE_LOCAL_TARGET"`
+	SSHComposeLocalSHA256 string `env:"KODEX_SSH_COMPOSE_LOCAL_SHA256"`
+
 	ApplicationReadEnabled           bool          `env:"INTEGRATION_GATEWAY_APPLICATION_READ_ENABLED"`
 	SSHInvocationCapacity            uint32        `env:"INTEGRATION_GATEWAY_SSH_INVOCATION_CAPACITY"`
 	SecretBrokerTarget               string        `env:"INTEGRATION_GATEWAY_SECRET_BROKER_TARGET"`

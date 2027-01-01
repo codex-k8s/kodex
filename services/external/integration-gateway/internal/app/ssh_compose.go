@@ -22,10 +22,11 @@ const sshComposeUnavailableCode = "INTEGRATION_UNAVAILABLE"
 // sshComposeWorker owns the typed broker channel and one independent cancellable deployment slot.
 // sshComposeWorker владеет typed broker channel и одним отдельным отменяемым deployment slot.
 type sshComposeWorker struct {
-	control *controlplaneclient.Client
-	broker  sb.RuntimeCredentialProjectionServiceClient
-	adapter *integration.Adapter
-	config  Config
+	admission sshcompose.Admission
+	control   *controlplaneclient.Client
+	broker    sb.RuntimeCredentialProjectionServiceClient
+	adapter   *integration.Adapter
+	config    Config
 }
 
 // runSSHComposeLoop preserves ordinary adapter budgets while joining each long SSH attempt before shutdown.
@@ -97,9 +98,12 @@ func (worker *sshComposeWorker) test(ctx context.Context, claim *cp.IntegrationC
 		}
 		configuration[key] = text
 	}
-	target, err := sshcompose.TargetFromConfiguration(configuration)
+	target, err := worker.admission.TargetFromConfiguration(configuration)
 	if err != nil {
 		return "", err
+	}
+	if worker.admission.IsLocal(target) && worker.adapter.ValidateLocalComposeClaim(integration.RequestFromTest(claim), worker.admission, target) != nil {
+		return "", sshcompose.ErrorInvalid
 	}
 	lease := claim.GetLease()
 	projected, err := worker.projectKey(ctx, &cp.SSHComposeLeaseBinding{WorkloadInstance: worker.config.InstanceID, ConnectionTestRef: claim.GetTestRef(), LeaseRef: lease.GetRef(), Fence: lease.GetFence(), Generation: lease.GetGeneration()}, target.Ref)
@@ -107,7 +111,7 @@ func (worker *sshComposeWorker) test(ctx context.Context, claim *cp.IntegrationC
 		return "", err
 	}
 	defer clear(projected.GetPrivateKey())
-	_, err = integration.RunSSHCompose(ctx, target, projected.GetPrivateKey(), projected.GetPermit(), nil, nil)
+	_, err = integration.RunAdmittedSSHCompose(ctx, worker.admission, target, projected.GetPrivateKey(), projected.GetPermit(), nil, nil)
 	if err != nil {
 		return "", &integration.SafeError{Code: sshComposeUnavailableCode}
 	}
@@ -118,7 +122,10 @@ func (worker *sshComposeWorker) test(ctx context.Context, claim *cp.IntegrationC
 // execute потребляет лишь owner snapshot и не восстанавливает write authority из model input.
 func (worker *sshComposeWorker) execute(ctx context.Context, claim *cp.IntegrationInvocationClaim) (integration.Result, error) {
 	var snapshot sshcompose.Snapshot
-	if claim.GetDefinitionKey() != "ssh-compose" || sshcompose.Decode(claim.GetSshComposeSnapshot(), &snapshot, 32768) != nil || snapshot.Target.Validate() != nil {
+	if claim.GetDefinitionKey() != "ssh-compose" || sshcompose.Decode(claim.GetSshComposeSnapshot(), &snapshot, 32768) != nil || worker.admission.ValidateTarget(snapshot.Target) != nil {
+		return integration.Result{}, sshcompose.ErrorInvalid
+	}
+	if worker.admission.IsLocal(snapshot.Target) && (claim.GetOperation() == "" || worker.adapter.ValidateLocalComposeClaim(integration.RequestFromInvocation(claim), worker.admission, snapshot.Target) != nil) {
 		return integration.Result{}, sshcompose.ErrorInvalid
 	}
 	budget := worker.config.OperationTimeout
@@ -151,7 +158,7 @@ func (worker *sshComposeWorker) execute(ctx context.Context, claim *cp.Integrati
 			return integration.Result{}, err
 		}
 		fetch, cancel := context.WithTimeout(operation, worker.config.OperationTimeout)
-		value, err := worker.adapter.ReadSSHComposeRelease(fetch, snapshot)
+		value, err := worker.adapter.ReadSSHComposeRelease(fetch, snapshot, worker.admission)
 		cancel()
 		if err != nil {
 			return integration.Result{}, err
@@ -167,7 +174,7 @@ func (worker *sshComposeWorker) execute(ctx context.Context, claim *cp.Integrati
 	}
 	defer clear(projected.GetPrivateKey())
 	if claim.GetOperation() == "ssh.compose.inspect" && snapshot.Source != nil {
-		value, err := worker.adapter.ReadSSHComposeRelease(operation, snapshot)
+		value, err := worker.adapter.ReadSSHComposeRelease(operation, snapshot, worker.admission)
 		if err != nil {
 			return integration.Result{}, err
 		}
@@ -190,9 +197,9 @@ func (worker *sshComposeWorker) execute(ctx context.Context, claim *cp.Integrati
 		if !worker.config.ApplicationReadEnabled || snapshot.Application == nil {
 			return integration.Result{}, sshcompose.ErrorInvalid
 		}
-		response, err = integration.RunApplicationSSH(operation, snapshot.Target, projected.GetPrivateKey(), permit, renewal, *snapshot.Application, worker.applicationReader(binding, snapshot))
+		response, err = integration.RunApplicationSSH(operation, worker.admission, snapshot.Target, projected.GetPrivateKey(), permit, renewal, *snapshot.Application, worker.applicationReader(binding, snapshot))
 	} else {
-		response, err = integration.RunSSHCompose(operation, snapshot.Target, projected.GetPrivateKey(), permit, deploymentBundle, renewal)
+		response, err = integration.RunAdmittedSSHCompose(operation, worker.admission, snapshot.Target, projected.GetPrivateKey(), permit, deploymentBundle, renewal)
 	}
 	return sshComposeResult(claim, snapshot, bundle, response, err)
 }

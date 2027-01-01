@@ -28,12 +28,21 @@ func TestSSHComposeWorkflowComponent(t *testing.T) {
 	}
 }
 
+// TestSSHComposeLocalWorkflowComponent exercises the optional operator binding with a separate bounded database run.
+// TestSSHComposeLocalWorkflowComponent проверяет необязательную привязку оператора в отдельном ограниченном прогоне БД.
+func TestSSHComposeLocalWorkflowComponent(t *testing.T) {
+	for _, mode := range []string{"local-accepted-deployment", "local-application", "local-unknown-readonly", "local-withdrawn", "local-revoke"} {
+		t.Run(mode, func(t *testing.T) { testSSHComposeWorkflow(t, mode) })
+	}
+}
+
 // testSSHComposeWorkflow creates all workflow, connection, secret, grant and receipt
 // state through native domain commands; only the existing Git credential metadata fixture is seeded.
 // testSSHComposeWorkflow создаёт workflow, connection, secret, grant и receipt штатными
 // domain commands; SQL seed ограничен существующей Git credential metadata fixture.
 func testSSHComposeWorkflow(t *testing.T, mode string) {
 	var configure []func(*Repository)
+	mode, local := strings.CutPrefix(mode, "local-")
 	mode, selected := strings.CutPrefix(mode, "selected-")
 	if selected {
 		configure = append(configure, currentGitHubComponent(t))
@@ -75,8 +84,35 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		github = *f.execute(command.ChangeIntegrationGrant, "ssh-grant-"+grant.capability, &github.Version, command.IntegrationGrantInput{ConnectionRef: github.Ref, AgentRef: agents[grant.agent].Ref, CapabilityKey: grant.capability, ApprovalPolicy: grant.approval, Enabled: true}).Connection
 	}
 	secret := fixture.createSecret(t, "ssh-workflow-key", "SSH_COMPOSE", false)
+	if local {
+		fixture.local = true
+		if err := fixture.reserve(t, secret); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("unadmitted target: %v", err)
+		}
+		fields := fixture.configuration(secret)
+		delete(fields, "ssh_secret_ref")
+		fields["port"] = "22"
+		raw := asJSON(fields)
+		admission, err := sshcompose.LocalAdmission(string(raw), sshcompose.Digest(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture.repository.ConfigureSSHComposeAdmission(admission)
+	}
 	connection := fixture.connection(t, secret, "SSH workflow target")
 	_, health := fixture.healthClaim(t, connection, "workflow")
+	if local {
+		broker := fixture.principal(t, "secret-broker", "platform.credential-projections.ssh-compose.resolve")
+		original := fixture.repository.sshComposeAdmission
+		fixture.repository.ConfigureSSHComposeAdmission(sshcompose.Admission{})
+		if _, err := fixture.service.ResolveSSHComposeCredentialProjection(fixture.ctx, broker, health); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("withdrawn projection: %v", err)
+		}
+		fixture.repository.ConfigureSSHComposeAdmission(original)
+		if _, err := fixture.service.ResolveSSHComposeCredentialProjection(fixture.ctx, broker, health); err != nil {
+			t.Fatalf("local projection: %v", err)
+		}
+	}
 	connected := fixture.execute(t, fixture.principal(t, "integration-gateway", "platform.runtime.integration-tests.claim"), command.CompleteConnectionTest, "workflow-connected", nil, command.IntegrationConnectionTestInput{TestRef: health.ConnectionTestRef, LeaseRef: health.LeaseRef, Fence: health.Fence, Generation: health.Generation, Success: true}).Connection
 	if connected == nil || connected.State != "CONNECTED" {
 		t.Fatal("native SSH readiness completion missing")
@@ -93,12 +129,26 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		}
 		connection = *f.execute(command.ChangeIntegrationGrant, "ssh-grant-"+capability, &connection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, AgentRef: agents["c"].Ref, CapabilityKey: capability, ApprovalPolicy: approval, Enabled: true}).Connection
 	}
+	if mode == "revoke" {
+		fixture.repository.ConfigureSSHComposeAdmission(sshcompose.Admission{})
+		grant := command.IntegrationGrantInput{ConnectionRef: connection.Ref, AgentRef: agents["c"].Ref, CapabilityKey: "ssh.compose.deploy", ApprovalPolicy: "HUMAN_EACH_EFFECT"}
+		revoked := f.execute(command.ChangeIntegrationGrant, "local-revoke", &connection.Version, grant).Connection
+		if revoked == nil {
+			t.Fatal("withdrawal prevented revocation")
+		}
+		grant.Enabled = true
+		_, err := f.service.Execute(f.ctx, command.Command{Kind: command.ChangeIntegrationGrant, Principal: f.owner, Mutation: value.Mutation{IdempotencyKey: "local-deny", ExpectedVersion: &revoked.Version}, Payload: grant})
+		if !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("withdrawn grant enabled: %v", err)
+		}
+		return
+	}
 	queueMode := mode == "rotated-secret-queue" || mode == "source-acl-queue" || mode == "target-acl-prefix"
 	var nextConnection entity.IntegrationConnection
 	if queueMode {
 		nextConnection = fixture.queueTarget(t, agents["c"].Ref)
 	}
-	target, err := sshcompose.TargetFromConfiguration(fixture.configuration(secret))
+	target, err := fixture.repository.sshComposeAdmission.TargetFromConfiguration(fixture.configuration(secret))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,6 +366,18 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	if items, err := f.service.ClaimSSHComposeInvocations(f.ctx, sshWorker, "ssh-before-gate", 1); err != nil || len(items) != 0 {
 		t.Fatal("SSH WRITE claim bypassed Gate")
 	}
+	if mode == "withdrawn" {
+		fixture.repository.ConfigureSSHComposeAdmission(sshcompose.Admission{})
+		blocked, err := f.service.GetOwnerGate(f.ctx, f.owner, gate.Ref)
+		if err != nil || blocked.IntegrationIntent == nil || blocked.IntegrationIntent.EffectPreview["approvalAvailable"] != false {
+			t.Fatalf("withdrawn gate projection: %v", err)
+		}
+		_, err = f.service.Execute(f.ctx, command.Command{Kind: command.ResolveOwnerGate, Principal: f.owner, Mutation: value.Mutation{IdempotencyKey: "withdrawn-gate-approve", ExpectedVersion: &gate.Version}, Payload: command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"}})
+		if !errors.Is(err, errs.ErrConflict) {
+			t.Fatalf("stale approval after withdrawal: %v", err)
+		}
+		return
+	}
 	if mode == "origin-first" || mode == "origin-source-revoked" {
 		completeModel("ssh-origin-before-gate", sre, "Waiting for the exact owner-approved SSH effect.", false)
 		pending := f.read()
@@ -386,7 +448,7 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		if !ok || sshcompose.Decode(bytes, &permit, 16384) != nil {
 			t.Fatal("UNKNOWN recovery permit missing")
 		}
-		verified, err := sshcompose.Verify(permit, map[string]ed25519.PublicKey{sshcompose.Digest(public): public}, time.Now())
+		verified, err := fixture.repository.sshComposeAdmission.Verify(permit, map[string]ed25519.PublicKey{sshcompose.Digest(public): public}, time.Now())
 		if err != nil || verified.Purpose != "STATUS" {
 			t.Fatal("UNKNOWN recovery did not receive STATUS-only permit")
 		}
@@ -492,7 +554,7 @@ func (fixture *sshComposeComponentFixture) assertCompletedOriginPermits(t *testi
 		if !ok || sshcompose.Decode(raw, &signed, 16384) != nil {
 			t.Fatal("missing SSH permit after model completion")
 		}
-		permit, err := sshcompose.Verify(signed, map[string]ed25519.PublicKey{sshcompose.Digest(public): public}, time.Now())
+		permit, err := fixture.repository.sshComposeAdmission.Verify(signed, map[string]ed25519.PublicKey{sshcompose.Digest(public): public}, time.Now())
 		if err != nil || permit.Purpose != purpose || permit.InvocationRef != binding.InvocationRef || permit.LeaseRef != binding.LeaseRef ||
 			permit.Generation != binding.Generation || permit.EffectKey != stringMap(claim, "effectKey") || permit.InputDigest != stringMap(claim, "inputDigest") {
 			t.Fatal("SSH permit lost deployment or lease binding")

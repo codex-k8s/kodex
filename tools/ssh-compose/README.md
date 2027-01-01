@@ -4,8 +4,8 @@ title: Операторский bootstrap SSH/Compose
 type: runbook
 status: approved
 owner: sre
-version: 1.2.0
-updated: 2026-12-31
+version: 1.3.0
+updated: 2027-01-01
 ---
 
 # Операторский bootstrap SSH/Compose (#1838)
@@ -16,7 +16,7 @@ updated: 2026-12-31
 или результатом live-приёмки. Private SSH key вводится через write-only
 project secret с purpose `SSH_COMPOSE`; модель и эти public tools его не читают.
 
-`target.py` принимает отдельный owned regular JSON с девятью строковыми полями:
+В публичном режиме `target.py --connection` принимает отдельный owned regular JSON с девятью строковыми полями:
 `project_ref`, `owner`, `repository`, `address`, `user`, `host_key`,
 `published_port`, `runtime_image`, `ssh_secret_ref`. `address` — один public IP,
 `host_key` — полный заранее сверенный Ed25519 pin, `runtime_image` — готовый
@@ -36,6 +36,70 @@ signing bytes предназначены исключительно CP Secret
 `kodex-ssh-compose-signing`/`private-key`, а не gateway или target. На target
 доставляются public trust map, public SSH authorized key, pinned helper binary
 и public plan. Переносом private credentials управляет только владелец.
+
+### Единственная локальная цель испытаний
+
+Для отдельного тестового окружения действует [матрица #1838](../../docs/architecture/ssh-compose-1838.md#одна-локальная-цель-для-испытаний-1838).
+Профиль выключен по умолчанию. Оператор предварительно подтверждает
+резервирование одного статического IPv4 из RFC 1918 за выделенной VM,
+отсутствие пересечений с инфраструктурой и проверенный открытый ключ
+сервера. Нужна отдельная проверка изоляции на обеих сторонах маршрута.
+Назначение IP подтверждается в госте до установки и при `readback` по
+`ip -json address show`. Ровно одна запись должна принадлежать активному
+интерфейсу кроме loopback, иметь `family=inet`, `scope=global` и быть
+готовой к работе. Helper также сверяет наличие адреса на одном активном
+интерфейсе при загрузке и каждом вызове. Эти проверки не доказывают
+отсутствия подмены маршрута или доступности соседних адресов.
+
+Подготовьте отдельный JSON до 4096 байт. Все значения строковые.
+Восемь полей `project_ref`, `owner`, `repository`, `address`, `user`,
+`host_key`, `published_port`, `runtime_image` должны точно совпасть с
+подключением. Девятое поле `port` всегда имеет значение `"22"`.
+`published_port` относится только к приложению. Не включайте в документ
+`ssh_secret_ref` и учётные данные. Для подключения в PWA по-прежнему
+используется `ssh_secret_ref` вместо `port`.
+
+Сверьте SHA-256 исходных байтов с одобренной оператором копией.
+Используйте тот же файл и ту же сумму для обеих команд подготовки.
+
+```bash
+python3 -B tools/ssh-compose/target.py network-policy \
+  --local-target local-target.json --local-target-sha256 "$LOCAL_TARGET_SHA256"
+python3 -B tools/ssh-compose/target.py bootstrap-plan \
+  --local-target local-target.json --local-target-sha256 "$LOCAL_TARGET_SHA256" \
+  --owner-keys owner-public.json --authorized-key deploy-public.pub \
+  --helper-sha256 "$HELPER_SHA256" > bootstrap-plan.json
+```
+
+К штатному `tools/release/render-web-only.sh` для чистого закреплённого
+исходного дерева добавьте однократно
+`--ssh-compose-local-target local-target.json --ssh-compose-local-target-sha256 "$LOCAL_TARGET_SHA256"`.
+Публичные подключения сохраняют прежние параметры. Защитные проверки
+RPC обязательны, режим `trusted-cluster` для локального допуска исключён.
+Проекция для служб и `localTargetSHA256` в плане helper используют SHA-256
+канонического JSON с отсортированными полями без пробелов и завершающего
+перевода строки. Если формат исходного файла иной, эта сумма отличается
+от суммы исходных байтов. Имя неизменяемого ConfigMap содержит первые
+24 знака канонического дайджеста, проверяется весь дайджест.
+
+На итоговом рендере повторите офлайн-проверку. Убедитесь, что единственная
+новая цель для integration-worker ограничена `/32` и TCP 22, проекция
+есть только у CP и двух шлюзов. Выдача ключа остаётся у Secret Broker
+по действующей аренде. Новый IP или ключ требует остановки старых выдач,
+проверки неизвестных исходов, снятия прежнего правила и отдельного плана.
+Квалификация и подключение #2156 не участвуют.
+
+```bash
+set -o pipefail
+yq -o=json -I=0 '.' "$RENDERED" | python3 -B tools/ssh-compose/local_profile.py \
+  --check --target local-target.json --sha256 "$LOCAL_TARGET_SHA256"
+```
+
+Для регрессии используйте `python3 -B -m unittest discover -s tools/ssh-compose -p test_target.py`,
+`python3 -B scripts/tests/ssh-compose-render-test.py` на чистой ревизии и
+`KODEX_TEST_POSTGRES_STORAGE=ram KODEX_CONTROL_PLANE_TEST_GO_PARALLELISM=1 bash scripts/tests/control-plane-postgres-test.sh '^TestSSHComposeLocalWorkflowComponent$'`.
+Тесты применяют синтетические данные и не заменяют проверку владельцем
+на выделенной машине.
 
 ### Пара ключей владельца в мастере
 

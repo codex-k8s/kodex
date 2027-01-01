@@ -185,7 +185,7 @@ func (repository *Repository) evaluateWorkflowStepResultDetailedForProfileTx(ctx
 			if reason != "" {
 				return rejectedWorkflowEvaluation(reason), nil
 			}
-			result, reason = acceptWorkflowDeploymentResult(requirement, declaration, proof, inputs)
+			result, reason = repository.acceptWorkflowDeploymentResult(requirement, declaration, proof, inputs)
 			if reason != "" {
 				return rejectedWorkflowEvaluation(reason), nil
 			}

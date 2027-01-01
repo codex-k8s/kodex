@@ -20,6 +20,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	secretbrokerv1 "github.com/codex-k8s/kodex/libs/go/secretbrokerapi/gen/secretbroker/v1"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
+	"github.com/codex-k8s/kodex/libs/go/sshcompose"
 	"github.com/codex-k8s/kodex/services/external/integration-gateway/internal/integration"
 	businessmetrics "github.com/codex-k8s/kodex/services/external/integration-gateway/internal/observability/metrics"
 	"github.com/google/uuid"
@@ -44,6 +45,10 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	config, err := loadConfig()
 	if err != nil {
 		return err
+	}
+	composeAdmission, err := sshcompose.LocalAdmission(config.SSHComposeLocalTarget, config.SSHComposeLocalSHA256)
+	if err != nil || config.SSHComposeLocalTarget != "" && (config.RPCProfile != "") {
+		return sshcompose.ErrorInvalid
 	}
 	startup, cancelStartup := context.WithTimeout(lifecycle, config.StartupTimeout)
 	defer cancelStartup()
@@ -116,7 +121,7 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 			return err
 		}
 	}
-	sshWorker := &sshComposeWorker{control: control, broker: secretbrokerv1.NewRuntimeCredentialProjectionServiceClient(broker.SSHComposeCredentialConnection()), adapter: adapter, config: config}
+	sshWorker := &sshComposeWorker{admission: composeAdmission, control: control, broker: secretbrokerv1.NewRuntimeCredentialProjectionServiceClient(broker.SSHComposeCredentialConnection()), adapter: adapter, config: config}
 	technical, err := httpserver.New(httpserver.StandardProcessConfig(config.TechnicalListen), readiness, metrics.PrometheusHandler())
 	if err != nil {
 		return err

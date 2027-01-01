@@ -177,7 +177,7 @@ func (repository *Repository) issueSSHComposePermit(ctx context.Context, tx pgx.
 	if stored.DeploymentEffectKey != "" {
 		permit.EffectKey = stored.DeploymentEffectKey
 	}
-	signed, err := sshcompose.Sign(permit, ed25519.PrivateKey(repository.sshComposeSigningKey), now)
+	signed, err := repository.sshComposeAdmission.Sign(permit, ed25519.PrivateKey(repository.sshComposeSigningKey), now)
 	if err != nil {
 		return nil, errs.ErrForbidden
 	}

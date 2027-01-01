@@ -1,5 +1,5 @@
 -- name: ssh_compose__test :one
-SELECT t.id::text,c.ref,c.public_configuration,p.id::text,p.ref,initiator.ref,
+SELECT t.id::text,c.ref,c.public_configuration,c.definition_version,c.definition_digest,p.id::text,p.ref,initiator.ref,
        t.lease_expires_at,t.ssh_compose_snapshot,t.attempt
 FROM control_plane.integration_connection_tests t
 JOIN control_plane.integration_connections c ON c.id=t.connection_id

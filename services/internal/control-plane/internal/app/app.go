@@ -8,6 +8,7 @@ import (
 	"errors"
 	"github.com/codex-k8s/kodex/libs/go/observability"
 	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
+	"github.com/codex-k8s/kodex/libs/go/sshcompose"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/clamavsettings"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/maintenancechannel"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/observability/modelmeasurement"
@@ -69,6 +70,10 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	config, err := loadConfig()
 	if err != nil {
 		return err
+	}
+	composeAdmission, err := sshcompose.LocalAdmission(config.SSHComposeLocalTarget, config.SSHComposeLocalSHA256)
+	if err != nil || config.SSHComposeLocalTarget != "" && (config.RPCProfile != "" || config.SSHComposeSigningKeyFile == "") {
+		return sshcompose.ErrorInvalid
 	}
 	startup, cancelStartup := context.WithTimeout(lifecycle, config.StartupTimeout)
 	defer cancelStartup()
@@ -204,6 +209,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	if err != nil {
 		return startupFailure(stageReadRoleImageLeaseSigningKey, err)
 	}
+	repository.ConfigureSSHComposeAdmission(composeAdmission)
 	if config.SSHComposeSigningKeyFile != "" {
 		key, readErr := securefile.Read(config.SSHComposeSigningKeyFile, 64)
 		if readErr != nil {

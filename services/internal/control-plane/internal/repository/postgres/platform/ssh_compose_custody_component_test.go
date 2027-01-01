@@ -25,6 +25,7 @@ import (
 // sshComposeComponentFixture owns a disposable migrated database and metadata-only secret operations.
 // sshComposeComponentFixture владеет disposable мигрированной БД и операциями только с metadata секрета.
 type sshComposeComponentFixture struct {
+	local                 bool
 	application           bool
 	ctx                   context.Context
 	pool                  *pgxpool.Pool
@@ -140,7 +141,11 @@ func (fixture *sshComposeComponentFixture) configuration(secret entity.RuntimeSe
 	if fixture.application {
 		image = sshcompose.ApplicationTarget
 	}
-	return map[string]string{"project_ref": fixture.projectRef, "owner": "example", "repository": "project", "address": "8.8.8.8", "user": "kdx_fixture", "host_key": "ssh-ed25519 " + base64.StdEncoding.EncodeToString(key), "published_port": "8080", "runtime_image": image, "ssh_secret_ref": secret.Ref}
+	address := "8.8.8.8"
+	if fixture.local {
+		address = "172.23.1.40"
+	}
+	return map[string]string{"project_ref": fixture.projectRef, "owner": "example", "repository": "project", "address": address, "user": "kdx_fixture", "host_key": "ssh-ed25519 " + base64.StdEncoding.EncodeToString(key), "published_port": "8080", "runtime_image": image, "ssh_secret_ref": secret.Ref}
 }
 
 // reserve submits the real public owner command, including canonical admission, OCC, audit and event persistence.

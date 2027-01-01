@@ -137,6 +137,7 @@ func dockerCommand(ctx context.Context, args ...string) (*exec.Cmd, error) {
 // Helper owns the forced-command endpoint with an independently provisioned public trust set.
 // Helper владеет endpoint принудительной команды с отдельно установленными public trust keys.
 type Helper struct {
+	Admission     Admission
 	Target        Target
 	OwnerKeys     map[string]ed25519.PublicKey
 	RootDirectory string
@@ -159,7 +160,7 @@ func (helper Helper) Serve(ctx context.Context, input io.ReadCloser, output io.W
 		}
 	}()
 	defer func() { close(stopInput); _ = input.Close(); <-joinedInput }()
-	if helper.Target.Validate() != nil || helper.Runner == nil || !filepath.IsAbs(helper.RootDirectory) || filepath.Clean(helper.RootDirectory) != helper.RootDirectory || strings.ContainsAny(helper.RootDirectory, "$:\r\n\x00") {
+	if helper.Admission.ValidateTarget(helper.Target) != nil || helper.Runner == nil || !filepath.IsAbs(helper.RootDirectory) || filepath.Clean(helper.RootDirectory) != helper.RootDirectory || strings.ContainsAny(helper.RootDirectory, "$:\r\n\x00") {
 		return ErrorInvalid
 	}
 	scanner := bufio.NewScanner(input)
@@ -171,7 +172,7 @@ func (helper Helper) Serve(ctx context.Context, input io.ReadCloser, output io.W
 	if Decode(scanner.Bytes(), &request, MaximumBundleBytes+16384) != nil {
 		return ErrorInvalid
 	}
-	permit, err := Verify(request.Permit, helper.OwnerKeys, time.Now())
+	permit, err := helper.Admission.Verify(request.Permit, helper.OwnerKeys, time.Now())
 	if err != nil || permit.Target != helper.Target || request.Chunk != nil {
 		return ErrorInvalid
 	}
@@ -287,7 +288,7 @@ func (helper Helper) Serve(ctx context.Context, input io.ReadCloser, output io.W
 				}
 				continue
 			}
-			renewal, verifyErr := Verify(control.Permit, helper.OwnerKeys, time.Now())
+			renewal, verifyErr := helper.Admission.Verify(control.Permit, helper.OwnerKeys, time.Now())
 			if verifyErr != nil || renewal.Target != helper.Target || renewal.InvocationRef != permit.InvocationRef {
 				cancelDeployment()
 				return
@@ -318,10 +319,10 @@ func (helper Helper) Serve(ctx context.Context, input io.ReadCloser, output io.W
 			err = privateDirectories(releaseDirectory)
 		}
 		if err == nil {
-			compose, err = applicationCompose(*permit.Application, helper.Target)
+			compose, err = helper.Admission.applicationCompose(*permit.Application, helper.Target)
 		}
 	} else if err = extractBundle(releaseDirectory, *request.Bundle); err == nil {
-		compose, err = Compose(manifest, helper.Target, filepath.Join(releaseDirectory, "source"))
+		compose, err = helper.Admission.Compose(manifest, helper.Target, filepath.Join(releaseDirectory, "source"))
 	}
 	if err == nil {
 		err = writeImmutable(filepath.Join(releaseDirectory, "compose.json"), compose, 0600)

@@ -119,3 +119,38 @@ func TestSSHScopeGateRoutesRejectMissingExtraAndSubstitutedPins(t *testing.T) {
 		}
 	}
 }
+
+// TestLocalSSHComposeCandidate requires the locally deployed target for offering a grant.
+// TestLocalSSHComposeCandidate требует установленную локальную цель для предложения разрешения.
+func TestLocalSSHComposeCandidate(t *testing.T) {
+	fields := sshScopeValuesFixture(t)
+	fields["address"] = "172.23.1.40"
+	delete(fields, "target_ref")
+	fields["port"] = "22"
+	raw, _ := json.Marshal(fields)
+	a, err := sshcompose.LocalAdmission(string(raw), sshcompose.Digest(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(fields, "port")
+	fields["ssh_secret_ref"] = "secret_fixture"
+	target, err := a.TargetFromConfiguration(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(fields, "ssh_secret_ref")
+	fields["target_ref"] = target.Ref
+	item := &cp.IntegrationGrantCapabilityCandidate{Grantable: true, ResourceScope: fields, Capability: &cp.IntegrationCapability{ResourceKind: cp.IntegrationResourceKind_INTEGRATION_RESOURCE_KIND_SSH_TARGET, Operation: "ssh.compose.deploy"}}
+	s := new(Server)
+	if s.validGrantCandidateResourceScope(item) {
+		t.Fatal("unconfigured local candidate")
+	}
+	s.AttachSSHComposeAdmission(a)
+	if !s.validGrantCandidateResourceScope(item) {
+		t.Fatal("configured local candidate rejected")
+	}
+	fields["address"] = "172.23.1.41"
+	if s.validGrantCandidateResourceScope(item) {
+		t.Fatal("substituted local candidate")
+	}
+}

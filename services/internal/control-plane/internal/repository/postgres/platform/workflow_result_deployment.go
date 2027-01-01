@@ -11,12 +11,12 @@ import (
 // published target and accepted merge dependency; model text never proves health.
 // acceptWorkflowDeploymentResult принимает только owner-read SSH receipt точной
 // опубликованной цели и принятого merge; текст модели не доказывает health.
-func acceptWorkflowDeploymentResult(requirement entity.WorkflowResultRequirement, declaration entity.WorkflowDeclaredResult, proof workflowIntegrationResult, inputs []workflowResultDependency) (entity.WorkflowAcceptedResult, string) {
+func (repository *Repository) acceptWorkflowDeploymentResult(requirement entity.WorkflowResultRequirement, declaration entity.WorkflowDeclaredResult, proof workflowIntegrationResult, inputs []workflowResultDependency) (entity.WorkflowAcceptedResult, string) {
 	var values map[string]string
 	if requirement.Kind != "DEPLOYMENT" || requirement.Operation != "ssh.compose.deploy" || proof.Operation != requirement.Operation || json.Unmarshal(proof.Scope, &values) != nil {
 		return entity.WorkflowAcceptedResult{}, workflowReceiptScopeMismatch
 	}
-	target, err := sshcompose.TargetFromResourceScope(values)
+	target, err := repository.sshComposeAdmission.TargetFromResourceScope(values)
 	if err != nil || target.Ref != requirement.TargetRef || target.Repository != requirement.Repository {
 		return entity.WorkflowAcceptedResult{}, workflowReceiptScopeMismatch
 	}

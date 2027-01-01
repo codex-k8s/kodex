@@ -18,10 +18,13 @@ var querySSHComposeGatePreview string
 
 // projectSSHComposeGatePreview exposes the owner snapshot without secret or private execution pins.
 // projectSSHComposeGatePreview показывает owner snapshot без secret и private execution pins.
-func projectSSHComposeGatePreview(ctx context.Context, runner queryRunner, current scope, gateRef string, intent *entity.IntegrationIntent) error {
+func (repository *Repository) projectSSHComposeGatePreview(ctx context.Context, runner queryRunner, current scope, gateRef string, intent *entity.IntegrationIntent) error {
 	var targetRef, sha, tree, bundle, image, manifest, admission string
 	if err := runner.QueryRow(ctx, querySSHComposeGatePreview, pgx.StrictNamedArgs{"organization_id": current.organizationID, "gate_ref": gateRef, "operation": intent.Operation}).Scan(&targetRef, &sha, &tree, &bundle, &image, &manifest, &admission); err != nil {
 		return errs.ErrUnavailable
+	}
+	if _, err := repository.sshComposeAdmission.TargetFromResourceScope(intent.ResourceScope); err != nil {
+		intent.EffectPreview["approvalAvailable"] = false
 	}
 	return appendSSHComposeGatePreview(intent, targetRef, sha, tree, bundle, image, manifest, admission)
 }
@@ -32,7 +35,7 @@ func appendSSHComposeGatePreview(intent *entity.IntegrationIntent, targetRef, sh
 	if intent == nil || intent.EffectPreview == nil {
 		return errs.ErrUnavailable
 	}
-	target, err := sshcompose.TargetFromResourceScope(intent.ResourceScope)
+	target, err := sshcompose.RecordedTarget(intent.ResourceScope)
 	if err != nil || target.Ref != targetRef || target.RuntimeImage != image || !sshComposeCommitPattern.MatchString(sha) {
 		return errs.ErrUnavailable
 	}

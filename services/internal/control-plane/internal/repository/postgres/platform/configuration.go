@@ -492,7 +492,7 @@ func (repository *Repository) changeConnection(ctx context.Context, tx pgx.Tx, s
 			return commandOutcome{}, errs.ErrConflict
 		}
 		configuration, valid := integrationConfigurationValues(definition, payload.PublicConfiguration)
-		if !valid || definition.ValidateConnectionBootstrapConfiguration(configuration) != nil || payload.CredentialRevision != nil {
+		if !valid || repository.checkConnectionConfiguration(definition, configuration, true) != nil || payload.CredentialRevision != nil {
 			return commandOutcome{}, errs.ErrInvalid
 		}
 		if payload.ApprovalMinimumPolicies != nil && payload.ApprovalDefinitionDigest != definition.Digest {
@@ -901,7 +901,7 @@ func (repository *Repository) updateIntegrationConnection(
 	configuration, valid := integrationConfigurationValues(definition, payload.PublicConfiguration)
 	if !validName || packageErr != nil || !valid ||
 		definition.Metadata.Version != locked.definitionVersion || definition.Digest != locked.definitionDigest ||
-		definition.ValidateConfiguration(configuration) != nil || payload.CredentialRevision != nil {
+		repository.checkConnectionConfiguration(definition, configuration, false) != nil || payload.CredentialRevision != nil {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	if err := validateIntegrationApprovalMinimums(definition, configuration["scope_kind"], locked.approvalMinimumPolicies); err != nil {
@@ -1148,7 +1148,11 @@ func (repository *Repository) changeIntegrationGrant(ctx context.Context, tx pgx
 		}
 	}
 	configuration := map[string]string{}
-	if json.Unmarshal(encodedConfiguration, &configuration) != nil || definition.ValidateConfiguration(configuration) != nil {
+	if json.Unmarshal(encodedConfiguration, &configuration) != nil {
+		return commandOutcome{}, errs.ErrUnavailable
+	}
+	active, recordErr := repository.recordedConnection(definition, configuration)
+	if recordErr != nil || payload.Enabled && !active {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
 	if payload.Enabled && !integrationGrantPolicyMatchesScope(definitionKey, configuration["scope_kind"], capability.Risk, payload.ApprovalPolicy) {

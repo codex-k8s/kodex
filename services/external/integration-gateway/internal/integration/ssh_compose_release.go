@@ -13,8 +13,8 @@ import (
 
 // ReadSSHComposeRelease reads the entire exact merged Git tree under an owner-selected connection.
 // ReadSSHComposeRelease читает полное exact merged Git tree через выбранную owner connection.
-func (adapter *Adapter) ReadSSHComposeRelease(ctx context.Context, snapshot sshcompose.Snapshot) (sshcompose.Bundle, error) {
-	if snapshot.Target.Validate() != nil || snapshot.Source == nil || !sourceCommitPattern.MatchString(snapshot.MergedSHA) {
+func (adapter *Adapter) ReadSSHComposeRelease(ctx context.Context, snapshot sshcompose.Snapshot, admission sshcompose.Admission) (sshcompose.Bundle, error) {
+	if admission.ValidateTarget(snapshot.Target) != nil || snapshot.Source == nil || !sourceCommitPattern.MatchString(snapshot.MergedSHA) {
 		return sshcompose.Bundle{}, sshcompose.ErrorInvalid
 	}
 	source := snapshot.Source
@@ -135,4 +135,32 @@ func (adapter *Adapter) requireSSHComposeSource(ctx context.Context, source *ssh
 		return sshcompose.ErrorInvalid
 	}
 	return adapter.requireNativeGitHubPermission(ctx, Request{Credential: revision}, definition, config, repository, operation)
+}
+
+// ValidateLocalComposeClaim independently binds a private SSH snapshot to the exact shipped package and public configuration.
+// ValidateLocalComposeClaim независимо сверяет локальный снимок SSH с точным поставляемым пакетом и открытой конфигурацией.
+func (adapter *Adapter) ValidateLocalComposeClaim(request Request, admission sshcompose.Admission, target sshcompose.Target) error {
+	if adapter == nil || !admission.IsLocal(target) || request.DefinitionKey != "ssh-compose" {
+		return sshcompose.ErrorInvalid
+	}
+	definition, err := adapter.validateExecutableDefinition(request)
+	if err != nil || definition.Digest != adapter.definitions["ssh-compose"].Digest {
+		return sshcompose.ErrorInvalid
+	}
+	configuration, err := normalizeStringMap(request.Configuration)
+	if err != nil || definition.ValidateRecordedLocalCompose(configuration) != nil {
+		return sshcompose.ErrorInvalid
+	}
+	observed, err := admission.TargetFromConfiguration(configuration)
+	if err != nil || observed != target {
+		return sshcompose.ErrorInvalid
+	}
+	if request.Operation != "" {
+		scoped, scopeErr := admission.TargetFromResourceScope(request.ResourceScope)
+		capability, ok := definition.Capability(request.CapabilityKey)
+		if !ok || request.ResourceKind != "SSH_TARGET" || capability.Operation != request.Operation || scopeErr != nil || scoped != target {
+			return sshcompose.ErrorInvalid
+		}
+	}
+	return nil
 }

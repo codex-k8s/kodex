@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"net/netip"
+
 	"reflect"
 	"regexp"
 
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
-	"github.com/codex-k8s/kodex/libs/go/mailpolicy"
+
 	"github.com/codex-k8s/kodex/libs/go/sshcompose"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
@@ -27,7 +27,7 @@ var sshComposeCommitPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
 func (repository *Repository) resolveSSHComposeSnapshot(ctx context.Context, tx pgx.Tx, current scope, projectID, nodeID, connectionID, operation string, input map[string]any, origin *sshcompose.Snapshot) (sshcompose.Snapshot, error) {
 	var snapshot sshcompose.Snapshot
 	var rawConfiguration []byte
-	var projectRef string
+	var projectRef, version, digest string
 	if projectID == "" {
 		return snapshot, errs.ErrForbidden
 	}
@@ -39,7 +39,7 @@ func (repository *Repository) resolveSSHComposeSnapshot(ctx context.Context, tx 
 			return snapshot, errs.ErrForbidden
 		}
 	}
-	err := tx.QueryRow(ctx, querySSHComposeContext, pins).Scan(&rawConfiguration, &projectRef, &snapshot.RootRunRef, &snapshot.SessionRef,
+	err := tx.QueryRow(ctx, querySSHComposeContext, pins).Scan(&rawConfiguration, &version, &digest, &projectRef, &snapshot.RootRunRef, &snapshot.SessionRef,
 		&snapshot.TurnRef, &snapshot.Attempt, &snapshot.OriginRuntimeRevisionID, &snapshot.OriginLeaseID, &snapshot.OriginGeneration)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return snapshot, errs.ErrForbidden
@@ -51,8 +51,8 @@ func (repository *Repository) resolveSSHComposeSnapshot(ctx context.Context, tx 
 	if json.Unmarshal(rawConfiguration, &configuration) != nil {
 		return snapshot, errs.ErrUnavailable
 	}
-	target, err := sshcompose.TargetFromConfiguration(configuration)
-	if err != nil || target.ProjectRef != projectRef || mailpolicy.ValidateAddresses([]netip.Addr{netip.MustParseAddr(target.Address)}) != nil {
+	target, err := repository.sshComposeTarget(configuration, version, digest)
+	if err != nil || target.ProjectRef != projectRef {
 		return snapshot, errs.ErrForbidden
 	}
 	snapshot.Version, snapshot.Target = target.Protocol(), target
@@ -142,8 +142,9 @@ func (repository *Repository) resolveSSHComposeSnapshot(ctx context.Context, tx 
 // validateSSHComposeConfiguration binds public metadata to an authorized active project and secret before persistence.
 // validateSSHComposeConfiguration связывает public metadata с разрешёнными active project и secret до сохранения.
 func (repository *Repository) validateSSHComposeConfiguration(ctx context.Context, tx pgx.Tx, current scope, connectionRef string, configuration map[string]string) error {
-	target, err := sshcompose.TargetFromConfiguration(configuration)
-	if err != nil || mailpolicy.ValidateAddresses([]netip.Addr{netip.MustParseAddr(target.Address)}) != nil {
+	definition := repository.integrationDefinitions["ssh-compose"]
+	target, err := repository.sshComposeTarget(configuration, definition.Metadata.Version, definition.Digest)
+	if err != nil {
 		return errs.ErrInvalid
 	}
 	project, err := repository.resolveAccessTarget(ctx, tx, current.organizationID, entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "PROJECT", ResourceRef: target.ProjectRef, ProjectRef: target.ProjectRef})

@@ -9,6 +9,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"syscall"
@@ -20,9 +22,10 @@ import (
 // configuration is a root-owned public target/trust document containing no private keys.
 // configuration — root-owned документ target/trust, не содержащий private keys.
 type configuration struct {
-	Target        sshcompose.Target `json:"target"`
-	RootDirectory string            `json:"rootDirectory"`
-	OwnerKeys     map[string]string `json:"ownerKeys"`
+	LocalTargetSHA256 string            `json:"localTargetSHA256,omitempty"`
+	Target            sshcompose.Target `json:"target"`
+	RootDirectory     string            `json:"rootDirectory"`
+	OwnerKeys         map[string]string `json:"ownerKeys"`
 }
 
 // main owns the root lifecycle and emits only a fixed safe diagnostic on failure.
@@ -63,7 +66,11 @@ func run(ctx context.Context, name string, boot bool) error {
 	}
 	var config configuration
 	raw, readErr := io.ReadAll(io.LimitReader(file, 16385))
-	if readErr != nil || sshcompose.Decode(raw, &config, 16384) != nil || config.Target.Validate() != nil || len(config.OwnerKeys) == 0 || len(config.OwnerKeys) > 4 {
+	if readErr != nil || sshcompose.Decode(raw, &config, 16384) != nil || len(config.OwnerKeys) == 0 || len(config.OwnerKeys) > 4 {
+		return sshcompose.ErrorInvalid
+	}
+	admission, err := sshcompose.HelperAdmission(config.Target, config.LocalTargetSHA256)
+	if err != nil || config.LocalTargetSHA256 != "" && !assignedGuestAddress(config.Target.Address) {
 		return sshcompose.ErrorInvalid
 	}
 	keys := map[string]ed25519.PublicKey{}
@@ -74,7 +81,7 @@ func run(ctx context.Context, name string, boot bool) error {
 		}
 		keys[id] = ed25519.PublicKey(key)
 	}
-	helper := sshcompose.Helper{Target: config.Target, OwnerKeys: keys, RootDirectory: config.RootDirectory, Runner: sshcompose.DockerRunner{}}
+	helper := sshcompose.Helper{Admission: admission, Target: config.Target, OwnerKeys: keys, RootDirectory: config.RootDirectory, Runner: sshcompose.DockerRunner{}}
 	if boot {
 		return helper.Boot(ctx)
 	}
@@ -124,4 +131,30 @@ func protocolInput(source *os.File) (*os.File, error) {
 		return nil, sshcompose.ErrorInvalid
 	}
 	return input, nil
+}
+
+// assignedGuestAddress requires one live non-loopback guest interface to own the local address at boot and on every SSH call.
+// assignedGuestAddress требует ровно один активный интерфейс гостя кроме loopback с заданным адресом при загрузке и каждом вызове SSH.
+func assignedGuestAddress(address string) bool {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return false
+	}
+	matches := 0
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			return false
+		}
+		for _, addr := range addrs {
+			prefix, err := netip.ParsePrefix(addr.String())
+			if err == nil && prefix.Addr().String() == address {
+				matches++
+			}
+		}
+	}
+	return matches == 1
 }

@@ -174,7 +174,7 @@ func (repository *Repository) projectGateIntent(ctx context.Context, runner quer
 			}
 		}
 		if (intent.Operation == "ssh.compose.deploy" || intent.Operation == "application.build") && definitionErr == nil {
-			if err := projectSSHComposeGatePreview(ctx, runner, current, gate.Ref, intent); err != nil {
+			if err := repository.projectSSHComposeGatePreview(ctx, runner, current, gate.Ref, intent); err != nil {
 				return err
 			}
 		}

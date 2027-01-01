@@ -93,7 +93,7 @@ func readDocker(ctx context.Context, maximum int, args ...string) ([]byte, error
 // Boot starts only an existing exact container backed by a durable successful health receipt.
 // Boot запускает лишь existing exact container с durable successful health receipt.
 func (helper Helper) Boot(ctx context.Context) error {
-	if helper.Target.Validate() != nil || helper.Runner == nil || !filepath.IsAbs(helper.RootDirectory) || filepath.Clean(helper.RootDirectory) != helper.RootDirectory {
+	if helper.Admission.ValidateTarget(helper.Target) != nil || helper.Runner == nil || !filepath.IsAbs(helper.RootDirectory) || filepath.Clean(helper.RootDirectory) != helper.RootDirectory {
 		return ErrorInvalid
 	}
 	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)

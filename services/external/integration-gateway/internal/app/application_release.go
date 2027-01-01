@@ -27,7 +27,7 @@ func (worker *sshComposeWorker) applicationRelease(ctx context.Context, claim *c
 			}
 			break
 		}
-		bundle, err := worker.adapter.ReadSSHComposeRelease(ctx, snapshot)
+		bundle, err := worker.adapter.ReadSSHComposeRelease(ctx, snapshot, worker.admission)
 		if err != nil {
 			return integration.Result{}, err
 		}

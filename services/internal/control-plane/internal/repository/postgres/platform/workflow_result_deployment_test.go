@@ -98,7 +98,7 @@ func TestWorkflowDeploymentResultPredicates(t *testing.T) {
 			if fault == "digest" {
 				proof.Digest = strings.Repeat("0", 64)
 			}
-			result, reason := acceptWorkflowDeploymentResult(requirement, declaration, proof, inputs)
+			result, reason := new(Repository).acceptWorkflowDeploymentResult(requirement, declaration, proof, inputs)
 			if fault == "valid" {
 				if reason != "" || !result.HealthOK || result.ReceiptRef != declaration.ReceiptRef || result.HeadSHA != inputs[0].Receipt.Results[0].HeadSHA {
 					t.Fatal("exact deployment proof lost")

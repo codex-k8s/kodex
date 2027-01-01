@@ -215,16 +215,22 @@ func SortedFiles(values []File) []File {
 // Compose renders a fixed unprivileged service with release-only read mounts and a state volume.
 // Compose создаёт фиксированный непривилегированный сервис с readonly source и state volume.
 func Compose(manifest Manifest, target Target, releaseDirectory string) ([]byte, error) {
-	if manifest.Validate() != nil || target.Validate() != nil || manifest.Image != target.RuntimeImage || !strings.HasPrefix(releaseDirectory, "/") || strings.ContainsAny(releaseDirectory, "$:\r\n\x00") {
+	return Admission{}.Compose(manifest, target, releaseDirectory)
+}
+
+// Compose renders only after checking the exact configured deployment destination.
+// Compose формирует описание только после проверки точного назначения поставки.
+func (a Admission) Compose(manifest Manifest, target Target, releaseDirectory string) ([]byte, error) {
+	if manifest.Validate() != nil || a.ValidateTarget(target) != nil || manifest.Image != target.RuntimeImage || !strings.HasPrefix(releaseDirectory, "/") || strings.ContainsAny(releaseDirectory, "$:\r\n\x00") {
 		return nil, ErrorInvalid
 	}
 	return renderCompose(manifest, target, releaseDirectory)
 }
 
-// applicationCompose fixes the local image and never mounts a source tree on the destination.
-// applicationCompose закрепляет локальный образ и исключает подключение исходников на цели.
-func applicationCompose(app ApplicationDeployment, target Target) ([]byte, error) {
-	if app.Validate() != nil || target.Validate() != nil || target.Protocol() != ApplicationProtocol {
+// applicationCompose renders only after checking the exact configured deployment destination.
+// applicationCompose формирует описание только после проверки точного назначения поставки.
+func (a Admission) applicationCompose(app ApplicationDeployment, target Target) ([]byte, error) {
+	if app.Validate() != nil || a.ValidateTarget(target) != nil || target.Protocol() != ApplicationProtocol {
 		return nil, ErrorInvalid
 	}
 	manifest := app.Service.manifest()

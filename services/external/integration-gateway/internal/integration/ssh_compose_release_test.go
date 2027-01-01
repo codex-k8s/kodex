@@ -133,7 +133,7 @@ func TestSSHComposeReleaseRequiresCompletePinnedSource(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(raw))}, nil
 			})}
 			adapter.githubHTTPClient = client
-			_, err = adapter.ReadSSHComposeRelease(t.Context(), snapshot)
+			_, err = adapter.ReadSSHComposeRelease(t.Context(), snapshot, sshcompose.Admission{})
 			if scoped {
 				if scenario == "selected" {
 					if len(paths) < 4 || strings.Join(paths[:3], ",") != "/user,/user/repos,/repos/example/project" || !strings.Contains(paths[3], "/git/commits/") {

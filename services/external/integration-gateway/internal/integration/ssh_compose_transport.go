@@ -22,13 +22,19 @@ type SSHComposeRenewal func(context.Context) ([]byte, error)
 // RunSSHCompose performs the fixed forced command over an exact literal host and full host-key pin.
 // RunSSHCompose выполняет fixed forced command через exact literal host и полный host-key pin.
 func RunSSHCompose(ctx context.Context, target sshcompose.Target, key, permitJSON []byte, bundle *sshcompose.Bundle, renew SSHComposeRenewal) (sshcompose.Response, error) {
-	return runSSHCompose(ctx, target, key, permitJSON, bundle, renew, (&net.Dialer{Timeout: 5 * time.Second}).DialContext)
+	return RunAdmittedSSHCompose(ctx, sshcompose.Admission{}, target, key, permitJSON, bundle, renew)
+}
+
+// RunAdmittedSSHCompose checks the immutable operator binding again immediately before transport setup.
+// RunAdmittedSSHCompose повторно сверяет неизменяемую привязку оператора непосредственно перед подключением.
+func RunAdmittedSSHCompose(ctx context.Context, admission sshcompose.Admission, target sshcompose.Target, key, permitJSON []byte, bundle *sshcompose.Bundle, renew SSHComposeRenewal) (sshcompose.Response, error) {
+	return runSSHCompose(ctx, admission, target, key, permitJSON, bundle, renew, (&net.Dialer{Timeout: 5 * time.Second}).DialContext)
 }
 
 // runSSHCompose keeps the production exact-address protocol while permitting an isolated loopback transport fixture.
 // runSSHCompose сохраняет production exact-address протокол и позволяет изолированную loopback transport fixture.
-func runSSHCompose(ctx context.Context, target sshcompose.Target, key, permitJSON []byte, bundle *sshcompose.Bundle, renew SSHComposeRenewal, dial func(context.Context, string, string) (net.Conn, error), streams ...applicationSSHStream) (sshcompose.Response, error) {
-	if dial == nil || target.Validate() != nil || len(key) == 0 || len(key) > 16384 {
+func runSSHCompose(ctx context.Context, admission sshcompose.Admission, target sshcompose.Target, key, permitJSON []byte, bundle *sshcompose.Bundle, renew SSHComposeRenewal, dial func(context.Context, string, string) (net.Conn, error), streams ...applicationSSHStream) (sshcompose.Response, error) {
+	if dial == nil || admission.ValidateTarget(target) != nil || len(key) == 0 || len(key) > 16384 {
 		return sshcompose.Response{}, sshcompose.ErrorInvalid
 	}
 	var permit sshcompose.SignedPermit
@@ -178,8 +184,8 @@ type applicationSSHStream struct {
 
 // RunApplicationSSH confines image transfer to SSHv2 deploys with an active renewal path.
 // RunApplicationSSH разрешает передачу образа только для выкладки SSHv2 с действующим продлением.
-func RunApplicationSSH(ctx context.Context, target sshcompose.Target, key, permit []byte, renew SSHComposeRenewal, app sshcompose.ApplicationDeployment, open sshcompose.ApplicationBlobReader) (sshcompose.Response, error) {
-	return runSSHCompose(ctx, target, key, permit, nil, renew, (&net.Dialer{Timeout: 5 * time.Second}).DialContext, applicationSSHStream{deployment: app, open: open})
+func RunApplicationSSH(ctx context.Context, admission sshcompose.Admission, target sshcompose.Target, key, permit []byte, renew SSHComposeRenewal, app sshcompose.ApplicationDeployment, open sshcompose.ApplicationBlobReader) (sshcompose.Response, error) {
+	return runSSHCompose(ctx, admission, target, key, permit, nil, renew, (&net.Dialer{Timeout: 5 * time.Second}).DialContext, applicationSSHStream{deployment: app, open: open})
 }
 
 // applicationFrameWriter bounds each independent frame and checks cancellation before committing its bytes.

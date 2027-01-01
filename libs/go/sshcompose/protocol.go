@@ -81,8 +81,17 @@ type Target struct {
 // Validate rejects nonliteral destinations, SSH options and unbounded host pins.
 // Validate отклоняет небуквальные адреса, SSH-опции и неограниченные host pins.
 func (target Target) Validate() error {
+	if target.localIPv4() {
+		return ErrorInvalid
+	}
+	return target.validateShape()
+}
+
+// validateShape bounds stored protocol data without authorizing any network operation.
+// validateShape ограничивает данные протокола без выдачи права на сетевую операцию.
+func (target Target) validateShape() error {
 	address, err := netip.ParseAddr(target.Address)
-	if err != nil || address.String() != target.Address || address.Is4In6() || !address.IsGlobalUnicast() || address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast() ||
+	if err != nil || address.String() != target.Address || address.Is4In6() || !address.IsGlobalUnicast() || (address.IsPrivate() && !address.Is4()) || address.IsLoopback() || address.IsLinkLocalUnicast() ||
 		!refPattern.MatchString(target.Ref) || !refPattern.MatchString(target.ProjectRef) || !repositoryPattern.MatchString(target.Repository) ||
 		target.Port != 22 || target.PublishedPort < 1024 || target.PublishedPort > 65535 || (target.RuntimeImage != ApplicationTarget && !imagePattern.MatchString(target.RuntimeImage)) ||
 		!regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`).MatchString(target.User) || target.User == "root" ||
@@ -90,7 +99,7 @@ func (target Target) Validate() error {
 		return ErrorInvalid
 	}
 	parts := strings.Fields(target.HostKey)
-	if len(parts) != 2 {
+	if len(parts) != 2 || target.localIPv4() && target.HostKey != "ssh-ed25519 "+parts[1] {
 		return ErrorInvalid
 	}
 	raw, decodeErr := base64.StdEncoding.Strict().DecodeString(parts[1])
@@ -129,7 +138,13 @@ type Permit struct {
 // Validate checks structure and the short authority window without granting access.
 // Validate проверяет форму и короткий срок полномочий, не предоставляя доступ.
 func (permit Permit) Validate(now time.Time) error {
-	if permit.Version != permit.Target.Protocol() || permit.Target.Validate() != nil ||
+	return Admission{}.validatePermit(permit, now)
+}
+
+// validatePermit checks an expiring lease against the independently configured destination.
+// validatePermit сверяет ограниченную по времени аренду с независимо настроенным назначением.
+func (a Admission) validatePermit(permit Permit, now time.Time) error {
+	if permit.Version != permit.Target.Protocol() || a.ValidateTarget(permit.Target) != nil ||
 		!refPattern.MatchString(permit.InvocationRef) || !refPattern.MatchString(permit.RootRunRef) ||
 		!refPattern.MatchString(permit.SessionRef) || !refPattern.MatchString(permit.TurnRef) || !refPattern.MatchString(permit.LeaseRef) ||
 		!refPattern.MatchString(permit.EffectKey) || !digestPattern.MatchString(permit.InputDigest) || permit.Generation < 1 || permit.Attempt < 1 ||
@@ -166,7 +181,13 @@ type SignedPermit struct {
 // Sign validates and signs one canonical payload under a configured owner key.
 // Sign проверяет и подписывает один канонический payload настроенным ключом owner.
 func Sign(permit Permit, key ed25519.PrivateKey, now time.Time) (SignedPermit, error) {
-	if len(key) != ed25519.PrivateKeySize || permit.Validate(now) != nil {
+	return Admission{}.Sign(permit, key, now)
+}
+
+// Sign validates the pinned destination before signing a controller permit.
+// Sign проверяет закреплённое назначение до подписи разрешения контроллером.
+func (a Admission) Sign(permit Permit, key ed25519.PrivateKey, now time.Time) (SignedPermit, error) {
+	if len(key) != ed25519.PrivateKeySize || a.validatePermit(permit, now) != nil {
 		return SignedPermit{}, ErrorInvalid
 	}
 	raw, err := json.Marshal(permit)
@@ -180,6 +201,12 @@ func Sign(permit Permit, key ed25519.PrivateKey, now time.Time) (SignedPermit, e
 // Verify checks the configured key, signature, exact canonical shape and expiry.
 // Verify проверяет настроенный ключ, подпись, каноническую форму и срок действия.
 func Verify(signed SignedPermit, keys map[string]ed25519.PublicKey, now time.Time) (Permit, error) {
+	return Admission{}.Verify(signed, keys, now)
+}
+
+// Verify binds a signed permit to the helper's separately installed admission.
+// Verify сверяет подписанное разрешение с независимо установленным допуском helper.
+func (a Admission) Verify(signed SignedPermit, keys map[string]ed25519.PublicKey, now time.Time) (Permit, error) {
 	key, exists := keys[signed.KeyID]
 	if !exists || len(key) != ed25519.PublicKeySize || len(signed.Payload) > 8192 {
 		return Permit{}, ErrorInvalid
@@ -190,7 +217,7 @@ func Verify(signed SignedPermit, keys map[string]ed25519.PublicKey, now time.Tim
 		return Permit{}, ErrorInvalid
 	}
 	var permit Permit
-	if Decode(raw, &permit, 8192) != nil || permit.Validate(now) != nil {
+	if Decode(raw, &permit, 8192) != nil || a.validatePermit(permit, now) != nil {
 		return Permit{}, ErrorInvalid
 	}
 	canonical, err := json.Marshal(permit)

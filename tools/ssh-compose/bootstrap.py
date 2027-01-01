@@ -12,7 +12,7 @@ import stat
 import subprocess
 import tempfile
 
-from target import bootstrap_plan, canonical, public_key, read_public, target_from_configuration, unique_object
+from target import bootstrap_plan, canonical, local_document, local_target, public_key, read_public, target_from_configuration, unique_object
 
 
 def command(arguments, environment=None, timeout=20):
@@ -31,11 +31,32 @@ def load_plan(path, expected):
     owner, repository = target["repository"].split("/")
     configuration = {"project_ref": target["projectRef"], "owner": owner, "repository": repository, "address": target["address"],
                      "user": target["user"], "host_key": target["hostKey"], "published_port": str(target["publishedPort"]), "runtime_image": target["runtimeImage"], "ssh_secret_ref": "sec_public_placeholder"}
-    derived = target_from_configuration(configuration)
-    actual = bootstrap_plan(derived, plan["configuration"]["ownerKeys"], plan["authorizedKey"], plan["helperSha256"])
+    local_digest = plan["configuration"].get("localTargetSHA256")
+    derived = local_target(local_document(target), local_digest) if local_digest is not None else target_from_configuration(configuration)
+    actual = bootstrap_plan(derived, plan["configuration"]["ownerKeys"], plan["authorizedKey"], plan["helperSha256"], local_digest=local_digest)
     if canonical(plan) != canonical(actual) or not re.fullmatch(r"[a-f0-9]{64}", expected) or plan["digest"] != expected:
         raise ValueError("bootstrap plan identity rejected")
     return plan
+
+
+def check_guest_address(plan, addresses):
+    """У локальной цели адрес должен принадлежать единственному активному интерфейсу гостя кроме loopback."""
+    local = "localTargetSHA256" in plan.get("configuration", {})
+    matches = [entry for interface in addresses for entry in interface.get("addr_info", [])
+               if entry["local"] == plan["target"]["address"] and
+               (not local or ("UP" in interface.get("flags", []) and "LOOPBACK" not in interface["flags"]
+                              and entry.get("family") == "inet" and entry.get("scope") == "global"
+                              and not entry.get("tentative") and not entry.get("dadfailed")))]
+    if not matches or (local and len(matches) != 1):
+        raise ValueError("exact target address is not local")
+
+
+def check_host_identity(plan):
+    """Сверяет открытый ключ и назначение IP самой машине до установки и при её подтверждении."""
+    if public_key(" ".join(read_public("/etc/ssh/ssh_host_ed25519_key.pub", 512).decode().split()[:2])) != plan["target"]["hostKey"]:
+        raise ValueError("exact SSH host identity rejected")
+    addresses = json.loads(command(["/usr/sbin/ip", "-json", "address", "show"]))
+    check_guest_address(plan, addresses)
 
 
 def preflight(plan, helper):
@@ -49,11 +70,7 @@ def preflight(plan, helper):
             release[key] = value.strip('"')
     if release.get("ID") != "ubuntu" or release.get("VERSION_ID") not in ("22.04", "24.04", "26.04"):
         raise ValueError("supported Ubuntu host required")
-    if public_key(" ".join(read_public("/etc/ssh/ssh_host_ed25519_key.pub", 512).decode().split()[:2])) != plan["target"]["hostKey"]:
-        raise ValueError("exact SSH host identity rejected")
-    addresses = json.loads(command(["/usr/sbin/ip", "-json", "address", "show"]))
-    if plan["target"]["address"] not in {entry["local"] for interface in addresses for entry in interface.get("addr_info", [])}:
-        raise ValueError("exact target address is not local")
+    check_host_identity(plan)
     if not {"cpu", "memory", "pids"}.issubset(Path("/sys/fs/cgroup/cgroup.controllers").read_text().split()):
         raise ValueError("cgroup v2 controllers required")
     for binary in ("/usr/bin/docker", "/usr/bin/dockerd-rootless-setuptool.sh", "/usr/bin/rootlesskit", "/usr/bin/newuidmap", "/usr/bin/newgidmap", "/usr/bin/slirp4netns", "/usr/sbin/runuser", "/usr/bin/loginctl"):
@@ -218,6 +235,8 @@ def apply(plan, helper):
 
 def readback(plan):
     """Читает exact установленное состояние; partial bootstrap не объявляется ready."""
+    if "localTargetSHA256" in plan["configuration"]:
+        check_host_identity(plan)
     marker, unit = paths(plan)
     receipt = json.loads(read_public(marker), object_pairs_hook=unique_object)
     if receipt.get("planDigest") != plan["digest"] or receipt.get("targetRef") != plan["target"]["ref"]:

@@ -21,6 +21,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/libs/go/objectstorage"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/libs/go/sshcompose"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/artifactpolicy"
@@ -53,6 +54,7 @@ const (
 // Repository реализует хранение владельца через переданные pool и object store с настроенными
 // scanners, каталогами и credential descriptors; закрытие pool ему не принадлежит.
 type Repository struct {
+	sshComposeAdmission             sshcompose.Admission
 	sshIdentityUploadEndpoint       *value.SSHIdentityUploadEndpoint
 	interactionPublicOrigin         string
 	automationVerifier              platformrepo.AutomationVerifier
