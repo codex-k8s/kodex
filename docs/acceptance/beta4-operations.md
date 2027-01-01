@@ -68,10 +68,10 @@ PASS в столбце «Контракт» не подтверждает под
 | `github.identity.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.repository.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.repository.metadata.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
-| `github.issue.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
-| `github.issue.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
-| `github.issue.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
-| `github.issue.comment.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.issue.create` | WRITE | PASS | PASS | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) · [Стенд](beta4-github.md#обращение-в-поддержку) |
+| `github.issue.list` | READ | PASS | PASS | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) · [Стенд](beta4-github.md#обращение-в-поддержку) |
+| `github.issue.read` | READ | PASS | PASS | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) · [Стенд](beta4-github.md#обращение-в-поддержку) |
+| `github.issue.comment.create` | WRITE | PASS | PASS | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) · [Стенд](beta4-github.md#обращение-в-поддержку) |
 | `github.issue.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.repository.content.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.repository.content.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
@@ -93,7 +93,7 @@ PASS в столбце «Контракт» не подтверждает под
 | `github.pull_request.review.list` | READ | PASS | PASS | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) · [Стенд](beta4-github.md#рецензия-к-рабочей-ветке) |
 | `github.pull_request.review.read` | READ | PASS | PASS | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) · [Стенд](beta4-github.md#рецензия-к-рабочей-ветке) |
 | `github.pull_request.review.create` | WRITE | PASS | PASS | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) · [Стенд](beta4-github.md#рецензия-к-рабочей-ветке) |
-| `github.issue.comment.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.issue.comment.list` | READ | PASS | PASS | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) · [Стенд](beta4-github.md#обращение-в-поддержку) |
 | `github.issue.comment.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.issue.comment.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.issue.comment.delete` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
