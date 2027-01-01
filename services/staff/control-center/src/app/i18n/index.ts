@@ -3824,6 +3824,14 @@ const ru = {
     sshSetupOwnerChanged:
       "Сеанс владельца изменился. Откройте настройку заново.",
     sshSetupUpload: "Передать ключ",
+    sshSetupChooseFile: "Выбрать файл",
+    sshSetupRemoveFile: "Убрать файл",
+    sshSetupFileHelp:
+      "Выберите файл закрытого SSH-ключа без пароля размером до 16 КиБ или введите ключ вручную. Для выбора файла оставьте поле пустым.",
+    sshSetupFileSelected:
+      "Файл выбран. Приложение прочитает и отправит его только после нажатия «Передать ключ».",
+    sshSetupFileSize: "Размер ключа должен быть от 1 до 16 384 байт.",
+    sshSetupFileRead: "Не удалось прочитать файл целиком. Выберите его заново.",
     sshSetupRead: "Проверить состояние",
     sshSetupObserve: "Уточнить исход записи",
     sshSetupCancel: "Закрыть настройку",
@@ -10522,6 +10530,14 @@ const en = {
       "The original setup needs an owner readback. The material write is never retried automatically.",
     sshSetupOwnerChanged: "The owner session changed. Reopen the setup.",
     sshSetupUpload: "Upload key",
+    sshSetupChooseFile: "Choose file",
+    sshSetupRemoveFile: "Remove file",
+    sshSetupFileHelp:
+      "Choose an unencrypted SSH private key file up to 16 KiB or enter the key manually. Leave the field empty to choose a file.",
+    sshSetupFileSelected:
+      "File selected. The application will read and send it only when you choose Upload key.",
+    sshSetupFileSize: "The key must be between 1 and 16,384 bytes.",
+    sshSetupFileRead: "Could not read the entire file. Choose it again.",
     sshSetupRead: "Read setup status",
     sshSetupObserve: "Observe write outcome",
     sshSetupCancel: "Close setup",
