@@ -52,12 +52,13 @@ if args[:2] == ["mod", "edit"]:
     sys.exit()
 module, version = json.loads((root / "identity").read_text())
 staging = json.loads((root / "staging").read_text())
+image = {"golang.org/x/image": os.environ.get("FIXTURE_IMAGE_VERSION", "v0.20.0")} if module == "gitlab.com/gitlab-org/cli" else {}
 if args[:2] == ["list", "-m"]:
     if module == "k8s.io/kubernetes": assert len(staging) == 31
     print("kodex.local/runner-tool")
     print(module, version)
     dependencies = (json.loads((root / "dependencies").read_text()) if (root / "dependencies").exists()
-                    else {**staging, "golang.org/x/net": "v0.49.0", "google.golang.org/grpc": "v1.79.3"})
+                    else {**staging, **image, "golang.org/x/net": "v0.49.0", "google.golang.org/grpc": "v1.79.3"})
     for name, value in dependencies.items():
         print(name, value)
     sys.exit()
@@ -65,7 +66,7 @@ if args[:1] == ["get"]:
     assert len(args) == 2
     assert args[1].rsplit("@", 1)[1] == version
     (root / "package").write_text(args[1].rsplit("@", 1)[0])
-    dependencies = {**staging, "golang.org/x/net": "v0.49.0", "google.golang.org/grpc": "v1.79.3"}
+    dependencies = {**staging, **image, "golang.org/x/net": "v0.49.0", "google.golang.org/grpc": "v1.79.3"}
     dependencies.update(json.loads((root / "floors").read_text()))
     # grpc floor допускает более высокий transitive net, а не конфликтует.
     dependencies["golang.org/x/net"] = "v0.65.0"
@@ -102,6 +103,7 @@ if args[:2] == ["version", "-m"]:
     print("\tpath\t" + (root / "package").read_text())
     print("\tmod\t" + module + "\t" + os.environ.get("FIXTURE_BINARY_VERSION", version) + "\th1:synthetic")
     deps = json.loads((root / "dependencies").read_text())
+    if os.environ.get("FIXTURE_UNSAFE_IMAGE"): deps["golang.org/x/image"] = "v0.20.0"
     if os.environ.get("FIXTURE_UNSAFE_NET"): deps["golang.org/x/net"] = "v0.49.0"
     for name, value in deps.items(): print("\tdep\t" + name + "\t" + value + "\th1:synthetic")
     if os.environ.get("FIXTURE_REPLACED"): print("\t=>\tlocal.invalid/fork\tv1.0.0\th1:synthetic")
@@ -151,6 +153,22 @@ class PlatformCLI(unittest.TestCase):
                 self.assertIn(["mod", "edit", "-require=google.golang.org/grpc@v1.83.2"], constraints)
                 dependencies = json.loads((self.directory / "dependencies").read_text())
                 self.assertEqual(dependencies["golang.org/x/net"], "v0.65.0")
+
+                if binary == "glab":
+                    self.assertIn(["mod", "edit", "-require=golang.org/x/image@v0.45.0"], constraints)
+                    self.assertEqual(dependencies["golang.org/x/image"], "v0.45.0")
+                else:
+                    self.assertNotIn("golang.org/x/image", dependencies)
+
+    def test_glab_keeps_newer_image_and_refuses_outdated_binary(self):
+        selection = next(item[0] for item in SELECTIONS if item[2] == "glab")
+        rejected = self.build(selection, FIXTURE_UNSAFE_IMAGE="1")
+        self.assertIn("DEPENDENCY_VERSION_UNSAFE", rejected.stderr)
+        self.assertFalse((self.output / "glab").exists())
+        accepted = self.build(selection, FIXTURE_IMAGE_VERSION="v0.46.0")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        dependencies = json.loads((self.directory / "dependencies").read_text())
+        self.assertEqual(dependencies["golang.org/x/image"], "v0.46.0")
 
     def test_kubernetes_canonical_staging_map_before_graph(self):
         result = self.build(SELECTIONS[1][0])

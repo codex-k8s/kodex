@@ -76,6 +76,7 @@ run_go() {
 floors='github.com/andybalholm/brotli v1.2.7
 github.com/getkin/kin-openapi v0.149.0
 golang.org/x/crypto v0.56.0
+golang.org/x/image v0.45.0
 golang.org/x/oauth2 v0.27.0
 google.golang.org/grpc v1.83.2
 oras.land/oras-go/v2 v2.6.2
