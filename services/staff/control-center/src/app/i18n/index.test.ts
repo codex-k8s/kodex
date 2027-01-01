@@ -32,6 +32,31 @@ const translationSources = readdirSync(translationRoot, {
 
 describe("Control Center translations", () => {
   it.each(["ru", "en"] as const)(
+    "не приписывает неподтверждённое сохранение истории только рабочей папке в %s",
+    (locale) => {
+      const t = (key: string) => i18n.global.t(key, {}, { locale });
+      const reason = t("serverMessages.WORKSPACE_WRITER_UNCONFIRMED");
+      const closed = t("runs.closedWriter");
+      expect(closed).toContain(reason);
+      for (const message of [
+        reason,
+        t("runs.waitingWriter"),
+        t("runs.recipientsNotReady"),
+      ]) {
+        expect(message).toContain("OpenCode");
+        expect(message).toMatch(
+          locale === "ru" ? /рабоч[а-я]+ папо?к/ : /workspace/i,
+        );
+        expect(message).not.toMatch(
+          /остановк[иу] записи|workspace shutdown|writer has stopped/i,
+        );
+      }
+      expect(closed).toMatch(
+        locale === "ru" ? /последнего шага.*проверьте/ : /latest turn.*Check/,
+      );
+    },
+  );
+  it.each(["ru", "en"] as const)(
     "различает паузу в работе и отдельный срок согласования в %s",
     (locale) => {
       const key = "workflows.approvalTimeoutHelp";

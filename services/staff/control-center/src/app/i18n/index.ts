@@ -3531,11 +3531,13 @@ const ru = {
     draftWarning:
       "В новый чат можно перенести только текст. История и файлы останутся здесь. Если в новом чате уже есть черновик, текст добавится к нему.",
     waitingWriter:
-      "Ждём подтверждения остановки записи в рабочую папку. Не отправляйте задание повторно. Проверьте уже выполненные действия.",
+      "Ждём подтверждения, что рабочая папка готова и история сессии OpenCode сохранена. Не отправляйте задание повторно.",
     cancelWaitingWriter:
       "Чтобы прекратить ожидание, нажмите «Отменить запуск» в заголовке. Остановится весь запуск. Уже выполненные действия сохранятся.",
     closedWriter:
-      "В этом чате больше нельзя отправлять сообщения. Не удалось подтвердить остановку записи в рабочую папку. История сохранена.",
+      "Переписку можно читать, но отправка сообщений недоступна. @:serverMessages.WORKSPACE_WRITER_UNCONFIRMED Перед новым заданием проверьте, что сотрудник уже сделал.",
+    recipientsNotReady:
+      "Сообщение нельзя отправить выбранным получателям. Проверьте состояние их рабочих папок и истории сессий OpenCode.",
     unsentDraft: "Черновик не отправлен.",
     copyDraft: "Скопировать текст",
     copiedDraft: "Текст скопирован",
@@ -10218,11 +10220,13 @@ const en = {
     draftWarning:
       "Only text can be moved. History and attachments stay here. Text will be appended to any existing draft in the new chat.",
     waitingWriter:
-      "Waiting for confirmation that the workspace writer has stopped. Check the actions already taken before sending any new task.",
+      "Waiting for confirmation that the workspace is ready and the OpenCode session history has been saved. Do not send the task again.",
     cancelWaitingWriter:
       "To stop waiting, use Cancel run in the header. This stops the entire run. Actions already taken will remain in effect.",
     closedWriter:
-      "You can no longer send messages in this chat. Workspace shutdown could not be confirmed. Your history is saved.",
+      "You can read this chat, but you cannot send messages. @:serverMessages.WORKSPACE_WRITER_UNCONFIRMED Check what the agent has already done before starting a new task.",
+    recipientsNotReady:
+      "You cannot send a message to the selected recipients. Check their workspaces and OpenCode session histories.",
     unsentDraft: "Draft not sent.",
     copyDraft: "Copy text",
     copiedDraft: "Text copied",

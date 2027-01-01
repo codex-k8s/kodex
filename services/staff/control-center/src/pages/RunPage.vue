@@ -813,7 +813,9 @@ const activityTarget = computed(() => {
     current.projectRef === recipient.projectRef &&
     current.rootRunRef === recipient.rootRunRef &&
     current.sessionRef === recipient.sessionRef &&
-    runSessionStorageBlocker(current, platform.bootstrap?.organizationRef)
+    (runSessionStorageBlocker(current, platform.bootstrap?.organizationRef) ||
+      (current.sessionReadiness?.sessionRef === expected.sessionRef &&
+        current.sessionReadiness.reason === "WORKSPACE_WRITER_UNCONFIRMED"))
   )
     return { ...recipient, sessionReadiness: current.sessionReadiness };
   return recipient;
@@ -997,6 +999,7 @@ watch(
     if (rootRef) onCleanup(realtime.acquireRun(rootRef));
   },
 );
+const workspaceWriterMessage = "serverMessages.WORKSPACE_WRITER_UNCONFIRMED";
 const workspaceSnapshotMessage =
   `serverMessages.${workspaceSnapshotFailedReason}` as const;
 const workspaceConflict = ref<{ key: string; refs: readonly string[] }>();
@@ -1030,11 +1033,15 @@ const workspaceReadinessFailures = computed(() => {
   const snapshot = logicalChat.value;
   const exact = activityTarget.value;
   const organizationRef = platform.bootstrap?.organizationRef;
-  const failures = new Set(
-    workspaceConflict.value?.key === workspaceRecipientKey.value
-      ? workspaceConflict.value.refs
-      : [],
-  );
+  // Запрет записи не доказывает ошибку снимка. Сохраняем причину по сессии
+  // даже при рассылке, когда нет единственного выбранного запуска.
+  const failures = new Map<
+    string,
+    typeof workspaceSnapshotMessage | typeof workspaceWriterMessage
+  >();
+  if (workspaceConflict.value?.key === workspaceRecipientKey.value)
+    for (const ref of workspaceConflict.value.refs)
+      failures.set(ref, workspaceSnapshotMessage);
   for (const { runRef, sessionRef } of addressedRecipients.value) {
     const cached = platform.runs[runRef];
     const current =
@@ -1055,11 +1062,12 @@ const workspaceReadinessFailures = computed(() => {
         Boolean(r && r.sessionReadiness?.sessionRef === sessionRef),
       )
       .sort((a, b) => b.version - a.version)[0];
-    if (
-      runWorkspaceSnapshotFailed(latest, organizationRef) ||
+    if (runWorkspaceSnapshotFailed(latest, organizationRef))
+      failures.set(sessionRef, workspaceSnapshotMessage);
+    else if (
       latest?.sessionReadiness?.reason === "WORKSPACE_WRITER_UNCONFIRMED"
     )
-      failures.add(sessionRef);
+      failures.set(sessionRef, workspaceWriterMessage);
   }
   return failures;
 });
@@ -1400,13 +1408,14 @@ const attachmentAccess = computed(() =>
     : undefined,
 );
 const workspaceFailures = computed(() => {
-  const failures = new Set(workspaceReadinessFailures.value);
+  const failures = new Map(workspaceReadinessFailures.value);
   for (const recipient of attachmentAccess.value?.recipients ?? []) {
     if (
       recipient.state === "FAILED" &&
-      recipient.reason === workspaceSnapshotFailedReason
+      recipient.reason === workspaceSnapshotFailedReason &&
+      !failures.has(recipient.sessionRef)
     )
-      failures.add(recipient.sessionRef);
+      failures.set(recipient.sessionRef, workspaceSnapshotMessage);
   }
   return failures;
 });
@@ -1540,11 +1549,19 @@ const continuationNotice = computed<
       "WORKSPACE_WRITER_UNCONFIRMED"
   )
     return {
-      message: "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
+      message: workspaceWriterMessage,
       action: isTerminalRun(activityTarget.value) ? "START_NEW" : "REFRESH",
     };
   if (workspaceSendBlocked.value)
-    return { message: workspaceSnapshotMessage, action: "START_NEW" };
+    return {
+      message: addressedRecipients.value.some(
+        ({ sessionRef }) =>
+          workspaceFailures.value.get(sessionRef) === workspaceWriterMessage,
+      )
+        ? "runs.recipientsNotReady"
+        : workspaceSnapshotMessage,
+      action: "START_NEW",
+    };
   const target = activityTarget.value;
   if (!target) {
     if (canDeliverWorkMessage.value) return undefined;
@@ -1568,11 +1585,6 @@ const continuationNotice = computed<
     switch (readiness.reason) {
       case "UNSUPPORTED_NATIVE_VERSION":
         return { message: "runs.chatPriorVersion", action: "START_NEW" };
-      case "WORKSPACE_WRITER_UNCONFIRMED":
-        return {
-          message: "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
-          action: "START_NEW",
-        };
       case "SESSION_EFFECT_PENDING":
         return {
           message: "serverMessages.SESSION_EFFECT_PENDING",
@@ -1953,9 +1965,7 @@ watch(
 );
 const blockedDescription = useId();
 const writerBlocked = computed(
-  () =>
-    continuationNotice.value?.message ===
-    "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
+  () => continuationNotice.value?.message === workspaceWriterMessage,
 );
 const blockedReason = computed(() => {
   if (!writerBlocked.value) return undefined;
@@ -2052,7 +2062,8 @@ const historyOnly = computed(() => {
   return (
     fullChat.value &&
     (state === "FAILED" || state === "CANCELLED" || state === "SUCCEEDED") &&
-    continuationNotice.value?.message === workspaceSnapshotMessage &&
+    (reason === workspaceSnapshotMessage ||
+      reason === "runs.recipientsNotReady") &&
     !canChooseRecipients.value &&
     !stoppableRecipients.value.length &&
     !turn.value &&
@@ -4280,7 +4291,13 @@ onBeforeUnmount(() => {
                               workspaceFailures.has(option.ref)
                             "
                           >
-                            · {{ $t(workspaceSnapshotMessage) }}</small
+                            ·
+                            {{
+                              $t(
+                                workspaceFailures.get(option.ref) ??
+                                  workspaceSnapshotMessage,
+                              )
+                            }}</small
                           >
                         </span>
                       </template>

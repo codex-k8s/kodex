@@ -85,8 +85,8 @@ export const serverTokenTranslations = {
     "The runtime stopped before saving the first turn. The run ended without automatically repeating the request.",
   ],
   WORKSPACE_WRITER_UNCONFIRMED: [
-    "Не удалось подтвердить, что рабочая область снова доступна для записи. История сохранена.",
-    "The workspace could not be confirmed safe for writing. The history is preserved.",
+    "Не удалось подтвердить готовность рабочей папки или сохранение последнего шага в истории OpenCode.",
+    "We could not confirm that the workspace is ready or that OpenCode saved the latest turn.",
   ],
   SESSION_EFFECT_PENDING: [
     "Результат внешнего действия ещё не подтверждён. Дождитесь сверки перед повтором.",

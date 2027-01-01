@@ -217,6 +217,7 @@ async function page(
     broadcastSessionLimitExceeded: Ref<boolean>;
     addressedRecipients: Ref<LogicalWorkSession[]>;
     blockedReason: Ref<string | undefined>;
+    workspaceFailures: Ref<ReadonlyMap<string, string>>;
     draftDestination: Ref<string>;
     continuationNotice: Ref<{ message: string; action: string } | undefined>;
     startAgain: Ref<{ path: object; label: string } | undefined>;
@@ -928,6 +929,85 @@ it("сохраняет черновик после точного HTTP 409 и н
   expect(send).toHaveBeenCalledOnce();
   expect(sendWorkMessage).not.toHaveBeenCalled();
   expect(state.turn.value).toBe("Черновик из завершённой сессии");
+});
+
+it("показывает запрет записи из нового снимка с той же версией завершённого запуска", async () => {
+  const { state, platform, send } = await page("FAILED", { fullChat: true });
+  await vi.waitFor(() => expect(readChatRecipient).toHaveBeenCalledOnce());
+  const run = platform.runs.run_one;
+  if (!run?.sessionRef) throw new Error("Synthetic session is missing");
+  state.turn.value = "Проверьте результат";
+  platform.runs[run.ref] = {
+    ...run,
+    sessionReadiness: {
+      sessionRef: run.sessionRef,
+      storageState: "LIVE",
+      reason: "WORKSPACE_WRITER_UNCONFIRMED",
+    },
+  };
+  await vi.waitFor(() =>
+    expect(state.blockedReason.value).toBe(
+      "runs.closedWriter runs.unsentDraft",
+    ),
+  );
+  expect(state.continuationNotice.value?.action).toBe("START_NEW");
+  await state.continueRun();
+  await state.submitChat();
+  expect(state.turn.value).toBe("Проверьте результат");
+  expect(send).not.toHaveBeenCalled();
+  expect(sendWorkMessage).not.toHaveBeenCalled();
+});
+
+it("различает неподтверждённую запись сессии и ошибку снимка у разных получателей", async () => {
+  const { state, send } = await page("RUNNING", {
+    fullChat: true,
+    prepare(run) {
+      run.sessionReadiness = {
+        sessionRef: run.sessionRef,
+        storageState: "LIVE",
+        reason: "WORKSPACE_WRITER_UNCONFIRMED",
+      };
+      readLogicalChat.mockResolvedValue({
+        work: {
+          rootRunRef: run.ref,
+          projectRef: run.projectRef,
+          executionRootRefs: [run.ref],
+          sessions: [
+            { sessionRef: run.sessionRef, runRef: run.ref, state: "RUNNING" },
+            { sessionRef: "session_two", runRef: "run_two", state: "RUNNING" },
+          ],
+        },
+        executions: [],
+      });
+      preflightWorkMessages.mockResolvedValue({
+        recipients: [
+          { sessionRef: run.sessionRef, state: "ACCEPTED" },
+          {
+            sessionRef: "session_two",
+            state: "FAILED",
+            reason: "WORKSPACE_SNAPSHOT_FAILED",
+          },
+        ],
+      });
+    },
+  });
+  await vi.waitFor(() =>
+    expect(state.continuationNotice.value?.message).toBe(
+      "runs.recipientsNotReady",
+    ),
+  );
+  expect(state.workspaceFailures.value.get("session_one")).toBe(
+    "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
+  );
+  expect(state.workspaceFailures.value.get("session_two")).toBe(
+    "serverMessages.WORKSPACE_SNAPSHOT_FAILED",
+  );
+  expect(state.draftDestination.value).toBe("");
+  state.turn.value = "Черновик";
+  await state.submitChat();
+  expect(state.turn.value).toBe("Черновик");
+  expect(send).not.toHaveBeenCalled();
+  expect(sendWorkMessage).not.toHaveBeenCalled();
 });
 
 it("даёт рассылку доступному адресату, сохраняя exact recipient для серверной квитанции отказа", async () => {
