@@ -17,6 +17,7 @@ import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import {
   Files,
   Bot,
+  ChartColumn,
   ListChecks,
   Sparkles,
   Workflow,
@@ -2592,6 +2593,10 @@ async function refreshContinuationTarget(): Promise<void> {
     recipientRetry.value++;
 }
 const gateDialogOpen = ref(false);
+const statisticsOpen = ref(false);
+watch([runRef, fullChat], () => {
+  statisticsOpen.value = false;
+});
 const hasAuthoritativeSnapshot = computed(() =>
   Boolean(platform.runs[runRef.value] && graph.value),
 );
@@ -3808,6 +3813,17 @@ onBeforeUnmount(() => {
               <Sparkles :size="18" aria-hidden="true" />
             </button>
             <button
+              class="icon-button run-workspace-statistics"
+              type="button"
+              :aria-label="$t('runs.tokenStatistics')"
+              :title="$t('runs.tokenStatistics')"
+              aria-haspopup="dialog"
+              :aria-expanded="statisticsOpen"
+              @click="statisticsOpen = true"
+            >
+              <ChartColumn :size="18" aria-hidden="true" />
+            </button>
+            <button
               v-if="openGateList.length"
               class="icon-button run-toolbar-action--attention"
               type="button"
@@ -3842,6 +3858,14 @@ onBeforeUnmount(() => {
             </div>
           </section>
         </div>
+        <ModalDialog
+          v-if="statisticsOpen && !fullChat"
+          :title="$t('runs.tokenStatistics')"
+          size="sm"
+          @close="statisticsOpen = false"
+        >
+          <RunTokenUsage :usage="run.usage" compact />
+        </ModalDialog>
         <ModalDialog
           v-if="gateDialogOpen && openGateList.length"
           :title="$t('decisions.title')"
@@ -5171,7 +5195,8 @@ onBeforeUnmount(() => {
   border-right: 0;
   border-radius: 0 7px 7px 0;
 }
-.run-workspace-toolbar .run-workspace-assistant {
+.run-workspace-toolbar .run-workspace-assistant,
+.run-workspace-toolbar .run-workspace-statistics {
   display: none;
 }
 .run-toolbar-count {
@@ -5256,15 +5281,38 @@ onBeforeUnmount(() => {
     box-shadow: inset 0 0 0 1px var(--warning);
   }
 }
-@media (min-width: 761px) {
-  .run-workspace-toolbar .icon-button:nth-last-child(2) {
-    border-right: 0;
-    border-radius: 0 7px 7px 0;
+/* Тот же порог ширины графа, с которого runGraphFitViewOptions
+   резервирует место для постоянной сводки. */
+@container run-workspace (width > 1100px) {
+  .run-workspace-toolbar:not(:has(.run-toolbar-action--attention)) {
+    display: none;
+  }
+  .run-workspace-toolbar .run-toolbar-action--attention {
+    border-radius: 7px;
   }
 }
-@media (min-width: 761px) and (max-width: 1100px) {
+@container run-workspace (max-width: 1100px) {
+  .run-canvas-summary {
+    display: none;
+  }
   .run-workspace-toolbar {
-    top: 84px;
+    top: 8px;
+    left: 8px;
+    transform: none;
+  }
+  .run-workspace-toolbar .icon-button {
+    width: 44px;
+    height: 44px;
+    justify-content: center;
+  }
+  .run-workspace-toolbar .run-workspace-statistics {
+    display: inline-flex;
+  }
+}
+@media (min-width: 761px) {
+  .run-workspace-toolbar .run-workspace-statistics {
+    border-top-left-radius: 7px;
+    border-bottom-left-radius: 7px;
   }
 }
 @media (max-width: 760px) {
@@ -5281,23 +5329,43 @@ onBeforeUnmount(() => {
     visibility: hidden;
     pointer-events: none;
   }
+  .run-summary .live-indicator {
+    margin-left: 0;
+  }
+  .gate-dialog article {
+    grid-template-columns: 1fr;
+  }
+}
+@container run-workspace (max-width: 760px) {
   .run-workspace {
     --run-graph-toolbar-top: 56px;
   }
   .graph-panel__canvas :deep(.graph-toolbar) {
+    top: var(--run-graph-toolbar-top);
+    left: 8px;
+    right: 8px;
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr) repeat(4, 44px);
     grid-template-rows: 44px 16px;
     gap: 4px 2px;
+    padding: 4px;
+  }
+  .graph-panel__canvas :deep(.graph-toolbar:has(> .icon-button[aria-pressed])) {
+    grid-template-columns: minmax(0, 1fr) repeat(5, 44px);
   }
   .graph-panel__canvas :deep(.graph-toolbar__activity) {
-    grid-column: 1 / span 2;
+    grid-column: 1;
     grid-row: 1;
     justify-content: center;
+    height: 44px;
+    padding: 0 2px;
+    line-height: 1.15;
   }
   .graph-panel__canvas :deep(.graph-toolbar > .icon-button) {
     grid-row: 1;
     justify-self: center;
+    width: 44px;
+    height: 44px;
   }
   .graph-panel__canvas :deep(.graph-toolbar__count) {
     grid-column: 1 / -1;
@@ -5309,25 +5377,13 @@ onBeforeUnmount(() => {
     display: none;
   }
   .run-notices {
-    top: 116px;
+    top: 136px;
     width: calc(100% - 16px);
   }
-  .run-summary .live-indicator {
-    margin-left: 0;
-  }
-  .gate-dialog article {
-    grid-template-columns: 1fr;
-  }
-  .run-canvas-summary {
-    top: 136px;
-    left: 8px;
-    width: min(320px, calc(100% - 16px));
-    padding: 6px 8px;
-  }
-  .run-workspace-toolbar {
-    top: 8px;
-    left: 8px;
-    transform: none;
+}
+@container run-workspace (max-width: 380px) {
+  .graph-panel__canvas :deep(.graph-toolbar__activity svg) {
+    display: none;
   }
 }
 </style>

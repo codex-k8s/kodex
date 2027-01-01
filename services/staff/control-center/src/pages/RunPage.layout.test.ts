@@ -26,14 +26,29 @@ describe("RunPage layout при открытом ходе работы", () => {
     expect(480 + 134).toBeGreaterThan(383 - 108 - 62);
   });
 
-  it("разводит центральные действия и toolbar графа на средней ширине", () => {
-    const medium = source.match(
-      /@media \(min-width: 761px\) and \(max-width: 1100px\) \{([\s\S]*?)\n\}/,
+  it("выбирает сводку по ширине графа с учётом боковой панели", () => {
+    expect(source).toMatch(
+      /\.run-page-body \{[^}]*container-name: run-workspace/,
+    );
+    expect(source).toMatch(/\.run-workspace-statistics \{[^}]*display: none/);
+    const compact = source.match(
+      /@container run-workspace \(max-width: 1100px\) \{([\s\S]*?)\n\}/,
     )?.[1];
-    expect(medium).toContain(".run-workspace-toolbar {");
-    expect(medium).toContain("top: 84px");
-    // Верхняя graph-панель заканчивается на72px, следующий ряд имеет запас12px.
-    expect(84 - (14 + 58)).toBe(12);
+    expect(compact).toMatch(/\.run-canvas-summary \{[^}]*display: none/);
+    expect(compact).toMatch(
+      /\.run-workspace-toolbar \{[^}]*left: 8px;[^}]*transform: none/,
+    );
+    expect(compact).toMatch(
+      /\.run-workspace-statistics \{[^}]*display: inline-flex/,
+    );
+    const wide = source.match(
+      /@container run-workspace \(width > 1100px\) \{([\s\S]*?)\n\}/,
+    )?.[1];
+    expect(wide).toMatch(
+      /\.run-workspace-toolbar:not\(:has\(\.run-toolbar-action--attention\)\) \{[^}]*display: none/,
+    );
+    expect(source).toContain('@click="statisticsOpen = true"');
+    expect(source).toContain('@close="statisticsOpen = false"');
   });
 
   it("переносит мобильный доступ к помощнику в toolbar без нижнего резерва списка", () => {

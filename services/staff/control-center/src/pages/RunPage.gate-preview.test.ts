@@ -26,6 +26,7 @@ async function renderGate(
     locale?: "ru" | "en";
     cancelSummary?: string;
     validation?: string;
+    statistics?: boolean;
   } = {},
 ): Promise<string> {
   vi.stubGlobal("window", {
@@ -66,8 +67,8 @@ async function renderGate(
     nextActions: [],
     createdAt: "2026-10-25T00:00:00Z",
     usage: {
-      totalTokens: 0,
-      inputTokens: 0,
+      totalTokens: options.statistics ? 731 : 0,
+      inputTokens: options.statistics ? 731 : 0,
       outputTokens: 0,
       cachedInputTokens: 0,
       cacheWriteInputTokens: 0,
@@ -142,6 +143,9 @@ async function renderGate(
     ...RunPage,
     setup(props: unknown, context: SetupContext) {
       const state = original.setup(props, context);
+      if (options.statistics) {
+        (state.statisticsOpen as Ref<boolean>).value = true;
+      }
       if (chat) {
         (state.logicalChat as Ref<unknown>).value = {
           work: {
@@ -157,6 +161,7 @@ async function renderGate(
         };
         return state;
       }
+      if (options.statistics) return state;
       (state.gateDialogOpen as Ref<boolean>).value = true;
       const gate = platform.gates.gat_preview;
       if (options.validation) {
@@ -189,6 +194,40 @@ async function renderGate(
     );
   return renderToString(app);
 }
+
+it.each([
+  ["ru", "Статистика токенов", "Полнота расхода неизвестна"],
+  ["en", "Token statistics", "Usage completeness is unknown"],
+] as const)(
+  "открывает статистику отдельно от ожидающего решения (%s)",
+  async (locale, title, quality) => {
+    const html = await renderGate(undefined, undefined, undefined, false, {
+      locale,
+      statistics: true,
+    });
+    const button = html.match(
+      /<button[^>]*run-workspace-statistics[^>]*>/,
+    )?.[0];
+    expect(button).toContain(`aria-label="${title}"`);
+    expect(button).toContain('aria-haspopup="dialog"');
+    expect(button).toContain('aria-expanded="true"');
+    expect(html).toMatch(/class="run-toolbar-count"[^>]*>1<\/span>/);
+    expect(html.match(/role="dialog"/g)).toHaveLength(1);
+    const dialog = html.split('role="dialog"')[1];
+    expect(dialog).toContain(`>${title}</h2>`);
+    expect(dialog).toContain(quality);
+    expect(dialog).toContain(">731</dd>");
+    expect(html).not.toContain('class="gate-dialog"');
+  },
+);
+
+it("не переносит статистику графа в полноэкранный чат", async () => {
+  const html = await renderGate(undefined, undefined, undefined, true, {
+    statistics: true,
+  });
+  expect(html).not.toContain("run-workspace-statistics");
+  expect(html).not.toContain("Статистика токенов");
+});
 
 it("ведёт из чата к конкретной открытой редакции в Решениях", async () => {
   const html = await renderGate(
