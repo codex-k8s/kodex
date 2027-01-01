@@ -109,6 +109,8 @@ describe("закрытая локализация failed результата", 
     "RUNTIME_CONFIGURATION_STALE",
     "RUNTIME_PROVIDER_UNAVAILABLE",
     "RUNTIME_WORKLOAD_EXITED",
+    "RUNTIME_WORKSPACE_INVALID",
+    "RUNTIME_RESULT_INVALID",
   ])("локализует только точный FAILED %s", (code) => {
     expect(assistantFailureMessageKey(code, "FAILED")).toBe(
       `serverMessages.${code}`,

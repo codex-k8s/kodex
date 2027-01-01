@@ -12,9 +12,9 @@ import (
 	"testing"
 )
 
-// controlPlaneMessagePattern extracts literal i18n markers with uppercase/digit/underscore IDs from source bytes for catalog coverage checks; it is not a Go/SQL parser or runtime translation resolver.
-// controlPlaneMessagePattern извлекает literal i18n markers с uppercase, digit и underscore IDs из source bytes для проверки catalog coverage; это не Go и SQL parser и не runtime translation resolver.
-var controlPlaneMessagePattern = regexp.MustCompile(`i18n:([A-Z][A-Z0-9_]*)`)
+// runtimeMessagePattern extracts literal i18n markers with uppercase/digit/underscore IDs from source bytes for catalog coverage checks; it is not a Go/SQL parser or runtime translation resolver.
+// runtimeMessagePattern извлекает literal i18n markers с uppercase, digit и underscore IDs из source bytes для проверки catalog coverage; это не Go и SQL parser и не runtime translation resolver.
+var runtimeMessagePattern = regexp.MustCompile(`i18n:([A-Z][A-Z0-9_]*)`)
 
 // TestCatalogContainsTheSameResolvedMessagesForEveryLocale compares sorted catalog key lists and requires each key to resolve to nonblank non-ID text in both embedded locales. It checks resource coverage, not translation quality or every interpolation path.
 // TestCatalogContainsTheSameResolvedMessagesForEveryLocale сравнивает отсортированные catalog key lists и требует разрешения каждого key в непустой отличный от ID текст обоих встроенных locales. Проверяется resource coverage, а не качество перевода и каждый interpolation path.
@@ -40,8 +40,8 @@ func TestCatalogContainsTheSameResolvedMessagesForEveryLocale(t *testing.T) {
 	}
 }
 
-// TestCatalogContainsEveryStaticControlPlaneMessage locates the repository from the test file, scans control-plane Go/SQL source bytes for literal markers and reports sorted IDs absent from the embedded English catalog. It does not run SQL, interpret dynamic IDs or read runtime credentials.
-// TestCatalogContainsEveryStaticControlPlaneMessage находит repository относительно test file, сканирует control-plane Go и SQL source bytes на literal markers и сообщает отсортированные IDs, отсутствующие во встроенном English catalog. SQL не исполняется, dynamic IDs не интерпретируются и runtime credentials не читаются.
+// TestCatalogContainsEveryStaticControlPlaneMessage covers literal markers from both the runtime producer and the control plane that relays them. Dynamic IDs require separate tests.
+// TestCatalogContainsEveryStaticControlPlaneMessage проверяет явные ключи сообщений исполнителя и передающего их сервиса управления. Динамические ключи проверяются отдельно.
 func TestCatalogContainsEveryStaticControlPlaneMessage(t *testing.T) {
 	t.Parallel()
 
@@ -50,37 +50,39 @@ func TestCatalogContainsEveryStaticControlPlaneMessage(t *testing.T) {
 		t.Fatal("resolve user text test path")
 	}
 	root := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "../../../../../"))
-	controlPlaneRoot := filepath.Join(root, "services/internal/control-plane")
-	available := stringSet(catalogKeys(t, "messages/problems.en.yaml"))
-	used := map[string]struct{}{}
-	err := filepath.WalkDir(controlPlaneRoot, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() || filepath.Ext(path) != ".go" && filepath.Ext(path) != ".sql" {
+	for _, source := range []string{"services/internal/control-plane", "services/jobs/agent-runner"} {
+		area := filepath.Join(root, source)
+		available := stringSet(catalogKeys(t, "messages/problems.en.yaml"))
+		used := map[string]struct{}{}
+		err := filepath.WalkDir(area, func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() || filepath.Ext(path) != ".go" && filepath.Ext(path) != ".sql" {
+				return nil
+			}
+			raw, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return readErr
+			}
+			for _, match := range runtimeMessagePattern.FindAllSubmatch(raw, -1) {
+				used[string(match[1])] = struct{}{}
+			}
 			return nil
+		})
+		if err != nil {
+			t.Fatalf("scan %s user text identifiers: %v", source, err)
 		}
-		raw, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return readErr
+		missing := make([]string, 0)
+		for messageID := range used {
+			if _, ok := available[messageID]; !ok {
+				missing = append(missing, messageID)
+			}
 		}
-		for _, match := range controlPlaneMessagePattern.FindAllSubmatch(raw, -1) {
-			used[string(match[1])] = struct{}{}
+		sort.Strings(missing)
+		if len(missing) > 0 {
+			t.Fatalf("%s messages are absent from the owner locale catalog: %v", source, missing)
 		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("scan control-plane user text identifiers: %v", err)
-	}
-	missing := make([]string, 0)
-	for messageID := range used {
-		if _, ok := available[messageID]; !ok {
-			missing = append(missing, messageID)
-		}
-	}
-	sort.Strings(missing)
-	if len(missing) > 0 {
-		t.Fatalf("control-plane messages are absent from the owner locale catalog: %v", missing)
 	}
 }
 

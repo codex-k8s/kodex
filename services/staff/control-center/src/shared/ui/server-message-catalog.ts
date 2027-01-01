@@ -215,6 +215,14 @@ export const serverTokenTranslations = {
     "Возобновление обработки ожидающих сообщений",
     "Resuming pending messages",
   ],
+  RUNTIME_WORKSPACE_INVALID: [
+    "Не удалось подготовить или проверить рабочую папку. Перед повтором проверьте, какие изменения сохранились.",
+    "Could not prepare or verify the workspace. Check which changes were saved before retrying.",
+  ],
+  RUNTIME_RESULT_INVALID: [
+    "Не удалось подтвердить результат работы. Перед повтором проверьте, какие действия уже выполнены.",
+    "Could not verify the result. Check which actions have already completed before retrying.",
+  ],
   RUNTIME_WORKLOAD_EXITED: [
     "Исполнитель завершил работу с ошибкой. Перед повтором проверьте, какие действия уже выполнены.",
     "The worker exited with an error. Check which actions have already completed before retrying.",

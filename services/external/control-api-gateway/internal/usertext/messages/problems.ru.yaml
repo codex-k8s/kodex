@@ -226,6 +226,26 @@ RUNTIME_INTERRUPTED:
   other: Исполнение прервано. Перед продолжением проверьте результаты уже выполненных действий.
 RUNTIME_UNAVAILABLE:
   other: Среда выполнения агента временно недоступна
+PROVIDER_AUTHENTICATION_REQUIRED:
+  other: Для продолжения нужно подключить аккаунт модели.
+PROVIDER_OVERLOADED:
+  other: Модель временно перегружена. Повторите запрос позже.
+PROVIDER_POLICY_DENIED:
+  other: Запрос отклонён политикой провайдера. Проверьте настройки доступа.
+PROVIDER_RESULT_UNKNOWN:
+  other: Не удалось получить подтверждённый ответ модели. Начните новый ход.
+PROVIDER_RESULT_UNVERIFIABLE:
+  other: Не удалось подтвердить ответ модели. Начните новый ход.
+PROVIDER_USAGE_LIMIT_EXCEEDED:
+  other: Достигнут лимит использования модели. Проверьте квоту аккаунта.
+RUNTIME_ARTIFACT_INVALID:
+  other: Не удалось проверить или сохранить файлы рабочего каталога
+RUNTIME_CONFIGURATION_STALE:
+  other: Настройки запуска изменились. Начните новый ход.
+RUNTIME_RESULT_INVALID:
+  other: Не удалось подтвердить результат работы. Перед повтором проверьте, какие действия уже выполнены.
+RUNTIME_WORKSPACE_INVALID:
+  other: Не удалось подготовить или проверить рабочую папку. Перед повтором проверьте, какие изменения сохранились.
 RUNTIME_WORKLOAD_EXITED:
   other: Исполнитель завершил работу с ошибкой. Перед повтором проверьте, какие действия уже выполнены.
 RUNTIME_ENVIRONMENT_EVICTED:
