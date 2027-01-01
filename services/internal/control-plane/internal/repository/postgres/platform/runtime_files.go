@@ -31,18 +31,12 @@ var (
 	// capability не превращается в успешное чтение пустого каталога.
 	//go:embed sql/runtime_files_read_catalog.sql
 	queryRuntimeFilesReadCatalog string
-	// queryRuntimeFilesSearch reads ordered eligible file descriptors for the exact catalog/purpose
-	// with literal case-insensitive filename search, after-ref cursor and bounded page limit.
-	// queryRuntimeFilesSearch читает упорядоченные допустимые file descriptors точного catalog/purpose
-	// с буквальным поиском имени без учёта регистра, after-ref cursor и ограничением страницы.
+	// queryRuntimeFilesSearch returns a total and a bounded page from a single evaluation of
+	// current visibility. A NULL entry reference carries the total alone on an empty page.
+	// queryRuntimeFilesSearch получает общее число и страницу за одну проверку текущей
+	// видимости. На пустой странице NULL вместо ссылки обозначает строку только со счётчиком.
 	//go:embed sql/runtime_files_search.sql
 	queryRuntimeFilesSearch string
-	// queryRuntimeFilesCount counts the same eligible catalog/purpose/name-filter entries used by
-	// search without applying pagination.
-	// queryRuntimeFilesCount считает те же допустимые entries по catalog/purpose/name filter, что и
-	// поиск, без применения пагинации.
-	//go:embed sql/runtime_files_count.sql
-	queryRuntimeFilesCount string
 	// queryRuntimeFilesMetadata joins exact visible entry and artifact-history/content pins before
 	// returning descriptor and object receipt metadata for the requested revision/digest.
 	// queryRuntimeFilesMetadata связывает точные visible entry и artifact-history/content pins до
@@ -185,26 +179,11 @@ func (repository *Repository) listExecutionFiles(ctx context.Context, principal 
 		if err != nil {
 			return result, 0, err
 		}
-		args := pgx.StrictNamedArgs{"catalog_id": read.id, "purpose": execution.Purpose, "query": search}
-		if err := tx.QueryRow(ctx, queryRuntimeFilesCount, args).Scan(&result.Total); err != nil {
-			return result, 0, assistantLockedReadError(err, errs.ErrUnavailable)
-		}
 		limit := boundedPage(page)
-		args["after_ref"], args["page_limit"] = after, limit+1
-		rows, err := tx.Query(ctx, queryRuntimeFilesSearch, args)
-		if err != nil {
-			return result, 0, assistantLockedReadError(err, errs.ErrUnavailable)
-		}
-		for rows.Next() {
-			var file entity.ExecutionFileDescriptor
-			if err := rows.Scan(executionFileDestinations(&file)...); err != nil {
-				rows.Close()
-				return result, 0, assistantLockedReadError(err, errs.ErrUnavailable)
-			}
-			result.Items = append(result.Items, file)
-		}
-		err = rows.Err()
-		rows.Close()
+		args := pgx.StrictNamedArgs{"catalog_id": read.id, "purpose": execution.Purpose, "query": search, "after_ref": after, "page_limit": limit + 1}
+		err = withWorkflowEvidenceGenericPlan(ctx, tx, func() error {
+			return readVisibleFilePage(ctx, tx, args, &result)
+		})
 		if err != nil {
 			return result, 0, assistantLockedReadError(err, errs.ErrUnavailable)
 		}
@@ -214,6 +193,39 @@ func (repository *Repository) listExecutionFiles(ctx context.Context, principal 
 		}
 		return result, len(result.Items), nil
 	})
+}
+
+// readVisibleFilePage scans the current total and at most one extra descriptor.
+// A left join returns only the total when no rows remain after the cursor.
+// Close rows before restoring the transaction's planning mode.
+// readVisibleFilePage читает текущее общее число и не более одного дополнительного
+// описания файла. Если за курсором нет записей, левое соединение даёт только
+// счётчик. До восстановления режима планирования набор строк закрывается.
+func readVisibleFilePage(ctx context.Context, tx pgx.Tx, args pgx.StrictNamedArgs, result *entity.ExecutionFilePage) error {
+	rows, err := tx.Query(ctx, queryRuntimeFilesSearch, args)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var file entity.ExecutionFileDescriptor
+		fields := executionFileDestinations(&file)
+		values := rows.RawValues()
+		if len(values) != 1+len(fields) {
+			return errs.ErrUnavailable
+		}
+		empty := values[1] == nil
+		if empty {
+			clear(fields)
+		}
+		if err := rows.Scan(append([]any{&result.Total}, fields...)...); err != nil {
+			return err
+		}
+		if !empty {
+			result.Items = append(result.Items, file)
+		}
+	}
+	return rows.Err()
 }
 
 // executionFileContent keeps a public file descriptor beside its exact object key, optional
