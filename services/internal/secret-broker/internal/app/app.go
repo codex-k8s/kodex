@@ -4,7 +4,6 @@ package app
 
 import (
 	"context"
-	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -34,6 +33,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -420,8 +421,22 @@ func routeProtectedUnary(protected grpc.UnaryServerInterceptor) grpc.UnaryServer
 			secretbrokerv1.RuntimeCredentialProjectionService_CheckRuntimeCredentialProjectionReadiness_FullMethodName,
 			sttv1.TranscriptionCredentialProjectionService_ProjectTranscriptionCredential_FullMethodName:
 			return protected(ctx, request, info, handler)
-		default:
+		case secretbrokerv1.SecretBrokerService_CreateSecret_FullMethodName,
+			secretbrokerv1.SecretBrokerService_RotateSecret_FullMethodName,
+			secretbrokerv1.SecretBrokerService_RevealSecret_FullMethodName,
+			secretbrokerv1.SecretBrokerService_RevokeSecret_FullMethodName,
+			secretbrokerv1.SecretBrokerService_CheckReadiness_FullMethodName:
+			client, ok := peer.FromContext(ctx)
+			if !ok || client == nil {
+				return nil, status.Error(codes.Unauthenticated, "broker client certificate required")
+			}
+			transport, ok := client.AuthInfo.(credentials.TLSInfo)
+			if !ok || brokerClientIdentity(transport.State) != defaultControlAPIClientSPIFFEID {
+				return nil, status.Error(codes.PermissionDenied, "broker gateway identity required")
+			}
 			return handler(ctx, request)
+		default:
+			return nil, status.Error(codes.PermissionDenied, "unregistered broker method")
 		}
 	}
 }
@@ -550,17 +565,28 @@ func serverTLS(config Config) (*tls.Config, error) {
 		MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
 		Certificates: []tls.Certificate{certificate}, ClientCAs: pool, ClientAuth: tls.RequireAndVerifyClientCert,
 		VerifyConnection: func(state tls.ConnectionState) error {
-			if len(state.VerifiedChains) == 0 || len(state.VerifiedChains[0]) == 0 {
-				return errors.New("secret broker client certificate is unverified")
+			switch brokerClientIdentity(state) {
+			case defaultControlAPIClientSPIFFEID, defaultControlPlaneClientSPIFFEID,
+				defaultRuntimeClientSPIFFEID, defaultSTTClientSPIFFEID, integrationGatewaySPIFFEID:
+				return nil
+			default:
+				return errors.New("secret broker client identity is invalid")
 			}
-			for _, identity := range state.VerifiedChains[0][0].URIs {
-				for _, expected := range config.ExpectedClientSPIFFEIDs {
-					if subtle.ConstantTimeCompare([]byte(identity.String()), []byte(expected)) == 1 {
-						return nil
-					}
-				}
-			}
-			return errors.New("secret broker client identity is invalid")
 		},
 	}, nil
+}
+
+// brokerClientIdentity reads the sole URI from the verified leaf. An ambiguous certificate
+// cannot represent a caller even when one of its URIs belongs to a known workload.
+// brokerClientIdentity читает единственный URI проверенного конечного сертификата.
+// Неоднозначный сертификат отклоняется, даже если один из URI принадлежит известной службе.
+func brokerClientIdentity(state tls.ConnectionState) string {
+	if len(state.VerifiedChains) == 0 || len(state.VerifiedChains[0]) == 0 {
+		return ""
+	}
+	leaf := state.VerifiedChains[0][0]
+	if leaf == nil || len(leaf.URIs) != 1 || leaf.URIs[0] == nil {
+		return ""
+	}
+	return leaf.URIs[0].String()
 }

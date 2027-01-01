@@ -3,9 +3,7 @@ package app
 import (
 	"errors"
 	"net"
-	"net/url"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/caarlos0/env/v11"
@@ -42,6 +40,9 @@ const (
 	// defaultSTTClientSPIFFEID обозначает STT workload на общей certificate boundary без выдачи произвольных
 	// credential-read rights.
 	defaultSTTClientSPIFFEID = "spiffe://kodex.local/ns/kodex-system/sa/stt-tts-service"
+	// integrationGatewaySPIFFEID admits the authenticated transport for managed operations only.
+	// integrationGatewaySPIFFEID допускает транспорт шлюза интеграций только для управляемых операций.
+	integrationGatewaySPIFFEID = "spiffe://kodex.local/ns/kodex-system/sa/integration-gateway"
 	// defaultProviderEgressProxy pins the provider transport's internal managed proxy for both HTTP_PROXY and
 	// HTTPS_PROXY; the HTTP scheme describes the proxy hop, not a plaintext provider fallback.
 	// defaultProviderEgressProxy закрепляет внутренний управляемый proxy provider transport для HTTP_PROXY и
@@ -80,7 +81,6 @@ type Config struct {
 	ServerCertificateFile           string        `env:"SECRET_BROKER_SERVER_CERTIFICATE_FILE"`
 	ServerPrivateKeyFile            string        `env:"SECRET_BROKER_SERVER_PRIVATE_KEY_FILE"`
 	ClientCAFile                    string        `env:"SECRET_BROKER_CLIENT_CA_FILE"`
-	ExpectedClientSPIFFEIDs         []string      `env:"SECRET_BROKER_EXPECTED_CLIENT_SPIFFE_IDS" envSeparator:","`
 	ControlPlaneTarget              string        `env:"SECRET_BROKER_CONTROL_PLANE_TARGET"`
 	ControlPlaneTLSServerName       string        `env:"SECRET_BROKER_CONTROL_PLANE_TLS_SERVER_NAME"`
 	ControlPlaneCAFile              string        `env:"SECRET_BROKER_CONTROL_PLANE_CA_FILE"`
@@ -110,14 +110,10 @@ func loadConfig() (Config, error) {
 	config := Config{
 		RuntimeNamespace: "kodex-runtime", GRPCListen: ":8443", TechnicalListen: ":9090",
 		DraftNamespace: "kodex-secret-drafts", DraftKeyGuardName: "secret-broker-draft-key-guard",
-		DraftKeyringFile:      "/var/run/secrets/kodex/secret-broker/draft-keyring/keyring.json",
-		ServerCertificateFile: "/var/run/secrets/kodex/secret-broker/server/tls.crt",
-		ServerPrivateKeyFile:  "/var/run/secrets/kodex/secret-broker/server/tls.key",
-		ClientCAFile:          "/var/run/config/kodex/secret-broker/client/ca.pem",
-		ExpectedClientSPIFFEIDs: []string{
-			defaultControlAPIClientSPIFFEID, defaultControlPlaneClientSPIFFEID,
-			defaultRuntimeClientSPIFFEID, defaultSTTClientSPIFFEID,
-		},
+		DraftKeyringFile:            "/var/run/secrets/kodex/secret-broker/draft-keyring/keyring.json",
+		ServerCertificateFile:       "/var/run/secrets/kodex/secret-broker/server/tls.crt",
+		ServerPrivateKeyFile:        "/var/run/secrets/kodex/secret-broker/server/tls.key",
+		ClientCAFile:                "/var/run/config/kodex/secret-broker/client/ca.pem",
 		ControlPlaneTarget:          defaultControlPlaneTarget,
 		ControlPlaneTLSServerName:   defaultControlPlaneTLSServerName,
 		ControlPlaneCAFile:          "/var/run/config/kodex/secret-broker/control-plane/ca.pem",
@@ -137,11 +133,11 @@ func loadConfig() (Config, error) {
 	return config, config.validate()
 }
 
-// validate restricts deployment/profile, exact namespaces/owner route/proxy/identity set, claimant syntax,
-// durations and sizes, then checks listen/path/URI shapes. Absolute paths are not opened or
+// validate restricts deployment/profile, exact namespaces/owner route/proxy, claimant syntax,
+// durations and sizes, then checks listen/path shapes. Absolute paths are not opened or
 // permission-checked and SplitHostPort alone is not port-range validation.
-// validate ограничивает deployment/profile, exact namespaces/owner route/proxy/identity set, claimant
-// syntax, durations и sizes, затем проверяет listen/path/URI shapes. Absolute paths не открываются и их
+// validate ограничивает deployment/profile, exact namespaces/owner route/proxy, claimant
+// syntax, durations и sizes, затем проверяет listen/path shapes. Absolute paths не открываются и их
 // права не проверяются, один SplitHostPort не проверяет port range.
 func (config Config) validate() error {
 	if err := config.validateKubernetesIdentityUpload(); err != nil {
@@ -177,11 +173,7 @@ func (config Config) validate() error {
 	}
 	if config.ProviderDeviceAuthTTL < time.Minute || config.ProviderDeviceAuthTTL > time.Hour ||
 		config.ProviderHTTPSProxy != defaultProviderEgressProxy || config.ProviderHTTPProxy != defaultProviderEgressProxy ||
-		config.AuthorityVerifierUID == 0 || config.AuthorityVerifierGID == 0 || len(config.ExpectedClientSPIFFEIDs) != 4 ||
-		!slices.Contains(config.ExpectedClientSPIFFEIDs, defaultControlAPIClientSPIFFEID) ||
-		!slices.Contains(config.ExpectedClientSPIFFEIDs, defaultControlPlaneClientSPIFFEID) ||
-		!slices.Contains(config.ExpectedClientSPIFFEIDs, defaultRuntimeClientSPIFFEID) ||
-		!slices.Contains(config.ExpectedClientSPIFFEIDs, defaultSTTClientSPIFFEID) {
+		config.AuthorityVerifierUID == 0 || config.AuthorityVerifierGID == 0 {
 		return errors.New("secret broker provider credential configuration is invalid")
 	}
 	for _, path := range []string{config.ServerCertificateFile, config.ServerPrivateKeyFile, config.ClientCAFile,
@@ -189,12 +181,6 @@ func (config Config) validate() error {
 		config.ProviderAuthorizationRoot, config.AuthorityVerifierSocket, config.DraftKeyringFile} {
 		if !filepath.IsAbs(path) {
 			return errors.New("secret broker file path is invalid")
-		}
-	}
-	for _, rawIdentity := range config.ExpectedClientSPIFFEIDs {
-		identity, err := url.Parse(rawIdentity)
-		if err != nil || identity.Scheme != "spiffe" || identity.Host == "" || identity.Path == "" || identity.RawQuery != "" || identity.Fragment != "" {
-			return errors.New("secret broker client identity is invalid")
 		}
 	}
 	return nil

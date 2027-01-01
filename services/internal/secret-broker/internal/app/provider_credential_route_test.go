@@ -70,7 +70,11 @@ func TestRouteProtectedUnaryProtectsExactServices(t *testing.T) {
 			t.Errorf("protected method %q bypassed authorization verifier", method)
 		}
 	}
-	result, err := interceptor(context.Background(), nil, &grpc.UnaryServerInfo{
+	ctx, err := brokerClientHandshake(t, "control-api-gateway")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{
 		FullMethod: secretbrokerv1.SecretBrokerService_CheckReadiness_FullMethodName,
 	}, handler)
 	if err != nil || result != "handler" || protectedCalls != len(protectedMethods) || handlerCalls != 1 {
