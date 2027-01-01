@@ -100,6 +100,7 @@ import {
 import {
   presentRuntimeText,
   runtimeProgressKey,
+  workflowReviewLabels,
 } from "@/features/runs/runtime-text";
 import {
   indexVisibleRunSessionOwnership,
@@ -292,7 +293,14 @@ const presentedGraph = computed(() =>
           role:
             safeRuntimeText(node.role) ??
             translator.t(`runs.nodeTypes.${node.type}`),
-          inputSummary: safeRuntimeText(node.inputSummary),
+          inputSummary: safeRuntimeText(
+            run.value?.target.type === "WORKFLOW" &&
+              node.type === "AGENT_EXECUTION"
+              ? workflowReviewLabels(node.inputSummary, (key) =>
+                  translator.t(key),
+                )
+              : node.inputSummary,
+          ),
           progressSummary:
             node.state === "FAILED" && isImageFailureCode(node.safeErrorCode)
               ? serverMessage(`i18n:${node.safeErrorCode}`)

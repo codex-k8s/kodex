@@ -6,6 +6,7 @@ import {
   preparationProgressKey,
   runtimeProgressKey,
   runNodeProgressFallbackKey,
+  workflowReviewLabels,
 } from "@/features/runs/runtime-text";
 
 const identity = (value: string): string => value;
@@ -31,6 +32,36 @@ describe("сводка узла без progressSummary", () => {
 });
 
 describe("presentRuntimeText", () => {
+  it("сохраняет условия рецензирования этапа без внутренних кодов и ссылок", () => {
+    const format = (text: string) =>
+      presentRuntimeText(
+        workflowReviewLabels(text, (key) =>
+          key === "workflowResults.passed"
+            ? "Проверка пройдена"
+            : "Нужны изменения",
+        ),
+        identity,
+      );
+    expect(
+      format("Без пояснения вердикт CHANGES_REQUIRED. С пояснением — `PASS`."),
+    ).toBe(
+      "Без пояснения вердикт Нужны изменения. С пояснением — Проверка пройдена.",
+    );
+    expect(
+      format("Вердикт CHANGES_REQUIRED (run_fixture001) RUNTIME_INTERRUPTED."),
+    ).toBe("Вердикт Нужны изменения.");
+    for (const text of [
+      "Unit tests PASS",
+      "https://example.test/CHANGES_REQUIRED",
+      "service:CHANGES_REQUIRED",
+      "i18n:`CHANGES_REQUIRED`",
+      "TASK_CHANGES_REQUIRED",
+    ]) {
+      expect(workflowReviewLabels(text, () => "перевод")).toBe(text);
+    }
+    expect(format("NOT_PASS i18n:CHANGES_REQUIRED")).toBeUndefined();
+    expect(format('{"verdict":"CHANGES_REQUIRED"}')).toBeUndefined();
+  });
   it("убирает осиротевшие скобки в сводке, сохраняя формулы и вызовы функций", () => {
     const echo = (s: string) => s;
     expect(

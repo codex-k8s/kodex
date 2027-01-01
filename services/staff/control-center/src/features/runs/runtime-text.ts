@@ -104,6 +104,31 @@ export function runtimeProgressKey(
   }
 }
 
+// Задание проверки может прямо задавать допустимые вердикты. Переводим их
+// до удаления служебных кодов и только в сводке задания этапа.
+export function workflowReviewLabels(
+  value: string | undefined,
+  translate: (key: string) => string,
+): string | undefined {
+  if (!value) return value;
+  const verdicts =
+    /(?<![^\s(«“])(`?)(CHANGES_REQUIRED|PASS)\1(?=$|[\s),.!?;»”])/g;
+  // Самостоятельный PASS встречается и в отчётах о тестах.
+  if (
+    !Array.from(value.matchAll(verdicts)).some(
+      (m) => m[2] === "CHANGES_REQUIRED",
+    )
+  )
+    return value;
+  return value.replace(verdicts, (_, _quote: string, verdict: string) =>
+    translate(
+      verdict === "PASS"
+        ? "workflowResults.passed"
+        : "workflowResults.changesRequired",
+    ),
+  );
+}
+
 export function presentRuntimeText(
   value: string | undefined,
   serverMessage: (value: string) => string,
