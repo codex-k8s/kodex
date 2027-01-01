@@ -884,6 +884,16 @@ onBeforeUnmount(() => {
                 :number="index + 1"
                 :name="step.name"
                 :agent-title="selectedAgent(step.agentRef ?? '')?.title"
+                :dependency-plan="
+                  serverMode
+                    ? {
+                        dependsOn: step.dependsOn,
+                        earlier: form.steps
+                          .slice(0, index)
+                          .map((prior) => prior.ref),
+                      }
+                    : undefined
+                "
                 :parallel="step.parallel"
                 :parallel-group="step.parallelGroup"
                 :human-gate="step.humanGate"
@@ -957,7 +967,7 @@ onBeforeUnmount(() => {
                       :disabled-reason="$t('promptContext.saveStage')"
                     />
                   </div>
-                  <label class="check-field"
+                  <label v-if="!serverMode" class="check-field"
                     ><input
                       v-model="step.parallel"
                       :id="stepControlName(index, 'parallel')"
@@ -1013,7 +1023,7 @@ onBeforeUnmount(() => {
                   <details class="field--wide step-advanced">
                     <summary>{{ $t("common.advanced") }}</summary>
                     <div class="form-grid advanced-grid">
-                      <label v-if="step.parallel" class="field"
+                      <label v-if="!serverMode && step.parallel" class="field"
                         ><span>{{ $t("workflows.parallelGroup") }}</span
                         ><input
                           v-model.number="step.parallelGroup"

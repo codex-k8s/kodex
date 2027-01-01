@@ -1,16 +1,35 @@
 <script setup lang="ts">
-import { ref, watch, nextTick } from "vue";
+import { computed, ref, watch, nextTick } from "vue";
 const props = defineProps<{
   open: boolean;
   number: number;
   name: string;
   agentTitle?: string;
+  dependencyPlan?: { dependsOn: unknown; earlier: (string | undefined)[] };
   parallel: boolean;
   parallelGroup?: string | number;
   humanGate: boolean;
   needsAttention: boolean;
 }>();
 const emit = defineEmits<{ toggle: [event: Event] }>();
+const predecessors = computed(() => {
+  const { dependsOn, earlier } = props.dependencyPlan ?? {};
+  if (!earlier || !Array.isArray(dependsOn)) return null;
+  const numbers = earlier.flatMap((key, index) =>
+    key && dependsOn.includes(key) ? [index + 1] : [],
+  );
+  if (
+    new Set(dependsOn).size !== dependsOn.length ||
+    numbers.length !== dependsOn.length ||
+    dependsOn.some(
+      (key) =>
+        typeof key !== "string" ||
+        earlier.indexOf(key) !== earlier.lastIndexOf(key),
+    )
+  )
+    return null;
+  return numbers;
+});
 const element = ref<HTMLDetailsElement>();
 watch(
   () => props.open,
@@ -35,7 +54,23 @@ watch(
         <span>{{ agentTitle ?? $t("workflows.stepAgentNotSelected") }}</span>
       </span>
       <span class="workflow-step-disclosure__tags">
-        <span
+        <template v-if="dependencyPlan">
+          <span v-if="!predecessors" class="field-error">{{
+            $t("workflowResults.checkDependencies")
+          }}</span>
+          <span v-else-if="!predecessors.length">{{
+            $t("workflowResults.independentStage")
+          }}</span>
+          <span v-else>{{
+            $t(
+              predecessors.length === 1
+                ? "workflowResults.afterOne"
+                : "workflowResults.afterMany",
+              { numbers: predecessors.join(", ") },
+            )
+          }}</span>
+        </template>
+        <span v-else
           >{{ $t(parallel ? "workflows.parallel" : "workflows.sequential")
           }}<template v-if="parallel"> · {{ parallelGroup }}</template></span
         >

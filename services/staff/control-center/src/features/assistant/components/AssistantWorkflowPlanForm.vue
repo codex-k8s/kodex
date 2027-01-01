@@ -883,6 +883,16 @@ watch(
           :number="index + 1"
           :name="text(step.name)"
           :agent-title="stepAgentTitle(step.agentRef)"
+          :dependency-plan="
+            serverMode
+              ? {
+                  dependsOn: step.dependsOn,
+                  earlier: (steps ?? [])
+                    .slice(0, index)
+                    .map((prior) => text(prior.key)),
+                }
+              : undefined
+          "
           :parallel="step.parallel === true"
           :parallel-group="
             typeof step.parallelGroup === 'string' ||
@@ -958,7 +968,7 @@ watch(
               />
             </div>
             <div class="assistant-workflow-form__advanced">
-              <label class="check-field"
+              <label v-if="!serverMode" class="check-field"
                 ><input
                   :checked="step.parallel === true"
                   :id="stepName(index, 'parallel')"
@@ -1044,7 +1054,7 @@ watch(
             <details>
               <summary>{{ $t("common.advanced") }}</summary>
               <div class="assistant-workflow-form__advanced">
-                <label class="field"
+                <label v-if="!serverMode" class="field"
                   ><span>{{ $t("workflows.parallelGroup") }}</span
                   ><input
                     :value="step.parallelGroup ?? 0"
