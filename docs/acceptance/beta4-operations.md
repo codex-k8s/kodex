@@ -60,7 +60,8 @@ PASS в столбце «Контракт» не подтверждает под
 Проверены отказ при несовпадении селектора, отказ при запрете
 записи и восстановление предложения по ключу эффекта. При сверке
 изменённый заголовок сохраняет неопределённость. Транспорт Git отдельно
-проверен на локальном HTTPS-сервере. Живой GitHub не использовался.
+проверен на локальном HTTPS-сервере. Отдельная проверка чтения через GitHub
+на стенде приведена в таблице.
 
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -113,7 +114,7 @@ PASS в столбце «Контракт» не подтверждает под
 | `github.pull_request.comment.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.pull_request.comment.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.pull_request.ready` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
-| `github.git.fetch` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Тесты Git](beta4-git-boundary.md) |
+| `github.git.fetch` | READ | PASS | PASS | NOT RUN | NOT RUN | [Тесты Git](beta4-git-boundary.md) · [Стенд](beta4-github.md#чтение-ветки-github-1-января) |
 | `github.git.push` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Тесты Git](beta4-git-boundary.md) |
 | `github.git.propose` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Тесты Git](beta4-git-boundary.md) |
 
