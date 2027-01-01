@@ -64,29 +64,7 @@ func TestAutomationFilesComponent(t *testing.T) {
 	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Files", Language: "ru"}).Project
 	agent := createLifecycleAgent(t, ctx, svc, owner, project.Ref, "producer", "Исполнитель")
 	enabled := execute(command.ChangeAgentCapability, owner, "enable", &agent.Version, command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true}).Agent
-	s, tx := openComponentScopeTransaction(t, ctx, r, owner)
-	defer tx.Rollback(ctx)
-	s.authorityProjectID = mustProjectID(ctx, tx, s.organizationID, project.Ref)
-	receiver, err := r.changeReceiver(ctx, tx, s, command.Command{Kind: command.CreateAutomationReceiver}, command.AutomationInput{
-		Receiver: &entity.AutomationReceiver{Name: "Example", Origin: "https://receiver.example.test", Path: "/hook", AuthScheme: "HMAC_SHA256"},
-		Signing:  &entity.IntegrationCredentialRevision{Ref: "receiver-fixture"}})
-	if err != nil {
-		t.Fatal("receiver", err)
-	}
-	target := automation.Target{Key: "files", Kind: "WEBHOOK", ConnectionRef: receiver.Ref, ConnectionVersion: receiver.Version, Files: []automation.File{{Path: "reports", Mode: "LINK", Required: true}, {Path: "small.md", Mode: "INLINE", Required: true}}}
-	def := automation.Definition{Name: "Files", MaxConcurrent: 1, MaxAttempts: 1, Source: automation.Source{Kind: "RUN_FINISHED", TargetType: "AGENT", TargetRef: enabled.Ref, TargetVersion: enabled.Version, Outcomes: []string{"SUCCEEDED"}},
-		Routing: automation.Routing{Mode: "FIRST", Branches: []automation.Branch{{Key: target.Key}}}, Targets: []automation.Target{target}}
-	rule, err := r.newAutomationRule(ctx, tx, s, &def)
-	if err != nil {
-		t.Fatal("draft", err)
-	}
-	_, err = r.changeRule(ctx, tx, s, command.Command{Kind: command.PublishAutomationRule, Mutation: value.Mutation{ExpectedVersion: &rule.Version}}, command.AutomationInput{RuleRef: rule.Ref})
-	if err != nil {
-		t.Fatal("publication", err)
-	}
-	if err = tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
+	target, s := publishFileRule(t, ctx, r, owner, project.Ref, entity.RunTarget{Type: "AGENT", Ref: enabled.Ref, Version: enabled.Version}, []automation.File{{Path: "reports", Mode: "LINK", Required: true}, {Path: "small.md", Mode: "INLINE", Required: true}})
 	run := execute(command.LaunchRun, owner, "start", nil, command.LaunchRunInput{ProjectRef: project.Ref, Task: "Produce public results", Target: entity.RunTarget{Type: "AGENT", Ref: enabled.Ref}}).Run
 	lease := execute(command.ClaimExecution, worker, "claim", nil, command.LeaseInput{WorkloadInstance: "automation-files", Limit: 1}).RuntimeItems[0]
 	body := bytes.Repeat([]byte("report. "), 65540)
@@ -95,7 +73,7 @@ func TestAutomationFilesComponent(t *testing.T) {
 	files := []completionFileFixture{report, workflowCaptureProgressArtifact("small.md", []byte("tiny")), workflowCaptureProgressArtifact("hidden.md", []byte("private"))}
 	execute(command.CompleteExecution, worker, "complete", nil, withCompletionFiles(command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease),
 		LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: "done"}, files))
-	tx, err = pool.Begin(ctx)
+	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +202,7 @@ func TestAutomationFilesComponent(t *testing.T) {
 	if _, _, err = r.prepareAutomationFiles(ctx, tx, s, project.Ref, run.Ref, "delivery_2", target, []byte("{}")); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatal("quarantined version admitted", err)
 	}
-	if err = writeAutomation(ctx, tx, automationToggleReceiver, s.organizationID, s.authorityProjectID, receiver.Ref, false, receiver.Version); err != nil {
+	if err = writeAutomation(ctx, tx, automationToggleReceiver, s.organizationID, s.authorityProjectID, target.ConnectionRef, false, target.ConnectionVersion); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -279,5 +257,113 @@ func assertWorkflowDelivery(t *testing.T, ctx context.Context, r *Repository, ow
 	}
 	if set, err := r.automationAttachmentSet(ctx, tx, s, project, run, local); err != nil || set == "" {
 		t.Fatal("workflow result not available to the next task", err)
+	}
+}
+
+// publishFileRule registers a real result subscriber in the isolated project before a terminal transition.
+// publishFileRule создаёт настоящую подписку на итог в изолированном проекте до завершения запуска.
+func publishFileRule(t *testing.T, ctx context.Context, r *Repository, owner value.Principal, project string, source entity.RunTarget, files []automation.File) (automation.Target, scope) {
+	t.Helper()
+	s, tx := openComponentScopeTransaction(t, ctx, r, owner)
+	defer tx.Rollback(ctx)
+	s.authorityProjectID = mustProjectID(ctx, tx, s.organizationID, project)
+	receiver, err := r.changeReceiver(ctx, tx, s, command.Command{Kind: command.CreateAutomationReceiver}, command.AutomationInput{
+		Receiver: &entity.AutomationReceiver{Name: "Example", Origin: "https://receiver.example.test", Path: "/hook", AuthScheme: "HMAC_SHA256"},
+		Signing:  &entity.IntegrationCredentialRevision{Ref: "receiver-fixture"}})
+	if err != nil {
+		t.Fatal("receiver", err)
+	}
+	target := automation.Target{Key: "files", Kind: "WEBHOOK", ConnectionRef: receiver.Ref, ConnectionVersion: receiver.Version, Files: files}
+	def := automation.Definition{Name: "Files", MaxConcurrent: 1, MaxAttempts: 1, Source: automation.Source{Kind: "RUN_FINISHED", TargetType: source.Type, TargetRef: source.Ref, TargetVersion: source.Version, Outcomes: []string{"SUCCEEDED", "FAILED", "CANCELLED"}},
+		Routing: automation.Routing{Mode: "FIRST", Branches: []automation.Branch{{Key: target.Key}}}, Targets: []automation.Target{target}}
+	rule, err := r.newAutomationRule(ctx, tx, s, &def)
+	if err != nil {
+		t.Fatal("draft", err)
+	}
+	_, err = r.changeRule(ctx, tx, s, command.Command{Kind: command.PublishAutomationRule, Mutation: value.Mutation{ExpectedVersion: &rule.Version}}, command.AutomationInput{RuleRef: rule.Ref})
+	if err != nil {
+		t.Fatal("publication", err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return target, s
+}
+
+// testAutomationOutcome counts completion events and checks the exact root version without mutating state.
+// testAutomationOutcome считает итоговые события и сверяет точную версию корня без изменения данных.
+//
+//go:embed testdata/sql/automation_files__outcome.sql
+var testAutomationOutcome string
+
+// TestAutomationGateOutcomeComponent verifies that owner rejection, cancellation and approval each
+// capture just their actual terminal version, even with parallel gates and a repeated decision.
+// TestAutomationGateOutcomeComponent проверяет, что отказ, отмена и одобрение фиксируют только
+// свою терминальную версию, в том числе при параллельных согласованиях и повторе решения.
+func TestAutomationGateOutcomeComponent(t *testing.T) {
+	for _, tc := range []struct{ decision, state string }{{"REJECT", "FAILED"}, {"CANCEL", "CANCELLED"}, {"APPROVE", "SUCCEEDED"}} {
+		t.Run(tc.decision, func(t *testing.T) {
+			f := newWorkflowGateRegression(t, false, true)
+			run, err := f.service.GetRun(f.ctx, f.owner, f.runRef)
+			if err != nil {
+				t.Fatal(err)
+			}
+			workflow, err := f.service.GetWorkflow(f.ctx, f.owner, run.Target.Ref)
+			if err != nil || workflow.Published == nil {
+				t.Fatal("missing published workflow", err)
+			}
+			run.Target.Version = int64(workflow.Published.VersionNumber)
+			target, current := publishFileRule(t, f.ctx, f.repository, f.owner, f.projectRef, run.Target, []automation.File{{Path: "a.md", Mode: "INLINE", Required: true}})
+			leases := f.claims("gate-files")
+			if len(leases) != 2 {
+				t.Fatal("missing parallel approvals")
+			}
+			for _, lease := range leases {
+				file := "a.md"
+				if stringMap(lease, "agentRef") == f.agents["b"] {
+					file = "b.md"
+				}
+				f.complete("complete-"+file, lease, file, true)
+			}
+			waiting, err := f.service.GetRun(f.ctx, f.owner, f.runRef)
+			if err != nil || len(waiting.GateRefs) != 2 || waiting.State != "WAITING_HUMAN" {
+				t.Fatal("expected both result gates", err)
+			}
+			check := func(expected int, wantFile bool) {
+				t.Helper()
+				var count int
+				var aligned bool
+				if e := f.pool.QueryRow(f.ctx, testAutomationOutcome, f.runRef).Scan(&count, &aligned); e != nil || count != expected || aligned != (expected == 1) {
+					t.Fatalf("unexpected workflow event count=%d matches=%t error=%v", count, aligned, e)
+				}
+				tx, e := f.pool.Begin(f.ctx)
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer tx.Rollback(f.ctx)
+				_, _, e = f.repository.prepareAutomationFiles(f.ctx, tx, current, f.projectRef, f.runRef, "delivery_1", target, []byte("{}"))
+				if wantFile && e != nil || !wantFile && !errors.Is(e, errs.ErrNotFound) {
+					t.Fatalf("workflow artifact availability mismatch, expected=%t error=%v", wantFile, e)
+				}
+			}
+			check(0, false)
+			for i, ref := range waiting.GateRefs {
+				gate, e := f.service.GetOwnerGate(f.ctx, f.owner, ref)
+				if e != nil {
+					t.Fatal(e)
+				}
+				decision := "APPROVE"
+				if i == 1 {
+					decision = tc.decision
+				}
+				for range 2 {
+					f.execute(command.ResolveOwnerGate, "resolve-"+ref, &gate.Version, command.GateResolutionInput{GateRef: ref, Decision: decision})
+				}
+				check(i, i == 1 && decision == "APPROVE")
+			}
+			if got := f.read().state; got != tc.state {
+				t.Fatalf("unexpected state %s", got)
+			}
+		})
 	}
 }

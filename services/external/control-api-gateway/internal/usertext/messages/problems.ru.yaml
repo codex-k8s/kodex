@@ -640,6 +640,10 @@ INTEGRATION_ACTION_OUTCOME_UNKNOWN:
   other: Результат действия интеграции неизвестен
 RUNTIME_INPUT_INVALID:
   other: Входные данные исполнения недопустимы
+RUNTIME_MATERIALIZATION_FAILED:
+  other: Не удалось подготовить среду для этого шага. Проверьте состояние запуска и покажите администратору подробности ошибки.
+WORKFLOW_REJECTED:
+  other: Результат этапа отклонён. Решение и комментарий доступны в истории процесса.
 WORKFLOW_STEPS_UNFULFILLED:
   other: Процесс не выполнил все запланированные этапы
 INTEGRATION_INVOCATION_COMPLETED:
@@ -1084,6 +1088,10 @@ PERMISSION_PROMPT_FULL_VIEW_NAME:
   other: Просмотр полных промптов
 PERMISSION_PROMPT_FULL_VIEW_DESCRIPTION:
   other: Чтение полностью материализованных промптов назначенных запусков
+PERMISSION_RUN_RETRY_NAME:
+  other: Повторять ход координатора
+PERMISSION_RUN_RETRY_DESCRIPTION:
+  other: Возобновлять остановленный процесс с выбранного хода координатора после сверки прошлых действий.
 PERMISSION_RUN_CANCEL_NAME:
   other: Отмена запусков
 PERMISSION_RUN_CANCEL_DESCRIPTION:

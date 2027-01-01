@@ -34,25 +34,20 @@ func (repository *Repository) resolveServerWorkflowResultGateTx(ctx context.Cont
 	}
 	if integrationID == "" {
 		switch payload.Decision {
-		case "REJECT", "CANCEL":
+		case "REJECT":
+			// The first terminal transition seals the event and closes its parent action.
+			// Первый конечный переход закрепляет событие и закрывает родительскую ветку.
+			failed := claimableExecution{rootRunID: root.ID, projectID: root.ProjectID, nodeID: predecessorID}
+			if err := repository.failRuntimeGraph(ctx, tx, current, input, failed, "WORKFLOW_REJECTED", "i18n:OWNER_GATE_RESOLVED"); err != nil {
+				return commandOutcome{}, true, err
+			}
+		case "CANCEL":
 			nested := input
 			nested.Kind = command.CancelRun
 			nested.Payload = command.RunCommandInput{RunRef: root.Ref}
 			nested.Mutation.ExpectedVersion = &root.VersionNumber
 			if _, err := repository.changeRun(ctx, tx, current, nested); err != nil {
 				return commandOutcome{}, true, err
-			}
-			if payload.Decision == "REJECT" {
-				if _, err := tx.Exec(ctx, queryRuntimeCompleteexecutionFailRootRun, root.ID, "i18n:OWNER_GATE_RESOLVED", "WORKFLOW_REJECTED", ""); err != nil {
-					return commandOutcome{}, true, errs.ErrUnavailable
-				}
-				var ignored string
-				if tx.QueryRow(ctx, queryCommandsResolvegateUpdateRootNodeState, root.ID, "FAILED").Scan(&ignored) != nil {
-					return commandOutcome{}, true, errs.ErrUnavailable
-				}
-				if _, err := tx.Exec(ctx, queryWorkflowDispatchFinishTurn, pgx.StrictNamedArgs{"organization_id": current.organizationID, "root_run_id": root.ID, "state": "FAILED"}); err != nil {
-					return commandOutcome{}, true, errs.ErrUnavailable
-				}
 			}
 			if err := repository.enqueueTerminalInteractionDeliveries(ctx, tx, current, root.ProjectID, root.ID); err != nil {
 				return commandOutcome{}, true, err

@@ -61,6 +61,8 @@ describe("Closed server message keys", () => {
   );
 
   it.each([
+    ["ru", "WORKFLOW_REJECTED", "Результат этапа отклонён"],
+    ["en", "WORKFLOW_REJECTED", "The step result was rejected"],
     ["ru", "RUNTIME_WORKLOAD_EXITED", "Исполнитель завершил работу с ошибкой"],
     ["en", "RUNTIME_WORKLOAD_EXITED", "The worker exited with an error"],
     ["ru", "RUNTIME_INTERRUPTED", "Исполнение прервано"],

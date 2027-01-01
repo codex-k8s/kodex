@@ -470,6 +470,10 @@ export const serverTokenTranslations = {
     "Процесс завершился до выполнения всех этапов",
     "Workflow ended before all steps were executed",
   ],
+  WORKFLOW_REJECTED: [
+    "Результат этапа отклонён. Решение и комментарий доступны в истории процесса.",
+    "The step result was rejected. See the workflow history for the decision and comments.",
+  ],
   WORKFLOW_STEPS_UNFULFILLED: [
     "Процесс не выполнил все запланированные этапы",
     "Workflow did not execute every planned step",

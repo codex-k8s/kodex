@@ -640,6 +640,10 @@ INTEGRATION_ACTION_OUTCOME_UNKNOWN:
   other: Integration action outcome is unknown
 RUNTIME_INPUT_INVALID:
   other: Runtime input is invalid
+RUNTIME_MATERIALIZATION_FAILED:
+  other: The environment for this step could not be prepared. Check the run status and share the error details with an administrator.
+WORKFLOW_REJECTED:
+  other: The step result was rejected. See the workflow history for the decision and comments.
 WORKFLOW_STEPS_UNFULFILLED:
   other: Workflow did not execute every planned step
 INTEGRATION_INVOCATION_COMPLETED:
@@ -1084,6 +1088,10 @@ PERMISSION_PROMPT_FULL_VIEW_NAME:
   other: View full prompts
 PERMISSION_PROMPT_FULL_VIEW_DESCRIPTION:
   other: Read fully materialized prompts for assigned runs
+PERMISSION_RUN_RETRY_NAME:
+  other: Retry a coordinator turn
+PERMISSION_RUN_RETRY_DESCRIPTION:
+  other: Resume a failed workflow from the selected coordinator turn after reviewing prior actions.
 PERMISSION_RUN_CANCEL_NAME:
   other: Cancel runs
 PERMISSION_RUN_CANCEL_DESCRIPTION:
