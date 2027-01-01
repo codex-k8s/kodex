@@ -155,6 +155,7 @@ async function mount(view?: string) {
   await router.isReady();
   let state!: {
     artifactList: ComputedRef<Artifact[]>;
+    progressArtifacts: ComputedRef<Artifact[]>;
     run: ComputedRef<Run | undefined>;
     graph: ComputedRef<RunGraph | undefined>;
     hasAuthoritativeSnapshot: ComputedRef<boolean>;
@@ -200,6 +201,45 @@ async function mount(view?: string) {
 }
 
 describe("Восстановление точного Run route", () => {
+  it("перепроверяет файл этапа после замены объекта событием с той же версией", async () => {
+    const snapshot = workspace();
+    snapshot.run.artifactRefs = ["art_balance"];
+    api.getRunGraph.mockResolvedValue({
+      data: snapshot,
+      response: new Response(null, { status: 200 }),
+    });
+    const file = {
+      ref: "art_balance",
+      projectRef,
+      runRef,
+      version: 1,
+      currentRevisionRef: "rev_result",
+      digest: "same",
+      nextActions: ["DOWNLOAD"],
+    } as Artifact;
+    api.getArtifact.mockImplementation(() => ({
+      data: { ...file },
+      response: new Response(null, { status: 200 }),
+    }));
+    const { platform, state } = await mount();
+    await vi.waitFor(() =>
+      expect(state.progressArtifacts.value).toHaveLength(1),
+    );
+    api.getArtifact.mockClear();
+    platform.artifacts[file.ref] = { ...file };
+    await nextTick();
+    await vi.waitFor(() =>
+      expect(state.progressArtifacts.value).toHaveLength(1),
+    );
+    expect(api.getArtifact).toHaveBeenCalledTimes(1);
+    api.getArtifact.mockResolvedValue({
+      error: { status: 403, code: "FORBIDDEN", retryable: false },
+      response: new Response(null, { status: 403 }),
+    });
+    platform.artifacts[file.ref] = { ...file };
+    await vi.waitFor(() => expect(api.getArtifact).toHaveBeenCalledTimes(2));
+    expect(state.progressArtifacts.value).toHaveLength(0);
+  });
   it("перепроверяет права на файлы при неизменном запуске и дожидается долгого чтения", async () => {
     const view = "view_current";
     const snapshot = workspace();

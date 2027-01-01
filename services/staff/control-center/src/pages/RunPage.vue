@@ -3223,7 +3223,12 @@ watch(
   () =>
     `${run.value?.ref ?? ""}:${[...artifactRefs.value].join(",")}:${
       !supportReadOnly &&
-      [...artifactRefs.value].some((ref) => !platform.artifacts[ref])
+      // Обзор и события могут заменить объект с той же версией. Подтверждение
+      // доступа привязано к объекту, который прочитан по точной ссылке.
+      [...artifactRefs.value].some((ref) => {
+        const cached = platform.artifacts[ref];
+        return !cached || !hydratedArtifacts.has(cached);
+      })
         ? "missing"
         : "ready"
     }`,
