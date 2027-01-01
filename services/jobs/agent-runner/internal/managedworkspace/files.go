@@ -267,10 +267,10 @@ func (store *fileStore) parent(base int, relative string, remaining int64) (*os.
 	if err != nil {
 		return nil, "", errFiles
 	}
-	for _, name := range parts[:len(parts)-1] {
+	for i, name := range parts[:len(parts)-1] {
 		next, e := store.openDirectory(fd, name)
 		if e != nil {
-			if remaining < 1 {
+			if !errors.Is(e, errMissing) || remaining < int64(len(parts)-1-i) {
 				unix.Close(fd)
 				return nil, "", errFiles
 			}
@@ -418,9 +418,13 @@ func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File,
 	if relative == "" {
 		return "", errFiles
 	}
-	files, _, err := store.totalUsage(ctx, int(lock.Fd()))
+	files, used, err := store.totalUsage(ctx, int(lock.Fd()))
 	if err != nil {
 		return "", err
+	}
+	policy := store.input.WorkspacePolicy
+	if files >= policy.MaximumFileCount || source.SizeBytes < 0 || source.SizeBytes > policy.MaximumWritableBytes-used {
+		return "", errFiles
 	}
 	remaining := int64(0)
 	if expected == "ABSENT" {
@@ -469,7 +473,9 @@ func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File,
 			return "", errFiles
 		}
 	}
-	if files+additional > store.input.WorkspacePolicy.MaximumFileCount || bytes-oldBytes+source.SizeBytes > store.input.WorkspacePolicy.MaximumWritableBytes {
+	// The old inode survives until rename. Only the result limit uses the final net change.
+	// Старый файл существует до переименования. Только лимит результатов учитывает итоговую разницу.
+	if files >= policy.MaximumFileCount || source.SizeBytes > policy.MaximumWritableBytes-bytes {
 		return "", errFiles
 	}
 	random := make([]byte, 16)
@@ -582,6 +588,15 @@ func (store *fileStore) totalUsage(ctx context.Context, root int) (files, bytes 
 // workspaceUsage optionally counts user results separately from workspace folders and temporary data.
 // workspaceUsage при необходимости считает результаты отдельно от каталогов и временных данных рабочей области.
 func (store *fileStore) workspaceUsage(ctx context.Context, root int, staged *outboxUsage) (files, bytes int64, resultErr error) {
+	receipt := store.meter.Current()
+	if store.meter != nil && receipt == nil {
+		return 0, 0, errFiles
+	}
+	var err error
+	bytes, files, err = workspacefs.ServiceUsageUnderLock(ctx, store.root, root, store.input.WorkspacePolicy)
+	if err != nil {
+		return 0, 0, errFiles
+	}
 	for _, name := range []string{"work", "outbox"} {
 		directory, err := store.openBaseUnderLock(root, name)
 		if err != nil {
@@ -591,18 +606,27 @@ func (store *fileStore) workspaceUsage(ctx context.Context, root int, staged *ou
 		if name == "outbox" {
 			results = staged
 		}
-		if receipt := store.meter.Current(); name == "work" && receipt != nil {
+		if name == "work" && receipt != nil {
+			var info unix.Stat_t
+			if receipt.Binding != store.input.InputDigest || unix.Fstat(int(directory.Fd()), &info) != nil ||
+				receipt.Device != uint64(info.Dev) || receipt.Inode != info.Ino {
+				directory.Close()
+				return 0, 0, errFiles
+			}
 			var roots workspacefs.PrivateRoots
 			err = store.measureUsage(ctx, int(directory.Fd()), &files, &bytes, nil, true, &roots, receipt)
-			if err == nil && (store.meter.Current() != receipt || roots.Merge(receipt, store.input.WorkspacePolicy, 0, 0, &files, nil, &bytes) != nil) {
+			if err == nil && roots.Merge(receipt, store.input.WorkspacePolicy, 0, 0, &files, nil, &bytes) != nil {
 				err = errFiles
 			}
 		} else {
 			err = store.usage(ctx, int(directory.Fd()), &files, &bytes, results, true)
 		}
-		directory.Close()
+		closeErr := directory.Close()
 		if err != nil {
 			return 0, 0, err
+		}
+		if closeErr != nil || ctx.Err() != nil || store.meter.Current() != receipt {
+			return 0, 0, errFiles
 		}
 	}
 	return files, bytes, nil

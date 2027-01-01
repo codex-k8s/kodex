@@ -318,13 +318,47 @@ func WritableUsageUnderLock(ctx context.Context, root string, policy runtimecont
 // writableUsageFor объединяет видимый расход с подтверждёнными данными заданного исполнителя.
 // Только локальные тесты используют подставные идентификаторы для двух обходов.
 func writableUsageFor(ctx context.Context, root string, policy runtimecontract.RuntimeWorkspacePolicy, writer, group uint32) (int64, int64, int64, error) {
+	return walkUsage(ctx, root, policy, writer, group, false)
+}
+
+// ServiceUsageUnderLock counts the writable remainder for an owner already holding the
+// workspace lock and measuring work and outbox by descriptor. Their roots are excluded too.
+// ServiceUsageUnderLock считает оставшиеся доступные для записи пути под уже взятой
+// блокировкой. Вызывающий код отдельно проверяет work и outbox, включая их корни, по дескрипторам.
+func ServiceUsageUnderLock(ctx context.Context, root string, locked int, policy runtimecontract.RuntimeWorkspacePolicy) (int64, int64, error) {
+	var pinned unix.Stat_t
+	matches := func() bool {
+		var current unix.Stat_t
+		return unix.Lstat(root, &current) == nil && current.Dev == pinned.Dev && current.Ino == pinned.Ino
+	}
+	if unix.Fstat(locked, &pinned) != nil || pinned.Mode&unix.S_IFMT != unix.S_IFDIR || !matches() {
+		return 0, 0, &Denial{Reason: runtimecontract.RuntimeWorkspacePathOutsideWorkspace}
+	}
+	bytes, _, entries, err := walkUsage(ctx, root, policy, 0, 0, true)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !matches() {
+		return 0, 0, &Denial{Reason: runtimecontract.RuntimeWorkspacePathOutsideWorkspace}
+	}
+	return bytes, entries, nil
+}
+
+// walkUsage applies the same path rules to the complete walk and the service-only portion.
+// Only the complete walk merges hidden subtrees. Managed callers merge them under the same lock.
+// walkUsage применяет одинаковые правила путей к полному обходу и служебной части.
+// Закрытые поддеревья учитывает полный обход либо вызывающий код под той же блокировкой.
+func walkUsage(ctx context.Context, root string, policy runtimecontract.RuntimeWorkspacePolicy, writer, group uint32, serviceOnly bool) (int64, int64, int64, error) {
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root || policy.Validate() != nil {
 		return 0, 0, 0, &Denial{Reason: runtimecontract.RuntimeWorkspacePathOutsideWorkspace}
 	}
 	var bytes, files, entries, visibleEntries, visibleBytes int64
 	var roots PrivateRoots
-	receipt := CurrentPrivateUsage(ctx)
-	foundWork := false
+	var receipt *PrivateUsage
+	if !serviceOnly {
+		receipt = CurrentPrivateUsage(ctx)
+	}
+	foundWork, foundOutbox := false, false
 	err := filepath.WalkDir(root, func(localPath string, entry fs.DirEntry, walkErr error) error {
 		if ctx != nil && ctx.Err() != nil {
 			return &Denial{Reason: runtimecontract.RuntimeWorkspaceIOError}
@@ -367,6 +401,16 @@ func writableUsageFor(ctx context.Context, root string, policy runtimecontract.R
 		if access == runtimecontract.RuntimeWorkspaceReadOnly && entry.IsDir() {
 			return filepath.SkipDir
 		}
+		if serviceOnly && entry.IsDir() {
+			switch relative {
+			case "work":
+				foundWork = true
+				return filepath.SkipDir
+			case ".kodex/outbox":
+				foundOutbox = true
+				return filepath.SkipDir
+			}
+		}
 		entries++
 		if entries > policy.MaximumFileCount {
 			return &Denial{Reason: runtimecontract.RuntimeWorkspaceQuotaExceeded}
@@ -406,7 +450,7 @@ func writableUsageFor(ctx context.Context, root string, policy runtimecontract.R
 		}
 		return nil
 	})
-	if err == nil && receipt != nil && !foundWork {
+	if err == nil && (receipt != nil && !foundWork || serviceOnly && (!foundWork || !foundOutbox)) {
 		return 0, 0, 0, &Denial{Reason: runtimecontract.RuntimeWorkspacePathOutsideWorkspace}
 	}
 	if err == nil {

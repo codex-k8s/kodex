@@ -58,7 +58,7 @@ func (handler *Handler) gitCheckHead(ctx context.Context, g gitRequest) error {
 // exact remote refs, protected branches and fast-forward before making any change.
 // gitBundle экспортирует только коммиты после базы. Владелец отдельно проверяет пакет,
 // точные удалённые ссылки, защиту веток и прямую перемотку до изменения.
-func (handler *Handler) gitBundle(ctx context.Context, g gitRequest) ([]byte, error) {
+func (handler *Handler) gitBundle(ctx context.Context, g gitRequest) (bundle []byte, resultErr error) {
 	lock, base, _, err := handler.store.lock(ctx, g.Directory)
 	if err != nil {
 		return nil, errGit
@@ -77,8 +77,24 @@ func (handler *Handler) gitBundle(ctx context.Context, g gitRequest) ([]byte, er
 	}
 	temp := ".git-export-" + rand.Text()
 	fd := int(base.Fd())
-	defer unix.Unlinkat(fd, temp, 0)
+	count, _, err := handler.store.totalUsage(ctx, int(lock.Fd()))
+	if err != nil || count >= handler.store.input.WorkspacePolicy.MaximumFileCount {
+		return nil, errGit
+	}
+	defer func() {
+		if err := unix.Unlinkat(fd, temp, 0); err != nil && (resultErr == nil || !errors.Is(err, unix.ENOENT)) {
+			clear(bundle)
+			bundle = nil
+			handler.closed.Store(true)
+			if resultErr == nil {
+				resultErr = errGit
+			}
+		}
+	}()
 	if _, err := handler.localGit(ctx, g.Directory, "bundle", "create", "../"+temp, "refs/heads/"+g.Branch, "^"+g.Base); err != nil {
+		return nil, errGit
+	}
+	if _, _, err := handler.store.totalUsage(ctx, int(lock.Fd())); err != nil {
 		return nil, errGit
 	}
 	raw, err := handler.store.readBounded(fd, temp, gittransfer.MaximumBytes)

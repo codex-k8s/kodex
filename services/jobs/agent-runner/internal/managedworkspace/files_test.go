@@ -118,7 +118,7 @@ func TestFilesRejectPathAliasesLinksAndSpecialEntries(t *testing.T) {
 func TestFileQuotasApplyBeforeNewDirectories(t *testing.T) {
 	store := fileStoreFixture(t)
 	ctx := context.Background()
-	policy, err := runtimecontract.RuntimeWorkspacePolicyWithLimits(&runtimecontract.RuntimeWorkspaceLimits{MaxBytes: 4, MaxFiles: 3})
+	policy, err := runtimecontract.RuntimeWorkspacePolicyWithLimits(&runtimecontract.RuntimeWorkspaceLimits{MaxBytes: 4, MaxFiles: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
