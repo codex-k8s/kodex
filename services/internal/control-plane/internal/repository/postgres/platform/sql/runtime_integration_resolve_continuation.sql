@@ -53,6 +53,13 @@ WHERE invocation.id=@invocation_id::uuid
   AND node.state='SUCCEEDED'
   AND node.finished_at IS NOT NULL
   AND (invocation.updated_at>node.finished_at OR invocation.operation='github.repository.bundle.publish'
+    OR (invocation.operation IN ('github.git.push','github.git.propose','gitlab.git.push','gitlab.git.propose')
+      AND invocation.approval_policy='HUMAN_EACH_EFFECT' AND gate.scope_kind='PROJECT'
+      AND root.target_type='WORKFLOW' AND node.workflow_business_attempt BETWEEN 1 AND 4
+      AND run.workflow_version_id=root.workflow_version_id AND EXISTS (
+        SELECT 1 FROM control_plane.workflow_versions version
+        WHERE version.id=root.workflow_version_id AND version.organization_id=root.organization_id
+          AND version.spec->>'ExecutionMode'='SERVER_DAG_V1'))
     OR (@ordinary_gate_join AND root.id=run.id AND root.workflow_version_id IS NULL
       AND run.target_type='AGENT' AND agent.system_key IS NULL AND gate.kubernetes_child_id IS NULL))
   AND root.state IN ('RUNNING','WAITING_HUMAN')

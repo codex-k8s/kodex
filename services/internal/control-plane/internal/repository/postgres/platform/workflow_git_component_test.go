@@ -19,13 +19,19 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
 
-// TestWorkflowGitComponent proves that a lost response yields a read-only claim and one
-// accepted proposal, using a published step, two approved effects and synthetic provider replies.
-// TestWorkflowGitComponent подтверждает выдачу только на чтение и приёмку одного предложения
-// при потере ответа на опубликованном этапе с двумя одобрениями и тестовыми ответами провайдера.
+// TestWorkflowGitComponent checks both approval orders and direct receipt submission after
+// a lost response, with one published step, read-only recovery and repeated gateway delivery.
+// TestWorkflowGitComponent проверяет оба порядка решения и прямую передачу квитанции после
+// потери ответа на опубликованном шаге со сверкой чтением и повторной доставкой от шлюза.
 func TestWorkflowGitComponent(t *testing.T) {
-	for _, provider := range []string{"github", "gitlab"} {
-		t.Run(provider, func(t *testing.T) {
+	for _, scenario := range []struct{ provider, timing string }{
+		{"github", "inline"}, {"gitlab", "inline"},
+		{"github", "early"}, {"gitlab", "early"},
+		{"github", "late"}, {"gitlab", "late"},
+		{"gitlab", "approved"}, {"gitlab", "rejected"},
+	} {
+		provider, timing := scenario.provider, scenario.timing
+		t.Run(provider+"/"+timing, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
 			defer cancel()
 			pool := newIsolatedAssistantComponentPool(t, ctx)
@@ -51,22 +57,36 @@ func TestWorkflowGitComponent(t *testing.T) {
 				cfg = map[string]any{"scope_kind": "PROJECT", "base_url": "https://git.example.invalid", "project_path": repo}
 				link = "https://git.example.invalid/" + repo + "/-/merge_requests/7"
 			}
-			conn := f.execute(command.CreateConnection, "git-connection", nil, command.ConnectionInput{DefinitionKey: provider, Name: "Git workspace", CredentialPolicy: policy, PublicConfiguration: cfg}).Connection
-			if _, err = pool.Exec(ctx, queryIntegrationGrantPolicyCredentialFixture, conn.Ref); err != nil {
-				t.Fatal("seed fixture credential metadata")
-			}
-			connection, err := service.GetIntegrationConnection(ctx, owner, conn.Ref)
-			if err != nil {
-				t.Fatal(err)
-			}
 			keys := []string{provider + ".git.push", provider + ".git.propose"}
-			for _, op := range keys {
-				connection = *f.execute(command.ChangeIntegrationGrant, "git-grant-"+op, &connection.Version, command.IntegrationGrantInput{ConnectionRef: conn.Ref, AgentRef: writer.Ref, CapabilityKey: op, ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: true}).Connection
+			fetch := provider + ".git.fetch"
+			grants, connections := map[string]string{}, map[string]string{}
+			connect := func(name string, operations ...string) {
+				conn := f.execute(command.CreateConnection, "git-connection-"+name, nil, command.ConnectionInput{DefinitionKey: provider, Name: "Git workspace " + name, CredentialPolicy: policy, PublicConfiguration: cfg}).Connection
+				if _, err = pool.Exec(ctx, queryIntegrationGrantPolicyCredentialFixture, conn.Ref); err != nil {
+					t.Fatal("seed fixture credential metadata")
+				}
+				connection, err := service.GetIntegrationConnection(ctx, owner, conn.Ref)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, op := range operations {
+					approval := "HUMAN_EACH_EFFECT"
+					if op == fetch {
+						approval = "NONE"
+					}
+					connections[op] = conn.Ref
+					connection = *f.execute(command.ChangeIntegrationGrant, "git-grant-"+op, &connection.Version, command.IntegrationGrantInput{ConnectionRef: conn.Ref, AgentRef: writer.Ref, CapabilityKey: op, ApprovalPolicy: approval, Enabled: true}).Connection
+				}
+				for _, grant := range connection.Grants {
+					grants[grant.CapabilityKey] = grant.Ref
+				}
 			}
-			connection = *f.execute(command.ChangeIntegrationGrant, "git-grant-fetch", &connection.Version, command.IntegrationGrantInput{ConnectionRef: conn.Ref, AgentRef: writer.Ref, CapabilityKey: provider + ".git.fetch", ApprovalPolicy: "NONE", Enabled: true}).Connection
-			grants := map[string]string{}
-			for _, grant := range connection.Grants {
-				grants[grant.CapabilityKey] = grant.Ref
+			if timing == "inline" {
+				connect("shared", fetch, keys[0], keys[1])
+			} else {
+				connect("fetch", fetch)
+				connect("push", keys[0])
+				connect("propose", keys[1])
 			}
 			step := entity.WorkflowStep{Key: "author", Position: 1, Name: "Предложение", AgentRef: writer.Ref, Instructions: "Опубликовать ветку и открыть предложение.", TimeoutSeconds: 120, RequiredCapabilityKeys: append(keys, provider+".git.fetch"), ResultRequirements: []entity.WorkflowResultRequirement{{Key: "pr", Kind: "PULL_REQUEST", Repository: repo}}}
 			draft := entity.WorkflowVersion{ExecutionMode: "SERVER_DAG_V1", Name: "Открыть предложение", Purpose: "Проверить публикацию изменения.", CoordinatorAgentRef: manager.Ref, Concurrency: 1, TimeoutSeconds: 240, ResultSchema: map[string]any{}, Steps: []entity.WorkflowStep{step}}
@@ -87,7 +107,7 @@ func TestWorkflowGitComponent(t *testing.T) {
 			} else {
 				readArgs["project_id"], readArgs["project_path"] = 17, repo
 			}
-			outgoing, err := service.ResolveIntegrationInvocation(ctx, worker, map[string]string{"run_ref": stringMap(lease, "runRef"), "node_ref": stringMap(lease, "nodeRef"), "connection_ref": conn.Ref, "capability_key": provider + ".git.fetch", "idempotency_key": "git-read"}, readArgs)
+			outgoing, err := service.ResolveIntegrationInvocation(ctx, worker, map[string]string{"run_ref": stringMap(lease, "runRef"), "node_ref": stringMap(lease, "nodeRef"), "connection_ref": connections[fetch], "capability_key": fetch, "idempotency_key": "git-read"}, readArgs)
 			if err != nil {
 				t.Fatal("resolve fetch", err)
 			}
@@ -155,7 +175,7 @@ func TestWorkflowGitComponent(t *testing.T) {
 					providerRef = provider + "-proposal:7"
 					summary = asJSON(map[string]any{"head_sha": head, "number": 7, "url": link})
 				}
-				request := map[string]string{"run_ref": stringMap(lease, "runRef"), "node_ref": stringMap(lease, "nodeRef"), "connection_ref": conn.Ref, "capability_key": op, "idempotency_key": "git-call-" + op}
+				request := map[string]string{"run_ref": stringMap(lease, "runRef"), "node_ref": stringMap(lease, "nodeRef"), "connection_ref": connections[op], "capability_key": op, "idempotency_key": "git-call-" + op}
 				inv, err := service.ResolveIntegrationInvocation(ctx, worker, request, args)
 				if err != nil {
 					t.Fatalf("resolve %s: %s", op, completionOutcomeClass(err))
@@ -164,7 +184,38 @@ func TestWorkflowGitComponent(t *testing.T) {
 				if err != nil {
 					t.Fatal("read approval", err)
 				}
+				wait := func() {
+					f.execute(command.CompleteExecution, "git-wait-"+op, nil, command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: "Ожидаю решения владельца."})
+				}
+				if timing == "late" {
+					wait()
+					if len(f.claims("git-await-"+op)) != 0 {
+						t.Fatal("continued before approval")
+					}
+				}
+				if timing == "rejected" {
+					f.execute(command.ResolveOwnerGate, "deny-"+op, &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "REJECT", Comment: "Не публиковать ветку."})
+					wait()
+					resumed := f.claims("git-denied-" + op)
+					if len(resumed) != 1 {
+						t.Fatalf("expected one rejection, got %d", len(resumed))
+					}
+					got := decodeIntegrationContinuationTask(t, stringMap(resumed[0], "task"))
+					if got.InvocationRef != stringMap(inv, "invocationRef") || got.OwnerDecision.GateRef != gate.Ref || got.OwnerDecision.Decision != "REJECT" || got.State != "REJECTED" || got.ReceiptRef != "" {
+						t.Fatal("wrong rejection outcome")
+					}
+					if work, err := service.ClaimIntegrationInvocations(ctx, gateway, "git-worker", 1); err != nil || len(work) != 0 {
+						t.Fatal("rejected action became executable")
+					}
+					return
+				}
 				f.execute(command.ResolveOwnerGate, "approve-"+op, &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"})
+				if timing == "approved" {
+					wait()
+					if len(f.claims("git-approved-"+op)) != 0 {
+						t.Fatal("continued without the gateway result")
+					}
+				}
 				ref := stringMap(inv, "invocationRef")
 				var effect, digest string
 				for attempt, mode := range []string{"EXECUTE", "RECOVER_READ_ONLY"} {
@@ -191,10 +242,36 @@ func TestWorkflowGitComponent(t *testing.T) {
 						completion.Success, completion.EffectKey, completion.InputDigest = true, effect, digest
 						completion.ProviderEffectRef, completion.ResultSummary, completion.ResponseDigest = providerRef, string(summary), workflowResultSHA(summary)
 					}
-					_, err = service.Execute(ctx, command.Command{Kind: command.CompleteIntegrationInvocation, Principal: gateway, Mutation: value.Mutation{IdempotencyKey: "git-complete-" + mode + "-" + op}, Payload: completion})
+					delivery := command.Command{Kind: command.CompleteIntegrationInvocation, Principal: gateway, Mutation: value.Mutation{IdempotencyKey: "git-complete-" + mode + "-" + op}, Payload: completion}
+					_, err = service.Execute(ctx, delivery)
 					if err != nil {
 						t.Fatalf("complete %s %s: %s", op, mode, completionOutcomeClass(err))
 					}
+					if _, err = service.Execute(ctx, delivery); err != nil {
+						t.Fatalf("redeliver %s %s: %s", op, mode, completionOutcomeClass(err))
+					}
+					if (timing == "late" || timing == "approved") && attempt == 0 && len(f.claims("git-unknown-"+op)) != 0 {
+						t.Fatal("continued before recovery")
+					}
+				}
+				if timing != "inline" {
+					if timing == "early" {
+						wait()
+					}
+					if snapshot := f.read(); len(snapshot.episodes) != 0 {
+						t.Fatalf("unexpected recovery episode for %s", op)
+					}
+					resumed := f.claims("git-resume-" + op)
+					if len(resumed) != 1 || stringMap(resumed[0], "nodeRef") == stringMap(lease, "nodeRef") {
+						t.Fatalf("expected one continuation for %s, got %d, state %s", op, len(resumed), f.read().state)
+					}
+					lease = resumed[0]
+					got := decodeIntegrationContinuationTask(t, stringMap(lease, "task"))
+					if got.InvocationRef != ref || got.OwnerDecision.GateRef != gate.Ref || got.OwnerDecision.Decision != "APPROVE" || got.State != "SUCCEEDED" || got.ReceiptRef == "" || got.ResultSummary != string(summary) {
+						t.Fatalf("wrong continuation for %s", op)
+					}
+					receipt = got.ReceiptRef
+					continue
 				}
 				state, err := service.GetIntegrationInvocation(ctx, worker, ref)
 				receipt = stringMap(state, "effectReceiptRef")
