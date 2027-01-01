@@ -166,6 +166,11 @@ func (adapter *Adapter) SendWorkflowDelivery(ctx context.Context, work *cp.Workf
 // workflowResponse limits Retry-After to one positive delta and treats ambiguous server failures as uncertain effects.
 // workflowResponse ограничивает Retry-After единственной положительной задержкой и сохраняет неопределённость при сбоях сервера.
 func workflowResponse(resp *http.Response) WorkflowDeliveryResult {
+	// A three-digit status such as 099 may parse but cannot form a valid owner receipt.
+	// Трёхзначный статус вроде 099 может пройти разбор, но недопустим в квитанции владельца.
+	if resp.StatusCode < 100 || resp.StatusCode > 999 {
+		return WorkflowDeliveryResult{Outcome: WorkflowUnknown}
+	}
 	result := WorkflowDeliveryResult{HTTPStatus: int32(resp.StatusCode)}
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:

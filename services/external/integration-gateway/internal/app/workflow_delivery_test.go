@@ -79,6 +79,8 @@ func TestWorkflowDeliveryLifecycle(t *testing.T) {
 		{"lost-ack", "claim/begin/send/observe/complete", 0, true},
 		{"stale-completion", "claim/begin/send/observe/complete", 0, true},
 		{"unknown", "claim/begin/send/observe/complete", 1, false},
+		{"rejected", "claim/begin/send/observe/complete", 1, false},
+		{"unavailable", "claim/begin/send/observe/complete", 1, false},
 		{"limited", "claim/begin/send/observe/complete", 1, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -124,6 +126,10 @@ func TestWorkflowDeliveryLifecycle(t *testing.T) {
 				o.accepted = false
 			case "unknown":
 				result = integration.WorkflowDeliveryResult{Outcome: integration.WorkflowUnknown}
+			case "rejected":
+				result = integration.WorkflowDeliveryResult{Outcome: "REJECTED", HTTPStatus: 307}
+			case "unavailable":
+				result = integration.WorkflowDeliveryResult{Outcome: integration.WorkflowUnknown, HTTPStatus: 503, RetryAfterSeconds: 86401}
 			case "limited":
 				result = integration.WorkflowDeliveryResult{Outcome: "RATE_LIMITED", HTTPStatus: 429, RetryAfterSeconds: 8}
 			}
