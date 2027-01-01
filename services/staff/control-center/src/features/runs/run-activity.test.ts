@@ -632,6 +632,35 @@ describe("компактное представление exact хода", () =>
     },
   );
 
+  it("оставляет обе доставки рядом с итогом координатора без повтора итога", () => {
+    const base = required(events[0]);
+    const delivery: PresentedRunEvent = {
+      ...base,
+      type: "CALLBACK_DELIVERED",
+      messageKind: "FINAL_MESSAGE",
+      message: undefined,
+      nodeState: "SUCCEEDED",
+      displaySummary: "Результат доставлен",
+    };
+    const items = buildRunTranscriptItems([
+      delivery,
+      { ...delivery, sequence: 3, ref: "evt_delivery_2" },
+      {
+        ...base,
+        ref: "evt_answer",
+        sequence: 4,
+        messageKind: "FINAL_MESSAGE",
+        message: { ...required(base.message), phase: "FINAL", text: "Готово" },
+      },
+      { ...delivery, type: "TURN_COMPLETED", ref: "evt_end", sequence: 5 },
+    ]);
+    expect(items.filter(ordinaryChatItem).map((item) => item.summary)).toEqual([
+      "Результат доставлен",
+      "Результат доставлен",
+      "Готово",
+    ]);
+  });
+
   it("показывает недостающее заключение даже после ответа координатора", () => {
     const base = required(events[0]);
     const entries = buildRunTranscriptItems([
