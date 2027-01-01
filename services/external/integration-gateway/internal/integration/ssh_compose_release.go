@@ -3,9 +3,11 @@ package integration
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"net/url"
 	"strings"
 
+	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/libs/go/sshcompose"
 )
 
@@ -16,8 +18,12 @@ func (adapter *Adapter) ReadSSHComposeRelease(ctx context.Context, snapshot sshc
 		return sshcompose.Bundle{}, sshcompose.ErrorInvalid
 	}
 	source := snapshot.Source
-	credential, err := adapter.readCredential(ctx, &CredentialRevision{Ref: source.CredentialRef, Revision: source.CredentialRevision,
-		SecretRef: source.SecretRef, SecretUID: source.SecretUID, SecretResourceVersion: source.SecretResourceVersion, ContentSHA256: source.CredentialSHA256})
+	revision := &CredentialRevision{Ref: source.CredentialRef, Revision: source.CredentialRevision,
+		SecretRef: source.SecretRef, SecretUID: source.SecretUID, SecretResourceVersion: source.SecretResourceVersion, ContentSHA256: source.CredentialSHA256}
+	if err := adapter.requireSSHComposeSource(ctx, source, revision, snapshot.Target.Repository); err != nil {
+		return sshcompose.Bundle{}, err
+	}
+	credential, err := adapter.readCredential(ctx, revision)
 	if err != nil {
 		return sshcompose.Bundle{}, err
 	}
@@ -99,4 +105,34 @@ func (adapter *Adapter) ReadSSHComposeRelease(ctx context.Context, snapshot sshc
 		return sshcompose.Bundle{}, sshcompose.ErrorInvalid
 	}
 	return bundle, nil
+}
+
+// requireSSHComposeSource checks the selected service identity and both repository coordinates before reading any Git object.
+// requireSSHComposeSource сверяет выбранную служебную учётную запись и обе координаты репозитория до чтения любого объекта Git.
+func (adapter *Adapter) requireSSHComposeSource(ctx context.Context, source *sshcompose.SourceBinding, revision *CredentialRevision, repository string) error {
+	definition, ok := integrationpackage.ResolveShippedRevision(adapter.definitions["github"], source.DefinitionVersion, source.DefinitionDigest)
+	if !ok {
+		return sshcompose.ErrorInvalid
+	}
+	const operation = "github.repository.content.read"
+	read, ok := definition.Capability(operation)
+	if !ok || read.Risk != "READ" || read.ApprovalPolicy != "NONE" {
+		return sshcompose.ErrorInvalid
+	}
+	selected := source.GitHub
+	if read.ResourceScope.Kind == "GITHUB_REPOSITORY" && selected == nil {
+		return nil
+	}
+	if read.ResourceScope.Kind != "GITHUB_SCOPE" || selected == nil || selected.ConnectionVersion < 1 || selected.ServiceIdentity == "" {
+		return sshcompose.ErrorInvalid
+	}
+	repositories, err := json.Marshal([]integrationpackage.GitHubRepositorySelection{{ID: selected.RepositoryID, FullName: repository}})
+	if err != nil {
+		return sshcompose.ErrorInvalid
+	}
+	config := map[string]string{"scope_kind": "SELECTED", "service_identity": selected.ServiceIdentity, "repositories": string(repositories)}
+	if definition.ValidateConfiguration(config) != nil {
+		return sshcompose.ErrorInvalid
+	}
+	return adapter.requireNativeGitHubPermission(ctx, Request{Credential: revision}, definition, config, repository, operation)
 }

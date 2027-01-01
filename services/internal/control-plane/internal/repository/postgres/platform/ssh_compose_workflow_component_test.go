@@ -23,7 +23,7 @@ import (
 // exact deployment acceptance и read-only recovery без SSH, Docker либо модели.
 // Synthetic provider completions проверяют owner boundary, но не live health.
 func TestSSHComposeWorkflowComponent(t *testing.T) {
-	for _, mode := range []string{"application", "application-recovery", "pdlc-publication", "accepted-deployment", "origin-first", "origin-source-revoked", "known-success-rejoin", "unknown-readonly", "source-acl-revoked"} {
+	for _, mode := range []string{"selected-application", "selected-accepted-deployment", "selected-source-acl-revoked", "selected-revoked-read", "selected-revised-connection", "application", "application-recovery", "pdlc-publication", "accepted-deployment", "origin-first", "origin-source-revoked", "known-success-rejoin", "unknown-readonly", "source-acl-revoked"} {
 		t.Run(mode, func(t *testing.T) { testSSHComposeWorkflow(t, mode) })
 	}
 }
@@ -33,7 +33,12 @@ func TestSSHComposeWorkflowComponent(t *testing.T) {
 // testSSHComposeWorkflow создаёт workflow, connection, secret, grant и receipt штатными
 // domain commands; SQL seed ограничен существующей Git credential metadata fixture.
 func testSSHComposeWorkflow(t *testing.T, mode string) {
-	fixture := newSSHComposeComponentFixture(t)
+	var configure []func(*Repository)
+	mode, selected := strings.CutPrefix(mode, "selected-")
+	if selected {
+		configure = append(configure, currentGitHubComponent(t))
+	}
+	fixture := newSSHComposeComponentFixture(t, configure...)
 	public := fixture.enableSSHComposeComponentDefinition(t)
 	if mode == "application" || mode == "application-recovery" {
 		fixture.configureApplicationProfile()
@@ -52,14 +57,19 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		agents[key] = agent
 		f.agents[key] = agent.Ref
 	}
-	github := *f.execute(command.CreateConnection, "ssh-github", nil, command.ConnectionInput{DefinitionKey: "github", Name: "SSH immutable source", PublicConfiguration: map[string]any{"owner": "example", "repository": "project"}}).Connection
-	if _, err := f.pool.Exec(f.ctx, queryIntegrationGrantPolicyCredentialFixture, github.Ref); err != nil {
-		t.Fatal("seed existing synthetic Git credential metadata")
-	}
-	var err error
-	github, err = f.service.GetIntegrationConnection(f.ctx, f.owner, github.Ref)
-	if err != nil {
-		t.Fatal(err)
+	var github entity.IntegrationConnection
+	if selected {
+		github = fixture.selectedGitHub(t, agents["c"].Ref)
+	} else {
+		github = *f.execute(command.CreateConnection, "ssh-github", nil, command.ConnectionInput{DefinitionKey: "github", Name: "SSH immutable source", PublicConfiguration: map[string]any{"owner": "example", "repository": "project"}}).Connection
+		if _, err := f.pool.Exec(f.ctx, queryIntegrationGrantPolicyCredentialFixture, github.Ref); err != nil {
+			t.Fatal("seed existing synthetic Git credential metadata")
+		}
+		var err error
+		github, err = f.service.GetIntegrationConnection(f.ctx, f.owner, github.Ref)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, grant := range []struct{ agent, capability, approval string }{{"a", "github.pull_request.create", "HUMAN_EACH_EFFECT"}, {"b", "github.pull_request.merge", "HUMAN_EACH_EFFECT"}, {"c", "github.commit.read", "NONE"}, {"c", "github.repository.content.list", "NONE"}, {"c", "github.repository.content.read", "NONE"}} {
 		github = *f.execute(command.ChangeIntegrationGrant, "ssh-grant-"+grant.capability, &github.Version, command.IntegrationGrantInput{ConnectionRef: github.Ref, AgentRef: agents[grant.agent].Ref, CapabilityKey: grant.capability, ApprovalPolicy: grant.approval, Enabled: true}).Connection
@@ -136,6 +146,9 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	}
 	resolve := func(lease map[string]any, connectionRef, capability, key string, input map[string]any) map[string]any {
 		t.Helper()
+		if selected && connectionRef == github.Ref {
+			input["repository_id"], input["repository_full_name"] = 17, target.Repository
+		}
 		value, err := f.service.ResolveIntegrationInvocation(f.ctx, worker, map[string]string{"run_ref": stringMap(lease, "runRef"), "node_ref": stringMap(lease, "nodeRef"), "connection_ref": connectionRef, "capability_key": capability, "idempotency_key": key}, input)
 		if err != nil {
 			t.Fatalf("native SSH integration prepare: key=%s class=%s", key, completionOutcomeClass(err))
@@ -195,9 +208,27 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		t.Fatal("merge receipt did not prevent redelivery")
 	}
 	completeModel("ssh-merger-complete", merger, `{"schema":"kodex.workflow-result.v1","results":[{"key":"merge","receiptRef":"`+mergeReceipt+`"}]}`, false)
+	if mode == "revised-connection" {
+		// Keep every SRE grant intact, but advance the source connection before issuing their turn.
+		// До выдачи хода SRE меняем версию подключения, сохранив все его разрешения.
+		changed := f.execute(command.ChangeIntegrationGrant, "revoke-author", &github.Version, command.IntegrationGrantInput{ConnectionRef: github.Ref, AgentRef: agents["a"].Ref, CapabilityKey: "github.pull_request.create", ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: false}).Connection
+		if changed.Version <= github.Version || changed.State != "CONNECTED" {
+			t.Fatal("expected a newer connected GitHub revision")
+		}
+	}
 	sre := claim("ssh-sre", "c")
 	var inspector map[string]any
 	mergeInput := map[string]any{"merge_invocation_ref": stringMap(merge, "invocationRef")}
+	if mode == "revoked-read" {
+		f.execute(command.ChangeIntegrationGrant, "revoke-source-read", &github.Version, command.IntegrationGrantInput{ConnectionRef: github.Ref, AgentRef: agents["c"].Ref, CapabilityKey: "github.repository.content.read", ApprovalPolicy: "NONE", Enabled: false})
+	}
+	if mode == "revoked-read" || mode == "revised-connection" {
+		_, err := f.service.ResolveIntegrationInvocation(f.ctx, worker, map[string]string{"run_ref": stringMap(sre, "runRef"), "node_ref": stringMap(sre, "nodeRef"), "connection_ref": connection.Ref, "capability_key": "ssh.compose.inspect", "idempotency_key": "ssh-revoked-read"}, mergeInput)
+		if !errors.Is(err, errs.ErrForbidden) && !errors.Is(err, errs.ErrNotFound) {
+			t.Fatal("stale source authority retained access", err)
+		}
+		return
+	}
 	if fixture.application {
 		inspector = resolve(sre, connection.Ref, "application.build", "ssh-build", mergeInput)
 		buildGate, err := f.service.GetOwnerGate(f.ctx, f.owner, stringMap(inspector, "gateRef"))
@@ -223,6 +254,15 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		return items[0]
 	}
 	inspectClaim := sshClaim()
+	var sourceSnapshot sshcompose.Snapshot
+	sourceBytes, ok := inspectClaim["sshSnapshot"].([]byte)
+	if !ok || sshcompose.Decode(sourceBytes, &sourceSnapshot, 32768) != nil || sourceSnapshot.Source == nil || sourceSnapshot.Source.ConnectionRef != github.Ref || len(sourceSnapshot.Source.Grants) != 3 {
+		t.Fatal("source snapshot lost the pinned GitHub grants")
+	}
+	pin := sourceSnapshot.Source.GitHub
+	if (pin != nil) != selected || selected && (pin.RepositoryID != 17 || pin.ServiceIdentity != "synthetic-service" || pin.ConnectionVersion != github.Version) {
+		t.Fatal("source snapshot lost the exact service selection")
+	}
 	tree, bundle := strings.Repeat("b", 40), strings.Repeat("c", 64)
 	if fixture.application {
 		released := fixture.exerciseApplicationStages(t, gitWorker, inspectClaim, target, sha, mode == "application-recovery", sshClaim)

@@ -38,7 +38,7 @@ type sshComposeComponentFixture struct {
 
 // newSSHComposeComponentFixture admits only the existing loopback disposable template and starts no external worker.
 // newSSHComposeComponentFixture допускает только штатную loopback disposable template без внешнего worker.
-func newSSHComposeComponentFixture(t *testing.T) *sshComposeComponentFixture {
+func newSSHComposeComponentFixture(t *testing.T, configure ...func(*Repository)) *sshComposeComponentFixture {
 	t.Helper()
 	dsn := isolatedAssistantComponentDSN(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
@@ -54,13 +54,16 @@ func newSSHComposeComponentFixture(t *testing.T) *sshComposeComponentFixture {
 	}
 	t.Cleanup(pool.Close)
 	repository := newConfiguredAssistantComponentRepository(t, pool, "gpt-5")
+	for _, setup := range configure {
+		setup(repository)
+	}
 	t.Log("SSH fixture stage: bootstrap")
 	if err = repository.Bootstrap(ctx); err != nil {
 		t.Fatalf("SSH fixture bootstrap: %v", err)
 	}
 	t.Log("SSH fixture stage: synthetic catalog observation")
 	seedObservedCatalogFixture(t, ctx, repository)
-	service, err := platformservice.New(repository)
+	service, err := platformservice.New(repository, platformservice.WithCredentialMaterializer(&personalCredentialComponentMaterializer{}))
 	if err != nil {
 		t.Fatal(err)
 	}
