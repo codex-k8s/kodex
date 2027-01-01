@@ -12,6 +12,14 @@ import (
 // IdentityPurpose фиксирует отдельный broker-only material lane; generic TOKEN descriptors либо Kubernetes identities не могут его подменить.
 const IdentityPurpose = "SSH_TARGET"
 
+// UploadProbeRef has a 32-character suffix, outside the 24-character namespace generated for real setups.
+// UploadProbeRef содержит 32 символа после префикса, тогда как для настоящих настроек создаётся 24.
+const UploadProbeRef = "ssu_00000000000000000000000000000000"
+
+// UploadProbeDigest is the public SHA-256 of empty input. It passes normal validation without referring to a real permit.
+// UploadProbeDigest хранит публичный SHA-256 пустого ввода. Он проходит обычную проверку и не ссылается на выданное разрешение.
+const UploadProbeDigest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
 // identityNamespace rejects alternate Kubernetes path spellings before a locator reaches the exact namespace reader.
 // identityNamespace отклоняет alternate Kubernetes path spellings до передачи locator exact namespace reader.
 var identityNamespace = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)

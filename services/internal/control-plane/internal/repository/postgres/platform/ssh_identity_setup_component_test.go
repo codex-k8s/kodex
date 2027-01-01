@@ -41,6 +41,28 @@ type sshSetupNativeFixture struct {
 //go:embed testdata/sql/ssh_setup_test__revoked_attempt.sql
 var querySSHSetupTestRevokedAttempt string
 
+// TestSSHUploadReadinessOwnerComponent requires the broker probe to reach the normal missing-row path without relaxing permit validation.
+// TestSSHUploadReadinessOwnerComponent требует обычного ответа об отсутствии записи для пробы брокера без ослабления проверки разрешений.
+func TestSSHUploadReadinessOwnerComponent(t *testing.T) {
+	f := newSSHSetupNativeFixture(t)
+	broker := resolvedTestPrincipal(t, f.ctx, f.repository, platformrepo.ProofPrincipalInput{
+		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation",
+		CallerWorkload: "secret-broker", Operation: "platform.runtime.ssh.setup.resolve",
+	}, "secret-broker")
+	ref, err := newRef("ssu")
+	if err != nil || len(ref) == len(managedssh.UploadProbeRef) {
+		t.Fatal("readiness reference overlaps issued setup references")
+	}
+	input := command.SSHIdentityUploadResolve{SetupRef: managedssh.UploadProbeRef, PermitSHA256: managedssh.UploadProbeDigest}
+	if _, err := f.service.ResolveSSHIdentityUpload(f.ctx, broker, input); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("readiness did not reach missing setup: %v", err)
+	}
+	input.PermitSHA256 = strings.Repeat("0", 64)
+	if _, err := f.service.ResolveSSHIdentityUpload(f.ctx, broker, input); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("invalid permit accepted for readiness: %v", err)
+	}
+}
+
 // TestSSHIdentityRevocationOwnerComponent uses real self-revoke, disable, reconfiguration, policy and delete commands during the first pending WRITE, requiring same-transaction grant closure and preserving late Known receipts without attachment.
 // TestSSHIdentityRevocationOwnerComponent выполняет real self-revoke, disable, reconfiguration, policy и delete при первом pending WRITE, требуя same-transaction grant closure и сохранения late Known receipts без attachment.
 func TestSSHIdentityRevocationOwnerComponent(t *testing.T) {
