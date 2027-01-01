@@ -59,7 +59,10 @@ export function personalConnectionAllows(
     connection.enabled &&
     !!credential?.credentialConfigured &&
     credential.state !== "REVOKED" &&
-    credential.state !== "EXPIRED"
+    // Для SSH истекает подтверждение доступа. Повторно проверяем
+    // уже сохранённый ключ только по явной команде пользователя.
+    (credential.state !== "EXPIRED" ||
+      isSSHBrokerDefinition(connection.definitionKey))
   );
 }
 

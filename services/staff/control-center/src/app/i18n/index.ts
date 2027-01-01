@@ -157,6 +157,7 @@ const ru = {
     unavailable:
       "Подключение или адаптер отключены. Сохранённый личный ключ можно отозвать.",
     expiry: "Подтверждённый срок действия: {value}",
+    sshExpiry: "Подтверждение доступа по SSH действует до {value}",
     confirmed: "Подтверждённые операции",
     noneConfirmed: "Подтверждённых операций пока нет.",
     denied: "Недостаточно прав для операций: {operations}",
@@ -3816,11 +3817,11 @@ const ru = {
     sshPrivateKeyValue: "Закрытый SSH-ключ",
     sshSetupTitle: "SSH-ключ",
     sshSetupBoundary:
-      "Ключ отправляется напрямую защищённому broker. Приложение не сохраняет его и не выдаёт повторно.",
+      "Браузер передаёт ключ напрямую в защищённое хранилище. После отправки поле очищается. Получить ключ обратно нельзя.",
     sshSetupPersonal:
       "Ключ используется только от вашего имени в выбранном подключении.",
     sshSetupShared:
-      "Ключ привязывается к явно выбранной служебной identity подключения.",
+      "Ключ будет использоваться от имени выбранной служебной учётной записи.",
     sshSetupNeedsReadback:
       "Нужна проверка исходной настройки. Повторная запись автоматически не выполняется.",
     sshSetupOwnerChanged:
@@ -6863,6 +6864,7 @@ const en = {
     unavailable:
       "The connection or adapter is disabled. You can still revoke your saved personal key.",
     expiry: "Confirmed expiry: {value}",
+    sshExpiry: "SSH access verification valid until {value}",
     confirmed: "Confirmed operations",
     noneConfirmed: "No operations have been confirmed yet.",
     denied: "Insufficient permissions for: {operations}",
@@ -10525,7 +10527,7 @@ const en = {
     sshPrivateKeyValue: "SSH private key",
     sshSetupTitle: "SSH key",
     sshSetupBoundary:
-      "The key goes directly to the protected broker. The application does not persist or reveal it again.",
+      "The browser sends the key directly to secure storage and clears the field. You cannot retrieve the key afterwards.",
     sshSetupPersonal:
       "This key is used only on your behalf in the selected connection.",
     sshSetupShared:

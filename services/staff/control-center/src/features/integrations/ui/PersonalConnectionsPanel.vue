@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePersonalConnectionDisplay } from "../personal-connection-display";
 import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -94,8 +95,9 @@ const {
   success,
   unavailable,
 } = model;
+const displayItems = usePersonalConnectionDisplay(() => items.value);
 const entries = computed(() =>
-  items.value
+  displayItems.value
     .filter(
       (connection) =>
         (!props.focusedConnectionRef ||
@@ -396,9 +398,25 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
       <template v-if="connection.credential">
         <p v-if="connection.credential.expiresAt">
           {{
-            t("personalConnections.expiry", {
-              value: connection.credential.expiresAt,
-            })
+            t(
+              sshContext
+                ? "personalConnections.sshExpiry"
+                : "personalConnections.expiry",
+              {
+                value: new Date(connection.credential.expiresAt).toLocaleString(
+                  locale,
+                  {
+                    year: "numeric",
+                    month: "2-digit",
+                    day: "2-digit",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    second: "2-digit",
+                    timeZoneName: "short",
+                  },
+                ),
+              },
+            )
           }}
         </p>
         <p>{{ t("personalConnections.confirmed") }}</p>

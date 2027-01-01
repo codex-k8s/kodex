@@ -1,4 +1,5 @@
-import { effectScope, type EffectScope } from "vue";
+import { effectScope, ref, nextTick, type EffectScope } from "vue";
+import { usePersonalConnectionDisplay } from "./personal-connection-display";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetOwnerRequests } from "@/shared/api/owner-lifetime";
 import type {
@@ -398,5 +399,101 @@ describe("личные подключения: жизненный цикл UI", 
     await model.load();
     expect(model.problem.value).toBeDefined();
     expect(model.items.value).toHaveLength(1);
+  });
+});
+
+describe("Личные подключения и срок подтверждения", () => {
+  it("пересчитывает ближайший срок, сохраняет источник и освобождает таймер при закрытии", async () => {
+    vi.useFakeTimers();
+    const scope = effectScope();
+    try {
+      const delivery = {
+        kind: "BROKER_IDENTITY",
+        brokerPurpose: "SSH_TARGET",
+      } as const;
+      const ready = { ...credential, state: "READY" as const };
+      const list = ref<PersonalIntegrationConnection[]>([
+        {
+          ...connection,
+          credential: {
+            ...ready,
+            verifiedCapabilityKeys: ["gitlab.identity.read"],
+            expiresAt: new Date(Date.now() + 1000).toISOString(),
+          },
+        },
+        {
+          ...connection,
+          definitionKey: "ssh-managed",
+          credentialDelivery: delivery,
+          credential: {
+            ...ready,
+            credentialDelivery: delivery,
+            verifiedCapabilityKeys: ["ssh.target.inspect"],
+            expiresAt: new Date(Date.now() + 2000).toISOString(),
+          },
+        },
+      ]);
+      const view = required(
+        scope.run(() => usePersonalConnectionDisplay(() => list.value)),
+      );
+      expect(vi.getTimerCount()).toBe(1);
+      vi.advanceTimersByTime(1000);
+      expect(view.value.map((item) => item.credential?.state)).toEqual([
+        "EXPIRED",
+        "READY",
+      ]);
+      expect(personalConnectionAllows(required(view.value[0]), "TEST")).toBe(
+        false,
+      );
+      expect(list.value[0]?.credential?.verifiedCapabilityKeys).toEqual([
+        "gitlab.identity.read",
+      ]);
+      expect(vi.getTimerCount()).toBe(1);
+      vi.advanceTimersByTime(1000);
+      expect(view.value[1]?.credential?.state).toBe("CHECK_REQUIRED");
+      expect(vi.getTimerCount()).toBe(0);
+      const refreshed = required(list.value[1]?.credential);
+      refreshed.expiresAt = new Date(Date.now() + 300000).toISOString();
+      await nextTick();
+      expect(view.value[1]?.credential?.state).toBe("READY");
+      expect(vi.getTimerCount()).toBe(1);
+      scope.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      scope.stop();
+      vi.useRealTimers();
+    }
+  });
+  it("проверяет повторно истекшее подтверждение SSH только при согласованном способе доставки", () => {
+    const delivery = {
+      kind: "BROKER_IDENTITY",
+      brokerPurpose: "SSH_TARGET",
+    } as const;
+    const expired = {
+      ...connection,
+      definitionKey: "ssh-execute",
+      credentialDelivery: delivery,
+      credential: {
+        ...credential,
+        credentialDelivery: delivery,
+        state: "EXPIRED" as const,
+      },
+    };
+    expect(personalConnectionAllows(expired, "TEST")).toBe(true);
+    expect(
+      personalConnectionAllows(
+        { ...expired, credentialDelivery: { kind: "TOKEN" } },
+        "TEST",
+      ),
+    ).toBe(false);
+    expect(
+      personalConnectionAllows({ ...expired, enabled: false }, "TEST"),
+    ).toBe(false);
+    expect(
+      personalConnectionAllows(
+        { ...expired, credential: { ...expired.credential, state: "REVOKED" } },
+        "TEST",
+      ),
+    ).toBe(false);
   });
 });

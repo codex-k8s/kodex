@@ -184,14 +184,24 @@ async function setup(
         },
       };
     },
-    ready() {
+    expire() {
+      current = {
+        ...current,
+        credential: { ...readCredential(), state: "EXPIRED" },
+      };
+    },
+    ready(expiresAt?: string) {
       current = {
         ...current,
         credential: {
           ...readCredential(),
           version: readCredential().version + 1,
           state: "READY",
-          verifiedCapabilityKeys: ["gitlab.identity.read"],
+          verifiedCapabilityKeys:
+            current.definitionKey === "ssh-managed"
+              ? ["ssh.target.inspect"]
+              : ["gitlab.identity.read"],
+          ...(expiresAt ? { expiresAt } : {}),
         },
       };
     },
@@ -625,66 +635,100 @@ test("долгая проверка замедляет опрос, получа�
   expect(fixture.failures).toEqual([]);
 });
 
-for (const focused of [true, false]) {
-  test(`SSH без подтверждения доступа: ${focused ? "автообновление" : "кнопка обновления"} и явный повтор`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: focused ? 390 : 1440, height: 860 });
-    const delivery = {
-      kind: "BROKER_IDENTITY",
-      brokerPurpose: "SSH_TARGET",
-    } as const;
-    const fixture = await setup(
+test.describe("Срок проверки SSH", () => {
+  test.use({ timezoneId: "Europe/Saratov" });
+  for (const focused of [true, false]) {
+    test(`SSH без подтверждения доступа: ${focused ? "автообновление" : "кнопка обновления"} и явный повтор`, async ({
       page,
-      {
-        ...connection,
-        definitionKey: "ssh-managed",
-        name: "Передача документов",
-        credentialDelivery: delivery,
-        credential: {
-          ...credential,
-          credentialConfigured: true,
+    }) => {
+      await page.clock.install({ time: new Date("2030-01-01T23:43:37Z") });
+      await page.setViewportSize({ width: focused ? 390 : 1440, height: 860 });
+      const delivery = {
+        kind: "BROKER_IDENTITY",
+        brokerPurpose: "SSH_TARGET",
+      } as const;
+      const fixture = await setup(
+        page,
+        {
+          ...connection,
+          definitionKey: "ssh-managed",
+          name: "Передача документов",
           credentialDelivery: delivery,
-          brokerIdentity: { ref: "bir_fixture01", revision: 1 },
-          state: "CHECK_REQUIRED",
+          credential: {
+            ...credential,
+            credentialConfigured: true,
+            credentialDelivery: delivery,
+            brokerIdentity: { ref: "bir_fixture01", revision: 1 },
+            state: "CHECK_REQUIRED",
+          },
         },
-      },
-      false,
-      false,
-      focused,
-    );
-    const verify = page.getByRole("button", {
-      name: "Проверить доступ",
-      exact: true,
+        false,
+        false,
+        focused,
+      );
+      const verify = page.getByRole("button", {
+        name: "Проверить доступ",
+        exact: true,
+      });
+      const refresh = page.getByRole("button", {
+        name: "Обновить",
+        exact: true,
+      });
+      const message = page
+        .getByRole("alert")
+        .filter({ hasText: "Проверка завершилась без подтверждения доступа" });
+      await expect(message).toHaveCount(0);
+      await verify.click();
+      await expect(verify).toHaveCount(0);
+      fixture.unavailable();
+      if (!focused) await refresh.click();
+      await expect(message).toBeVisible();
+      await expect(page.getByText(/Проверка поставлена в очередь/)).toHaveCount(
+        0,
+      );
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      ).toBe(true);
+      expect(fixture.writes).toBe(1);
+      await verify.click();
+      await expect(message).toHaveCount(0);
+      await expect(verify).toHaveCount(0);
+      fixture.ready("2030-01-01T23:48:37.019621Z");
+      if (!focused) await refresh.click();
+      await expect(
+        page.getByText("Проверка ключа пройдена", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByText(
+          /Подтверждение доступа по SSH действует до .*02\.01\.2030.*03:48:37/,
+        ),
+      ).toBeVisible();
+      await expect(
+        page.getByText("ssh.target.inspect", { exact: true }),
+      ).toBeVisible();
+      const reads = fixture.reads;
+      await page.clock.fastForward(301000);
+      await expect(
+        page.getByText("Нужна проверка доступа", { exact: true }).last(),
+      ).toBeVisible();
+      await expect(
+        page.getByText("ssh.target.inspect", { exact: true }),
+      ).toHaveCount(0);
+      await expect(verify).toBeEnabled();
+      expect(fixture.reads).toBe(reads);
+      expect(fixture.writes).toBe(2);
+      fixture.expire();
+      await page.reload();
+      await expect(page.getByText("Срок действия ключа истёк")).toHaveCount(0);
+      await expect(
+        page.getByText("Нужна проверка доступа", { exact: true }).last(),
+      ).toBeVisible();
+      await verify.click();
+      await expect(verify).toHaveCount(0);
+      expect(fixture.writes).toBe(3);
+      expect(fixture.failures).toEqual([]);
     });
-    const refresh = page.getByRole("button", { name: "Обновить", exact: true });
-    const message = page
-      .getByRole("alert")
-      .filter({ hasText: "Проверка завершилась без подтверждения доступа" });
-    await expect(message).toHaveCount(0);
-    await verify.click();
-    await expect(verify).toHaveCount(0);
-    fixture.unavailable();
-    if (!focused) await refresh.click();
-    await expect(message).toBeVisible();
-    await expect(page.getByText(/Проверка поставлена в очередь/)).toHaveCount(
-      0,
-    );
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth,
-      ),
-    ).toBe(true);
-    expect(fixture.writes).toBe(1);
-    await verify.click();
-    await expect(message).toHaveCount(0);
-    await expect(verify).toHaveCount(0);
-    fixture.ready();
-    if (!focused) await refresh.click();
-    await expect(
-      page.getByText("Проверка ключа пройдена", { exact: true }),
-    ).toBeVisible();
-    expect(fixture.writes).toBe(2);
-    expect(fixture.failures).toEqual([]);
-  });
-}
+  }
+});

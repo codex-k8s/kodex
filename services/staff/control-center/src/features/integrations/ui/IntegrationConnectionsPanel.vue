@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePersonalConnectionDisplay } from "../personal-connection-display";
 import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import "@/shared/ui/settings-table.css";
 import {
@@ -80,10 +81,11 @@ const { t } = useI18n();
 const serverMessage = useServerMessage();
 const searchId = useId();
 const filters = ["ALL", "SHARED", "MINE"] as const;
+const displayItems = usePersonalConnectionDisplay(() => props.personal ?? []);
 const rows = computed(() => {
   const items = integrationConnectionRows(
     props.connections,
-    props.personal ?? [],
+    displayItems.value,
     props.mailboxes ?? [],
   );
   if (props.filter === "SHARED")
