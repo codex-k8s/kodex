@@ -121,6 +121,7 @@ function mount() {
     dirty: Ref<boolean>;
     needsFirstStep: Ref<boolean>;
     fileAccessHint: Ref<string | undefined>;
+    publicationHint: Ref<string | undefined>;
     canLaunch: Ref<boolean>;
     problem: Ref<AppProblem | undefined>;
     load: (preserveDraft?: boolean) => Promise<void>;
@@ -410,3 +411,67 @@ it("показывает решения сразу и не сохраняет с
   await state.save();
   expect(store.saveWorkflow).not.toHaveBeenCalled();
 });
+
+it.each(["VALIDATE", "PUBLISH"] as const)(
+  "показывает номер этапа и блокирует %s черновика с проверкой слияния",
+  async (action) => {
+    const first = workflow.steps[0];
+    if (!first) throw new Error("Missing step fixture");
+    const repository = "owner/repo";
+    const current: Workflow = {
+      ...workflow,
+      executionMode: "SERVER_DAG_V1",
+      reworkPolicy: "OWNER_APPROVED_UPSTREAM_V1",
+      nextActions: ["EDIT", action],
+      steps: [
+        {
+          ...first,
+          ref: "author",
+          dependsOn: [],
+          resultRequirements: [{ key: "pr", kind: "PULL_REQUEST", repository }],
+        },
+        {
+          ...first,
+          ref: "merge",
+          position: 2,
+          agentRef: "agt_merge",
+          dependsOn: ["author"],
+          resultRequirements: [
+            {
+              key: "merge",
+              kind: "INTEGRATION_RECEIPT",
+              repository,
+              operation: "github.pull_request.merge",
+              subjectStepKey: "author",
+            },
+          ],
+        },
+        {
+          ...first,
+          ref: "review",
+          position: 3,
+          agentRef: "agt_reviewer",
+          dependsOn: ["author", "merge"],
+          resultRequirements: [
+            { key: "review", kind: "REVIEW", subjectStepKey: "merge" },
+          ],
+        },
+      ],
+    };
+    store.workflows[workflow.ref] = current;
+    const state = mount();
+    await vi.waitFor(() => expect(state.form.steps).toHaveLength(3));
+    expect(state.dirty.value).toBe(false);
+    expect(state.publicationHint.value).toContain("этапах 3");
+    expect(state.publicationHint.value).toContain("исходным PR");
+    expect(state.validDAG.value).toBe(false);
+    store.changeWorkflow.mockClear();
+    await state.command(action);
+    expect(store.changeWorkflow).not.toHaveBeenCalled();
+    const requirement = state.form.steps[2]?.resultRequirements?.[0];
+    if (!requirement) throw new Error("Missing review fixture");
+    requirement.subjectStepKey = "author";
+    expect(state.validDAG.value).toBe(true);
+    expect(state.publicationHint.value).toBeUndefined();
+  },
+);

@@ -24,6 +24,9 @@ export const workflowResultMessages = {
       "Только явное решение владельца возвращает опубликованных авторов. Старые результаты остаются в истории; новые проверки используют свежие результаты. Лимиты попыток и правила внешних действий сохраняются.",
     reworkChange:
       "Изменить политику доработки в черновике? Это повлияет только на будущую опубликованную версию. Сохранение и публикация выполняются отдельно.",
+    reviewSubjectSteps: "Исправьте предмет проверки на этапах {steps}.",
+    reviewSubjectHelp:
+      "Выберите в зависимостях этап с исходным PR до слияния и развёртывания. Укажите его как предмет проверки.",
     subjectResult: "Проверяемый результат-файл",
     reworkPlan: "План доработки после одобрения",
     reworkApprovedPlan: "Одобренный план доработки",
@@ -150,6 +153,9 @@ export const workflowResultMessages = {
       "Only an explicit owner decision returns published authors to work. Prior results stay in history; new checks use fresh results. Attempt limits and external-effect rules remain mandatory.",
     reworkChange:
       "Change the draft rework policy? It affects only a future published version. Saving and publication are separate actions.",
+    reviewSubjectSteps: "Correct the review subject for steps {steps}.",
+    reviewSubjectHelp:
+      "Add the step with the original PR before merge or deployment as a dependency and select it as the review subject.",
     subjectResult: "Artifact result to review",
     reworkPlan: "Rework plan after approval",
     reworkApprovedPlan: "Approved rework plan",

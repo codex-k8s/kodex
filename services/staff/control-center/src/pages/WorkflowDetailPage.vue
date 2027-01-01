@@ -32,6 +32,7 @@ import {
   validWorkflowDAG,
   workflowEvidenceProfileSteps,
   workflowModeSteps,
+  workflowReviewSubjects,
 } from "@/features/workflows/result-contract";
 import type {
   WorkflowInputFieldInput,
@@ -303,7 +304,15 @@ const missingFileSteps = computed(() =>
       )
     : [],
 );
-const fileAccessHintId = `${editorId}-file-access-hint`;
+const reviewSubjects = computed(() =>
+  workflowReviewSubjects(
+    form.steps,
+    "ref",
+    form.reworkPolicy,
+    form.resultEvidenceProfile,
+  ),
+);
+const publicationHintId = `${editorId}-publication-hint`;
 const fileAccessHint = computed(() =>
   missingFileSteps.value.length
     ? t("workflowResults.missingFileSteps", {
@@ -311,6 +320,17 @@ const fileAccessHint = computed(() =>
       })
     : undefined,
 );
+const publicationHint = computed(() => {
+  const invalid = reviewSubjects.value.invalidSteps;
+  if (!serverMode.value || !invalid.length) return fileAccessHint.value;
+  return [
+    t("workflowResults.reviewSubjectSteps", { steps: invalid.join(", ") }),
+    t("workflowResults.reviewSubjectHelp"),
+    fileAccessHint.value,
+  ]
+    .filter(Boolean)
+    .join(" ");
+});
 watch(
   () => [
     projectRef.value,
@@ -556,7 +576,7 @@ async function command(action: "VALIDATE" | "PUBLISH" | "ARCHIVE") {
     busy.value ||
     dirty.value ||
     (action === "VALIDATE" && needsFirstStep.value) ||
-    (action !== "ARCHIVE" && fileAccessHint.value)
+    (action !== "ARCHIVE" && publicationHint.value)
   )
     return;
   busy.value = true;
@@ -622,16 +642,16 @@ onBeforeUnmount(() => {
           v-if="workflow?.nextActions.includes('VALIDATE')"
           class="button"
           type="button"
-          :disabled="busy || dirty || needsFirstStep || !!fileAccessHint"
+          :disabled="busy || dirty || needsFirstStep || !!publicationHint"
           :aria-describedby="
             needsFirstStep
               ? firstStepHintId
-              : fileAccessHint
-                ? fileAccessHintId
+              : publicationHint
+                ? publicationHintId
                 : undefined
           "
           :title="
-            needsFirstStep ? $t('workflows.firstStepRequired') : fileAccessHint
+            needsFirstStep ? $t('workflows.firstStepRequired') : publicationHint
           "
           @click="command('VALIDATE')"
         >
@@ -640,9 +660,9 @@ onBeforeUnmount(() => {
           v-if="workflow?.nextActions.includes('PUBLISH')"
           class="button button--primary"
           type="button"
-          :disabled="busy || dirty || !!fileAccessHint"
-          :aria-describedby="fileAccessHint ? fileAccessHintId : undefined"
-          :title="fileAccessHint"
+          :disabled="busy || dirty || !!publicationHint"
+          :aria-describedby="publicationHint ? publicationHintId : undefined"
+          :title="publicationHint"
           @click="command('PUBLISH')"
         >
           <Upload :size="16" />{{ $t("workflows.publish") }}
@@ -865,16 +885,16 @@ onBeforeUnmount(() => {
             </p>
             <p
               v-if="
-                fileAccessHint &&
+                publicationHint &&
                 (canEdit ||
                   workflow.nextActions.includes('PUBLISH') ||
                   workflow.nextActions.includes('VALIDATE'))
               "
-              :id="fileAccessHintId"
+              :id="publicationHintId"
               class="field-error"
               role="status"
             >
-              {{ fileAccessHint }}
+              {{ publicationHint }}
             </p>
             <div class="workflow-step-list">
               <WorkflowStepDisclosure
@@ -910,6 +930,7 @@ onBeforeUnmount(() => {
                 <WorkflowResultContractEditor
                   v-if="serverMode"
                   :evidence-profile="form.resultEvidenceProfile"
+                  :review-subjects="reviewSubjects.allowed"
                   :step-key="step.ref ?? ''"
                   :dependencies="step.dependsOn"
                   :required-capabilities="step.requiredCapabilityKeys"

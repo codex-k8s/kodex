@@ -224,6 +224,61 @@ export function validWorkflowRequirements(
   return true;
 }
 
+// Вычисляем доступные предметы в порядке этапов. При возврате автору
+// промежуточный этап должен однозначно вести к одному источнику PR.
+export function workflowReviewSubjects(
+  steps: unknown,
+  keyField: "ref" | "key",
+  reworkPolicy: unknown,
+  profile?: unknown,
+): { allowed?: ReadonlySet<string>; invalidSteps: number[] } {
+  const upstream = reworkPolicy === "OWNER_APPROVED_UPSTREAM_V1";
+  const direct = nativeWorkflowEvidenceProfile(profile);
+  const invalidSteps: number[] = [];
+  if (!upstream && !direct) return { invalidSteps };
+  const authors = new Map<string, string>();
+  if (Array.isArray(steps)) {
+    for (const [index, step] of steps.entries()) {
+      if (!workflowItem(step) || !Array.isArray(step.resultRequirements))
+        continue;
+      const key = step[keyField];
+      const requirements = step.resultRequirements.filter(workflowItem);
+      let author: string | undefined;
+      let ambiguous = false;
+      let invalid = false;
+      for (const result of requirements) {
+        if (result.kind !== "REVIEW" && result.kind !== "QA") continue;
+        const subject = result.subjectStepKey;
+        const source = typeof subject === "string" && authors.get(subject);
+        if (!source) {
+          invalid = true;
+          break;
+        }
+        if (author && author !== source) ambiguous = true;
+        author = source;
+      }
+      if (invalid) {
+        invalidSteps.push(index + 1);
+        continue;
+      }
+      if (
+        !validWorkflowKey(key) ||
+        (upstream &&
+          requirements.some(
+            (r) => r.kind === "INTEGRATION_RECEIPT" || r.kind === "DEPLOYMENT",
+          ))
+      )
+        continue;
+      const pulls = requirements.filter(
+        (r) => r.kind === "PULL_REQUEST",
+      ).length;
+      if (direct ? pulls === 1 : pulls > 0) authors.set(key, key);
+      else if (!direct && !ambiguous && author) authors.set(key, author);
+    }
+  }
+  return { allowed: new Set(authors.keys()), invalidSteps };
+}
+
 export function validWorkflowDAG(
   steps: unknown,
   concurrency: unknown,
@@ -253,7 +308,11 @@ export function validWorkflowDAG(
   const published = new Map<string, WorkflowResultRequirement[]>();
   const agents = new Map<string, string>();
   const reviewers = new Map<string, string>();
-  const pullRequests = new Map<string, number>();
+  if (
+    workflowReviewSubjects(steps, keyField, reworkPolicy, profile).invalidSteps
+      .length
+  )
+    return false;
   for (const step of steps) {
     if (!workflowItem(step)) return false;
     const key = step[keyField];
@@ -280,21 +339,6 @@ export function validWorkflowDAG(
       )
     )
       return false;
-    if (nativeWorkflowEvidenceProfile(profile)) {
-      for (const requirement of step.resultRequirements) {
-        if (
-          (requirement.kind === "REVIEW" || requirement.kind === "QA") &&
-          pullRequests.get(requirement.subjectStepKey ?? "") !== 1
-        )
-          return false;
-      }
-    }
-    pullRequests.set(
-      key,
-      step.resultRequirements.filter(
-        (requirement) => requirement.kind === "PULL_REQUEST",
-      ).length,
-    );
     for (const requirement of step.resultRequirements) {
       if (
         requirement.kind === "ARTIFACT_REVIEW" &&

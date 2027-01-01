@@ -607,3 +607,56 @@ it("UPDATE clear сохраняет явное пустое mutation field, но
     expect(state.valid.value).toBe(false);
   }
 });
+
+it("показывает в помощнике неподходящий предмет QA, не исправляя план без пользователя", async () => {
+  const { props, state } = mount(3);
+  const repository = "owner/repo";
+  const steps = stepsOf(props.operation);
+  updateOperationParameter(props.operation, "executionMode", "SERVER_DAG_V1");
+  updateOperationParameter(
+    props.operation,
+    "reworkPolicy",
+    "OWNER_APPROVED_UPSTREAM_V1",
+  );
+  updateOperationParameter(props.operation, "steps", [
+    {
+      ...stepAt(steps, 0),
+      key: "code",
+      dependsOn: [],
+      resultRequirements: [{ key: "pr", kind: "PULL_REQUEST", repository }],
+    },
+    {
+      ...stepAt(steps, 1),
+      key: "merge",
+      dependsOn: ["code"],
+      resultRequirements: [
+        {
+          key: "merged",
+          kind: "INTEGRATION_RECEIPT",
+          repository,
+          operation: "github.pull_request.merge",
+          subjectStepKey: "code",
+        },
+      ],
+    },
+    {
+      ...stepAt(steps, 2),
+      key: "check",
+      dependsOn: ["code", "merge"],
+      resultRequirements: [
+        { key: "test", kind: "QA", subjectStepKey: "merge" },
+      ],
+    },
+  ]);
+  await nextTick();
+  expect(state.valid.value).toBe(false);
+  const before = operationInputs([props.operation]);
+  const html = await renderToString(createSSRApp(Component, props).use(i18n));
+  expect(html).toContain("этапах 3");
+  expect(html).toContain("исходным PR");
+  expect(operationInputs([props.operation])).toEqual(before);
+  state.changeStep(2, "resultRequirements", [
+    { key: "test", kind: "QA", subjectStepKey: "code" },
+  ]);
+  await vi.waitFor(() => expect(state.valid.value).toBe(true));
+});
