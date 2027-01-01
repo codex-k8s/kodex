@@ -219,6 +219,9 @@ export const useSessionStore = defineStore("session", () => {
   let renewalFailures = 0;
   let retrySessionAt = 0;
   let loggingOut = false;
+  let maintenanceChannel = false;
+  let channelEpoch = 0;
+  let maintenanceDeadline = 0;
   const tabId = crypto.randomUUID();
   const renewalChannel =
     typeof BroadcastChannel === "undefined"
@@ -303,6 +306,11 @@ export const useSessionStore = defineStore("session", () => {
   }
   function suspendPage(event: PageTransitionEvent): void {
     if (!event.persisted || (!canObserveSession() && !restoring())) return;
+    if (maintenanceChannel) {
+      // После возврата из кеша права проверит отдельная панель без старой оболочки.
+      closeSession(true);
+      return;
+    }
     suspendedGeneration = ++generation;
     authenticatedBootstrap.value = undefined;
     phase.value = "checking";
@@ -360,7 +368,7 @@ export const useSessionStore = defineStore("session", () => {
   const handleWake = (): void => {
     if (document.visibilityState === "hidden" || loggingOut || !metadata.value)
       return;
-    if (!canObserveSession()) return;
+    if (!canObserveSession() || deferSessionTraffic()) return;
     if (phase.value === "error") {
       void refreshMetadata();
       return;
@@ -405,7 +413,8 @@ export const useSessionStore = defineStore("session", () => {
     elapsedMs: number,
     observed = false,
   ): void {
-    const next = browserSessionTiming(value, Date.now(), elapsedMs);
+    const received = Date.now();
+    const next = browserSessionTiming(value, received, elapsedMs);
     if (
       metadata.value?.generation === value.generation &&
       value.version < metadata.value.version
@@ -419,6 +428,14 @@ export const useSessionStore = defineStore("session", () => {
         observed && metadata.value?.generation === value.generation;
     metadata.value = value;
     timing = next;
+    // Без PUT шлюз не обновит истёкший доступ, даже если семейство сеанса
+    // ещё активно. Не используем часы клиента для продления серверного срока.
+    maintenanceDeadline = Math.min(
+      next.deadline,
+      received -
+        elapsedMs +
+        (Date.parse(value.accessExpiresAt) - Date.parse(value.serverTime)),
+    );
     revision.value = value.sessionRevision;
     renewalBus.observeRevision(value.sessionRevision);
     window.sessionStorage.setItem(
@@ -460,7 +477,11 @@ export const useSessionStore = defineStore("session", () => {
     );
   }
   function canRenewSession(): boolean {
-    return !loggingOut && (phase.value === "authenticated" || restoring());
+    return (
+      !maintenanceChannel &&
+      !loggingOut &&
+      (phase.value === "authenticated" || restoring())
+    );
   }
   function isCurrentSession(current: number): boolean {
     return current === generation && !loggingOut;
@@ -475,16 +496,79 @@ export const useSessionStore = defineStore("session", () => {
   function currentMetadataRequest(): Promise<void> | undefined {
     return metadataRequest;
   }
+  // Вкладка приостанавливает только автоматическую работу основного маршрута.
+  // Сервер продолжает проверять права на каждое чтение и команду панели.
+  function deferSessionTraffic(): boolean {
+    if (!maintenanceChannel) return false;
+    if (maintenanceDeadline <= Date.now()) closeSession(true);
+    return true;
+  }
+
+  async function setMaintenanceChannel(separate: boolean): Promise<void> {
+    if (maintenanceChannel === separate) return;
+    if (separate && (!timing || loggingOut || phase.value !== "authenticated"))
+      return;
+    maintenanceChannel = separate;
+    const channel = ++channelEpoch;
+    // Уже отправленный PUT мог завершиться на сервере. Держим аренду до
+    // ответа, но не запускаем повторы или таймеры прежнего канала.
+    clearRenewalTimers();
+    if (!timing || loggingOut || phase.value !== "authenticated") return;
+    if (separate) {
+      if (maintenanceDeadline <= Date.now()) return closeSession(true);
+      renewalTimer = window.setTimeout(
+        () => {
+          if (channel === channelEpoch) closeSession(true);
+        },
+        Math.floor(maintenanceDeadline - Date.now()),
+      );
+      return;
+    }
+    const current = generation;
+    await Promise.all([metadataRequest, coordinatedRenewalRequest]);
+    if (
+      channel !== channelEpoch ||
+      !isCurrentSession(current) ||
+      !canObserveSession()
+    )
+      return;
+    // Основной API подтверждает текущее поколение и новый срок. Ответ
+    // на чтение панели и уведомление другой вкладки не продлевают вход.
+    const now = Date.now();
+    if (maintenanceDeadline <= now) return setUnauthenticated();
+    if (retrySessionAt > now) {
+      // Сначала проверяем вход даже при просроченном renewAfter. Пауза
+      // после 429 относится и к GET, его повтор не должен стать PUT.
+      renewalRetryTimer = window.setTimeout(
+        () => {
+          if (channel !== channelEpoch || !isCurrentSession(current)) return;
+          renewalRetryTimer = undefined;
+          if (maintenanceDeadline <= Date.now()) setUnauthenticated();
+          else void refreshMetadata();
+        },
+        Math.min(maintenanceDeadline, retrySessionAt) - now,
+      );
+      return;
+    }
+    await refreshMetadata();
+  }
+
   async function refreshMetadata(): Promise<void> {
-    if (!canObserveSession()) return;
+    if (!canObserveSession() || deferSessionTraffic()) return;
     if (metadataRequest) return await metadataRequest;
     if (renewalRequest) await renewalRequest;
-    if (!canObserveSession() || retrySessionAt > Date.now()) return;
+    if (
+      !canObserveSession() ||
+      deferSessionTraffic() ||
+      retrySessionAt > Date.now()
+    )
+      return;
     // После ошибки AppShell уже очистил права и снимок платформы.
     // Одних метаданных для его повторного открытия недостаточно.
     if (phase.value === "error") return await restoreSession();
     const existing = currentMetadataRequest();
     if (existing) return await existing;
+    const channel = channelEpoch;
     const current = generation;
     const started = performance.now();
     const pending = (async () => {
@@ -492,14 +576,15 @@ export const useSessionStore = defineStore("session", () => {
         const response = await unwrap(
           getOwnerSession({ signal: requestSignal() }),
         );
-        if (!isCurrentSession(current)) return;
+        if (!isCurrentSession(current) || channel !== channelEpoch) return;
         if (!sameSession(response.data)) return;
         acceptMetadata(response.data, performance.now() - started, true);
         phase.value = "authenticated";
         renewalFailures = 0;
         startRenewal();
       } catch (error) {
-        if (isCurrentSession(current)) handleRenewalFailure(error, "metadata");
+        if (isCurrentSession(current))
+          handleRenewalFailure(error, "metadata", channel);
       }
     })();
     metadataRequest = pending;
@@ -513,6 +598,7 @@ export const useSessionStore = defineStore("session", () => {
   function handleRenewalFailure(
     error: unknown,
     operation: "metadata" | "renewal",
+    channel: number,
   ): void {
     const normalized = asProblem(error);
     if (normalized.code === ingressProxyRecoveryCode) {
@@ -541,6 +627,7 @@ export const useSessionStore = defineStore("session", () => {
       if (operation === "renewal")
         renewalCoordinator.complete(retryDelay, "limited");
     }
+    if (channel !== channelEpoch && normalized.kind !== "forbidden") return;
     if (normalized.retryable && delay !== undefined) {
       renewalFailures += 1;
       const boundedDelay = Math.min(
@@ -569,7 +656,13 @@ export const useSessionStore = defineStore("session", () => {
   }
 
   function setUnauthenticated(): void {
+    closeSession(false);
+  }
+
+  function closeSession(recoverMaintenance: boolean): void {
     generation += 1;
+    maintenanceChannel = false;
+    channelEpoch++;
     revision.value = 0;
     metadata.value = undefined;
     authenticatedBootstrap.value = undefined;
@@ -577,19 +670,19 @@ export const useSessionStore = defineStore("session", () => {
     pendingRuntimeSecretRevealState.value = undefined;
     pendingEmailConfirmation.value = undefined;
     loginFailed.value = false;
-    phase.value = "unauthenticated";
+    phase.value = recoverMaintenance ? "maintenance" : "unauthenticated";
     void cancelRenewal();
     try {
-      clearSessionRecovery();
+      clearSessionRecovery(recoverMaintenance);
     } catch {
       // Запрет хранилища не отменяет закрытие экрана и отзыв доступа.
     }
   }
 
-  function clearSessionRecovery(): void {
+  function clearSessionRecovery(recoverMaintenance: boolean): void {
     window.sessionStorage.removeItem(authorizationStateKey);
     recordLoginReturnPath(window.sessionStorage);
-    rememberMaintenanceLink();
+    if (!recoverMaintenance) rememberMaintenanceLink();
     window.sessionStorage.removeItem(sessionRevisionKey);
     window.sessionStorage.removeItem(environmentDraftReauthKey);
     window.sessionStorage.removeItem(
@@ -1249,17 +1342,25 @@ export const useSessionStore = defineStore("session", () => {
   }
 
   async function renew(): Promise<void> {
+    if (deferSessionTraffic()) return;
     // Повторная попытка уже запланирована. Даже вход в Web Locks может
     // заменить этот таймер более ранним при конкуренции нескольких вкладок.
     if (retrySessionAt > Date.now() && renewalRetryTimer !== undefined) return;
     if (coordinatedRenewalRequest) return await coordinatedRenewalRequest;
     const current = generation;
+    const channel = channelEpoch;
     const pending = renewalCoordinator
       .runExclusive(async () => {
-        if (isCurrentSession(current)) await performRenewal();
+        if (channel === channelEpoch && isCurrentSession(current))
+          await performRenewal(channel);
       })
       .then((acquired) => {
-        if (!acquired && isCurrentSession(current) && canRenewSession())
+        if (
+          !acquired &&
+          channel === channelEpoch &&
+          isCurrentSession(current) &&
+          canRenewSession()
+        )
           scheduleRenewal(1_000);
       });
     coordinatedRenewalRequest = pending;
@@ -1271,11 +1372,11 @@ export const useSessionStore = defineStore("session", () => {
     }
   }
 
-  async function performRenewal(): Promise<void> {
+  async function performRenewal(channel: number): Promise<void> {
     if (!canRenewSession()) return;
     if (renewalRequest) return await renewalRequest;
     if (metadataRequest) await metadataRequest;
-    if (!canRenewSession()) return;
+    if (channel !== channelEpoch || !canRenewSession()) return;
     if (!metadata.value || !timing) return await refreshMetadata();
     const now = Date.now();
     if (timing.deadline <= now) return await checkExpiredSession(now);
@@ -1326,7 +1427,12 @@ export const useSessionStore = defineStore("session", () => {
             signal: AbortSignal.any([requestSignal(), controller.signal]),
           }),
         );
-        if (controller.signal.aborted || !isCurrentSession(current)) return;
+        if (
+          controller.signal.aborted ||
+          channel !== channelEpoch ||
+          !isCurrentSession(current)
+        )
+          return;
         if (!sameSession(response.data)) return;
         acceptMetadata(response.data, performance.now() - started);
         const completedAt = Date.now();
@@ -1343,7 +1449,8 @@ export const useSessionStore = defineStore("session", () => {
         else scheduleRenewal(Math.max(0, nextRenewalAt - Date.now()));
       } catch (error) {
         if (controller.signal.aborted) return;
-        if (isCurrentSession(current)) handleRenewalFailure(error, "renewal");
+        if (isCurrentSession(current))
+          handleRenewalFailure(error, "renewal", channel);
       } finally {
         renewalCoordinator.release();
       }
@@ -1392,16 +1499,20 @@ export const useSessionStore = defineStore("session", () => {
     return renewalRequest;
   }
 
-  function pauseRenewal(): void {
+  function clearRenewalTimers(): void {
     if (renewalTimer !== undefined) {
       window.clearTimeout(renewalTimer);
       renewalTimer = undefined;
     }
-    renewalController?.abort();
     if (renewalRetryTimer !== undefined) {
       window.clearTimeout(renewalRetryTimer);
       renewalRetryTimer = undefined;
     }
+  }
+
+  function pauseRenewal(): void {
+    clearRenewalTimers();
+    renewalController?.abort();
     renewalCoordinator.release();
   }
 
@@ -1415,6 +1526,7 @@ export const useSessionStore = defineStore("session", () => {
     connectionIdentity,
     renewedElsewhere,
     refreshMetadata,
+    setMaintenanceChannel,
     probe,
     beginLogin,
     beginRuntimeSecretRevealReauth,

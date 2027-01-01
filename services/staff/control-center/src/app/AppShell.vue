@@ -952,12 +952,25 @@ watchSupportOverview(
   projectRef,
   () => route.name === "home" || route.name === "project",
 );
-watch([realtimeStarted, maintenanceOnly], ([started, separate]) => {
-  if (!started || platform.bootstrap?.supportViewRef) return;
-  if (separate) realtime.closePlatform();
-  else realtime.openPlatform();
-});
+watch(
+  [realtimeStarted, maintenanceOnly],
+  async ([started, separate], _, cleanup) => {
+    if (!started || platform.bootstrap?.supportViewRef) return;
+    if (separate) realtime.closePlatform();
+    const transfer = new AbortController();
+    cleanup(() => transfer.abort());
+    await session.setMaintenanceChannel(separate);
+    if (
+      !transfer.signal.aborted &&
+      !separate &&
+      session.phase === "authenticated"
+    )
+      realtime.openPlatform();
+  },
+  { flush: "sync" },
+);
 onBeforeUnmount(() => {
+  void session.setMaintenanceChannel(false);
   platform.cancelSearch();
   searchCoordinator.cancel();
   window.removeEventListener("online", setOnline);
