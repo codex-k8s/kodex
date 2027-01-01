@@ -472,7 +472,13 @@ func main() {
 	sort.Slice(value.Policy.OperationBindings, func(left, right int) bool {
 		return value.Policy.OperationBindings[left].OperationID < value.Policy.OperationBindings[right].OperationID
 	})
-	raw, err := json.MarshalIndent(value, "", "  ")
+	// Keep the published predecessors byte-exact. The current policy shares a ConfigMap with the target registry.
+	// Сохраняем точные байты предшественников. Текущая политика размещена в одной ConfigMap с реестром получателей.
+	encode := json.Marshal
+	if value.PolicyRevision < nodeRetryPolicyRevision {
+		encode = func(v any) ([]byte, error) { return json.MarshalIndent(v, "", "  ") }
+	}
+	raw, err := encode(value)
 	if err != nil {
 		fatal("encode policy: %v", err)
 	}
