@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"math"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -127,8 +127,8 @@ func ParseJiraCreateValues(raw string) (map[string]any, error) {
 					return nil, errJiraCreateFields
 				}
 			}
-			number, err := typed.Float64()
-			if err != nil || math.IsNaN(number) || math.IsInf(number, 0) || math.Abs(number) > 1e9 {
+			number, ok := new(big.Rat).SetString(typed.String())
+			if !ok || number.Abs(number).Cmp(big.NewRat(1_000_000_000, 1)) > 0 {
 				return nil, errJiraCreateFields
 			}
 		default:
