@@ -61,6 +61,9 @@ type Projection struct {
 	Namespace, SecretName, SecretUID, SecretResourceVersion, ContentSHA256 string
 	ProviderAuthKey                                                        string
 	RuntimeSecretKeys                                                      map[string]string
+	// GatewayAPIKeyConfirmed permits early relay shutdown for this turn only and conveys no access rights.
+	// GatewayAPIKeyConfirmed допускает быстрое завершение relay только для этого хода и не даёт прав доступа.
+	GatewayAPIKeyConfirmed bool
 }
 
 // Client owns the broker RPC stub and, for the ordinary profile, its local issuer and gRPC connections.
@@ -228,9 +231,15 @@ func projectionFromDescriptor(input runtimecontract.RunnerInput, descriptor *sec
 			return Projection{}, errors.New("runtime credential projection key set mismatch")
 		}
 	}
+	confirmation := descriptor.GetGatewayApiKeyConfirmation()
+	confirmed := input.Mode == runtimecontract.RunnerModeTurn && input.Provider == "opencode" && input.ModelProvider != nil &&
+		confirmation != nil && len(confirmation.ProtoReflect().GetUnknown()) == 0 &&
+		input.ProviderCredentialRef != "" && confirmation.GetCredentialRevisionRef() == input.ProviderCredentialRef &&
+		confirmation.GetDefinitionKey() == input.ModelProvider.DefinitionKey()
 	return Projection{
-		ExpiresAt: descriptor.GetExpiresAt().AsTime(),
-		Namespace: descriptor.GetNamespace(), SecretName: descriptor.GetSecretName(), SecretUID: descriptor.GetSecretUid(),
+		GatewayAPIKeyConfirmed: confirmed,
+		ExpiresAt:              descriptor.GetExpiresAt().AsTime(),
+		Namespace:              descriptor.GetNamespace(), SecretName: descriptor.GetSecretName(), SecretUID: descriptor.GetSecretUid(),
 		SecretResourceVersion: descriptor.GetSecretResourceVersion(), ContentSHA256: descriptor.GetContentSha256(),
 		ProviderAuthKey: descriptor.GetProviderAuthKey(), RuntimeSecretKeys: keys,
 	}, nil

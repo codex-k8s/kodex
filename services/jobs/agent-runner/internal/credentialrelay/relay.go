@@ -135,14 +135,42 @@ func Serve(ctx context.Context, input model.Input) error {
 	if err := os.Chown(SocketPath, -1, 29000); err != nil || os.Chmod(SocketPath, 0o660) != nil {
 		return errors.New("protect provider credential relay socket")
 	}
-	return serveListener(ctx, listener, shutdownDrain, func(requestContext context.Context, connection net.Conn) error {
+	confirmed := confirmedGatewayTurn(input, "/var/run/config/kodex/runtime/callback.json")
+	return serveListener(ctx, listener, shutdownDrain, confirmed, func(requestContext context.Context, connection net.Conn) error {
 		return serveConnection(requestContext, input, connection, client)
 	})
 }
 
-// serveListener serially handles accepted connections using a detached serving context and per-request deadlines. On parent cancellation it allows a bounded final-refresh drain, then cancels active work, closes the listener and joins its watcher; cancellation alone does not revoke the grant, which the owner rechecks.
-// serveListener последовательно обрабатывает соединения с отделённым контекстом и сроком на запрос. После отмены родителя оставляет ограниченное окно последнего refresh, затем отменяет активную работу, закрывает listener и дожидается watcher; сама отмена не отзывает grant, повторно проверяемый владельцем.
-func serveListener(ctx context.Context, listener net.Listener, drain time.Duration, handle func(context.Context, net.Conn) error) error {
+// confirmedGatewayTurn requires the exact immutable controller projection for this validated turn.
+// Missing, old, mismatched and oversized documents retain the full refresh window. The socket peer
+// cannot supply this document and the relay has no access to the provider credential.
+// confirmedGatewayTurn требует точную неизменяемую проекцию контроллера для проверенного хода.
+// Отсутствующий, старый, чужой или слишком большой документ сохраняет полное окно обновления.
+// Отправитель по сокету не может задать документ, а relay не получает реквизиты провайдера.
+func confirmedGatewayTurn(input model.Input, path string) bool {
+	if input.Mode != runtimecontract.RunnerModeTurn || input.Provider != "opencode" || input.ModelProvider == nil {
+		return false
+	}
+	expected, err := input.CallbackProjection(true)
+	if err != nil {
+		return false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, int64(len(expected))+1))
+	return err == nil && bytes.Equal(data, expected)
+}
+
+// serveListener keeps accepted work bounded independently of the parent. Cancellation closes admission
+// immediately for a confirmed gateway key, otherwise preserving the entire window for a final refresh.
+// The handler and watcher finish before the callback client is closed. The owner still rechecks grants.
+// serveListener ограничивает уже принятую работу независимо от родителя. Отмена сразу закрывает приём
+// для подтверждённого ключа шлюза, иначе оставляет полное окно для последнего обновления.
+// Обработчик и наблюдатель завершаются до закрытия клиента callback. Владелец по-прежнему проверяет права.
+func serveListener(ctx context.Context, listener net.Listener, drain time.Duration, gatewayAPIKeyConfirmed bool, handle func(context.Context, net.Conn) error) error {
 	serving, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	finished := make(chan struct{})
@@ -154,6 +182,10 @@ func serveListener(ctx context.Context, listener net.Listener, drain time.Durati
 		case <-finished:
 			return
 		case <-ctx.Done():
+		}
+		if gatewayAPIKeyConfirmed {
+			_ = listener.Close()
+			return
 		}
 		timer := time.NewTimer(drain)
 		defer timer.Stop()
@@ -168,7 +200,7 @@ func serveListener(ctx context.Context, listener net.Listener, drain time.Durati
 	for {
 		connection, acceptErr := listener.Accept()
 		if acceptErr != nil {
-			if serving.Err() != nil {
+			if serving.Err() != nil || gatewayAPIKeyConfirmed && ctx.Err() != nil && errors.Is(acceptErr, net.ErrClosed) {
 				return nil
 			}
 			return errors.New("accept provider credential relay request")

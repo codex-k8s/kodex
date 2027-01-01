@@ -1077,8 +1077,11 @@ type RuntimeCredentialProjectionDescriptor struct {
 	Attempt               int32                             `protobuf:"varint,14,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	InputDigest           string                            `protobuf:"bytes,15,opt,name=input_digest,json=inputDigest,proto3" json:"input_digest,omitempty"`
 	ExpiresAt             *timestamppb.Timestamp            `protobuf:"bytes,16,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Брокер подтверждает только формат уже закреплённых реквизитов.
+	// Отсутствие подтверждения сохраняет полное окно обновления.
+	GatewayApiKeyConfirmation *GatewayAPIKeyConfirmation `protobuf:"bytes,17,opt,name=gateway_api_key_confirmation,json=gatewayApiKeyConfirmation,proto3" json:"gateway_api_key_confirmation,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *RuntimeCredentialProjectionDescriptor) Reset() {
@@ -1219,6 +1222,13 @@ func (x *RuntimeCredentialProjectionDescriptor) GetInputDigest() string {
 func (x *RuntimeCredentialProjectionDescriptor) GetExpiresAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *RuntimeCredentialProjectionDescriptor) GetGatewayApiKeyConfirmation() *GatewayAPIKeyConfirmation {
+	if x != nil {
+		return x.GatewayApiKeyConfirmation
 	}
 	return nil
 }
@@ -2207,6 +2217,58 @@ func (x *ProjectSSHComposeCredentialResponse) GetPermit() []byte {
 	return nil
 }
 
+type GatewayAPIKeyConfirmation struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	DefinitionKey         string                 `protobuf:"bytes,1,opt,name=definition_key,json=definitionKey,proto3" json:"definition_key,omitempty"`
+	CredentialRevisionRef string                 `protobuf:"bytes,2,opt,name=credential_revision_ref,json=credentialRevisionRef,proto3" json:"credential_revision_ref,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *GatewayAPIKeyConfirmation) Reset() {
+	*x = GatewayAPIKeyConfirmation{}
+	mi := &file_secretbroker_v1_secret_broker_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GatewayAPIKeyConfirmation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GatewayAPIKeyConfirmation) ProtoMessage() {}
+
+func (x *GatewayAPIKeyConfirmation) ProtoReflect() protoreflect.Message {
+	mi := &file_secretbroker_v1_secret_broker_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GatewayAPIKeyConfirmation.ProtoReflect.Descriptor instead.
+func (*GatewayAPIKeyConfirmation) Descriptor() ([]byte, []int) {
+	return file_secretbroker_v1_secret_broker_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *GatewayAPIKeyConfirmation) GetDefinitionKey() string {
+	if x != nil {
+		return x.DefinitionKey
+	}
+	return ""
+}
+
+func (x *GatewayAPIKeyConfirmation) GetCredentialRevisionRef() string {
+	if x != nil {
+		return x.CredentialRevisionRef
+	}
+	return ""
+}
+
 var File_secretbroker_v1_secret_broker_proto protoreflect.FileDescriptor
 
 const file_secretbroker_v1_secret_broker_proto_rawDesc = "" +
@@ -2280,7 +2342,7 @@ const file_secretbroker_v1_secret_broker_proto_rawDesc = "" +
 	"-MaterializeSystemAssistantCredentialsResponse\x12V\n" +
 	"\n" +
 	"projection\x18\x01 \x01(\v26.secretbroker.v1.RuntimeCredentialProjectionDescriptorR\n" +
-	"projection\"\xcc\x05\n" +
+	"projection\"\xb9\x06\n" +
 	"%RuntimeCredentialProjectionDescriptor\x12\x1c\n" +
 	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x1f\n" +
 	"\vsecret_name\x18\x02 \x01(\tR\n" +
@@ -2304,7 +2366,8 @@ const file_secretbroker_v1_secret_broker_proto_rawDesc = "" +
 	"\aattempt\x18\x0e \x01(\x05R\aattempt\x12!\n" +
 	"\finput_digest\x18\x0f \x01(\tR\vinputDigest\x129\n" +
 	"\n" +
-	"expires_at\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"S\n" +
+	"expires_at\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12k\n" +
+	"\x1cgateway_api_key_confirmation\x18\x11 \x01(\v2*.secretbroker.v1.GatewayAPIKeyConfirmationR\x19gatewayApiKeyConfirmation\"S\n" +
 	"\x1eRuntimeCredentialProjectionKey\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
@@ -2380,7 +2443,10 @@ const file_secretbroker_v1_secret_broker_proto_rawDesc = "" +
 	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x1d\n" +
 	"\n" +
 	"target_ref\x18\x03 \x01(\tR\ttargetRef\x12\x16\n" +
-	"\x06permit\x18\x04 \x01(\fR\x06permit*\x9e\x01\n" +
+	"\x06permit\x18\x04 \x01(\fR\x06permit\"z\n" +
+	"\x19GatewayAPIKeyConfirmation\x12%\n" +
+	"\x0edefinition_key\x18\x01 \x01(\tR\rdefinitionKey\x126\n" +
+	"\x17credential_revision_ref\x18\x02 \x01(\tR\x15credentialRevisionRef*\x9e\x01\n" +
 	"\x18RuntimeResourceScopeKind\x12+\n" +
 	"'RUNTIME_RESOURCE_SCOPE_KIND_UNSPECIFIED\x10\x00\x12,\n" +
 	"(RUNTIME_RESOURCE_SCOPE_KIND_ORGANIZATION\x10\x01\x12'\n" +
@@ -2434,7 +2500,7 @@ func file_secretbroker_v1_secret_broker_proto_rawDescGZIP() []byte {
 }
 
 var file_secretbroker_v1_secret_broker_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_secretbroker_v1_secret_broker_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
+var file_secretbroker_v1_secret_broker_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
 var file_secretbroker_v1_secret_broker_proto_goTypes = []any{
 	(RuntimeResourceScopeKind)(0),                             // 0: secretbroker.v1.RuntimeResourceScopeKind
 	(RuntimeSecretDraftState)(0),                              // 1: secretbroker.v1.RuntimeSecretDraftState
@@ -2473,7 +2539,8 @@ var file_secretbroker_v1_secret_broker_proto_goTypes = []any{
 	(*RuntimeSecretMetadata)(nil),                             // 34: secretbroker.v1.RuntimeSecretMetadata
 	(*ProjectSSHComposeCredentialRequest)(nil),                // 35: secretbroker.v1.ProjectSSHComposeCredentialRequest
 	(*ProjectSSHComposeCredentialResponse)(nil),               // 36: secretbroker.v1.ProjectSSHComposeCredentialResponse
-	(*timestamppb.Timestamp)(nil),                             // 37: google.protobuf.Timestamp
+	(*GatewayAPIKeyConfirmation)(nil),                         // 37: secretbroker.v1.GatewayAPIKeyConfirmation
+	(*timestamppb.Timestamp)(nil),                             // 38: google.protobuf.Timestamp
 }
 var file_secretbroker_v1_secret_broker_proto_depIdxs = []int32{
 	14, // 0: secretbroker.v1.SaveSecretDraftResponse.draft:type_name -> secretbroker.v1.RuntimeSecretDraftMetadata
@@ -2483,59 +2550,60 @@ var file_secretbroker_v1_secret_broker_proto_depIdxs = []int32{
 	14, // 4: secretbroker.v1.DiscardSecretDraftResponse.draft:type_name -> secretbroker.v1.RuntimeSecretDraftMetadata
 	2,  // 5: secretbroker.v1.RuntimeSecretDraftMetadata.value_type:type_name -> secretbroker.v1.RuntimeSecretValueType
 	1,  // 6: secretbroker.v1.RuntimeSecretDraftMetadata.state:type_name -> secretbroker.v1.RuntimeSecretDraftState
-	37, // 7: secretbroker.v1.RuntimeSecretDraftMetadata.created_at:type_name -> google.protobuf.Timestamp
-	37, // 8: secretbroker.v1.RuntimeSecretDraftMetadata.updated_at:type_name -> google.protobuf.Timestamp
-	37, // 9: secretbroker.v1.RuntimeSecretDraftMetadata.expires_at:type_name -> google.protobuf.Timestamp
+	38, // 7: secretbroker.v1.RuntimeSecretDraftMetadata.created_at:type_name -> google.protobuf.Timestamp
+	38, // 8: secretbroker.v1.RuntimeSecretDraftMetadata.updated_at:type_name -> google.protobuf.Timestamp
+	38, // 9: secretbroker.v1.RuntimeSecretDraftMetadata.expires_at:type_name -> google.protobuf.Timestamp
 	0,  // 10: secretbroker.v1.RuntimeSecretDraftMetadata.scope_kind:type_name -> secretbroker.v1.RuntimeResourceScopeKind
 	15, // 11: secretbroker.v1.MaterializeSystemAssistantCredentialsRequest.execution:type_name -> secretbroker.v1.MaterializeRuntimeCredentialsRequest
 	18, // 12: secretbroker.v1.MaterializeSystemAssistantCredentialsResponse.projection:type_name -> secretbroker.v1.RuntimeCredentialProjectionDescriptor
 	19, // 13: secretbroker.v1.RuntimeCredentialProjectionDescriptor.runtime_secret_keys:type_name -> secretbroker.v1.RuntimeCredentialProjectionKey
-	37, // 14: secretbroker.v1.RuntimeCredentialProjectionDescriptor.expires_at:type_name -> google.protobuf.Timestamp
-	18, // 15: secretbroker.v1.MaterializeRuntimeCredentialsResponse.projection:type_name -> secretbroker.v1.RuntimeCredentialProjectionDescriptor
-	34, // 16: secretbroker.v1.CreateSecretResponse.secret:type_name -> secretbroker.v1.RuntimeSecretMetadata
-	34, // 17: secretbroker.v1.RotateSecretResponse.secret:type_name -> secretbroker.v1.RuntimeSecretMetadata
-	2,  // 18: secretbroker.v1.RevealSecretResponse.value_type:type_name -> secretbroker.v1.RuntimeSecretValueType
-	34, // 19: secretbroker.v1.RevokeSecretResponse.secret:type_name -> secretbroker.v1.RuntimeSecretMetadata
-	2,  // 20: secretbroker.v1.RuntimeSecretMetadata.value_type:type_name -> secretbroker.v1.RuntimeSecretValueType
-	3,  // 21: secretbroker.v1.RuntimeSecretMetadata.status:type_name -> secretbroker.v1.RuntimeSecretStatus
-	33, // 22: secretbroker.v1.RuntimeSecretMetadata.display_hint:type_name -> secretbroker.v1.RuntimeSecretDisplayHint
-	37, // 23: secretbroker.v1.RuntimeSecretMetadata.created_at:type_name -> google.protobuf.Timestamp
-	37, // 24: secretbroker.v1.RuntimeSecretMetadata.updated_at:type_name -> google.protobuf.Timestamp
-	0,  // 25: secretbroker.v1.RuntimeSecretMetadata.scope_kind:type_name -> secretbroker.v1.RuntimeResourceScopeKind
-	37, // 26: secretbroker.v1.ProjectSSHComposeCredentialResponse.expires_at:type_name -> google.protobuf.Timestamp
-	23, // 27: secretbroker.v1.SecretBrokerService.CreateSecret:input_type -> secretbroker.v1.CreateSecretRequest
-	24, // 28: secretbroker.v1.SecretBrokerService.RotateSecret:input_type -> secretbroker.v1.RotateSecretRequest
-	25, // 29: secretbroker.v1.SecretBrokerService.RevealSecret:input_type -> secretbroker.v1.RevealSecretRequest
-	26, // 30: secretbroker.v1.SecretBrokerService.RevokeSecret:input_type -> secretbroker.v1.RevokeSecretRequest
-	31, // 31: secretbroker.v1.SecretBrokerService.CheckReadiness:input_type -> secretbroker.v1.CheckReadinessRequest
-	4,  // 32: secretbroker.v1.SecretBrokerService.SaveSecretDraft:input_type -> secretbroker.v1.SaveSecretDraftRequest
-	5,  // 33: secretbroker.v1.SecretBrokerService.ValidateSecretDraft:input_type -> secretbroker.v1.ValidateSecretDraftRequest
-	6,  // 34: secretbroker.v1.SecretBrokerService.PublishSecretDraft:input_type -> secretbroker.v1.PublishSecretDraftRequest
-	7,  // 35: secretbroker.v1.SecretBrokerService.DiscardSecretDraft:input_type -> secretbroker.v1.DiscardSecretDraftRequest
-	12, // 36: secretbroker.v1.SecretBrokerService.CheckSecretDraftReadiness:input_type -> secretbroker.v1.CheckSecretDraftReadinessRequest
-	35, // 37: secretbroker.v1.RuntimeCredentialProjectionService.ProjectSSHComposeCredential:input_type -> secretbroker.v1.ProjectSSHComposeCredentialRequest
-	15, // 38: secretbroker.v1.RuntimeCredentialProjectionService.MaterializeRuntimeCredentials:input_type -> secretbroker.v1.MaterializeRuntimeCredentialsRequest
-	16, // 39: secretbroker.v1.RuntimeCredentialProjectionService.MaterializeSystemAssistantCredentials:input_type -> secretbroker.v1.MaterializeSystemAssistantCredentialsRequest
-	21, // 40: secretbroker.v1.RuntimeCredentialProjectionService.CheckRuntimeCredentialProjectionReadiness:input_type -> secretbroker.v1.CheckRuntimeCredentialProjectionReadinessRequest
-	27, // 41: secretbroker.v1.SecretBrokerService.CreateSecret:output_type -> secretbroker.v1.CreateSecretResponse
-	28, // 42: secretbroker.v1.SecretBrokerService.RotateSecret:output_type -> secretbroker.v1.RotateSecretResponse
-	29, // 43: secretbroker.v1.SecretBrokerService.RevealSecret:output_type -> secretbroker.v1.RevealSecretResponse
-	30, // 44: secretbroker.v1.SecretBrokerService.RevokeSecret:output_type -> secretbroker.v1.RevokeSecretResponse
-	32, // 45: secretbroker.v1.SecretBrokerService.CheckReadiness:output_type -> secretbroker.v1.CheckReadinessResponse
-	8,  // 46: secretbroker.v1.SecretBrokerService.SaveSecretDraft:output_type -> secretbroker.v1.SaveSecretDraftResponse
-	9,  // 47: secretbroker.v1.SecretBrokerService.ValidateSecretDraft:output_type -> secretbroker.v1.ValidateSecretDraftResponse
-	10, // 48: secretbroker.v1.SecretBrokerService.PublishSecretDraft:output_type -> secretbroker.v1.PublishSecretDraftResponse
-	11, // 49: secretbroker.v1.SecretBrokerService.DiscardSecretDraft:output_type -> secretbroker.v1.DiscardSecretDraftResponse
-	13, // 50: secretbroker.v1.SecretBrokerService.CheckSecretDraftReadiness:output_type -> secretbroker.v1.CheckSecretDraftReadinessResponse
-	36, // 51: secretbroker.v1.RuntimeCredentialProjectionService.ProjectSSHComposeCredential:output_type -> secretbroker.v1.ProjectSSHComposeCredentialResponse
-	20, // 52: secretbroker.v1.RuntimeCredentialProjectionService.MaterializeRuntimeCredentials:output_type -> secretbroker.v1.MaterializeRuntimeCredentialsResponse
-	17, // 53: secretbroker.v1.RuntimeCredentialProjectionService.MaterializeSystemAssistantCredentials:output_type -> secretbroker.v1.MaterializeSystemAssistantCredentialsResponse
-	22, // 54: secretbroker.v1.RuntimeCredentialProjectionService.CheckRuntimeCredentialProjectionReadiness:output_type -> secretbroker.v1.CheckRuntimeCredentialProjectionReadinessResponse
-	41, // [41:55] is the sub-list for method output_type
-	27, // [27:41] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	38, // 14: secretbroker.v1.RuntimeCredentialProjectionDescriptor.expires_at:type_name -> google.protobuf.Timestamp
+	37, // 15: secretbroker.v1.RuntimeCredentialProjectionDescriptor.gateway_api_key_confirmation:type_name -> secretbroker.v1.GatewayAPIKeyConfirmation
+	18, // 16: secretbroker.v1.MaterializeRuntimeCredentialsResponse.projection:type_name -> secretbroker.v1.RuntimeCredentialProjectionDescriptor
+	34, // 17: secretbroker.v1.CreateSecretResponse.secret:type_name -> secretbroker.v1.RuntimeSecretMetadata
+	34, // 18: secretbroker.v1.RotateSecretResponse.secret:type_name -> secretbroker.v1.RuntimeSecretMetadata
+	2,  // 19: secretbroker.v1.RevealSecretResponse.value_type:type_name -> secretbroker.v1.RuntimeSecretValueType
+	34, // 20: secretbroker.v1.RevokeSecretResponse.secret:type_name -> secretbroker.v1.RuntimeSecretMetadata
+	2,  // 21: secretbroker.v1.RuntimeSecretMetadata.value_type:type_name -> secretbroker.v1.RuntimeSecretValueType
+	3,  // 22: secretbroker.v1.RuntimeSecretMetadata.status:type_name -> secretbroker.v1.RuntimeSecretStatus
+	33, // 23: secretbroker.v1.RuntimeSecretMetadata.display_hint:type_name -> secretbroker.v1.RuntimeSecretDisplayHint
+	38, // 24: secretbroker.v1.RuntimeSecretMetadata.created_at:type_name -> google.protobuf.Timestamp
+	38, // 25: secretbroker.v1.RuntimeSecretMetadata.updated_at:type_name -> google.protobuf.Timestamp
+	0,  // 26: secretbroker.v1.RuntimeSecretMetadata.scope_kind:type_name -> secretbroker.v1.RuntimeResourceScopeKind
+	38, // 27: secretbroker.v1.ProjectSSHComposeCredentialResponse.expires_at:type_name -> google.protobuf.Timestamp
+	23, // 28: secretbroker.v1.SecretBrokerService.CreateSecret:input_type -> secretbroker.v1.CreateSecretRequest
+	24, // 29: secretbroker.v1.SecretBrokerService.RotateSecret:input_type -> secretbroker.v1.RotateSecretRequest
+	25, // 30: secretbroker.v1.SecretBrokerService.RevealSecret:input_type -> secretbroker.v1.RevealSecretRequest
+	26, // 31: secretbroker.v1.SecretBrokerService.RevokeSecret:input_type -> secretbroker.v1.RevokeSecretRequest
+	31, // 32: secretbroker.v1.SecretBrokerService.CheckReadiness:input_type -> secretbroker.v1.CheckReadinessRequest
+	4,  // 33: secretbroker.v1.SecretBrokerService.SaveSecretDraft:input_type -> secretbroker.v1.SaveSecretDraftRequest
+	5,  // 34: secretbroker.v1.SecretBrokerService.ValidateSecretDraft:input_type -> secretbroker.v1.ValidateSecretDraftRequest
+	6,  // 35: secretbroker.v1.SecretBrokerService.PublishSecretDraft:input_type -> secretbroker.v1.PublishSecretDraftRequest
+	7,  // 36: secretbroker.v1.SecretBrokerService.DiscardSecretDraft:input_type -> secretbroker.v1.DiscardSecretDraftRequest
+	12, // 37: secretbroker.v1.SecretBrokerService.CheckSecretDraftReadiness:input_type -> secretbroker.v1.CheckSecretDraftReadinessRequest
+	35, // 38: secretbroker.v1.RuntimeCredentialProjectionService.ProjectSSHComposeCredential:input_type -> secretbroker.v1.ProjectSSHComposeCredentialRequest
+	15, // 39: secretbroker.v1.RuntimeCredentialProjectionService.MaterializeRuntimeCredentials:input_type -> secretbroker.v1.MaterializeRuntimeCredentialsRequest
+	16, // 40: secretbroker.v1.RuntimeCredentialProjectionService.MaterializeSystemAssistantCredentials:input_type -> secretbroker.v1.MaterializeSystemAssistantCredentialsRequest
+	21, // 41: secretbroker.v1.RuntimeCredentialProjectionService.CheckRuntimeCredentialProjectionReadiness:input_type -> secretbroker.v1.CheckRuntimeCredentialProjectionReadinessRequest
+	27, // 42: secretbroker.v1.SecretBrokerService.CreateSecret:output_type -> secretbroker.v1.CreateSecretResponse
+	28, // 43: secretbroker.v1.SecretBrokerService.RotateSecret:output_type -> secretbroker.v1.RotateSecretResponse
+	29, // 44: secretbroker.v1.SecretBrokerService.RevealSecret:output_type -> secretbroker.v1.RevealSecretResponse
+	30, // 45: secretbroker.v1.SecretBrokerService.RevokeSecret:output_type -> secretbroker.v1.RevokeSecretResponse
+	32, // 46: secretbroker.v1.SecretBrokerService.CheckReadiness:output_type -> secretbroker.v1.CheckReadinessResponse
+	8,  // 47: secretbroker.v1.SecretBrokerService.SaveSecretDraft:output_type -> secretbroker.v1.SaveSecretDraftResponse
+	9,  // 48: secretbroker.v1.SecretBrokerService.ValidateSecretDraft:output_type -> secretbroker.v1.ValidateSecretDraftResponse
+	10, // 49: secretbroker.v1.SecretBrokerService.PublishSecretDraft:output_type -> secretbroker.v1.PublishSecretDraftResponse
+	11, // 50: secretbroker.v1.SecretBrokerService.DiscardSecretDraft:output_type -> secretbroker.v1.DiscardSecretDraftResponse
+	13, // 51: secretbroker.v1.SecretBrokerService.CheckSecretDraftReadiness:output_type -> secretbroker.v1.CheckSecretDraftReadinessResponse
+	36, // 52: secretbroker.v1.RuntimeCredentialProjectionService.ProjectSSHComposeCredential:output_type -> secretbroker.v1.ProjectSSHComposeCredentialResponse
+	20, // 53: secretbroker.v1.RuntimeCredentialProjectionService.MaterializeRuntimeCredentials:output_type -> secretbroker.v1.MaterializeRuntimeCredentialsResponse
+	17, // 54: secretbroker.v1.RuntimeCredentialProjectionService.MaterializeSystemAssistantCredentials:output_type -> secretbroker.v1.MaterializeSystemAssistantCredentialsResponse
+	22, // 55: secretbroker.v1.RuntimeCredentialProjectionService.CheckRuntimeCredentialProjectionReadiness:output_type -> secretbroker.v1.CheckRuntimeCredentialProjectionReadinessResponse
+	42, // [42:56] is the sub-list for method output_type
+	28, // [28:42] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_secretbroker_v1_secret_broker_proto_init() }
@@ -2549,7 +2617,7 @@ func file_secretbroker_v1_secret_broker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_secretbroker_v1_secret_broker_proto_rawDesc), len(file_secretbroker_v1_secret_broker_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   33,
+			NumMessages:   34,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

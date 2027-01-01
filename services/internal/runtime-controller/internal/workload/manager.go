@@ -227,6 +227,9 @@ type CredentialProjection struct {
 	Namespace, SecretName, SecretUID, SecretResourceVersion, ContentSHA256 string
 	ProviderAuthKey                                                        string
 	RuntimeSecretKeys                                                      map[string]string
+	// GatewayAPIKeyConfirmed permits early relay shutdown for this turn only and conveys no access rights.
+	// GatewayAPIKeyConfirmed допускает быстрое завершение relay только для этого хода и не даёт прав доступа.
+	GatewayAPIKeyConfirmed bool
 }
 
 // managedChatGPTAuthentication holds the managed OAuth fields needed to compare account lineage during refresh; decoding this view is not full provider-schema validation.
@@ -1273,7 +1276,7 @@ func (manager *Manager) ensureTurnGuarded(ctx context.Context, input runtimecont
 	if err := manager.ensureExecutionPolicy(ctx, input, podName); err != nil {
 		return fmt.Errorf("ensure runtime execution policy: %w", err)
 	}
-	if err := manager.ensureProjection(ctx, podName, "turn", input); err != nil {
+	if err := manager.ensureProjection(ctx, podName, "turn", input, credentials.GatewayAPIKeyConfirmed); err != nil {
 		return fmt.Errorf("ensure runtime VFS projection: %w", err)
 	}
 	if err := manager.ensureTicket(ctx, secretName, podName, "turn", input, token, nil, &providerBinding); err != nil {
@@ -1506,7 +1509,7 @@ func (manager *Manager) EnsureWarm(ctx context.Context, input runtimecontract.Ru
 		if ticketErr = manager.ensureTicket(ctx, secretName, podName, "warm", input, token, environmentSecrets, &providerBinding); ticketErr != nil {
 			return false, ticketErr
 		}
-		if projectionErr := manager.ensureProjection(ctx, podName, "warm", input); projectionErr != nil {
+		if projectionErr := manager.ensureProjection(ctx, podName, "warm", input, false); projectionErr != nil {
 			return false, projectionErr
 		}
 		pod := manager.runtimePod(input, providerBinding, nil, secretName, podName, "warm")
@@ -2163,12 +2166,7 @@ func runtimeProjectionData(input runtimecontract.RunnerInput) (map[string]string
 	if err != nil {
 		return nil, err
 	}
-	identity := map[string]any{
-		"organization_ref": input.OrganizationRef, "project_ref": input.ProjectRef, "run_ref": input.RunRef, "node_ref": input.NodeRef,
-		"session_ref": input.SessionRef, "turn_ref": input.TurnRef, "attempt": input.Attempt,
-		"runtime_revision_ref": input.RuntimeRevisionRef, "runtime_revision_version": input.RuntimeRevisionVersion,
-		"runtime_revision_digest": input.RuntimeRevisionDigest, "input_digest": input.InputDigest,
-	}
+	identity := input.ProjectionIdentity()
 	encode := func(value any, diagnostic string) (string, error) {
 		raw, encodeErr := json.Marshal(value)
 		if encodeErr != nil {
@@ -2188,7 +2186,7 @@ func runtimeProjectionData(input runtimecontract.RunnerInput) (map[string]string
 	if err != nil {
 		return nil, err
 	}
-	callback, err := encode(map[string]any{"identity": identity, "binding_digest": input.ExecutionBindingDigest, "url": input.CallbackURL, "tls_server_name": input.CallbackTLS.ServerName}, "encode runtime callback projection")
+	callback, err := input.CallbackProjection(false)
 	if err != nil {
 		return nil, err
 	}
@@ -2199,7 +2197,7 @@ func runtimeProjectionData(input runtimecontract.RunnerInput) (map[string]string
 	return map[string]string{
 		inputKey: string(runtimeRaw), workspacePolicyKey: string(workspaceRaw), inputManifestKey: string(inputs.Bytes),
 		resultManifestKey: results, skillManifestKey: skills, memoryManifestKey: memory,
-		mcpManifestKey: mcp, callbackManifestKey: callback, providerDigestKey: input.ProviderCredentialSHA256,
+		mcpManifestKey: mcp, callbackManifestKey: string(callback), providerDigestKey: input.ProviderCredentialSHA256,
 	}, nil
 }
 
@@ -2225,15 +2223,28 @@ func runtimeProjectionAnnotations(input runtimecontract.RunnerInput, podName str
 	return result
 }
 
-// ensureProjection creates a size-bounded immutable ConfigMap or requires matching metadata, exact text data and no binary data on an existing one; conflicts are rejected rather than patched.
-// ensureProjection создаёт ограниченную по размеру неизменяемую ConfigMap либо требует совпадения метаданных, точных текстовых данных и отсутствия бинарных данных существующей; конфликт отклоняется, не исправляется.
-func (manager *Manager) ensureProjection(ctx context.Context, podName, mode string, input runtimecontract.RunnerInput) error {
+// ensureProjection creates a bounded immutable ConfigMap or checks its exact metadata and data.
+// A verified key may reuse an old document with no hint. A hint without current confirmation conflicts.
+// ensureProjection создаёт ограниченную неизменяемую ConfigMap или сверяет её метаданные и данные.
+// Подтверждённый ключ допускает прежний документ без признака. Признак без свежего подтверждения вызывает конфликт.
+func (manager *Manager) ensureProjection(ctx context.Context, podName, mode string, input runtimecontract.RunnerInput, gatewayAPIKeyConfirmed bool) error {
 	data, err := runtimeProjectionData(input)
 	if err != nil {
 		return err
 	}
 	if stringDataSize(data) > maximumKubernetesProjectionBytes {
 		return errors.New("runtime revision projection exceeds Kubernetes object limit")
+	}
+	legacyCallback := data[callbackManifestKey]
+	if gatewayAPIKeyConfirmed && input.Mode == runtimecontract.RunnerModeTurn {
+		callback, err := input.CallbackProjection(true)
+		if err != nil {
+			return errors.New("encode confirmed runtime callback projection")
+		}
+		data[callbackManifestKey] = string(callback)
+		if stringDataSize(data) > maximumKubernetesProjectionBytes {
+			data[callbackManifestKey] = legacyCallback
+		}
 	}
 	immutable := true
 	desired := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: runtimeProjectionName(input), Namespace: manager.config.RuntimeNamespace,
@@ -2242,6 +2253,10 @@ func (manager *Manager) ensureProjection(ctx context.Context, podName, mode stri
 	_, err = manager.client.CoreV1().ConfigMaps(manager.config.RuntimeNamespace).Create(ctx, desired, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
 		existing, getErr := manager.client.CoreV1().ConfigMaps(manager.config.RuntimeNamespace).Get(ctx, desired.Name, metav1.GetOptions{})
+		// Старая точная проекция остаётся неизменной и сохраняет полное окно обновления.
+		if getErr == nil && existing.Data[callbackManifestKey] == legacyCallback {
+			desired.Data[callbackManifestKey] = legacyCallback
+		}
 		if getErr != nil || existing.Immutable == nil || !*existing.Immutable || !managedMetadataMatches(existing.ObjectMeta, desired.ObjectMeta) || !apiequality.Semantic.DeepEqual(existing.Data, desired.Data) || len(existing.BinaryData) != 0 {
 			return errors.New("existing runtime projection conflicts with immutable revision")
 		}

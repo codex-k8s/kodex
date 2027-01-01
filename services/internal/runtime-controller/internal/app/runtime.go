@@ -466,6 +466,7 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 					Namespace: projection.Namespace, SecretName: projection.SecretName, SecretUID: projection.SecretUID,
 					SecretResourceVersion: projection.SecretResourceVersion, ContentSHA256: projection.ContentSHA256,
 					ProviderAuthKey: projection.ProviderAuthKey, RuntimeSecretKeys: projection.RuntimeSecretKeys,
+					GatewayAPIKeyConfirmed: projection.GatewayAPIKeyConfirmed,
 				}
 				if preparedNode == "" {
 					projectionErr = runtime.manager.EnsureTurnGuarded(keeper.ctx, input, providerBinding, credentials, keeper.publishTurn)

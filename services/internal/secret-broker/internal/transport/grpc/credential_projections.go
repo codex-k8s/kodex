@@ -161,6 +161,12 @@ func (server *Server) materializeRuntimeCredentials(ctx context.Context, request
 		SessionRef: request.GetSessionRef(), TurnRef: request.GetTurnRef(), Attempt: request.GetAttempt(),
 		InputDigest: request.GetInputDigest(), ExpiresAt: timestamppb.New(manifest.ExpiresAt),
 	}
+	if projection.ConfirmedGatewayDefinition != "" {
+		descriptor.GatewayApiKeyConfirmation = &secretbrokerv1.GatewayAPIKeyConfirmation{
+			DefinitionKey:         projection.ConfirmedGatewayDefinition,
+			CredentialRevisionRef: manifest.ProviderCredential.CredentialRevisionRef,
+		}
+	}
 	for _, item := range manifest.RuntimeSecrets {
 		descriptor.RuntimeSecretKeys = append(descriptor.RuntimeSecretKeys, &secretbrokerv1.RuntimeCredentialProjectionKey{
 			Name: item.Name, SecretKey: item.Name,

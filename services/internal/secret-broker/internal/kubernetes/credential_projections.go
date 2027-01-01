@@ -14,7 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/internalrpcauth"
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/transportprofile"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -147,6 +149,9 @@ type RuntimeSecretProjectionBinding struct {
 type CredentialProjection struct {
 	Namespace, SecretName, SecretUID, SecretResourceVersion, ContentSHA256 string
 	Manifest                                                               CredentialProjectionManifest
+	// ConfirmedGatewayDefinition is derived only on materialization, never from list metadata or a previous attempt.
+	// ConfirmedGatewayDefinition выводится только при материализации, без сведений из списка или прежней попытки.
+	ConfirmedGatewayDefinition string
 }
 
 // MaterializeRuntimeCredentialProjection validates a live manifest, reads only exact source descriptors
@@ -201,10 +206,33 @@ func (store *Store) MaterializeRuntimeCredentialProjection(ctx context.Context, 
 	}
 	defer clearSecretData(created)
 	projection, err := credentialProjectionFromSecret(created, true)
-	if err != nil || !reflect.DeepEqual(projection.Manifest, manifest) {
+	if err != nil || !reflect.DeepEqual(projection.Manifest, manifest) || projection.ContentSHA256 != contentDigest {
 		return CredentialProjection{}, ErrCredentialProjectionConflict
 	}
+	projection.ConfirmedGatewayDefinition = confirmedGatewayDefinition(provider)
 	return projection, nil
+}
+
+// confirmedGatewayDefinition returns a public definition only after the closed gateway API key decoder
+// has accepted the pinned source. OAuth, legacy and unrecognized records keep the full refresh window.
+// confirmedGatewayDefinition возвращает публичный ключ определения только после строгой проверки
+// закреплённого источника декодером ключей API. OAuth, старые и неизвестные записи сохраняют полное окно обновления.
+func confirmedGatewayDefinition(raw []byte) string {
+	var header struct {
+		Mode       string `json:"auth_mode"`
+		Definition string `json:"provider_definition_key"`
+		Key        string `json:"API_KEY"`
+		Namespace  string `json:"cache_namespace_key,omitempty"`
+	}
+	if len(raw) > 32<<10 || internalrpcauth.DecodeExactJSON(raw, &header) != nil {
+		return ""
+	}
+	key, err := runtimecontract.DecodeGatewayProviderAuthentication(raw, header.Definition)
+	clear(key)
+	if err != nil {
+		return ""
+	}
+	return header.Definition
 }
 
 // ListRuntimeCredentialProjections verifies each labeled object's manifest and data digest, clears

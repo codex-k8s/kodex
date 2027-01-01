@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/transportprofile"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -258,4 +259,71 @@ func sortedDataKeys(data map[string][]byte) []string {
 		result = append(result, key)
 	}
 	return result
+}
+
+// TestGatewayConfirmationRequiresExactProjection checks a synthetic cache-enabled key on creation
+// and reuse, then changes the stored bytes and their annotation together under the same name.
+// TestGatewayConfirmationRequiresExactProjection проверяет синтетический ключ с кэшем при создании
+// и повторе, затем меняет сохранённые байты вместе с аннотацией под прежним именем.
+func TestGatewayConfirmationRequiresExactProjection(t *testing.T) {
+	store, client := newCredentialProjectionTestStore(t)
+	raw, err := runtimecontract.EncodeGatewayProviderAuthentication("opencode-fixture", []byte("synthetic-model-key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := store.CreateProviderCredential(t.Context(), "pauth_projection1", "pacc_projection1", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := projectionManifest(provider, Materialization{})
+	manifest.RuntimeSecrets = nil
+	for range 2 {
+		result, err := store.MaterializeRuntimeCredentialProjection(t.Context(), manifest)
+		if err != nil || result.ConfirmedGatewayDefinition != "opencode-fixture" {
+			t.Fatalf("missing gateway confirmation: %v", err)
+		}
+	}
+	listed, err := store.ListRuntimeCredentialProjections(t.Context())
+	if err != nil || len(listed) != 1 || listed[0].ConfirmedGatewayDefinition != "" {
+		t.Fatal("inventory reused execution confirmation")
+	}
+	secrets := client.CoreV1().Secrets(projectionNamespace)
+	stale, err := secrets.Get(t.Context(), listed[0].SecretName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.Data[providerProjectionKey] = []byte(`{"auth_mode":"chatgpt"}`)
+	stale.Annotations[credentialProjectionDigest] = projectionDataDigest(stale.Data)
+	if _, err := secrets.Update(t.Context(), stale, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := store.MaterializeRuntimeCredentialProjection(t.Context(), manifest)
+	if !errors.Is(err, ErrCredentialProjectionConflict) || result.ConfirmedGatewayDefinition != "" {
+		t.Fatal("different readback authorized early shutdown")
+	}
+}
+
+// TestConfirmedGatewayDefinitionRequiresClosedKey covers the optional namespace and rejects
+// malformed credentials, aliases to other modes and ambiguous envelopes without returning key bytes.
+// TestConfirmedGatewayDefinitionRequiresClosedKey проверяет необязательное пространство кэша
+// и отказ для неверных реквизитов, других режимов и неоднозначных документов без возврата ключа.
+func TestConfirmedGatewayDefinitionRequiresClosedKey(t *testing.T) {
+	const document = `{"auth_mode":"gateway-api-key","provider_definition_key":"opencode-fixture","API_KEY":"synthetic-key"}`
+	if confirmedGatewayDefinition([]byte(document)) != "opencode-fixture" {
+		t.Fatal("valid key without cache rejected")
+	}
+	for i, raw := range []string{
+		`{"auth_mode":"chatgpt","tokens":{"account_id":"test","access_token":"synthetic","refresh_token":"fixture"}}`,
+		`{"auth_mode":"apikey","OPENAI_API_KEY":"synthetic-key"}`,
+		document + "{}",
+		document[:len(document)-1] + `,"tokens":{}}`,
+		document[:len(document)-1] + `,"AUTH_MODE":"gateway-api-key"}`,
+		document[:len(document)-1] + `,"cache_namespace_key":null}`,
+		document[:len(document)-1] + `,"cache_namespace_key":"bad"}`,
+		document[:len(document)-1] + `,"auth_mode":"gateway-api-key"}`,
+	} {
+		if confirmedGatewayDefinition([]byte(raw)) != "" {
+			t.Fatalf("unverified credential %d accepted", i)
+		}
+	}
 }
