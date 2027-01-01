@@ -100,7 +100,7 @@ const catalogSources = {
   130: {sha256:'c88725cc506ae4ee285eee041130faf3c0fb6c79bb5716eccccb0774a1225d59'},
   131: {sha256:'f48b922a64597a5530852d00c046922317077c773bf18ae953a25afb1fb58b3b'},
   132: {sha256:'fca3fcb0fc8dc8d5b5df65262a3e4d4af8448dcde76f207a42d5bbdd5cadecf5'},
-  133: {sha256:'25fe41e24446106f4b4c56ebd51055c44bcb3d3a99e5d9ce5cd2552750f777c0', path:catalogPath},
+  133: {sha256:'e584f2034842acc4f9747288467a1601fdecbd78167c279ac6ceab27c3ac7415', path:catalogPath},
 };
 const transitions = {
   [nodeRetryAuthorityTransition]: {predecessor:132, desired:133},

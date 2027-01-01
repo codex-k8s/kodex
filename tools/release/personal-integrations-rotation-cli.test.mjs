@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {copyFileSync,mkdirSync,mkdtempSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {personalRotationFixture} from './fixtures/personal-integrations-rotation-synthetic.mjs';
@@ -29,6 +29,11 @@ function fixture(t){
  f.resources.set('namespace/kodex-system',{kind:'Namespace',metadata:{uid:f.profile.namespaceUID}});
  const decode=path=>execFileSync('yq',['ea','-o=json','-I=0','.',path],{encoding:'utf8',timeout:10000,maxBuffer:1<<20}).trim().split('\n').map(JSON.parse);
  for(const path of ['serviceaccount.yaml','networkpolicy.yaml'])for(const r of decode(f.plan.source+'/deploy/k8s/base/internal-rpc-authority-data/'+path))f.resources.set(r.kind.toLowerCase()+'/'+r.metadata.name,r);
+ // Архивный профиль 107→110 читает собственный опубликованный файл, а не HEAD выпуска.
+ const source=join(directory,'source110'),base='deploy/k8s/base',publisher=base+'/internal-rpc-authority-publisher',data=base+'/internal-rpc-authority-data';
+ for(const relative of [publisher,data])mkdirSync(join(source,relative),{recursive:true});
+ for(const relative of [publisher+'/key-delivery-targets.yaml',data+'/migration-job.yaml'])copyFileSync(join(f.plan.source,relative),join(source,relative));
+ copyFileSync(new URL('./fixtures/authority-policy-revision110.json',import.meta.url),join(source,publisher,'authority-policy.json'));
  const faults={},jobs=new Map(),effects=[],admissions=[],losses=new Set(['registry','publisher','job']);
  const run=(command,args,input)=>{
   assert.equal(command,'kubectl');const prefix=['--kubeconfig',kubeconfig,'--context',f.profile.context,'--request-timeout=30s'];assert.deepEqual(args.slice(0,prefix.length),prefix);
@@ -40,7 +45,7 @@ function fixture(t){
    if(kind==='secret'||name==='internal-rpc-authority-postgresql-ca')return kind+'/'+name;
    const value=f.get(kind,name);assert.ok(value,kind+'/'+name);return JSON.stringify(value);
   }
-  if(argv[0]==='create'&&argv.includes('--dry-run=server'))return input;
+  if(['create','replace'].includes(argv[0])&&argv.includes('--dry-run=server'))return input;
   if(argv[0]==='replace'){
    const desired=JSON.parse(input),key=desired.kind.toLowerCase()+'/'+desired.metadata.name,current=f.resources.get(key);
    assert.equal(desired.metadata.uid,current.metadata.uid);assert.equal(desired.metadata.resourceVersion,current.metadata.resourceVersion);
@@ -54,11 +59,11 @@ function fixture(t){
   }
   assert.fail('Unexpected synthetic operation');
  };
- const io={run,inspectSource:()=>({revision:f.plan.revision}),capturePersonalOwnerScope:plan=>({...f.plan.ownerScope,kubeconfig:plan.kubeconfig}),
+ const io={run,inspectSource:()=>({revision:f.plan.revision}),capturePersonalOwnerScope:plan=>({...f.plan.ownerScope,executorSource:source,kubeconfig:plan.kubeconfig}),
   readPersonalStagedAdmission(input){assert.deepEqual(input.authorityTarget,f.profile);assert.equal(input.admission.migrationPlanPath,'/synthetic/migration-plan');return structuredClone(f.plan.maintenance);},
   readPersonalRotationAdmission(plan){verifyPersonalIntegrationsAuthorityAPI(plan.maintenance,plan.policyTransition);admissions.push(fingerprint(f.registry.data)===plan.registry.currentDataSHA256?'PRE_ROTATION':'POST_CAS');}};
  const args=['plan','--context',f.profile.context,'--kubeconfig',kubeconfig,'--portable-target',targetPath,'--policy-transition',personalIntegrationsAuthorityTransition,
-  '--source',f.plan.source,'--revision',f.plan.revision,'--action','rotate','--output',output,'--personal-prerequisites',refsPath,
+  '--source',source,'--revision',f.plan.revision,'--action','rotate','--output',output,'--personal-prerequisites',refsPath,
   '--maintenance-plan','/synthetic/close','--maintenance-evidence','/synthetic/close-events','--traffic-plan','/synthetic/isolate','--traffic-evidence','/synthetic/isolate-events',
   '--migration-plan','/synthetic/migration-plan','--migration-evidence','/synthetic/migration-events'];
  const flags=['--context',f.profile.context,'--kubeconfig',kubeconfig,'--plan',output,'--evidence',evidence];

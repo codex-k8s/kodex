@@ -6,12 +6,12 @@ import producerMetadata from './fixtures/telegram-producer-metadata.cjs';
 import {telegramIntroductionResources} from './telegram-introduction-inventory.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {chmodSync,mkdtempSync,writeFileSync,readFileSync,rmSync,mkdirSync,copyFileSync} from 'node:fs';
+import {existsSync,chmodSync,mkdtempSync,writeFileSync,readFileSync,rmSync,mkdirSync,copyFileSync} from 'node:fs';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {main as rotationMain,readCatalogAuthorityTerminal,readTelegramAuthorityTerminal,readTelegramAuthorityDelivered,verifyCatalogAuthorityJobPod} from './authority-rotation-transition.mjs';
+import {advanceWorkChatAuthorityRegistry,main as rotationMain,readCatalogAuthorityTerminal,readTelegramAuthorityTerminal,readTelegramAuthorityDelivered,verifyCatalogAuthorityJobPod} from './authority-rotation-transition.mjs';
 import {main as projectionMain} from './control-plane-policy-projection.mjs';
 import {fingerprint} from './scoped-release.mjs';
 import {telegramCreateSourceFixture} from './fixtures/telegram-introduction-synthetic.mjs';
@@ -113,6 +113,15 @@ function cliFixture(t,{revision='a'.repeat(40),syntheticSource=false,authorityTr
       assert.ok(value,'unexpected synthetic GET');return JSON.stringify(value);
     }
     if(argv[0]==='create'&&argv.includes('--dry-run=server'))return input;
+    if(argv[0]==='replace'&&argv.includes('--dry-run=server')){
+      assert.deepEqual(argv,['replace','--dry-run=server','-f','-','-o','json']);
+      const desired=JSON.parse(input);
+      assert.equal(desired.kind,'ConfigMap');
+      assert.equal(desired.metadata.uid,f.registry.metadata.uid);
+      assert.equal(desired.metadata.resourceVersion,f.registry.metadata.resourceVersion);
+      if(state.preview)return state.preview(desired);
+      return input;
+    }
     if(argv[0]==='replace'){
       const desired=JSON.parse(input),key=(desired.kind==='ConfigMap'?'configmap':'deployment')+'/'+desired.metadata.name;
       const current=f.resources.get(key);assert.ok(current);
@@ -152,12 +161,12 @@ function cliFixture(t,{revision='a'.repeat(40),syntheticSource=false,authorityTr
   };
   // Frozen106 fixture не читает current107 source: старый closed consumer
   // воспроизводится на собственных точных policy/registry/template bytes.
-  const source=join(directory,workChat?'source121':telegram?'source107':'source106');
+  const source=join(directory,workChat?'source133':telegram?'source107':'source106');
   for(const relative of ['deploy/k8s/base/internal-rpc-authority-data','deploy/k8s/base/internal-rpc-authority-publisher'])mkdirSync(join(source,relative),{recursive:true});
   copyFileSync(new URL('../../deploy/k8s/base/internal-rpc-authority-data/migration-job.yaml',import.meta.url),join(source,'deploy/k8s/base/internal-rpc-authority-data/migration-job.yaml'));
   const publisherSource='deploy/k8s/base/internal-rpc-authority-publisher';
   const policyPath=join(source,publisherSource,'authority-policy.json');
-  if(workChat)writeFileSync(policyPath,workChatPolicySource('desired',authorityTransition).raw);
+  if(workChat)copyFileSync(new URL(`../../${publisherSource}/authority-policy.json`,import.meta.url),policyPath);
   else copyFileSync(new URL(telegram?'./fixtures/authority-policy-revision107.json':'./fixtures/authority-policy-revision106.json',import.meta.url),policyPath);
   copyFileSync(new URL(workChat?`../../${publisherSource}/key-delivery-targets.yaml`:telegram?'./fixtures/authority107-key-delivery-targets.yaml':'./fixtures/authority106-key-delivery-targets.yaml',import.meta.url),join(source,publisherSource,'key-delivery-targets.yaml'));
   if(syntheticSource){
@@ -673,5 +682,113 @@ test('проверка исходной политики до остановки
   assert.deepEqual(f.effects,[]);
   f.registry.data['authority-policy.json']=f.desired.raw;
   await assert.rejects(rotationMain(args,f.io),/POLICY|PROJECTION/);
+  assert.deepEqual(f.effects,[]);
+});
+
+function rotationArgs(f){
+  const args=f.args();
+  args[args.indexOf('--action')+1]='rotate';
+  return [...args,...prepareAdmission(f).flags];
+}
+
+const sourcePolicy=f=>join(f.source,'deploy/k8s/base/internal-rpc-authority-publisher/authority-policy.json');
+const preflightArgs=f=>[...f.args(),'--check-predecessor','true'];
+
+test('131→132→133 использует один канонический файл и точно совпадающие промежуточные байты',async t=>{
+  const first=cliFixture(t,{authorityTransition:workflowAuthorityTransition});
+  const second=cliFixture(t,{authorityTransition:nodeRetryAuthorityTransition});
+  const source=readFileSync(sourcePolicy(first),'utf8');
+  assert.equal(JSON.parse(source).policy_revision,133);
+  for(const [f,revision] of [[first,132],[second,133]]){
+    const check=preflightArgs(f);
+    check[check.indexOf('--source')+1]=first.source;
+    check[check.indexOf('--output')+1]=join(f.directory,'preflight.json');
+    await rotationMain(check,f.io);
+    const args=rotationArgs(f);
+    args[args.indexOf('--source')+1]=first.source;
+    await rotationMain(args,f.io);
+    const plan=JSON.parse(readFileSync(f.output,'utf8'));
+    const raw=plan.registry.desiredData['authority-policy.json'];
+    assert.equal(plan.registry.policyRevision,revision);
+    assert.equal(raw,f.desired.raw);
+    assert.equal(readFileSync(sourcePolicy(first),'utf8'),source);
+    assert.equal(f.calls.filter(args=>args[0]==='replace'&&args.includes('--dry-run=server')).length,1);
+    assert.deepEqual(f.effects,[]);
+    if(revision===132){
+      assert.equal(raw,second.previous.raw);
+      second.registry.data=structuredClone(plan.registry.desiredData);
+    }
+  }
+});
+
+test('подмена исходника 133 на промежуточный каталог, иной формат или другую операцию блокирует close и rotate',async t=>{
+  const f=cliFixture(t,{authorityTransition:workflowAuthorityTransition});
+  const file=sourcePolicy(f),source=readFileSync(file,'utf8'),parsed=JSON.parse(source);
+  const retry=parsed.policy.operation_bindings.find(binding=>binding.operation_id==='platform.command.runs.node.retry');
+  retry.permission='changed';
+  const rotate=rotationArgs(f);
+  for(const raw of [workChatPolicySource('desired',workflowAuthorityTransition).raw,source+'\n',JSON.stringify(parsed)+'\n']){
+    writeFileSync(file,raw);
+    for(const args of [preflightArgs(f),rotate]){
+      await assert.rejects(rotationMain(args,f.io),/CATALOG_POLICY_SOURCE_REJECTED/);
+    }
+  }
+  assert.ok(!existsSync(f.output));
+  assert.ok(!f.calls.some(args=>['create','replace'].includes(args[0])));
+  assert.deepEqual(f.effects,[]);
+});
+
+test('размер замены включает все значения UTF-8 и binaryData до остановки API и перед CAS',async t=>{
+  const f=cliFixture(t,{authorityTransition:workflowAuthorityTransition});
+  const next=advanceWorkChatAuthorityRegistry(f.registry.data['key-delivery-targets.yaml'],workChatRegistrySource()).raw;
+  const data={...f.registry.data,'authority-policy.json':f.desired.raw,'key-delivery-targets.yaml':next,extra:'ёж'};
+  const remaining=(1<<20)-Object.values(data).reduce((sum,value)=>sum+Buffer.byteLength(value),0);
+  assert.ok(remaining>0);
+  f.registry.data.extra=data.extra;
+  f.registry.binaryData={kept:Buffer.alloc(remaining+1).toString('base64')};
+  const rotate=rotationArgs(f);
+  for(const args of [preflightArgs(f),rotate]){
+    await assert.rejects(rotationMain(args,f.io),/ROTATION_REGISTRY_CONFIGMAP_TOO_LARGE/);
+    assert.ok(!existsSync(f.output));
+  }
+  assert.ok(!f.calls.some(args=>['create','replace'].includes(args[0])));
+  f.registry.binaryData.kept=Buffer.alloc(remaining).toString('base64');
+  await rotationMain(rotate,f.io);
+  assert.deepEqual(f.effects,[]);
+  const plan=JSON.parse(readFileSync(f.output,'utf8'));
+  assert.equal(plan.registry.desiredData.extra,data.extra);
+  assert.ok(f.calls.some(args=>args[0]==='replace'&&args.includes('--dry-run=server')));
+});
+
+test('отказ и изменение ответа пробного replace закрывают выдачу плана до Job и записи',async t=>{
+  const f=cliFixture(t,{authorityTransition:workflowAuthorityTransition}),args=rotationArgs(f);
+  f.state.preview=()=>{throw Error('SYNTHETIC_ADMISSION_REJECTION');};
+  await assert.rejects(rotationMain(args,f.io),/SYNTHETIC_ADMISSION_REJECTION/);
+  for(const change of [
+    obj=>{obj.metadata.uid=uid(90);},
+    obj=>{obj.data['authority-policy.json']=f.previous.raw;},
+    obj=>{obj.binaryData={unplanned:'YQ=='};},
+  ]){
+    f.state.preview=obj=>{change(obj);return JSON.stringify(obj);};
+    await assert.rejects(rotationMain(args,f.io),/ROTATION_REGISTRY_DRY_RUN_DRIFT/);
+  }
+  assert.ok(!existsSync(f.output));
+  assert.ok(!f.calls.some(args=>args[0]==='create'));
+  assert.deepEqual(f.effects,[]);
+});
+
+test('после планирования нельзя подменить исходные байты или подложить иную ревизию в замену',async t=>{
+  const f=cliFixture(t,{authorityTransition:workflowAuthorityTransition});
+  await rotationMain(rotationArgs(f),f.io);
+  const plan=JSON.parse(readFileSync(f.output,'utf8')),file=sourcePolicy(f),source=readFileSync(file);
+  const apply=['apply','--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',f.output,
+    '--evidence',join(f.directory,'events'),'--confirm','APPLY-WORKFLOWS-AUTHORITY'];
+  writeFileSync(file,workChatPolicySource('desired',workflowAuthorityTransition).raw);
+  await assert.rejects(rotationMain(apply,f.io),/CATALOG_POLICY_SOURCE_REJECTED/);
+  writeFileSync(file,source);
+  plan.registry.desiredData['authority-policy.json']=f.previous.raw;
+  plan.registry.desiredDataSHA256=fingerprint(plan.registry.desiredData);
+  writeFileSync(f.output,JSON.stringify(plan));
+  await assert.rejects(rotationMain(apply,f.io),/WORK_CHAT_POLICY_RENDER_CHANGED/);
   assert.deepEqual(f.effects,[]);
 });
