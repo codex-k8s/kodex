@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -55,10 +56,13 @@ const (
 // не production transport authentication и не storage.
 type runtimeFilesOwnerFixture struct {
 	cp.UnimplementedRuntimeWorkServiceServer
-	t             *testing.T
-	input         runtimecontract.RunnerInput
-	catalog       *cp.RuntimeFileCatalog
-	file          *cp.ExecutionFileDescriptor
+	t       *testing.T
+	input   runtimecontract.RunnerInput
+	catalog *cp.RuntimeFileCatalog
+	file    *cp.ExecutionFileDescriptor
+	// manifest optionally supplies a full page for the MCP size and cursor test.
+	// manifest подставляет полную страницу для проверки размера и курсора в MCP.
+	manifest      *cp.GetExecutionFileManifestResponse
 	mu            sync.Mutex
 	reads, audits int
 	failAudit     bool
@@ -201,11 +205,14 @@ func (fixture *runtimeFilesOwnerFixture) SearchExecutionFiles(ctx context.Contex
 }
 
 // GetExecutionFileManifest checks execution pins and returns the fixed catalog
-// and one synthetic descriptor without enumerating any real repository or mailbox.
+// and a synthetic page without enumerating any real repository or mailbox.
 // GetExecutionFileManifest проверяет execution pins и возвращает fixed catalog
-// с synthetic descriptor без обхода реального repository и mailbox.
+// с подготовленной страницей без обращения к репозиторию или почтовому ящику.
 func (fixture *runtimeFilesOwnerFixture) GetExecutionFileManifest(ctx context.Context, request *cp.GetExecutionFileManifestRequest) (*cp.GetExecutionFileManifestResponse, error) {
 	fixture.check(ctx, request.GetContext())
+	if fixture.manifest != nil {
+		return fixture.manifest, nil
+	}
 	return &cp.GetExecutionFileManifestResponse{Catalog: fixture.catalog, Items: []*cp.ExecutionFileDescriptor{fixture.file}, Total: 1, Page: &cp.PageInfo{}}, nil
 }
 
@@ -800,5 +807,108 @@ func TestRuntimeFileFailureClassDoesNotExposeNestedErrors(t *testing.T) {
 		if got := controlFailureClass(scenario.err); got != scenario.class || strings.Contains(got, "PRIVATE") {
 			t.Fatal("file failure classification exposed an unregistered value")
 		}
+	}
+}
+
+// TestFilePagesFitOpenCode exercises a full page, a long Unicode name and an invalid
+// last entry. Every accepted page must keep its cursor, ordered pins and source.
+// TestFilePagesFitOpenCode проверяет полную страницу, длинное имя и неверную последнюю
+// запись. При успехе сохраняются курсор, порядок, точные ссылки и происхождение.
+func TestFilePagesFitOpenCode(t *testing.T) {
+	input := validWarmExecutionInput()
+	input.FileCatalog = &runtimecontract.RuntimeFileCatalog{Ref: "vfc_filefixture1", Digest: strings.Repeat("a", 64), Total: 286, Purposes: []string{runtimecontract.FilePurposeProject}}
+	catalog, file := fileFixture(input)
+	catalog.Total = input.FileCatalog.Total
+	files := make([]*cp.ExecutionFileDescriptor, 100)
+	for i := range files {
+		f := proto.Clone(file).(*cp.ExecutionFileDescriptor)
+		f.EntryRef = fmt.Sprintf("vfe_%032x", i)
+		f.ArtifactRef = fmt.Sprintf("art_%024d", i)
+		f.RunRef = fmt.Sprintf("run_%024d", i)
+		f.Name = fmt.Sprintf("Записка о проверке №%d.md", i)
+		files[i] = f
+	}
+	page := &cp.PageInfo{NextPageToken: strings.Repeat("c", 512)}
+	result, err := filePageResult(input, file.Purpose, catalog, files, catalog.Total, page, len(files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(result)
+	if err != nil || len(wire) > 48<<10 || result["next_cursor"] != page.NextPageToken || result["total"] != catalog.Total {
+		t.Fatalf("full manifest does not fit native tool output: %d bytes", len(wire))
+	}
+	items := result["items"].([]map[string]any)
+	if len(items) != len(files) {
+		t.Fatal("missing files")
+	}
+	for i, f := range files {
+		m := items[i]
+		if m["entry_ref"] != f.EntryRef || m["artifact_ref"] != f.ArtifactRef || m["digest"] != f.Digest || m["revision"] != f.Revision || m["name"] != f.Name || m["run_ref"] != f.RunRef || m["source"] != f.Source {
+			t.Fatal("file identity or provenance changed")
+		}
+	}
+	one, err := filePageResult(input, file.Purpose, catalog, files[:1], 1, &cp.PageInfo{}, 20)
+	if err != nil || one["items"].([]map[string]any)[0]["download"] == nil {
+		t.Fatal("small page lost its download descriptor")
+	}
+	checkManifestWire(t, input, catalog, files, page, false)
+	for _, f := range files {
+		f.Name = strings.Repeat("Я", 512)
+	}
+	if big, err := filePageResult(input, file.Purpose, catalog, files, catalog.Total, page, len(files)); !errors.Is(err, errRuntimePageSize) || big != nil {
+		t.Fatal("oversized page should require smaller input")
+	}
+	checkManifestWire(t, input, catalog, files, page, true)
+	for _, f := range files {
+		f.Name = strings.Repeat("&", 1024)
+	}
+	checkManifestWire(t, input, catalog, files, page, true)
+	small, err := filePageResult(input, file.Purpose, catalog, files[:4], catalog.Total, page, 4)
+	if err != nil || small["next_cursor"] != page.NextPageToken || len(small["items"].([]map[string]any)) != 4 {
+		t.Fatal("smaller page did not recover after JSON escaping")
+	}
+	files[len(files)-1].EntryRef = files[0].EntryRef
+	if _, err := filePageResult(input, file.Purpose, catalog, files, catalog.Total, page, len(files)); !errors.Is(err, errRuntimeFileReply) {
+		t.Fatal("large page hid a duplicate")
+	}
+}
+
+// checkManifestWire checks both MCP representations at the authenticated callback
+// and verifies that a size error exposes no partial data or continuation token.
+// checkManifestWire сверяет оба представления MCP на авторизованном вызове
+// и проверяет, что ошибка размера не раскрывает часть списка или курсор.
+func checkManifestWire(t *testing.T, input runtimecontract.RunnerInput, catalog *cp.RuntimeFileCatalog, files []*cp.ExecutionFileDescriptor, page *cp.PageInfo, oversized bool) {
+	t.Helper()
+	owner := &runtimeFilesOwnerFixture{t: t, input: input, catalog: catalog, file: files[0],
+		manifest: &cp.GetExecutionFileManifestResponse{Catalog: catalog, Items: files, Total: catalog.Total, Page: page}}
+	connection := runtimeFilesOwnerConnection(t, owner, "passthrough:///manifest-page")
+	server := &Server{config: Config{RequestTimeout: 2 * time.Second}, logger: slog.New(slog.DiscardHandler), control: &controlplaneclient.Client{Runtime: cp.NewRuntimeWorkServiceClient(connection)}}
+	writer := httptest.NewRecorder()
+	server.callTool(writer, httptest.NewRequest(http.MethodPost, "/mcp", nil), mcpRequest{ID: json.RawMessage(`"manifest"`), Params: json.RawMessage(`{"name":"get_file_manifest","arguments":{"purpose":"PROJECT","page_size":100}}`)}, input)
+	var msg struct {
+		Result struct {
+			Content           []struct{ Text string }
+			StructuredContent json.RawMessage
+			IsError           bool
+		}
+	}
+	if err := json.Unmarshal(writer.Body.Bytes(), &msg); err != nil || len(msg.Result.Content) != 1 || msg.Result.IsError != oversized {
+		t.Fatal("unexpected manifest result")
+	}
+	wire := msg.Result.Content[0].Text
+	if wire != string(msg.Result.StructuredContent) || len(wire) > 48<<10 {
+		t.Fatal("manifest text differs from structured output or exceeds inline limit")
+	}
+	if oversized {
+		if !strings.Contains(wire, "page_size=4") || strings.Contains(wire, files[0].EntryRef) || strings.Contains(wire, page.NextPageToken) {
+			t.Fatal("page size advice missing or partial page exposed")
+		}
+	} else if !strings.Contains(wire, page.NextPageToken) || !strings.Contains(wire, files[99].EntryRef) || !strings.Contains(wire, runtimecontract.FileToolMetadata) {
+		t.Fatal("manifest lost continuation, last item or metadata tool")
+	}
+	owner.mu.Lock()
+	defer owner.mu.Unlock()
+	if owner.reads != 1 || owner.audits != 2 {
+		t.Fatal("unexpected replay or missing audit")
 	}
 }

@@ -1113,6 +1113,10 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 		if params.Name == runtimecontract.PublicWebReadTool && projectionErr == nil {
 			structured = publicWebReadError(err)
 		}
+		if projectionErr == nil && errors.Is(err, errRuntimePageSize) {
+			structured = map[string]any{"error_code": runtimeFileInputInvalidCode, "retryable": true,
+				"guidance": "This file page is too large to display. Use page_size=4 with the same purpose, query and input cursor. Do not advance until the page succeeds."}
+		}
 		if runtimecontract.IsRuntimeFileTool(params.Name) && projectionErr == nil && errors.Is(err, errRuntimeFileInput) {
 			structured = map[string]any{"error_code": runtimeFileInputInvalidCode, "retryable": true,
 				"guidance": runtimeFileInputGuidance}
@@ -1210,7 +1214,7 @@ func controlFailureClass(err error) string {
 	if class := delegationInputFailureClass(err); class != "" {
 		return class
 	}
-	if errors.Is(err, errRuntimeFileInput) {
+	if errors.Is(err, errRuntimeFileInput) || errors.Is(err, errRuntimePageSize) {
 		return runtimeFileInputFailureClass
 	}
 	if errors.Is(err, errRuntimeFileReply) {
