@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"os/exec"
 	"syscall"
 	"time"
@@ -56,14 +58,22 @@ func (state *health) workspaceStatus(now time.Time) error {
 	return result.err
 }
 
-// startWorkspaceMonitor owns one sequential probe goroutine, publishes each result atomically and clears it on exit. Its stop callback cancels and joins the goroutine, so the supplied check must honor cancellation or independently bound its work.
-// startWorkspaceMonitor владеет одной последовательной goroutine проб, атомарно публикует результаты и очищает их при выходе. Stop callback отменяет и дожидается goroutine, поэтому check обязан учитывать отмену или самостоятельно ограничивать работу.
-func startWorkspaceMonitor(ctx context.Context, state *health, check func(context.Context) error) func() {
+// startWorkspaceMonitor waits for the owner's one-shot readiness signal before probing.
+// A failed preparation can stop the monitor without ever starting a competing child.
+// startWorkspaceMonitor ждёт однократного сигнала готовности от владельца перед первой пробой.
+// При отказе подготовки монитор останавливается без запуска конкурирующего процесса.
+func startWorkspaceMonitor(ctx context.Context, state *health, check func(context.Context) error) (ready, stop func()) {
+	prepared := make(chan struct{})
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		defer state.workspace.Store(nil)
+		select {
+		case <-ctx.Done():
+			return
+		case <-prepared:
+		}
 		for {
 			if ctx.Err() != nil {
 				return
@@ -79,7 +89,9 @@ func startWorkspaceMonitor(ctx context.Context, state *health, check func(contex
 			}
 		}
 	}()
-	return func() { cancel(); <-done }
+	ready = func() { state.ready.Store(true); close(prepared) }
+	stop = func() { state.ready.Store(false); cancel(); <-done }
+	return ready, stop
 }
 
 // checkWorkspaceProcess starts the fixed runner canary under a two-second context with only LANG=C in its environment, delegating bounded stdout and cleanup to runCanaryCommand; no provider credential environment is forwarded.
@@ -93,20 +105,80 @@ func checkWorkspaceProcess(ctx context.Context) error {
 	return runCanaryCommand(ctx, command)
 }
 
+// canaryLockMarker is a private stderr token. The public stdout denial stays unchanged.
+// canaryLockMarker — внутренний маркер stderr. Публичный код отказа stdout сохраняется.
+const canaryLockMarker = "WORKSPACE_LOCK"
+
+// writeCanaryResult emits only reviewed diagnostic codes, never subprocess or filesystem text.
+// writeCanaryResult возвращает только проверенные коды без вывода процесса и файловых ошибок.
+func writeCanaryResult(output, diagnostic io.Writer, err error) error {
+	result := "OK"
+	if err != nil {
+		result = closedWorkspaceReason(workspacepolicy.DenialReason(err))
+		if errors.Is(err, workspacepolicy.ErrCanaryLock) {
+			_, _ = io.WriteString(diagnostic, canaryLockMarker)
+		}
+	}
+	_, writeErr := io.WriteString(output, result)
+	return writeErr
+}
+
+// canaryFailure adds the local execution stage to the existing public workspace denial.
+// canaryFailure добавляет локальный этап выполнения к прежнему публичному отказу рабочей папки.
+type canaryFailure struct {
+	*workspacepolicy.Denial
+	stage string
+}
+
+// Unwrap keeps the public denial visible to completion and health checks.
+// Unwrap сохраняет публичный отказ для проверок завершения и готовности.
+func (failure *canaryFailure) Unwrap() error { return failure.Denial }
+
+// canaryDiagnostic adds only fixed stage names and a closed denial reason to existing logs.
+// canaryDiagnostic добавляет в прежний журнал только фиксированный этап и допустимый код отказа.
+func canaryDiagnostic(err error) slog.Attr {
+	var failure *canaryFailure
+	if !errors.As(err, &failure) {
+		return slog.Attr{}
+	}
+	return slog.Group("workspace_canary", "stage", failure.stage, "reason", closedWorkspaceReason(failure.Reason))
+}
+
 // runCanaryCommand runs a caller-context-bound command with bounded stdout, SIGTERM cancellation and a one-second WaitDelay. Only exact OK succeeds; known failure tokens survive and all process, cancellation, overflow or unknown-output failures map to generic I/O without exposing stdout.
 // runCanaryCommand запускает привязанную к контексту вызывающего команду с ограниченным stdout, отменой SIGTERM и WaitDelay одна секунда. Успешен лишь точный OK; известные отказы сохраняются, а ошибки процесса, отмена, overflow и неизвестный вывод становятся общей I/O без раскрытия stdout.
 func runCanaryCommand(ctx context.Context, command *exec.Cmd) error {
-	var output canaryOutput
+	var output, diagnostic canaryOutput
 	command.Stdout = &output
+	if command.Stderr == nil {
+		command.Stderr = &diagnostic
+	}
 	command.Cancel = func() error { return command.Process.Signal(syscall.SIGTERM) }
 	command.WaitDelay = workspaceCanaryCleanupBudget
-	if err := command.Run(); err != nil || ctx.Err() != nil || output.overflow {
-		return &workspacepolicy.Denial{Reason: runtimecontract.RuntimeWorkspaceIOError}
-	}
-	if string(output.value) == "OK" {
+	err := command.Run()
+	failure := &canaryFailure{Denial: &workspacepolicy.Denial{Reason: runtimecontract.RuntimeWorkspaceIOError}}
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		failure.stage = "DEADLINE"
+	case ctx.Err() != nil:
+		failure.stage = "CANCELLED"
+	case output.overflow || diagnostic.overflow:
+		failure.stage = "OVERFLOW"
+	case err != nil && command.Process == nil:
+		failure.stage = "START"
+	case err != nil:
+		failure.stage = "EXIT"
+	case string(output.value) == "OK" && len(diagnostic.value) == 0:
 		return nil
+	case string(output.value) != closedWorkspaceReason(string(output.value)):
+		failure.stage = "RESPONSE"
+	default:
+		failure.Reason = string(output.value)
+		failure.stage = "PROBE"
+		if string(diagnostic.value) == canaryLockMarker {
+			failure.stage = "LOCK"
+		}
 	}
-	return &workspacepolicy.Denial{Reason: closedWorkspaceReason(string(output.value))}
+	return failure
 }
 
 // canaryOutput retains at most sixty-four stdout bytes and a sticky overflow flag so an oversized response cannot later be accepted as a valid canary token.

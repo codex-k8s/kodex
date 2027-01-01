@@ -57,6 +57,10 @@ func DenialReason(err error) string {
 	return runtimecontract.RuntimeWorkspaceIOError
 }
 
+// ErrCanaryLock distinguishes lock acquisition from filesystem work without disclosing paths.
+// ErrCanaryLock отличает захват блокировки от проверки файловой системы без раскрытия путей.
+var ErrCanaryLock = errors.New("workspace canary lock failed")
+
 // RunCanary validates a clean absolute root and workspace policy, takes the cooperative directory lock, excludes protected read-only areas from writable usage and tests private outbox creation/replacement/deletion within quota. It is a readiness probe, not enforcement of all provider writes.
 // RunCanary проверяет чистый абсолютный root и workspace policy, берёт согласующий directory lock, исключает защищённые read-only области из writable usage и проверяет создание/замену/удаление в приватном outbox в пределах квоты. Это проба готовности, не контроль всех записей provider.
 func RunCanary(ctx context.Context, root string, policy runtimecontract.RuntimeWorkspacePolicy) error {
@@ -68,7 +72,7 @@ func RunCanary(ctx context.Context, root string, policy runtimecontract.RuntimeW
 	}
 	lock, err := Lock(ctx, root)
 	if err != nil {
-		return err
+		return errors.Join(ErrCanaryLock, err)
 	}
 	defer lock.Close()
 	for _, candidate := range []string{"/workspace/input/readiness", "/workspace/knowledge/readiness", runtimecontract.RuntimeContextRoot + "/readiness"} {

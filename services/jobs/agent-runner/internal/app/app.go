@@ -114,13 +114,7 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 		return prepareBoundWorkspace(lifecycleContext, input)
 	}
 	if mode == workspaceCanaryMode {
-		err := runWorkspaceCanary(lifecycleContext, input)
-		result := "OK"
-		if err != nil {
-			result = workspacepolicy.DenialReason(err)
-		}
-		_, writeErr := io.WriteString(os.Stdout, result)
-		return writeErr
+		return writeCanaryResult(os.Stdout, os.Stderr, runWorkspaceCanary(lifecycleContext, input))
 	}
 	if mode == "runtime-provider-credential-relay" {
 		return credentialrelay.Serve(lifecycleContext, input)
@@ -186,7 +180,7 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 	logger := telemetry.Logger(os.Stderr)
 	state := &health{input: input}
 	state.live.Store(true)
-	stopWorkspaceMonitor := startWorkspaceMonitor(lifecycleContext, state, checkWorkspaceProcess)
+	workspaceReady, stopWorkspaceMonitor := startWorkspaceMonitor(lifecycleContext, state, checkWorkspaceProcess)
 	defer stopWorkspaceMonitor()
 	server, serverErrors := startHealthServer(lifecycleContext, state)
 	defer func() {
@@ -205,7 +199,7 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 	}, checkWorkspace: checkWorkspaceProcess,
 		workspaceFailure: recordWorkspaceQuiescenceFailure, logger: logger}
 	if mode == "runtime-session" {
-		resultErr = runTurn(lifecycleContext, input, client, func() { state.ready.Store(true) }, runtime)
+		resultErr = runTurn(lifecycleContext, input, client, workspaceReady, runtime)
 		return resultErr
 	}
 	snapshot, err := input.RequiredContextSnapshot(time.Now())
@@ -215,7 +209,7 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 	if err := contextfiles.Verify(input, snapshot); err != nil {
 		return err
 	}
-	state.ready.Store(true)
+	workspaceReady()
 	for {
 		turn, available, nextErr := client.NextWarm(lifecycleContext, input)
 		if nextErr != nil {
@@ -343,7 +337,7 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 		if code == "RUNTIME_MCP_UNAVAILABLE" {
 			logMCPStartupFailure(ctx, runtime.logger, err)
 		}
-		runtime.logger.With(errorclass.Cause(err)).WarnContext(ctx, "runtime turn preparation failed", "preparation_stage", preparationStage(err), "duration_ms", time.Since(start).Milliseconds(), "failure_class", safeFailureCode(code), "completion_expected", code != "")
+		runtime.logger.With(errorclass.Cause(err), canaryDiagnostic(err)).WarnContext(ctx, "runtime turn preparation failed", "preparation_stage", preparationStage(err), "duration_ms", time.Since(start).Milliseconds(), "failure_class", safeFailureCode(code), "completion_expected", code != "")
 		if code == "" {
 			return err
 		}
