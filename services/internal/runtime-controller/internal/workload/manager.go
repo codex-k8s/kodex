@@ -1866,6 +1866,9 @@ type TurnPodObservation struct {
 	Initialization   *InitializationObservation
 	ObservedPodUID   string
 	FailedBeforeMain bool
+	// PodFailed distinguishes a terminal Pod phase from a single stopped container in Running.
+	// PodFailed отличает конечную фазу Pod от остановки одного контейнера в Running.
+	PodFailed bool
 }
 
 // TurnPodMemoryDiagnostic identifies a current OOMKilled termination of a known runtime container, rather than inferring memory failure from exit code 137 alone.
@@ -1985,7 +1988,7 @@ func (manager *Manager) ObserveTurnPod(ctx context.Context, input runtimecontrac
 	case corev1.PodSucceeded:
 		return TurnPodObservation{State: "SUCCEEDED", DiagnosticCode: "POD_SUCCEEDED_WITHOUT_CALLBACK"}, nil
 	case corev1.PodFailed:
-		observation := TurnPodObservation{State: "FAILED", DiagnosticCode: diagnostic, ObservedPodUID: string(pod.UID)}
+		observation := TurnPodObservation{State: "FAILED", DiagnosticCode: diagnostic, ObservedPodUID: string(pod.UID), PodFailed: true}
 		if !warmExecution && diagnostic == "WORKSPACE_INIT_EXITED_NONZERO" {
 			initialized, valid := manager.observeInitializationFailure(input, pod)
 			if !valid {

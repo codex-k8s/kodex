@@ -606,6 +606,7 @@ func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.R
 	terminalDiagnostic, terminalPodUID := "", ""
 	terminalInitializationKey := ""
 	failedBeforeMain := false
+	var startupFailure startupFailureKey
 	var terminalInitialization *workload.InitializationObservation
 	progress, cancelProgress := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
 	turnDeadline, _ := execution.Deadline()
@@ -650,6 +651,25 @@ func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.R
 			runtime.closeRevokedTurn(parent, input, done)
 			return
 		case <-startupExpired:
+			// A terminal Pod may fail before READY while callback grace exceeds startup.
+			// Pod может завершиться до READY, когда ожидание callback длится дольше запуска.
+			confirmed := runtime.confirmStartupFailure(execution, input, confirmedUntil, startupFailure)
+			select {
+			case <-done:
+				return
+			default:
+			}
+			if !confirmedUntil.IsZero() && !time.Now().Before(confirmedUntil) {
+				runtime.closeRevokedTurn(parent, input, done)
+				return
+			}
+			if renewalContextError(execution) != nil {
+				continue
+			}
+			if confirmed != nil {
+				runtime.completeObservedFailure(parent, input, confirmed.DiagnosticCode, confirmed.ObservedPodUID, confirmed.Initialization, "runtime terminal failure confirmed at startup deadline")
+				return
+			}
 			// The original projection deadline cannot be renewed into permission to wait indefinitely.
 			// Исходный срок проекции не продлевается в разрешение на бесконечное ожидание.
 			stop, stopCancel := context.WithTimeout(context.WithoutCancel(parent), runtimecontract.ShorterTimeout(runtime.config.RequestTimeout, resources.StopSeconds))
@@ -729,8 +749,14 @@ func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.R
 			request, cancelRequest := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
 			observation, err := runtime.turns.ObserveTurnPod(request, input, warmExecution)
 			cancelRequest()
-			if startupExpired != nil && substeps.expired(time.Now()) {
+			if observedAt := time.Now(); startupExpired != nil && (!observedAt.Before(displayStartupDeadline) || substeps.expired(observedAt)) {
 				continue
+			}
+			if startupExpired != nil && !warmExecution {
+				startupFailure = startupFailureKey{}
+				if err == nil {
+					startupFailure = observedStartupFailure(observation)
+				}
 			}
 			if err == nil && observation.State == "STARTING" && startupExpired != nil {
 				phase := observation.DiagnosticCode
@@ -801,23 +827,7 @@ func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.R
 				return
 			default:
 			}
-			failureCode := "RUNTIME_WORKLOAD_EXITED"
-			switch terminalDiagnostic {
-			case workload.TurnPodMemoryDiagnostic:
-				failureCode = "RUNTIME_MEMORY_EXHAUSTED"
-			case workload.TurnPodTempStorageDiagnostic:
-				failureCode = "RUNTIME_TEMP_STORAGE_EXHAUSTED"
-			case workload.TurnPodEvictedDiagnostic:
-				failureCode = "RUNTIME_ENVIRONMENT_EVICTED"
-			}
-			runtime.logger.WarnContext(parent, "runtime terminal callback grace expired", "diagnostic_code", terminalDiagnostic,
-				"observed_pod_uid", observation.ObservedPodUID, "run_ref", input.RunRef, "node_ref", input.NodeRef,
-				"session_ref", input.SessionRef, "turn_ref", input.TurnRef, "attempt", input.Attempt, "runtime_revision_digest", input.RuntimeRevisionDigest)
-			if terminalInitialization != nil && failureCode != "RUNTIME_MEMORY_EXHAUSTED" {
-				runtime.completeFailureWithInitialization(context.WithoutCancel(parent), input, terminalInitialization)
-			} else {
-				runtime.completeFailure(context.WithoutCancel(parent), input, failureCode, terminalDiagnostic)
-			}
+			runtime.completeObservedFailure(parent, input, terminalDiagnostic, terminalPodUID, terminalInitialization, "runtime terminal callback grace expired")
 			return
 		}
 	}

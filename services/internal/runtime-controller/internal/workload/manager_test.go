@@ -1160,7 +1160,7 @@ func TestTurnPodStateClassifiesColdRuntimeContainers(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ObserveTurnPod() error = %v", err)
 			}
-			if observation.State != test.want || observation.DiagnosticCode != test.wantDiag {
+			if observation.State != test.want || observation.DiagnosticCode != test.wantDiag || observation.PodFailed != (phase == corev1.PodFailed) {
 				t.Fatalf("ObserveTurnPod() = %#v, want state=%q diagnostic=%q", observation, test.want, test.wantDiag)
 			}
 		})
