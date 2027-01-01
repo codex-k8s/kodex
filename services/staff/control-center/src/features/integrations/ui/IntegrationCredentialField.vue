@@ -64,6 +64,7 @@ const help = computed(
     </label>
     <textarea
       v-if="multiline"
+      class="ssh-credential-input"
       :id="fieldPrefix"
       :name="fieldPrefix"
       :value="modelValue"

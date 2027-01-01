@@ -188,7 +188,7 @@ describe("Выбор файла SSH-ключа", () => {
       }
       const initial = await render(false);
       expect(initial).toContain(choose);
-      expect(initial).toContain("<textarea");
+      expect(initial).toMatch(/<textarea[^>]+class="ssh-credential-input"/);
       expect(initial).toMatch(/<button[^>]+type="submit"[^>]+disabled/);
       const selected = await render(true);
       expect(selected).toContain(remove);

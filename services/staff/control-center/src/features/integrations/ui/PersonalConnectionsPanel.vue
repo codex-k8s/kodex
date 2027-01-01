@@ -565,6 +565,7 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
         }}</label>
         <textarea
           v-if="usesMultilineSSHCredential(connection.definitionKey)"
+          class="ssh-credential-input"
           :id="`${prefix}-key`"
           v-model="credentialValue"
           name="personal-integration-key"

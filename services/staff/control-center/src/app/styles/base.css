@@ -873,6 +873,18 @@ textarea {
   min-height: 120px;
   resize: vertical;
 }
+textarea.ssh-credential-input {
+  caret-color: var(--text);
+  -webkit-text-security: disc;
+}
+@supports not (-webkit-text-security: disc) {
+  textarea.ssh-credential-input,
+  textarea.ssh-credential-input::selection {
+    color: transparent;
+    text-shadow: none;
+    forced-color-adjust: none;
+  }
+}
 label {
   font-weight: 500;
 }
