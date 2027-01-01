@@ -304,9 +304,17 @@ test("личный ключ: добавить, проверить, readback, з�
 }, testInfo) => {
   const fixture = await setup(page);
   await expect(
-    page.getByText("Создание Issue, ветки или MR требует согласования", {
-      exact: false,
-    }),
+    page.getByText(
+      "Согласование зависит от разрешения на конкретное действие",
+      {
+        exact: false,
+      },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      /read_api и read_repository.*read_api и write_repository.*MR нужен api/,
+    ),
   ).toBeVisible();
   await expect(
     page.getByText("Чтение выбранного файла, задачи или страницы", {

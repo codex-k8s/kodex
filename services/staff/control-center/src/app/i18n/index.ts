@@ -169,7 +169,7 @@ const ru = {
     jiraWriteHelp:
       "Перед созданием задачи проверяются права в выбранном проекте, перед комментарием и переходом — права на конкретную задачу. Каждая запись требует согласования; проверка ключа не означает разрешение менять все задачи.",
     gitlabWriteHelp:
-      "Создание Issue, ветки или MR требует согласования. Перед записью проверяются актуальный токен, его ограничения и права в выбранном проекте. Защищённые ветки не создаются, автоматического merge нет. Это не общее разрешение на запись.",
+      "Согласование зависит от разрешения на конкретное действие. Перед записью GitLab проверяет права в проекте. Для чтения истории Git используйте read_api и read_repository, для публикации рабочей ветки — read_api и write_repository. Для создания MR нужен api. Публикация ветки не выполняет слияние.",
     replace: "Заменить ключ",
     add: "Добавить ключ",
     test: "Проверить доступ",
@@ -6850,7 +6850,7 @@ const en = {
     jiraWriteHelp:
       "Creating an issue checks permissions in the selected project; commenting and transitioning check the selected issue. Every write requires approval; key verification does not permit changes to every issue.",
     gitlabWriteHelp:
-      "Creating an issue, branch or MR requires approval. Each write checks the current token, its restrictions and access to the selected project. Protected branches are not created, and merging is never automatic. This is not a global write permission.",
+      "Approval depends on the grant for each action. GitLab checks project permissions before a write. Use read_api and read_repository to fetch Git history, read_api and write_repository to push a working branch, and api to open a merge request. Pushing a branch does not merge it.",
     replace: "Replace key",
     add: "Add key",
     test: "Verify access",
