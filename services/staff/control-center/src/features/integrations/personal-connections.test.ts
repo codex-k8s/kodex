@@ -58,6 +58,7 @@ function fixture(entries: PersonalIntegrationConnection[] = [connection]) {
     savePersonalConnection: vi
       .fn<PersonalConnectionsAPI["savePersonalConnection"]>()
       .mockResolvedValue(credential),
+    readPersonalCheck: vi.fn<PersonalConnectionsAPI["readPersonalCheck"]>(),
     testPersonalConnection: vi
       .fn<PersonalConnectionsAPI["testPersonalConnection"]>()
       .mockResolvedValue({ ...credential, version: 4, state: "CHECKING" }),
@@ -82,6 +83,46 @@ afterEach(() => {
 });
 
 describe("личные подключения: жизненный цикл UI", () => {
+  it("обновляет одну проверку, сохраняя загруженные страницы без повтора записи", async () => {
+    const second = { ...connection, connectionRef: "int_second01" };
+    const { model, port } = fixture([second, { ...connection, credential }]);
+    await model.load();
+    await model.execute(connection.connectionRef, "TEST");
+    const ready = {
+      ...credential,
+      state: "READY",
+      version: 5,
+      verifiedCapabilityKeys: ["gitlab.project.list"],
+    } as const;
+    port.readPersonalCheck.mockResolvedValueOnce({
+      ...ready,
+      verifiedCapabilityKeys: [...ready.verifiedCapabilityKeys],
+    });
+    await model.refreshCheck(connection.connectionRef);
+    await model.refreshCheck(connection.connectionRef);
+    expect(port.testPersonalConnection).toHaveBeenCalledOnce();
+    expect(port.readPersonalCheck).toHaveBeenCalledOnce();
+    expect(port.loadPersonalConnections).toHaveBeenCalledOnce();
+    expect(model.items.value).toEqual([
+      second,
+      { ...connection, credential: ready },
+    ]);
+    expect(model.success.value).toBeUndefined();
+  });
+
+  it("не возвращает личное подключение в интерфейс при смене пользователя во время проверки", async () => {
+    const { model, port } = fixture([
+      { ...connection, credential: { ...credential, state: "CHECKING" } },
+    ]);
+    await model.load();
+    port.readPersonalCheck.mockResolvedValueOnce(credential);
+    const pending = model.refreshCheck(connection.connectionRef);
+    resetOwnerRequests();
+    await pending;
+    expect(model.items.value).toHaveLength(0);
+    expect(port.readPersonalCheck.mock.calls[0]?.[2].aborted).toBe(true);
+  });
+
   it("сохраняет UNKNOWN у старого receipt и требует readback до следующего setup/test", async () => {
     const retained = { ...credential, version: 4 };
     delete retained.credentialDelivery;

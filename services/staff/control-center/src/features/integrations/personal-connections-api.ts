@@ -11,6 +11,7 @@ import {
   configurePersonalIntegrationCredential,
   createPersonalIntegrationCredential,
   getIntegrationConnection,
+  getPersonalIntegrationCredential,
   listPersonalIntegrationConnections,
   revokePersonalIntegrationCredential,
   testPersonalIntegrationCredential,
@@ -245,6 +246,34 @@ export async function loadPersonalConnections(
       };
     }),
   };
+}
+
+// Получаем результат уже начатой проверки, не отправляя ключ повторно.
+export async function readPersonalCheck(
+  connection: PersonalIntegrationConnection,
+  credential: PersonalIntegrationCredential,
+  signal: AbortSignal,
+) {
+  const result = personalCredentialView(
+    (
+      await unwrap(
+        getPersonalIntegrationCredential({
+          path: { connectionRef: connection.connectionRef },
+          signal: requestSignal(signal),
+        }),
+      )
+    ).data,
+    connection,
+  );
+  if (
+    result.bindingRef !== credential.bindingRef ||
+    result.version < credential.version ||
+    (result.version === credential.version &&
+      result.state !== credential.state) ||
+    result.bindingGeneration !== credential.bindingGeneration
+  )
+    throw new Error(personalCredentialMetadataRefreshRequired);
+  return result;
 }
 
 // Каждое явное действие выполняется один раз. Ошибка не запускает скрытый write retry.

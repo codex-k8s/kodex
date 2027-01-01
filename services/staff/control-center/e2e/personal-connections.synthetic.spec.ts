@@ -36,6 +36,7 @@ async function setup(
   initial: PersonalIntegrationConnection = connection,
   failSave = false,
   empty = false,
+  focused = false,
 ) {
   const failures: string[] = [];
   let current = structuredClone(initial);
@@ -45,6 +46,7 @@ async function setup(
     return value;
   }
   let writes = 0;
+  let reads = 0;
   const saved: string[] = [];
   page.on("pageerror", () => failures.push("pageerror"));
   await installSyntheticCsrf(page.context(), "p");
@@ -68,6 +70,11 @@ async function setup(
       ) {
         failures.push("unexpected API");
         await route.abort();
+        return;
+      }
+      if (request.method() === "GET" && url.pathname.endsWith("/credential")) {
+        reads++;
+        await route.fulfill({ json: readCredential() });
         return;
       }
       const body: unknown = request.postDataJSON();
@@ -147,7 +154,10 @@ async function setup(
       }),
     });
   });
-  await page.goto("/e2e/fixtures/personal-connections.html");
+  await page.goto(
+    "/e2e/fixtures/personal-connections.html" +
+      (focused ? "?focus=" + initial.connectionRef : ""),
+  );
   if (!empty) {
     await expect(
       page.getByRole("heading", { name: initial.name }),
@@ -155,6 +165,9 @@ async function setup(
   }
   return {
     failures,
+    get reads() {
+      return reads;
+    },
     get writes() {
       return writes;
     },
@@ -517,5 +530,39 @@ test("broker identity не раскрывает редактор обычног�
     0,
   );
   expect(fixture.writes).toBe(0);
+  expect(fixture.failures).toEqual([]);
+});
+
+test("личные настройки получают итог без повтора проверки или перезагрузки списка", async ({
+  page,
+}) => {
+  const fixture = await setup(
+    page,
+    {
+      ...connection,
+      credential: {
+        ...credential,
+        credentialConfigured: true,
+        state: "CHECK_REQUIRED",
+      },
+    },
+    false,
+    false,
+    true,
+  );
+  await page
+    .getByRole("button", { name: "Проверить доступ", exact: true })
+    .click();
+  await expect(
+    page.getByText("Проверка выполняется; обновите сведения для результата", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  fixture.ready();
+  await expect(
+    page.getByText("gitlab.identity.read", { exact: true }),
+  ).toBeVisible();
+  expect(fixture.reads).toBeGreaterThan(0);
+  expect(fixture.writes).toBe(1);
   expect(fixture.failures).toEqual([]);
 });

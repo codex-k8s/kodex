@@ -16,6 +16,7 @@ const sdk = vi.hoisted(() => {
     >();
   return {
     listPersonalIntegrationConnections: operation(),
+    getPersonalIntegrationCredential: operation(),
     createPersonalIntegrationCredential: operation(),
     configurePersonalIntegrationCredential: operation(),
     testPersonalIntegrationCredential: operation(),
@@ -28,6 +29,7 @@ vi.mock("@/shared/api/client", () => ({
 }));
 import {
   personalCredentialView,
+  readPersonalCheck,
   loadPersonalConnections,
   createPersonalConnection,
   savePersonalConnection,
@@ -386,5 +388,45 @@ describe("Kubernetes pre-Begin requirements survive the actual personal SDK proj
         loadPersonalConnections("", undefined, new AbortController().signal),
       ).rejects.toThrow();
     }
+  });
+});
+
+describe("чтение результата личной проверки", () => {
+  const pending: PersonalIntegrationCredential = {
+    ...credential,
+    state: "CHECKING",
+  };
+  const ready: PersonalIntegrationCredential = {
+    ...credential,
+    state: "READY",
+    version: 4,
+    verifiedCapabilityKeys: ["gitlab.project.list"],
+  };
+  it("запрашивает только свою привязку и отбрасывает лишние поля", async () => {
+    sdk.getPersonalIntegrationCredential.mockResolvedValueOnce({
+      data: { ...ready, extra: "unexpected" },
+      response: new Response(),
+    });
+    const { signal } = new AbortController();
+    expect(await readPersonalCheck(connection, pending, signal)).toEqual(ready);
+    expect(sdk.getPersonalIntegrationCredential).toHaveBeenCalledWith({
+      path: { connectionRef: connection.connectionRef },
+      signal,
+    });
+  });
+  it.each([
+    { bindingRef: "ipc_other01" },
+    { bindingGeneration: 3 },
+    { connectionVersion: 8 },
+    { version: 2 },
+    { version: 3 },
+  ])("отвергает несогласованное состояние %o", async (changes) => {
+    sdk.getPersonalIntegrationCredential.mockResolvedValueOnce({
+      data: { ...ready, ...changes },
+      response: new Response(),
+    });
+    await expect(
+      readPersonalCheck(connection, pending, new AbortController().signal),
+    ).rejects.toThrow();
   });
 });

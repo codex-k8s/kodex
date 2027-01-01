@@ -20,6 +20,7 @@ export type PersonalConnectionsAPI = Pick<
   | "createPersonalConnection"
   | "savePersonalConnection"
   | "testPersonalConnection"
+  | "readPersonalCheck"
   | "revokePersonalConnection"
 >;
 
@@ -208,6 +209,42 @@ export function usePersonalConnections(
         : item,
     );
   }
+  async function refreshCheck(connectionRef: string) {
+    const connection = items.value.find(
+      (item) => item.connectionRef === connectionRef,
+    );
+    if (
+      !connection ||
+      connection.credential?.state !== "CHECKING" ||
+      disposed ||
+      owner.aborted ||
+      loading.value ||
+      busyRef.value ||
+      requiresRefresh.value
+    )
+      return;
+    const operation = begin();
+    loading.value = true;
+    problem.value = undefined;
+    try {
+      const latest = await port.readPersonalCheck(
+        connection,
+        connection.credential,
+        operation.signal,
+      );
+      if (!current(operation.epoch)) return;
+      apply(connection, latest);
+      if (latest.state !== "CHECKING") success.value = undefined;
+    } catch (error) {
+      if (current(operation.epoch)) {
+        problem.value = asProblem(error);
+        success.value = undefined;
+        requiresRefresh.value = true;
+      }
+    } finally {
+      if (current(operation.epoch)) loading.value = false;
+    }
+  }
   async function execute(
     connectionRef: string,
     action: PersonalConnectionAction,
@@ -309,6 +346,7 @@ export function usePersonalConnections(
     edit,
     closeEditor,
     execute,
+    refreshCheck,
     suspend,
   };
 }

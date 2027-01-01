@@ -87,7 +87,11 @@
                     problem: problem.value,
                   })
                 : null,
-              h(PersonalConnectionsPanel),
+              h(PersonalConnectionsPanel, {
+                focusedConnectionRef:
+                  new URLSearchParams(location.search).get("focus") ??
+                  undefined,
+              }),
             ]);
         },
       })
