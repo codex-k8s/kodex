@@ -54,6 +54,7 @@ import {
   applyReworkRestriction,
   needsManualRepair,
   sameOpenGate,
+  useReworkRestrictions,
 } from "@/features/workboard/gate-refresh";
 import { useGateProjects } from "@/features/workboard/gate-projects";
 import GateProjectFilter from "@/features/workboard/components/GateProjectFilter.vue";
@@ -146,6 +147,18 @@ const pageSize = useAdaptiveCursorPageSize({
 });
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 const addressedGate = ref<OwnerGate>();
+const restrictions = useReworkRestrictions();
+const pageOwner = ownerRequestSignal();
+watch(
+  [() => platform.gateList, catalog.items, addressedGate],
+  ([live, items, addressed]) => {
+    if (pageOwner.aborted) return;
+    live.forEach(restrictions.observe);
+    items.forEach(restrictions.observe);
+    if (addressed) restrictions.observe(addressed);
+  },
+  { immediate: true },
+);
 watch(
   () => [
     ...catalog.items.value.flatMap((gate) =>
@@ -310,15 +323,19 @@ function selectView(value: "PENDING" | "HISTORY"): void {
 }
 
 function addressedProjection(gate: OwnerGate): OwnerGate {
-  return applyReworkRestriction(
-    applyReworkRestriction(gate, platform.gates[gate.ref]),
-    catalog.items.value.find((item) => item.ref === gate.ref),
+  return restrictions.restrict(
+    applyReworkRestriction(
+      applyReworkRestriction(gate, platform.gates[gate.ref]),
+      catalog.items.value.find((item) => item.ref === gate.ref),
+    ),
   );
 }
 const inbox = computed(() =>
   decisionInbox(
     catalog.items.value.map((gate) =>
-      applyReworkRestriction(gate, platform.gates[gate.ref]),
+      restrictions.restrict(
+        applyReworkRestriction(gate, platform.gates[gate.ref]),
+      ),
     ),
     decisionProjects.value,
     projectFilter.value || undefined,
@@ -473,6 +490,8 @@ watch(
 );
 onBeforeUnmount(() => {
   pageMounted = false;
+  pageOwner.removeEventListener("abort", restrictions.clear);
+  restrictions.clear();
   decisionGeneration += 1;
   addressedGateController?.abort();
   clearTimeout(searchTimer);
@@ -517,8 +536,10 @@ watch(
         updated.version !== gate.version ||
         (gate.nextActions.includes("RESOLVE_GATE") &&
           !updated.nextActions.includes("RESOLVE_GATE"))
-      )
+      ) {
+        restrictions.forget(gate);
         forgetDecision(gate.ref);
+      }
     }
   },
 );
@@ -716,6 +737,7 @@ async function chooseIntegrationDecision(
 function currentDecision(gate: OwnerGate, decision: DecisionAction): boolean {
   const current = selected.value;
   if (
+    pageOwner.aborted ||
     supportReadOnly ||
     supportViewRef() ||
     platform.bootstrap?.supportViewRef ||
@@ -874,6 +896,7 @@ function submitActionClass(decision?: DecisionAction): string[] {
 }
 
 onMounted(() => {
+  pageOwner.addEventListener("abort", restrictions.clear, { once: true });
   pageMounted = true;
   void loadCatalog().then(async () => {
     if (!pageMounted) return;

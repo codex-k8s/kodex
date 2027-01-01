@@ -223,7 +223,14 @@ async function mountVerification(initial: OwnerGate, direct = false) {
     ) ?? [];
   expect(cards).toHaveLength(2);
   type Page = {
-    catalog: { items: Ref<OwnerGate[]> };
+    catalog: {
+      items: Ref<OwnerGate[]>;
+      reset: () => void;
+      load: () => Promise<void>;
+      applySnapshot: (scope: unknown, values: OwnerGate[]) => void;
+    };
+    search: Ref<string>;
+    clearSearch: () => void;
     reviewReady: (gate: OwnerGate) => boolean;
     decide: (gate: OwnerGate) => Promise<void>;
     busyRef: Ref<string>;
@@ -277,6 +284,17 @@ describe("DecisionsPage", () => {
   const pending: OwnerGate = {
     ...gate,
     allowedDecisions: ["APPROVE", "REJECT", "CANCEL"],
+    decisionConsequences: [
+      ...gate.decisionConsequences.filter(
+        (item) => item.decision !== "REQUEST_CHANGES",
+      ),
+      {
+        decision: "CANCEL",
+        safeSummary: "Отмена",
+        executesExternalEffect: false,
+        terminalForRun: true,
+      },
+    ],
     reworkPlan,
   };
   const restricted: OwnerGate = {
@@ -347,6 +365,144 @@ describe("DecisionsPage", () => {
       }
     },
   );
+
+  it.each(["ru", "en"] as const)(
+    "очистка поиска не возвращает одобрение из старой сводки — %s",
+    async (locale) => {
+      const { app, platform, state, errors } = await mountVerification(pending);
+      const previousLocale = applicationI18n.global.locale.value;
+      vi.useFakeTimers();
+      try {
+        const decide = vi
+          .spyOn(platform, "decide")
+          .mockResolvedValue(restricted);
+        const { catalog } = state;
+        catalog.reset = () => {
+          catalog.items.value = [];
+        };
+        catalog.load = () => {
+          catalog.items.value = [restricted];
+          return Promise.resolve();
+        };
+        catalog.applySnapshot = (_, values) => {
+          catalog.items.value = values;
+        };
+        state.comments.value[gate.ref] = "Проверить публикацию";
+        state.search.value = "предложение";
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(250);
+        expect(state.selected.value?.gate).toEqual(restricted);
+        expect(state.selectedDecision.value).toBeUndefined();
+        applicationI18n.global.locale.value = locale;
+        state.clearSearch();
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(250);
+        expect(state.selected.value?.gate).toEqual(restricted);
+        expect(state.selectedDecision.value).toBeUndefined();
+        expect(state.comments.value[gate.ref]).toBe("Проверить публикацию");
+        state.selectDecision(pending, "APPROVE");
+        await state.decide(pending);
+        expect(decide).not.toHaveBeenCalled();
+        expect(errors).toEqual([]);
+      } finally {
+        applicationI18n.global.locale.value = previousLocale;
+        vi.useRealTimers();
+        app.unmount();
+      }
+    },
+  );
+
+  it.each([true, false])(
+    "не возвращает одобрение при обратном обновлении потока, адресный режим %s",
+    async (direct) => {
+      const detail = vi
+        .spyOn(navigation, "readAddressedGate")
+        .mockResolvedValue(pending);
+      const { app, platform, state, errors } = await mountVerification(
+        pending,
+        direct,
+      );
+      try {
+        if (direct) await vi.waitFor(() => expect(detail).toHaveBeenCalled());
+        platform.gates[gate.ref] = restricted;
+        await nextTick();
+        expect(state.selected.value?.gate).toEqual(restricted);
+        platform.gates[gate.ref] = pending;
+        await nextTick();
+        expect(state.selected.value?.gate).toEqual(restricted);
+        expect(state.selectedDecision.value).toBeUndefined();
+        expect(errors).toEqual([]);
+      } finally {
+        app.unmount();
+        detail.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    { version: gate.version + 1 },
+    { organizationRef: "org_other" },
+    { projectRef: "prj_other" },
+    { nodeRef: "nod_other" },
+    { runRef: "run_other" },
+  ])("не переносит сверку на другое решение %o", async (change) => {
+    const { app, state, errors } = await mountVerification(pending);
+    try {
+      state.catalog.items.value = [restricted];
+      await nextTick();
+      const different = { ...pending, ...change };
+      state.catalog.items.value = [different];
+      await nextTick();
+      expect(state.selected.value?.gate).toEqual(different);
+      expect(errors).toEqual([]);
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("не выдаёт право из сохранённой сверки и забывает её при смене владельца", async () => {
+    const { app, platform, state, errors } = await mountVerification(pending);
+    try {
+      const decide = vi.spyOn(platform, "decide").mockResolvedValue(pending);
+      state.catalog.items.value = [restricted];
+      await nextTick();
+      state.catalog.items.value = [{ ...pending, nextActions: [] }];
+      await nextTick();
+      expect(state.selected.value?.canResolve).toBe(false);
+      expect(state.selected.value?.gate.reworkPlan).toEqual(
+        restricted.reworkPlan,
+      );
+      resetOwnerRequests();
+      state.catalog.items.value = [pending];
+      await nextTick();
+      expect(state.selected.value?.gate).toEqual(pending);
+      state.selectDecision(pending, "APPROVE");
+      await state.decide(pending);
+      expect(decide).not.toHaveBeenCalled();
+      expect(errors).toEqual([]);
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("не возвращает право ответа из старой сводки после сверки без полномочий", async () => {
+    const { app, platform, state, errors } = await mountVerification(pending);
+    try {
+      const decide = vi.spyOn(platform, "decide").mockResolvedValue(pending);
+      state.catalog.items.value = [{ ...restricted, nextActions: [] }];
+      await nextTick();
+      expect(state.selected.value?.canResolve).toBe(false);
+      state.catalog.items.value = [pending];
+      await nextTick();
+      expect(state.selected.value?.canResolve).toBe(false);
+      state.selectDecision(pending, "CANCEL");
+      await state.decide(pending);
+      expect(decide).not.toHaveBeenCalled();
+      expect(errors).toEqual([]);
+    } finally {
+      app.unmount();
+    }
+  });
 
   it("запоздалое адресное чтение не возвращает отозванное право", async () => {
     const late = createDeferred<OwnerGate>();
