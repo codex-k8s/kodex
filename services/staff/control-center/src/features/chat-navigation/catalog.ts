@@ -1,5 +1,6 @@
 import { onScopeDispose, ref, shallowRef, watch } from "vue";
 import { AppProblem, asProblem } from "@/shared/api/problem";
+import { chatReadRecovery } from "./read-recovery";
 
 interface TreePage<T> {
   items: T[];
@@ -14,6 +15,7 @@ export function useChatTreePage<T>(
     signal: AbortSignal,
   ) => Promise<TreePage<T>>,
   identity: (item: T) => string,
+  recover = chatReadRecovery(),
 ) {
   const items = shallowRef<T[]>([]);
   const loading = ref(false);
@@ -21,8 +23,17 @@ export function useChatTreePage<T>(
   const problem = shallowRef<AppProblem>();
   let request: AbortController | undefined;
   let visited = new Set<string>();
+  let refresh: ReturnType<typeof setTimeout> | undefined;
 
-  async function load(more = false): Promise<void> {
+  function invalidate(): void {
+    clearTimeout(refresh);
+    refresh = setTimeout(() => {
+      refresh = undefined;
+      void load();
+    }, 400);
+  }
+
+  async function load(more = false, initial = false): Promise<void> {
     const currentScope = scope();
     if (!currentScope || (more && (loading.value || !cursor.value))) return;
     request?.abort();
@@ -76,6 +87,10 @@ export function useChatTreePage<T>(
         cursor.value = undefined;
       }
       problem.value = issue;
+      if (initial)
+        recover?.(issue, signal, async () => {
+          if (current() && refresh === undefined) await load();
+        });
     } finally {
       if (current()) loading.value = false;
     }
@@ -83,16 +98,21 @@ export function useChatTreePage<T>(
   watch(
     scope,
     () => {
+      clearTimeout(refresh);
+      refresh = undefined;
       request?.abort();
       items.value = [];
       loading.value = false;
       problem.value = undefined;
       cursor.value = undefined;
       visited.clear();
-      void load();
+      void load(false, true);
     },
     { immediate: true },
   );
-  onScopeDispose(() => request?.abort());
-  return { items, loading, cursor, problem, load };
+  onScopeDispose(() => {
+    clearTimeout(refresh);
+    request?.abort();
+  });
+  return { items, loading, cursor, problem, load, invalidate };
 }

@@ -13,8 +13,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { i18n } from "@/app/i18n";
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
+import { resetOwnerRequests } from "@/shared/api/owner-lifetime";
 import { tabOwnerKey } from "@/shared/lib/tab-state";
 import { apiResponse } from "@/test-utils/api-response";
+import { createDeferred } from "@/test-utils/create-deferred";
 import { memoryStorage } from "@/test-utils/memory-storage";
 import { runActivityFixture } from "@/test-utils/run-activity-fixture";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
@@ -28,6 +30,7 @@ const reads = vi.hoisted(() => ({
   listProjects: vi.fn(),
   getProject: vi.fn(),
   listOrganizationAgents: vi.fn(),
+  listOrganizationWorkflows: vi.fn(),
   getProjectAssistant: vi.fn(),
   listAssistantConversations: vi.fn(),
   listRuns: vi.fn(),
@@ -117,26 +120,28 @@ const navigationTree = branch(ChatNavigation, (state) => {
     owner: () => string;
     ensureProjectWorks: (ref: string) => void;
   };
-  return tree.projects.value.map((project) =>
-    h(agents, {
-      key: project.ref,
-      projectRef: project.ref,
-      section: "agents",
-      owner: tree.owner(),
-      expanded: {},
-      lastUsed: {},
-      readThrough: {},
-      pinned: new Set(),
-      pinDisabled: false,
-      assistantCheck: {
-        revision: tree.assistantRevision.value,
-        card:
-          tree.assistantRevision.value === project.cardRevision
-            ? project
-            : undefined,
-      },
-      onLoadWorks: () => tree.ensureProjectWorks(project.ref),
-    }),
+  return tree.projects.value.flatMap((project) =>
+    ["agents", "workflows"].map((section) =>
+      h(agents, {
+        key: `${project.ref}:${section}`,
+        projectRef: project.ref,
+        section,
+        owner: tree.owner(),
+        expanded: {},
+        lastUsed: {},
+        readThrough: {},
+        pinned: new Set(),
+        pinDisabled: false,
+        assistantCheck: {
+          revision: tree.assistantRevision.value,
+          card:
+            tree.assistantRevision.value === project.cardRevision
+              ? project
+              : undefined,
+        },
+        onLoadWorks: () => tree.ensureProjectWorks(project.ref),
+      }),
+    ),
   );
 });
 let unmount: (() => void) | undefined;
@@ -167,7 +172,10 @@ async function navigation(hidden = false, initialRef = "run_example") {
     );
   vi.stubGlobal(
     "window",
-    Object.assign(new EventTarget(), { sessionStorage: storage }),
+    Object.assign(new EventTarget(), {
+      sessionStorage: storage,
+      location: new URL("https://kodex.test/"),
+    }),
   );
   vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden }));
   vi.stubGlobal("navigator", { onLine: true });
@@ -181,6 +189,9 @@ async function navigation(hidden = false, initialRef = "run_example") {
     apiResponse({ items: [], version: 1 }),
   );
   reads.listOrganizationAgents.mockImplementation(() =>
+    apiResponse({ items: [] }),
+  );
+  reads.listOrganizationWorkflows.mockImplementation(() =>
     apiResponse({ items: [] }),
   );
   reads.getProjectAssistant.mockImplementation(
@@ -431,4 +442,152 @@ it("проверяет расхождение первых версий и не 
   realtime.platformState.attempt++;
   await vi.advanceTimersByTimeAsync(5);
   expect(reads.getProjectAssistant).toHaveBeenCalledTimes(4);
+});
+
+it("после смены сети без online восстанавливает только прерванные чтения раскрытых веток", async () => {
+  const { realtime } = await navigation(false, "new");
+  const failure = { error: new TypeError("Failed to fetch") };
+  reads.listRuns.mockResolvedValueOnce(failure).mockResolvedValueOnce(failure);
+  reads.listOrganizationWorkflows.mockResolvedValueOnce(failure);
+  reads.listAssistantConversations.mockResolvedValue(failure);
+  realtime.platformState.state = "live";
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(reads.listRuns).toHaveBeenCalledTimes(2);
+  expect(reads.listOrganizationWorkflows).toHaveBeenCalledTimes(2);
+  expect(reads.listAssistantConversations).toHaveBeenCalledTimes(12);
+  reads.listAssistantConversations.mockImplementation(() =>
+    apiResponse({ items: [] }),
+  );
+  realtime.platformState.state = "recovering";
+  await nextTick();
+  realtime.platformState.state = "live";
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(reads.listRuns).toHaveBeenCalledTimes(4);
+  expect(reads.listOrganizationWorkflows).toHaveBeenCalledTimes(3);
+  expect(reads.listAssistantConversations).toHaveBeenCalledTimes(14);
+  expect(reads.listOrganizationAgents).toHaveBeenCalledTimes(2);
+  expect(reads.getProjectAssistant).toHaveBeenCalledTimes(2);
+  expect(reads.listProjects).toHaveBeenCalledTimes(1);
+  expect(reads.listChatPins).toHaveBeenCalledTimes(1);
+});
+
+it("разносит чтения после нового heartbeat и не зацикливается при повторном отказе", async () => {
+  const { realtime } = await navigation();
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  reads.listRuns.mockRejectedValue(new TypeError("Failed to fetch"));
+  reads.listOrganizationAgents
+    .mockResolvedValueOnce({
+      response: new Response(null, { status: 403 }),
+    })
+    .mockResolvedValueOnce({ response: new Response(null, { status: 429 }) });
+  realtime.platformState.state = "live";
+  await vi.advanceTimersByTimeAsync(500);
+  Object.assign(document, { hidden: true });
+  realtime.platformState.lastHeartbeat = "2027-01-01T12:36:47Z";
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(reads.listRuns).toHaveBeenCalledTimes(2);
+  Object.assign(document, { hidden: false });
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.advanceTimersByTimeAsync(400);
+  expect(reads.listRuns).toHaveBeenCalledTimes(3);
+  window.dispatchEvent(new Event("online"));
+  await vi.advanceTimersByTimeAsync(400);
+  expect(reads.listRuns).toHaveBeenCalledTimes(4);
+  realtime.platformState.lastHeartbeat = "2027-01-01T12:37:47Z";
+  window.dispatchEvent(new Event("online"));
+  window.dispatchEvent(new Event("online"));
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(reads.listRuns).toHaveBeenCalledTimes(4);
+  expect(reads.listOrganizationAgents).toHaveBeenCalledTimes(2);
+});
+
+it.each(["восстановление", "смена владельца", "закрытие"])(
+  "учитывает область первичного чтения при online — %s",
+  async (scenario) => {
+    const { realtime } = await navigation();
+    reads.listProjects.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    reads.listChatPins.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    realtime.platformState.state = "live";
+    await vi.advanceTimersByTimeAsync(500);
+    window.dispatchEvent(new Event("online"));
+    window.dispatchEvent(new Event("online"));
+    if (scenario === "смена владельца") resetOwnerRequests();
+    if (scenario === "закрытие") {
+      unmount?.();
+      unmount = undefined;
+    }
+    await vi.advanceTimersByTimeAsync(5000);
+    const restored = scenario === "восстановление";
+    expect(reads.listChatPins).toHaveBeenCalledTimes(restored ? 2 : 1);
+    expect(reads.listProjects).toHaveBeenCalledTimes(restored ? 2 : 1);
+    expect(reads.listRuns).toHaveBeenCalledTimes(restored ? 2 : 1);
+  },
+);
+
+it("совмещает восстановление с уже назначенным чтением проектов, закреплений и работ", async () => {
+  const { platform, realtime } = await navigation();
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  const failure = { error: new TypeError("Failed to fetch") };
+  reads.listProjects.mockResolvedValueOnce(failure);
+  reads.listChatPins.mockResolvedValueOnce(failure);
+  reads.listRuns.mockResolvedValueOnce(failure);
+  realtime.platformState.state = "live";
+  await vi.advanceTimersByTimeAsync(500);
+  platform.applyPlatformSnapshot("PROJECT", undefined, {
+    catalog: { projects, nextActions: [] },
+  });
+  platform.runs[run.ref] = run;
+  platform.markRealtimeSnapshot("RUN", undefined, { runs: [run] });
+  realtime.platformState.lastHeartbeat = "2027-01-01T12:36:47Z";
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(reads.listProjects).toHaveBeenCalledTimes(2);
+  expect(reads.listChatPins).toHaveBeenCalledTimes(2);
+  // Одно чтение по прямой ссылке, одно по событию и первый список второго проекта.
+  expect(reads.listRuns).toHaveBeenCalledTimes(3);
+});
+
+it("не запускает больше двух повторных чтений дерева одновременно", async () => {
+  const { realtime } = await navigation();
+  const failure = { error: new TypeError("Failed to fetch") };
+  const pending = createDeferred();
+  for (const read of [
+    reads.listOrganizationAgents,
+    reads.listOrganizationWorkflows,
+  ])
+    read
+      .mockResolvedValueOnce(failure)
+      .mockResolvedValueOnce(failure)
+      .mockImplementation(async () => {
+        await pending.promise;
+        return apiResponse({ items: [] });
+      });
+  const calls = () =>
+    reads.listOrganizationAgents.mock.calls.length +
+    reads.listOrganizationWorkflows.mock.calls.length;
+  realtime.platformState.state = "live";
+  await vi.advanceTimersByTimeAsync(500);
+  expect(calls()).toBe(4);
+  window.dispatchEvent(new Event("online"));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(calls()).toBe(6);
+  pending.resolve();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(calls()).toBe(8);
+});
+
+it("при изменении процесса до повтора ветки читает её один раз", async () => {
+  const { platform, realtime } = await navigation();
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  reads.listOrganizationWorkflows.mockRejectedValueOnce(
+    new TypeError("Failed to fetch"),
+  );
+  realtime.platformState.state = "live";
+  await vi.advanceTimersByTimeAsync(500);
+  realtime.platformState.lastHeartbeat = "2027-01-01T12:36:47Z";
+  await vi.advanceTimersByTimeAsync(150);
+  Object.assign(platform.workflows, {
+    flow: { ref: "flow", projectRef: "one", version: 2 },
+  });
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(reads.listOrganizationWorkflows).toHaveBeenCalledTimes(3);
 });
