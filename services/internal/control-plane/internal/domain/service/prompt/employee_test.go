@@ -72,7 +72,7 @@ func TestEmployeeTemplate(t *testing.T) {
 			if !strings.Contains(rendered.String(), "kodex.workflow-recovery-feedback.v1") {
 				t.Fatal("rework guidance missing from the editable template")
 			}
-			for _, marker := range []string{"capturedArtifactKeys", "kodex.workflow-evidence-manifest.v1"} {
+			for _, marker := range []string{"capturedArtifactKeys", "kodex.workflow-evidence-manifest.v1", "RESULT_INVALID", "modelResultData"} {
 				if !strings.Contains(rendered.String(), marker) {
 					t.Errorf("missing continuation marker %s in editable template", marker)
 				}
@@ -83,6 +83,11 @@ func TestEmployeeTemplate(t *testing.T) {
 			}
 			if !strings.Contains(rendered.String(), formatRule) || !strings.Contains(rendered.String(), fileRule) {
 				t.Fatal("editable instructions must distinguish a stage declaration from a free-form file summary")
+			}
+			_, capture, _ := strings.Cut(rendered.String(), "kodex.workflow-capture-progress.v1")
+			guidance, _, _ := strings.Cut(capture, "\n")
+			if !strings.Contains(guidance, formatRule) || !strings.Contains(guidance, "CURRENT_COMPLETION") {
+				t.Fatal("the intermediate response must require raw JSON and distinguish immediate file delivery")
 			}
 			if !strings.Contains(rendered.String(), "STAGED") {
 				t.Fatal("local staging guidance missing from the editable template")
