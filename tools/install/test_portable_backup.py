@@ -210,7 +210,7 @@ class BackupTest(unittest.TestCase):
             for target in sequence[1:]:
                 catalog = migrated(target)
                 if start < 20261230001100 and target == 20261230001200:
-                    catalog = proof(target, catalogSHA256='34ab6178022f81510a743ac1dc390ec041a696bc7a00169d85b8f44b55f7ee4c')
+                    catalog = proof(target, catalogSHA256='62534e14f75c003c6ab79ea330d6b8b3b5963a71d4490937724f155f842ba637')
                 answers.extend([b'', catalog, counts])
             with patch.object(rehearsal, 'docker', side_effect=answers) as query:
                 self.assertEqual(rehearsal.trial(query), ' → '.join(map(str, sequence)))

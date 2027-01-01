@@ -92,7 +92,8 @@ func checkBeta4Upgrade(t *testing.T, mode, target string) {
 			functions = "control_plane.integration_policy_legacy_capabilities(text,text,text,text,text)"
 		}
 		if name == "coordinator_retry" {
-			functions = "control_plane.runtime_received_result_artifacts(uuid,uuid)"
+			functions = `control_plane.runtime_received_result_artifacts(uuid,uuid),
+				control_plane.purge_project_database(uuid,uuid,text)`
 		}
 		if preserve {
 			if _, err := observer.Exec(ctx, "CREATE ROLE git_workflow_fixture NOLOGIN; GRANT EXECUTE ON FUNCTION "+functions+" TO git_workflow_fixture"); err != nil {
@@ -104,14 +105,16 @@ func checkBeta4Upgrade(t *testing.T, mode, target string) {
 		}
 		if preserve {
 			want := 3
-			if name == "git_transfer" || name == "coordinator_retry" {
+			if name == "git_transfer" {
 				want = 1
+			} else if name == "coordinator_retry" {
+				want = 2
 			}
 			var count int
 			if err := observer.QueryRow(ctx, `
 				SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) acl
 				WHERE p.pronamespace='control_plane'::regnamespace
-				  AND p.proname IN ('guard_workflow_effect_records','workflow_receipt_effect_proof','workflow_receipt_lineage_proof','integration_policy_legacy_capabilities','runtime_received_result_artifacts')
+				  AND p.proname IN ('guard_workflow_effect_records','workflow_receipt_effect_proof','workflow_receipt_lineage_proof','integration_policy_legacy_capabilities','runtime_received_result_artifacts','purge_project_database')
 				  AND acl.grantee=(SELECT oid FROM pg_roles WHERE rolname='git_workflow_fixture') AND acl.privilege_type='EXECUTE'`).Scan(&count); err != nil || count != want {
 				t.Fatal("migration lost user grants", name, count, want, err)
 			}

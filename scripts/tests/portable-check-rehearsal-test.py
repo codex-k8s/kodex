@@ -135,8 +135,8 @@ def run(cid):
 
         path = rehearsal.trial(trace)
         require(next(iter(observed)) == source and VERSION in observed, 'unexpected migration range')
-        expected = ('34ab6178022f81510a743ac1dc390ec041a696bc7a00169d85b8f44b55f7ee4c'
-                    if source < 20261230001100 else '1e89dbe5462d8aca1e35db699635aa644d2001dea1bfe2f2559e231c84819dc8')
+        expected = ('62534e14f75c003c6ab79ea330d6b8b3b5963a71d4490937724f155f842ba637'
+                    if source < 20261230001100 else 'd4a8efe4ecbcdfa66fd9c5430e4e61e11f3dc2e06ea6a24e4f1f34f837061533')
         require(observed[VERSION] == expected, 'wrong final digest')
         print('TRIAL', path, flush=True)
 

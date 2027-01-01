@@ -79,6 +79,39 @@ BEGIN
         ))$next$);
 END $retry$;
 -- +goose StatementEnd
+
+-- Обе ссылки coordinator_failures ведут к уже учтённым узлам проекта.
+-- Проверяем итоговый граф до смены функции. Покрытие удаления, владелец,
+-- права на вызов и проверка отложенных внешних ключей должны сохраниться.
+-- +goose StatementBegin
+DO $graph$
+DECLARE
+    target constant regprocedure := 'control_plane.purge_project_database(uuid,uuid,text)'::regprocedure;
+    original text;
+    definition text;
+    attributes jsonb;
+    repaired text;
+BEGIN
+    SELECT p.prosrc, pg_get_functiondef(p.oid), to_jsonb(p)-'prosrc'
+      INTO STRICT original, definition, attributes FROM pg_proc p WHERE p.oid=target;
+    IF encode(sha256(convert_to(original,'UTF8')),'hex') <> '5ec3c4f34a242f5e5b9c788e7df0087dc0b0af44cec22e7d0cfec2649bd524e8' THEN
+        RAISE EXCEPTION 'Unexpected project purge predecessor';
+    END IF;
+    repaired := replace(replace(original,
+        'IF v_nodes <> 164 OR v_node_fingerprint <> ''279cf4d5fc08b4e897428cf1eab3422b'' THEN',
+        'IF v_nodes <> 165 OR v_node_fingerprint <> ''5935d333f08d6dfc44e3b22a391cb0df'' THEN'),
+        'IF v_edges <> 414 OR v_edge_fingerprint <> ''d7cdf7dfcb05b85e8028973d47145173'' THEN',
+        'IF v_edges <> 416 OR v_edge_fingerprint <> ''1c8bf2129c72c5b4c587c15aef10a5c4'' THEN');
+    EXECUTE 'DO $verify$ DECLARE v_nodes integer; v_node_fingerprint text; v_edges integer; v_edge_fingerprint text; BEGIN '
+            || substr(repaired, position('    WITH RECURSIVE nodes(relation_id) AS (' IN repaired),
+            position('    v_transaction_id := pg_current_xact_id();' IN repaired)-position('    WITH RECURSIVE nodes(relation_id) AS (' IN repaired))
+            || 'END $verify$';
+    EXECUTE replace(definition,original,repaired);
+    IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid=target AND to_jsonb(p)-'prosrc'=attributes AND p.prosrc=repaired) THEN
+        RAISE EXCEPTION 'Coordinator retry purge replacement mismatch';
+    END IF;
+END $graph$;
+-- +goose StatementEnd
 RESET ROLE;
 
 -- +goose Down
