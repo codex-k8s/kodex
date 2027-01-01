@@ -205,6 +205,9 @@ async function page(
     chatDebug: Ref<boolean>;
     canChooseRecipients: Ref<boolean>;
     mentionCandidates: Ref<LogicalWorkSession[]>;
+    recipientLabel(
+      session: Pick<LogicalWorkSession, "sessionRef" | "title">,
+    ): string;
     setRecipients(refs: string[]): void;
     busy: Ref<boolean>;
     canAttachToTurn: Ref<boolean>;
@@ -272,6 +275,11 @@ async function page(
       createI18n({
         legacy: false,
         locale: "ru",
+        messages: {
+          ru: {
+            runs: { delivery: { sessionLabel: "{name} · сессия {index}" } },
+          },
+        },
         missingWarn: false,
         fallbackWarn: false,
       }),
@@ -608,9 +616,9 @@ it("фиксирует по одному адресату на сотрудни�
     state: "RUNNING",
     lastUsedAt: `2026-12-09T12:00:${second}Z`,
   });
-  const recent = session("ses_recent", "agt_one", "30");
-  const old = session("ses_older", "agt_one", "10");
-  const other = session("ses_other", "agt_two", "20");
+  const recent = { ...session("ses_recent", "agt_one", "30"), titleOrdinal: 3 };
+  const old = { ...session("ses_older", "agt_one", "10"), titleOrdinal: 2 };
+  const other = { ...session("ses_other", "agt_two", "20"), titleOrdinal: 1 };
   readLogicalChat.mockResolvedValue({
     work: {
       rootRunRef: "run_one",
@@ -637,6 +645,10 @@ it("фиксирует по одному адресату на сотрудни�
     [],
     expect.any(AbortSignal),
   );
+  expect(
+    state.recipientLabel({ sessionRef: old.sessionRef, title: old.title }),
+  ).toBe("Сотрудник · сессия 2");
+  expect(state.recipientLabel(recent)).toBe("Сотрудник · сессия 3");
   state.turn.value = "Общий текст";
   await state.submitChat();
   expect(sendWorkMessage).toHaveBeenCalledWith(

@@ -21382,6 +21382,11 @@ components:
           type: string
           format: date-time
           description: Время последнего доступного сообщения сотрудника или помощника в этой сессии.
+        titleOrdinal:
+          type: integer
+          format: int32
+          minimum: 1
+          description: Номер среди видимых одноимённых сессий одной работы по первому доступному запуску. Не зависит от порядка активности. Может отсутствовать на всей странице при обновлении сервера.
     LogicalWorkRunState:
       type: string
       enum: [QUEUED, RUNNING, WAITING_HUMAN, CANCELLING, SUCCEEDED, FAILED, CANCELLED]

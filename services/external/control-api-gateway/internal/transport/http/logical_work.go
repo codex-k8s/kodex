@@ -27,7 +27,47 @@ func writeLogicalWorkPage(w http.ResponseWriter, response *controlplanev1.ListRu
 		}
 		seen[ref] = true
 	}
+	if !validLogicalWorkOrdinals(response.GetWorks()) {
+		writeLocalProblem(w, http.StatusBadGateway, "INVALID_UPSTREAM_RESPONSE", false)
+		return
+	}
 	writeMessage(w, http.StatusOK, response, "", "works")
+}
+
+// validLogicalWorkOrdinals accepts a whole legacy page or a complete permutation from one
+// for each title in each validated work. A gap must not reveal a hidden session.
+// validLogicalWorkOrdinals допускает страницу прежней версии либо полную нумерацию с единицы
+// для каждого названия в каждой проверенной работе. Пропуски не должны выдавать скрытые сессии.
+func validLogicalWorkOrdinals(works []*controlplanev1.LogicalWork) bool {
+	var legacy, numbered bool
+	for _, work := range works {
+		groups := make(map[string]map[int32]bool)
+		for _, session := range work.Sessions {
+			if session.TitleOrdinal == nil {
+				legacy = true
+				continue
+			}
+			numbered = true
+			index := session.GetTitleOrdinal()
+			group := groups[session.Title]
+			if index < 1 || group[index] {
+				return false
+			}
+			if group == nil {
+				group = make(map[int32]bool)
+				groups[session.Title] = group
+			}
+			group[index] = true
+		}
+		for _, group := range groups {
+			for index := range group {
+				if int64(index) > int64(len(group)) {
+					return false
+				}
+			}
+		}
+	}
+	return !legacy || !numbered
 }
 
 // validLogicalWork checks the logical identity, known enums and uniqueness of

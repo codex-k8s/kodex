@@ -151,6 +151,13 @@ func TestRootRunCursorComponent(t *testing.T) {
 		if err != nil || len(byChild) != 1 || total != 1 || byChild[0].RootRunRef != root.Ref {
 			t.Fatalf("direct child route did not resolve its stable work: total=%d err=%v", total, err)
 		}
+		for _, work := range []entity.LogicalWork{item, byChild[0]} {
+			if len(work.Sessions) != 3 || work.Sessions[0].SessionRef != children[1].SessionRef ||
+				work.Sessions[0].TitleOrdinal != 2 || work.Sessions[1].SessionRef != children[0].SessionRef ||
+				work.Sessions[1].TitleOrdinal != 1 || work.Sessions[2].TitleOrdinal != 1 {
+				t.Fatal("logical session order depends on the work route or activity order")
+			}
+		}
 		debug, debugSequence, _, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: root.Ref, Limit: 500, Debug: true})
 		if err != nil || len(debug) == 0 || debugSequence <= 0 {
 			t.Fatalf("owner debug page unavailable: %v", err)
@@ -311,6 +318,17 @@ func TestRootRunCursorComponent(t *testing.T) {
 			t.Fatalf("full websocket snapshot accepted hidden sibling: %v", err)
 		}
 		assertDenied(children[0].Ref)
+		secondOnly := receiptAccessBinding(t, ctx, service, owner, actor.ActorID, "root-cursor-visible-second", []string{"run.view"},
+			entity.AccessScope{Kind: "RESOURCE_INSTANCE", ProjectRef: project.Ref, ResourceKind: "RUN", ResourceRef: children[1].Ref})
+		partial, count, _, err := service.ListLogicalWorks(ctx, reader, query.Filter{ProjectRef: project.Ref, ResourceRef: children[1].Ref})
+		if err != nil || count != 1 || len(partial) != 1 || len(partial[0].Sessions) != 2 ||
+			partial[0].Sessions[0].SessionRef != children[1].SessionRef || partial[0].Sessions[0].TitleOrdinal != 1 {
+			t.Fatal("a hidden earlier session affected the visible ordinal", err)
+		}
+		execute(command.RevokeAccessBinding, owner, "revoke-visible-second", command.AccessBindingInput{BindingRef: secondOnly.Ref}, &secondOnly.Version)
+		if _, _, _, err := service.ListLogicalWorks(ctx, reader, query.Filter{ProjectRef: project.Ref, ResourceRef: children[1].Ref}); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatal("revoked session still resolves the work", err)
+		}
 		execute(command.RevokeAccessBinding, owner, "revoke-root-reader", command.AccessBindingInput{BindingRef: rootBinding.Ref}, &rootBinding.Version)
 		assertDenied(root.Ref)
 		if _, _, _, err := service.ListLogicalWorks(ctx, reader, query.Filter{ProjectRef: project.Ref, ResourceRef: root.Ref}); !errors.Is(err, errs.ErrNotFound) {

@@ -394,6 +394,20 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 	if explicit := send("coordinator-exact-older-session", root.Ref, child.SessionRef); len(explicit.Recipients) != 1 || explicit.Recipients[0].SessionRef != child.SessionRef {
 		t.Fatal("explicit selection did not preserve the older session")
 	}
+	resumed, total, _, err := service.ListLogicalWorks(ctx, owner, query.Filter{ProjectRef: project.Ref, ResourceRef: child.Ref})
+	if err != nil || total != 1 || len(resumed) != 1 || len(resumed[0].Sessions) != 3 ||
+		resumed[0].Sessions[0].SessionRef != child.SessionRef || resumed[0].Sessions[0].RunRef == child.Ref {
+		t.Fatal("the older session did not move to the front after continuation", err)
+	}
+	for _, work := range []entity.LogicalWork{works[0], resumed[0]} {
+		ordinals := make(map[string]int32)
+		for _, session := range work.Sessions {
+			ordinals[session.SessionRef] = session.TitleOrdinal
+		}
+		if ordinals[child.SessionRef] != 1 || ordinals[latestChild.SessionRef] != 2 || ordinals[root.SessionRef] != 1 {
+			t.Fatal("continuation changed the original session numbers")
+		}
+	}
 	specialist = *execute(command.ChangeAgentCapability, owner, "allow-report-artifact", command.AgentBindingInput{
 		AgentRef: specialist.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true,
 	}, &specialist.Version).Agent

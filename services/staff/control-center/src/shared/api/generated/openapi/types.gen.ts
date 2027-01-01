@@ -4456,6 +4456,10 @@ export type LogicalWorkSession = {
      * Время последнего доступного сообщения сотрудника или помощника в этой сессии.
      */
     lastMessageAt?: string;
+    /**
+     * Номер среди видимых одноимённых сессий одной работы по первому доступному запуску. Не зависит от порядка активности. Может отсутствовать на всей странице при обновлении сервера.
+     */
+    titleOrdinal?: number;
 };
 
 export type LogicalWorkRunState = 'QUEUED' | 'RUNNING' | 'WAITING_HUMAN' | 'CANCELLING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED';

@@ -145,7 +145,9 @@ WITH RECURSIVE scoped_runs AS MATERIALIZED (
       AND (cardinality(@states::text[]) = 0 OR usage.state = ANY(@states::text[]))
 ), sessions AS (
     SELECT DISTINCT ON (link.work_id, session.ref)
-           link.work_id, session.ref AS session_ref, run.ref AS run_ref, run.title AS run_title,
+           link.work_id, session.id AS session_id, session.ref AS session_ref, run.ref AS run_ref, run.title AS run_title,
+           -- До DISTINCT ON берём начало по всем видимым ходам этой сессии.
+           min(run.created_at) OVER (PARTITION BY link.work_id, session.ref) AS first_visible_at,
            COALESCE(actor.name, target_agent.name, run.title) AS title,
            COALESCE(actor.ref, target_agent.ref, '') AS agent_ref, run.state, run.created_at AS last_used_at,
            EXISTS (SELECT 1 FROM control_plane.work_message_pauses pause WHERE pause.session_id=session.id) AS paused
@@ -191,6 +193,14 @@ WITH RECURSIVE scoped_runs AS MATERIALIZED (
        OR (last_used_at, ref) < (@cursor_at::timestamptz, @cursor_ref::text)
     ORDER BY last_used_at DESC, ref DESC
     LIMIT @limit
+), page_sessions AS (
+    -- Сначала оставляем одну актуальную строку сессии, затем нумеруем в пределах работы.
+    -- Порядок выдачи по последней активности остаётся независимым.
+    SELECT s.*, row_number() OVER (
+        PARTITION BY s.work_id, s.title COLLATE "C" ORDER BY s.first_visible_at, s.session_id
+    )::integer AS title_ordinal
+    FROM sessions s
+    JOIN page ON page.id = s.work_id
 ), latest_messages AS MATERIALIZED (
     SELECT page.id AS work_id, session.ref AS session_ref, max(event.occurred_at) AS message_at
     FROM page
@@ -222,10 +232,10 @@ SELECT (SELECT count(*) FROM matching), COALESCE(
                                      'name', page.target_name, 'version', page.target_version),
         'sessions', COALESCE((
             SELECT jsonb_agg(jsonb_build_object('sessionRef', session.session_ref, 'runRef', session.run_ref,
-                'title', session.title, 'agentRef', session.agent_ref, 'state', session.state,
+                'title', session.title, 'titleOrdinal', session.title_ordinal, 'agentRef', session.agent_ref, 'state', session.state,
                 'lastUsedAt', session.last_used_at, 'lastMessageAt', message.message_at,
                 'paused', session.paused) ORDER BY session.last_used_at DESC, session.session_ref DESC)
-            FROM sessions session
+            FROM page_sessions session
             LEFT JOIN latest_messages message ON message.work_id = session.work_id AND message.session_ref = session.session_ref
             WHERE session.work_id = page.id
         ), '[]'::jsonb)

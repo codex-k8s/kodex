@@ -27833,6 +27833,9 @@ type LogicalWorkSession struct {
 	LastUsedAt    *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
 	Paused        bool                   `protobuf:"varint,7,opt,name=paused,proto3" json:"paused,omitempty"`
 	LastMessageAt *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=last_message_at,json=lastMessageAt,proto3" json:"last_message_at,omitempty"`
+	// Порядок с 1 среди одноимённых доступных сессий работы по первому видимому запуску.
+	// У прежнего производителя отсутствует. Явный ноль недопустим.
+	TitleOrdinal  *int32 `protobuf:"varint,9,opt,name=title_ordinal,json=titleOrdinal,proto3,oneof" json:"title_ordinal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -27921,6 +27924,13 @@ func (x *LogicalWorkSession) GetLastMessageAt() *timestamppb.Timestamp {
 		return x.LastMessageAt
 	}
 	return nil
+}
+
+func (x *LogicalWorkSession) GetTitleOrdinal() int32 {
+	if x != nil && x.TitleOrdinal != nil {
+		return *x.TitleOrdinal
+	}
+	return 0
 }
 
 type ChatRoomMember struct {
@@ -113509,7 +113519,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"lastUsedAt\x12?\n" +
 	"\bsessions\x18\v \x03(\v2#.controlplane.v1.LogicalWorkSessionR\bsessions\x127\n" +
-	"\x18earliest_active_root_ref\x18\f \x01(\tR\x15earliestActiveRootRef\"\xcc\x02\n" +
+	"\x18earliest_active_root_ref\x18\f \x01(\tR\x15earliestActiveRootRef\"\x88\x03\n" +
 	"\x12LogicalWorkSession\x12\x1f\n" +
 	"\vsession_ref\x18\x01 \x01(\tR\n" +
 	"sessionRef\x12\x17\n" +
@@ -113520,7 +113530,9 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\flast_used_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"lastUsedAt\x12\x16\n" +
 	"\x06paused\x18\a \x01(\bR\x06paused\x12B\n" +
-	"\x0flast_message_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\rlastMessageAt\"6\n" +
+	"\x0flast_message_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\rlastMessageAt\x12(\n" +
+	"\rtitle_ordinal\x18\t \x01(\x05H\x00R\ftitleOrdinal\x88\x01\x01B\x10\n" +
+	"\x0e_title_ordinal\"6\n" +
 	"\x0eChatRoomMember\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\"\xb0\x02\n" +
@@ -127154,6 +127166,7 @@ func file_controlplane_v1_control_plane_proto_init() {
 	file_controlplane_v1_control_plane_proto_msgTypes[72].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[170].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[172].OneofWrappers = []any{}
+	file_controlplane_v1_control_plane_proto_msgTypes[207].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[299].OneofWrappers = []any{
 		(*UploadArtifactRequest_Metadata)(nil),
 		(*UploadArtifactRequest_Chunk)(nil),

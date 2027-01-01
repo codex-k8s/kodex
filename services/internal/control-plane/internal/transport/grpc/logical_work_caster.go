@@ -24,6 +24,6 @@ func castLogicalWorkSession(item entity.LogicalWorkSession) *controlplanev1.Logi
 	return &controlplanev1.LogicalWorkSession{
 		SessionRef: item.SessionRef, RunRef: item.RunRef, Title: item.Title, AgentRef: item.AgentRef,
 		State: runState(item.State), LastUsedAt: timestamp(item.LastUsedAt), Paused: item.Paused,
-		LastMessageAt: timestamp(item.LastMessageAt),
+		LastMessageAt: timestamp(item.LastMessageAt), TitleOrdinal: &item.TitleOrdinal,
 	}
 }

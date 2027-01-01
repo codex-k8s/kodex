@@ -19023,6 +19023,9 @@ type LogicalWorkSession struct {
 	SessionRef    OpaqueRef           `json:"sessionRef"`
 	State         LogicalWorkRunState `json:"state"`
 	Title         string              `json:"title"`
+
+	// TitleOrdinal Номер среди видимых одноимённых сессий одной работы по первому доступному запуску. Не зависит от порядка активности. Может отсутствовать на всей странице при обновлении сервера.
+	TitleOrdinal *int32 `json:"titleOrdinal,omitempty"`
 }
 
 // MaintenanceServiceObservation defines model for MaintenanceServiceObservation.

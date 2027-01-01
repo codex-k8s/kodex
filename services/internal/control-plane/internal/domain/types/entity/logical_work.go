@@ -20,6 +20,7 @@ type LogicalWork struct {
 // LogicalWorkSession представляет одну реальную сессию с её последним доступным исполнением.
 type LogicalWorkSession struct {
 	SessionRef, RunRef, Title, AgentRef, State string
+	TitleOrdinal                               int32
 	LastUsedAt                                 time.Time
 	LastMessageAt                              time.Time
 	Paused                                     bool

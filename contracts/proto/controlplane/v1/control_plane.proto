@@ -3188,6 +3188,9 @@ message LogicalWorkSession {
   google.protobuf.Timestamp last_used_at = 6;
   bool paused = 7;
   google.protobuf.Timestamp last_message_at = 8;
+  // Порядок с 1 среди одноимённых доступных сессий работы по первому видимому запуску.
+  // У прежнего производителя отсутствует. Явный ноль недопустим.
+  optional int32 title_ordinal = 9;
 }
 message ChatRoomMember {
   string ref = 1;
