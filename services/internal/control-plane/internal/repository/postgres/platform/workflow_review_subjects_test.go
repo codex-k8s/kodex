@@ -30,6 +30,9 @@ func TestWorkflowReviewSubjectPublication(t *testing.T) {
 	if !validWorkflowVersion(version) {
 		t.Fatal("historical version became unreadable")
 	}
+	if workflowLaunchInvalidField(version) != workflowInvalidInvariants {
+		t.Fatal("unrepairable published workflow can still launch")
+	}
 	if err := (&Repository{}).checkWorkflowParticipants(t.Context(), nil, "tenant", "project", version); !errors.Is(err, errs.ErrInvalid) {
 		t.Fatal("post-merge review reached the publication boundary")
 	}

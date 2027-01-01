@@ -46,7 +46,20 @@ func (repository *Repository) openWorkflowRecoveryGateTx(ctx context.Context, tx
 	}
 	decisions := []string{"REJECT", "CANCEL"}
 	if episode.Attempt < 4 && episode.Episode < workflowExceptionEpisodeLimit && (episode.Kind == "" || validWorkflowReworkPlan(episode.ReworkPlan) && episode.ReworkPlan.BlockReason == "") {
-		decisions = append([]string{"APPROVE"}, decisions...)
+		blocked := false
+		if episode.Kind == workflowUpstreamReworkKind {
+			anchors, err := readServerWorkflowAnchorsTx(ctx, tx, current, root)
+			if err != nil {
+				return err
+			}
+			blocked, err = checkWorkflowReworkEffects(episode.ReworkPlan, anchors)
+			if err != nil {
+				return err
+			}
+		}
+		if !blocked {
+			decisions = append([]string{"APPROVE"}, decisions...)
+		}
 	}
 	var timeout *int32
 	for _, step := range root.Version.Steps {

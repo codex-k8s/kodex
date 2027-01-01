@@ -219,7 +219,7 @@ func (repository *Repository) resolveAttachmentLaunchTarget(ctx context.Context,
 		return nil, "", "", "", errs.ErrUnavailable
 	}
 	var version entity.WorkflowVersion
-	if json.Unmarshal(raw, &version) != nil || !validWorkflowVersion(version) || version.CoordinatorAgentRef != coordinatorRef {
+	if json.Unmarshal(raw, &version) != nil || workflowLaunchInvalidField(version) != "" || version.CoordinatorAgentRef != coordinatorRef {
 		return nil, versionRef, digest, runAttachmentTargetUnavailable, nil
 	}
 	refs := []string{coordinatorRef}

@@ -7,7 +7,6 @@ import (
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	workflowservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/workflow"
-	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -16,6 +15,28 @@ import (
 //
 //go:embed sql/owner_gate__completion.sql
 var queryOwnerGateCompletion string
+
+// workflowGateSource ties the projected decision to its producer and parallel decisions.
+// workflowGateSource связывает решение с создавшим его узлом и параллельными решениями.
+type workflowGateSource struct {
+	nodeID             string
+	otherOpen, blocked bool
+}
+
+// readOwnerGateWorkflow reads the pinned version and active episode for one visible decision.
+// readOwnerGateWorkflow читает закреплённую версию и действующий эпизод видимого решения.
+func readOwnerGateWorkflow(ctx context.Context, runner queryRunner, current scope, gateRef string) (*serverWorkflowRoot, workflowGateSource, error) {
+	var root serverWorkflowRoot
+	var source workflowGateSource
+	var spec, exception []byte
+	if err := runner.QueryRow(ctx, queryOwnerGateCompletion, pgx.StrictNamedArgs{"organization_id": current.organizationID, "gate_ref": gateRef}).Scan(
+		&root.ID, &root.State, &spec, &exception, &source.nodeID, &source.otherOpen, &source.blocked,
+	); err != nil || json.Unmarshal(spec, &root.Version) != nil {
+		return nil, workflowGateSource{}, errs.ErrUnavailable
+	}
+	root.Exception = exception
+	return &root, source, nil
+}
 
 // openOwnerGateCompletesRun predicts APPROVE using the same accepted-attempt and pending-work predicates
 // as SERVER completion, hypothetically approving only this exact producer's gate. Recovery and external
@@ -29,28 +50,20 @@ func openOwnerGateCompletesRun(ctx context.Context, runner queryRunner, current 
 	if integration || delivery || !legacyCompletes {
 		return false, nil
 	}
-	var rootID, state, producer string
-	var spec, exception []byte
-	var otherOpen, producerBlocked bool
-	if err := runner.QueryRow(ctx, queryOwnerGateCompletion, pgx.StrictNamedArgs{"organization_id": current.organizationID, "gate_ref": gateRef}).Scan(
-		&rootID, &state, &spec, &exception, &producer, &otherOpen, &producerBlocked,
-	); err != nil {
-		return false, errs.ErrUnavailable
+	root, source, err := readOwnerGateWorkflow(ctx, runner, current, gateRef)
+	if err != nil {
+		return false, err
 	}
-	var version entity.WorkflowVersion
-	if json.Unmarshal(spec, &version) != nil {
-		return false, errs.ErrUnavailable
-	}
+	version := root.Version
 	if version.ExecutionMode == "" || version.ExecutionMode == "MANAGER_DRIVEN" {
 		return legacyCompletes, nil
 	}
 	if version.ExecutionMode != workflowservice.ServerDAGV1 || !validWorkflowVersion(version) {
 		return false, errs.ErrUnavailable
 	}
-	if !contains([]string{"RUNNING", "WAITING_HUMAN"}, state) || string(exception) != "null" || otherOpen || producerBlocked || producer == "" {
+	if !contains([]string{"RUNNING", "WAITING_HUMAN"}, root.State) || string(root.Exception) != "null" || source.otherOpen || source.blocked || source.nodeID == "" {
 		return false, nil
 	}
-	root := &serverWorkflowRoot{ID: rootID, Version: version}
 	anchors, err := readServerWorkflowAnchorsTx(ctx, runner, current, root)
 	if err != nil {
 		return false, err
@@ -60,7 +73,7 @@ func openOwnerGateCompletesRun(ctx context.Context, runner queryRunner, current 
 		anchor := anchors[step.Key]
 		if len(anchor.Receipts) > 0 {
 			receipt := anchor.Receipts[len(anchor.Receipts)-1]
-			if receipt.Provenance != nil && receipt.Provenance.NodeID == producer {
+			if receipt.Provenance != nil && receipt.Provenance.NodeID == source.nodeID {
 				// Меняется только локальная копия точного Gate. Другой blocker уже исключён owner query.
 				anchor.GateApproved, anchor.GateBlocked = true, false
 				matched++
@@ -75,6 +88,6 @@ func openOwnerGateCompletesRun(ctx context.Context, runner queryRunner, current 
 	if matched != 1 {
 		return false, nil
 	}
-	pending, err := pendingServerWorkflowTx(ctx, runner, current, rootID, "", 0)
+	pending, err := pendingServerWorkflowTx(ctx, runner, current, root.ID, "", 0)
 	return !pending && err == nil, err
 }

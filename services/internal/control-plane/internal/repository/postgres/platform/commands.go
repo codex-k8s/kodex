@@ -1672,6 +1672,20 @@ func validWorkflowVersion(version entity.WorkflowVersion) bool {
 	return workflowVersionInvalidField(version) == ""
 }
 
+// workflowLaunchInvalidField rejects unusable published graphs before a new root is created.
+// Historical reads and already pinned executions retain their original semantics.
+// workflowLaunchInvalidField исключает непригодные опубликованные схемы до создания нового корня.
+// Это не меняет чтение истории и исполнение ранее закреплённых версий.
+func workflowLaunchInvalidField(version entity.WorkflowVersion) string {
+	if field := workflowVersionInvalidField(version); field != "" {
+		return field
+	}
+	if !workflowservice.ValidUpstreamReviewSubjects(version) {
+		return workflowInvalidInvariants
+	}
+	return ""
+}
+
 const (
 	// workflowInvalidStepsInstructions names the fixed safe validation category for empty or
 	// oversized/invalid step instructions without exposing their content or index.
@@ -2116,7 +2130,7 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		if payload.ExpectedWorkflowRevisionRef != "" && payload.ExpectedWorkflowRevisionRef != workflowVersionRef {
 			return commandOutcome{}, errs.ErrVersionMismatch
 		}
-		if json.Unmarshal(workflowSpec, &workflowVersion) != nil || !validWorkflowVersion(workflowVersion) || workflowVersion.CoordinatorAgentRef != coordinatorRef {
+		if json.Unmarshal(workflowSpec, &workflowVersion) != nil || workflowLaunchInvalidField(workflowVersion) != "" || workflowVersion.CoordinatorAgentRef != coordinatorRef {
 			return commandOutcome{}, errs.ErrConflict
 		}
 		if coordinatorConversation && workflowVersion.ExecutionMode != "" && workflowVersion.ExecutionMode != "MANAGER_DRIVEN" {

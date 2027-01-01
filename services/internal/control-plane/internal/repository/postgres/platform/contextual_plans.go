@@ -759,7 +759,7 @@ func (repository *Repository) validateAssistantLaunchReadiness(
 			return errs.ErrVersionMismatch
 		}
 		var workflowVersion entity.WorkflowVersion
-		if json.Unmarshal(workflowSpec, &workflowVersion) != nil || !validWorkflowVersion(workflowVersion) ||
+		if json.Unmarshal(workflowSpec, &workflowVersion) != nil || workflowLaunchInvalidField(workflowVersion) != "" ||
 			workflowVersion.CoordinatorAgentRef != coordinatorRef {
 			return errs.ErrConflict
 		}

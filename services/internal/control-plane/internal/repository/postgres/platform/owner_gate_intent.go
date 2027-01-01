@@ -70,7 +70,7 @@ func (repository *Repository) projectGateIntent(ctx context.Context, runner quer
 	if err != nil {
 		return errs.ErrUnavailable
 	}
-	if err := projectWorkflowReworkPreview(gate, reworkJSON); err != nil {
+	if err := projectWorkflowReworkPreview(ctx, runner, current, gate, reworkJSON); err != nil {
 		return err
 	}
 	if gate.ReworkPlan != nil && actorScoped && current.actorID != "" && len(modes) == 1 &&

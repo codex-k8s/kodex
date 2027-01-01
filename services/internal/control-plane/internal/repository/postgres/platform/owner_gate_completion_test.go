@@ -28,6 +28,7 @@ func (row gateCompletionRow) Scan(dest ...any) error { return row(dest...) }
 type gateCompletionReader struct {
 	t              *testing.T
 	mode           string
+	reworkPlan     []byte
 	definition     integrationpackage.Package
 	version        entity.WorkflowVersion
 	anchors        []serverWorkflowAnchor
@@ -69,6 +70,7 @@ func (reader *gateCompletionReader) QueryRow(_ context.Context, query string, ar
 					*item = nil
 				}
 			}
+			*dest[21].(*[]byte) = reader.reworkPlan
 			*dest[2].(*bool) = reader.mode == "delivery"
 			*dest[3].(*bool) = reader.legacyComplete
 			if reader.mode == "integration" {
@@ -102,6 +104,8 @@ func (reader *gateCompletionReader) QueryRow(_ context.Context, query string, ar
 			*dest[2].(*[]byte) = asJSON(reader.version)
 			*dest[3].(*[]byte) = []byte(reader.exception)
 			*dest[4].(*string), *dest[5].(*bool), *dest[6].(*bool) = reader.producer, reader.otherOpen, reader.producerBlock
+		case query == queryWorkflowReworkFloors:
+			*dest[0].(*map[string]int32) = nil
 		case query == queryWorkflowDispatchPending:
 			if reader.pendingError != nil {
 				return reader.pendingError
@@ -282,5 +286,114 @@ func TestOwnerGateCompletionRejectsChildOriginFailure(t *testing.T) {
 		if !errors.Is(err, errs.ErrUnavailable) || reader.originReads != 1 || reader.metadataReads != 0 || len(gate.DecisionConsequences) != 0 {
 			t.Fatal("failed child discriminator published ordinary consequences", err)
 		}
+	}
+}
+
+// TestWorkflowReworkLateEffect verifies current owner decisions without rewriting the saved plan.
+// TestWorkflowReworkLateEffect проверяет доступные решения без изменения сохранённого плана.
+func TestWorkflowReworkLateEffect(t *testing.T) {
+	for _, mode := range []string{"ledger", "merge", "deployment", "independent", "rejected", "closed"} {
+		t.Run(mode, func(t *testing.T) {
+			root, anchors := reworkPlanFixture()
+			root.Version.ExecutionMode = "SERVER_DAG_V1"
+			plan, err := buildWorkflowUpstreamPlan(root, anchors, "r", 1, []workflowReviewRejection{{RequirementKey: "review", SubjectStepKey: "author", SubjectResultKey: "spec"}}, false)
+			if err != nil || plan.BlockReason != "" {
+				t.Fatal("unexpected initial plan", err)
+			}
+			reader := &gateCompletionReader{t: t, reworkPlan: asJSON(plan), version: root.Version, exception: string(asJSON(workflowExceptionEpisode{serverWorkflowException: serverWorkflowException{Kind: workflowUpstreamReworkKind, ReworkPlan: plan}, State: "WAITING_OWNER", GateRef: "gat_fixture"}))}
+			decisions := []string{"APPROVE", "REJECT", "CANCEL"}
+			gate := entity.OwnerGate{Ref: "gat_fixture", ProjectRef: "prj_fixture", State: "OPEN", AllowedDecisions: decisions, DecisionConsequences: gateConsequences(decisions, false, false, false)}
+			if mode == "closed" {
+				gate.State = "CANCELLED"
+			}
+			key := "q"
+			if mode == "independent" {
+				key = "independent"
+			}
+			a := anchors[key]
+			switch mode {
+			case "merge", "deployment", "rejected":
+				kind := "INTEGRATION_RECEIPT"
+				if mode == "deployment" {
+					kind = "DEPLOYMENT"
+				}
+				a.Receipts[0].Accepted = mode != "rejected"
+				a.Receipts[0].Results = []entity.WorkflowAcceptedResult{{Kind: kind}}
+			default:
+				a.HasIrreversibleEffect = true
+			}
+			anchors[key] = a
+			for _, step := range root.Version.Steps {
+				reader.anchors = append(reader.anchors, anchors[step.Key])
+			}
+			if err := (&Repository{}).projectGateIntent(t.Context(), reader, scope{organizationID: "tenant"}, &gate, false); err != nil {
+				t.Fatal(err)
+			}
+			blocked := mode == "ledger" || mode == "merge" || mode == "deployment"
+			if gate.ReworkPlan == nil || (gate.ReworkPlan.BlockReason == "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED") != blocked {
+				t.Fatal("wrong late effect projection", gate.ReworkPlan)
+			}
+			want := []string{"APPROVE", "REJECT", "CANCEL"}
+			if !reflect.DeepEqual(decisions, want) || string(reader.reworkPlan) != string(asJSON(plan)) {
+				t.Fatal("decision projection changed historical authority")
+			}
+			if blocked {
+				want = want[1:]
+			}
+			if !reflect.DeepEqual(gate.AllowedDecisions, want) || !reflect.DeepEqual(gate.DecisionConsequences, gateConsequences(want, false, false, false)) {
+				t.Fatal("wrong resolution options", gate.AllowedDecisions)
+			}
+			if mode == "closed" && reader.metadataReads != 0 {
+				t.Fatal("closed gate consulted live effects")
+			}
+		})
+	}
+}
+
+// lateEffectTx permits only the initial reads before an upstream approval. Any grant or write fails the test.
+// lateEffectTx разрешает лишь чтение перед одобрением. Любая выдача прав или запись срывает тест.
+type lateEffectTx struct {
+	pgx.Tx
+	reader *gateCompletionReader
+}
+
+// QueryRow delegates the rework floor read and rejects entry into the feedback path.
+// QueryRow делегирует чтение нижних границ попыток и отвергает переход к выдаче задания.
+func (tx lateEffectTx) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
+	return tx.reader.QueryRow(ctx, query, args...)
+}
+
+// Query supplies the post-review state of every branch in the locked root.
+// Query выдаёт состояние всех ветвей после рецензирования в заблокированном корне.
+func (tx lateEffectTx) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
+	return tx.reader.Query(ctx, query, args...)
+}
+
+// TestWorkflowReworkLateEffectApproval covers a stale approval even without a refreshed UI.
+// TestWorkflowReworkLateEffectApproval проверяет старое одобрение даже без обновления интерфейса.
+func TestWorkflowReworkLateEffectApproval(t *testing.T) {
+	for _, step := range []string{"author", "q"} {
+		t.Run(step, func(t *testing.T) {
+			root, anchors := reworkPlanFixture()
+			plan, err := buildWorkflowUpstreamPlan(root, anchors, "r", 1, []workflowReviewRejection{{RequirementKey: "review", SubjectStepKey: "author", SubjectResultKey: "spec"}}, false)
+			if err != nil || plan.BlockReason != "" {
+				t.Fatal("unexpected initial plan", err)
+			}
+			a := anchors[step]
+			a.HasIrreversibleEffect = true
+			anchors[step] = a
+			if workflowReworkMember(plan, a) {
+				t.Fatal("deferred dispatch accepted a repeated effect")
+			}
+			reader := &gateCompletionReader{t: t}
+			for _, candidate := range root.Version.Steps {
+				reader.anchors = append(reader.anchors, anchors[candidate.Key])
+			}
+			episode := workflowExceptionEpisode{serverWorkflowException: serverWorkflowException{ReworkPlan: plan}}
+			handled, err := (&Repository{}).resolveWorkflowUpstreamGateTx(t.Context(), lateEffectTx{reader: reader}, scope{organizationID: "tenant"}, root, episode, nil)
+			if !handled || !errors.Is(err, errs.ErrForbidden) {
+				t.Fatal("stale approval allowed a new attempt", err)
+			}
+		})
 	}
 }

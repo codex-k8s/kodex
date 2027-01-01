@@ -103,6 +103,13 @@ func (repository *Repository) resolveWorkflowUpstreamGateTx(ctx context.Context,
 	if err != nil {
 		return true, err
 	}
+	blocked, err := checkWorkflowReworkEffects(plan, anchors)
+	if err != nil {
+		return true, err
+	}
+	if blocked {
+		return true, errs.ErrForbidden
+	}
 	for _, target := range append(append([]workflowReworkTarget{}, plan.Targets...), plan.Rechecks...) {
 		anchor, found := anchors[target.StepKey]
 		if !found || anchor.ID != target.OriginNodeID || anchor.LatestAttempt != target.PreviousAttempt || target.NextAttempt != anchor.LatestAttempt+1 || target.NextAttempt > 4 || len(anchor.Receipts) != int(anchor.LatestAttempt) {
@@ -157,7 +164,7 @@ func validWorkflowReworkPlan(plan *workflowUpstreamReworkPlan) bool {
 	if plan == nil || plan.Schema != workflowReworkPlanSchema || plan.SourceStepKey == "" || len(plan.SourceStepKey) > 96 || plan.SourceAttempt < 1 || plan.SourceAttempt > 4 || len(plan.Targets) < 1 || len(plan.Targets) > 4 || len(plan.Rechecks) > 12 || len(plan.Targets)+len(plan.Rechecks) > 12 {
 		return false
 	}
-	if plan.BlockReason != "" && plan.BlockReason != "WORKFLOW_ATTEMPTS_EXHAUSTED" && plan.BlockReason != "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED" {
+	if plan.BlockReason != "" && plan.BlockReason != "WORKFLOW_ATTEMPTS_EXHAUSTED" && plan.BlockReason != workflowRepairRequired {
 		return false
 	}
 	for _, target := range plan.Targets {
@@ -253,7 +260,7 @@ func (repository *Repository) dispatchWorkflowReworkTx(ctx context.Context, tx p
 // workflowReworkMember checks exact logical identity and counter without accepting model routing.
 // workflowReworkMember проверяет exact logical identity/counter без model routing.
 func workflowReworkMember(plan *workflowUpstreamReworkPlan, anchor serverWorkflowAnchor) bool {
-	if !validWorkflowReworkPlan(plan) || plan.BlockReason != "" {
+	if !validWorkflowReworkPlan(plan) || plan.BlockReason != "" || workflowReworkNeedsRepair(anchor) {
 		return false
 	}
 	found := 0
