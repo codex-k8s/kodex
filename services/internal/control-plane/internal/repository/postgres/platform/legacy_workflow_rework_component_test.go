@@ -471,7 +471,13 @@ func runLegacyWorkflowReworkScenario(t *testing.T, decision string) {
 		}
 		return
 	}
-	second := complete("second-complete", reworked[0], "Исправленный материал готов к принятию.", "reworked.md")
+	// Recreate the same request with a fresh file stream if the completion response was lost.
+	// При потере ответа повторяем ту же команду с новым потоком байтов исправленного файла.
+	completeRework := func() command.Result {
+		t.Helper()
+		return complete("second-complete", reworked[0], "Исправленный материал готов к принятию.", "reworked.md")
+	}
+	second := completeRework()
 	if len(second.CreatedRefs) != 1 || second.CreatedRefs[0] == firstResult.CreatedRefs[0] {
 		t.Fatal("reworked result did not preserve distinct native artifact identity")
 	}
@@ -640,6 +646,16 @@ func runLegacyWorkflowReworkScenario(t *testing.T, decision string) {
 		if final.root != want || final.active != 0 || final.callbacks != callbackBase+1 || final.snapshot != before.snapshot || final.revisions != before.revisions {
 			t.Fatal("owner terminal decision did not close exact rework graph", decision)
 		}
+		_, err := service.Execute(ctx, command.Command{
+			Kind: command.ResolveOwnerGate, Principal: owner,
+			Mutation: value.Mutation{IdempotencyKey: "legacy-rework-late-request", ExpectedVersion: &acceptedGate.Version},
+			Payload:  command.GateResolutionInput{GateRef: acceptedGate.Ref, Decision: "REQUEST_CHANGES", Comment: feedback},
+		})
+		closed, readErr := service.GetOwnerGate(ctx, owner, acceptedGate.Ref)
+		if !errors.Is(err, errs.ErrAlreadyResolved) || readErr != nil || closed.Decision != decision ||
+			closed.Version != acceptedGate.Version+1 || read() != final {
+			t.Fatal("late rework request changed the terminal owner decision", decision, completionOutcomeClass(err))
+		}
 		if len(claim("closed-owner-claim")) != 0 || read() != final {
 			t.Fatal("terminal owner decision resumed legacy work")
 		}
@@ -667,6 +683,10 @@ func runLegacyWorkflowReworkScenario(t *testing.T, decision string) {
 		t.Fatal("legacy rework did not finish with two immutable exact callback receipts")
 	}
 	if decision == "APPROVE" {
+		replayed := completeRework()
+		if len(replayed.CreatedRefs) != 1 || replayed.CreatedRefs[0] != second.CreatedRefs[0] || read() != final {
+			t.Fatal("late completion replay changed the accepted rework or delivered another callback")
+		}
 		for index, lease := range []map[string]any{first, reworked[0]} {
 			generation := runtimeRevisionMapInt64(lease, "generation")
 			var delivered bool
