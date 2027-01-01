@@ -53,6 +53,11 @@ export function useGateDraftRecovery(
   gates: () => OwnerGate[],
   context: () => string,
   pause: () => void,
+  access: {
+    sources: () => OwnerGate[];
+    observe: (gate: OwnerGate) => void;
+    restored?: (reference: string) => void;
+  },
 ) {
   const state = ref<RecoveryState>("idle");
   const blocked = computed(
@@ -124,6 +129,7 @@ export function useGateDraftRecovery(
     state.value = "checking";
     const signal = current.controller.signal;
     try {
+      const confirmed: OwnerGate[] = [];
       const verified = await current.verify(signal, async () => {
         for (const gate of current.drafts.keys()) {
           const fresh = await readAddressedGate(
@@ -133,27 +139,36 @@ export function useGateDraftRecovery(
             gate.organizationRef,
           );
           if (!matchesDraft(gate, fresh)) return false;
+          confirmed.push(fresh);
         }
         return true;
       });
       if (pending !== current) return;
-      const visible = gates();
       if (
         !verified ||
         signal.aborted ||
         current.deadline <= Date.now() ||
         supportViewRef() ||
-        [...current.drafts.keys()].some(
-          (gate) =>
-            !matchesDraft(
-              gate,
-              visible.find((item) => item.ref === gate.ref),
-            ),
-        )
+        confirmed.length !== current.drafts.size
       )
         return clear();
+      // После сверки владельца применяем только ограничения. Поздняя
+      // квитанция меняет причину даже без смены версии или набора ответов.
+      confirmed.forEach(access.observe);
+      const visible = gates();
+      for (const fresh of confirmed) {
+        const card = visible.find((item) => item.ref === fresh.ref);
+        if (
+          !matchesDraft(fresh, card) ||
+          card?.reworkPlan?.blockReason !== fresh.reworkPlan?.blockReason
+        )
+          return clear();
+      }
       const restored: Record<string, string> = {};
-      for (const [gate, text] of current.drafts) restored[gate.ref] = text;
+      for (const [gate, text] of current.drafts) {
+        access.restored?.(gate.ref);
+        restored[gate.ref] = text;
+      }
       clear();
       comments.value = restored;
       state.value = "restored";
@@ -179,6 +194,23 @@ export function useGateDraftRecovery(
     owner.addEventListener("abort", dispose, { once: true });
   });
   onBeforeUnmount(dispose);
+  // Пропуск в странице списка допустим до адресной сверки. Явный
+  // отзыв, закрытие или смену версии не отменяет следующий старый ответ.
+  watch(
+    access.sources,
+    (items) => {
+      if (!pending) return;
+      for (const gate of pending.drafts.keys()) {
+        if (
+          items.some(
+            (item) => item.ref === gate.ref && !matchesDraft(gate, item),
+          )
+        )
+          return clear();
+      }
+    },
+    { flush: "sync" },
+  );
   watch(
     [
       context,

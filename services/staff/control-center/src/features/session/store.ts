@@ -542,7 +542,7 @@ export const useSessionStore = defineStore("session", () => {
           setUnauthenticated();
           return;
         }
-        return data;
+        return { data, started };
       };
       const first = await readSession();
       if (!first || !active()) return false;
@@ -551,7 +551,7 @@ export const useSessionStore = defineStore("session", () => {
       );
       if (!active()) return false;
       if (
-        ownerSessionRevision(bootstrap.etag) !== first.sessionRevision ||
+        ownerSessionRevision(bootstrap.etag) !== first.data.sessionRevision ||
         interactiveOwner(bootstrap.data) !== owner
       ) {
         setUnauthenticated();
@@ -560,12 +560,24 @@ export const useSessionStore = defineStore("session", () => {
       const allowed = await read();
       if (!active()) return false;
       const last = await readSession();
-      return (
-        !!last &&
-        active() &&
-        allowed &&
-        browserSessionIdentity(last) === browserSessionIdentity(first)
-      );
+      if (
+        !last ||
+        !active() ||
+        !allowed ||
+        browserSessionIdentity(last.data) !== browserSessionIdentity(first.data)
+      )
+        return false;
+      // После отказа прокси при PUT прежний таймер уже израсходован.
+      // Берём срок из последнего GET, не меняя отложенный повтор и аренду.
+      if (
+        problem.value?.code === ingressProxyRecoveryCode &&
+        renewalRetryTimer === undefined &&
+        retrySessionAt <= Date.now()
+      ) {
+        acceptMetadata(last.data, performance.now() - last.started, true);
+        startRenewal();
+      }
+      return true;
     }
 
     return { deadline, verify };

@@ -319,6 +319,62 @@ describe("DecisionsPage", () => {
     },
   };
 
+  it.each(["поздняя квитанция", "исчезновение", "отзыв"])(
+    "401 в Решениях требует явного выбора после восстановления, случай %s",
+    async (scenario) => {
+      const late = scenario === "поздняя квитанция";
+      const initial: OwnerGate = late
+        ? {
+            ...restricted,
+            reworkPlan: {
+              ...reworkPlan,
+              blockReason: "WORKFLOW_ATTEMPTS_EXHAUSTED",
+            },
+          }
+        : gate;
+      const { app, state, platform, errors } = await mountVerification(initial);
+      const detail = vi
+        .spyOn(navigation, "readAddressedGate")
+        .mockResolvedValue(late ? restricted : initial);
+      try {
+        platform.bootstrap = {
+          organizationRef: gate.organizationRef,
+          currentUser: { ref: "usr_owner" },
+        } as NonNullable<typeof platform.bootstrap>;
+        const decide = vi.spyOn(platform, "decide").mockResolvedValue(initial);
+        state.comments.value[gate.ref] = "Сверить исполнение";
+        pauseDecision();
+        if (!late) {
+          if (scenario === "отзыв")
+            platform.gates[gate.ref] = { ...initial, nextActions: [] };
+          else Reflect.deleteProperty(platform.gates, gate.ref);
+          state.catalog.items.value = [];
+          await nextTick();
+          platform.gates[gate.ref] = { ...initial };
+          state.catalog.items.value = [initial];
+          await nextTick();
+        }
+        await state.gateRecovery.check();
+        if (scenario === "отзыв") {
+          expect(state.comments.value).toEqual({});
+          expect(state.gateRecovery.state.value).toBe("discarded");
+        } else {
+          expect(state.comments.value[gate.ref]).toBe("Сверить исполнение");
+          if (late)
+            expect(state.selected.value?.gate.reworkPlan?.blockReason).toBe(
+              restricted.reworkPlan?.blockReason,
+            );
+          expect(state.selectedDecision.value).toBeUndefined();
+          await state.decide(initial);
+        }
+        expect(decide).not.toHaveBeenCalled();
+        expect(errors).toEqual([]);
+      } finally {
+        detail.mockRestore();
+        app.unmount();
+      }
+    },
+  );
   it.each(["каталог", "поток", "ссылка", "запоздалая ссылка"])(
     "снимает одобрение при поздней квитанции той же версии — %s",
     async (source) => {
@@ -1316,27 +1372,7 @@ it("проверяет редактор Решений при фоновом 401
     } as NonNullable<typeof platform.bootstrap>;
     const decide = vi.spyOn(platform, "decide").mockResolvedValue(gate);
     state.comments.value[gate.ref] = "Уточнить сумму";
-    const response = new Response(null, {
-      status: 401,
-      headers: { "Content-Type": "text/plain" },
-    });
-    Object.defineProperty(response, "url", {
-      value: "https://control.fixture/api/v1/session",
-    });
-    const navigate = vi.fn();
-    const context = {
-      location: {
-        origin: "https://control.fixture",
-        pathname: "/decisions",
-        search: "",
-      },
-      storage: { getItem: () => null, setItem: vi.fn() },
-      navigate,
-    };
-    expect(
-      recoverIngressProxySession("Unauthorized\n", response, context),
-    ).toBe(true);
-    expect(navigate).not.toHaveBeenCalled();
+    pauseDecision();
     expect(state.comments.value).toEqual({});
     await state.gateRecovery.check();
     expect(state.comments.value[gate.ref]).toBe("Уточнить сумму");
@@ -1348,3 +1384,27 @@ it("проверяет редактор Решений при фоновом 401
     app.unmount();
   }
 });
+
+function pauseDecision() {
+  const response = new Response(null, {
+    status: 401,
+    headers: { "Content-Type": "text/plain" },
+  });
+  Object.defineProperty(response, "url", {
+    value: "https://control.fixture/api/v1/session",
+  });
+  const navigate = vi.fn();
+  const context = {
+    location: {
+      origin: "https://control.fixture",
+      pathname: "/decisions",
+      search: "",
+    },
+    storage: { getItem: () => null, setItem: vi.fn() },
+    navigate,
+  };
+  expect(recoverIngressProxySession("Unauthorized\n", response, context)).toBe(
+    true,
+  );
+  expect(navigate).not.toHaveBeenCalled();
+}

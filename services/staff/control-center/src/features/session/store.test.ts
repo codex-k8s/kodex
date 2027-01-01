@@ -2002,6 +2002,26 @@ describe("проверка чтения без перехода на вход", 
       read: vi.fn().mockResolvedValue(true),
     };
   }
+  test("продление после отказа прокси возобновляется по последнему проверенному сроку", async () => {
+    const { session, read } = await pause();
+    api.renewOwnerSession.mockRejectedValueOnce({
+      code: ingressProxyRecoveryCode,
+      kind: "unavailable",
+      retryable: false,
+    });
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+    expect(session.problem?.code).toBe(ingressProxyRecoveryCode);
+    const guard = session.captureOwnerRead(owner);
+    expect(await guard.verify(new AbortController().signal, read)).toBe(true);
+    expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(api.renewOwnerSession).toHaveBeenCalledTimes(2);
+    expect(session.problem).toBeUndefined();
+    expect(session.phase).toBe("authenticated");
+  });
   test("проверяет текущего владельца и ресурс между двумя GET без записи и смены фазы", async () => {
     const { session, guard, read } = await pause();
     expect(await guard.verify(new AbortController().signal, read)).toBe(true);

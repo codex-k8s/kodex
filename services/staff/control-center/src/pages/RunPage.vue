@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import {
+  sameOpenGate,
+  useReworkRestrictions,
+} from "@/features/workboard/gate-refresh";
 import { useGateDraftRecovery } from "@/features/workboard/gate-draft-recovery";
 import GateDraftRecovery from "@/features/workboard/components/GateDraftRecovery.vue";
 import { onSupportFilesVerified } from "@/features/files/artifact-catalog-revision";
@@ -416,11 +420,21 @@ function presentEvents(events: RunEvent[]): PresentedRunEvent[] {
       displayProgress: safeRuntimeText(event.progress, event.messageKind),
     }));
 }
-const gateList = computed(() =>
+const runGates = computed(() =>
   Object.values(platform.gates).filter(
     (g) => g.runRef === runRef.value || g.runRef === run.value?.rootRunRef,
   ),
 );
+const gateRestrictions = useReworkRestrictions();
+const gateOwner = ownerRequestSignal();
+watch(
+  runGates,
+  (items) => {
+    if (!gateOwner.aborted) items.forEach(gateRestrictions.observe);
+  },
+  { immediate: true, flush: "sync" },
+);
+const gateList = computed(() => runGates.value.map(gateRestrictions.restrict));
 const progressGates = computed(() => {
   const org = platform.bootstrap?.organizationRef;
   return org && !platform.problems.gates
@@ -2967,10 +2981,8 @@ function canSubmitReview(
     return false;
   const current = openGateList.value.find(({ ref }) => ref === gate.ref);
   return (
-    current?.version === gate.version &&
-    current.runRef === gate.runRef &&
-    current.projectRef === gate.projectRef &&
-    current.textReview?.sha256 === gate.textReview?.sha256 &&
+    !!current &&
+    sameOpenGate(gate, current) &&
     gateAttachmentsReady(gate.ref) &&
     current.nextActions.includes("RESOLVE_GATE") &&
     current.allowedDecisions.includes(decision) &&
@@ -2989,6 +3001,7 @@ const gateRecovery = useGateDraftRecovery(
     for (const gate of openGateList.value) markReview(gate, false);
     problem.value = undefined;
   },
+  { sources: () => runGates.value, observe: gateRestrictions.observe },
 );
 async function decide(
   gate: OwnerGate,
@@ -3465,12 +3478,15 @@ watch(
 );
 
 onMounted(async () => {
+  gateOwner.addEventListener("abort", gateRestrictions.clear, { once: true });
   const initialRef = runRef.value;
   const generation = mutationGeneration;
   await load(initialRef);
   if (mutationCurrent(generation, initialRef)) openCurrentStream();
 });
 onBeforeUnmount(() => {
+  gateOwner.removeEventListener("abort", gateRestrictions.clear);
+  gateRestrictions.clear();
   cancelAttachmentCheck();
   artifactController?.abort();
   mutationGeneration++;

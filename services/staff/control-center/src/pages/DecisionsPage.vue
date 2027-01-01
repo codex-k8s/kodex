@@ -159,7 +159,7 @@ watch(
     items.forEach(restrictions.observe);
     if (addressed) restrictions.observe(addressed);
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 watch(
   () => [
@@ -539,7 +539,7 @@ watch(
         (gate.nextActions.includes("RESOLVE_GATE") &&
           !updated.nextActions.includes("RESOLVE_GATE"))
       ) {
-        restrictions.forget(gate);
+        if (updated && !sameOpenGate(gate, updated)) restrictions.forget(gate);
         forgetDecision(gate.ref);
       }
     }
@@ -786,6 +786,17 @@ const gateRecovery = useGateDraftRecovery(
     problem.value = undefined;
     successMessage.value = "";
   },
+  {
+    sources: () => [
+      ...platform.gateList,
+      ...catalog.items.value,
+      ...(addressedGate.value ? [addressedGate.value] : []),
+    ],
+    observe: restrictions.observe,
+    restored: (reference) => {
+      decisionDrafts.value[reference] = null;
+    },
+  },
 );
 async function decide(gate: OwnerGate): Promise<void> {
   if (gateRecovery.blocked.value) return;
@@ -898,9 +909,10 @@ watch(
     if (gate) {
       const chosen = decisionDrafts.value[gate.ref];
       if (chosen === undefined)
-        decisionDrafts.value[gate.ref] = needsManualRepair(gate)
-          ? null
-          : (decisionActionLayout(gate).primary ?? null);
+        decisionDrafts.value[gate.ref] =
+          gateRecovery.blocked.value || needsManualRepair(gate)
+            ? null
+            : (decisionActionLayout(gate).primary ?? null);
       else if (chosen && !gate.allowedDecisions.includes(chosen)) {
         decisionDrafts.value[gate.ref] = null;
         clearValidation(gate.ref);

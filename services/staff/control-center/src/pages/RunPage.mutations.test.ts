@@ -262,6 +262,7 @@ async function page(
     submitChat(mode?: WorkMessageMode): Promise<void>;
     addRecipient(sessionRef: string): Promise<void>;
     comments: Ref<Record<string, string>>;
+    openGateList: Ref<OwnerGate[]>;
     gateRecovery: { state: Ref<string>; check(): Promise<void> };
     reviewValidation: Ref<Record<string, string>>;
     gateCommentInputs: Map<string, { focus(): void }>;
@@ -2190,4 +2191,75 @@ it("отзыв BFF во время проверки очищает чернов�
   } finally {
     setUnauthorizedHandler(null);
   }
+});
+
+function reworkGate(
+  gate: OwnerGate,
+  blockReason?: NonNullable<OwnerGate["reworkPlan"]>["blockReason"],
+): OwnerGate {
+  return {
+    ...gate,
+    allowedDecisions: blockReason
+      ? ["REJECT", "CANCEL"]
+      : ["APPROVE", "REJECT", "CANCEL"],
+    decisionConsequences: [],
+    reworkPlan: {
+      schema: "kodex.workflow-upstream-rework-preview.v1",
+      sourceStepKey: "review",
+      sourceAttempt: 1,
+      authors: [{ stepKey: "author", previousAttempt: 1, nextAttempt: 2 }],
+      rechecks: [{ stepKey: "review", previousAttempt: 1, nextAttempt: 2 }],
+      blockReason,
+    },
+  };
+}
+
+it.each([true, false])(
+  "квитанция в графе переживает старый ответ той же версии, один цикл %s",
+  async (batch) => {
+    const { state, gate, platform, decide } = await ordinaryGate();
+    const previous = reworkGate(gate);
+    const repair = reworkGate(
+      gate,
+      "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED",
+    );
+    platform.gates[gate.ref] = repair;
+    if (!batch) await nextTick();
+    platform.gates[gate.ref] = previous;
+    await nextTick();
+    await state.decide(previous, "APPROVE");
+    expect(decide).not.toHaveBeenCalled();
+    expect(state.openGateList.value[0]?.allowedDecisions).toEqual([
+      "REJECT",
+      "CANCEL",
+    ]);
+    expect(state.openGateList.value[0]?.reworkPlan?.blockReason).toBe(
+      repair.reworkPlan?.blockReason,
+    );
+    platform.gates[gate.ref] = { ...previous, version: gate.version + 1 };
+    expect(state.openGateList.value[0]?.allowedDecisions).toContain("APPROVE");
+  },
+);
+
+it("401 в графе возвращает текст только с подтверждённой причиной сверки", async () => {
+  const { state, gate, platform, decide } = await ordinaryGate();
+  const previous = reworkGate(gate, "WORKFLOW_ATTEMPTS_EXHAUSTED");
+  const repair = reworkGate(
+    gate,
+    "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED",
+  );
+  platform.gates[gate.ref] = previous;
+  state.comments.value[gate.ref] = "Сверить исполнение";
+  mockSignIn();
+  await expect(proxyUnauthorized()).rejects.toMatchObject({ retryable: false });
+  recovery.read.mockResolvedValueOnce(repair);
+  recovery.verifyOwnerRead.mockImplementationOnce(
+    (_signal: AbortSignal, read: () => Promise<boolean>) => read(),
+  );
+  await state.gateRecovery.check();
+  expect(state.openGateList.value[0]?.reworkPlan?.blockReason).toBe(
+    repair.reworkPlan?.blockReason,
+  );
+  expect(state.comments.value[gate.ref]).toBe("Сверить исполнение");
+  expect(decide).not.toHaveBeenCalled();
 });
