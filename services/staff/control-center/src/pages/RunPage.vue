@@ -3266,21 +3266,42 @@ watch(refreshKey, (next) => {
   void refreshScheduler.request(runRef.value);
 });
 watch(
-  () =>
-    `${run.value?.ref ?? ""}:${[...artifactRefs.value].join(",")}:${
-      !supportReadOnly &&
-      // Обзор и события могут заменить объект с той же версией. Подтверждение
-      // доступа привязано к объекту, который прочитан по точной ссылке.
-      [...artifactRefs.value].some((ref) => {
-        const cached = platform.artifacts[ref];
-        return !cached || !hydratedArtifacts.has(cached);
-      })
-        ? "missing"
-        : "ready"
-    }`,
   () => {
+    const refs = [...artifactRefs.value];
+    // Подтверждение относится к прочитанному объекту. Событие может заменить
+    // один из них с той же версией, пока другой файл ещё загружается.
+    const missing = new Set(
+      supportReadOnly
+        ? []
+        : refs.filter((ref) => {
+            const file = platform.artifacts[ref];
+            return !file || !hydratedArtifacts.has(file);
+          }),
+    );
+    return { scope: [run.value?.ref, ...refs].join(","), missing };
+  },
+  async (next, previous) => {
     if (!run.value || !graph.value) return;
-    // Rejoin и новые ссылки графа читают точные артефакты, без общего каталога.
+    if (next.scope === previous.scope) {
+      if (![...next.missing].some((ref) => !previous.missing.has(ref))) return;
+      // Не прерываем остальные чтения. После них проверяем только ссылки,
+      // для которых ещё нет подтверждения. Отказы сами не повторяем.
+      const pending = artifactHydrationPromise;
+      if (pending !== undefined) {
+        const generation = mutationGeneration;
+        const ref = runRef.value;
+        try {
+          await pending;
+        } catch {
+          return;
+        }
+        if (
+          !mutationCurrent(generation, ref) ||
+          artifactHydrationPromise !== undefined
+        )
+          return;
+      }
+    }
     void hydrateSnapshotArtifacts(run.value, graph.value, true).catch(() => {
       // Ошибка показана локально; следующая авторитетная ревизия может повторить чтение.
     });

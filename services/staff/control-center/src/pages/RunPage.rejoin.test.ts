@@ -279,6 +279,50 @@ describe("Восстановление точного Run route", () => {
       expect(api.listRunEvents).toHaveBeenCalledTimes(mode === "отказ" ? 0 : 1);
     },
   );
+  it("дочитывает только заменённый результат, пока загружается второй файл", async () => {
+    const snapshot = workspace();
+    snapshot.run.artifactRefs = ["art_arithmetic", "art_shift"];
+    api.getRunGraph.mockResolvedValue({
+      data: snapshot,
+      response: new Response(null, { status: 200 }),
+    });
+    const file = (ref: string) => ({
+      data: {
+        ref,
+        projectRef,
+        runRef,
+        version: 1,
+        currentRevisionRef: "rev_" + ref,
+        digest: "same",
+        nextActions: ["DOWNLOAD"],
+      } as Artifact,
+      response: new Response(null, { status: 200 }),
+    });
+    const second = createDeferred<ReturnType<typeof file>>();
+    const refs: string[] = [];
+    api.getArtifact.mockImplementation(
+      ({ path }: { path: { artifactRef: string } }) => {
+        refs.push(path.artifactRef);
+        return path.artifactRef === "art_shift"
+          ? second.promise
+          : file(path.artifactRef);
+      },
+    );
+    const { platform, state } = await mount();
+    await vi.waitFor(() =>
+      expect(state.progressArtifacts.value.map((f) => f.ref)).toEqual([
+        "art_arithmetic",
+      ]),
+    );
+    platform.artifacts.art_arithmetic = file("art_arithmetic").data;
+    await nextTick();
+    expect(state.progressArtifacts.value).toHaveLength(0);
+    second.resolve(file("art_shift"));
+    await vi.waitFor(() =>
+      expect(state.progressArtifacts.value).toHaveLength(2),
+    );
+    expect(refs).toEqual(["art_arithmetic", "art_shift", "art_arithmetic"]);
+  });
   it("перепроверяет файл этапа после замены объекта событием с той же версией", async () => {
     const snapshot = workspace();
     snapshot.run.artifactRefs = ["art_balance"];
