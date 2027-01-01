@@ -1,3 +1,5 @@
+import { executionFiles } from "@/features/runs/run-progress";
+import { runActivityNodeFixture } from "@/test-utils/run-activity-fixture";
 import { setSupportContext } from "@/shared/api/support-context";
 import { createDeferred } from "@/test-utils/create-deferred";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
@@ -201,6 +203,82 @@ async function mount(view?: string) {
 }
 
 describe("Восстановление точного Run route", () => {
+  it.each(["доступ", "отказ", "чужой ход"] as const)(
+    "дочитывает пропущенное событие файла при новом снимке графа — %s",
+    async (mode) => {
+      const { platform, state } = await mount();
+      const childRef = "run_child_fixture";
+      const file = {
+        ref: "art_child",
+        projectRef,
+        runRef: childRef,
+        sessionRef: "ses_example",
+        version: 1,
+        currentRevisionRef: "rev_child",
+        digest: "sha256:" + "a".repeat(64),
+        lifecycleState: "ACTIVE",
+        scanState: "CLEAN",
+        source: "AGENT_RESULT",
+        fileName: "report.md",
+        mediaType: "text/markdown",
+        nextActions: mode === "отказ" ? [] : ["DOWNLOAD"],
+      } as Artifact;
+      const node = {
+        ...runActivityNodeFixture(childRef),
+        state: "SUCCEEDED" as const,
+        turnRef: "trn_example",
+        artifactRefs: [file.ref],
+      };
+      const run = workspace(2).run;
+      const event = {
+        run,
+        runRef,
+        type: "ARTIFACT_AVAILABLE",
+        messageKind: "ARTIFACT",
+        sequence: 1,
+        nodeRef: node.ref,
+        execution: {
+          runRef: childRef,
+          sessionRef: file.sessionRef,
+          turnRef: mode === "чужой ход" ? "trn_other" : node.turnRef,
+          nodeRef: node.ref,
+          turnNumber: 1,
+          attempt: 1,
+        },
+        artifact: file,
+        artifactRef: file.ref,
+      };
+      api.getArtifact.mockResolvedValue({
+        data: file,
+        response: new Response(null, { status: 200 }),
+      });
+      api.listRunEvents.mockResolvedValue({
+        data: { items: [event], currentSequence: 1, complete: true },
+        response: new Response(null, { status: 200 }),
+      });
+      const graph = { ...workspace(2).graph, sequence: 1, nodes: [node] };
+      platform.graphs[runRef] = graph;
+      await vi.waitFor(() =>
+        expect(state.progressArtifacts.value).toHaveLength(1),
+      );
+      if (mode !== "отказ") {
+        await vi.waitFor(() =>
+          expect(platform.runTranscriptSequence(runRef)).toBe(1),
+        );
+      }
+      const files = executionFiles(
+        graph,
+        platform.events[runRef] ?? {},
+        state.progressArtifacts.value,
+        projectRef,
+      );
+      if (mode === "доступ") expect(files.get(node.ref)).toEqual([file]);
+      else expect(files.size).toBe(0);
+      platform.graphs[runRef] = { ...graph, sequence: 2, revision: 3 };
+      await nextTick();
+      expect(api.listRunEvents).toHaveBeenCalledTimes(mode === "отказ" ? 0 : 1);
+    },
+  );
   it("перепроверяет файл этапа после замены объекта событием с той же версией", async () => {
     const snapshot = workspace();
     snapshot.run.artifactRefs = ["art_balance"];

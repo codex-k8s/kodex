@@ -81,7 +81,10 @@ import RunActivityDrawer from "@/features/runs/RunActivityDrawer.vue";
 import CoordinatorRetry from "@/features/runs/CoordinatorRetry.vue";
 import { failedContinuation } from "@/features/runs/coordinator-retry";
 import RunGraphCanvas from "@/features/runs/RunGraphCanvas.vue";
-import { hasUnknownAction } from "@/features/runs/run-progress";
+import {
+  executionFileHistoryKey,
+  hasUnknownAction,
+} from "@/features/runs/run-progress";
 import RunProgress from "@/features/runs/RunProgress.vue";
 import RunTokenUsage from "@/features/runs/RunTokenUsage.vue";
 import {
@@ -3225,6 +3228,36 @@ watch(
       if (retryingRef && openedStreamRef.value === retryingRef) return;
       if (hasAuthoritativeSnapshot.value) openCurrentStream();
     });
+  },
+);
+watch(
+  () => {
+    const current = sessionGraph.value;
+    if (
+      supportReadOnly ||
+      fullChat.value ||
+      !hasAuthoritativeSnapshot.value ||
+      !current ||
+      run.value?.ref !== current.runRef
+    )
+      return;
+    return executionFileHistoryKey(
+      current,
+      progressArtifacts.value,
+      run.value.projectRef,
+    );
+  },
+  (key, _, onCleanup) => {
+    const current = sessionGraph.value;
+    if (
+      !key ||
+      !current ||
+      platform.runTranscriptSequence(current.runRef) >= current.sequence
+    )
+      return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    void platform.loadRunTranscript(current.runRef, controller.signal);
   },
 );
 watch(refreshKey, (next) => {

@@ -177,3 +177,34 @@ export function executionFiles(
   }
   return files;
 }
+
+// Снимок WebSocket может заменить граф, опередив историю. Читаем журнал
+// только для доступных файлов, которым для показа нужна привязка к ходу.
+// Изменение счётчика графа без новой выдачи не должно запускать опрос.
+export function executionFileHistoryKey(
+  graph: RunGraph,
+  artifacts: Artifact[],
+  projectRef?: string,
+) {
+  if (!projectRef || !artifacts.length) return;
+  const files = new Map(artifacts.map((file) => [file.ref, file]));
+  const keys: string[][] = [];
+  for (const node of graph.nodes) {
+    if (node.type !== "AGENT_EXECUTION" || node.workflowResults?.length)
+      continue;
+    for (const ref of node.artifactRefs) {
+      const file = files.get(ref);
+      if (
+        !file ||
+        file.projectRef !== projectRef ||
+        file.runRef !== node.runRef ||
+        !file.sessionRef ||
+        isRunnerServiceArtifact(file) ||
+        !canDownloadArtifact(file)
+      )
+        continue;
+      keys.push([node.ref, ref, file.currentRevisionRef]);
+    }
+  }
+  return keys.length ? JSON.stringify([graph.runRef, keys]) : undefined;
+}
