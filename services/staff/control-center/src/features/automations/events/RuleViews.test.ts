@@ -156,6 +156,9 @@ describe("Автоматизация событий", () => {
       expect(view).toContain("Передайте точное значение строкой");
       expect(view).toContain(eventRuleMessages.ru.child);
       expect(view.includes(eventRuleMessages.ru.command.RETRY)).toBe(allowed);
+      expect(view.includes('aria-label="Повторить ветку report"')).toBe(
+        allowed,
+      );
       expect(view.includes(eventRuleMessages.ru.command.REPROCESS)).toBe(
         allowed,
       );
@@ -235,6 +238,49 @@ describe("Журнал событий", () => {
       locale,
     );
   }
+  it.each(["ru", "en"] as const)(
+    "показывает каждый отказ один раз и объясняет запрет перехода на другой адрес, %s",
+    async (locale) => {
+      const code = "WORKFLOW_DELIVERY_REJECTED";
+      const view = await journal(locale, [
+        {
+          ...filtered,
+          state: "ROUTED",
+          reason: "",
+          actions: [
+            {
+              ref: "action",
+              version: 3,
+              branchKey: "billing",
+              state: "REJECTED",
+              deliveryRef: "delivery",
+              reason: code,
+              attempt: 2,
+              nextActions: [],
+              attempts: [400, 307].map((httpStatus, index) => ({
+                attempt: index + 1,
+                outcome: "REJECTED",
+                code,
+                httpStatus,
+                createdAt: filtered.createdAt,
+              })),
+            },
+          ],
+        },
+      ]);
+      expect(view).toContain(
+        locale === "ru"
+          ? "Переход по новому адресу запрещён"
+          : "Following redirects is disabled",
+      );
+      expect(view.split(eventRuleMessages[locale].reason[code])).toHaveLength(
+        2,
+      );
+      expect(view).toContain("HTTP 307");
+      expect(view).toContain("HTTP 400");
+    },
+  );
+
   it.each(["ru", "en"] as const)(
     "отличает тестовую доставку от пользовательского типа TEST, %s",
     async (locale) => {

@@ -35,7 +35,13 @@ watch(
 function date(value: string) {
   return new Date(value).toLocaleString(locale.value);
 }
-function explain(reason: string) {
+function explain(reason: string, status = 0) {
+  if (
+    reason === "WORKFLOW_DELIVERY_REJECTED" &&
+    [301, 302, 303, 307, 308].includes(status)
+  ) {
+    return t("eventRules.redirectBlocked");
+  }
   return Object.hasOwn(eventRuleMessages.ru.reason, reason)
     ? t("eventRules.reason." + reason)
     : t("eventRules.unknownReason");
@@ -84,7 +90,12 @@ function explain(reason: string) {
             >{{ t("eventRules.branchLabel") }} · {{ action.branchKey }}</strong
           >
           <RuleStatus :state="action.state" />
-          <span v-if="action.reason">{{ explain(action.reason) }}</span>
+          <span
+            v-if="
+              action.reason && action.reason !== action.attempts.at(-1)?.code
+            "
+            >{{ explain(action.reason) }}</span
+          >
           <RouterLink
             v-if="action.runRef"
             :to="runPath(action.runRef, projectRef)"
@@ -95,6 +106,9 @@ function explain(reason: string) {
             type="button"
             class="button"
             :disabled="busy"
+            :aria-label="
+              t('eventRules.retryBranch', { branch: action.branchKey })
+            "
             @click="$emit('retry', action)"
           >
             {{ t("eventRules.command.RETRY") }}
@@ -120,7 +134,9 @@ function explain(reason: string) {
               date(attempt.createdAt)
             }}</time>
             <span v-if="attempt.httpStatus">HTTP {{ attempt.httpStatus }}</span>
-            <small v-if="attempt.code">{{ explain(attempt.code) }}</small>
+            <small v-if="attempt.code">{{
+              explain(attempt.code, attempt.httpStatus)
+            }}</small>
           </li>
         </ol>
       </div>

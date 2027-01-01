@@ -228,6 +228,9 @@ export const eventRuleMessages = {
     attempt: "Попытка {n}",
     delivery: "Доставка",
     retryAt: "Следующая попытка",
+    retryBranch: "Повторить ветку {branch}",
+    redirectBlocked:
+      "Получатель запросил перенаправление. Переход по новому адресу запрещён. Проверьте адрес получателя.",
     branchLabel: "Ветка",
     tasks: "Действия по веткам",
     revision: "Версия правила",
@@ -546,6 +549,9 @@ export const eventRuleMessages = {
     attempt: "Attempt {n}",
     delivery: "Delivery",
     retryAt: "Next attempt",
+    retryBranch: "Retry branch {branch}",
+    redirectBlocked:
+      "The recipient requested a redirect. Following redirects is disabled. Check the recipient address.",
     branchLabel: "Branch",
     tasks: "Branch actions",
     revision: "Rule version",
