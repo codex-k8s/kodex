@@ -675,6 +675,10 @@ async function retry(action: AutomationAction) {
   color: var(--accent);
   background: var(--accent-soft);
 }
+.event-workspace :deep(.rule-version-hint) {
+  color: var(--warning);
+  overflow-wrap: anywhere;
+}
 .event-workspace :deep(.event-row) {
   display: flex;
   align-items: center;

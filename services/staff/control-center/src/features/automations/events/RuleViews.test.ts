@@ -3,8 +3,9 @@ import { createI18n } from "vue-i18n";
 import { renderToString } from "@vue/server-renderer";
 import { describe, it, expect, vi } from "vitest";
 import { toExecutionTargetOption } from "@/shared/api/execution-target-picker";
-import { ruleOption, ruleTargetView } from "./ruleTargets";
+import { ruleOption, ruleTargetStatus, ruleTargetView } from "./ruleTargets";
 import type {
+  Agent,
   AutomationEvent,
   Workflow,
 } from "@/shared/api/generated/openapi/types.gen";
@@ -188,6 +189,20 @@ describe("Автоматизация событий", () => {
     expect(view).not.toContain('type="password"');
     expect(view).not.toContain("eventRules.");
   });
+  it("показывает версию сотрудника в списке без повторения его имени", () => {
+    const item = platform.agents.agt_ticket;
+    const option = (roleDefinitionName: string) =>
+      ruleOption(
+        item.projectRef,
+        "AGENT",
+        toExecutionTargetOption("AGENT", {
+          ...item,
+          roleDefinitionName,
+        } as Agent),
+      );
+    expect(option("Диспетчер")?.meta).toBe("v3");
+    expect(option("Оператор")?.meta).toBe("v3 · Оператор");
+  });
   it("выводит и закрепляет опубликованную ревизию, разделяя версии одной цели в поиске", () => {
     const item = platform.workflows.wfl_ticket;
     const option = (overrides: Partial<Workflow>) =>
@@ -220,6 +235,13 @@ describe("Автоматизация событий", () => {
       workflows: { wfl_ticket: { ...item, version: 5, revision: 2 } },
     };
     expect(ruleTargetView(newer, item.projectRef, first.pin)).toBeUndefined();
+    expect(ruleTargetStatus(newer, item.projectRef, first.pin)).toEqual({
+      newerVersion: 2,
+    });
+    expect(ruleTargetStatus(newer, "other", first.pin)).toBeUndefined();
+    expect(ruleTargetStatus(catalog, item.projectRef, next.pin)).toEqual({
+      view: next.pin,
+    });
     for (const mismatch of [
       { projectRef: "other" },
       { revisionRef: "draft" },
@@ -274,6 +296,13 @@ describe("Автоматизация событий", () => {
         targetVersion: 4,
       }));
       const old = await render("project_report", stale);
+      expect(old).toContain("В каталоге версия 3.");
+      expect(old).not.toContain("В каталоге версия 1.");
+      expect(await render("project_other", stale)).not.toContain(
+        "В каталоге версия",
+      );
+      expect(stale.source.targetVersion).toBe(2);
+      expect(stale.targets[0].targetVersion).toBe(4);
       expect(old).toContain("wfl_ticket");
       expect(old).toContain("agt_ticket");
       expect(old).not.toContain("Номер обращения");

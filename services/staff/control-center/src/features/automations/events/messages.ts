@@ -58,6 +58,8 @@ export const eventRuleMessages = {
     removeField: "Убрать поле",
     addField: "Добавить поле",
     pin: "Закреплена версия {version}",
+    newerTarget:
+      "В каталоге версия {version}. Для перехода выберите её в списке и опубликуйте правило.",
     branch: "Ветка {number}",
     up: "Выше",
     down: "Ниже",
@@ -175,7 +177,7 @@ export const eventRuleMessages = {
       LAUNCH_MISMATCH: "Не удалось подтвердить версию цели или входные данные",
       SOURCE_UNAVAILABLE: "Нет доступа к источнику или правилу",
       TARGET_UNAVAILABLE:
-        "Цель недоступна. Проверьте версию и права на запуск.",
+        "Цель недоступна. Сверьте версию в сводке правила и проверьте права на запуск.",
       FILES_UNAVAILABLE: "Не удалось передать файлы результата",
     },
     saveDraft: "Сохранить черновик",
@@ -380,6 +382,8 @@ export const eventRuleMessages = {
     removeField: "Remove field",
     addField: "Add field",
     pin: "Pinned version {version}",
+    newerTarget:
+      "Version {version} is in the catalog. To use it, select it in the list and publish the rule.",
     branch: "Branch {number}",
     up: "Move up",
     down: "Move down",
@@ -496,7 +500,7 @@ export const eventRuleMessages = {
       LAUNCH_MISMATCH: "Could not verify the target version or input",
       SOURCE_UNAVAILABLE: "No access to the source or rule",
       TARGET_UNAVAILABLE:
-        "Target unavailable. Check its version and launch permissions.",
+        "Target unavailable. Check the version in the rule summary and the launch permissions.",
       FILES_UNAVAILABLE: "Result files could not be transferred",
     },
     saveDraft: "Save draft",

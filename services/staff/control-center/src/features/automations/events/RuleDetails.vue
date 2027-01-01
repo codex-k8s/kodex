@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { ruleTargetView } from "./ruleTargets";
+import { ruleTargetStatus } from "./ruleTargets";
 import type {
   AutomationCondition,
   AutomationDefinition,
@@ -15,9 +15,9 @@ const props = defineProps<{
 }>();
 const { t } = useI18n();
 const platform = usePlatformStore();
-function targetView(type?: string, ref?: string, version?: number) {
+function targetStatus(type?: string, ref?: string, version?: number) {
   if ((type === "AGENT" || type === "WORKFLOW") && ref) {
-    return ruleTargetView(platform, props.projectRef, {
+    return ruleTargetStatus(platform, props.projectRef, {
       type,
       ref,
       version,
@@ -25,13 +25,13 @@ function targetView(type?: string, ref?: string, version?: number) {
     });
   }
 }
-const sourceName = computed(() => {
+const source = computed(() => {
   const { targetType, targetRef, targetVersion } = props.rule.source;
-  return targetView(targetType, targetRef, targetVersion)?.name ?? targetRef;
+  return targetStatus(targetType, targetRef, targetVersion);
 });
 const targets = computed(() =>
   props.rule.targets.map((item) => {
-    const view = targetView(item.kind, item.targetRef, item.targetVersion);
+    const status = targetStatus(item.kind, item.targetRef, item.targetVersion);
     const receiver =
       item.kind === "WEBHOOK"
         ? props.receivers.find(
@@ -46,8 +46,11 @@ const targets = computed(() =>
       title:
         item.kind === "WEBHOOK"
           ? (receiver?.name ?? item.connectionRef)
-          : (view?.name ?? item.targetRef),
-      labels: new Map(view?.inputs?.map((field) => [field.key, field.label])),
+          : (status?.view?.name ?? item.targetRef),
+      newerVersion: status?.newerVersion,
+      labels: new Map(
+        status?.view?.inputs?.map((field) => [field.key, field.label]),
+      ),
     };
   }),
 );
@@ -75,10 +78,15 @@ function describe(test: AutomationCondition): string {
       {{ rule.source.eventTypes?.join(", ") }}
     </div>
     <div v-else>
-      {{ sourceName }} · v{{ rule.source.targetVersion }}
+      {{ source?.view?.name ?? rule.source.targetRef }} · v{{
+        rule.source.targetVersion
+      }}
       <span v-for="state in rule.source.outcomes" :key="state">
         · {{ t("states." + state) }}</span
       >
+      <p v-if="source?.newerVersion" class="rule-version-hint">
+        {{ t("eventRules.newerTarget", { version: source.newerVersion }) }}
+      </p>
     </div>
     <small
       >{{ t("eventRules.limit") }} · {{ rule.maxConcurrent }} ·
@@ -105,6 +113,9 @@ function describe(test: AutomationCondition): string {
             {{ t("eventRules.actionKind." + target.kind) }} ·
             {{ target.title }}
             · v{{ target.connectionVersion ?? target.targetVersion }}
+          </p>
+          <p v-if="target.newerVersion" class="rule-version-hint">
+            {{ t("eventRules.newerTarget", { version: target.newerVersion }) }}
           </p>
           <p v-if="target.automationText">{{ target.automationText }}</p>
           <p v-for="file in target.files" :key="file.path">

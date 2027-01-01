@@ -10,6 +10,7 @@ import { usePlatformStore } from "@/features/platform/store";
 import {
   ruleOption,
   rulePickerRef,
+  ruleTargetStatus,
   ruleTargetView,
   type RuleOption,
 } from "./ruleTargets";
@@ -32,10 +33,13 @@ const load = computed<ExecutionTargetPickerLoader>(() => {
     };
   };
 });
+const status = computed(() =>
+  ruleTargetStatus(platform, props.projectRef, target.value),
+);
 const selected = computed(() => {
   const pin = target.value;
   if (!pin.ref) return;
-  const view = ruleTargetView(platform, props.projectRef, pin);
+  const view = status.value?.view;
   return {
     ref: view ? rulePickerRef(view) : pin.ref,
     title: view?.name || pin.ref,
@@ -69,5 +73,8 @@ function reset(ref: string | null | readonly string[]) {
     <small v-if="target.version">{{
       $t("eventRules.pin", { version: target.version })
     }}</small>
+    <small v-if="status?.newerVersion" class="rule-version-hint">
+      {{ $t("eventRules.newerTarget", { version: status.newerVersion }) }}
+    </small>
   </div>
 </template>

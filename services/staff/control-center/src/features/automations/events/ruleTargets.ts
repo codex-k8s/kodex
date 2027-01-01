@@ -41,11 +41,11 @@ function describeTarget(item: Agent | Workflow): SourceTarget | undefined {
 }
 
 // Каталог добавляет только подписи. Версия правила меняется исключительно при явном выборе.
-export function ruleTargetView(
+export function ruleTargetStatus(
   catalog: TargetCatalog,
   projectRef: string,
   pin: SourceTarget,
-) {
+): { view?: SourceTarget; newerVersion?: number } | undefined {
   if (
     !pin.ref ||
     !pin.version ||
@@ -57,10 +57,20 @@ export function ruleTargetView(
   if (item && (item.ref !== pin.ref || item.projectRef !== projectRef)) return;
   // Выбор в поиске может быть новее уже загруженной страницы проекта.
   if (!item || (pin.resourceVersion && pin.resourceVersion > item.version))
-    return pin.projectRef === projectRef ? pin : undefined;
+    return pin.projectRef === projectRef ? { view: pin } : undefined;
   const current = describeTarget(item);
-  if (current?.type === pin.type && current.version === pin.version)
-    return current;
+  if (current?.type !== pin.type || !current.version) return;
+  if (current.version === pin.version) return { view: current };
+  // При расхождении не переносим в правило имя и схему полей другой версии.
+  if (current.version > pin.version) return { newerVersion: current.version };
+}
+
+export function ruleTargetView(
+  catalog: TargetCatalog,
+  projectRef: string,
+  pin: SourceTarget,
+) {
+  return ruleTargetStatus(catalog, projectRef, pin)?.view;
 }
 
 // Список сопоставляет строки по ref. Новая ревизия не должна подменять заголовок закреплённой.
@@ -91,7 +101,12 @@ export function ruleOption(
   return {
     ...option,
     ref: rulePickerRef(pin),
-    meta: type === "WORKFLOW" ? "v" + String(pin.version) : option.meta,
+    meta: [
+      "v" + String(pin.version),
+      type === "AGENT" && option.meta !== option.title && option.meta,
+    ]
+      .filter(Boolean)
+      .join(" · "),
     pin,
   };
 }
