@@ -4,8 +4,8 @@ title: Проверки Jira и Confluence Server для beta.4
 type: acceptance
 status: approved
 owner: developer
-version: 1.0.0
-updated: 2026-12-30
+version: 1.1.0
+updated: 2027-01-01
 ---
 
 # Jira и Confluence Server для beta.4
@@ -310,3 +310,23 @@ GET пользователя, проекта, поиска и DEMO-5. В соб�
 неопределённый результат, затем успешный. В проекте пять задач. Только у
 DEMO-5 заданная тема, совпали описание, тип 10000, автор, репортёр, канал,
 число 0 и наличие одной метки. Повторных POST нет.
+
+## Сверка допуска и восстановления 1 января
+
+В отдельной чистой копии `3f13beff808005254ac9e676c0435555369a5f45`
+проверены следующие части [#2038](https://github.com/codex-k8s/kodex/issues/2038).
+
+| Путь | Результат |
+| --- | --- |
+| Описания пакетов | `make check-integration-package-codegen`, 130 тестов `libs/go/integrationpackage` с детектором гонок и `go vet -race` прошли. Проверка NUMBER учитывает точность исходной десятичной записи, включая превышение предела на долю меньше шага float64 |
+| Выдача и отзыв доступа | В одноразовой PostgreSQL прошли `TestPersonalIntegrationCredentialsComponent`, `TestJiraCreateFieldsGatePreviewRetainsExactIntent`, `TestJiraDescriptionComponent`, `TestIntegrationJiraHistoricalAdmissionComponent` и `TestAtlassianServerDefinitionsComponent` |
+| Обновление | Проверка `--jira-create-fields-upgrade` прошла в отдельной БД. Прошли два теста границ 035 и 036 для выпуска и 16 тестов `test_bootstrap_upgrade.UpgradeTests`. К рабочей БД старую миграцию не применяли |
+| Исполнение | Для пакета `internal/integration` шлюза на одном бинарном файле с детектором гонок выполнены восемь групп. Из 292 верхнеуровневых тестов прошли 287. Пять требуют специального окружения. Отдельно прошли HTTPS-процессы и передача вызовов от владельца PostgreSQL для SSH, почты и каталога Git. Статический анализ шлюза прошёл |
+
+На `01fdbf47d80fc1919c1877f6a883524c4ebbe960` прошли шесть адресных
+тестов восстановления и 245 вложенных проверок. Среди них 12 новых случаев
+несовпадения ключа или ID задачи Jira и несовпадения ID страницы Confluence.
+При расхождении после единственного результата поиска Jira шлюз сделал
+ровно одно адресное чтение. Остался `UNKNOWN`, без ссылки на успешную
+запись и без повторного POST. Эти ответы провайдеров воспроизведены
+в тестах. Живой случай DEMO-5 выше проверял совпадающие данные.
