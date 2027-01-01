@@ -302,7 +302,7 @@ describe("Автоматизация событий", () => {
         "В каталоге версия",
       );
       expect(stale.source.targetVersion).toBe(2);
-      expect(stale.targets[0].targetVersion).toBe(4);
+      expect(stale.targets[0]?.targetVersion).toBe(4);
       expect(old).toContain("wfl_ticket");
       expect(old).toContain("agt_ticket");
       expect(old).not.toContain("Номер обращения");
