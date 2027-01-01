@@ -557,6 +557,81 @@ describe("RunActivityDrawer", () => {
   );
 
   const attached: Run = { ...run, inputAttachmentSetRef: "aset_files" };
+  const automated = {
+    ...attached,
+    source: "INTEGRATION",
+    target: { ...attached.target, type: "AGENT" },
+  } satisfies Run;
+
+  it.each([
+    ["AGENT", "RUN_INPUT"],
+    ["WORKFLOW", "WORKFLOW_INPUT"],
+  ] as const)(
+    "показывает один входной набор автоматизации для %s до старта и при обновлении исходного хода",
+    async (type, purpose) => {
+      const current: Run = {
+        ...automated,
+        target: { ...automated.target, type },
+      };
+      const revision = {
+        ...request,
+        ref: "evt_revision",
+        sequence: 2,
+        message: { ...required(request.message), revision: 2 },
+      };
+      for (const events of [[], [request], [request, revision]]) {
+        const items = buildRunActivityItems(
+          current,
+          [root, pinnedNode],
+          events,
+        );
+        expect(items.filter(ordinaryChatItem)).toMatchObject([
+          {
+            kind: "initiator",
+            inputFiles: {
+              attachmentSetRef: "aset_files",
+              purpose,
+              sessionRef: run.sessionRef,
+            },
+          },
+        ]);
+        if (!events.length) expect(items[0]?.summary).toBeUndefined();
+        else expect(items[0]?.revision).toBe(events.length);
+        const html = await render(
+          [root, pinnedNode],
+          events,
+          [],
+          undefined,
+          "",
+          current,
+        );
+        expect(html.match(/class="work-message-files" open/g)).toHaveLength(1);
+      }
+    },
+  );
+
+  it("не раскрывает служебную сводку и не наследует вложения вне корневого проектного запуска автоматизации", () => {
+    expect(chatInputSummary(automated, () => undefined)).toBeUndefined();
+    const others: Run[] = [
+      { ...automated, rootRunRef: "run_other" },
+      { ...automated, projectRef: undefined },
+      { ...automated, inputAttachmentSetRef: undefined },
+      { ...automated, source: "AGENT_DELEGATION" },
+      { ...automated, source: "SCHEDULE" },
+      {
+        ...automated,
+        source: "SYSTEM_ASSISTANT",
+        target: { ...automated.target, type: "SYSTEM_ASSISTANT" },
+      },
+    ];
+    for (const other of others) {
+      expect(buildRunActivityItems(other, [root], [])).toEqual([]);
+      expect(
+        buildRunActivityItems(other, [root], [request])[0]?.inputFiles,
+      ).toBeUndefined();
+    }
+  });
+
   it.each(["DELEGATION_CREATED", "TURN_QUEUED"] as const)(
     "оставляет входную таблицу на обращении, если пришло дочернее задание %s",
     (type) => {
@@ -626,9 +701,11 @@ describe("RunActivityDrawer", () => {
       },
     ];
     for (const variant of variants) {
-      expect(
-        buildRunActivityItems(attached, [root], [variant])[0]?.inputFiles,
-      ).toBeUndefined();
+      for (const current of [attached, automated]) {
+        expect(
+          buildRunActivityItems(current, [root], [variant])[0]?.inputFiles,
+        ).toBeUndefined();
+      }
     }
     const items = buildRunActivityItems(
       attached,

@@ -1938,12 +1938,16 @@ function runInputFiles(run: Run): RunActivityItem["inputFiles"] {
     !run.inputAttachmentSetRef ||
     !run.projectRef ||
     run.ref !== run.rootRunRef ||
-    run.source !== "CONTROL_CENTER"
+    (run.target.type !== "AGENT" && run.target.type !== "WORKFLOW") ||
+    (run.source !== "CONTROL_CENTER" && run.source !== "INTEGRATION")
   )
     return;
+  // Автоматизация создаёт новый запуск. Вложения продолжения сессии
+  // относятся только к сообщениям, отправленным из чата.
+  const purposes = inputPurposes[run.target.type];
   return {
     attachmentSetRef: run.inputAttachmentSetRef,
-    purpose: inputPurposes[run.target.type],
+    purpose: run.source === "INTEGRATION" ? purposes[0] : purposes,
     sessionRef: run.sessionRef,
   };
 }
@@ -1975,7 +1979,7 @@ export function buildRunActivityItems(
   const inputFiles = runInputFiles(run);
   const directInput =
     run.source === "CONTROL_CENTER" && run.ref === run.rootRunRef;
-  if (directInput) {
+  if (directInput || inputFiles) {
     // Только исходный ход этого исполнения. В общем потоке могут быть задания
     // дочерних запусков и следующие ходы той же сессии после согласования.
     const turnRef = nodes.find(

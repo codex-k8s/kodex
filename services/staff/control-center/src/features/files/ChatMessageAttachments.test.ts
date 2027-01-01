@@ -216,13 +216,28 @@ it("делит текущее чтение двух попыток, освобо
   await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
 });
 
-it("проверяет набор при просмотре без потери ввода, удаляет его из сообщения и панели при отказе и повторно читает при возврате прав", async () => {
+it("при просмотре автоматизации скрывает файлы в сообщении и панели после отзыва прав и заново читает при возврате без потери ввода", async () => {
   const attachmentSetRef = "aset_input";
-  const projectRef = "project";
-  const purpose = "RUN_INPUT";
-  const inputFiles = { attachmentSetRef, purpose };
+  const run = runActivityFixture({
+    activitySummary: "Заявка",
+    lastEventSequence: 1,
+  });
+  const projectRef = "prj_automation";
+  const [message] = buildRunActivityItems(
+    {
+      ...run,
+      projectRef,
+      source: "INTEGRATION",
+      target: { ...run.target, type: "AGENT" },
+      inputAttachmentSetRef: attachmentSetRef,
+    },
+    [],
+    [],
+  );
+  const inputFiles = message?.inputFiles;
+  if (!inputFiles) throw new Error("Missing automation files");
   const set = {
-    ...inputFiles,
+    purpose: "RUN_INPUT",
     ref: attachmentSetRef,
     projectRef,
     state: "FINALIZED",
@@ -231,7 +246,8 @@ it("проверяет набор при просмотре без потери 
   };
   const file = {
     ref: "art_input",
-    fileName: "report.md",
+    fileName: "control.txt",
+    sizeBytes: 15,
     revision: 1,
     digest: "input",
     currentRevisionRef: "rev_input",
@@ -239,7 +255,7 @@ it("проверяет набор при просмотре без потери 
   };
   const props = reactive({ ...inputFiles, projectRef, expanded: true });
   const panelProps = reactive<{ items: object[]; projectRef: string }>({
-    items: [{ inputFiles }],
+    items: [message],
     projectRef,
   });
   api.readAttachmentSet.mockReset().mockResolvedValue(set);
@@ -285,18 +301,39 @@ it("проверяет набор при просмотре без потери 
       expect(files.value).toHaveLength(1);
       expect(inputs.value).toHaveLength(1);
     });
-    query.value = "report";
+    for (const list of [files, inputs]) {
+      expect(list.value[0]).toMatchObject({
+        fileName: "control.txt",
+        sizeBytes: 15,
+      });
+    }
+    query.value = "control";
+    api.readAttachmentSet.mockResolvedValueOnce({
+      ...set,
+      purpose: "SESSION_TURN",
+    });
+    verification.value++;
+    await vi.waitFor(() => {
+      expect(files.value).toEqual([]);
+      expect(inputs.value).toEqual([]);
+    });
+    expect(api.readProjectArtifact).toHaveBeenCalledOnce();
+    verification.value++;
+    await vi.waitFor(() => {
+      expect(files.value).toHaveLength(1);
+      expect(inputs.value).toHaveLength(1);
+    });
     const pending = createDeferred<typeof file>();
     api.readProjectArtifact.mockReturnValueOnce(pending.promise);
     verification.value++;
     await vi.waitFor(() =>
-      expect(api.readProjectArtifact).toHaveBeenCalledTimes(2),
+      expect(api.readProjectArtifact).toHaveBeenCalledTimes(3),
     );
     verification.value++;
     await nextTick();
     expect(files.value).toHaveLength(1);
     expect(inputs.value).toHaveLength(1);
-    expect(api.readProjectArtifact).toHaveBeenCalledTimes(2);
+    expect(api.readProjectArtifact).toHaveBeenCalledTimes(3);
     pending.resolve({ ...file, nextActions: [] });
     await vi.waitFor(() => {
       expect(files.value[0]?.nextActions).toEqual([]);
@@ -332,7 +369,7 @@ it("проверяет набор при просмотре без потери 
       { artifactRef: result.ref, artifact: { ...result, nextActions: [] } },
     ];
     await vi.waitFor(() => expect(outputs.value).toEqual([]));
-    expect(query.value).toBe("report");
+    expect(query.value).toBe("control");
   } finally {
     app.unmount();
     setSupportContext("");
