@@ -174,6 +174,16 @@ async function setup(
     get saved() {
       return saved;
     },
+    unavailable() {
+      current = {
+        ...current,
+        credential: {
+          ...readCredential(),
+          version: readCredential().version + 1,
+          state: "CHECK_REQUIRED",
+        },
+      };
+    },
     ready() {
       current = {
         ...current,
@@ -614,3 +624,67 @@ test("долгая проверка замедляет опрос, получа�
   expect(fixture.writes).toBe(1);
   expect(fixture.failures).toEqual([]);
 });
+
+for (const focused of [true, false]) {
+  test(`SSH без подтверждения доступа: ${focused ? "автообновление" : "кнопка обновления"} и явный повтор`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: focused ? 390 : 1440, height: 860 });
+    const delivery = {
+      kind: "BROKER_IDENTITY",
+      brokerPurpose: "SSH_TARGET",
+    } as const;
+    const fixture = await setup(
+      page,
+      {
+        ...connection,
+        definitionKey: "ssh-managed",
+        name: "Передача документов",
+        credentialDelivery: delivery,
+        credential: {
+          ...credential,
+          credentialConfigured: true,
+          credentialDelivery: delivery,
+          brokerIdentity: { ref: "bir_fixture01", revision: 1 },
+          state: "CHECK_REQUIRED",
+        },
+      },
+      false,
+      false,
+      focused,
+    );
+    const verify = page.getByRole("button", {
+      name: "Проверить доступ",
+      exact: true,
+    });
+    const refresh = page.getByRole("button", { name: "Обновить", exact: true });
+    const message = page
+      .getByRole("alert")
+      .filter({ hasText: "Проверка завершилась без подтверждения доступа" });
+    await expect(message).toHaveCount(0);
+    await verify.click();
+    await expect(verify).toHaveCount(0);
+    fixture.unavailable();
+    if (!focused) await refresh.click();
+    await expect(message).toBeVisible();
+    await expect(page.getByText(/Проверка поставлена в очередь/)).toHaveCount(
+      0,
+    );
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBe(true);
+    expect(fixture.writes).toBe(1);
+    await verify.click();
+    await expect(message).toHaveCount(0);
+    await expect(verify).toHaveCount(0);
+    fixture.ready();
+    if (!focused) await refresh.click();
+    await expect(
+      page.getByText("Проверка ключа пройдена", { exact: true }),
+    ).toBeVisible();
+    expect(fixture.writes).toBe(2);
+    expect(fixture.failures).toEqual([]);
+  });
+}

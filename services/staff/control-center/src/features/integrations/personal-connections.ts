@@ -86,6 +86,37 @@ export function usePersonalConnections(
   let disposed = false;
   const inactive = ref(false);
   const cursors = new Set<string>();
+  const unconfirmedChecks = ref(new Set<string>());
+
+  // CHECK_REQUIRED бывает и у только что сохранённого ключа. О неудачной
+  // проверке сообщаем лишь после наблюдаемого перехода той же привязки.
+  function replaceItems(entries: PersonalIntegrationConnection[]) {
+    const previous = new Map(
+      items.value.map((item) => [item.connectionRef, item.credential]),
+    );
+    const unconfirmed = new Set<string>();
+    for (const { connectionRef, credential } of entries) {
+      const prior = previous.get(connectionRef);
+      if (
+        !prior ||
+        credential?.state !== "CHECK_REQUIRED" ||
+        !credential.credentialConfigured ||
+        credential.connectionVersion !== prior.connectionVersion ||
+        credential.bindingRef !== prior.bindingRef ||
+        credential.bindingGeneration !== prior.bindingGeneration
+      )
+        continue;
+      if (
+        (prior.state === "CHECKING" &&
+          credential.version === prior.version + 1) ||
+        (prior.version === credential.version &&
+          unconfirmedChecks.value.has(connectionRef))
+      )
+        unconfirmed.add(connectionRef);
+    }
+    unconfirmedChecks.value = unconfirmed;
+    items.value = entries;
+  }
 
   function closeEditor() {
     credentialValue.value = "";
@@ -106,7 +137,7 @@ export function usePersonalConnections(
     generation++;
     controller?.abort();
     closeEditor();
-    items.value = [];
+    replaceItems([]);
     setupConnection.value = undefined;
     nextPageToken.value = "";
     problem.value = undefined;
@@ -171,14 +202,14 @@ export function usePersonalConnections(
         throw new Error("Personal connection cursor sequence is invalid");
       if (!more) cursors.clear();
       if (token) cursors.add(token);
-      items.value = entries;
+      replaceItems(entries);
       setupConnection.value = setup?.connection;
       nextPageToken.value = page.nextPageToken;
       requiresRefresh.value = false;
     } catch (error) {
       if (current(operation.epoch)) {
         if (setupConnectionRef) {
-          items.value = [];
+          replaceItems([]);
           setupConnection.value = undefined;
         }
         problem.value = asProblem(error);
@@ -203,10 +234,12 @@ export function usePersonalConnections(
     connection: PersonalIntegrationConnection,
     credential: PersonalIntegrationCredential,
   ) {
-    items.value = items.value.map((item) =>
-      item.connectionRef === connection.connectionRef
-        ? { ...item, credential }
-        : item,
+    replaceItems(
+      items.value.map((item) =>
+        item.connectionRef === connection.connectionRef
+          ? { ...item, credential }
+          : item,
+      ),
     );
   }
   async function refreshCheck(connectionRef: string) {
@@ -331,6 +364,7 @@ export function usePersonalConnections(
   }
   return {
     items,
+    unconfirmedChecks,
     setupConnection,
     query,
     nextPageToken,

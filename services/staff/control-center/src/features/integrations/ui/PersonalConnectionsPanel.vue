@@ -81,6 +81,7 @@ function suspend(): void {
 }
 const {
   items,
+  unconfirmedChecks,
   setupConnection,
   query,
   nextPageToken,
@@ -345,6 +346,16 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
       </header>
       <p
         v-if="
+          unconfirmedChecks.has(connection.connectionRef) &&
+          personalConnectionAllows(connection, 'TEST')
+        "
+        role="alert"
+        class="field-error"
+      >
+        {{ t("personalConnections.checkUnconfirmed") }}
+      </p>
+      <p
+        v-else-if="
           setupConnectionRef ||
           connection.policy === 'INITIATOR_REQUIRED' ||
           connection.credential

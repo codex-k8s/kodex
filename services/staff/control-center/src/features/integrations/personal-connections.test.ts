@@ -83,6 +83,66 @@ afterEach(() => {
 });
 
 describe("личные подключения: жизненный цикл UI", () => {
+  it("связывает неподтверждённый результат только с проверенной версией и снимает при повторе", async () => {
+    const { model, port } = fixture([{ ...connection, credential }]);
+    await model.load();
+    expect(model.unconfirmedChecks.value.size).toBe(0);
+    await model.execute(connection.connectionRef, "TEST");
+    const result = { ...credential, version: 5 };
+    port.readPersonalCheck.mockResolvedValueOnce(result);
+    await model.refreshCheck(connection.connectionRef);
+    expect([...model.unconfirmedChecks.value]).toEqual([
+      connection.connectionRef,
+    ]);
+    expect(model.success.value).toBeUndefined();
+    port.loadPersonalConnections.mockResolvedValueOnce({
+      items: [{ ...connection, credential: result }],
+      nextPageToken: "",
+    });
+    await model.load();
+    expect(model.unconfirmedChecks.value.size).toBe(1);
+    expect(port.testPersonalConnection).toHaveBeenCalledOnce();
+    port.testPersonalConnection.mockResolvedValueOnce({
+      ...result,
+      version: 6,
+      state: "CHECKING",
+    });
+    await model.execute(connection.connectionRef, "TEST");
+    expect(model.unconfirmedChecks.value.size).toBe(0);
+    port.readPersonalCheck.mockResolvedValueOnce({
+      ...result,
+      version: 7,
+      state: "INVALID",
+    });
+    await model.refreshCheck(connection.connectionRef);
+    expect(model.unconfirmedChecks.value.size).toBe(0);
+  });
+
+  it.each([
+    { bindingGeneration: 3 },
+    { bindingRef: "ipc_other_01" },
+    { connectionVersion: 8 },
+    { version: 6 },
+  ])(
+    "не переносит неудачу на другую привязку или версию %o",
+    async (change) => {
+      const { model, port } = fixture([{ ...connection, credential }]);
+      await model.load();
+      await model.execute(connection.connectionRef, "TEST");
+      port.loadPersonalConnections.mockResolvedValueOnce({
+        items: [
+          {
+            ...connection,
+            credential: { ...credential, version: 5, ...change },
+          },
+        ],
+        nextPageToken: "",
+      });
+      await model.load();
+      expect(model.unconfirmedChecks.value.size).toBe(0);
+    },
+  );
+
   it("обновляет одну проверку, сохраняя загруженные страницы без повтора записи", async () => {
     const second = { ...connection, connectionRef: "int_second01" };
     const { model, port } = fixture([second, { ...connection, credential }]);

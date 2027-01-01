@@ -184,6 +184,8 @@ const ru = {
       PROJECT_SHARED: "Общая сервисная учётная запись",
       INITIATOR_REQUIRED: "Личный ключ инициатора",
     },
+    checkUnconfirmed:
+      "Проверка завершилась без подтверждения доступа. Повторите проверку позже. Если это не поможет, попросите администратора проверить доступность сервиса.",
     states: {
       NOT_CONFIGURED: "Личный ключ не добавлен",
       CHECK_REQUIRED: "Нужна проверка доступа",
@@ -6888,6 +6890,8 @@ const en = {
       PROJECT_SHARED: "Shared service identity",
       INITIATOR_REQUIRED: "Personal initiator key",
     },
+    checkUnconfirmed:
+      "Access could not be confirmed. Try checking again later. If the problem persists, ask your administrator to check service availability.",
     states: {
       NOT_CONFIGURED: "Personal key not configured",
       CHECK_REQUIRED: "Access verification required",
