@@ -2,10 +2,13 @@ package websockettransport
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -110,6 +113,94 @@ func TestSessionResumeRegistersOnlyReadyRuns(t *testing.T) {
 			} else if ready != 0 || problems != 1 || sub.available || mux.runs[sub.rootRef] != nil {
 				t.Fatal("failed root would invalidate SESSION_READY for all streams")
 			}
+		})
+	}
+}
+
+// TestSessionExpiryStopsInitialRead requires the first owner read to end with the browser
+// session while the socket writer can still report a terminal expiry to the waiting client.
+// TestSessionExpiryStopsInitialRead проверяет отмену первого чтения у владельца в момент
+// истечения сеанса и получение клиентом окончательного отказа до закрытия WebSocket.
+func TestSessionExpiryStopsInitialRead(t *testing.T) {
+	mux, owner := platformWakeRaceFixture(t, 7)
+	mux.expiresAt = time.Now().Add(time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stopped := make(chan error, 1)
+	owner.beforeInvoke = func(request context.Context, _ any) error {
+		deadline, ok := request.Deadline()
+		if !ok || deadline.After(mux.expiresAt) {
+			t.Error("initial owner read can outlive the session")
+			stopped <- nil
+			return context.DeadlineExceeded
+		}
+		<-request.Done()
+		stopped <- request.Err()
+		return request.Err()
+	}
+	conn := dialRestartFixture(t, ctx, mux, nil)
+	if err := conn.Write(ctx, websocket.MessageText, []byte(restartResume)); err != nil {
+		t.Fatal(err)
+	}
+	_, data, err := conn.Read(ctx)
+	var problem generated.SessionProblemEnvelope
+	if err != nil || json.Unmarshal(data, &problem) != nil || problem.Type != "SESSION_PROBLEM" ||
+		problem.Code != "SESSION_EXPIRED" || problem.Status != http.StatusUnauthorized || problem.Retryable ||
+		problem.RequestRef != mux.platformRequestRef {
+		t.Fatal("expected terminal session expiry before any readiness frame")
+	}
+	if _, _, err := conn.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatal("unexpected session expiry close status")
+	}
+	select {
+	case err := <-stopped:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("owner read did not end at its deadline")
+		}
+	default:
+		t.Fatal("session closed before owner read returned")
+	}
+}
+
+// TestSessionGraphReadDeadline drives a blocked graph read to the earlier deadline.
+// Only a graph timeout inside a valid session can request an isolated retry of that run.
+// TestSessionGraphReadDeadline дожидается ближайшего срока заблокированного чтения графа.
+// Повтор подписки на запуск допустим только при тайм-ауте графа внутри действующего сеанса.
+func TestSessionGraphReadDeadline(t *testing.T) {
+	for _, lifetime := range []time.Duration{time.Minute, time.Second} {
+		t.Run(lifetime.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m, owner := platformWakeRaceFixture(t, 7)
+				m.expiresAt = time.Now().Add(lifetime)
+				ctx, cancel := context.WithDeadline(t.Context(), m.expiresAt)
+				defer cancel()
+				m.ctx = ctx
+				owner.beforeInvoke = func(request context.Context, _ any) error {
+					<-request.Done()
+					return status.FromContextError(request.Err()).Err()
+				}
+				var live bool
+				rows := snapshotDiagnosticLogs(t, func() {
+					live = m.subscribeRun("run_root0001", 7, m.platformRequestRef)
+				})
+				if len(rows) != 1 || rows[0]["stage"] != runSnapshotReadStage || rows[0]["grpc_code"] != "DeadlineExceeded" ||
+					rows[0]["elapsed_ms"] != float64(min(lifetime, 5*time.Second).Milliseconds()) || len(m.runs) != 0 {
+					t.Fatal("blocked graph did not stop at the earlier deadline")
+				}
+				if lifetime == time.Second {
+					if live || len(owner.frames) != 0 || rows[0]["parent_state"] != "DEADLINE_EXCEEDED" {
+						t.Fatal("expired session requested another graph read")
+					}
+					return
+				}
+				if !live || len(owner.frames) != 1 || rows[0]["parent_state"] != "ACTIVE" {
+					t.Fatal("graph timeout terminated the active session")
+				}
+				problem, ok := (<-owner.frames).value.(generated.StreamProblemEnvelope)
+				if !ok || problem.Code != "RUN_UNAVAILABLE" || !problem.Retryable || problem.StreamRef != "run_root0001" || problem.Cursor != 7 {
+					t.Fatal("graph failure did not preserve the run and its retry cursor")
+				}
+			})
 		})
 	}
 }

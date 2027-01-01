@@ -190,7 +190,7 @@ func TestCatalogBurstWindow(t *testing.T) {
 				m.enqueuePlatformSignal(queuedCatalogWake("RUN", n))
 			}
 		}()
-		if !m.collectCatalogBurst(first, nil) || !m.dispatchPlatformSignal(first) {
+		if !m.collectCatalogBurst(first) || !m.dispatchPlatformSignal(first) {
 			t.Fatal("failed to process catalog burst")
 		}
 		values := platformWakeRaceFrames(frames)
@@ -198,13 +198,13 @@ func TestCatalogBurstWindow(t *testing.T) {
 			t.Fatalf("reads=%d cursor=%d frames=%d", len(owner.scopes), m.platformCursor, len(values))
 		}
 		start = time.Now()
-		if !m.collectCatalogBurst(platformSignal{Kind: "MEMBERSHIP", Sequence: 12}, nil) || !time.Now().Equal(start) {
+		if !m.collectCatalogBurst(platformSignal{Kind: "MEMBERSHIP", Sequence: 12}) || !time.Now().Equal(start) {
 			t.Fatal("delayed authority signal")
 		}
 		canceled, cancel := context.WithCancel(m.ctx)
 		cancel()
 		m.ctx = canceled
-		if m.collectCatalogBurst(queuedCatalogWake("RUN", 12), nil) {
+		if m.collectCatalogBurst(queuedCatalogWake("RUN", 12)) {
 			t.Fatal("canceled socket started a read")
 		}
 	})

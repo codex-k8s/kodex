@@ -33,7 +33,11 @@ func dialRestartFixture(t *testing.T, ctx context.Context, mux *sessionMultiplex
 		if beforeUpgrade != nil {
 			beforeUpgrade(admission)
 		}
-		mux.server.acceptSession(owner, w, r.WithContext(admission), sessionSubprotocol, time.Now().Add(time.Minute), mux.localize)
+		expiresAt := mux.expiresAt
+		if expiresAt.IsZero() {
+			expiresAt = time.Now().Add(time.Minute)
+		}
+		mux.server.acceptSession(owner, w, r.WithContext(admission), sessionSubprotocol, expiresAt, mux.localize)
 	}))
 	t.Cleanup(server.Close)
 	conn, _, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(server.URL, "https"), &websocket.DialOptions{
