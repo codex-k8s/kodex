@@ -205,7 +205,7 @@ func testWorkflowCaptureProgressComponent(t *testing.T, denseCatalog bool) {
 	workflow := execute(command.CreateWorkflow, "create", nil, command.WorkflowInput{ProjectRef: project.Ref, Name: draft.Name, Purpose: draft.Purpose, CoordinatorAgentRef: manager.Ref, Draft: &draft}).Workflow
 	workflow = execute(command.ValidateWorkflow, "validate", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref}).Workflow
 	workflow = execute(command.PublishWorkflow, "publish", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref}).Workflow
-	run := execute(command.LaunchRun, "launch", nil, command.LaunchRunInput{ProjectRef: project.Ref, Task: "Сохранить ранний материал и передать точную ревизию потребителю.", Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}}).Run
+	run := execute(command.LaunchRun, "launch", nil, command.LaunchRunInput{ProjectRef: project.Ref, Task: "CAP-1947 Сохранить ранний материал и передать точную ревизию потребителю.", Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}}).Run
 	read := func() workflowCaptureProgressProof {
 		t.Helper()
 		var raw []byte
@@ -249,6 +249,9 @@ func testWorkflowCaptureProgressComponent(t *testing.T, denseCatalog bool) {
 		return result
 	}
 	first := claim("producer", agents["producer"].Ref)
+	if !bytes.Contains([]byte(stringMap(first, "task")), []byte("CAP-1947")) {
+		t.Fatal("first execution lost the initial request")
+	}
 	initial := read()
 	producer := assertWorkflowCaptureProgressClaim(t, initial, first)
 	if initial.State != "RUNNING" || initial.NodeCount != 2 || initial.Journals != 0 || producer.BusinessAttempt != 1 || producer.RuntimeAttempt != 1 || producer.OriginNodeID != producer.ID || len(producer.Executions) != 1 {
@@ -280,6 +283,9 @@ func testWorkflowCaptureProgressComponent(t *testing.T, denseCatalog bool) {
 		}
 	}
 	continued := claim("producer-continuation", agents["producer"].Ref)
+	if stringMap(continued, "task") != `{"capturedArtifactKeys":["source"]}` {
+		t.Fatal("capture continuation must contain only the confirmed keys")
+	}
 	continuation := assertWorkflowCaptureProgressClaim(t, read(), continued)
 	if continuation.ID == producer.ID || continuation.OriginNodeID != producer.ID || continuation.BusinessAttempt != 1 || continuation.RuntimeAttempt != 2 || continuation.RunRef != producer.RunRef || continuation.SessionID != producer.SessionID || continuation.TurnID == producer.TurnID || len(continuation.Executions) != 1 || continuation.Executions[0].RevisionID == producer.Executions[0].RevisionID || continuation.Executions[0].LeaseID == producer.Executions[0].LeaseID {
 		t.Fatal("capture progress reused physical execution or changed its business identity")

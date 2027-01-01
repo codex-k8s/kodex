@@ -10,12 +10,12 @@ import (
 
 // TestWorkflowEvidenceLargeReadHistoryKeepsBoundedContinuation reproduces an
 // ordinary documentation turn whose settled READ results exceed the task budget.
-// Continuation must retain the original task and pin the complete immutable
+// Continuation must omit the original request but pin the complete immutable
 // snapshot for protected paged reading, without increasing the task limit,
 // truncating outcomes, or authorizing another external operation.
 // TestWorkflowEvidenceLargeReadHistoryKeepsBoundedContinuation воспроизводит
 // обычную работу с документами, где завершённые READ превышают бюджет задачи.
-// Продолжение сохраняет исходное поручение и закрепляет полный immutable snapshot
+// Продолжение не повторяет поручение и закрепляет полный неизменяемый снимок
 // для защищённого постраничного чтения без увеличения лимита, усечения результатов
 // либо разрешения нового внешнего действия.
 func TestWorkflowEvidenceLargeReadHistoryKeepsBoundedContinuation(t *testing.T) {
@@ -49,8 +49,8 @@ func TestWorkflowEvidenceLargeReadHistoryKeepsBoundedContinuation(t *testing.T) 
 	if err != nil {
 		t.Fatal("ordinary settled read history prevents the next execution")
 	}
-	if !runtimecontract.ValidAssistantTurnContent(task) || !strings.Contains(task, originalTask) {
-		t.Fatal("continuation changed the original task or its existing budget")
+	if !runtimecontract.ValidAssistantTurnContent(task) || strings.Contains(task, originalTask) {
+		t.Fatal("continuation repeated the original task or exceeded its existing budget")
 	}
 	if !strings.Contains(task, "kodex.workflow-evidence-manifest.v1") ||
 		!strings.Contains(task, workflowResultSHA(snapshot)) || !strings.Contains(task, "inv_00000000") {

@@ -4,8 +4,8 @@ title: Полная история интеграций в продолжени�
 type: runbook
 status: approved
 owner: architect
-version: 1.0.1
-updated: 2026-10-29
+version: 1.0.2
+updated: 2027-01-01
 ---
 
 # Контракт передачи результатов
@@ -17,7 +17,9 @@ updated: 2026-10-29
 Повтор такого запуска без сверки внешних receipts может повторить запись.
 
 Лимит задания — **32768 Unicode codepoints**, а не байтов. Он сохраняется.
-Маленькие прежние envelopes остаются inline. Для большой истории сервер
+В пределах той же сессии новое сообщение не повторяет поручение. В нём
+передаются сами результаты, если они помещаются в бюджет продолжения.
+Исходное поручение и сообщение с результатами проверяются по отдельности. Для большой истории сервер
 сохраняет исходное поручение и материализует компактный
 `kodex.workflow-evidence-manifest.v1`: первый ref в порядке invocation refs,
 SHA-256 полного канонического источника, число байтов и outcomes. Manifest
@@ -34,7 +36,7 @@ manifest и страниц. Верхний предел полного исто�
 | Участок сценария | Actor, authority и состояние | Контракт и потребитель |
 | --- | --- | --- |
 | Завершение producer | Control-plane разрешает опубликованный evidence profile, completed lease/capture, все settled native receipts и прежний бюджет продолжений | Оба порядка model/effect completion соединяются прежней owner transaction; один `CONTINUES`, новая lease/RR, прежняя physical attempt не оживает |
-| Materialized task | Источник — точные owner rows producer; actor/producer не назначаются текстом модели | Исходный task и полный digest manifest; клиент не выбирает иной источник |
+| Materialized task | Источник — точные owner rows producer; actor/producer не назначаются текстом модели | В новом сообщении только результаты либо манифест. Хеш связывает все результаты с исходным поручением. Клиент не выбирает иной источник |
 | MCP read | Обычный project turn с integration catalog; текущие lease/fence/generation из проверенного RuntimeRevision | Существующий `get_integration_catalog` получает взаимоисключающий `outcomes_read`; имена инструментов runner не меняются |
 | Внутренний вызов | Аутентифицированный runtime-controller с exact permission `platform.runtime.execution.integration.outcomes.read` | `RuntimeWorkService.GetExecutionIntegrationOutcomes` → transport → domain service → repository port → PostgreSQL adapter; новый actor/project из request невозможен |
 | Разрешение источника | Live lease, node/turn/RR tuple, активные root/project/agent/actor/membership и текущая видимость project/agent/run | Только непосредственное server-owned ребро `CONTINUES`, тот же run/session/agent/logical origin/business attempt; source completed lease/capture и все native receipts проверяются вновь |

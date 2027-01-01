@@ -69,7 +69,7 @@ func TestWorkflowEvidenceCompletionBudgetComponent(t *testing.T) {
 				NativeOutcomes []json.RawMessage `json:"nativeOutcomes"`
 			}
 			task := stringMap(next, "task")
-			if json.Unmarshal([]byte(task[strings.LastIndex(task, "\n")+1:]), &facts) != nil || len(facts.NativeOutcomes) != 12 {
+			if json.Unmarshal([]byte(task), &facts) != nil || len(facts.NativeOutcomes) != 12 {
 				t.Fatal("bounded completion omitted native revisions")
 			}
 			_, before, err := f.service.GetRunGraph(f.ctx, f.owner, f.runRef)

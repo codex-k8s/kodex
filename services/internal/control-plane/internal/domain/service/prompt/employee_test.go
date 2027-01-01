@@ -72,6 +72,11 @@ func TestEmployeeTemplate(t *testing.T) {
 			if !strings.Contains(rendered.String(), "kodex.workflow-recovery-feedback.v1") {
 				t.Fatal("rework guidance missing from the editable template")
 			}
+			for _, marker := range []string{"capturedArtifactKeys", "kodex.workflow-evidence-manifest.v1"} {
+				if !strings.Contains(rendered.String(), marker) {
+					t.Errorf("missing continuation marker %s in editable template", marker)
+				}
+			}
 			formatRule, fileRule := "without Markdown or surrounding text", "In a free-form reply"
 			if locale == "ru" {
 				formatRule, fileRule = "без Markdown и текста вокруг объекта", "В ответе свободной формы"

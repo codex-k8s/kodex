@@ -1,5 +1,5 @@
 -- name: workflow_dispatch__capture_parent :one
-SELECT node.agent_id::text,node.attempt,node.display_name,node.role,run.session_id::text,agent.ref,run.task
+SELECT node.agent_id::text,node.attempt,node.display_name,node.role,run.session_id::text,agent.ref
 FROM control_plane.run_nodes node
 JOIN control_plane.runs run ON run.id=node.run_id AND run.organization_id=node.organization_id
 JOIN control_plane.runs root ON root.id=node.root_run_id AND root.organization_id=node.organization_id

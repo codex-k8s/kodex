@@ -3,7 +3,6 @@ package platform
 import (
 	"encoding/json"
 	"io"
-	"strings"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
@@ -71,9 +70,9 @@ func writeWorkflowEvidenceSnapshot(dst io.Writer, task string, visit func(func(w
 }
 
 // workflowEvidenceManifestTask validates the closed owner envelope, canonicalizes
-// every row, and emits only a digest-pinned read instruction plus the original task.
+// every row, and emits a manifest bound to the task and outcomes by their joint digest.
 // workflowEvidenceManifestTask проверяет закрытый owner envelope, канонизирует все
-// rows и выдаёт лишь digest-pinned инструкцию чтения с исходной задачей.
+// строки и выдаёт манифест с общим хешем поручения и результатов.
 func workflowEvidenceManifestTask(task string, raw []byte) (string, error) {
 	fields, ok := workflowResultObjectWithLimit(raw, []string{"schema", "task", "nativeOutcomes"}, []string{"schema", "task", "nativeOutcomes"}, maximumWorkflowEvidenceSourceBytes)
 	if !ok {
@@ -126,12 +125,12 @@ func workflowEvidenceManifestTask(task string, raw []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return workflowEvidenceManifestInstruction(task, first, sink.digest(), sink.size, count), nil
+	return workflowEvidenceManifestInstruction(first, sink.digest(), sink.size, count), nil
 }
 
-// workflowEvidenceManifestInstruction shares the exact materialized task with the protected reader.
-// workflowEvidenceManifestInstruction объединяет точный materialized task и защищённый reader.
-func workflowEvidenceManifestInstruction(task, first, digest string, size int64, count int) string {
+// workflowEvidenceManifestInstruction builds the same manifest for delivery and protected readback.
+// workflowEvidenceManifestInstruction собирает один и тот же манифест при выдаче и проверке доступа к страницам.
+func workflowEvidenceManifestInstruction(first, digest string, size int64, count int) string {
 	manifest := asJSON(map[string]any{"schema": "kodex.workflow-evidence-manifest.v1", "sourceInvocationRef": first, "sourceSHA256": digest, "sizeBytes": size, "outcomesCount": count})
-	return task + "\n\n" + strings.TrimSpace(string(manifest))
+	return string(manifest)
 }

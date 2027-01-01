@@ -39,10 +39,10 @@ const workflowEvidenceDeliveryLimit = "WORKFLOW_EVIDENCE_DELIVERY_LIMIT"
 // errWorkflowEvidenceDeliveryLimit остаётся private и не выбирается внешним payload.
 var errWorkflowEvidenceDeliveryLimit = errors.New("workflow evidence continuation exceeds task budget")
 
-// workflowEvidenceContinuationTask keeps original published guidance and every exact owner
+// workflowEvidenceContinuationTask leaves guidance in the original turn and delivers each owner
 // outcome under the existing 32768-codepoint turn budget; the data grants no new WRITE authority.
-// workflowEvidenceContinuationTask сохраняет published guidance и каждый exact owner outcome
-// в прежнем turn budget32768 codepoints; эти данные не предоставляют новый WRITE authority.
+// workflowEvidenceContinuationTask оставляет поручение в первом ходе и передаёт каждый результат
+// в пределах 32768 кодовых точек. Результат не даёт прав на запись.
 func workflowEvidenceContinuationTask(snapshot []byte) (string, error) {
 	if len(snapshot) > maximumWorkflowEvidenceSourceBytes {
 		return "", errWorkflowEvidenceDeliveryLimit
@@ -55,12 +55,12 @@ func workflowEvidenceContinuationTask(snapshot []byte) (string, error) {
 	if decodeStrict(snapshot, &proof) != nil || proof.Schema != "kodex.workflow-evidence-outcomes.v1" || proof.Task == "" || len(proof.Outcomes) == 0 {
 		return "", errs.ErrConflict
 	}
-	task := proof.Task + "\n\n" + string(asJSON(map[string]any{"schema": proof.Schema, "nativeOutcomes": proof.Outcomes}))
+	if !runtimecontract.ValidAssistantTurnContent(proof.Task) {
+		return "", errWorkflowEvidenceDeliveryLimit
+	}
+	task := string(asJSON(map[string]any{"schema": proof.Schema, "nativeOutcomes": proof.Outcomes}))
 	if runtimecontract.ValidAssistantTurnContent(task) {
 		return task, nil
-	}
-	if !runtimecontract.ValidAssistantTurnContent(proof.Task + "\n\n") {
-		return "", errWorkflowEvidenceDeliveryLimit
 	}
 	task, err := workflowEvidenceManifestTask(proof.Task, snapshot)
 	if err != nil {
