@@ -141,7 +141,7 @@ PASS в столбце «Контракт» не подтверждает под
 | `gitlab.issue.list` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
 | `gitlab.issue.create` | WRITE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
 | `gitlab.issue.update` | WRITE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.merge_request.read` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.read` | READ | PASS | PASS | PASS | NOT RUN | PASS | [GitLab CE](beta4-gitlab.md) · [Стенд](beta4-git.md#работа-с-личным-gitlab-1-января) |
 | `gitlab.merge_request.approval.read` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
 | `gitlab.merge_request.discussion.create` | WRITE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
 | `gitlab.branch.create` | SENSITIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
@@ -172,10 +172,10 @@ PASS в столбце «Контракт» не подтверждает под
 | `gitlab.job.retry` | SENSITIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
 | `gitlab.job.cancel` | DESTRUCTIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
 | `gitlab.job.trace.read` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.merge_request.diff.list` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.git.fetch` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md#обмен-git-и-предложение-изменений) |
-| `gitlab.git.push` | SENSITIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md#обмен-git-и-предложение-изменений) |
-| `gitlab.git.propose` | SENSITIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md#обмен-git-и-предложение-изменений) |
+| `gitlab.merge_request.diff.list` | READ | PASS | PASS | PASS | NOT RUN | PASS | [GitLab CE](beta4-gitlab.md) · [Стенд](beta4-git.md#работа-с-личным-gitlab-1-января) |
+| `gitlab.git.fetch` | READ | PASS | PASS | PASS | NOT RUN | PASS | [GitLab CE](beta4-gitlab.md#обмен-git-и-предложение-изменений) · [Стенд](beta4-git.md#работа-с-личным-gitlab-1-января) |
+| `gitlab.git.push` | SENSITIVE | PASS | PASS | PASS | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md#обмен-git-и-предложение-изменений) · [Стенд](beta4-git.md#работа-с-личным-gitlab-1-января) |
+| `gitlab.git.propose` | SENSITIVE | PASS | PASS | PASS | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md#обмен-git-и-предложение-изменений) · [Стенд](beta4-git.md#работа-с-личным-gitlab-1-января) |
 
 ## Jira Server / Data Center
 
