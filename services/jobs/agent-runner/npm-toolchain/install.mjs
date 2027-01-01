@@ -34,18 +34,19 @@ const pnpmNativeDependencies = Object.fromEntries(
   Object.values(pnpmNativePackages).map(({ name }) => [name, pnpmVersion]),
 );
 export const securityFloors = {
+  axios: "1.21.0",
   "brace-expansion": "5.0.11",
-  "cross-spawn": "7.1.0",
+  "cross-spawn": "7.1.1",
   "ip-address": "10.3.1",
-  "js-yaml": "4.3.2",
+  "js-yaml": "4.3.3",
   tar: "8.0.0",
   undici: "6.29.1",
-  vite: "8.1.6",
+  vite: "8.1.7",
   vue: "3.5.42",
   "@vue/server-renderer": "3.5.42",
   joi: "18.3.1",
   "follow-redirects": "1.16.2",
-  ws: "8.23.0",
+  ws: "8.23.4",
 };
 // Разные поддержанные major одного пакета проверяются независимо.
 const majorSecurityFloors = { undici: { 8: "8.12.2" } };
