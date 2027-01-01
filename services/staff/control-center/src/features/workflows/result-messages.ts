@@ -29,7 +29,8 @@ export const workflowResultMessages = {
     reworkApprovedPlan: "Одобренный план доработки",
     reworkDeclinedPlan: "План доработки не был разрешён",
     reworkAuthors: "Вернуть авторам",
-    reworkChecks: "Повторить зависимые этапы",
+    reworkChecks: "Зависимые этапы",
+    reworkFirstRun: "Первый запуск",
     reworkAttempt: "Попытка {previous} → {next}",
     reworkExhausted: "Бюджет попыток исчерпан",
     reworkBoundary:
@@ -154,7 +155,8 @@ export const workflowResultMessages = {
     reworkApprovedPlan: "Approved rework plan",
     reworkDeclinedPlan: "Rework plan was not authorized",
     reworkAuthors: "Return to authors",
-    reworkChecks: "Repeat dependent stages",
+    reworkChecks: "Dependent stages",
+    reworkFirstRun: "First run",
     reworkAttempt: "Attempt {previous} → {next}",
     reworkExhausted: "Attempt budget exhausted",
     reworkBoundary:
