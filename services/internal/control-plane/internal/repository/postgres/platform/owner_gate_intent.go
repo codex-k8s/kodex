@@ -73,6 +73,12 @@ func (repository *Repository) projectGateIntent(ctx context.Context, runner quer
 	if err := projectWorkflowReworkPreview(gate, reworkJSON); err != nil {
 		return err
 	}
+	if gate.ReworkPlan != nil && actorScoped && current.actorID != "" && len(modes) == 1 &&
+		(modes[0] == kubernetesGatePreviewSummary || modes[0] == kubernetesGatePreviewDetail) {
+		if err := projectWorkflowReworkNames(ctx, runner, current, gate); err != nil {
+			return err
+		}
+	}
 	if textReview {
 		if integration || delivery || gate.ReworkPlan != nil || gate.ScopeKind != "PROJECT" {
 			return errs.ErrUnavailable

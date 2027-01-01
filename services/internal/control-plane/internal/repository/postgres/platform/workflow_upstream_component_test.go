@@ -297,6 +297,22 @@ func testWorkflowUpstreamScenario(t *testing.T, scenario string) {
 	if err != nil || gate.ReworkPlan == nil || len(gate.ReworkPlan.Authors) != 1 || gate.ReworkPlan.Authors[0].StepKey != "author" || len(gate.ReworkPlan.Rechecks) != 2 {
 		t.Fatal("owner preview did not name actual author and affected reviews")
 	}
+	for _, key := range []string{"author", "r", "q"} {
+		if !strings.Contains(gate.ContextSummary, "- `"+key+"` · `"+key+"` · `"+agents[key].Name+"`") {
+			t.Fatal("gate omitted the published step or original agent label")
+		}
+	}
+	if strings.Contains(gate.ContextSummary, "- `independent`") {
+		t.Fatal("gate included an unaffected branch")
+	}
+	if scenario == "review-first" {
+		copy := gate
+		copy.ContextSummary = "plain"
+		noAccess := scope{organizationID: owner.AuthorityTenant, actorID: "00000000-0000-0000-0000-000000000001"}
+		if err := projectWorkflowReworkNames(ctx, pool, noAccess, &copy); err != nil || copy.ContextSummary != "plain" {
+			t.Fatal("workflow labels visible without grants", err)
+		}
+	}
 	if scenario == "reject-rework" {
 		execute(command.ResolveOwnerGate, "reject-rework", &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "REJECT", Comment: "Не разрешать новую попытку автора."})
 		closed, err := service.GetOwnerGate(ctx, owner, gate.Ref)
