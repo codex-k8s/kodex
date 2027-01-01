@@ -69,6 +69,13 @@ func TestEmployeeTemplate(t *testing.T) {
 					t.Errorf("marker %q lost or repeated", marker)
 				}
 			}
+			formatRule, fileRule := "without Markdown or surrounding text", "In a free-form reply"
+			if locale == "ru" {
+				formatRule, fileRule = "без Markdown и текста вокруг объекта", "В ответе свободной формы"
+			}
+			if !strings.Contains(rendered.String(), formatRule) || !strings.Contains(rendered.String(), fileRule) {
+				t.Fatal("editable instructions must distinguish a stage declaration from a free-form file summary")
+			}
 			if !strings.Contains(rendered.String(), "STAGED") {
 				t.Fatal("local staging guidance missing from the editable template")
 			}
