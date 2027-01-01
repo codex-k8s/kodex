@@ -2,6 +2,7 @@
 import { ref } from "vue";
 import { useServerMessage } from "@/shared/ui/server-message";
 import type { OwnerGate } from "@/shared/api/generated/openapi/types.gen";
+import { useWorkflowRecoveryText } from "@/features/workboard/use-workflow-recovery";
 import SafeSummary from "@/shared/ui/SafeSummary.vue";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
@@ -30,6 +31,7 @@ useCursorInfiniteScroll({
   loadMore: () => emit("more", pageSize.value),
 });
 const serverMessage = useServerMessage();
+const recoveryText = useWorkflowRecoveryText();
 </script>
 <template>
   <div ref="root" class="home-gate-rows">
@@ -43,7 +45,7 @@ const serverMessage = useServerMessage();
       class="home-gate-row"
     >
       <strong>{{ serverMessage(gate.title) }}</strong>
-      <SafeSummary :content="gate.contextSummary" />
+      <SafeSummary :content="recoveryText(gate) ?? gate.contextSummary" />
       <small
         >{{ gate.requestedBy.displayName
         }}<template v-if="gate.scopeKind === 'ORGANIZATION'">

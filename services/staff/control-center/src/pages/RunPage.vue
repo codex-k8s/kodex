@@ -167,6 +167,8 @@ import PageFrame from "@/shared/ui/PageFrame.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import { hasStageResult } from "@/features/workboard/stage-result";
+import { workflowRecoveryQuestion } from "@/features/workboard/workflow-recovery-question";
+import WorkflowRecoveryNotice from "@/features/workboard/components/WorkflowRecoveryNotice.vue";
 import DecisionStageResult from "@/features/workboard/components/DecisionStageResult.vue";
 import ChatTextReview from "@/features/workboard/components/ChatTextReview.vue";
 import {
@@ -3807,6 +3809,10 @@ onBeforeUnmount(() => {
                   :key="[gate.ref, gate.version].join(':')"
                   :gate="gate"
                   :read="platform.readRunWorkspace"
+                />
+                <WorkflowRecoveryNotice
+                  v-else-if="workflowRecoveryQuestion(gate)"
+                  :gate="gate"
                 />
                 <SafeMarkdown v-else :content="gate.contextSummary" />
                 <KubernetesChildGatePanel :gate="gate" />

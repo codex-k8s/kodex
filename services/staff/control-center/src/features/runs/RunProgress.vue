@@ -122,7 +122,14 @@ watch(decisions, restoreGate, { flush: "post" });
           >
             {{ node.displayName }}
           </button>
-          <small>{{ t("runs.attempt", { attempt: node.attempt }) }}</small>
+          <small v-if="stages.stageAttempts.has(node.ref)">{{
+            t("workflowResults.stageAttempt", {
+              attempt: stages.stageAttempts.get(node.ref),
+            })
+          }}</small>
+          <small v-else>{{
+            t("runs.attempt", { attempt: node.attempt })
+          }}</small>
           <StatusBadge :state="node.state" />
         </div>
         <p v-if="stages.incoming.has(node.ref)">

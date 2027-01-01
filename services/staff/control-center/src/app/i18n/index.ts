@@ -4291,7 +4291,7 @@ const ru = {
       notStarted: "Этап ещё не запускался.",
       retry:
         "Подтверждение начнёт новую попытку с прежними требованиями к результату.",
-      analysis: "Разбор менеджера",
+      analysis: "Разбор менеджера · проверьте выводы ИИ",
       analysisUnavailable: "Запуск менеджера для разбора не состоялся.",
       unknownReason: "не удалось определить причину сбоя",
       reasons: {
@@ -10971,7 +10971,7 @@ const en = {
       notStarted: "The stage has yet to start.",
       retry:
         "Approval starts a fresh attempt with the same result requirements.",
-      analysis: "Manager analysis",
+      analysis: "Manager analysis · verify the AI’s conclusions",
       analysisUnavailable: "The manager run for this analysis did not start.",
       unknownReason: "the cause could not be determined",
       reasons: {

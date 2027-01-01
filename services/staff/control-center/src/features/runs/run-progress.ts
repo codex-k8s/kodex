@@ -48,6 +48,7 @@ export function elapsedRunTime(
 // остаётся видимым в деталях своего этапа и не переносится на новый SHA.
 export function currentStageProgress(graph: RunGraph) {
   const incoming = new Map<string, string[]>();
+  const stageAttempts = new Map<string, number>();
   const active: string[] = [];
   let accepted = 0;
   let published = false;
@@ -62,6 +63,15 @@ export function currentStageProgress(graph: RunGraph) {
       !sessions.has(edge.targetNodeRef)
     )
       continue;
+    // Сервер начинает новый запуск с технической попытки 1. Для повтора
+    // этапа используем номер из проверенной связи, а не имя сотрудника.
+    if (edge.type === "RETRY_OF" && edge.serverWorkflowRetry) {
+      stageAttempts.set(
+        edge.targetNodeRef,
+        edge.serverWorkflowRetry.businessAttempt,
+      );
+      continue;
+    }
     const names = incoming.get(edge.targetNodeRef) ?? [];
     if (!names.includes(source.displayName)) names.push(source.displayName);
     incoming.set(edge.targetNodeRef, names);
@@ -81,7 +91,7 @@ export function currentStageProgress(graph: RunGraph) {
     )
       rework = true;
   }
-  return { incoming, active, accepted, rework, published };
+  return { incoming, stageAttempts, active, accepted, rework, published };
 }
 
 // Файл результата может быть замещён новой редакцией. Карточка открывает

@@ -92,6 +92,7 @@ async function render(
   locale: "ru" | "en",
   gates: OwnerGate[],
   expanded = true,
+  snapshot = graph,
 ) {
   const router = createRouter({
     history: createMemoryHistory(),
@@ -103,7 +104,7 @@ async function render(
     return await renderToString(
       createSSRApp(RunProgress, {
         run,
-        graph,
+        graph: snapshot,
         gates,
         gateLabel: (item: OwnerGate) => item.title,
         returnGate: "",
@@ -170,3 +171,48 @@ describe("Обзор этапов и решений", () => {
     }
   });
 });
+
+it.each([
+  ["ru", "Попытка этапа 2", "Предыдущие этапы"],
+  ["en", "Stage attempt 2", "Previous stages"],
+] as const)(
+  "показывает номер повторной попытки этапа из графа процесса (%s)",
+  async (locale, label, previous) => {
+    const author = {
+      ...node,
+      ref: "nod_author",
+      runRef: "run_author",
+      displayName: "Автор",
+      attempt: 1,
+    };
+    const retry = { ...author, ref: "nod_retry", runRef: "run_retry" };
+    const snapshot: RunGraph = {
+      ...graph,
+      nodes: [author, retry],
+      edges: [
+        {
+          type: "RETRY_OF",
+          ref: "edg_retry",
+          runRef: graph.runRef,
+          sourceNodeRef: author.ref,
+          targetNodeRef: retry.ref,
+          label: "",
+          serverWorkflowRetry: {
+            originNodeRef: author.ref,
+            workflowVersionRef: "wfv_version",
+            workflowVersionDigest: digest,
+            stepKey: "step-1",
+            previousBusinessAttempt: 1,
+            businessAttempt: 2,
+          },
+        },
+      ],
+    };
+    const html = await render(locale, [], true, snapshot);
+    expect(html).toContain(label);
+    expect(html).not.toContain(previous);
+    expect(
+      await render(locale, [], true, { ...snapshot, edges: [] }),
+    ).not.toContain(label);
+  },
+);

@@ -27,6 +27,7 @@ import type {
 import type { AppProblem } from "@/shared/api/problem";
 import { runPath } from "@/shared/routes";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import { useWorkflowRecoveryText } from "@/features/workboard/use-workflow-recovery";
 import SafeSummary from "@/shared/ui/SafeSummary.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { runListSummary } from "@/shared/ui/run-summary";
@@ -244,6 +245,7 @@ useCursorInfiniteScroll({
   },
   rootMargin: "0px 0px 40px",
 });
+const recoveryText = useWorkflowRecoveryText();
 </script>
 
 <template>
@@ -381,7 +383,9 @@ useCursorInfiniteScroll({
               </span>
               <div class="home-attention__copy">
                 <h4>{{ serverMessage(gate.title) }}</h4>
-                <SafeSummary :content="gate.contextSummary" />
+                <SafeSummary
+                  :content="recoveryText(gate) ?? gate.contextSummary"
+                />
                 <p>
                   <span>{{
                     gate.scopeKind === "ORGANIZATION"

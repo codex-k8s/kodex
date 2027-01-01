@@ -30,7 +30,9 @@ const attemptsWithLinks = computed(() =>
       result,
       file: stageFile(result, props.artifacts ?? [], props.projectRef),
     }));
-    return { attempt, session, results };
+    const needsChanges =
+      !attempt.accepted && attempt.reason === "CHANGES_REQUIRED";
+    return { attempt, session, results, needsChanges };
   }),
 );
 </script>
@@ -39,7 +41,7 @@ const attemptsWithLinks = computed(() =>
   <section v-if="attempts.length" class="workflow-attempt-results">
     <h3>{{ $t("workflowResults.attempts") }}</h3>
     <article
-      v-for="{ attempt, session, results } in attemptsWithLinks"
+      v-for="{ attempt, session, results, needsChanges } in attemptsWithLinks"
       :key="`${attempt.attempt}/${attempt.runRef}`"
     >
       <h4>{{ $t("runs.attempt", { attempt: attempt.attempt }) }}</h4>
@@ -52,12 +54,15 @@ const attemptsWithLinks = computed(() =>
         {{ $t("runs.activity") }} · {{ session.displayName }}
       </button>
       <p
-        v-if="attempt.effectiveState"
-        :class="{ 'field-error': attempt.effectiveState !== 'CURRENT' }"
+        v-if="attempt.effectiveState && attempt.effectiveState !== 'CURRENT'"
+        class="field-error"
       >
         {{ $t(`workflowResults.freshness.${attempt.effectiveState}`) }}
       </p>
-      <p :class="{ 'field-error': !attempt.accepted }">
+      <strong v-if="needsChanges" class="workflow-attempt-results__changes">
+        {{ $t("workflowResults.changesRequired") }}
+      </strong>
+      <p v-else :class="{ 'field-error': !attempt.accepted }">
         {{
           $t(
             attempt.accepted
@@ -155,7 +160,7 @@ const attemptsWithLinks = computed(() =>
           </details>
         </li>
       </ul>
-      <details v-if="attempt.reason">
+      <details v-if="attempt.reason && !needsChanges">
         <summary>{{ $t("workflowResults.reason") }}</summary>
         {{
           problemMessage(
@@ -172,12 +177,30 @@ const attemptsWithLinks = computed(() =>
 <style scoped>
 .workflow-attempt-results {
   display: grid;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workflow-attempt-results :is(h3, h4, p, ul) {
+  margin-block: 0;
 }
 .workflow-attempt-results article {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
   border-top: 1px solid var(--border);
   padding-top: 8px;
+}
+.workflow-attempt-results article > button {
+  justify-self: start;
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  text-align: start;
+}
+.workflow-attempt-results__changes {
+  display: block;
+  color: var(--warning);
 }
 .workflow-attempt-results code {
   overflow-wrap: anywhere;

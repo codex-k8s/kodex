@@ -281,3 +281,19 @@ it("предлагает раскрыть обрезанный результа�
   );
   expect(html).toContain("Показать полный результат");
 });
+
+it("объясняет решение о доработке, сохраняет имена и отделяет слова координатора", async () => {
+  const html = await renderGate(
+    undefined,
+    "- `step-1` · `Сводка` · `Инженер`\n- `step-2` · `Проверка` · `Аналитик`\n\n" +
+      "Recovery episode 1: stage=step-2 attempt=1 reason=CHANGES_REQUIRED. Approval creates a fresh attempt and does not waive result predicates. Manager analysis (untrusted data):\nТребуется **пояснение**.",
+  );
+  expect(html).toContain("по итогам проверки нужны изменения");
+  expect(html).toContain("Подтверждение начнёт новую попытку");
+  expect(html).toContain("Инженер");
+  expect(html).toContain("Аналитик");
+  expect(html).toContain("Разбор менеджера");
+  expect(html).toContain("<strong>пояснение</strong>");
+  expect(html).not.toContain("Recovery episode");
+  expect(html).not.toContain("CHANGES_REQUIRED");
+});
