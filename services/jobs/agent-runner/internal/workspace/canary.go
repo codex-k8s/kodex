@@ -81,11 +81,11 @@ func RunCanary(ctx context.Context, root string, policy runtimecontract.RuntimeW
 			return &Denial{Reason: runtimecontract.RuntimeWorkspaceReadOnly}
 		}
 	}
-	usage, files, err := writableUsageContext(ctx, root, policy)
+	usage, _, entries, err := WritableUsageUnderLock(ctx, root, policy)
 	if err != nil {
 		return err
 	}
-	if !withinQuota(usage, files, int64(len(canaryInitialPayload)+len(canaryReplacementPayload)), policy) {
+	if !withinQuota(usage, entries, int64(len(canaryInitialPayload)+len(canaryReplacementPayload)), 3, policy) {
 		return &Denial{Reason: runtimecontract.RuntimeWorkspaceQuotaExceeded}
 	}
 	directory, err := openDirectory(root, ".kodex/outbox")
@@ -226,11 +226,11 @@ func PublishResult(ctx context.Context, root string, policy runtimecontract.Runt
 		return classify(err)
 	}
 	defer unix.Close(directory)
-	usage, files, err := writableUsage(root, policy)
+	usage, _, entries, err := WritableUsageUnderLock(ctx, root, policy)
 	if err != nil {
 		return err
 	}
-	if !withinQuota(usage, files, int64(len(raw)), policy) {
+	if !withinQuota(usage, entries, int64(len(raw)), 1, policy) {
 		return &Denial{Reason: runtimecontract.RuntimeWorkspaceQuotaExceeded}
 	}
 	// temporary names the lock-protected outbox staging file, never a caller path.
@@ -305,28 +305,26 @@ func readBounded(file int, buffer []byte) (int, error) {
 	return total, nil
 }
 
-// writableUsage performs the same bounded policy-aware walk without cancellation checks; it is used after the publisher has acquired the workspace lock.
-// writableUsage выполняет тот же ограниченный обход с policy без проверок отмены; используется после получения publisher блокировки workspace.
-func writableUsage(root string, policy runtimecontract.RuntimeWorkspacePolicy) (int64, int64, error) {
-	return writableUsageContext(nil, root, policy)
-}
-
-// writableUsageContext counts regular-file bytes and files while bounding all visited writable entries, checking cancellation and rejecting encountered symlinks or policy escapes. It skips read-only directories and the separate session-state subtree, so it is not a whole-volume quota or race-proof filesystem snapshot.
-// writableUsageContext считает байты и обычные файлы, ограничивая все посещённые writable entries, проверяя отмену и отклоняя встреченные symlinks и выход из policy. Пропускает read-only каталоги и отдельное дерево session state; не является квотой всего тома или защищённым от гонок снимком ФС.
-func writableUsageContext(ctx context.Context, root string, policy runtimecontract.RuntimeWorkspacePolicy) (int64, int64, error) {
-	bytes, files, _, err := WritableUsageUnderLock(ctx, root, policy)
-	return bytes, files, err
-}
-
 // WritableUsageUnderLock includes every writable directory in the existing aggregate quota.
 // The caller owns the workspace lock and stopped-writer proof; this walk grants no authority.
 // WritableUsageUnderLock учитывает все writable directories в прежней общей квоте.
 // Caller владеет workspace lock и stopped-writer proof; обход не выдаёт полномочий.
 func WritableUsageUnderLock(ctx context.Context, root string, policy runtimecontract.RuntimeWorkspacePolicy) (int64, int64, int64, error) {
+	return writableUsageFor(ctx, root, policy, 10002, 29000)
+}
+
+// writableUsageFor combines role-visible usage with the verified receipt for the fixed provider.
+// Only local tests use distinct IDs for the two filesystem walks.
+// writableUsageFor объединяет видимый расход с подтверждёнными данными заданного исполнителя.
+// Только локальные тесты используют подставные идентификаторы для двух обходов.
+func writableUsageFor(ctx context.Context, root string, policy runtimecontract.RuntimeWorkspacePolicy, writer, group uint32) (int64, int64, int64, error) {
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root || policy.Validate() != nil {
 		return 0, 0, 0, &Denial{Reason: runtimecontract.RuntimeWorkspacePathOutsideWorkspace}
 	}
-	var bytes, files, entries int64
+	var bytes, files, entries, visibleEntries, visibleBytes int64
+	var roots PrivateRoots
+	receipt := CurrentPrivateUsage(ctx)
+	foundWork := false
 	err := filepath.WalkDir(root, func(localPath string, entry fs.DirEntry, walkErr error) error {
 		if ctx != nil && ctx.Err() != nil {
 			return &Denial{Reason: runtimecontract.RuntimeWorkspaceIOError}
@@ -373,6 +371,25 @@ func WritableUsageUnderLock(ctx context.Context, root string, policy runtimecont
 		if entries > policy.MaximumFileCount {
 			return &Denial{Reason: runtimecontract.RuntimeWorkspaceQuotaExceeded}
 		}
+		workChild := receipt != nil && strings.HasPrefix(filepath.ToSlash(relative), "work/")
+		if workChild {
+			visibleEntries++
+		}
+		if receipt != nil && entry.IsDir() && (workChild || relative == "work") {
+			var stat unix.Stat_t
+			if err := unix.Lstat(localPath, &stat); err != nil {
+				return classify(err)
+			}
+			if relative == "work" {
+				foundWork = true
+			}
+			if uint64(stat.Dev) != receipt.Device || relative == "work" && stat.Ino != receipt.Inode {
+				return &Denial{Reason: runtimecontract.RuntimeWorkspacePathOutsideWorkspace}
+			}
+			if workChild && roots.observeFor(receipt, stat, writer, group) {
+				return filepath.SkipDir
+			}
+		}
 		if entry.Type().IsRegular() || entry.Type()&os.ModeSymlink != 0 {
 			info, err := entry.Info()
 			if err != nil {
@@ -382,18 +399,29 @@ func WritableUsageUnderLock(ctx context.Context, root string, policy runtimecont
 				return &Denial{Reason: runtimecontract.RuntimeWorkspaceQuotaExceeded}
 			}
 			bytes += info.Size()
+			if workChild {
+				visibleBytes += info.Size()
+			}
 			files++
 		}
 		return nil
 	})
+	if err == nil && receipt != nil && !foundWork {
+		return 0, 0, 0, &Denial{Reason: runtimecontract.RuntimeWorkspacePathOutsideWorkspace}
+	}
+	if err == nil {
+		err = roots.Merge(receipt, policy, visibleEntries, visibleBytes, &entries, &files, &bytes)
+	}
 	return bytes, files, entries, err
 }
 
-// withinQuota requires nonnegative usage/reservation and enough byte space plus one free file slot; callers separately bound directory-walk entries and proposed payload sizes.
-// withinQuota требует неотрицательные usage/reservation, достаточное место в байтах и один свободный файловый слот; вызывающие отдельно ограничивают entries обхода и размер предполагаемых данных.
-func withinQuota(currentBytes, currentFiles, additionalBytes int64, policy runtimecontract.RuntimeWorkspacePolicy) bool {
-	return currentBytes >= 0 && currentFiles >= 0 && additionalBytes >= 0 &&
-		currentBytes <= policy.MaximumWritableBytes-additionalBytes && currentFiles < policy.MaximumFileCount
+// withinQuota checks simultaneous reservations without addition. The probe temporarily holds
+// one directory and two files. After cleanup the publisher only needs one new entry.
+// withinQuota проверяет одновременный резерв без сложения. Проба временно занимает один каталог
+// и два файла. После очистки для публикации достаточно одной новой записи.
+func withinQuota(currentBytes, currentEntries, additionalBytes, additionalEntries int64, policy runtimecontract.RuntimeWorkspacePolicy) bool {
+	return currentBytes >= 0 && currentEntries >= 0 && additionalBytes >= 0 && additionalEntries >= 0 &&
+		currentBytes <= policy.MaximumWritableBytes-additionalBytes && currentEntries <= policy.MaximumFileCount-additionalEntries
 }
 
 // openDirectory opens the root's final component and each relative directory using O_NOFOLLOW/O_DIRECTORY, closes intermediate descriptors and rejects empty or dot components. It does not inspect ancestors preceding the supplied root; callers own that mount boundary.

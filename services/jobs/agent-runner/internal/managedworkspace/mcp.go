@@ -81,9 +81,14 @@ func NewHandler(input runtimecontract.RunnerInput, owner OwnerCall, execute Exec
 		(runtimecontract.RuntimeWebDownloadAvailable(input) && openWebFile == nil) {
 		return nil, errFiles
 	}
+	store := &fileStore{input: input, root: input.WorkspaceRoot, runnerUID: 10001, writerUID: 10002, group: 29000}
+	if input.WorkspaceStorage != nil && runtimecontract.RuntimeWorkspaceExecutorAvailable(input) {
+		store.meter = &UsageMeter{}
+		execute = store.meter.measured(input, execute)
+	}
 	return &Handler{
 		logger: logger,
-		store:  &fileStore{input: input, root: input.WorkspaceRoot, runnerUID: 10001, writerUID: 10002, group: 29000},
+		store:  store,
 		owner:  owner, execute: execute, openWebFile: openWebFile, transfer: transfer, record: record, gate: make(chan struct{}, 1),
 	}, nil
 }
@@ -470,6 +475,10 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 		if !slices.Contains([]string{"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED"}, commandResult.Status) {
 			handler.closed.Store(true)
 			return nil, errCommandUnknown
+		}
+		if err := handler.store.checkCommandUsage(ctx); err != nil {
+			handler.closed.Store(true)
+			return nil, err
 		}
 		result = commandResult
 	case runtimecontract.WorkspaceToolGit:

@@ -273,7 +273,7 @@ func TestWorkspaceDenialsAreExactAndDoNotContainPaths(t *testing.T) {
 			t.Fatalf("escape path %q reason=%q", escaped, reason)
 		}
 	}
-	if withinQuota(policy.MaximumWritableBytes, 0, 1, policy) || withinQuota(0, policy.MaximumFileCount, 1, policy) {
+	if withinQuota(policy.MaximumWritableBytes, 0, 1, 1, policy) || withinQuota(0, policy.MaximumFileCount, 1, 1, policy) {
 		t.Fatal("quota overflow accepted")
 	}
 	for cause, reason := range map[error]string{syscall.EROFS: runtimecontract.RuntimeWorkspaceReadOnly, syscall.ENOSPC: runtimecontract.RuntimeWorkspaceQuotaExceeded, syscall.ELOOP: runtimecontract.RuntimeWorkspacePathOutsideWorkspace, errors.New("io"): runtimecontract.RuntimeWorkspaceIOError} {
@@ -318,5 +318,59 @@ func TestWritableUsageStopsAtDirectoryAndByteBudgets(t *testing.T) {
 	}
 	if _, _, err := writableUsage(root, testPolicy()); DenialReason(err) != runtimecontract.RuntimeWorkspaceQuotaExceeded {
 		t.Fatalf("byte budget error = %v", err)
+	}
+}
+
+// writableUsage exposes the legacy file-only count in fixtures while the live writer reserves all entries.
+// writableUsage возвращает прежнее число файлов в тестах, а рабочая запись резервирует все записи дерева.
+func writableUsage(root string, policy runtimecontract.RuntimeWorkspacePolicy) (int64, int64, error) {
+	bytes, files, _, err := WritableUsageUnderLock(nil, root, policy)
+	return bytes, files, err
+}
+
+// TestWorkspaceTemporarySlotBoundaries verifies the simultaneous peak and actual release
+// between the canary and result publication at the exact limit and one slot short.
+// TestWorkspaceTemporarySlotBoundaries проверяет пик расхода и фактическую очистку между пробой
+// и публикацией при точном лимите и нехватке одной записи.
+func TestWorkspaceTemporarySlotBoundaries(t *testing.T) {
+	root := t.TempDir()
+	outbox := filepath.Join(root, ".kodex/outbox")
+	if err := os.MkdirAll(outbox, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	policy := func(slots int64) runtimecontract.RuntimeWorkspacePolicy {
+		result, err := runtimecontract.RuntimeWorkspacePolicyWithLimits(&runtimecontract.RuntimeWorkspaceLimits{MaxBytes: 4096, MaxFiles: slots})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if err := RunCanary(t.Context(), root, policy(5)); DenialReason(err) != runtimecontract.RuntimeWorkspaceQuotaExceeded {
+		t.Fatal("probe passed without its last slot")
+	}
+	for range 2 {
+		if err := RunCanary(t.Context(), root, policy(6)); err != nil {
+			t.Fatal(err)
+		}
+		if files, err := os.ReadDir(outbox); err != nil || len(files) != 0 {
+			t.Fatal("probe retained a temporary entry")
+		}
+	}
+	provenance := ResultProvenance{Schema: "kodex.workspace-write-result.v1", RuntimeRevisionRef: "rrev_abcdefgh",
+		RuntimeRevisionVersion: 1, RuntimeRevisionDigest: strings.Repeat("a", 64), Attempt: 1, ExecutionBindingDigest: strings.Repeat("b", 64)}
+	if err := PublishResult(t.Context(), root, policy(3), provenance); DenialReason(err) != runtimecontract.RuntimeWorkspaceQuotaExceeded {
+		t.Fatal("publication passed without a slot")
+	}
+	if err := PublishResult(t.Context(), root, policy(4), provenance); err != nil {
+		t.Fatal("freed slots not reused", err)
+	}
+	if err := PublishResult(t.Context(), root, policy(4), provenance); DenialReason(err) != runtimecontract.RuntimeWorkspaceQuotaExceeded {
+		t.Fatal("existing result not charged during replacement")
+	}
+	if err := PublishResult(t.Context(), root, policy(5), provenance); err != nil {
+		t.Fatal(err)
+	}
+	if files, err := os.ReadDir(outbox); err != nil || len(files) != 1 || files[0].Name() != "workspace-write-result.json" {
+		t.Fatal("result cleanup failed")
 	}
 }

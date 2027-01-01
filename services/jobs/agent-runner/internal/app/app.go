@@ -114,7 +114,11 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 		return prepareBoundWorkspace(lifecycleContext, input)
 	}
 	if mode == workspaceCanaryMode {
-		return writeCanaryResult(os.Stdout, os.Stderr, runWorkspaceCanary(lifecycleContext, input))
+		usage, err := workspacepolicy.CanaryUsage(os.Stdin, input)
+		if err == nil {
+			err = runWorkspaceCanary(workspacepolicy.WithPrivateUsage(lifecycleContext, usage), input)
+		}
+		return writeCanaryResult(os.Stdout, os.Stderr, err)
 	}
 	if mode == "runtime-provider-credential-relay" {
 		return credentialrelay.Serve(lifecycleContext, input)
@@ -132,7 +136,11 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 		if err != nil {
 			return runtimecontract.InitializationError("CONTEXT_SNAPSHOT", "INPUT_INVALID", err)
 		}
-		if err := materializeWorkspace(lifecycleContext, input); err != nil {
+		usage, err := workspacepolicy.RestoredUsage(input)
+		if err != nil {
+			return runtimecontract.InitializationError("WORKSPACE_LAYOUT", initializationFilesystemReason(err), err)
+		}
+		if err := materializeWorkspace(workspacepolicy.WithPrivateUsage(lifecycleContext, usage), input); err != nil {
 			return runtimecontract.InitializationError("WORKSPACE_LAYOUT", initializationFilesystemReason(err), err)
 		}
 		if input.Mode == runtimecontract.RunnerModeWarm {
@@ -180,7 +188,16 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 	logger := telemetry.Logger(os.Stderr)
 	state := &health{input: input}
 	state.live.Store(true)
-	workspaceReady, stopWorkspaceMonitor := startWorkspaceMonitor(lifecycleContext, state, checkWorkspaceProcess)
+	var active atomic.Pointer[managedworkspace.UsageMeter]
+	workspaceReady, stopWorkspaceMonitor := startWorkspaceMonitor(lifecycleContext, state, func(ctx context.Context) error {
+		meter := active.Load()
+		usage := meter.Current()
+		err := checkWorkspaceProcess(workspacepolicy.WithPrivateUsage(ctx, usage))
+		if err == nil && (active.Load() != meter || meter.Current() != usage) {
+			return &workspacepolicy.Denial{Reason: runtimecontract.RuntimeWorkspaceIOError}
+		}
+		return err
+	})
 	defer stopWorkspaceMonitor()
 	server, serverErrors := startHealthServer(lifecycleContext, state)
 	defer func() {
@@ -196,7 +213,7 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 	defer client.Close()
 	runtime := turnRuntime{prepare: prepareRuntimeTurn, execute: func(ctx context.Context, input model.Input, prompt []byte, proxy turnMCPProxy, activity func(runtimecontract.RuntimeActivity) error) (codex.Result, error) {
 		return codex.ExecuteViaBroker(ctx, input, prompt, proxy.SocketPath(), proxy.LocalBearerToken(), activity, deliveryOwner{client, proxy})
-	}, checkWorkspace: checkWorkspaceProcess,
+	}, checkWorkspace: checkWorkspaceProcess, active: &active,
 		workspaceFailure: recordWorkspaceQuiescenceFailure, logger: logger}
 	if mode == "runtime-session" {
 		resultErr = runTurn(lifecycleContext, input, client, workspaceReady, runtime)
@@ -259,6 +276,7 @@ type turnMCPProxy interface {
 // preparedTurn owns the effective snapshot/deadline context, MCP proxy and combined cancellation for one turn; runTurn releases the proxy before cancelling that prepared context.
 // preparedTurn владеет действующим snapshot/deadline context, MCP proxy и объединённой отменой одного хода; runTurn освобождает прокси до отмены подготовленного контекста.
 type preparedTurn struct {
+	meter  *managedworkspace.UsageMeter
 	ctx    context.Context
 	proxy  turnMCPProxy
 	cancel context.CancelFunc
@@ -267,6 +285,7 @@ type preparedTurn struct {
 // turnRuntime injects preparation, broker execution, workspace probing, failure recording and logging. Tests substitute these seams without spawning an actual provider.
 // turnRuntime передаёт подготовку, broker, workspace probe, запись отказа и logging. Тесты заменяют эти зависимости без настоящего провайдера.
 type turnRuntime struct {
+	active           *atomic.Pointer[managedworkspace.UsageMeter]
 	prepare          func(context.Context, model.Input, *callback.Client, *slog.Logger) (preparedTurn, string, error)
 	execute          func(context.Context, model.Input, []byte, turnMCPProxy, func(runtimecontract.RuntimeActivity) error) (codex.Result, error)
 	checkWorkspace   func(context.Context) error
@@ -297,7 +316,12 @@ func prepareRuntimeTurn(ctx context.Context, input model.Input, client *callback
 	if model.TurnTimedOut(ctx, input) {
 		return preparedTurn{}, "RUNTIME_TIMEOUT", atPreparationStage("turn_deadline", ctx.Err())
 	}
-	if err := materializeWorkspace(ctx, input); err != nil {
+	restore := input.WorkspaceStorage != nil && input.WorkspaceStorage.Source != nil && runtimecontract.RuntimeWorkspaceExecutorAvailable(input)
+	if !restore {
+		if err := materializeWorkspace(ctx, input); err != nil {
+			return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", atPreparationStage("workspace_materialize", err)
+		}
+	} else if err := validateMaterializedInstructions(input); err != nil {
 		return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", atPreparationStage("workspace_materialize", err)
 	}
 	if err := verifyInputArtifacts(input); err != nil {
@@ -306,14 +330,36 @@ func prepareRuntimeTurn(ctx context.Context, input model.Input, client *callback
 	if err := codex.ValidateRuntimeProfile(input); err != nil {
 		return preparedTurn{}, runtimeExecutionFailureCode(err), atPreparationStage("runtime_profile", err)
 	}
-	if err := resetWorkspaceDirectory(ctx, input.WorkspaceRoot, ".kodex/outbox"); err != nil {
-		return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", atPreparationStage("outbox_reset", err)
+	reset := func() error { return resetWorkspaceDirectory(ctx, input.WorkspaceRoot, ".kodex/outbox") }
+	if !restore {
+		if err := reset(); err != nil {
+			return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", atPreparationStage("outbox_reset", err)
+		}
 	}
 	mcpProxy, err := readiness.StartMCPProxy(ctx, input, client.Token(), runtimecontract.RuntimeMCPToolNames(input), logger)
 	if err != nil {
 		return preparedTurn{}, "RUNTIME_MCP_UNAVAILABLE", atPreparationStage("mcp_start", err)
 	}
-	return preparedTurn{ctx: ctx, proxy: mcpProxy, cancel: cancelContext}, "", nil
+	meter := mcpProxy.WorkspaceMeter()
+	if restore {
+		defer func() {
+			if resultErr != nil {
+				shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				defer cancel()
+				_ = mcpProxy.Close(shutdown)
+			}
+		}()
+		if meter.Current() == nil {
+			return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", atPreparationStage("workspace_materialize", &workspacepolicy.Denial{Reason: runtimecontract.RuntimeWorkspaceIOError})
+		}
+		if err := materializeWorkspace(workspacepolicy.WithPrivateUsage(ctx, meter.Current()), input); err != nil {
+			return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", atPreparationStage("workspace_materialize", err)
+		}
+		if err := reset(); err != nil {
+			return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", atPreparationStage("outbox_reset", err)
+		}
+	}
+	return preparedTurn{ctx: ctx, proxy: mcpProxy, cancel: cancelContext, meter: meter}, "", nil
 }
 
 // runTurn prepares once, reports readiness/progress, builds the prompt and executes the broker once while validating and delivering typed activity. It preserves measured usage on execution/deadline/activity failures and independently closes the proxy; a nil return means callback delivery succeeded, not necessarily that the model task succeeded.
@@ -354,6 +400,9 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 			runtime.logger.With(errorclass.Cause(closeErr)).WarnContext(shutdown, "runtime proxy shutdown failed")
 		}
 	}()
+	if runtime.active != nil {
+		runtime.active.Store(prepared.meter)
+	}
 	if workingPathReady != nil {
 		workingPathReady()
 	}
@@ -435,7 +484,7 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 		}
 		return completeMeasuredFailure(ctx, input, client, result, code)
 	}
-	return completeExecutedTurn(ctx, input, client, result, runtime.checkWorkspace, runtime.logger)
+	return completeExecutedTurn(workspacepolicy.WithPrivateUsage(ctx, prepared.meter.Current()), input, client, result, runtime.checkWorkspace, runtime.logger)
 }
 
 // completionUsage preserves counters and the parser's closed quality in every executed callback.

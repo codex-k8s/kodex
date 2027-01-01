@@ -40,6 +40,7 @@ var errFiles = errors.New("managed workspace file operation denied")
 // fileStore хранит immutable input и доверенные filesystem identities. Секретов, исполнения команд
 // и самостоятельной авторизации нет; caller обязан сериализовать допущенные операции.
 type fileStore struct {
+	meter                       *UsageMeter
 	input                       runtimecontract.RunnerInput
 	root                        string
 	runnerUID, writerUID, group uint32
@@ -303,6 +304,14 @@ func (store *fileStore) parent(base int, relative string, remaining int64) (*os.
 // usage учитывает каждый regular file и каталог рекурсивно, отклоняет небезопасные записи и
 // ограничивает перечисление оставшейся квотой. Читает лишь metadata без следования ссылкам.
 func (store *fileStore) usage(ctx context.Context, fd int, files, bytes *int64, staged *outboxUsage, topLevel bool) error {
+	return store.measureUsage(ctx, fd, files, bytes, staged, topLevel, nil, nil)
+}
+
+// measureUsage skips a verified boundary only for the full work walk. Narrower checks and
+// staging still require direct access to every requested directory.
+// measureUsage допускает проверенную границу только при полном обходе work. Для частичных
+// проверок и выдачи по-прежнему нужен прямой доступ ко всем запрошенным каталогам.
+func (store *fileStore) measureUsage(ctx context.Context, fd int, files, bytes *int64, staged *outboxUsage, topLevel bool, roots *workspacefs.PrivateRoots, receipt *workspacefs.PrivateUsage) error {
 	if ctx.Err() != nil || *files >= store.input.WorkspacePolicy.MaximumFileCount {
 		return errFiles
 	}
@@ -324,11 +333,18 @@ func (store *fileStore) usage(ctx context.Context, fd int, files, bytes *int64, 
 		}
 		switch info.Mode & unix.S_IFMT {
 		case unix.S_IFDIR:
+			if roots.Observe(receipt, info) {
+				if *files >= store.input.WorkspacePolicy.MaximumFileCount {
+					return errFiles
+				}
+				*files++
+				continue
+			}
 			child, e := store.openDirectory(fd, entry.Name())
 			if e != nil {
 				return e
 			}
-			e = store.usage(ctx, child, files, bytes, staged, false)
+			e = store.measureUsage(ctx, child, files, bytes, staged, false, roots, receipt)
 			unix.Close(child)
 			if e != nil {
 				return e
@@ -575,7 +591,15 @@ func (store *fileStore) workspaceUsage(ctx context.Context, root int, staged *ou
 		if name == "outbox" {
 			results = staged
 		}
-		err = store.usage(ctx, int(directory.Fd()), &files, &bytes, results, true)
+		if receipt := store.meter.Current(); name == "work" && receipt != nil {
+			var roots workspacefs.PrivateRoots
+			err = store.measureUsage(ctx, int(directory.Fd()), &files, &bytes, nil, true, &roots, receipt)
+			if err == nil && (store.meter.Current() != receipt || roots.Merge(receipt, store.input.WorkspacePolicy, 0, 0, &files, nil, &bytes) != nil) {
+				err = errFiles
+			}
+		} else {
+			err = store.usage(ctx, int(directory.Fd()), &files, &bytes, results, true)
+		}
 		directory.Close()
 		if err != nil {
 			return 0, 0, err

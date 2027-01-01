@@ -61,3 +61,12 @@ func (proxy *MCPProxy) PrepareSessionDelivery(ctx context.Context, intent runtim
 	}
 	return proxy.workspace.PrepareSessionDelivery(ctx, intent, proxy.files.AuthorizeSessionDelivery, proxy.files.OpenDeliveryArtifact)
 }
+
+// WorkspaceMeter gives the trusted role monitor only the immutable current quota receipt.
+// WorkspaceMeter передаёт доверенному монитору роли только текущее неизменяемое подтверждение расхода.
+func (proxy *MCPProxy) WorkspaceMeter() *managedworkspace.UsageMeter {
+	if proxy == nil {
+		return nil
+	}
+	return proxy.workspace.UsageMeter()
+}

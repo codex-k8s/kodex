@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth"
+	"golang.org/x/sys/unix"
 )
 
 // ExecutorClient owns one fixed local UDS transport. It has no endpoint parameter, ambient proxy,
@@ -53,6 +54,10 @@ func dialExecutor(parent context.Context, socket string) (net.Conn, error) {
 	for {
 		connection, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 		if err == nil {
+			if socket == ExecutorSocket && !verifiedExecutorPeer(connection, 10002, 29000) {
+				connection.Close()
+				return nil, errCommandConnect
+			}
 			return connection, nil
 		}
 		if !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ECONNREFUSED) {
@@ -102,9 +107,29 @@ func (client *ExecutorClient) Call(ctx context.Context, value ExecutorRequest) (
 		return CommandResult{}, errExecutor
 	}
 	result.CommandResult.streams = result.Streams
+	result.CommandResult.usage = result.Usage
 	return result.CommandResult, nil
 }
 
 // Close releases idle local connections after the owner has obtained explicit quiescence.
 // Close освобождает idle local connections после явного подтверждения owner quiescence.
 func (client *ExecutorClient) Close() { client.transport.CloseIdleConnections() }
+
+// verifiedExecutorPeer binds the private measurement channel to kernel-reported credentials.
+// verifiedExecutorPeer связывает канал внутреннего учёта с подтверждёнными ядром UID и GID.
+func verifiedExecutorPeer(connection net.Conn, uid, gid uint32) bool {
+	socket, ok := connection.(*net.UnixConn)
+	if !ok {
+		return false
+	}
+	raw, err := socket.SyscallConn()
+	if err != nil {
+		return false
+	}
+	verified := false
+	err = raw.Control(func(fd uintptr) {
+		credentials, e := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+		verified = e == nil && credentials.Uid == uid && credentials.Gid == gid
+	})
+	return verified && err == nil
+}

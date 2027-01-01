@@ -22,6 +22,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/security"
+	workspacefs "github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/workspace"
 	"golang.org/x/sys/unix"
 )
 
@@ -73,6 +74,7 @@ type ExecutorRequest struct {
 // CommandResult различает observed exit, timeout и unknown outcome. Успех внешнего CI не
 // подразумевается; transport/process uncertainty никогда не вызывает автоматический повтор.
 type CommandResult struct {
+	usage     *workspacefs.PrivateUsage
 	streams   *commandStreams
 	Status    string `json:"status"`
 	ExitCode  int    `json:"exit_code"`
@@ -91,7 +93,8 @@ type commandStreams struct {
 // executorResponse передаёт границы потоков только по локальному сокету, сохраняя прежний ответ MCP.
 type executorResponse struct {
 	CommandResult
-	Streams *commandStreams `json:"streams,omitempty"`
+	Streams *commandStreams           `json:"streams,omitempty"`
+	Usage   *workspacefs.PrivateUsage `json:"usage,omitempty"`
 }
 
 // stderrWriter labels child diagnostics before the shared capture lock is taken.
@@ -140,6 +143,7 @@ func (output *cappedOutput) writeStream(value []byte, diagnostic bool) (int, err
 // commandExecutor сериализует команды и владеет одной immutable initialization. Production
 // instance — PID 1 собственного container PID namespace без credential mounts.
 type commandExecutor struct {
+	measure             func(context.Context, string) *workspacefs.PrivateUsage
 	commandLimitSeconds int
 	mu                  sync.Mutex
 	lifecycle           context.Context
@@ -233,7 +237,7 @@ func ServeExecutor(ctx context.Context) error {
 	if os.Chmod(ExecutorSocket, 0o660) != nil {
 		return errExecutor
 	}
-	executor := &commandExecutor{lifecycle: ctx, cleanup: reapExecutorChildren, probe: probeExecutorSandbox}
+	executor := &commandExecutor{lifecycle: ctx, cleanup: reapExecutorChildren, probe: probeExecutorSandbox, measure: workspacefs.MeasurePrivateUsage}
 	return serveExecutor(ctx, listener, executor, time.Duration(runtimecontract.WorkspaceExecutorDrainSeconds)*time.Second)
 }
 
@@ -279,7 +283,7 @@ func executorHTTPHandler(lifecycle context.Context, executor *commandExecutor, a
 		if r.Context().Err() != nil {
 			return
 		}
-		body, err := json.Marshal(executorResponse{CommandResult: result, Streams: result.streams})
+		body, err := json.Marshal(executorResponse{CommandResult: result, Streams: result.streams, Usage: result.usage})
 		if err != nil {
 			return
 		}
@@ -412,9 +416,14 @@ func (listener *executorPeerListener) Accept() (net.Conn, error) {
 // after quiescence. RUN is serialized; a cleanup failure permanently closes this instance.
 // handle закрепляет один role-selected список команд и запрещает unknown actions, rebinding и
 // работу после quiescence. RUN сериализован; cleanup failure навсегда закрывает instance.
-func (executor *commandExecutor) handle(ctx context.Context, request ExecutorRequest) (CommandResult, error) {
+func (executor *commandExecutor) handle(ctx context.Context, request ExecutorRequest) (result CommandResult, resultErr error) {
 	executor.mu.Lock()
 	defer executor.mu.Unlock()
+	defer func() {
+		if resultErr == nil && executor.measure != nil {
+			result.usage = executor.measure(ctx, request.Binding)
+		}
+	}()
 	if executor.closed || len(request.Binding) != 64 ||
 		(request.Action != "QUIESCE" && executor.lifecycle != nil && executor.lifecycle.Err() != nil) {
 		return CommandResult{}, errExecutor

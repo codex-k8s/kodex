@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -102,6 +103,13 @@ func checkWorkspaceProcess(ctx context.Context) error {
 	command := exec.CommandContext(ctx, "/usr/local/bin/kodex-agent-runner", workspaceCanaryMode)
 	// Helper не получает credentials из окружения и не открывает сетевые клиенты.
 	command.Env = []string{"LANG=C"}
+	raw, err := workspacepolicy.CurrentPrivateUsage(ctx).CanaryInput()
+	if err != nil {
+		return &workspacepolicy.Denial{Reason: runtimecontract.RuntimeWorkspaceIOError}
+	}
+	if len(raw) != 0 {
+		command.Stdin = bytes.NewReader(raw)
+	}
 	return runCanaryCommand(ctx, command)
 }
 

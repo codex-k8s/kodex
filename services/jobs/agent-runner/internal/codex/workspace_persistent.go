@@ -33,6 +33,11 @@ type persistentInput struct {
 // preparePersistentWorkingTree сохраняет исходники, изменённые копии и существующий справочник.
 // Оригиналы проверяются и при существующей копии; unsafe entry даёт отказ без удаления работы.
 func preparePersistentWorkingTree(ctx context.Context, input model.Input, root *os.Root, directory *os.File, sourceUID uint32) error {
+	receipt, err := workspacepolicy.RestoredUsage(input)
+	if err != nil {
+		return errWorkingDirectory
+	}
+	ctx = workspacepolicy.WithPrivateUsage(ctx, receipt)
 	workFD := int(directory.Fd())
 	var workInfo unix.Stat_t
 	if input.WorkspaceStorage.ValidateForInput(input) != nil ||
@@ -230,6 +235,10 @@ func validatePersistentTree(ctx context.Context, parent, workFD int, relative st
 		}
 		name := filepath.ToSlash(filepath.Join(relative, entry.Name()))
 		if info.Mode&unix.S_IFMT == unix.S_IFDIR {
+			if workspacepolicy.CurrentPrivateUsage(ctx) != nil && workspacepolicy.PrivateDirectory(info) {
+				usage.entries++
+				continue
+			}
 			child, err := openWorkspaceAccessDirectory(fd, entry.Name())
 			if err != nil {
 				return errWorkingDirectory
