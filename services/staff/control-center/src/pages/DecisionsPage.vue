@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { supportViewRef } from "@/shared/api/support-context";
+import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import { hasStageResult } from "@/features/workboard/stage-result";
 import DecisionStageResult from "@/features/workboard/components/DecisionStageResult.vue";
 import ChatTextReview from "@/features/workboard/components/ChatTextReview.vue";
@@ -49,6 +50,11 @@ import {
   integrationEffectPreview,
 } from "@/features/workboard/integration-effect-preview";
 import { useGateCatalog } from "@/features/workboard/gate-catalog";
+import {
+  applyReworkRestriction,
+  needsManualRepair,
+  sameOpenGate,
+} from "@/features/workboard/gate-refresh";
 import { useGateProjects } from "@/features/workboard/gate-projects";
 import GateProjectFilter from "@/features/workboard/components/GateProjectFilter.vue";
 import {
@@ -189,7 +195,8 @@ useCursorInfiniteScroll({
 });
 const selectedRef = ref(preferredGateRef);
 const comments = ref<Record<string, string>>({});
-const decisionDrafts = ref<Record<string, DecisionAction>>({});
+// null означает, что нужен новый явный выбор человека.
+const decisionDrafts = ref<Record<string, DecisionAction | null>>({});
 const validationMessages = ref<Record<string, string>>({});
 const attachmentStates = ref<Record<string, AttachmentComposerState>>({});
 const selectedAttachmentComposer = ref<AttachmentComposerHandle>();
@@ -232,12 +239,15 @@ async function loadAddressedGate(): Promise<void> {
   addressedGateController?.abort();
   if (!preferredGateRef) return;
   const reference = preferredGateRef;
+  const owner = ownerRequestSignal();
+  const previous = platform.gates[reference];
+  const couldResolve = previous?.nextActions.includes("RESOLVE_GATE");
   const controller = new AbortController();
   addressedGateController = controller;
   addressedGateLoading.value = true;
   addressedGateProblem.value = undefined;
   try {
-    const gate = await readAddressedGate(
+    const response = await readAddressedGate(
       reference,
       projectFilter.value || undefined,
       controller.signal,
@@ -245,20 +255,30 @@ async function loadAddressedGate(): Promise<void> {
     );
     if (
       controller.signal.aborted ||
+      owner.aborted ||
       !pageMounted ||
       reference !== preferredGateRef
     )
       return;
-    const current = platform.gates[gate.ref];
-    if (current && current.version > gate.version)
+    const current = platform.gates[reference];
+    // Удаление и отзыв во время запроса имеют приоритет над прежним ответом.
+    if (
+      (previous && !current) ||
+      (current &&
+        (current.version > response.version ||
+          ((couldResolve || current !== previous) &&
+            !current.nextActions.includes("RESOLVE_GATE") &&
+            response.nextActions.includes("RESOLVE_GATE"))))
+    )
       throw new Error("Owner gate readback is outdated");
+    const gate = addressedProjection(response);
     view.value = gate.state === "OPEN" ? "PENDING" : "HISTORY";
     platform.gates[gate.ref] = gate;
     addressedGate.value = gate;
     selectedRef.value = gate.ref;
     preferredGateRef = "";
   } catch (error) {
-    if (!controller.signal.aborted && pageMounted) {
+    if (!controller.signal.aborted && !owner.aborted && pageMounted) {
       addressedGateProblem.value = asProblem(error);
       selectedRef.value = "";
       addressedGate.value = undefined;
@@ -289,9 +309,17 @@ function selectView(value: "PENDING" | "HISTORY"): void {
   view.value = value;
 }
 
+function addressedProjection(gate: OwnerGate): OwnerGate {
+  return applyReworkRestriction(
+    applyReworkRestriction(gate, platform.gates[gate.ref]),
+    catalog.items.value.find((item) => item.ref === gate.ref),
+  );
+}
 const inbox = computed(() =>
   decisionInbox(
-    catalog.items.value,
+    catalog.items.value.map((gate) =>
+      applyReworkRestriction(gate, platform.gates[gate.ref]),
+    ),
     decisionProjects.value,
     projectFilter.value || undefined,
     new Date(),
@@ -341,7 +369,7 @@ const groups = computed(() => {
 });
 const selected = computed(() => {
   if (addressedGate.value && addressedGate.value.ref === selectedRef.value) {
-    const gate = addressedGate.value;
+    const gate = addressedProjection(addressedGate.value);
     return gate.state === "OPEN"
       ? decisionInbox(
           [gate],
@@ -371,11 +399,6 @@ const selectedRecovery = computed(() =>
     ? workflowRecoveryQuestion(selected.value.gate)
     : undefined,
 );
-const selectedActions = computed(() =>
-  selected.value
-    ? decisionActionLayout(selected.value.gate)
-    : { primary: undefined, secondary: [] },
-);
 const selectedIntegrationEffect = computed(() => {
   const intent = selected.value?.gate.integrationIntent;
   return intent ? integrationEffectPreview(intent) : undefined;
@@ -384,11 +407,12 @@ const selectedApprovalAllowed = computed(() =>
   canApproveIntegrationPreview(selected.value?.gate.integrationIntent),
 );
 const selectedDecision = computed(() => {
-  if (!selected.value) return undefined;
-  return (
-    decisionDrafts.value[selected.value.gate.ref] ??
-    selectedActions.value.primary
-  );
+  const gate = selected.value?.gate;
+  if (!gate) return undefined;
+  const decision = decisionDrafts.value[gate.ref];
+  return decision && gate.allowedDecisions.includes(decision)
+    ? decision
+    : undefined;
 });
 const selectedAuditEvents = computed(() => {
   if (!selected.value) return [];
@@ -643,6 +667,7 @@ function decisionConsequence(
 }
 
 function decisionCommentLabel(decision?: DecisionAction): string {
+  if (!decision) return t("decisions.comment");
   if (decision === "REQUEST_CHANGES") return t("decisions.changesComment");
   if (decision === "REJECT") return t("decisions.rejectComment");
   if (decision === "CANCEL") return t("decisions.cancelComment");
@@ -688,11 +713,32 @@ async function chooseIntegrationDecision(
   if (decision === "REJECT")
     decisionResponse.value?.querySelector("textarea")?.focus();
 }
+function currentDecision(gate: OwnerGate, decision: DecisionAction): boolean {
+  const current = selected.value;
+  if (
+    supportReadOnly ||
+    supportViewRef() ||
+    platform.bootstrap?.supportViewRef ||
+    !current?.canResolve ||
+    !sameOpenGate(gate, current.gate) ||
+    selectedDecision.value !== decision ||
+    !reviewReady(current.gate) ||
+    !current.gate.allowedDecisions.includes(decision)
+  )
+    return false;
+  const live = platform.gates[gate.ref];
+  return (
+    !live ||
+    (sameOpenGate(gate, live) &&
+      live.nextActions.includes("RESOLVE_GATE") &&
+      live.allowedDecisions.includes(decision))
+  );
+}
 async function decide(gate: OwnerGate): Promise<void> {
-  const decision =
-    decisionDrafts.value[gate.ref] ?? decisionActionLayout(gate).primary;
+  const decision = selectedDecision.value;
   if (
     !decision ||
+    !currentDecision(gate, decision) ||
     !validKubernetesChildGate(gate) ||
     !reviewReady(gate) ||
     !gate.nextActions.includes("RESOLVE_GATE") ||
@@ -721,7 +767,7 @@ async function decide(gate: OwnerGate): Promise<void> {
       ? { ...selectedIntegrationConsent }
       : undefined;
   const draft = comments.value[gate.ref] ?? "";
-  if (gate.textReview && reviewCommentTooLong(draft)) {
+  if (reviewCommentTooLong(draft)) {
     validationMessages.value[gate.ref] = t("decisions.commentTooLong");
     return;
   }
@@ -739,31 +785,32 @@ async function decide(gate: OwnerGate): Promise<void> {
   }
   if (busyRef.value) return;
   const generation = ++decisionGeneration;
+  const owner = ownerRequestSignal();
+  const active = () => generation === decisionGeneration && !owner.aborted;
+  if (!active()) return;
   const composer = selectedAttachmentComposer.value;
+  const submitted = { ...gate };
   busyRef.value = gate.ref;
   problem.value = undefined;
   successMessage.value = "";
   Reflect.deleteProperty(validationMessages.value, gate.ref);
   try {
     const attachmentSetRef = await composer?.finalize();
-    const current = selected.value;
     if (
-      generation !== decisionGeneration ||
-      !current?.canResolve ||
-      current.gate.ref !== gate.ref ||
-      current.gate.version !== gate.version ||
-      !reviewReady(current.gate) ||
-      (decision === "APPROVE" && !bundleManifestReady(current.gate)) ||
+      !active() ||
+      !currentDecision(submitted, decision) ||
+      !attachmentsReady(submitted.ref) ||
+      (decision === "APPROVE" && !bundleManifestReady(submitted)) ||
       (attachmentSetRef && !canAttachFiles.value)
     )
       return;
-    await platform.decide(gate, {
+    await platform.decide(submitted, {
       decision,
       ...(comment ? { comment } : {}),
       ...(attachmentSetRef ? { attachmentSetRef } : {}),
       ...(integrationApproval ? { integrationApproval } : {}),
     });
-    if (generation !== decisionGeneration) return;
+    if (!active()) return;
     composer?.clear();
     successMessage.value = t("decisions.applied", {
       decision: decisionLabel(decision),
@@ -776,7 +823,7 @@ async function decide(gate: OwnerGate): Promise<void> {
     addressedGate.value = undefined;
     await loadCatalog();
   } catch (error) {
-    if (generation !== decisionGeneration) return;
+    if (!active()) return;
     problem.value = asProblem(error);
     if (problem.value.kind === "conflict") await loadCatalog();
   } finally {
@@ -793,9 +840,16 @@ function attachmentsReady(gateRef: string): boolean {
 watch(
   () => selected.value?.gate,
   (gate) => {
-    if (gate && !decisionDrafts.value[gate.ref]) {
-      const primary = decisionActionLayout(gate).primary;
-      if (primary) decisionDrafts.value[gate.ref] = primary;
+    if (gate) {
+      const chosen = decisionDrafts.value[gate.ref];
+      if (chosen === undefined)
+        decisionDrafts.value[gate.ref] = needsManualRepair(gate)
+          ? null
+          : (decisionActionLayout(gate).primary ?? null);
+      else if (chosen && !gate.allowedDecisions.includes(chosen)) {
+        decisionDrafts.value[gate.ref] = null;
+        clearValidation(gate.ref);
+      }
     }
     void loadDecisionAttachments(gate);
     if (pageMounted) void loadGateAudit(gate);
@@ -1426,7 +1480,6 @@ const serverMessage = useServerMessage();
               </span>
               <VoiceTextarea
                 v-model="comments[selected.gate.ref]"
-                :maxlength="selected.gate.textReview ? undefined : 4000"
                 :required="requiresDecisionComment(selectedDecision)"
                 :disabled="busyRef === selected.gate.ref"
                 :aria-invalid="Boolean(validationMessages[selected.gate.ref])"
