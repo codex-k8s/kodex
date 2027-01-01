@@ -2,14 +2,95 @@ import { createSSRApp, defineComponent, h, type VNode } from "vue";
 import { createI18n } from "vue-i18n";
 import { renderToString } from "@vue/server-renderer";
 import { describe, it, expect, vi } from "vitest";
-import type { AutomationEvent } from "@/shared/api/generated/openapi/types.gen";
+import { toExecutionTargetOption } from "@/shared/api/execution-target-picker";
+import { ruleOption, ruleTargetView } from "./ruleTargets";
+import type {
+  AutomationEvent,
+  Workflow,
+} from "@/shared/api/generated/openapi/types.gen";
 import { keepEventFocus } from "./history";
 import { eventRuleMessages } from "./messages";
 import RuleSigningDialog from "./RuleSigningDialog.vue";
 import EventLog from "./EventLog.vue";
 import RuleEditor from "./RuleEditor.vue";
+import RuleDetails from "./RuleDetails.vue";
+import { definition, editRule } from "./definition";
 import { newBranch, newField, newRule, previewReasons } from "./form";
 vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
+const platform = vi.hoisted(() => ({
+  agents: {
+    agt_ticket: {
+      projectRef: "project_report",
+      ref: "agt_ticket",
+      version: 3,
+      name: "Диспетчер",
+    },
+  },
+  workflows: {
+    wfl_ticket: {
+      projectRef: "project_report",
+      ref: "wfl_ticket",
+      name: "Приём обращения",
+      purpose: "Регистрация",
+      launchReadiness: {
+        allowedToSubmit: true,
+        reason: "READY",
+        workflowVersion: 4,
+        operationalState: "UNKNOWN",
+        contextDigest: "a".repeat(64),
+      },
+      cardSummary: {
+        stageCount: 0,
+        uniqueAgentCount: 0,
+        parallelGroupCount: 0,
+        hasHumanGate: false,
+        activeRunCount: 0,
+        pendingGateCount: 0,
+      },
+      steps: [],
+      validationMessages: [],
+      updatedAt: "2026-12-30T00:00:00Z",
+      nextActions: ["LAUNCH"],
+      state: "PUBLISHED",
+      version: 4,
+      revision: 1,
+      revisionRef: "revision_1",
+      publishedRevisionRef: "revision_1",
+      inputFields: [
+        {
+          key: "field-1",
+          label: "Номер обращения",
+          description: "",
+          options: [],
+          valueType: "NUMBER",
+          required: true,
+        },
+      ],
+    } satisfies Workflow,
+  },
+}));
+vi.mock("@/features/platform/store", () => ({
+  usePlatformStore: () => platform,
+}));
+function publishedRule() {
+  const form = newRule();
+  form.name = "Входящие";
+  form.source = "RUN_FINISHED";
+  form.sourceTarget = {
+    type: "AGENT",
+    ref: "agt_ticket",
+    version: 3,
+    name: "",
+  };
+  const branch = newBranch("main");
+  branch.kind = "WORKFLOW";
+  branch.target = { type: "WORKFLOW", ref: "wfl_ticket", version: 1, name: "" };
+  branch.fields = [
+    { ...newField(), key: "field-1", path: "/id", kind: "NUMBER" },
+  ];
+  form.branches = [branch];
+  return definition(form);
+}
 function html(render: () => VNode, locale: "ru" | "en" = "ru") {
   const app = createSSRApp({ render });
   app.use(
@@ -28,6 +109,8 @@ function html(render: () => VNode, locale: "ru" | "en" = "ru") {
             close: "Закрыть",
             advanced: "Показать ещё",
             name: "Имя",
+            target: "Цель",
+            clearSelection: "Сбросить выбор",
             unknownStatus: "Неизвестно",
           },
           eventRules: eventRuleMessages.ru,
@@ -105,6 +188,99 @@ describe("Автоматизация событий", () => {
     expect(view).not.toContain('type="password"');
     expect(view).not.toContain("eventRules.");
   });
+  it("выводит и закрепляет опубликованную ревизию, разделяя версии одной цели в поиске", () => {
+    const item = platform.workflows.wfl_ticket;
+    const option = (overrides: Partial<Workflow>) =>
+      ruleOption(
+        item.projectRef,
+        "WORKFLOW",
+        toExecutionTargetOption("WORKFLOW", { ...item, ...overrides }),
+      );
+    const first = option({});
+    expect(first?.meta).toBe("v1");
+    expect(first?.pin).toMatchObject({
+      ref: item.ref,
+      version: 1,
+      inputs: [{ key: "field-1", type: "NUMBER" }],
+    });
+    const next = option({
+      version: 5,
+      revision: 2,
+      revisionRef: "rev_2",
+      publishedRevisionRef: "rev_2",
+    });
+    if (!first || !next) throw new Error("Missing workflow option");
+    expect(next.meta).toBe("v2");
+    expect(next.ref).not.toBe(first.ref);
+    const catalog = { agents: {}, workflows: platform.workflows };
+    expect(ruleTargetView(catalog, item.projectRef, next.pin)).toBe(next.pin);
+    expect(ruleTargetView(catalog, "other", first.pin)).toBeUndefined();
+    const newer = {
+      agents: {},
+      workflows: { wfl_ticket: { ...item, version: 5, revision: 2 } },
+    };
+    expect(ruleTargetView(newer, item.projectRef, first.pin)).toBeUndefined();
+    for (const mismatch of [
+      { projectRef: "other" },
+      { revisionRef: "draft" },
+      { publishedRevisionRef: undefined },
+      { revision: undefined },
+      { state: "DRAFT" as const },
+    ]) {
+      expect(option(mismatch)).toBeUndefined();
+      expect(
+        ruleTargetView(
+          { agents: {}, workflows: { wfl_ticket: { ...item, ...mismatch } } },
+          item.projectRef,
+          first.pin,
+        ),
+      ).toBeUndefined();
+    }
+  });
+  it.each(["editor", "details"])(
+    "восстанавливает подписи точных версий источника и назначения в %s",
+    async (page) => {
+      const rule = publishedRule();
+      const render = (projectRef: string, value = rule) =>
+        html(() =>
+          page === "editor"
+            ? h(RuleEditor, {
+                projectRef,
+                initial: editRule(value),
+                busy: false,
+                recipients: [],
+                preview: () => Promise.resolve([]),
+              })
+            : h(RuleDetails, { projectRef, rule: value, receivers: [] }),
+        );
+      const view = await render("project_report");
+      expect(view).toContain("Диспетчер");
+      expect(view).toContain("Приём обращения");
+      expect(view).toContain("field-1");
+      expect(
+        page === "editor" ? view.split('class="rule-field"')[1] : view,
+      ).toContain("Номер обращения");
+      expect(view).toContain(page === "editor" ? "Закреплена версия 1" : "v1");
+      expect(view).not.toContain("v4");
+      expect(rule).toEqual(publishedRule());
+      const foreign = await render("project_other");
+      expect(foreign).not.toContain("Приём обращения");
+      expect(foreign).not.toContain("Диспетчер");
+      expect(foreign).not.toContain("Номер обращения");
+      const stale = publishedRule();
+      stale.source.targetVersion = 2;
+      stale.targets = stale.targets.map((item) => ({
+        ...item,
+        targetVersion: 4,
+      }));
+      const old = await render("project_report", stale);
+      expect(old).toContain("wfl_ticket");
+      expect(old).toContain("agt_ticket");
+      expect(old).not.toContain("Номер обращения");
+      expect(old).not.toContain("Приём обращения");
+      expect(old).not.toContain("Диспетчер");
+    },
+  );
   it("подписывает точный ключ в сопоставлении названием поля выбранного процесса", async () => {
     const initial = newRule();
     const branch = newBranch("main");
@@ -113,6 +289,8 @@ describe("Автоматизация событий", () => {
     branch.target = {
       type: "WORKFLOW",
       ref: "workflow_form",
+      projectRef: "project_report",
+      resourceVersion: 4,
       name: "Заявка",
       version: 3,
       inputs: [

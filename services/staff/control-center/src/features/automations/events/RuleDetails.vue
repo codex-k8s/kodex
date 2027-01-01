@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { computed } from "vue";
+import { ruleTargetView } from "./ruleTargets";
 import type {
   AutomationCondition,
   AutomationDefinition,
@@ -13,16 +15,42 @@ const props = defineProps<{
 }>();
 const { t } = useI18n();
 const platform = usePlatformStore();
-function targetName(kind: string, ref: string | undefined) {
-  if (!ref) return;
-  const item =
-    kind === "AGENT"
-      ? platform.agents[ref]
-      : kind === "WORKFLOW"
-        ? platform.workflows[ref]
-        : props.receivers.find((item) => item.ref === ref);
-  return item?.projectRef === props.projectRef ? item.name : ref;
+function targetView(type?: string, ref?: string, version?: number) {
+  if ((type === "AGENT" || type === "WORKFLOW") && ref) {
+    return ruleTargetView(platform, props.projectRef, {
+      type,
+      ref,
+      version,
+      name: "",
+    });
+  }
 }
+const sourceName = computed(() => {
+  const { targetType, targetRef, targetVersion } = props.rule.source;
+  return targetView(targetType, targetRef, targetVersion)?.name ?? targetRef;
+});
+const targets = computed(() =>
+  props.rule.targets.map((item) => {
+    const view = targetView(item.kind, item.targetRef, item.targetVersion);
+    const receiver =
+      item.kind === "WEBHOOK"
+        ? props.receivers.find(
+            (receiver) =>
+              receiver.ref === item.connectionRef &&
+              receiver.projectRef === props.projectRef &&
+              receiver.version === item.connectionVersion,
+          )
+        : undefined;
+    return {
+      ...item,
+      title:
+        item.kind === "WEBHOOK"
+          ? (receiver?.name ?? item.connectionRef)
+          : (view?.name ?? item.targetRef),
+      labels: new Map(view?.inputs?.map((field) => [field.key, field.label])),
+    };
+  }),
+);
 function describe(test: AutomationCondition): string {
   const operation = t("eventRules.op." + test.op);
   if (test.op === "AND" || test.op === "OR")
@@ -47,8 +75,7 @@ function describe(test: AutomationCondition): string {
       {{ rule.source.eventTypes?.join(", ") }}
     </div>
     <div v-else>
-      {{ targetName(rule.source.targetType ?? "", rule.source.targetRef) }} ·
-      v{{ rule.source.targetVersion }}
+      {{ sourceName }} · v{{ rule.source.targetVersion }}
       <span v-for="state in rule.source.outcomes" :key="state">
         · {{ t("states." + state) }}</span
       >
@@ -71,16 +98,12 @@ function describe(test: AutomationCondition): string {
         }}
         <p v-if="branch.when">{{ describe(branch.when) }}</p>
         <template
-          v-for="target in rule.targets.filter(
-            (item) => item.key === branch.key,
-          )"
+          v-for="target in targets.filter((item) => item.key === branch.key)"
           :key="target.key"
         >
           <p>
             {{ t("eventRules.actionKind." + target.kind) }} ·
-            {{
-              targetName(target.kind, target.connectionRef || target.targetRef)
-            }}
+            {{ target.title }}
             · v{{ target.connectionVersion ?? target.targetVersion }}
           </p>
           <p v-if="target.automationText">{{ target.automationText }}</p>
@@ -92,17 +115,22 @@ function describe(test: AutomationCondition): string {
               · {{ t("eventRules.required") }}</span
             >
           </p>
+          <p v-for="field in branch.fields" :key="field.key">
+            <code
+              >{{ field.entire ? t("eventRules.entire") : field.path }} →
+              {{ field.key }}</code
+            >
+            <template v-if="target.labels.get(field.key)">
+              · {{ target.labels.get(field.key) }}</template
+            >
+            · {{ t("eventRules.type." + field.kind)
+            }}<span v-if="field.fallbackJson">
+              · {{ t("eventRules.fallback") }} {{ field.fallbackJson }}</span
+            ><span v-if="field.required">
+              · {{ t("eventRules.required") }}</span
+            >
+          </p>
         </template>
-        <p v-for="field in branch.fields" :key="field.key">
-          <code
-            >{{ field.entire ? t("eventRules.entire") : field.path }} →
-            {{ field.key }}</code
-          >
-          · {{ t("eventRules.type." + field.kind)
-          }}<span v-if="field.fallbackJson">
-            · {{ t("eventRules.fallback") }} {{ field.fallbackJson }}</span
-          ><span v-if="field.required"> · {{ t("eventRules.required") }}</span>
-        </p>
       </li>
     </ol>
   </div>

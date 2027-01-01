@@ -39,6 +39,8 @@ export interface MappingForm {
   fallback: string;
 }
 export interface SourceTarget {
+  projectRef?: string;
+  resourceVersion?: number;
   type: "AGENT" | "WORKFLOW";
   ref: string;
   version?: number;

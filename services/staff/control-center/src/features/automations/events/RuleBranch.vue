@@ -9,6 +9,8 @@ import {
   type RecipientOption,
   recipientAvailable,
 } from "./form";
+import { usePlatformStore } from "@/features/platform/store";
+import { ruleTargetView } from "./ruleTargets";
 import RuleFields from "./RuleFields.vue";
 import RuleCondition from "./RuleCondition.vue";
 import RuleTargetPicker from "./RuleTargetPicker.vue";
@@ -24,6 +26,12 @@ const props = defineProps<{
 }>();
 defineEmits<{ remove: []; move: [offset: number] }>();
 const branch = defineModel<BranchForm>({ required: true });
+const platform = usePlatformStore();
+const inputs = computed(() =>
+  branch.value.kind === "WORKFLOW"
+    ? ruleTargetView(platform, props.projectRef, branch.value.target)?.inputs
+    : undefined,
+);
 const mode = computed({
   get: () =>
     branch.value.default ? "DEFAULT" : branch.value.when ? "WHEN" : "ALWAYS",
@@ -178,10 +186,10 @@ function mapInputs(inputs: SourceTarget["inputs"]) {
         required
       ></textarea>
     </label>
-    <div v-if="branch.target.inputs?.length">
+    <div v-if="inputs?.length">
       <h4>{{ $t("eventRules.workflowInputs") }}</h4>
       <ul>
-        <li v-for="field in branch.target.inputs" :key="field.key">
+        <li v-for="field in inputs" :key="field.key">
           {{ field.label }} · <code>{{ field.key }}</code> ·
           {{ $t("eventRules.type." + field.type)
           }}<template v-if="field.required">
@@ -193,7 +201,7 @@ function mapInputs(inputs: SourceTarget["inputs"]) {
         type="button"
         class="button"
         :disabled="!!branch.fields.length"
-        @click="mapInputs(branch.target.inputs)"
+        @click="mapInputs(inputs)"
       >
         {{ $t("eventRules.copyInputs") }}
       </button>
@@ -201,7 +209,7 @@ function mapInputs(inputs: SourceTarget["inputs"]) {
     <RuleFields
       v-model="branch.fields"
       :path-list="pathList"
-      :inputs="branch.kind === 'WORKFLOW' ? branch.target.inputs : undefined"
+      :inputs="inputs"
     />
     <section v-if="supportFiles">
       <h4>{{ $t("eventRules.files") }}</h4>
