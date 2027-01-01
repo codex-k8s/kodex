@@ -48,7 +48,7 @@ func TestWorkflowUpstreamReworkComponent(t *testing.T) {
 	for _, scenario := range []string{"review-first", "sibling-gate-first", "parallel-rejections", "owner-request-changes", "cancel-after-approval", "revoked-author-before-approval", "reject-rework", "expire-rework"} {
 		t.Run(scenario, func(t *testing.T) { testWorkflowUpstreamScenario(t, scenario) })
 	}
-	for _, mode := range []string{"late-merge", "late-deployment"} {
+	for _, mode := range []string{"late-merge", "late-deployment", "late-merge-exhausted", "late-deployment-exhausted"} {
 		t.Run(mode, func(t *testing.T) { testSSHComposeWorkflow(t, mode) })
 	}
 }

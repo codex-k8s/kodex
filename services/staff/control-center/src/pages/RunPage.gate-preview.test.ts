@@ -277,7 +277,7 @@ it("обычный Gate сохраняет исходный вопрос без 
   const html = await renderGate();
   expect(html).toContain("Обычный вопрос");
   expect(html).not.toContain("decision-integration-intent");
-  expect(html).toMatch(/<textarea[^>]*maxlength="1000"/);
+  expect(html).not.toMatch(/<textarea[^>]*maxlength=/);
 });
 
 it("не ограничивает поле проверенной редакции из графа длиной в кодовых единицах UTF-16", async () => {

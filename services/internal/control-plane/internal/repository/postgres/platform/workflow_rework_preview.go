@@ -25,7 +25,7 @@ func projectWorkflowReworkPreview(ctx context.Context, runner queryRunner, curre
 	if json.Unmarshal(raw, &plan) != nil || !validWorkflowReworkPlan(&plan) {
 		return errs.ErrConflict
 	}
-	if gate.State == "OPEN" && plan.BlockReason == "" {
+	if gate.State == "OPEN" && plan.BlockReason != workflowRepairRequired {
 		root, _, err := readOwnerGateWorkflow(ctx, runner, current, gate.Ref)
 		if err != nil {
 			return err

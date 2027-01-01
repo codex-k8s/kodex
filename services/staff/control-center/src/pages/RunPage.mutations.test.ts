@@ -1989,3 +1989,26 @@ it("ждёт готовности вложений при отмене и сох
     comment: "Сохранить обе версии",
   });
 });
+
+it("проверяет 4000 символов обычного решения до передачи файлов", async () => {
+  const { state, gate, decide } = await ordinaryGate();
+  const finalize = vi.fn().mockResolvedValue("files");
+  state.gateAttachmentComposers.set(gate.ref, { finalize, clear: vi.fn() });
+  const comment = "я".repeat(3999) + "🧭";
+  state.comments.value[gate.ref] = comment + "я";
+  await state.decide(gate, "REQUEST_CHANGES");
+  expect(finalize).not.toHaveBeenCalled();
+  expect(decide).not.toHaveBeenCalled();
+  expect(state.reviewValidation.value[gate.ref]).toBe(
+    "decisions.commentTooLong",
+  );
+  expect(state.comments.value[gate.ref]).toBe(comment + "я");
+  state.comments.value[gate.ref] = comment;
+  await state.decide(gate, "REQUEST_CHANGES");
+  expect(finalize).toHaveBeenCalledTimes(1);
+  expect(decide).toHaveBeenCalledWith(gate, {
+    decision: "REQUEST_CHANGES",
+    comment,
+    attachmentSetRef: "files",
+  });
+});

@@ -16,6 +16,13 @@ import (
 // два–четыре, отклоняя неверные решения и переполнение задачи без усечения комментария.
 func TestWorkflowRecoveryTask(t *testing.T) {
 	baseline := workflowRecoveryFeedback{Schema: "kodex.workflow-recovery-feedback.v1", Episode: 1, EpisodeVersion: 3, StepKey: "work", PreviousAttempt: 1, NextAttempt: 2, Reason: workflowArtifactRequired, OwnerDecision: integrationContinuationDecision{GateRef: "gat_feedback", GateVersion: 2, Decision: "APPROVE", Comment: "Исправить \"файл\".\nНе повторять UNKNOWN."}, ManagerAnalysis: "The required material is absent."}
+	boundary := baseline
+	long := baseline.OwnerDecision
+	long.Comment = strings.Repeat("я", 3999) + "🧭"
+	boundary.OwnerDecision = long
+	if task, err := workflowRecoveryTask("task", boundary); err != nil || !strings.Contains(task, long.Comment) {
+		t.Fatal("a valid comment was lost at the UTF-8 limit", err)
+	}
 	for previous := int32(0); previous < 4; previous++ {
 		feedback := baseline
 		feedback.PreviousAttempt = previous
@@ -53,7 +60,7 @@ func TestWorkflowRecoveryTask(t *testing.T) {
 		{"rejected", func(f *workflowRecoveryFeedback) { f.OwnerDecision.Decision = "REJECT" }},
 		{"comment nul", func(f *workflowRecoveryFeedback) { f.OwnerDecision.Comment = "bad\x00text" }},
 		{"comment invalid utf8", func(f *workflowRecoveryFeedback) { f.OwnerDecision.Comment = string([]byte{255}) }},
-		{"comment overflow", func(f *workflowRecoveryFeedback) { f.OwnerDecision.Comment = strings.Repeat("я", 2001) }},
+		{"comment overflow", func(f *workflowRecoveryFeedback) { f.OwnerDecision.Comment = strings.Repeat("я", 4001) }},
 		{"analysis overflow", func(f *workflowRecoveryFeedback) { f.ManagerAnalysis = strings.Repeat("я", 1501) }},
 		{"analysis nul", func(f *workflowRecoveryFeedback) { f.ManagerAnalysis = "bad\x00text" }},
 	} {

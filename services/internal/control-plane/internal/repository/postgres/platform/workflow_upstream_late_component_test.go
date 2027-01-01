@@ -2,6 +2,7 @@ package platform
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 
@@ -17,6 +18,7 @@ import (
 // upstreamLateEffect хранит исходное решение владельца и обе одновременные аренды исполнителей.
 type upstreamLateEffect struct {
 	f                *workflowRecoveryRegression
+	documentAttempt  int
 	step             string
 	reviewer, writer map[string]any
 	gate             entity.OwnerGate
@@ -58,7 +60,7 @@ func prepareLateEffect(f *workflowRecoveryRegression, draft *entity.WorkflowVers
 	effect.Position = int32(idx + 3)
 	effect.DependsOn = append(effect.DependsOn, "document")
 	draft.Steps = append(draft.Steps[:idx], document, review, effect)
-	return &upstreamLateEffect{f: f, step: effect.Key}
+	return &upstreamLateEffect{f: f, step: effect.Key, documentAttempt: 1}
 }
 
 // claim completes the document and takes both sibling leases before the integration is invoked.
@@ -69,6 +71,25 @@ func (l *upstreamLateEffect) claim(key string) map[string]any {
 	items := f.claims("late-document")
 	if len(items) != 1 || stringMap(items[0], "agentRef") != f.agents["document"] {
 		f.t.Fatal("document author missing before parallel review")
+	}
+	for attempt := 1; attempt < l.documentAttempt; attempt++ {
+		prefix := fmt.Sprintf("late-recovery-%d-", attempt)
+		f.complete(prefix+"missing", items[0], "document.md", false)
+		manager := f.claims(prefix + "manager")
+		if len(manager) != 1 || stringMap(manager[0], "agentRef") != f.managerRef {
+			f.t.Fatal("missing document did not reach coordinator")
+		}
+		f.complete(prefix+"analysis", manager[0], "", false)
+		gate := f.recoveryGate(f.read())
+		if !slices.Contains(gate.AllowedDecisions, "APPROVE") {
+			f.t.Fatal("document recovery unavailable before attempt four")
+		}
+		f.execute(command.ResolveOwnerGate, prefix+"approve", &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE", Comment: "Повторить подготовку файла"})
+		previous := items[0]
+		items = f.claims(prefix + "author")
+		if len(items) != 1 || stringMap(items[0], "agentRef") != f.agents["document"] || stringMap(items[0], "runRef") == stringMap(previous, "runRef") {
+			f.t.Fatal("fresh document author missing after recovery")
+		}
 	}
 	f.complete("late-document-complete", items[0], "document.md", true)
 	for _, item := range f.claims(key) {
@@ -96,8 +117,13 @@ func (l *upstreamLateEffect) openDecision() {
 	}
 	var report entity.WorkflowAcceptedResult
 	for _, node := range graph.Nodes {
-		if node.AgentRef == f.agents["document"] && len(node.WorkflowResults) == 1 && node.WorkflowResults[0].Accepted && len(node.WorkflowResults[0].Results) == 1 {
-			report = node.WorkflowResults[0].Results[0]
+		if node.AgentRef != f.agents["document"] {
+			continue
+		}
+		for _, result := range node.WorkflowResults {
+			if int(result.Attempt) == l.documentAttempt && result.Accepted && len(result.Results) == 1 {
+				report = result.Results[0]
+			}
 		}
 	}
 	revision, err := f.service.GetArtifactRevision(f.ctx, f.owner, report.ArtifactRef, report.ArtifactRevision)
@@ -121,23 +147,32 @@ func (l *upstreamLateEffect) openDecision() {
 	}
 	f.complete("late-manager-complete", manager[0], "", false)
 	current := f.read()
-	if len(current.episodes) != 1 || current.episodes[0].Kind != "UPSTREAM_REWORK" || current.leases != 1 {
+	if len(current.episodes) != l.documentAttempt || current.episodes[l.documentAttempt-1].Kind != "UPSTREAM_REWORK" || current.leases != 1 {
 		f.t.Fatal("expected one open rework episode while writer is active")
 	}
 	l.gate = f.recoveryGate(current)
+	reason := ""
+	next := int32(2)
+	approvalError := error(errs.ErrConflict)
+	if l.documentAttempt == 4 {
+		reason = "WORKFLOW_ATTEMPTS_EXHAUSTED"
+		next = 0
+		approvalError = errs.ErrForbidden
+	}
 	plan := l.gate.ReworkPlan
 	if plan == nil ||
 		plan.SourceStepKey != "review" ||
-		plan.BlockReason != "" ||
+		plan.BlockReason != reason ||
 		len(plan.Authors) != 1 ||
 		plan.Authors[0].StepKey != "document" ||
+		plan.Authors[0].PreviousAttempt != int32(l.documentAttempt) || plan.Authors[0].NextAttempt != next ||
 		len(plan.Rechecks) != 2 ||
 		plan.Rechecks[0].StepKey != "review" ||
 		plan.Rechecks[1].StepKey != l.step ||
-		!slices.Contains(l.gate.AllowedDecisions, "APPROVE") {
-		f.t.Fatal("pending authorized action missing from the initially approvable plan")
+		slices.Contains(l.gate.AllowedDecisions, "APPROVE") != (reason == "") {
+		f.t.Fatal("wrong initial decision for pending authorized action")
 	}
-	l.refuseApproval("late-active", errs.ErrConflict)
+	l.refuseApproval("late-active", approvalError)
 }
 
 // checkProjection requires a fresh read of both public views without advancing the stored decision.
@@ -201,9 +236,9 @@ func (l *upstreamLateEffect) finish(receipt string) {
 		!history[0].Accepted ||
 		len(history[0].Results) == 0 ||
 		history[0].Results[0].ReceiptRef != receipt ||
-		len(before.episodes) != 1 ||
-		before.episodes[0].ReworkPlan == nil ||
-		before.episodes[0].ReworkPlan.BlockReason != "" {
+		len(before.episodes) != l.documentAttempt ||
+		before.episodes[l.documentAttempt-1].ReworkPlan == nil ||
+		before.episodes[l.documentAttempt-1].ReworkPlan.BlockReason != l.gate.ReworkPlan.BlockReason {
 		f.t.Fatal("late effect did not finish normally or changed the stored plan")
 	}
 	l.checkProjection()

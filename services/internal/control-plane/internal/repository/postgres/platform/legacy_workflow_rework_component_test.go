@@ -226,6 +226,15 @@ func runLegacyWorkflowReworkScenario(t *testing.T, decision string) {
 		t.Fatal("first result gate is not OPEN")
 	}
 	feedback := "Уточнить итог; сохранить оба исходных материала."
+	if decision == "APPROVE" {
+		feedback = strings.Repeat("я", 3999) + "🧭"
+		overflow := command.GateResolutionInput{GateRef: gate.Ref, Decision: "REQUEST_CHANGES", Comment: feedback + "а"}
+		_, err := service.Execute(ctx, command.Command{Kind: command.ResolveOwnerGate, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "legacy-rework-long", ExpectedVersion: &gate.Version}, Payload: overflow})
+		unchanged, readErr := service.GetOwnerGate(ctx, owner, gate.Ref)
+		if !errors.Is(err, errs.ErrInvalid) || readErr != nil || unchanged.State != "OPEN" || unchanged.Version != gate.Version || read() != before {
+			t.Fatal("long comment changed the open decision", completionOutcomeClass(err))
+		}
+	}
 	resolution := command.GateResolutionInput{GateRef: gate.Ref, Decision: "REQUEST_CHANGES", Comment: feedback}
 	if decision == "PARENT_BUSY" {
 		_, err := service.Execute(ctx, command.Command{Kind: command.ResolveOwnerGate, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "legacy-rework-parent-busy", ExpectedVersion: &gate.Version}, Payload: resolution})
@@ -662,6 +671,9 @@ func runLegacyWorkflowReworkScenario(t *testing.T, decision string) {
 		return
 	}
 	acceptedFeedback := "Принято с условием сохранить обе версии материала."
+	if decision == "APPROVE" {
+		acceptedFeedback = strings.Repeat("ю", 3999) + "🎯"
+	}
 	execute(owner, command.ResolveOwnerGate, "approve-reworked", &acceptedGate.Version, command.GateResolutionInput{GateRef: acceptedGate.Ref, Decision: "APPROVE", Comment: acceptedFeedback})
 	if multipleGates {
 		if len(claim("before-independent-approval")) != 0 {

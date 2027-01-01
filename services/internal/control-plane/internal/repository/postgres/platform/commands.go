@@ -3399,6 +3399,12 @@ func (repository *Repository) changeRun(ctx context.Context, tx pgx.Tx, scope sc
 	return outcome, nil
 }
 
+// validGateComment enforces the same Unicode limit on incoming decisions and stored feedback.
+// validGateComment одинаково ограничивает число символов в решении и в задании после него.
+func validGateComment(comment string) bool {
+	return utf8.ValidString(comment) && utf8.RuneCountInString(comment) <= 4000 && !strings.ContainsRune(comment, 0)
+}
+
 // resolveGate routes delivery gates separately, otherwise locks the owner gate, checks OCC/allowed
 // decision and finalized attachments, and applies specialized integration or ordinary workflow
 // effects. REQUEST_CHANGES creates a new turn/requeues the canonical predecessor; terminal
@@ -3414,7 +3420,7 @@ func (repository *Repository) changeRun(ctx context.Context, tx pgx.Tx, scope sc
 func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope scope, input command.Command) (commandOutcome, error) {
 	payload, ok := input.Payload.(command.GateResolutionInput)
 	if !ok || payload.GateRef == "" || input.Mutation.ExpectedVersion == nil ||
-		!utf8.ValidString(payload.Comment) || utf8.RuneCountInString(payload.Comment) > 4000 || strings.ContainsRune(payload.Comment, 0) {
+		!validGateComment(payload.Comment) {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	stateMap := map[string]string{"APPROVE": "APPROVED", "REJECT": "REJECTED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "CANCEL": "CANCELLED"}
@@ -3497,10 +3503,7 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 			return commandOutcome{}, errs.ErrConflict
 		}
 	}
-	decisionComment := truncate(payload.Comment, 2000)
-	if reviewJSON != nil {
-		decisionComment = payload.Comment
-	}
+	decisionComment := payload.Comment
 	if _, err := tx.Exec(ctx, queryCommandsResolvegateUpdateOwnerGatesStateDecisionDecisionComment, gateID, nextState, payload.Decision, decisionComment, scope.actorID); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}

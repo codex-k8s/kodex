@@ -3008,7 +3008,7 @@ async function decide(
       ? { ...selectedIntegrationConsent }
       : undefined;
   const draft = comments.value[gate.ref] ?? "";
-  if (gate.textReview && reviewCommentTooLong(draft)) {
+  if (reviewCommentTooLong(draft)) {
     reviewValidation.value[gate.ref] = "decisions.commentTooLong";
   } else if (requiresDecisionComment(decision) && !draft.trim()) {
     reviewValidation.value[gate.ref] =
@@ -3951,7 +3951,6 @@ onBeforeUnmount(() => {
                         : undefined
                     "
                     :disabled="busy"
-                    :maxlength="gate.textReview ? undefined : 1000"
                     :aria-invalid="Boolean(reviewValidation[gate.ref])"
                     @update:model-value="clearReviewValidation(gate.ref)"
                   />

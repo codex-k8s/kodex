@@ -292,62 +292,74 @@ func TestOwnerGateCompletionRejectsChildOriginFailure(t *testing.T) {
 // TestWorkflowReworkLateEffect verifies current owner decisions without rewriting the saved plan.
 // TestWorkflowReworkLateEffect проверяет доступные решения без изменения сохранённого плана.
 func TestWorkflowReworkLateEffect(t *testing.T) {
-	for _, mode := range []string{"ledger", "merge", "deployment", "independent", "rejected", "closed"} {
-		t.Run(mode, func(t *testing.T) {
-			root, anchors := reworkPlanFixture()
-			root.Version.ExecutionMode = "SERVER_DAG_V1"
-			plan, err := buildWorkflowUpstreamPlan(root, anchors, "r", 1, []workflowReviewRejection{{RequirementKey: "review", SubjectStepKey: "author", SubjectResultKey: "spec"}}, false)
-			if err != nil || plan.BlockReason != "" {
-				t.Fatal("unexpected initial plan", err)
-			}
-			reader := &gateCompletionReader{t: t, reworkPlan: asJSON(plan), version: root.Version, exception: string(asJSON(workflowExceptionEpisode{serverWorkflowException: serverWorkflowException{Kind: workflowUpstreamReworkKind, ReworkPlan: plan}, State: "WAITING_OWNER", GateRef: "gat_fixture"}))}
-			decisions := []string{"APPROVE", "REJECT", "CANCEL"}
-			gate := entity.OwnerGate{Ref: "gat_fixture", ProjectRef: "prj_fixture", State: "OPEN", AllowedDecisions: decisions, DecisionConsequences: gateConsequences(decisions, false, false, false)}
-			if mode == "closed" {
-				gate.State = "CANCELLED"
-			}
-			key := "q"
-			if mode == "independent" {
-				key = "independent"
-			}
-			a := anchors[key]
-			switch mode {
-			case "merge", "deployment", "rejected":
-				kind := "INTEGRATION_RECEIPT"
-				if mode == "deployment" {
-					kind = "DEPLOYMENT"
+	for _, budget := range []string{"available", "exhausted"} {
+		for _, mode := range []string{"ledger", "merge", "deployment", "independent", "rejected", "closed"} {
+			t.Run(budget+"/"+mode, func(t *testing.T) {
+				root, anchors := reworkPlanFixture()
+				root.Version.ExecutionMode = "SERVER_DAG_V1"
+				initial := ""
+				if budget == "exhausted" {
+					setReworkAttemptFixture(anchors, "author", 4)
+					initial = "WORKFLOW_ATTEMPTS_EXHAUSTED"
 				}
-				a.Receipts[0].Accepted = mode != "rejected"
-				a.Receipts[0].Results = []entity.WorkflowAcceptedResult{{Kind: kind}}
-			default:
-				a.HasIrreversibleEffect = true
-			}
-			anchors[key] = a
-			for _, step := range root.Version.Steps {
-				reader.anchors = append(reader.anchors, anchors[step.Key])
-			}
-			if err := (&Repository{}).projectGateIntent(t.Context(), reader, scope{organizationID: "tenant"}, &gate, false); err != nil {
-				t.Fatal(err)
-			}
-			blocked := mode == "ledger" || mode == "merge" || mode == "deployment"
-			if gate.ReworkPlan == nil || (gate.ReworkPlan.BlockReason == "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED") != blocked {
-				t.Fatal("wrong late effect projection", gate.ReworkPlan)
-			}
-			want := []string{"APPROVE", "REJECT", "CANCEL"}
-			if !reflect.DeepEqual(decisions, want) || string(reader.reworkPlan) != string(asJSON(plan)) {
-				t.Fatal("decision projection changed historical authority")
-			}
-			if blocked {
-				want = want[1:]
-			}
-			if !reflect.DeepEqual(gate.AllowedDecisions, want) || !reflect.DeepEqual(gate.DecisionConsequences, gateConsequences(want, false, false, false)) {
-				t.Fatal("wrong resolution options", gate.AllowedDecisions)
-			}
-			if mode == "closed" && reader.metadataReads != 0 {
-				t.Fatal("closed gate consulted live effects")
-			}
-		})
+				plan, err := buildWorkflowUpstreamPlan(root, anchors, "r", 1, []workflowReviewRejection{{RequirementKey: "review", SubjectStepKey: "author", SubjectResultKey: "spec"}}, false)
+				if err != nil || plan.BlockReason != initial {
+					t.Fatal("unexpected initial plan", err)
+				}
+				reader := &gateCompletionReader{t: t, reworkPlan: asJSON(plan), version: root.Version, exception: string(asJSON(workflowExceptionEpisode{serverWorkflowException: serverWorkflowException{Kind: workflowUpstreamReworkKind, ReworkPlan: plan}, State: "WAITING_OWNER", GateRef: "gat_fixture"}))}
+				decisions := []string{"APPROVE", "REJECT", "CANCEL"}
+				gate := entity.OwnerGate{Ref: "gat_fixture", ProjectRef: "prj_fixture", State: "OPEN", AllowedDecisions: decisions, DecisionConsequences: gateConsequences(decisions, false, false, false)}
+				if mode == "closed" {
+					gate.State = "CANCELLED"
+				}
+				key := "q"
+				if mode == "independent" {
+					key = "independent"
+				}
+				a := anchors[key]
+				switch mode {
+				case "merge", "deployment", "rejected":
+					kind := "INTEGRATION_RECEIPT"
+					if mode == "deployment" {
+						kind = "DEPLOYMENT"
+					}
+					a.Receipts[0].Accepted = mode != "rejected"
+					a.Receipts[0].Results = []entity.WorkflowAcceptedResult{{Kind: kind}}
+				default:
+					a.HasIrreversibleEffect = true
+				}
+				anchors[key] = a
+				for _, step := range root.Version.Steps {
+					reader.anchors = append(reader.anchors, anchors[step.Key])
+				}
+				if err := (&Repository{}).projectGateIntent(t.Context(), reader, scope{organizationID: "tenant"}, &gate, false); err != nil {
+					t.Fatal(err)
+				}
+				blocked := mode == "ledger" || mode == "merge" || mode == "deployment"
+				reason := initial
+				if blocked {
+					reason = workflowRepairRequired
+				}
+				if gate.ReworkPlan == nil || gate.ReworkPlan.BlockReason != reason || (initial != "" && gate.ReworkPlan.Authors[0].NextAttempt != 0) {
+					t.Fatal("wrong late effect projection", gate.ReworkPlan)
+				}
+				want := []string{"APPROVE", "REJECT", "CANCEL"}
+				if !reflect.DeepEqual(decisions, want) || string(reader.reworkPlan) != string(asJSON(plan)) {
+					t.Fatal("decision projection changed historical authority")
+				}
+				if reason != "" && mode != "closed" {
+					want = want[1:]
+				}
+				if !reflect.DeepEqual(gate.AllowedDecisions, want) || !reflect.DeepEqual(gate.DecisionConsequences, gateConsequences(want, false, false, false)) {
+					t.Fatal("wrong resolution options", gate.AllowedDecisions)
+				}
+				if mode == "closed" && reader.metadataReads != 0 {
+					t.Fatal("closed gate consulted live effects")
+				}
+			})
+		}
 	}
+
 }
 
 // lateEffectTx permits only the initial reads before an upstream approval. Any grant or write fails the test.

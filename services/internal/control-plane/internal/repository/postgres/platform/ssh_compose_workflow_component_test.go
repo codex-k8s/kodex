@@ -111,8 +111,11 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		draft.Steps[2].RequiredCapabilityKeys = append(draft.Steps[2].RequiredCapabilityKeys, "application.build", "application.status")
 	}
 	var late *upstreamLateEffect
-	if mode == "late-merge" || mode == "late-deployment" {
-		late = prepareLateEffect(f, &draft, mode)
+	if effect, exhausted := strings.CutSuffix(mode, "-exhausted"); effect == "late-merge" || effect == "late-deployment" {
+		late = prepareLateEffect(f, &draft, effect)
+		if exhausted {
+			late.documentAttempt = 4
+		}
 	}
 	var chain *pdlcPublication
 	if mode == "pdlc-publication" {

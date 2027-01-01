@@ -26,6 +26,28 @@ func reworkPlanFixture() (*serverWorkflowRoot, map[string]serverWorkflowAnchor) 
 	return root, map[string]serverWorkflowAnchor{"author": author, "r": r, "q": freshnessAnchorFixture("q", inputs), "independent": freshnessAnchorFixture("independent", nil)}
 }
 
+// setReworkAttemptFixture advances one branch and keeps its reviewers pinned to the latest file.
+// setReworkAttemptFixture продвигает ветвь и связывает проверки автора с последним файлом.
+func setReworkAttemptFixture(anchors map[string]serverWorkflowAnchor, step string, attempt int32) {
+	anchor := anchors[step]
+	last := anchor.Receipts[0]
+	for n := int32(2); n <= attempt; n++ {
+		anchor.Receipts[n-2].Accepted = false
+		anchor.Receipts[n-2].Reason = workflowChangesRequired
+		next := last
+		next.Attempt = n
+		next.Provenance = &entity.WorkflowCompletionProvenance{OriginNodeID: anchor.ID, NodeID: fmt.Sprintf("%s-%d", step, n)}
+		anchor.Receipts = append(anchor.Receipts, next)
+	}
+	anchor.LatestAttempt = attempt
+	anchors[step] = anchor
+	if step == "author" {
+		for _, reviewer := range []string{"r", "q"} {
+			anchors[reviewer].Inputs[0].Receipt = anchor.Receipts[attempt-1]
+		}
+	}
+}
+
 // TestWorkflowUpstreamPlanBusinessAttemptBoundary checks the last permitted rework and the
 // first blocked one using actual plan derivation, including reviewer and independent budgets.
 // TestWorkflowUpstreamPlanBusinessAttemptBoundary строит план на границе четвёртой попытки.
@@ -35,23 +57,7 @@ func TestWorkflowUpstreamPlanBusinessAttemptBoundary(t *testing.T) {
 		for _, attempt := range []int32{3, 4} {
 			t.Run(fmt.Sprintf("%s-after-%d", step, attempt), func(t *testing.T) {
 				root, anchors := reworkPlanFixture()
-				anchor := anchors[step]
-				last := anchor.Receipts[0]
-				for n := int32(2); n <= attempt; n++ {
-					anchor.Receipts[n-2].Accepted = false
-					anchor.Receipts[n-2].Reason = workflowChangesRequired
-					next := last
-					next.Attempt = n
-					next.Provenance = &entity.WorkflowCompletionProvenance{OriginNodeID: anchor.ID, NodeID: fmt.Sprintf("%s-%d", step, n)}
-					anchor.Receipts = append(anchor.Receipts, next)
-				}
-				anchor.LatestAttempt = attempt
-				anchors[step] = anchor
-				if step == "author" {
-					for _, reviewer := range []string{"r", "q"} {
-						anchors[reviewer].Inputs[0].Receipt = anchor.Receipts[attempt-1]
-					}
-				}
+				setReworkAttemptFixture(anchors, step, attempt)
 				rejections := []workflowReviewRejection{{RequirementKey: "review", SubjectStepKey: "author", SubjectResultKey: "spec"}}
 				plan, err := buildWorkflowUpstreamPlan(root, anchors, "r", anchors["r"].LatestAttempt, rejections, false)
 				if err != nil || !validWorkflowReworkPlan(plan) {
