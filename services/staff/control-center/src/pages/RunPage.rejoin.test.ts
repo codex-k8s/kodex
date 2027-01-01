@@ -336,6 +336,7 @@ describe("Восстановление точного Run route", () => {
       runRef,
       version: 1,
       currentRevisionRef: "rev_result",
+      createdAt: "2027-01-01T14:59:18.99594Z",
       digest: "same",
       nextActions: ["DOWNLOAD"],
     } as Artifact;
@@ -348,6 +349,15 @@ describe("Восстановление точного Run route", () => {
       expect(state.progressArtifacts.value).toHaveLength(1),
     );
     api.getArtifact.mockClear();
+    const verified = state.progressArtifacts.value[0];
+    platform.applyPlatformSnapshot("ARTIFACT", projectRef, {
+      catalog: {
+        artifacts: [{ ...file, createdAt: "2027-01-01T14:59:18.995940Z" }],
+      },
+    });
+    expect(state.progressArtifacts.value[0]).toBe(verified);
+    await nextTick();
+    expect(api.getArtifact).not.toHaveBeenCalled();
     platform.artifacts[file.ref] = { ...file };
     await nextTick();
     await vi.waitFor(() =>

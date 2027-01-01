@@ -1,3 +1,4 @@
+import { isRecord } from "@/shared/lib/exact-object";
 import { acceptMaintenanceRead } from "@/shared/api/maintenance-observation";
 import { utf8HeaderValue } from "@/shared/api/artifact-filename";
 import { defineStore } from "pinia";
@@ -275,6 +276,25 @@ function versionedHeaders(headers: MutationHeaders): {
   return { ...mutationHeaders(headers), "If-Match": headers["If-Match"] };
 }
 
+// Календарь проверяем только до целой секунды. Дробь сравниваем строкой,
+// иначе потеряем возможное различие на уровне микро- или наносекунд.
+function artifactCreationInstant(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/.exec(
+    value,
+  );
+  if (!match) return;
+  const second = match[1];
+  if (!second) return;
+  const date = new Date(second + "Z");
+  if (
+    !Number.isFinite(date.getTime()) ||
+    date.toISOString().slice(0, 19) !== second
+  )
+    return;
+  return second + "." + (match[2] ?? "").padEnd(9, "0");
+}
+
 export const usePlatformStore = defineStore("platform", () => {
   const bootstrap = ref<BootstrapState>();
   const overview = ref<Overview>();
@@ -405,6 +425,24 @@ export const usePlatformStore = defineStore("platform", () => {
     }
   }
 
+  // Подтверждение чтения в RunPage привязано к объекту файла. Каталог
+  // и адресное чтение могут различаться числом конечных нулей в createdAt.
+  function sameEntry(target: object, current: unknown, incoming: unknown) {
+    if (
+      target !== artifacts ||
+      !isRecord(current) ||
+      !isRecord(incoming) ||
+      current.createdAt === incoming.createdAt
+    )
+      return sameSnapshotValue(current, incoming);
+    const instant = artifactCreationInstant(current.createdAt);
+    return (
+      instant !== undefined &&
+      instant === artifactCreationInstant(incoming.createdAt) &&
+      sameSnapshotValue(current, { ...incoming, createdAt: current.createdAt })
+    );
+  }
+
   function upsert<T extends { ref: string }>(
     target: Record<string, T>,
     values: T[],
@@ -421,7 +459,7 @@ export const usePlatformStore = defineStore("platform", () => {
         current.version > incoming.version
       )
         continue;
-      if (!sameSnapshotValue(current, value)) {
+      if (!sameEntry(target, current, value)) {
         target[value.ref] = value;
         changed = true;
       }
@@ -504,7 +542,7 @@ export const usePlatformStore = defineStore("platform", () => {
         const current = target[id];
         return [
           id,
-          current !== undefined && sameSnapshotValue(current, value)
+          current !== undefined && sameEntry(target, current, value)
             ? current
             : value,
         ] as const;
