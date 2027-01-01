@@ -47,7 +47,7 @@ func TestPersonalProbeFiniteAdmissionRejectsLegacyAndLateACK(t *testing.T) {
 				}
 				fixture.beforeACK = func() { time.Sleep(time.Until(until) + 5*time.Millisecond) }
 			}
-			count, err := processPersonalCredentialTests(t.Context(), fixture, fixture,
+			count, err := new(personalProbeWorker).processPersonalCredentialTests(t.Context(), fixture, fixture,
 				Config{InstanceID: "personal-fixture-worker", OperationTimeout: time.Millisecond, RequestTimeout: time.Millisecond},
 				func(bool) { t.Fatal("unstarted probe produced metrics") })
 			if err == nil || count != 0 || !reflect.DeepEqual(fixture.steps, []string{"claim", "begin"}) || fixture.completion != nil {
@@ -81,7 +81,7 @@ func TestPersonalProbeFiniteAdmissionKeepsOriginalAndFreshMinimum(t *testing.T) 
 			}
 		}
 		metrics := 0
-		count, err := processPersonalCredentialTests(t.Context(), fixture, fixture,
+		count, err := new(personalProbeWorker).processPersonalCredentialTests(t.Context(), fixture, fixture,
 			Config{InstanceID: "personal-fixture-worker", OperationTimeout: 300 * time.Millisecond, RequestTimeout: time.Millisecond},
 			func(bool) { metrics++ })
 		if err != nil || count != 1 || metrics != 1 || !reflect.DeepEqual(fixture.steps, []string{"claim", "begin", "probe", "complete"}) {
@@ -111,5 +111,62 @@ func TestPersonalOperationExpiryBeforeTimer(t *testing.T) {
 	cancel()
 	if personalOperationError(operation, deadline.Add(-time.Second)) != context.Canceled {
 		t.Fatal("explicit cancellation ignored")
+	}
+}
+
+// TestPersonalProjectionWait holds a single claim across polls without reading a token or
+// consuming the one-shot admission. A late file must still pass current authority.
+// TestPersonalProjectionWait проверяет один захват между опросами без чтения ключа и расходования
+// одноразового допуска. После задержки файла по-прежнему нужны действующие права.
+func TestPersonalProjectionWait(t *testing.T) {
+	for _, scenario := range []string{"ready-after-delay", "revoked", "cancelled", "expired-wait", "insufficient-remaining", "lost-ack"} {
+		t.Run(scenario, func(t *testing.T) {
+			now := time.Now()
+			fixture := finitePersonalProbeFixture(t, now.Add(120*time.Second), now.Add(30*time.Second))
+			fixture.projectionMissing = true
+			worker := new(personalProbeWorker)
+			cfg := Config{InstanceID: "personal-fixture-worker", OperationTimeout: time.Second, RequestTimeout: time.Second}
+			metrics := 0
+			process := func(ctx context.Context) (int, error) {
+				return worker.processPersonalCredentialTests(ctx, fixture, fixture, cfg, func(bool) { metrics++ })
+			}
+			for i := 0; i < 2; i++ {
+				count, err := process(t.Context())
+				if err != nil || count != 0 || worker.pending == nil || metrics != 0 || !reflect.DeepEqual(fixture.steps, []string{"claim"}) {
+					t.Fatal("missing key did not yield to other work", count, err, fixture.steps)
+				}
+			}
+			first := worker.observed
+			fixture.projectionMissing = false
+			worker.observed = first.Add(-70 * time.Second)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			steps := []string{"claim"}
+			wantErr, wantCount, wantMetrics := false, 0, 0
+			switch scenario {
+			case "ready-after-delay":
+				steps = append(steps, "begin", "probe", "complete")
+				wantCount, wantMetrics = 1, 1
+			case "revoked":
+				fixture.admission.Admitted = false
+				steps = append(steps, "begin")
+				wantCount = 1
+			case "cancelled":
+				cancel()
+				wantErr = true
+			case "expired-wait":
+				worker.observed = first.Add(-90 * time.Second)
+			case "insufficient-remaining":
+				worker.pending.Lease.ExpiresAt = timestamppb.New(first.Add(time.Second))
+			case "lost-ack":
+				fixture.beginErr = context.DeadlineExceeded
+				steps = append(steps, "begin")
+				wantErr = true
+			}
+			count, err := process(ctx)
+			if (err != nil) != wantErr || count != wantCount || worker.pending != nil || metrics != wantMetrics || !reflect.DeepEqual(fixture.steps, steps) || (fixture.completion != nil) != (wantMetrics > 0) {
+				t.Fatal("unexpected projection outcome", count, err, metrics, fixture.steps)
+			}
+		})
 	}
 }

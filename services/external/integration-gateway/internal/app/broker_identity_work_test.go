@@ -100,7 +100,7 @@ func TestBrokerIdentityPersonalWorkerNeverUsesTokenProbe(t *testing.T) {
 			}
 			worker := &personalProbeFixture{t: t, claims: &cp.ClaimPersonalIntegrationCredentialTestsResponse{Claims: []*cp.IntegrationConnectionTestClaim{claim}}}
 			observed := []bool{}
-			processed, err := processPersonalCredentialTests(t.Context(), worker, worker, Config{InstanceID: "personal-fixture-worker", RequestTimeout: time.Second}, func(success bool) { observed = append(observed, success) }, registry)
+			processed, err := new(personalProbeWorker).processPersonalCredentialTests(t.Context(), worker, worker, Config{InstanceID: "personal-fixture-worker", RequestTimeout: time.Second}, func(success bool) { observed = append(observed, success) }, registry)
 			wantError := scenario == "lost-completion" || scenario == "foreign-receipt" || scenario == "missing-consumer"
 			if (err != nil) != wantError || !proto.Equal(original, claim) || !reflect.DeepEqual(worker.steps, []string{"claim"}) || worker.completion != nil || purpose.shared != 0 {
 				t.Fatal("BI health used generic token lifecycle or changed original claim")
@@ -210,7 +210,7 @@ func TestBrokerIdentitySharedWorkerSkipsGenericCompletion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			processed, err := processIntegrationWork(t.Context(), &controlplaneclient.Client{Runtime: runtime, PersonalCredentials: personal}, nil, metrics,
+			processed, err := new(personalProbeWorker).processIntegrationWork(t.Context(), &controlplaneclient.Client{Runtime: runtime, PersonalCredentials: personal}, nil, metrics,
 				slog.New(slog.NewTextHandler(io.Discard, nil)), Config{InstanceID: "personal-fixture-worker", ClaimLimit: 1, RequestTimeout: time.Second}, &brokerIdentityConsumers{Kubernetes: purpose})
 			if runtime.completions != 0 || purpose.personal != 0 || err == nil {
 				t.Fatal("shared BI work used generic completion or lost owner error")

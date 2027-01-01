@@ -158,7 +158,7 @@ func TestKubernetesHealthOnlyPreservesOrdinaryProgress(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				processed, err := processIntegrationWork(t.Context(), &controlplaneclient.Client{Runtime: owner, PersonalCredentials: owner, ConfigurationSources: owner, ConfigurationWriteBacks: owner, RepositoryBundles: owner, WorkflowDeliveries: owner}, adapter, metrics, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{InstanceID: "gateway_fixture", ClaimLimit: 1, RequestTimeout: time.Second}, registry)
+				processed, err := new(personalProbeWorker).processIntegrationWork(t.Context(), &controlplaneclient.Client{Runtime: owner, PersonalCredentials: owner, ConfigurationSources: owner, ConfigurationWriteBacks: owner, RepositoryBundles: owner, WorkflowDeliveries: owner}, adapter, metrics, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{InstanceID: "gateway_fixture", ClaimLimit: 1, RequestTimeout: time.Second}, registry)
 				if err != nil || processed != 1 || !reflect.DeepEqual(owner.steps, []string{"purpose completion", "ordinary Claim"}) {
 					t.Fatal("health-only work prevented ordinary claim progress", err)
 				}

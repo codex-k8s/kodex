@@ -12,6 +12,7 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -72,7 +73,7 @@ func assertPersonalProbeFiniteAllowance(t *testing.T, ctx context.Context, repos
 		}
 		until := time.Now().Add(2 * time.Second).Truncate(time.Microsecond).UTC()
 		if scenario == "lease-cap" {
-			until = time.Now().Add(time.Minute).Truncate(time.Microsecond).UTC()
+			until = time.Now().Add(3 * time.Minute).Truncate(time.Microsecond).UTC()
 		}
 		if scenario != "shortened-before-begin" {
 			setUntil(until)
@@ -94,7 +95,7 @@ func assertPersonalProbeFiniteAllowance(t *testing.T, ctx context.Context, repos
 			t.Fatal("claim lost original finite view deadline", scenario)
 		}
 		originalLease := lease
-		if scenario == "lease-cap" && (!dispatch.Before(until) || time.Until(dispatch) > 30*time.Second) {
+		if scenario == "lease-cap" && (!dispatch.Before(until) || time.Until(dispatch) > 120*time.Second || time.Until(dispatch) <= 90*time.Second) {
 			t.Fatal("native claim lease cap lost its monotonic deadline")
 		}
 		if scenario == "restored-before-begin" {
@@ -142,6 +143,9 @@ func assertPersonalProbeFiniteAllowance(t *testing.T, ctx context.Context, repos
 		} else if err != nil || !response.GetAdmitted() || response.GetAuthorizedUntil() == nil || (scenario != "restored-before-begin" && response.GetAuthorizedUntil().AsTime().After(until)) {
 			t.Fatal("finite fresh probe admission lost its deadline", scenario, err)
 		}
+		if scenario == "lease-cap" && (time.Until(response.GetAuthorizedUntil().AsTime()) > 30*time.Second || !response.GetAuthorizedUntil().AsTime().Before(dispatch)) {
+			t.Fatal("projection wait extended the external allowance")
+		}
 		if scenario == "restored-before-begin" && (response.GetAuthorizedUntil() == nil || !response.GetAuthorizedUntil().AsTime().After(dispatch)) {
 			t.Fatal("restored permission fixture did not exceed original dispatch ceiling")
 		}
@@ -150,6 +154,21 @@ func assertPersonalProbeFiniteAllowance(t *testing.T, ctx context.Context, repos
 		}
 		if err := repository.pool.QueryRow(ctx, personalProbeDeadlineJob, worker.AuthorityTenant, probe.TestRef).Scan(&state, &lease, &admitted, &audited); err != nil || state != "PROBING" || !admitted || audited != 1 || !lease.Equal(originalLease) {
 			t.Fatal("one-shot probe admission or audit was lost", scenario, err)
+		}
+		if scenario == "lease-cap" {
+			tx, err := repository.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			active, lockErr := repository.lockPersonalCredentialTest(ctx, tx, worker.AuthorityTenant, probe.TestRef)
+			var expiredRef string
+			// Use a zero external window only in the read-only candidate query to simulate a departed worker.
+			// Нулевой срок только в запросе кандидатов на очистку моделирует уход работника.
+			expireErr := tx.QueryRow(ctx, queryPersonalCredentialTestCandidates, pgx.StrictNamedArgs{"organization_id": worker.AuthorityTenant, "limit": 1, "probe_seconds": 0}).Scan(&expiredRef)
+			_ = tx.Rollback(ctx)
+			if lockErr != nil || active.expiresAt == nil || time.Until(*active.expiresAt) > 30*time.Second || active.expiresAt.Before(response.GetAuthorizedUntil().AsTime()) || expireErr != nil || expiredRef != probe.TestRef {
+				t.Fatal("owner lock or expiration ignored the external probe window", lockErr, expireErr)
+			}
 		}
 		setUntil(nil)
 		replayed, err := personalRuntimeRPCClient(t, workerService, true).BeginPersonalIntegrationCredentialProbe(personalRuntimeRPCContext(ctx), request)

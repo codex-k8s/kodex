@@ -33,6 +33,7 @@ type personalProbeFixture struct {
 	probeResult                                   integration.CredentialProbeResult
 	beforeACK                                     func()
 	verifyContext                                 func(context.Context)
+	projectionMissing                             bool
 }
 
 // ClaimPersonalIntegrationCredentialTests captures a single bounded poll without materializing
@@ -60,6 +61,15 @@ func (fixture *personalProbeFixture) BeginPersonalIntegrationCredentialProbe(_ c
 		fixture.beforeACK()
 	}
 	return fixture.admission, fixture.beginErr
+}
+
+// PersonalCredentialProjected defaults to an already mounted fixture, without touching any file.
+// PersonalCredentialProjected по умолчанию моделирует готовый том без обращения к файлам.
+func (fixture *personalProbeFixture) PersonalCredentialProjected(credential *integration.CredentialRevision) bool {
+	if credential == nil || credential.Ref != "icr_personalfixture" {
+		fixture.t.Fatal("projection used an unpinned descriptor")
+	}
+	return !fixture.projectionMissing
 }
 
 // VerifyPersonalCredential records the bounded probe port and exact personal descriptor,
@@ -153,7 +163,7 @@ func TestPersonalCredentialWorkerFencesAndAccounting(t *testing.T) {
 			if test.mutate != nil {
 				test.mutate(fixture)
 			}
-			processed, err := processPersonalCredentialTests(t.Context(), fixture, fixture, Config{InstanceID: "personal-fixture-worker", OperationTimeout: time.Second, RequestTimeout: time.Second}, func(success bool) {
+			processed, err := new(personalProbeWorker).processPersonalCredentialTests(t.Context(), fixture, fixture, Config{InstanceID: "personal-fixture-worker", OperationTimeout: time.Second, RequestTimeout: time.Second}, func(success bool) {
 				step := "metric-failure"
 				if success {
 					step = "metric-success"
@@ -185,7 +195,7 @@ func TestPersonalProbeMetadataCompletion(t *testing.T) {
 		if rejected {
 			fixture.operationErr = &integration.SafeError{Code: "INTEGRATION_AUTH_REJECTED", AuthenticationHTTPStatus: 401}
 		}
-		processed, err := processPersonalCredentialTests(t.Context(), fixture, fixture, Config{InstanceID: "personal-fixture-worker", OperationTimeout: time.Second, RequestTimeout: time.Second}, func(bool) {})
+		processed, err := new(personalProbeWorker).processPersonalCredentialTests(t.Context(), fixture, fixture, Config{InstanceID: "personal-fixture-worker", OperationTimeout: time.Second, RequestTimeout: time.Second}, func(bool) {})
 		if err != nil || processed != 1 || fixture.completion == nil {
 			t.Fatal("metadata completion failed", err)
 		}

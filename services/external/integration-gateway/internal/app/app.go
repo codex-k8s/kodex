@@ -170,9 +170,10 @@ func runIntegrationLoop(control *controlplaneclient.Client, adapter *integration
 	return func(ctx context.Context) error {
 		idleBackoff := serviceruntime.NewIdleBackoff(config.PollInterval, 5*time.Second)
 		degraded := false
+		var personal personalProbeWorker
 		for {
 			cycle, cancel := context.WithTimeout(ctx, integrationCycleBudget(config))
-			processed, err := processIntegrationWork(cycle, control, adapter, metrics, logger, config, brokerConsumers, sshWorker)
+			processed, err := personal.processIntegrationWork(cycle, control, adapter, metrics, logger, config, brokerConsumers, sshWorker)
 			cancel()
 			workHealth.record(time.Now(), err)
 			if err != nil {
@@ -208,8 +209,8 @@ func runIntegrationLoop(control *controlplaneclient.Client, adapter *integration
 // RU: Режим вызова выбирает read-only восстановление либо исполнение; нехватка остатка аренды запрещает оба обращения к провайдеру.
 // External-operation metrics are recorded before owner completion, and an unknown provider outcome remains explicit rather than retried here.
 // RU: Метрики внешней операции учитываются до owner completion; неопределённый результат сохраняется явно и здесь не повторяется.
-func processIntegrationWork(ctx context.Context, control *controlplaneclient.Client, adapter *integration.Adapter, metrics *businessmetrics.Metrics, logger *slog.Logger, config Config, brokerConsumers *brokerIdentityConsumers, sshWorkers ...*sshComposeWorker) (int, error) {
-	processed, err := processPersonalCredentialTests(ctx, control.PersonalCredentials, adapter, config, func(success bool) { metrics.Operation(true, success, false) }, brokerConsumers)
+func (worker *personalProbeWorker) processIntegrationWork(ctx context.Context, control *controlplaneclient.Client, adapter *integration.Adapter, metrics *businessmetrics.Metrics, logger *slog.Logger, config Config, brokerConsumers *brokerIdentityConsumers, sshWorkers ...*sshComposeWorker) (int, error) {
+	processed, err := worker.processPersonalCredentialTests(ctx, control.PersonalCredentials, adapter, config, func(success bool) { metrics.Operation(true, success, false) }, brokerConsumers)
 	if err != nil {
 		return processed, err
 	}

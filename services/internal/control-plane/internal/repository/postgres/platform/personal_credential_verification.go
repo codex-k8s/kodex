@@ -190,6 +190,7 @@ func (repository *Repository) lockPersonalCredentialTest(ctx context.Context, tx
 	var raw []byte
 	beforeLeaseRead := time.Now()
 	var observed time.Time
+	args["probe_seconds"] = int(personalProbeLease / time.Second)
 	if err := tx.QueryRow(ctx, queryPersonalCredentialTestLock, args).Scan(&job.id, &raw, &job.state, &job.version, &job.generation, &job.leaseRef, &job.fenceDigest, &job.expiresAt, &job.workloadInstance, &observed); err != nil {
 		return job, errs.ErrUnavailable
 	}

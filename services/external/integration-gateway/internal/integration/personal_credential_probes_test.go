@@ -147,3 +147,37 @@ func TestPersonalCredentialProbeOwnerPins(t *testing.T) {
 		}
 	}
 }
+
+// TestPersonalProjectionKeepsDigestCheck verifies that the appearance of a file is only a
+// scheduling hint. A mismatched credential must not reach the synthetic HTTP transport.
+// TestPersonalProjectionKeepsDigestCheck подтверждает, что наличие файла используется лишь
+// при планировании. Несовпавший ключ не должен попасть в синтетический HTTP-транспорт.
+func TestPersonalProjectionKeepsDigestCheck(t *testing.T) {
+	adapter := legacyGitLabTestAdapter(t)
+	credential := testCredential(t, adapter, "synthetic-projection-token")
+	for _, name := range []string{"", exactCredentialSecretPrefix + "missing", "other#github-token"} {
+		other := *credential
+		other.SecretRef = name
+		if adapter.PersonalCredentialProjected(&other) {
+			t.Fatal("unrelated credential appeared ready")
+		}
+	}
+	credential.ContentSHA256 = strings.Repeat("0", 64)
+	if !adapter.PersonalCredentialProjected(credential) {
+		t.Fatal("the exact name should be visible before the content check")
+	}
+	adapter.providerHTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("provider reached with a stale projection")
+		return nil, nil
+	})}
+	request := invocationRequest(t, adapter.definitions["gitlab"], "gitlab.project.metadata.read", map[string]any{}, credential)
+	request.Configuration["base_url"] = "https://gitlab.example.invalid"
+	request.GrantRef, request.GrantVersion, request.Operation, request.CapabilityKey = "", 0, "", ""
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	result, err := adapter.VerifyPersonalCredential(ctx, request)
+	_, code := Outcome(err)
+	if err == nil || code != "INTEGRATION_CREDENTIAL_UNAVAILABLE" || len(result.ConfirmedCapabilityKeys) != 0 || ctx.Err() != nil {
+		t.Fatal("digest mismatch must fail immediately and without capability evidence", code)
+	}
+}

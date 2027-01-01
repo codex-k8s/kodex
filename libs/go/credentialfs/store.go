@@ -78,27 +78,46 @@ func (store *Store) Read(reference, name string) ([]byte, error) {
 // Secret. Разрешённый файл остаётся внутри корня с запрошенным конечным именем,
 // включая projected-ссылки ..data; значение выдаётся после проверок securefile.
 func (store *Store) ReadKey(name string) ([]byte, error) {
-	if store == nil || !safeName(name) {
-		return nil, errors.New("credential key is invalid")
-	}
-	root, err := filepath.EvalSymlinks(store.root)
+	root, resolved, err := store.resolveKey(name)
 	if err != nil {
-		return nil, errors.New("credential root is unavailable")
-	}
-	resolved, err := filepath.EvalSymlinks(filepath.Join(root, name))
-	if err != nil {
-		return nil, errors.New("credential file is unavailable")
-	}
-	relative, err := filepath.Rel(root, resolved)
-	if err != nil || relative == "." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) ||
-		filepath.IsAbs(relative) || filepath.Base(relative) != name {
-		return nil, errors.New("credential file escapes root")
+		return nil, err
 	}
 	value, err := securefile.ReadWithin(root, resolved, maximumCredentialBytes)
 	if err != nil {
 		return nil, errors.New("credential file is unavailable")
 	}
 	return value, nil
+}
+
+// KeyProjected checks only that the exact projected name resolves inside the mounted root.
+// It neither reads credential bytes nor authorizes their use. ReadKey must recheck the path.
+// KeyProjected проверяет лишь наличие точного имени внутри смонтированного корня.
+// Содержимое не читается, разрешение на использование не выдаётся. ReadKey повторяет проверку пути.
+func (store *Store) KeyProjected(name string) bool {
+	_, _, err := store.resolveKey(name)
+	return err == nil
+}
+
+// resolveKey applies the same path and basename rules to readiness and the eventual bounded read.
+// resolveKey применяет одни правила пути и имени файла к проверке наличия и последующему ограниченному чтению.
+func (store *Store) resolveKey(name string) (string, string, error) {
+	if store == nil || !safeName(name) {
+		return "", "", errors.New("credential key is invalid")
+	}
+	root, err := filepath.EvalSymlinks(store.root)
+	if err != nil {
+		return "", "", errors.New("credential root is unavailable")
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Join(root, name))
+	if err != nil {
+		return "", "", errors.New("credential file is unavailable")
+	}
+	relative, err := filepath.Rel(root, resolved)
+	if err != nil || relative == "." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) ||
+		filepath.IsAbs(relative) || filepath.Base(relative) != name {
+		return "", "", errors.New("credential file escapes root")
+	}
+	return root, resolved, nil
 }
 
 // safeName permits a bounded single filename of ASCII letters, digits, dot,
