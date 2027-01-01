@@ -119,10 +119,11 @@ grep -Fq 'then provenance_phase=check; fi' "$runner_builder" ||
   fail 'runner cache hit must check existing immutable provenance'
 runner_cache_line=$(grep -n -F 'if [[ ! -s "$archive" ]]; then' "$runner_builder" | cut -d: -f1)
 runner_bootstrap_line=$(grep -n -F '"$source_root/tools/dev/ensure-local-buildx-builder.sh" "$builder"' "$runner_builder" | cut -d: -f1)
-runner_build_line=$(grep -n -F 'docker buildx build --builder' "$runner_builder" | cut -d: -f1)
+mapfile -t runner_build_lines < <(grep -n -F 'docker buildx build ' "$runner_builder" | cut -d: -f1)
 runner_cache_end=$(awk -v start="$runner_cache_line" 'NR > start && /^fi$/ { print NR; exit }' "$runner_builder")
-[[ "$runner_cache_line" -lt "$runner_bootstrap_line" && "$runner_bootstrap_line" -lt "$runner_build_line" &&
-   "$runner_build_line" -lt "$runner_cache_end" && "$runner_cache_end" -lt "$runner_verify_line" ]] ||
+[[ "${#runner_build_lines[@]}" -eq 2 && "$runner_cache_line" -lt "$runner_bootstrap_line" &&
+   "$runner_bootstrap_line" -lt "${runner_build_lines[0]}" &&
+   "${runner_build_lines[1]}" -lt "$runner_cache_end" && "$runner_cache_end" -lt "$runner_verify_line" ]] ||
   fail 'runner cache hit must not bootstrap or rebuild the unchanged image'
 
 printf 'Local image cache import contract passed.\n'
