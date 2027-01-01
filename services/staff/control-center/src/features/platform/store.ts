@@ -2716,6 +2716,7 @@ export const usePlatformStore = defineStore("platform", () => {
 
   async function readConnection(
     connectionRef: string,
+    cache = true,
   ): Promise<IntegrationConnection> {
     const readback = await unwrap(
       getIntegrationConnection({
@@ -2723,7 +2724,10 @@ export const usePlatformStore = defineStore("platform", () => {
         signal: requestSignal(),
       }),
     );
-    if (readback.data.version >= (connections[readback.data.ref]?.version ?? 0))
+    if (
+      cache &&
+      readback.data.version >= (connections[readback.data.ref]?.version ?? 0)
+    )
       connections[readback.data.ref] = readback.data;
     return readback.data;
   }
@@ -2818,7 +2822,11 @@ export const usePlatformStore = defineStore("platform", () => {
         }),
       connection.version,
     );
-    return readConnection(connection.ref);
+    return readConnection(
+      connection.ref,
+      !integrationConnectionNextPageToken.value ||
+        !!connections[connection.ref],
+    );
   }
 
   async function updateAssistantInstructions(
