@@ -5,7 +5,7 @@ import { fingerprint } from "./scoped-release.mjs";
 import { policyBase, policyDigest, preparePolicy, requireIdle, planBuildKitSpec, prepareBuildKitUpgrade, requireBuildKitDeployment, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue } from "./runner-policy-model.mjs";
 import { planToolsMetadata } from "./policy-tools-metadata.mjs";
 import { bootstrapDigests } from "./runner-policy-model.mjs";
-import { inspectPolicyPhase, rolloutBudget, planReaderRecovery, requireCompatibleReaderBeforeMaintenance, requireDrainedInventory, samePlan } from "./runner-policy-transition.mjs";
+import { confirmBuilderContinuation, inspectPolicyPhase, rolloutBudget, planReaderRecovery, requireCompatibleReaderBeforeMaintenance, requireDrainedInventory, samePlan } from "./runner-policy-transition.mjs";
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync, copyFileSync, symlinkSync, readdirSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -384,6 +384,68 @@ test("saved plan cannot survive another resourceVersion, operation, cluster or p
   }
 });
 
+test("После BuildKit меняется только версия CAS неизменного готового сервиса сборки", () => {
+  const builder = deployment("role-image-builder"), buildkit = deployment("kodex-buildkit");
+  const guard = resource => ({ uid: resource.metadata.uid, spec: fingerprint(resource.spec) });
+  const operation = resource => {
+    const next = { ...resource.spec, minReadySeconds: 30 };
+    return { type: "patch", kind: "Deployment", field: "spec", name: resource.metadata.name, uid: resource.metadata.uid,
+      afterSHA256: fingerprint(next), patch: [
+        {op:"test", path:"/metadata/uid", value:resource.metadata.uid},
+        {op:"test", path:"/metadata/resourceVersion", value:resource.metadata.resourceVersion},
+        {op:"replace", path:"/spec", value:next},
+      ] };
+  };
+  const saved = { version: 1, phase: "role-image-builder", context: "default", clusterUID: "cluster", namespaceUID: "namespace",
+    portableTargetSHA256: "a".repeat(64), bundleSHA256: "b".repeat(64), readerImage,
+    guards: { buildkit: guard(buildkit), builder: guard(builder), binding: {spec: "closed"}, publicationSHA256: "c".repeat(64) },
+    operations: [operation(buildkit), operation(builder)] };
+  const original = fingerprint(saved), initial = { builder, policyUIDs: ["policy", "parameters", "catalog"] };
+  const current = structuredClone(saved);
+  current.guards.buildkit.spec = current.operations.shift().afterSHA256;
+  current.operations[0].patch[1].value = "20";
+  const fresh = { current, cp: deployment("control-plane"), controller: deployment("image-admission-controller"),
+    buildkit, builder: structuredClone(builder), policyUIDs: initial.policyUIDs };
+  fresh.builder.metadata.resourceVersion = "20";
+  const latest = structuredClone(fresh.builder);
+  latest.metadata.resourceVersion = "21";
+  latest.metadata.managedFields = [{subresource:"status", manager:"controller"}];
+  const result = confirmBuilderContinuation(saved, initial, fresh, latest);
+  assert.equal(result.patch[1].value, "21");
+  assert.equal(result.proof.casResourceVersion, "21");
+  assert.equal(result.proof.planSHA256, original);
+  assert.equal(fingerprint(saved), original);
+  assert.equal(current.operations[0].patch[1].value, "20");
+  for (const change of [
+    state => state.current.context = "other", state => state.current.clusterUID = "other",
+    state => state.current.namespaceUID = "other", state => state.current.bundleSHA256 = "other",
+    state => state.current.portableTargetSHA256 = "other", state => state.current.guards.publicationSHA256 = "other",
+    state => state.current.guards.binding.spec = "other", state => state.current.guards.buildkit.spec = "other",
+    state => state.current.operations[0].patch[2].value.minReadySeconds++,
+    state => state.current.operations[0].patch[0].value = "other", state => state.current.operations.push(operation(builder)),
+    state => state.current.operations.pop(), state => state.policyUIDs[0] = "other",
+    state => state.buildkit.status.availableReplicas = 0, state => state.builder.status.readyReplicas = 0,
+    state => state.controller.status.terminatingReplicas = 1, state => state.cp.status.observedGeneration--,
+  ]) {
+    const changed = structuredClone(fresh);
+    change(changed);
+    assert.throws(() => confirmBuilderContinuation(saved, initial, changed, latest),
+      /BUILDER_CONTINUATION_CHANGED|PLAN_PRECONDITION_CHANGED/);
+  }
+  for (const change of [
+    worker => worker.metadata.uid = "other", worker => worker.metadata.generation++,
+    worker => worker.metadata.deletionTimestamp = "2026-01-01T00:00:00Z",
+    worker => worker.metadata.annotations = { other: "change" },
+    worker => worker.metadata.managedFields[0].subresource = "scale",
+    worker => worker.metadata.resourceVersion = "", worker => worker.spec.strategy.type = "RollingUpdate",
+    worker => worker.status.observedGeneration--, worker => worker.status.unavailableReplicas = 1,
+  ]) {
+    const changed = structuredClone(latest);
+    change(changed);
+    assert.throws(() => confirmBuilderContinuation(saved, initial, fresh, changed), /BUILDER_CONTINUATION_CHANGED/);
+  }
+});
+
 test("reader сначала закрывает новые циклы, а resources ждёт полного drain", () => {
   assert.doesNotThrow(() => requireDrainedInventory("reader", 2, 1));
   assert.throws(() => requireDrainedInventory("resources", 1, 0), /PAUSED_COMPATIBLE_IDLE_READER_REQUIRED/);
@@ -566,6 +628,11 @@ if(args[0]==='get') {
   fs.writeFileSync(process.env.FIXTURE_STATE,JSON.stringify(state));
 } else if(args[0]==='patch') {
   const value=find(args[1],args[2]); if(!value)process.exit(5);
+  if(args[2]==='role-image-builder' && process.env.FIXTURE_BUILDER_DRIFT==='race') {
+    fs.appendFileSync(process.env.FIXTURE_CALLS,'worker-attempt\\n');
+    value.metadata.resourceVersion='999';
+    fs.writeFileSync(process.env.FIXTURE_STATE,JSON.stringify(state));
+  }
   if(args.at(-2)!=='--patch-file'||args.includes('-p'))process.exit(94);
   const path=args.at(-1),file=fs.lstatSync(path),dir=fs.lstatSync(require('node:path').dirname(path));
   if(!file.isFile()||file.nlink!==1||(file.mode&0o777)!==0o600||!dir.isDirectory()||(dir.mode&0o777)!==0o700)process.exit(95);
@@ -579,6 +646,17 @@ if(args[0]==='get') {
   fs.writeFileSync(process.env.FIXTURE_STATE,JSON.stringify(state));
   fs.appendFileSync(process.env.FIXTURE_CALLS,JSON.stringify({kind:value.kind,name:value.metadata.name})+'\\n');
   if(process.env.FIXTURE_LOST_ACK==='true'){process.stderr.write('private-kubectl-diagnostic');process.exit(7);}
+} else if(args[0]==='rollout' && args[2]==='deployment/kodex-buildkit' && process.env.FIXTURE_BUILDER_DRIFT) {
+  const builder=find('deployment','role-image-builder');
+  builder.metadata.resourceVersion='81234567890123456789';
+  builder.status.conditions=[{type:'Available',status:'True',reason:'MinimumReplicasAvailable'}];
+  if(process.env.FIXTURE_BUILDER_DRIFT==='guard')find('deployment','control-plane').spec.replicas++;
+  if(process.env.FIXTURE_BUILDER_DRIFT==='not-ready')builder.status.readyReplicas=0;
+  if(process.env.FIXTURE_BUILDER_DRIFT==='plan') {
+    const path=process.env.FIXTURE_BUILDER_PLAN;
+    fs.writeFileSync(path,JSON.stringify({...JSON.parse(fs.readFileSync(path)),id:'changed'}));
+  }
+  fs.writeFileSync(process.env.FIXTURE_STATE,JSON.stringify(state));
 } else if(args[0]!=='rollout')process.exit(8);
 `, { mode: 0o700 });
     writeFileSync(join(bin, "sudo"), `#!/usr/bin/env node
@@ -694,6 +772,30 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
         assert.deepEqual(operations.map(operation => operation.name),
           issuerOnly ? ["role-image-builder"] : ["kodex-buildkit", "role-image-builder"]);
 
+        if (portable && !builderAndAdmission && !contract) {
+          const snapshot = readFileSync(statePath), original = readFileSync(plan);
+          for (const drift of ["guard", "plan", "not-ready", "race"]) {
+            const failure = join(directory, "builder-" + drift + ".jsonl");
+            const before = readFileSync(callsPath, "utf8");
+            const result = spawnSync(process.execPath, [cli, "apply", ...common, "--kubeconfig", kubeconfig,
+              "--plan", plan, "--evidence", failure, "--confirm", confirmation, ...portableArgs],
+            { env: { ...environment, FIXTURE_BUILDER_DRIFT: drift, FIXTURE_BUILDER_PLAN: plan }, encoding: "utf8" });
+            assert.equal(result.status, 1, drift);
+            const rows = readFileSync(failure, "utf8").trim().split("\n").map(line => JSON.parse(line));
+            const calls = readFileSync(callsPath, "utf8").slice(before.length).trim().split("\n");
+            assert.equal(JSON.parse(calls[0]).name, "kodex-buildkit");
+            if (drift === "race") {
+              assert.deepEqual(rows.map(row => row.status), ["STARTED", "INTENT", "APPLIED", "INTENT", "UNKNOWN"]);
+              assert.equal(rows[3].casResourceVersion, "81234567890123456789");
+              assert.deepEqual(calls.slice(1), ["worker-attempt"]);
+            } else {
+              assert.deepEqual(rows.map(row => row.status), ["STARTED", "INTENT", "APPLIED", "FAIL"], drift);
+              assert.equal(calls.length, 1, drift);
+            }
+            writeFileSync(statePath, snapshot);
+            writeFileSync(plan, original);
+          }
+        }
         if (!issuerOnly && (!portable || builderAndAdmission)) {
           const lostEvidence = join(directory, "lost-buildkit.jsonl");
           const lost = spawnSync(process.execPath, [cli, "apply", ...common,
@@ -721,8 +823,23 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
           {env:{...environment,FIXTURE_KUBECONFIG:alternate},encoding:"utf8"});
         assert.equal(other.status,1);assert.match(other.stderr,/CLUSTER_IDENTITY_CHANGED/);
       }
+      const refresh = phase === "role-image-builder" && !issuerOnly;
+      if (refresh) environment.FIXTURE_BUILDER_DRIFT = "ready";
       run(["apply", ...common, "--plan", plan, "--evidence", evidence, "--confirm", confirmation]);
-      assert.equal(JSON.parse(readFileSync(evidence, "utf8").trim().split("\n").at(-1)).status, "PASS");
+      delete environment.FIXTURE_BUILDER_DRIFT;
+      const rows = readFileSync(evidence, "utf8").trim().split("\n").map(line => JSON.parse(line));
+      assert.equal(rows.at(-1).status, "PASS");
+      if (refresh) {
+        const original = JSON.parse(readFileSync(plan));
+        assert.deepEqual(rows.map(row => row.status), ["STARTED", "INTENT", "APPLIED", "INTENT", "APPLIED", "PASS"]);
+        assert.equal(rows[3].name, "role-image-builder");
+        assert.equal(rows[3].plannedResourceVersion, "19");
+        assert.equal(rows[3].casResourceVersion, "81234567890123456789");
+        assert.equal(rows[3].planSHA256, fingerprint(original));
+        assert.equal(rows[3].beforeSHA256, original.guards.builder.spec);
+        assert.equal(rows[3].afterSHA256, original.operations[1].afterSHA256);
+        assert.equal(original.operations[1].patch[1].value, "19");
+      }
     }
     const final = JSON.parse(readFileSync(statePath));
     const bundlePolicy = JSON.parse(readFileSync(bundle)).resources[0];
