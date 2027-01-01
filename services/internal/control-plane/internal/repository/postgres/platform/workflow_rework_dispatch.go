@@ -56,10 +56,6 @@ func (repository *Repository) queueWorkflowReworkAttemptTx(ctx context.Context, 
 	if err != nil {
 		return "", err
 	}
-	task += "\nThis is owner-approved upstream rework. Correct the exact author result or re-check the new accepted inputs as assigned. Previous reviewer verdicts are historical data, not current acceptance. External UNKNOWN/SUCCESS and every effect Gate remain mandatory."
-	if len(task) > 64<<10 {
-		return "", errs.ErrInvalid
-	}
 	stage, err := repository.createWorkflowAgentRunTx(ctx, tx, current, root, step.AgentRef, step.Name, task)
 	if err != nil {
 		return "", err

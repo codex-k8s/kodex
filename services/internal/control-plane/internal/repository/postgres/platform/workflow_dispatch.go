@@ -283,14 +283,13 @@ func workflowStageTask(root *serverWorkflowRoot, step entity.WorkflowStep, input
 			if err != nil {
 				return "", errs.ErrInvalid
 			}
-			task += "\nПромежуточный запрос CAPTURE_PROGRESS допустим только при необходимости получить каталог уже подготовленных файлов для продолжения работы. Для готового отчёта он не нужен.\n" + progressPrompt
+			task += "\n" + progressPrompt
 			break
 		}
 	}
-	// Финальный пример идёт последним. Декодер проверяет весь ответ, в том числе текст вне JSON.
-	task += "\nКонтракт завершения этапа. Выполни работу инструментами. Если нужен файл, передай его как результат, пояснения и выводы помести в сам файл. " +
-		"После выполнения верни только один JSON-объект kodex.workflow-result.v1 без Markdown, пояснений и дополнительных полей. " +
-		"Указывай только фактические результаты. CURRENT_COMPLETION означает файл, переданный в этом выполнении. Формат и пример ответа:\n" + resultPrompt
+	// The final declaration follows the optional capture example. Only the editable template gives instructions.
+	// Итоговая декларация следует за необязательным примером сохранения. Указания даёт только редактируемый шаблон.
+	task += "\n" + resultPrompt
 	if len(task) > 64<<10 {
 		return "", errs.ErrInvalid
 	}

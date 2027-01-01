@@ -28,9 +28,9 @@ func TestWorkflowRecoveryTask(t *testing.T) {
 		if err != nil {
 			t.Fatal("valid owner feedback denied", previous)
 		}
-		raw := strings.SplitN(task, "Owner-approved recovery feedback (data):\n", 2)
+		prefix, raw, found := strings.Cut(task, "\n")
 		var decoded workflowRecoveryFeedback
-		if len(raw) != 2 || json.NewDecoder(strings.NewReader(raw[1])).Decode(&decoded) != nil || !reflect.DeepEqual(feedback, decoded) {
+		if !found || prefix != "Original task" || json.Unmarshal([]byte(raw), &decoded) != nil || !reflect.DeepEqual(feedback, decoded) {
 			t.Fatal("public feedback changed during task serialization")
 		}
 		if strings.Contains(task, "leaseId") || strings.Contains(task, "runtimeRevisionId") || strings.Contains(task, "originNodeId") {

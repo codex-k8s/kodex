@@ -20,9 +20,9 @@ import (
 // владельца и completed manager data; пояснения не считаются execution authority.
 func assertWorkflowRecoveryFeedbackTask(t *testing.T, task string, expected workflowRecoveryFeedback) {
 	t.Helper()
-	parts := strings.SplitN(task, "Owner-approved recovery feedback (data):\n", 2)
+	parts := strings.Split(task, "\n")
 	var actual workflowRecoveryFeedback
-	if len(parts) != 2 || json.NewDecoder(strings.NewReader(parts[1])).Decode(&actual) != nil || !reflect.DeepEqual(expected, actual) {
+	if len(parts) < 2 || json.Unmarshal([]byte(parts[len(parts)-1]), &actual) != nil || !reflect.DeepEqual(expected, actual) {
 		t.Fatal("claimed recovery task lost exact stored owner or manager feedback")
 	}
 }

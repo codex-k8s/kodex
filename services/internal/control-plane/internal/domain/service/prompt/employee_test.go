@@ -69,6 +69,9 @@ func TestEmployeeTemplate(t *testing.T) {
 					t.Errorf("marker %q lost or repeated", marker)
 				}
 			}
+			if !strings.Contains(rendered.String(), "kodex.workflow-recovery-feedback.v1") {
+				t.Fatal("rework guidance missing from the editable template")
+			}
 			formatRule, fileRule := "without Markdown or surrounding text", "In a free-form reply"
 			if locale == "ru" {
 				formatRule, fileRule = "без Markdown и текста вокруг объекта", "В ответе свободной формы"

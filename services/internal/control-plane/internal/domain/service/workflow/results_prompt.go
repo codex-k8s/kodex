@@ -72,7 +72,8 @@ func ResultDeclarationPromptForProfile(requirements []entity.WorkflowResultRequi
 	}
 	contract := map[string]any{
 		"profile": profile, "format": "application/json", "additionalProperties": false,
-		"sourceLookup":      "Каталог RUN_RESULT используется только для чтения. В source передайте строго указанные поля без catalog.",
+		"sourceLookup":      map[string]any{"catalog": "RUN_RESULT", "readOnly": true},
+		"finalResponse":     map[string]any{"schema": declaration.Schema, "type": "object", "count": 1},
 		"CAPTURED_ARTIFACT": map[string]string{"kind": "CAPTURED_ARTIFACT", "artifactRef": "string", "revision": "integer", "digest": "sha256:[0-9a-f]{64}"},
 	}
 	if profile == GitHubPDLCV1 {

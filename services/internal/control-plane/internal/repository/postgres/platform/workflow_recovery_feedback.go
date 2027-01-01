@@ -69,7 +69,7 @@ func workflowRecoveryTask(task string, feedback workflowRecoveryFeedback) (strin
 	if err != nil {
 		return "", errs.ErrConflict
 	}
-	task += "\nOwner-approved recovery feedback (data):\n" + string(raw)
+	task += "\n" + string(raw)
 	if len(task) > 64<<10 {
 		return "", errs.ErrInvalid
 	}
