@@ -333,6 +333,13 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 		}))
 	}
 	transport := server.proxyTransportForAccess(target, limits, access)
+	if modelPOST {
+		// A verified model may process the prompt before it sends headers. Keep the
+		// CONNECT and discovery deadlines separate from this bounded idle wait.
+		// Проверенная модель может обработать запрос до отправки заголовков.
+		// Ожидание ограничено сроком простоя и не меняет сроки CONNECT и чтения каталога.
+		transport.ResponseHeaderTimeout = duration(limits.IdleTimeoutMilliseconds)
+	}
 	// RFC 6455 Upgrade требует HTTP/1.1, а не HTTP/2 extended CONNECT.
 	transport.ForceAttemptHTTP2 = !websocket && local == nil
 	transport.DisableKeepAlives = local != nil
