@@ -129,7 +129,7 @@ func sentryVersion(value string) bool {
 // sentryReleaseMatches requires current selected-project membership and bounded metadata; shared release writes are deliberately absent from project capabilities.
 // sentryReleaseMatches требует текущую принадлежность выбранному проекту и ограниченные metadata; запись общего release отсутствует среди project capabilities.
 func sentryReleaseMatches(release sentryRelease, project sentryProject, version string) bool {
-	if !sentryVersion(release.Version) || version != "" && release.Version != version || len(release.Projects) < 1 || len(release.Projects) > 100 || release.Ref != nil && len(*release.Ref) > 500 {
+	if release.Status != "open" && release.Status != "archived" || !sentryVersion(release.Version) || version != "" && release.Version != version || len(release.Projects) < 1 || len(release.Projects) > 100 || release.Ref != nil && len(*release.Ref) > 500 {
 		return false
 	}
 	found := false
@@ -159,6 +159,15 @@ func (adapter *Adapter) sentryAlertProjectEligible(ctx context.Context, request 
 		return false, &SafeError{Code: providerResponseInvalidCode}
 	}
 	return !*scope.IncludesAll && len(*scope.ProjectIDs) == 1 && (*scope.ProjectIDs)[0] == project.ID, nil
+}
+
+// sentryExplicitUnassignment distinguishes a provider-confirmed null actor from an omitted field after a write.
+// sentryExplicitUnassignment отличает подтверждённое снятие назначения от пропуска поля в ответе на запись.
+func sentryExplicitUnassignment(body []byte) bool {
+	var wire struct {
+		AssignedTo json.RawMessage `json:"assignedTo"`
+	}
+	return json.Unmarshal(body, &wire) == nil && string(wire.AssignedTo) == "null"
 }
 
 // sentryProjectResource executes the additional closed project reads and issue comment/assignment writes; shared release/workflow mutations require a separate explicit organization connection.
@@ -204,7 +213,7 @@ func (adapter *Adapter) sentryProjectResource(ctx context.Context, request Reque
 					return nil, "", err
 				}
 				issue = sentryIssue{}
-				if integrationpackage.ValidateCredentialPermissionJSON(response.Body) != nil || decodeTypedProviderJSON(response.Body, &issue) != nil || !sentryIssueMatches(issue, project, id) || actorID == "" && issue.AssignedTo != nil || actorID != "" && (issue.AssignedTo == nil || issue.AssignedTo.ID != actorID || issue.AssignedTo.Type != kind) {
+				if integrationpackage.ValidateCredentialPermissionJSON(response.Body) != nil || decodeTypedProviderJSON(response.Body, &issue) != nil || !sentryIssueMatches(issue, project, id) || actorID == "" && (issue.AssignedTo != nil || !sentryExplicitUnassignment(response.Body)) || actorID != "" && (issue.AssignedTo == nil || issue.AssignedTo.ID != actorID || issue.AssignedTo.Type != kind) {
 					return nil, "", &UnknownOutcomeError{stage: "response_body"}
 				}
 				return map[string]string{"id": id, "assignee": assignee}, providerRef, nil
@@ -241,6 +250,7 @@ func (adapter *Adapter) sentryProjectResource(ctx context.Context, request Reque
 		if request.Operation == "sentry.issue.event.list" {
 			var events []struct {
 				EventID   string `json:"eventID"`
+				GroupID   string `json:"groupID"`
 				ProjectID string `json:"projectID"`
 				Title     string `json:"title"`
 			}
@@ -248,7 +258,7 @@ func (adapter *Adapter) sentryProjectResource(ctx context.Context, request Reque
 				return nil, "", &SafeError{Code: providerResponseInvalidCode}
 			}
 			for _, event := range events {
-				if len(event.EventID) != 32 || event.ProjectID != project.ID || event.Title == "" || len(event.Title) > 2000 || seen[event.EventID] {
+				if !sentryEventID(event.EventID) || event.GroupID != id || event.ProjectID != project.ID || event.Title == "" || len(event.Title) > 2000 || seen[event.EventID] {
 					return nil, "", &SafeError{Code: providerResponseInvalidCode}
 				}
 				seen[event.EventID] = true

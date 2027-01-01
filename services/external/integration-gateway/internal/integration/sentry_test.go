@@ -175,7 +175,7 @@ func sentryWireFixture(t *testing.T, request *http.Request) *http.Response {
 			body = "[" + body + "]"
 		}
 	case "/api/0/organizations/fixture-org/issues/17/events/":
-		body = `[{"eventID":"` + strings.Repeat("a", 32) + `","projectID":"3","title":"Synthetic event","platform":"go"}]`
+		body = `[{"eventID":"` + strings.Repeat("a", 32) + `","groupID":"17","projectID":"3","title":"Synthetic event","platform":"go"}]`
 	case "/api/0/projects/fixture-org/fixture-project/releases/":
 		body = `[{"version":"fixture@1","status":"open","projects":[{"id":"3","slug":"fixture-project"}]}]`
 	case "/api/0/projects/fixture-org/fixture-project/releases/fixture@1/":
@@ -434,7 +434,7 @@ func TestSentryPersonalScopePreflight(t *testing.T) {
 // sentryWorkflowFixture is an independent fixed provider response for the supported notification profile; it never reflects arbitrary request configuration back as proof.
 // sentryWorkflowFixture задаёт независимый фиксированный provider response поддержанного notification profile; произвольная request configuration не отражается как proof.
 func sentryWorkflowFixture() string {
-	return `{"id":"31","organizationId":"1","name":"Synthetic alert","enabled":true,"detectorIds":["41"],"config":{"frequency":30},"triggers":{"logicType":"any-short","conditions":[{"type":"first_seen_event","comparison":true,"conditionResult":true}]},"actionFilters":[{"logicType":"all","conditions":[],"actions":[{"type":"email","data":{"fallthrough_type":"NoOne"},"config":{"target_type":"team","target_identifier":"9"}}]}]}`
+	return `{"id":"31","organizationId":"1","name":"Synthetic alert","enabled":true,"detectorIds":["41"],"config":{"frequency":30},"triggers":{"id":"52","organizationId":"1","logicType":"any-short","conditions":[{"id":"53","type":"first_seen_event","comparison":true,"conditionResult":true}]},"actionFilters":[{"id":"54","organizationId":"1","logicType":"all","conditions":[],"actions":[{"id":"55","integrationId":null,"status":"active","type":"email","data":{"fallthroughType":"NoOne"},"config":{"targetType":"team","targetIdentifier":"9"}}]}]}`
 }
 
 // TestSentryProjectAlertScopeHidesShared checks the same complete project eligibility on list/detail and refuses foreign/shared/all-project workflow metadata without widening the project grant.

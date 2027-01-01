@@ -54,6 +54,20 @@ func sentryDecimal(value string) bool {
 	return true
 }
 
+// sentryEventID requires the same canonical lowercase event key on both issue pages and detail requests.
+// sentryEventID проверяет единый формат ключа события в списке ошибки и в запросе подробностей.
+func sentryEventID(value string) bool {
+	if len(value) != 32 {
+		return false
+	}
+	for _, char := range value {
+		if !(char >= '0' && char <= '9' || char >= 'a' && char <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // sentryJSON selects the dedicated public CONNECT client for Cloud or the mandatory pinned native client for self-hosted; neither route can fall back to core/direct HTTPS.
 // sentryJSON выбирает отдельный public CONNECT для Cloud либо обязательный pinned native для self-hosted; fallback к core/direct HTTPS отсутствует.
 func (adapter *Adapter) sentryJSON(ctx context.Context, request Request, capability integrationpackage.Capability, configuration map[string]string, method, path string, query url.Values, body any) (*providerResponse, error) {
@@ -64,7 +78,27 @@ func (adapter *Adapter) sentryJSON(ctx context.Context, request Request, capabil
 	if client == nil {
 		return nil, &SafeError{Code: providerUnavailableCode}
 	}
-	return adapter.callProviderResponse(ctx, providerCall{BaseURL: configuration["base_url"], Method: method, Path: path, Query: query, Body: body, AuthScheme: "BEARER", Credential: request.Credential, Capability: capability, Client: client, permissionEffect: request.permissionEffect})
+	response, err := adapter.callProviderResponse(ctx, providerCall{BaseURL: configuration["base_url"], Method: method, Path: path, Query: query, Body: body, AuthScheme: "BEARER", Credential: request.Credential, Capability: capability, Client: client, permissionEffect: request.permissionEffect})
+	if err != nil {
+		return nil, err
+	}
+	// A transport-level 2xx, especially 202, does not prove a completed mutation.
+	// Транспортный успех 2xx, особенно 202, не доказывает завершение записи.
+	switch method {
+	case http.MethodGet:
+		if response.StatusCode != http.StatusOK {
+			return nil, &SafeError{Code: providerResponseInvalidCode}
+		}
+	case http.MethodPost:
+		if response.StatusCode != http.StatusCreated && !(request.Operation == "sentry.organization.release.create" && response.StatusCode == http.StatusAlreadyReported) {
+			return nil, &UnknownOutcomeError{stage: "provider_status"}
+		}
+	case http.MethodPut:
+		if response.StatusCode != http.StatusOK {
+			return nil, &UnknownOutcomeError{stage: "provider_status"}
+		}
+	}
+	return response, nil
 }
 
 // sentryReadProject checks the configured organization and project against current provider identity without projecting any credential-bearing settings.
@@ -334,13 +368,8 @@ func (adapter *Adapter) executeSentry(ctx context.Context, request Request, capa
 		projection = map[string]string{"id": issue.ID, "title": issue.Title, "status": issue.Status, "project_id": project.ID}
 	case "sentry.event.read":
 		eventID, _ := request.Input["event_id"].(string)
-		if len(eventID) != 32 {
+		if !sentryEventID(eventID) {
 			return Result{}, &SafeError{Code: providerRequestRejectedCode}
-		}
-		for _, char := range eventID {
-			if !(char >= '0' && char <= '9' || char >= 'a' && char <= 'f') {
-				return Result{}, &SafeError{Code: providerRequestRejectedCode}
-			}
 		}
 		response, err := adapter.sentryJSON(ctx, request, capability, configuration, http.MethodGet, "/api/0/projects/"+configuration["organization_slug"]+"/"+configuration["project_slug"]+"/events/"+eventID+"/", nil, nil)
 		if err != nil {
