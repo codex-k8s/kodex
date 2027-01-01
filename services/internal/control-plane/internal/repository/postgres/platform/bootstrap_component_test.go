@@ -4631,6 +4631,13 @@ func testProjectMembershipCandidate(t *testing.T, ctx context.Context, repositor
 	if err != nil || len(organizationCandidates) != 1 || organizationCandidates[0].DisplayName != candidateInput.ExternalDisplayName || organizationCandidates[0].EmailMasked != candidateInput.ExternalEmailHint {
 		t.Fatalf("list organization membership candidate: candidates=%#v err=%v", organizationCandidates, err)
 	}
+	// В полном Bootstrap предыдущие проверки уже создали участника организации.
+	// Запоминаем точный состав, чтобы также обнаружить пропажу или замену прежних участников.
+	memberFilter := query.Filter{Page: query.Page{Size: 20}}
+	previousMembers, nextPage, err := service.ListPlatformMemberships(ctx, owner, memberFilter)
+	if err != nil || nextPage != "" || len(previousMembers) == 0 {
+		t.Fatalf("snapshot organization membership before addition: count=%d err=%v", len(previousMembers), err)
+	}
 	organizationMember, err := service.Execute(ctx, command.Command{
 		Kind: command.AddPlatformMembership, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "organization-membership-candidate-add"},
 		Payload: command.PlatformMembershipInput{UserRef: organizationCandidates[0].Ref, Role: "OPERATOR", Active: true},
@@ -4841,14 +4848,25 @@ func testProjectMembershipCandidate(t *testing.T, ctx context.Context, repositor
 	}); !errors.Is(err, domainerrs.ErrNotFound) {
 		t.Fatalf("foreign project membership ref was not hidden: %v", err)
 	}
-	platformMemberships, _, err := service.ListPlatformMemberships(ctx, owner, query.Filter{Page: query.Page{Size: 20}})
-	if err != nil || len(platformMemberships) != 2 {
-		t.Fatalf("list organization memberships: memberships=%#v err=%v", platformMemberships, err)
+	platformMemberships, nextPage, err := service.ListPlatformMemberships(ctx, owner, memberFilter)
+	if err != nil || nextPage != "" || len(platformMemberships) != len(previousMembers)+1 {
+		t.Fatalf("list organization memberships: count=%d err=%v", len(platformMemberships), err)
 	}
 	var ownerMembership entity.Membership
+	listed := make(map[string]entity.Membership, len(platformMemberships))
 	for _, membership := range platformMemberships {
+		listed[membership.Ref] = membership
 		if membership.Role == "OWNER" {
 			ownerMembership = membership
+		}
+	}
+	operator := listed[organizationMember.Membership.Ref]
+	if operator.User.Ref != organizationCandidates[0].Ref || !operator.Active || operator.Role != "OPERATOR" {
+		t.Fatal("added organization operator missing or changed")
+	}
+	for _, previous := range previousMembers {
+		if !reflect.DeepEqual(listed[previous.Ref], previous) {
+			t.Fatal("existing organization membership missing or changed")
 		}
 	}
 	if ownerMembership.Ref == "" {
