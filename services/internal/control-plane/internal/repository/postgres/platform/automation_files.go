@@ -67,7 +67,11 @@ func readAutomationSelections(ctx context.Context, tx pgx.Tx, s scope, project, 
 	if project == "" || run == "" || s.authorityProjectID == "" {
 		return nil, errs.ErrInvalid
 	}
-	rows, err := tx.Query(ctx, automationFileResults, pgx.StrictNamedArgs{"organization_id": s.organizationID, "actor_id": s.actorID, "project_id": s.authorityProjectID, "project_ref": project, "run_ref": run, "selectors": selectors, "bind": bind})
+	steps, err := automationStepFiles(ctx, tx, s, run)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, automationFileResults, pgx.StrictNamedArgs{"step_files": asJSON(steps), "organization_id": s.organizationID, "actor_id": s.actorID, "project_id": s.authorityProjectID, "project_ref": project, "run_ref": run, "selectors": selectors, "bind": bind})
 	if err != nil {
 		return nil, errs.ErrUnavailable
 	}

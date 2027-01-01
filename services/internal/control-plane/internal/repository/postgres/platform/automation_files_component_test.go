@@ -232,3 +232,52 @@ func TestAutomationFilesComponent(t *testing.T) {
 	}
 	download(req, false)
 }
+
+// assertWorkflowDelivery exercises the same terminal DAG for external delivery and local chaining.
+// It cannot substitute a child run or a different immutable revision for the selected result.
+// assertWorkflowDelivery проверяет доставку и запуск по итогам одного и того же завершённого графа.
+// Вместо выбранного результата нельзя подставить дочерний запуск или другую версию файла.
+func assertWorkflowDelivery(t *testing.T, ctx context.Context, r *Repository, owner, restricted value.Principal, project, run string, final workflowDispatchProof) {
+	t.Helper()
+	if err := r.ConfigureInteractionPublicOrigin("https://hooks.example.test"); err != nil {
+		t.Fatal(err)
+	}
+	s, tx := openComponentScopeTransaction(t, ctx, r, owner)
+	defer tx.Rollback(ctx)
+	s.authorityProjectID = mustProjectID(ctx, tx, s.organizationID, project)
+	target := automation.Target{Kind: "WEBHOOK", Files: []automation.File{{Path: "review-a.md", Mode: "LINK", Required: true}}}
+	_, files, err := r.prepareAutomationFiles(ctx, tx, s, project, run, "delivery_1", target, []byte("{}"))
+	if err != nil {
+		t.Fatal("accepted child output missing from workflow", err)
+	}
+	var pins []automationPin
+	node := workflowDispatchStep(t, final, "review-a")
+	result := node.History[0].Results[0]
+	if json.Unmarshal(files, &pins) != nil || len(pins) != 1 || pins[0].Ref != result.ArtifactRef || pins[0].RevisionRef != result.ArtifactRevision || pins[0].Link == "" {
+		t.Fatal("delivery did not pin the exact accepted review")
+	}
+	if err = r.checkAutomationFiles(ctx, tx, s, project, run, files); err != nil {
+		t.Fatal("delivery recheck", err)
+	}
+	other, otherTx := openComponentScopeTransaction(t, ctx, r, restricted)
+	defer otherTx.Rollback(ctx)
+	other.authorityProjectID = s.authorityProjectID
+	if err = r.checkAutomationFiles(ctx, otherTx, other, project, run, files); err == nil {
+		t.Fatal("missing run permission allowed delivery")
+	}
+	if err = r.checkAutomationFiles(ctx, tx, s, project, node.RunRef, files); err == nil {
+		t.Fatal("child run substituted for root")
+	}
+	pins[0].RevisionRef = workflowDispatchStep(t, final, "producer").History[0].Results[0].ArtifactRevision
+	if err = r.checkAutomationFiles(ctx, tx, s, project, run, asJSON(pins)); err == nil {
+		t.Fatal("wrong workflow revision allowed delivery")
+	}
+	target.Kind = "AGENT"
+	_, local, err := r.prepareAutomationFiles(ctx, tx, s, project, run, "", target, []byte("{}"))
+	if err != nil {
+		t.Fatal("local workflow delivery", err)
+	}
+	if set, err := r.automationAttachmentSet(ctx, tx, s, project, run, local); err != nil || set == "" {
+		t.Fatal("workflow result not available to the next task", err)
+	}
+}
