@@ -46,14 +46,22 @@ func automationStepFiles(ctx context.Context, tx pgx.Tx, current scope, run stri
 		return nil, err
 	}
 	effective := effectiveServerWorkflowResults(&root, anchors)
+	// Two result keys may name the same publication. Keep distinct versions for the path ambiguity check.
+	// Два ключа результата могут указывать на одну публикацию. Разные версии сохраняем для проверки неоднозначности пути.
+	seen := make(map[automationStepFile]bool)
 	for _, step := range root.Version.Steps {
 		receipt, ok := effective[step.Key]
 		if !ok || receipt.Provenance.RootRunID != root.ID {
 			return nil, errs.ErrConflict
 		}
 		for _, result := range receipt.Results {
-			if result.Kind == "ARTIFACT" {
-				files = append(files, automationStepFile{Run: receipt.RunRef, Ref: result.ArtifactRef, Revision: result.ArtifactRevision, Digest: "sha256:" + result.Digest})
+			if result.Kind != "ARTIFACT" {
+				continue
+			}
+			file := automationStepFile{Run: receipt.RunRef, Ref: result.ArtifactRef, Revision: result.ArtifactRevision, Digest: "sha256:" + result.Digest}
+			if !seen[file] {
+				seen[file] = true
+				files = append(files, file)
 			}
 		}
 	}
