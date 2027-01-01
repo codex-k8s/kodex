@@ -1629,6 +1629,9 @@ func (repository *Repository) changeWorkflow(ctx context.Context, tx pgx.Tx, sco
 // проверке и публикации. Для выдачи файла нужны явные разрешения этапа и его исполнителя.
 // Чтение прежних версий и сохранение незавершённых черновиков эту проверку не вызывают.
 func (repository *Repository) checkWorkflowParticipants(ctx context.Context, tx pgx.Tx, organizationID, projectID string, draft entity.WorkflowVersion) error {
+	if !workflowservice.ValidUpstreamReviewSubjects(draft) {
+		return errs.ErrInvalid
+	}
 	check := func(agentRef string, capabilities []string) error {
 		eligible, err := repository.agentsHaveCapabilities(ctx, tx, organizationID, projectID, []string{agentRef}, capabilities)
 		if err != nil {
