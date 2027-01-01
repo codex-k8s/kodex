@@ -59,12 +59,13 @@ type gitRequest struct {
 // gitSchemas describes a closed local interface that cannot transport caller-provided bundles.
 // gitSchemas описывает закрытый локальный интерфейс без передачи пакетов со стороны вызывающего.
 func gitSchemas(input runtimecontract.RunnerInput) (string, map[string]any, map[string]any) {
-	var connections, providers, operations []string
+	var connections, providers, operations, routes []string
 	for _, grant := range input.IntegrationGrants {
 		if runtimecontract.RuntimeWorkspaceGitGrant(input, grant.ConnectionRef, grant.Operation) == "" {
 			continue
 		}
 		provider, action, _ := strings.Cut(grant.Operation, ".git.")
+		routes = append(routes, grant.Operation+" = "+grant.ConnectionRef)
 		if !slices.Contains(connections, grant.ConnectionRef) {
 			connections = append(connections, grant.ConnectionRef)
 		}
@@ -77,9 +78,13 @@ func gitSchemas(input runtimecontract.RunnerInput) (string, map[string]any, map[
 	}
 	number := integerSchema(1, 9007199254740991)
 	args := objectSchema([]string{"provider", "operation", "connection_ref", "directory", "branch", "head_sha"}, map[string]any{
-		"provider":       map[string]any{"type": "string", "enum": providers},
-		"operation":      map[string]any{"type": "string", "enum": operations},
-		"connection_ref": map[string]any{"type": "string", "enum": connections}, "directory": textSchema(128),
+		"provider":  map[string]any{"type": "string", "enum": providers},
+		"operation": map[string]any{"type": "string", "enum": operations},
+		"connection_ref": map[string]any{
+			"type": "string", "enum": connections,
+			"description": "Choose the reference for provider.git.operation. Allowed pairs: " + strings.Join(routes, "; "),
+		},
+		"directory":     textSchema(128),
 		"repository_id": number, "repository_full_name": textSchema(201), "project_id": number, "project_path": textSchema(255),
 		"branch": textSchema(128), "base_branch": textSchema(128), "head_sha": textSchema(40), "base_sha": textSchema(40),
 		"expected_old_sha": textSchema(40), "title": textSchema(200), "body": textSchema(4096),

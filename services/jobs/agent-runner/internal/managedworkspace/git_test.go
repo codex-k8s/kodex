@@ -466,3 +466,48 @@ func TestGitReservedNames(t *testing.T) {
 		t.Fatal("accepted a caller-selected marker")
 	}
 }
+
+// TestGitConnectionHints checks the public tool schema against split privileges and a refreshed snapshot.
+// TestGitConnectionHints сверяет схему инструмента с раздельными правами и обновлённым снимком хода.
+func TestGitConnectionHints(t *testing.T) {
+	for _, provider := range []string{"github", "gitlab"} {
+		t.Run(provider, func(t *testing.T) {
+			h, _ := gitFixture(t, provider)
+			input := h.store.input
+			for i, action := range []string{"fetch", "push", "propose"} {
+				input.IntegrationGrants[i].ConnectionRef = "int_for_" + action
+				input.IntegrationGrants[i].ConnectionName = "untrusted description"
+			}
+			// Read only the metadata that OpenCode receives from tools/list.
+			// Читаем только метаданные, которые OpenCode получает от tools/list.
+			schema := func() string {
+				t.Helper()
+				for _, tool := range Tools(input) {
+					if tool["name"] != runtimecontract.WorkspaceToolGit {
+						continue
+					}
+					args := tool["inputSchema"].(map[string]any)
+					fields := args["properties"].(map[string]any)
+					field := fields["connection_ref"].(map[string]any)
+					hint, _ := field["description"].(string)
+					return hint
+				}
+				return ""
+			}
+			before := schema()
+			for _, action := range []string{"fetch", "push", "propose"} {
+				if !strings.Contains(before, provider+".git."+action+" = int_for_"+action) {
+					t.Fatalf("missing connection hint for %s", action)
+				}
+			}
+			if strings.Contains(before, "grt_fixture_") || strings.Contains(before, "untrusted description") {
+				t.Fatal("connection metadata leaked")
+			}
+			input.IntegrationGrants = input.IntegrationGrants[:2]
+			input.IntegrationGrants[1].ConnectionVersion = 0
+			if after := schema(); !strings.Contains(after, "int_for_fetch") || strings.Contains(after, "int_for_push") || strings.Contains(after, "int_for_propose") {
+				t.Fatal("tool schema retained removed or stale grants")
+			}
+		})
+	}
+}
