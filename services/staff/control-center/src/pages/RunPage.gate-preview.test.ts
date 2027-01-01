@@ -20,6 +20,13 @@ async function renderGate(
   contextSummary = "Обычный вопрос",
   textReview?: OwnerGate["textReview"],
   chat = false,
+  options: {
+    decisions?: OwnerGate["allowedDecisions"];
+    readOnly?: boolean;
+    locale?: "ru" | "en";
+    cancelSummary?: string;
+    validation?: string;
+  } = {},
 ): Promise<string> {
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
@@ -103,10 +110,18 @@ async function renderGate(
     consequencesSummary: "Будет выполнено согласованное действие",
     requestedBy: { ref: "agt_preview", displayName: "QA" },
     state: "OPEN",
-    allowedDecisions: ["APPROVE", "REJECT"],
-    decisionConsequences: [],
+    allowedDecisions: options.decisions ?? ["APPROVE", "REJECT"],
+    decisionConsequences: [
+      {
+        decision: "CANCEL",
+        safeSummary:
+          options.cancelSummary ?? "i18n:GATE_CONSEQUENCE_CANCEL_RUN",
+        executesExternalEffect: false,
+        terminalForRun: !options.cancelSummary,
+      },
+    ],
     openedAt: "2026-10-25T00:00:00Z",
-    nextActions: ["RESOLVE_GATE"],
+    nextActions: options.readOnly ? [] : ["RESOLVE_GATE"],
     integrationIntent: intent,
     textReview,
   };
@@ -144,6 +159,11 @@ async function renderGate(
       }
       (state.gateDialogOpen as Ref<boolean>).value = true;
       const gate = platform.gates.gat_preview;
+      if (options.validation) {
+        (
+          state.reviewValidation as Ref<Record<string, string>>
+        ).value.gat_preview = options.validation;
+      }
       if (gate?.textReview) {
         const markReview = state.markReview as (
           gate: OwnerGate,
@@ -160,8 +180,11 @@ async function renderGate(
     .use(
       createI18n({
         legacy: false,
-        locale: "ru",
-        messages: { ru: applicationI18n.global.getLocaleMessage("ru") },
+        locale: options.locale ?? "ru",
+        messages: {
+          ru: applicationI18n.global.getLocaleMessage("ru"),
+          en: applicationI18n.global.getLocaleMessage("en"),
+        },
       }),
     );
   return renderToString(app);
@@ -296,4 +319,68 @@ it("объясняет решение о доработке, сохраняет 
   expect(html).toContain("<strong>пояснение</strong>");
   expect(html).not.toContain("Recovery episode");
   expect(html).not.toContain("CHANGES_REQUIRED");
+});
+
+it.each([
+  ["ru", "Отменить согласование", "Отменить запуск."],
+  ["en", "Cancel approval request", "Cancel the run."],
+] as const)(
+  "показывает разрешённую отмену и её последствия на языке %s",
+  async (locale, label, consequence) => {
+    const html = await renderGate(undefined, undefined, undefined, false, {
+      decisions: ["REJECT", "CANCEL"],
+      locale,
+    });
+    const actions = html.split('class="gate-actions"')[1] ?? "";
+    expect(actions).toContain(label);
+    expect(actions).toContain(consequence);
+    expect(actions.match(/<button\b/g)).toHaveLength(2);
+    const target = actions.match(/aria-describedby="([^"]+)"/)?.[1];
+    if (!target) throw new Error("Missing cancellation description");
+    expect(actions).toContain('id="' + target + '"');
+  },
+);
+
+it("отличает отмену внешнего действия от завершения запуска и учитывает право", async () => {
+  const options = {
+    decisions: [
+      "APPROVE",
+      "REQUEST_CHANGES",
+      "REJECT",
+      "CANCEL",
+    ] as OwnerGate["allowedDecisions"],
+    cancelSummary: "i18n:GATE_CONSEQUENCE_CANCEL_EFFECT",
+  };
+  const full = await renderGate(
+    undefined,
+    undefined,
+    undefined,
+    false,
+    options,
+  );
+  const actions = full.split('class="gate-actions"')[1] ?? "";
+  expect(actions.match(/<button\b/g)).toHaveLength(4);
+  expect(actions).toContain(
+    "Отменить только внешнее действие. Запуск не завершается.",
+  );
+  expect(await renderGate()).not.toContain("Отменить согласование");
+  expect(
+    await renderGate(undefined, undefined, undefined, false, {
+      ...options,
+      readOnly: true,
+    }),
+  ).not.toContain("Отменить согласование");
+});
+
+it("связывает причину отказа с полем комментария в текущем диалоге", async () => {
+  const html = await renderGate(undefined, undefined, undefined, false, {
+    decisions: ["REQUEST_CHANGES"],
+    validation: "decisions.changesRequired",
+  });
+  const textarea = html.match(/<textarea[^>]*aria-invalid="true"[^>]*>/)?.[0];
+  const target = textarea?.match(/aria-describedby="([^"]+)"/)?.[1];
+  if (!target) throw new Error("Missing comment validation target");
+  expect(html).toContain('id="' + target + '"');
+  expect(html).toContain('role="alert"');
+  expect(html).toContain("Опишите необходимые изменения.");
 });

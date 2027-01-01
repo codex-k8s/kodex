@@ -4428,6 +4428,7 @@ const ru = {
     changesComment: "Что нужно изменить",
     rejectComment: "Причина отклонения",
     cancelComment: "Причина отмены",
+    cancelGate: "Отменить согласование",
     approveComment: "Комментарий к одобрению",
     changesPlaceholder:
       "Перечислите проверяемые изменения, необходимые для повторного решения",
@@ -11108,6 +11109,7 @@ const en = {
     changesComment: "Required changes",
     rejectComment: "Reason for rejection",
     cancelComment: "Reason for cancellation",
+    cancelGate: "Cancel approval request",
     approveComment: "Approval comment",
     changesPlaceholder:
       "List verifiable changes required before another decision",

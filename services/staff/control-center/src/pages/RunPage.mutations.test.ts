@@ -242,6 +242,8 @@ async function page(
     addRecipient(sessionRef: string): Promise<void>;
     comments: Ref<Record<string, string>>;
     reviewValidation: Ref<Record<string, string>>;
+    gateCommentInputs: Map<string, { focus(): void }>;
+    gateAttachmentStates: Ref<Record<string, { ready: boolean }>>;
     markReview(gate: OwnerGate, ready: boolean): void;
     gateAttachmentComposers: Map<
       string,
@@ -249,7 +251,7 @@ async function page(
     >;
     decide(
       gate: OwnerGate,
-      decision: "APPROVE" | "REQUEST_CHANGES" | "REJECT",
+      decision: OwnerGate["allowedDecisions"][number],
     ): Promise<void>;
     openActivity(nodeRef?: string): void;
   }
@@ -1681,14 +1683,9 @@ it.each([
 );
 
 it("сохраняет исходные version/comment решения при ожидании вложений", async () => {
-  const { state, platform } = await page();
-  const gate = {
-    ref: "gate_one",
-    version: 2,
-    nextActions: ["RESOLVE_GATE"],
-    allowedDecisions: ["APPROVE"],
-  } as OwnerGate;
-  const decide = vi.spyOn(platform, "decide").mockResolvedValue(gate);
+  const { state, gate: current, decide } = await ordinaryGate();
+  // Меняется локальная копия, открытое решение в хранилище по-прежнему той же версии.
+  const gate = { ...current };
   let finish!: (value: string) => void;
   state.gateAttachmentComposers.set(gate.ref, {
     finalize: () =>
@@ -1891,3 +1888,104 @@ it.each([false, true])(
     }
   },
 );
+
+async function ordinaryGate() {
+  const { state, platform } = await page("WAITING_HUMAN");
+  const gate: OwnerGate = {
+    ...textReviewGate(),
+    textReview: undefined,
+    allowedDecisions: ["APPROVE", "REQUEST_CHANGES", "REJECT", "CANCEL"],
+  };
+  platform.gates[gate.ref] = gate;
+  const decide = vi.spyOn(platform, "decide").mockResolvedValue(gate);
+  return { state, platform, gate, decide };
+}
+
+it.each(["REQUEST_CHANGES", "REJECT"] as const)(
+  "проверяет комментарий до вложений и возвращает фокус для обычного решения %s",
+  async (decision) => {
+    const { state, gate, decide } = await ordinaryGate();
+    const finalize = vi.fn().mockResolvedValue("files");
+    const focus = vi.fn();
+    state.gateAttachmentComposers.set(gate.ref, { finalize, clear: vi.fn() });
+    state.comments.value[gate.ref] = "   \n";
+    state.gateCommentInputs.set(gate.ref, { focus });
+    await state.decide(gate, decision);
+    expect(finalize).not.toHaveBeenCalled();
+    expect(decide).not.toHaveBeenCalled();
+    expect(state.reviewValidation.value[gate.ref]).toBe(
+      decision === "REJECT"
+        ? "decisions.rejectionRequired"
+        : "decisions.changesRequired",
+    );
+    expect(focus).toHaveBeenCalledOnce();
+    state.comments.value[gate.ref] = "  Уточните итог  ";
+    await state.decide(gate, decision);
+    expect(decide).toHaveBeenCalledExactlyOnceWith(gate, {
+      decision,
+      comment: "Уточните итог",
+      attachmentSetRef: "files",
+    });
+    expect(state.reviewValidation.value[gate.ref]).toBeUndefined();
+  },
+);
+
+it("отменяет только открытое согласование один раз без обязательной причины", async () => {
+  const { state, gate, decide } = await ordinaryGate();
+  await Promise.all([
+    state.decide(gate, "CANCEL"),
+    state.decide(gate, "CANCEL"),
+  ]);
+  expect(decide).toHaveBeenCalledExactlyOnceWith(gate, {
+    decision: "CANCEL",
+    comment: undefined,
+  });
+});
+
+it.each([
+  "rights",
+  "closed",
+  "removed",
+  "changed",
+  "version",
+  "support",
+] as const)(
+  "перед отменой повторно проверяет решение после загрузки вложения при изменении %s",
+  async (change) => {
+    const { state, platform, gate, decide } = await ordinaryGate();
+    state.comments.value[gate.ref] = "Сохранить обе версии";
+    const pending = createDeferred<string>();
+    const finalize = vi.fn(() => pending.promise);
+    state.gateAttachmentComposers.set(gate.ref, { finalize, clear: vi.fn() });
+    const saving = state.decide(gate, "CANCEL");
+    expect(finalize).toHaveBeenCalledOnce();
+    if (change === "support") setSupportContext("support_fixture");
+    if (change === "rights")
+      platform.gates[gate.ref] = { ...gate, nextActions: [] };
+    if (change === "closed")
+      platform.gates[gate.ref] = { ...gate, state: "REJECTED" };
+    if (change === "removed") Reflect.deleteProperty(platform.gates, gate.ref);
+    if (change === "changed")
+      platform.gates[gate.ref] = { ...gate, allowedDecisions: ["REJECT"] };
+    if (change === "version")
+      platform.gates[gate.ref] = { ...gate, version: gate.version + 1 };
+    pending.resolve("files");
+    await saving;
+    expect(decide).not.toHaveBeenCalled();
+    expect(state.comments.value[gate.ref]).toBe("Сохранить обе версии");
+  },
+);
+
+it("ждёт готовности вложений при отмене и сохраняет добровольную причину", async () => {
+  const { state, gate, decide } = await ordinaryGate();
+  state.comments.value[gate.ref] = "  Сохранить обе версии  ";
+  state.gateAttachmentStates.value[gate.ref] = { ready: false };
+  await state.decide(gate, "CANCEL");
+  expect(decide).not.toHaveBeenCalled();
+  state.gateAttachmentStates.value[gate.ref] = { ready: true };
+  await state.decide(gate, "CANCEL");
+  expect(decide).toHaveBeenCalledExactlyOnceWith(gate, {
+    decision: "CANCEL",
+    comment: "Сохранить обе версии",
+  });
+});

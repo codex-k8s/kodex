@@ -64,6 +64,7 @@ import {
 } from "@/features/assistant/events";
 import {
   isTerminalRun,
+  requiresDecisionComment,
   runDefaultTaskTitleKey,
 } from "@/features/workboard/model";
 import {
@@ -541,6 +542,8 @@ const integrationConsents = ref<
 >({});
 const comments = ref<Record<string, string>>({});
 const reviewValidation = ref<Record<string, string>>({});
+const gateCommentInputs = new Map<string, { focus(): void }>();
+const gateDialogId = useId();
 const turnAttachmentComposer = ref<AttachmentComposerHandle>();
 const emptyTurnAttachments: AttachmentComposerState = {
   count: 0,
@@ -2926,6 +2929,22 @@ async function continueRun() {
     if (mutationCurrent(generation, anchor)) busy.value = false;
   }
 }
+function setGateCommentInput(
+  gateRef: string,
+  component: Element | ComponentPublicInstance | null,
+) {
+  const input = component as { focus(): void } | null;
+  if (input) gateCommentInputs.set(gateRef, input);
+  else gateCommentInputs.delete(gateRef);
+}
+function cancelGateSummary(gate: OwnerGate): string {
+  const summary = gate.decisionConsequences.find(
+    (effect) => effect.decision === "CANCEL",
+  )?.safeSummary;
+  return summary?.trim()
+    ? serverMessage(summary)
+    : translator.t("decisions.consequencesUnavailable");
+}
 function clearReviewValidation(gateRef: string) {
   Reflect.deleteProperty(reviewValidation.value, gateRef);
 }
@@ -2939,11 +2958,13 @@ function canSubmitReview(
 ) {
   if (supportReadOnly || supportViewRef() || platform.bootstrap?.supportViewRef)
     return false;
-  if (!gate.textReview) return true;
   const current = openGateList.value.find(({ ref }) => ref === gate.ref);
   return (
     current?.version === gate.version &&
-    current.textReview?.sha256 === gate.textReview.sha256 &&
+    current.runRef === gate.runRef &&
+    current.projectRef === gate.projectRef &&
+    current.textReview?.sha256 === gate.textReview?.sha256 &&
+    gateAttachmentsReady(gate.ref) &&
     current.nextActions.includes("RESOLVE_GATE") &&
     current.allowedDecisions.includes(decision) &&
     reviewReady(current)
@@ -2987,22 +3008,20 @@ async function decide(
       ? { ...selectedIntegrationConsent }
       : undefined;
   const draft = comments.value[gate.ref] ?? "";
-  if (gate.textReview) {
-    if (reviewCommentTooLong(draft)) {
-      reviewValidation.value[gate.ref] = "decisions.commentTooLong";
-      return;
-    }
-    if (
-      (decision === "REQUEST_CHANGES" || decision === "REJECT") &&
-      !draft.trim()
-    ) {
-      reviewValidation.value[gate.ref] =
-        decision === "REQUEST_CHANGES"
-          ? "decisions.changesRequired"
-          : "decisions.rejectionRequired";
-      return;
-    }
+  if (gate.textReview && reviewCommentTooLong(draft)) {
+    reviewValidation.value[gate.ref] = "decisions.commentTooLong";
+  } else if (requiresDecisionComment(decision) && !draft.trim()) {
+    reviewValidation.value[gate.ref] =
+      decision === "REQUEST_CHANGES"
+        ? "decisions.changesRequired"
+        : "decisions.rejectionRequired";
+  } else {
     clearReviewValidation(gate.ref);
+  }
+  if (reviewValidation.value[gate.ref]) {
+    await nextTick();
+    gateCommentInputs.get(gate.ref)?.focus();
+    return;
   }
   const comment = (gate.textReview ? draft : draft.trim()) || undefined;
   const composer = gateAttachmentComposers.get(gate.ref);
@@ -3922,14 +3941,27 @@ onBeforeUnmount(() => {
                 <label class="field"
                   ><span>{{ $t("decisions.comment") }}</span
                   ><VoiceTextarea
+                    :ref="
+                      (component) => setGateCommentInput(gate.ref, component)
+                    "
                     v-model="comments[gate.ref]"
+                    :aria-describedby="
+                      reviewValidation[gate.ref]
+                        ? gateDialogId + '-error-' + gate.ref
+                        : undefined
+                    "
                     :disabled="busy"
                     :maxlength="gate.textReview ? undefined : 1000"
                     :aria-invalid="Boolean(reviewValidation[gate.ref])"
                     @update:model-value="clearReviewValidation(gate.ref)"
                   />
                 </label>
-                <p v-if="reviewValidation[gate.ref]" role="alert">
+                <p
+                  v-if="reviewValidation[gate.ref]"
+                  :id="gateDialogId + '-error-' + gate.ref"
+                  role="alert"
+                  class="field-error"
+                >
                   {{ reviewValidationMessage(gate.ref) }}
                 </p>
                 <AttachmentComposer
@@ -3988,6 +4020,23 @@ onBeforeUnmount(() => {
                   >
                     {{ $t("common.reject") }}
                   </button>
+                  <template v-if="gate.allowedDecisions.includes('CANCEL')">
+                    <button
+                      class="button button--danger"
+                      type="button"
+                      :aria-describedby="gateDialogId + '-cancel-' + gate.ref"
+                      :disabled="busy || !gateAttachmentsReady(gate.ref)"
+                      @click="decide(gate, 'CANCEL')"
+                    >
+                      {{ $t("decisions.cancelGate") }}
+                    </button>
+                    <p
+                      :id="gateDialogId + '-cancel-' + gate.ref"
+                      class="gate-cancel-summary"
+                    >
+                      {{ cancelGateSummary(gate) }}
+                    </p>
+                  </template>
                 </div>
               </div>
             </article>
@@ -5063,6 +5112,7 @@ onBeforeUnmount(() => {
   padding: 0;
 }
 .gate-response {
+  min-width: 0;
   display: grid;
   gap: 10px;
 }
@@ -5071,8 +5121,19 @@ onBeforeUnmount(() => {
 }
 .gate-actions {
   display: flex;
-  gap: 7px;
+  gap: 8px;
   flex-wrap: wrap;
+}
+.gate-actions .button {
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.gate-cancel-summary {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
 }
 .run-workspace {
   position: relative;

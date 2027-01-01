@@ -63,6 +63,7 @@ import {
   decisionHistory,
   decisionInbox,
   groupDecisionInbox,
+  requiresDecisionComment,
   type DecisionAction,
   type DecisionInboxItem,
 } from "@/features/workboard/model";
@@ -639,10 +640,6 @@ function decisionConsequence(
   if (decision === "REQUEST_CHANGES") return t("decisions.changesConsequence");
   if (decision === "REJECT") return t("decisions.rejectConsequence");
   return t("decisions.cancelConsequence");
-}
-
-function requiresDecisionComment(decision?: DecisionAction): boolean {
-  return decision === "REQUEST_CHANGES" || decision === "REJECT";
 }
 
 function decisionCommentLabel(decision?: DecisionAction): string {
