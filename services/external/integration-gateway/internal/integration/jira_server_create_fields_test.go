@@ -194,11 +194,11 @@ func TestJiraServerCreateFieldsHTTPBoundary(t *testing.T) {
 // TestJiraServerCreateFieldsRecoveryRequiresExactIntent сверяет поиск И адресное evidence после
 // unknown effect. Новые metadata/права и POST не запрашиваются; zero и zero-point-zero равнозначны.
 func TestJiraServerCreateFieldsRecoveryRequiresExactIntent(t *testing.T) {
-	for _, scenario := range []string{"exact", "changed detail", "missing detail", "changed option", "wrong reporter", "foreign author", "foreign project", "duplicate", "wrong type"} {
+	for _, scenario := range []string{"exact", "changed detail ID", "changed issue key", "changed detail", "missing detail", "changed option", "wrong reporter", "foreign author", "foreign project", "duplicate", "wrong type"} {
 		t.Run(scenario, func(t *testing.T) {
 			adapter := testAdapter(t)
 			request := jiraCreateFieldsInvocation(t, adapter)
-			calls := 0
+			calls, searches, details := 0, 0, 0
 			adapter.providerHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				calls++
 				response := atlassianRecoveryFixture(t, request, r, scenario, calls)
@@ -217,7 +217,10 @@ func TestJiraServerCreateFieldsRecoveryRequiresExactIntent(t *testing.T) {
 				}
 				issues := []any{body}
 				if path == "/search" {
+					searches++
 					issues = body["issues"].([]any)
+				} else {
+					details++
 				}
 				for _, entry := range issues {
 					fields := entry.(map[string]any)["fields"].(map[string]any)
@@ -246,6 +249,9 @@ func TestJiraServerCreateFieldsRecoveryRequiresExactIntent(t *testing.T) {
 				return response, nil
 			})}
 			result, err := adapter.Recover(t.Context(), request)
+			if (scenario == "exact" || scenario == "changed detail ID" || scenario == "changed issue key") && (searches != 1 || details != 1) {
+				t.Fatalf("expected one search and one addressed read, got %d and %d", searches, details)
+			}
 			if scenario == "exact" {
 				if err != nil || result.Receipt.ProviderEffectRef != "jira-issue:DEMO-1" {
 					t.Fatal("exact recovery rejected", err)

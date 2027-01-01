@@ -4,7 +4,7 @@ title: Дополнительные поля при создании задач 
 type: operations
 status: approved
 owner: backend
-version: 1.1.0
+version: 1.1.1
 updated: 2027-01-01
 ---
 
@@ -121,10 +121,15 @@ ID типа. Запрос `GET /issue/createmeta/{projectKey}/issuetypes/{typeId
 | Задач нет, их несколько, данные неполны или расходятся | Сохраняется `UNKNOWN`, без повторного POST и нового согласования для исходного действия |
 
 Шлюз ищет задачу по точной метке в проекте (до пяти страниц по 50 задач)
-и отдельно читает `GET /issue/{key}`. В обоих ответах должны совпасть
-ID задачи, проект, имя типа, ключ автора, единственная метка этого действия,
-тема, описание, все явно переданные дополнительные значения и при запросе
-ключ репортёра. Для варианта сверяется ID. Числа сравниваются точно по
+и отдельно читает `GET /issue/{key}` по ключу единственного совпадения.
+Второй ответ должен содержать и тот же ключ, и тот же числовой ID задачи.
+Если Jira вернула другой ключ внутри того же проекта или прежний ключ с другим
+ID, состояние остаётся `UNKNOWN` даже при полном совпадении остальных полей.
+Повторно создавать задачу в таком случае нельзя.
+
+В обоих ответах сверяются проект, имя типа, ключ автора, единственная метка
+этого действия, тема, описание, все явно переданные дополнительные значения
+и при запросе ключ репортёра. Для варианта сверяется ID. Числа сравниваются точно по
 значению, поэтому `0` и `0.0` равнозначны. Чрезмерный размер числа или
 показатель степени оставляет результат неопределённым.
 
@@ -168,7 +173,7 @@ integration-gateway, исполнителя и остальных потреби
 ```bash
 make -j1 check-integration-package-codegen
 (cd libs/go/integrationpackage && go test -p 1 -v -count=1 -run '^TestJiraCreate' .)
-(cd services/external/integration-gateway && go test -p 1 -v -count=1 -run '^TestJiraServerCreateFields' ./internal/integration)
+(cd services/external/integration-gateway && go test -p 1 -v -count=1 -run '^Test(JiraServerCreateFields|AtlassianActualRecoverDispatch)' ./internal/integration)
 (cd services/internal/control-plane && go test -p 1 -v -count=1 -run '^TestJiraCreateFieldsGatePreviewRetainsExactIntent$' ./internal/repository/postgres/platform)
 bash scripts/tests/control-plane-postgres-test.sh '^(TestIntegrationJiraHistoricalAdmissionComponent|TestAtlassianServerDefinitionsComponent|TestPersonalIntegrationCredentialsComponent)$'
 bash scripts/tests/control-plane-postgres-test.sh --jira-create-fields-upgrade
