@@ -11342,7 +11342,7 @@ components:
       schema:
         {
           type: string,
-          pattern: "^ssu_[a-f0-9]{32}$",
+          pattern: "^ssu_[A-Za-z0-9_-]{24}$",
           minLength: 36,
           maxLength: 36,
         }
@@ -25161,7 +25161,7 @@ components:
           expiresAt,
         ]
       properties:
-        ref: { type: string, pattern: "^ssu_[a-f0-9]{32}$" }
+        ref: { type: string, pattern: "^ssu_[A-Za-z0-9_-]{24}$" }
         connectionRef: { $ref: "#/components/schemas/OpaqueRef" }
         identityRef: { $ref: "#/components/schemas/OpaqueRef" }
         targetRef: { $ref: "#/components/schemas/OpaqueRef" }

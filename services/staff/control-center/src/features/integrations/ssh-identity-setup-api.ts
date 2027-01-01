@@ -26,7 +26,7 @@ export type SSHUploadCapability = Extract<
 
 const invalidSSHSetupResponse = "SSH identity setup response is invalid";
 const invalidSSHUploadResponse = "SSH identity upload requires owner readback";
-const setupReference = /^ssu_[a-f0-9]{32}$/;
+const setupReference = /^ssu_[A-Za-z0-9_-]{24}$/;
 const reference = /^[A-Za-z0-9_-]{8,96}$/;
 const reasons = new Set([
   "PREPARED",

@@ -131,7 +131,7 @@ onBeforeUnmount(() => {
           }}
         </button>
       </div>
-      <p :id="`${prefix}-file-help`" class="muted" role="status">
+      <p :id="`${prefix}-file-help`" class="muted" aria-live="polite">
         {{
           t(
             fileSelected

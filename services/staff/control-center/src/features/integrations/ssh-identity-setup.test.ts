@@ -35,7 +35,7 @@ const context: SSHSetupContext = {
   policy: "INITIATOR_REQUIRED",
 };
 const setup: SshIdentitySetup = {
-  ref: "ssu_12345678901234567890123456789012",
+  ref: "ssu_aB-_12345678901234567890",
   connectionRef: context.connectionRef,
   identityRef: "bki_fixture_123",
   targetRef: "target_fixture_123",
@@ -193,7 +193,7 @@ describe("Выбор файла SSH-ключа", () => {
       const selected = await render(true);
       expect(selected).toContain(remove);
       expect(selected).toContain(upload);
-      expect(selected).toContain('role="status"');
+      expect(selected).toContain('aria-live="polite"');
       expect(selected).toMatch(/aria-describedby="[^"]+-file-help"/);
       expect(selected).not.toContain("<textarea");
       expect(selected).not.toContain(file.name);
@@ -438,7 +438,7 @@ describe("SSH identity owner setup flow", () => {
       ...setup,
       connectionRef: current.connectionRef,
       connectionVersion: 8,
-      ref: "ssu_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      ref: "ssu_aaaaaaaaaaaaaaaaaaaaaaaa",
     };
     port.beginSSHSetup.mockResolvedValueOnce({
       setup: replacement,
@@ -465,6 +465,9 @@ describe("SSH browser metadata and direct upload boundary", () => {
     for (const changed of [
       { ...setup, connectionRef: "int_foreign_123" },
       { ...setup, bindingVersion: 0 },
+      { ...setup, ref: "ssu_00000000000000000000000000000000" },
+      { ...setup, ref: setup.ref.slice(0, -1) },
+      { ...setup, ref: setup.ref.replace("-", "/") },
       { ...setup, state: "FUTURE" },
       { ...setup, privateKey: "synthetic-forbidden" },
       { ...setup, version: 9007199254740992 },
