@@ -110,6 +110,10 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	if fixture.application {
 		draft.Steps[2].RequiredCapabilityKeys = append(draft.Steps[2].RequiredCapabilityKeys, "application.build", "application.status")
 	}
+	var late *upstreamLateEffect
+	if mode == "late-merge" || mode == "late-deployment" {
+		late = prepareLateEffect(f, &draft, mode)
+	}
 	var chain *pdlcPublication
 	if mode == "pdlc-publication" {
 		chain = preparePDLCPublication(f, fixture, github, &draft)
@@ -138,6 +142,9 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	}
 	claim := func(key, step string) map[string]any {
 		t.Helper()
+		if late != nil && step == late.step {
+			return late.claim(key)
+		}
 		items := f.claims(key)
 		if len(items) != 1 || stringMap(items[0], "agentRef") != agents[step].Ref {
 			t.Fatalf("native SSH stage claim missing: step=%s", step)
@@ -203,11 +210,26 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	if chain != nil {
 		sha = strings.Repeat("d", 40)
 	}
-	mergeReceipt := completeSSHFixtureInvocation(t, fixture, gitWorker, gitClaim(), `{"merged":true,"sha":"`+sha+`"}`, "github-pull:7", false)
+	completeWrite := func(step string, lease map[string]any, output, provider string) string {
+		t.Helper()
+		if late != nil && step == late.step {
+			late.openDecision()
+		}
+		ref := completeSSHFixtureInvocation(t, fixture, gitWorker, lease, output, provider, false)
+		if late != nil && step == late.step {
+			late.checkProjection()
+		}
+		return ref
+	}
+	mergeReceipt := completeWrite("b", gitClaim(), `{"merged":true,"sha":"`+sha+`"}`, "github-pull:7")
 	if items, err := f.service.ClaimIntegrationInvocations(f.ctx, gitWorker, "git-after-merge-receipt", 1); err != nil || len(items) != 0 {
 		t.Fatal("merge receipt did not prevent redelivery")
 	}
 	completeModel("ssh-merger-complete", merger, `{"schema":"kodex.workflow-result.v1","results":[{"key":"merge","receiptRef":"`+mergeReceipt+`"}]}`, false)
+	if late != nil && late.step == "b" {
+		late.finish(mergeReceipt)
+		return
+	}
 	if mode == "revised-connection" {
 		// Keep every SRE grant intact, but advance the source connection before issuing their turn.
 		// До выдачи хода SRE меняем версию подключения, сохранив все его разрешения.
@@ -387,7 +409,7 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		fixture.exerciseApplicationRead(t, gitWorker, deployed, entity.ApplicationReleaseReceipt{Ref: snapshot.ApplicationReleaseRef}, true)
 	}
 	output := string(asJSON(map[string]any{"receipt": string(asJSON(remote)), "target_ref": target.Ref, "deployed_sha": sha, "bundle_sha256": bundle, "image_digest": snapshot.DeployedDigest(), "health_ok": true}))
-	deploymentReceipt := completeSSHFixtureInvocation(t, fixture, gitWorker, deployed, output, "ssh-compose:"+target.Ref+":"+snapshot.DeploymentRef, false)
+	deploymentReceipt := completeWrite("c", deployed, output, "ssh-compose:"+target.Ref+":"+snapshot.DeploymentRef)
 	declaration := `{"schema":"kodex.workflow-result.v1","results":[{"key":"deployment","receiptRef":"` + deploymentReceipt + `"},{"key":"report","source":{"kind":"CURRENT_COMPLETION"}}]}`
 	if mode == "unknown-readonly" || mode == "origin-first" {
 		sre = claim("ssh-readonly-continuation", "c")
@@ -399,6 +421,10 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		chain.report(sre, declaration, mergeReceipt, deploymentReceipt, sha, target.RuntimeImage)
 	} else {
 		completeModel("ssh-deployment-result", sre, declaration, mode != "known-success-rejoin")
+	}
+	if late != nil {
+		late.finish(deploymentReceipt)
+		return
 	}
 	if mode == "known-success-rejoin" {
 		rejected := f.read()
