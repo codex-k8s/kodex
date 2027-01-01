@@ -92,6 +92,10 @@ export const serverTokenTranslations = {
     "Результат внешнего действия ещё не подтверждён. Дождитесь сверки перед повтором.",
     "The external action is still unconfirmed. Wait for reconciliation before retrying.",
   ],
+  RUNTIME_MATERIALIZATION_FAILED: [
+    "Не удалось подготовить среду для этого шага. Проверьте состояние запуска и покажите администратору подробности ошибки.",
+    "The environment for this step could not be prepared. Check the run status and share the error details with an administrator.",
+  ],
   RUNTIME_STARTUP_TIMEOUT: [
     "Исполнитель не успел подготовиться. Запуск остановлен без автоматического повтора.",
     "The runtime did not become ready before its startup deadline. The run stopped without an automatic retry.",
