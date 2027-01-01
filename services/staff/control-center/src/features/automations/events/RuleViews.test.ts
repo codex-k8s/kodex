@@ -7,15 +7,20 @@ import { eventRuleMessages } from "./messages";
 import RuleSigningDialog from "./RuleSigningDialog.vue";
 import EventLog from "./EventLog.vue";
 import RuleEditor from "./RuleEditor.vue";
-import { newRule } from "./form";
+import { newRule, previewReasons } from "./form";
 vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
-function html(render: () => VNode) {
+function html(render: () => VNode, locale: "ru" | "en" = "ru") {
   const app = createSSRApp({ render });
   app.use(
     createI18n({
       legacy: false,
-      locale: "ru",
+      locale,
+      fallbackLocale: false,
       messages: {
+        en: {
+          common: { advanced: "Show more", unknownStatus: "Unknown" },
+          eventRules: eventRuleMessages.en,
+        },
         ru: {
           common: {
             cancel: "Отмена",
@@ -156,4 +161,175 @@ describe("Автоматизация событий", () => {
       expect(view).not.toContain(eventRuleMessages.ru.command.CANCEL);
     },
   );
+});
+
+describe("Журнал событий", () => {
+  const filtered: AutomationEvent = {
+    ref: "event_webhook",
+    version: 1,
+    ruleRef: "rule_test",
+    revision: 1,
+    eventType: "ticket.unlisted",
+    state: "FILTERED",
+    reason: "EVENT_TYPE",
+    nextActions: [],
+    createdAt: "2027-01-01T10:00:00Z",
+    depth: 0,
+    actions: [],
+  };
+  const attempts = (
+    [
+      ["EXPIRED", 0],
+      ["NOT_SENT", 0],
+      ["RATE_LIMITED", 429],
+      ["UNKNOWN", 503],
+      ["REJECTED", 400],
+    ] as const
+  ).map(([outcome, httpStatus], index) => ({
+    attempt: index + 1,
+    outcome,
+    httpStatus,
+    code: `WORKFLOW_DELIVERY_${outcome}` as const,
+    createdAt: filtered.createdAt,
+  }));
+  const deliveryReasons = attempts.map(({ code }) => code);
+  function journal(locale: "ru" | "en", items: AutomationEvent[]) {
+    return html(
+      () =>
+        h(EventLog, {
+          busy: false,
+          allowed: false,
+          items,
+          rules: [],
+          projectRef: "project_report",
+          more: false,
+        }),
+      locale,
+    );
+  }
+  it.each(["ru", "en"] as const)(
+    "различает фильтр типа и итога запуска, %s",
+    async (locale) => {
+      const view = await journal(locale, [
+        filtered,
+        {
+          ...filtered,
+          ref: "event_run",
+          eventType: "FAILED",
+          parentRunRef: "run_parent",
+        },
+        { ...filtered, ref: "event_literal", eventType: "FAILED" },
+      ]);
+      expect(view).toContain("ticket.unlisted");
+      expect(view).toContain(
+        locale === "ru"
+          ? "Этот тип события не выбран в правиле"
+          : "This event type is not selected in the rule",
+      );
+      expect(view).toContain(
+        locale === "ru"
+          ? "Этот итог запуска не выбран в правиле"
+          : "This run outcome is not selected in the rule",
+      );
+      expect(view).toContain(eventRuleMessages[locale].sourceState);
+      expect(view.match(/>FAILED</g)).toHaveLength(1);
+      expect(view).not.toContain("EVENT_TYPE");
+      expect(view).not.toContain("eventRules.");
+    },
+  );
+  it.each(["ru", "en"] as const)(
+    "объясняет решение по ветке и попытки доставки, %s",
+    async (locale) => {
+      const view = await journal(locale, [
+        {
+          ...filtered,
+          state: "ROUTED",
+          reason: "",
+          actions: [
+            {
+              ref: "skip",
+              version: 1,
+              branchKey: "aux",
+              reason: "PREVIOUS_MATCH",
+              state: "SKIPPED",
+              attempt: 0,
+              nextActions: [],
+              attempts: [],
+            },
+            {
+              ref: "send",
+              version: 6,
+              branchKey: "report",
+              reason: "MANUAL_RETRY",
+              state: "QUEUED",
+              attempt: attempts.length,
+              nextActions: [],
+              attempts,
+            },
+          ],
+        },
+      ]);
+      for (const code of [
+        "PREVIOUS_MATCH",
+        "MANUAL_RETRY",
+        ...deliveryReasons,
+      ] as const) {
+        expect(view).toContain(eventRuleMessages[locale].reason[code]);
+        expect(view).not.toContain(code);
+      }
+      expect(view).toContain("HTTP 429");
+      expect(view).toContain("HTTP 503");
+      expect(view).not.toContain("HTTP 0");
+      expect(view).not.toContain("eventRules.");
+    },
+  );
+  it.each(["ru", "en"] as const)(
+    "скрывает неизвестные коды разных форматов, %s",
+    async (locale) => {
+      const view = await journal(locale, [
+        { ...filtered, reason: "UNRECOGNIZED_CODE" },
+        { ...filtered, ref: "invalid", reason: "private raw error" },
+      ]);
+      expect(view).not.toContain("UNRECOGNIZED_CODE");
+      expect(view).not.toContain("private raw error");
+      expect(view).toContain(eventRuleMessages[locale].unknownReason);
+    },
+  );
+  it("охватывает причины из правил, очереди, дочерних запусков и доставки в обеих локалях", () => {
+    const known = [
+      ...previewReasons,
+      "EVENT_TYPE",
+      "RESULT_TOO_LARGE",
+      "SOURCE_CHANGED",
+      "SOURCE_UNAVAILABLE",
+      "INVALID_RULE",
+      "TARGET_UNAVAILABLE",
+      "FILES_UNAVAILABLE",
+      "DESTINATION_UNAVAILABLE",
+      "REVISION_RETIRED",
+      "QUEUE_EXPIRED",
+      "DEPTH_LIMIT",
+      "DESCENDANT_LIMIT",
+      "CYCLE_DETECTED",
+      "CONCURRENCY_LIMIT",
+      "RATE_LIMIT",
+      "LAUNCH_UNAVAILABLE",
+      "LAUNCH_MISMATCH",
+      "LAUNCH_REJECTED",
+      "TEST",
+      "REPROCESS",
+      "MANUAL_RETRY",
+      "CANCELLED",
+      "FAILED",
+      "SUCCEEDED",
+      ...deliveryReasons,
+    ] as const;
+    for (const locale of ["ru", "en"] as const) {
+      const reasons = eventRuleMessages[locale].reason;
+      for (const code of known) {
+        expect(reasons[code]).toBeTruthy();
+        expect(reasons[code]).not.toBe(code);
+      }
+    }
+  });
 });

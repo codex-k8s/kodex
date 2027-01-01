@@ -26,12 +26,23 @@ const { t, locale } = useI18n();
 function date(value: string) {
   return new Date(value).toLocaleString(locale.value);
 }
+function eventLabel(event: AutomationEvent) {
+  if (
+    event.parentRunRef &&
+    ["SUCCEEDED", "FAILED", "CANCELLED"].includes(event.eventType)
+  ) {
+    return (
+      t("eventRules.sourceState") +
+      " · " +
+      t("eventRules.status." + event.eventType)
+    );
+  }
+  return event.eventType;
+}
 function explain(reason: string) {
-  if (Object.hasOwn(eventRuleMessages.ru.reason, reason))
-    return t("eventRules.reason." + reason);
-  return /^[A-Z][A-Z_0-9]{0,95}$/.test(reason)
-    ? reason
-    : t("common.unknownStatus");
+  return Object.hasOwn(eventRuleMessages.ru.reason, reason)
+    ? t("eventRules.reason." + reason)
+    : t("eventRules.unknownReason");
 }
 </script>
 <template>
@@ -40,7 +51,7 @@ function explain(reason: string) {
     <article v-for="event in items" :key="event.ref">
       <div class="event-row">
         <time :datetime="event.createdAt">{{ date(event.createdAt) }}</time>
-        <strong>{{ event.eventType }}</strong>
+        <strong>{{ eventLabel(event) }}</strong>
         <RuleStatus :state="event.state" />
         <button
           class="button"
@@ -55,7 +66,13 @@ function explain(reason: string) {
           · {{ t("eventRules.version", { n: event.revision }) }}
         </button>
       </div>
-      <p v-if="event.reason">{{ explain(event.reason) }}</p>
+      <p v-if="event.reason">
+        {{
+          event.parentRunRef && event.reason === "EVENT_TYPE"
+            ? t("eventRules.outcomeFiltered")
+            : explain(event.reason)
+        }}
+      </p>
       <RouterLink
         v-if="event.parentRunRef"
         :to="runPath(event.parentRunRef, projectRef)"
