@@ -81,6 +81,9 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	}
 	logger := telemetry.Logger(os.Stdout)
 	methods := map[string]string{
+		secretbrokerv1.ManagedSSHService_ProbeSSHIdentity_FullMethodName:                                                 "ssh_health_probe",
+		secretbrokerv1.ManagedSSHService_ExecuteSSHIdentity_FullMethodName:                                               "ssh_execute",
+		secretbrokerv1.ManagedSSHService_ReconcileSSHIdentity_FullMethodName:                                             "ssh_reconcile",
 		secretbrokerv1.ManagedKubernetesService_ExecuteManagedKubernetesOperation_FullMethodName:                         "kubernetes_execute",
 		secretbrokerv1.ManagedKubernetesService_ExchangeManagedKubernetesStream_FullMethodName:                           "kubernetes_exchange",
 		secretbrokerv1.ManagedKubernetesService_CancelManagedKubernetesOperation_FullMethodName:                          "kubernetes_cancel",
@@ -381,16 +384,18 @@ func (checker providerVerifierReadiness) Check(ctx context.Context) error {
 	return nil
 }
 
-// routeProtectedUnary applies the supplied verifier interceptor only to the enumerated
-// provider/draft/projection methods, forwarding all others directly; it is not a universal default-deny
-// policy or a replacement for domain grants.
-// routeProtectedUnary применяет переданный verifier interceptor лишь к перечисленным
-// provider/draft/projection methods, остальные передаёт напрямую; это не универсальная default-deny policy
-// и не замена domain grants.
+// routeProtectedUnary verifies the listed credential, draft and managed operation RPCs.
+// Handlers remain responsible for domain grants. Native readiness uses a separate path.
+// routeProtectedUnary проверяет перечисленные методы работы с учётными данными,
+// черновиками и управляемыми операциями. Доменные разрешения проверяют обработчики.
+// Штатная проверка готовности проходит отдельно.
 func routeProtectedUnary(protected grpc.UnaryServerInterceptor) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, request any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		switch info.FullMethod {
-		case secretbrokerv1.ManagedKubernetesService_ExecuteManagedKubernetesOperation_FullMethodName,
+		case secretbrokerv1.ManagedSSHService_ProbeSSHIdentity_FullMethodName,
+			secretbrokerv1.ManagedSSHService_ExecuteSSHIdentity_FullMethodName,
+			secretbrokerv1.ManagedSSHService_ReconcileSSHIdentity_FullMethodName,
+			secretbrokerv1.ManagedKubernetesService_ExecuteManagedKubernetesOperation_FullMethodName,
 			secretbrokerv1.ManagedKubernetesService_ExchangeManagedKubernetesStream_FullMethodName,
 			secretbrokerv1.ManagedKubernetesService_CancelManagedKubernetesOperation_FullMethodName,
 			secretbrokerv1.ManagedKubernetesService_CheckManagedKubernetesReadiness_FullMethodName:

@@ -277,30 +277,29 @@ func verifiedProjectionAuthority(ctx context.Context, callerID, callerSPIFFEID, 
 	}, verified, nil
 }
 
-// validProjectionProject requires no project for catalog/system-assistant routes, permits absent or valid
-// project for STT and requires a valid identity for other methods.
-// validProjectionProject требует отсутствия project для catalog/system-assistant routes, допускает absent
-// либо valid project для STT и требует valid identity для остальных methods.
+// validProjectionProject checks the project scope of a verified caller. Organization-wide
+// routes require no project, and an optional identity must be valid whenever supplied.
+// validProjectionProject проверяет область проекта подтверждённого вызывающего.
+// Методы уровня организации требуют отсутствия проекта. Если для остальных методов
+// передан необязательный проект, его идентификатор и происхождение должны быть корректны.
 func validProjectionProject(method string, project *internalrpcauthorityv1.AuthorityIdentity) bool {
-	if method == secretbrokerv1.ManagedKubernetesService_ExecuteManagedKubernetesOperation_FullMethodName ||
-		method == secretbrokerv1.ManagedKubernetesService_ExchangeManagedKubernetesStream_FullMethodName ||
-		method == secretbrokerv1.ManagedKubernetesService_CancelManagedKubernetesOperation_FullMethodName ||
-		method == secretbrokerv1.ManagedKubernetesService_CheckManagedKubernetesReadiness_FullMethodName {
+	switch method {
+	case controlplanev1.ProviderCredentialMaterializerService_ObserveProviderModelCatalog_FullMethodName,
+		secretbrokerv1.RuntimeCredentialProjectionService_MaterializeSystemAssistantCredentials_FullMethodName:
+		return project == nil
+	case secretbrokerv1.ManagedSSHService_ProbeSSHIdentity_FullMethodName,
+		secretbrokerv1.ManagedSSHService_ExecuteSSHIdentity_FullMethodName,
+		secretbrokerv1.ManagedSSHService_ReconcileSSHIdentity_FullMethodName,
+		secretbrokerv1.ManagedKubernetesService_ExecuteManagedKubernetesOperation_FullMethodName,
+		secretbrokerv1.ManagedKubernetesService_ExchangeManagedKubernetesStream_FullMethodName,
+		secretbrokerv1.ManagedKubernetesService_CancelManagedKubernetesOperation_FullMethodName,
+		secretbrokerv1.ManagedKubernetesService_CheckManagedKubernetesReadiness_FullMethodName,
+		secretbrokerv1.RuntimeCredentialProjectionService_ProjectSSHComposeCredential_FullMethodName,
+		sttv1.TranscriptionCredentialProjectionService_ProjectTranscriptionCredential_FullMethodName:
 		return project == nil || validProjectionIdentity(project)
+	default:
+		return validProjectionIdentity(project)
 	}
-	if method == secretbrokerv1.RuntimeCredentialProjectionService_ProjectSSHComposeCredential_FullMethodName && project == nil {
-		return true
-	}
-	if method == controlplanev1.ProviderCredentialMaterializerService_ObserveProviderModelCatalog_FullMethodName {
-		return project == nil
-	}
-	if method == secretbrokerv1.RuntimeCredentialProjectionService_MaterializeSystemAssistantCredentials_FullMethodName {
-		return project == nil
-	}
-	if method == sttv1.TranscriptionCredentialProjectionService_ProjectTranscriptionCredential_FullMethodName && project == nil {
-		return true
-	}
-	return validProjectionIdentity(project)
 }
 
 // validProjectionIdentity checks UUID syntax plus known nonzero source, nonempty trimmed reference,
