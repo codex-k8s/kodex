@@ -31,7 +31,7 @@ import (
 // TestWorkflowExceptionContextComponent передаёт менеджеру настоящее решение и два exact файла,
 // не создавая Gate, episode, grant, capture либо journal через SQL.
 func TestWorkflowExceptionContextComponent(t *testing.T) {
-	for _, mode := range []string{"file-permissions", "owner-cancel", "history-before-manager-claim", "invalid-manager-complete", "owner-revoke", "owner-expired-lease"} {
+	for _, mode := range []string{"file-permissions", "owner-cancel", "history-before-manager-claim", "invalid-manager-complete", "owner-revoke", "owner-delete", "owner-expired-lease"} {
 		t.Run(mode, func(t *testing.T) { testWorkflowExceptionContext(t, mode) })
 	}
 }
@@ -123,6 +123,27 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 		}
 		workflowExceptionAdvanceRevision(t, f, entity.ExecutionFileDescriptor{ArtifactRef: files[0].Ref, Revision: files[0].Revision})
 	}
+	// Freeze only the two workflow results even when similarly named files already exist.
+	// Каталог должен включать только два результата процесса даже при совпадении имён.
+	var outsiders []entity.Artifact
+	if mode == "owner-delete" {
+		other := f.execute(command.CreateProject, "context-other", nil, command.ProjectInput{Name: "Другой проект", Language: "ru"}).Project
+		for _, sample := range []struct {
+			projectRef, verdict string
+		}{{other.Ref, "CLEAN"}, {project.Ref, "QUARANTINED"}} {
+			if err := repository.ConfigureArtifactScanner(componentArtifactScanner{infected: sample.verdict == "QUARANTINED"}); err != nil {
+				t.Fatal("configure context scanner")
+			}
+			file, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: "context-other-" + sample.verdict}, port.ArtifactUpload{
+				ProjectRef: sample.projectRef, FileName: "b.md", MediaType: "text/markdown", SizeBytes: 5, Reader: strings.NewReader("other"),
+			})
+			if err != nil || file.ScanState != sample.verdict {
+				t.Fatal("context exclusion fixture has unexpected admission", completionOutcomeClass(err))
+			}
+			outsiders = append(outsiders, file)
+		}
+		configureComponentArtifactScanner(t, repository)
+	}
 	var sourceGate entity.OwnerGate
 	const comment = "Исправить AR01 и SEC01.\nСохранить смысл: «точные данные», без повторного UNKNOWN."
 	if mode != "invalid-manager-complete" {
@@ -193,6 +214,7 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 		t.Fatal("exception discovery did not return the exact submitted file", completionOutcomeClass(err))
 	}
 	finishSearch()
+	reader := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.artifact.read"}, "runtime-controller")
 	metadataActor := runtimeFilesTestPrincipal(t, ctx, repository, "metadata")
 	for index, file := range page.Items {
 		if file.Name != "a.md" && file.Name != "b.md" {
@@ -211,7 +233,6 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 		if err != nil || preview.Truncated || preview.Text != string(expected) {
 			t.Fatal("manager exact preview bytes changed", completionOutcomeClass(err))
 		}
-		reader := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.artifact.read"}, "runtime-controller")
 		finishRead := f.exceptionFileTool(activity, execution, "read"+strconv.Itoa(index), runtimecontract.FileToolRead, nil)
 		download, err := service.ReadExecutionArtifact(ctx, reader, execution.LeaseRef, execution.Fence, execution.Generation, file.ArtifactRef)
 		if err != nil {
@@ -236,23 +257,44 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 			}
 		}
 	}
-	if mode == "owner-revoke" {
-		f.execute(command.RevokeAccessBinding, "context-revoke", &fileBinding.Version, command.AccessBindingInput{BindingRef: fileBinding.Ref})
-		visible, err := service.GetExecutionFileManifest(ctx, manifestActor, execution, query.Page{Size: 100})
-		if err != nil || visible.Total != 0 || len(visible.Items) != 0 || visible.Catalog.Digest != page.Catalog.Digest {
-			t.Fatal("fresh source ACL did not close frozen manager entries", completionOutcomeClass(err))
+	for _, outside := range outsiders {
+		if _, err := service.ReadExecutionArtifact(ctx, reader, execution.LeaseRef, execution.Fence, execution.Generation, outside.Ref); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatal("manager opened an unrelated or quarantined file", completionOutcomeClass(err))
 		}
-		for _, file := range page.Items {
+	}
+	if mode == "owner-revoke" || mode == "owner-delete" {
+		denied := page.Items
+		if mode == "owner-revoke" {
+			f.execute(command.RevokeAccessBinding, "context-revoke", &fileBinding.Version, command.AccessBindingInput{BindingRef: fileBinding.Ref})
+		} else {
+			denied = page.Items[:1]
+			file := denied[0]
+			impact, err := service.GetArtifactImpact(ctx, owner, file.ArtifactRef, "DELETE")
+			if err != nil || !impact.Permitted || impact.ActiveRuntimeCount == 0 {
+				t.Fatal("live manager is missing from file deletion impact", completionOutcomeClass(err))
+			}
+			f.execute(command.DeleteArtifact, "context-delete", &file.Version, command.ArtifactLifecycleInput{ArtifactRef: file.ArtifactRef, ImpactDigest: impact.Digest})
+			remaining, err := service.SearchExecutionFiles(ctx, runtimeFilesTestPrincipal(t, ctx, repository, "search"), execution, file.Name, query.Page{Size: 20})
+			if err != nil || remaining.Total != 0 || len(remaining.Items) != 0 {
+				t.Fatal("deleted context file remained searchable", completionOutcomeClass(err))
+			}
+		}
+		visible, err := service.GetExecutionFileManifest(ctx, manifestActor, execution, query.Page{Size: 100})
+		expected := page.Items[len(denied):]
+		if err != nil || visible.Total != int64(len(expected)) || visible.Catalog.Digest != page.Catalog.Digest ||
+			!slices.EqualFunc(visible.Items, expected, func(a, b entity.ExecutionFileDescriptor) bool { return a.EntryRef == b.EntryRef }) {
+			t.Fatal("manager manifest did not reflect current file eligibility", completionOutcomeClass(err))
+		}
+		for _, file := range denied {
 			exact := query.ExecutionFileRef{EntryRef: file.EntryRef, ArtifactRef: file.ArtifactRef, Revision: file.Revision, Digest: file.Digest}
 			if _, err := service.GetExecutionFileMetadata(ctx, metadataActor, execution, exact); !errors.Is(err, errs.ErrNotFound) {
-				t.Fatal("revoked exact file metadata remained readable", completionOutcomeClass(err))
+				t.Fatal("ineligible exact file metadata remained readable", completionOutcomeClass(err))
 			}
 			if _, err := service.PreviewExecutionFile(ctx, runtimeFilesTestPrincipal(t, ctx, repository, "preview"), execution, exact, 16384); !errors.Is(err, errs.ErrNotFound) {
-				t.Fatal("revoked exact file preview remained readable", completionOutcomeClass(err))
+				t.Fatal("ineligible exact file preview remained readable", completionOutcomeClass(err))
 			}
-			reader := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.artifact.read"}, "runtime-controller")
 			if _, err := service.ReadExecutionArtifact(ctx, reader, execution.LeaseRef, execution.Fence, execution.Generation, file.ArtifactRef); !errors.Is(err, errs.ErrNotFound) {
-				t.Fatal("revoked exact file bytes remained readable", completionOutcomeClass(err))
+				t.Fatal("ineligible exact file bytes remained readable", completionOutcomeClass(err))
 			}
 		}
 	} else if mode == "owner-expired-lease" {
