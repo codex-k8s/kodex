@@ -3290,11 +3290,13 @@ func (repository *Repository) changeRun(ctx context.Context, tx pgx.Tx, scope sc
 			}
 		}
 		for _, effect := range cancelledEffects {
-			summary := "i18n:RUN_CANCELLED"
 			if effect.state == "UNKNOWN_OUTCOME" {
-				summary = integrationActionOutcomeMessage(effect.state)
+				if _, err := repository.emitIntegrationActionEvent(ctx, tx, scope, projectID, rootRunID, effect.invocationRef, effect.nodeRef, effect.state); err != nil {
+					return commandOutcome{}, err
+				}
+				continue
 			}
-			if _, err := repository.emitRunEvent(ctx, tx, scope, projectID, rootRunID, effect.invocationRef, "TURN_PROGRESS", effect.nodeRef, "", "", "", summary, "CANCELLED", "CANCELLED"); err != nil {
+			if _, err := repository.emitRunEvent(ctx, tx, scope, projectID, rootRunID, effect.invocationRef, "TURN_PROGRESS", effect.nodeRef, "", "", "", "i18n:RUN_CANCELLED", "CANCELLED", "CANCELLED"); err != nil {
 				return commandOutcome{}, err
 			}
 		}

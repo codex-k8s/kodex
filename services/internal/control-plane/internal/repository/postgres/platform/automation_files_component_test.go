@@ -367,3 +367,69 @@ func TestAutomationGateOutcomeComponent(t *testing.T) {
 		})
 	}
 }
+
+// testAutomationSibling places a claimed notification and an external write on the sibling gate.
+// testAutomationSibling закрепляет за соседним согласованием уведомление в работе и внешнюю запись.
+//
+//go:embed testdata/sql/automation_files__sibling.sql
+var testAutomationSibling string
+
+// testAutomationSiblingStatus checks lease closure and the single bound progress event on replay.
+// testAutomationSiblingStatus проверяет отзыв аренд и единственное событие вызова при повторе решения.
+//
+//go:embed testdata/sql/automation_files__sibling_status.sql
+var testAutomationSiblingStatus string
+
+// TestAutomationSiblingClosureComponent resolves the first of two gates while the other still
+// has work in progress. Both decisions must preserve evidence of an uncertain external write.
+// TestAutomationSiblingClosureComponent закрывает первое согласование при незавершённых действиях
+// второго. Оба решения должны сохранить сведения о записи с неизвестным результатом.
+func TestAutomationSiblingClosureComponent(t *testing.T) {
+	for _, decision := range []string{"REJECT", "CANCEL"} {
+		for _, started := range []bool{false, true} {
+			want := "CANCELLED"
+			if started {
+				want = "UNKNOWN_OUTCOME"
+			}
+			t.Run(decision+"/"+want, func(t *testing.T) {
+				f := newWorkflowGateRegression(t, false, true)
+				for _, lease := range f.claims("gate-siblings") {
+					file := "a.md"
+					if stringMap(lease, "agentRef") == f.agents["b"] {
+						file = "b.md"
+					}
+					f.complete("complete-"+file, lease, file, true)
+				}
+				run, err := f.service.GetRun(f.ctx, f.owner, f.runRef)
+				if err != nil || len(run.GateRefs) != 2 {
+					t.Fatal("expected sibling gates", err)
+				}
+				gate, err := f.service.GetOwnerGate(f.ctx, f.owner, run.GateRefs[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				connection := f.execute(command.CreateConnection, "sibling-connection", nil, command.ConnectionInput{
+					DefinitionKey: "mattermost", Name: "Уведомления", PublicConfiguration: map[string]any{
+						"base_url": "https://mattermost.example.test", "team_name": "customer-success", "channel_name": "ai-results",
+					},
+				}).Connection
+				seedInteractionCredential(t, f.ctx, f.pool, connection.Ref, "sibling")
+				if _, err := f.pool.Exec(f.ctx, testAutomationSibling, run.GateRefs[1], connection.Ref, started); err != nil {
+					t.Fatal(err)
+				}
+				for range 2 {
+					f.execute(command.ResolveOwnerGate, "resolve-first", &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: decision})
+					var delivery, invocation string
+					var released, fenced bool
+					var events int
+					if err := f.pool.QueryRow(f.ctx, testAutomationSiblingStatus, f.runRef).Scan(&delivery, &released, &invocation, &fenced, &events); err != nil {
+						t.Fatal(err)
+					}
+					if delivery != want || !released || invocation != "UNKNOWN_OUTCOME" || !fenced || events != 1 {
+						t.Fatalf("sibling notification %s closed=%t write %s closed=%t events=%d", delivery, released, invocation, fenced, events)
+					}
+				}
+			})
+		}
+	}
+}

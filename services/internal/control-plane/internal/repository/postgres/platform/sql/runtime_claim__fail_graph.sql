@@ -47,7 +47,9 @@ WITH graph AS MATERIALIZED (
         effect_fence_digest = NULL, workload_instance = NULL, lease_expires_at = NULL,
         safe_error_code = CASE WHEN operation='github.repository.bundle.publish' AND EXISTS (SELECT 1 FROM control_plane.repository_bundle_publications publication WHERE publication.integration_invocation_id=integration_invocations.id AND publication.effect_started_at IS NULL) THEN @safe_error_code WHEN state = 'RUNNING' AND risk <> 'READ' THEN 'INTEGRATION_OUTCOME_UNKNOWN' ELSE @safe_error_code END,
         version = version + 1, updated_at = clock_timestamp()
-    WHERE run_id IN (SELECT id FROM graph) AND state IN ('WAITING_APPROVAL', 'READY', 'RUNNING')
+    WHERE organization_id = @organization_id::uuid AND run_id IN (SELECT id FROM graph)
+      AND state IN ('WAITING_APPROVAL', 'READY', 'RUNNING')
+    RETURNING ref, node_id, state
 ), closed_gates AS (
     UPDATE control_plane.owner_gates gate
     SET state = CASE WHEN gate.id=NULLIF(@expired_gate_id,'')::uuid THEN 'EXPIRED' ELSE 'CANCELLED' END,
@@ -56,14 +58,24 @@ WITH graph AS MATERIALIZED (
         resolved_by = CASE WHEN gate.id=NULLIF(@expired_gate_id,'')::uuid THEN NULL ELSE @actor_id::uuid END,
         resolved_at = clock_timestamp(), version = version + 1
     WHERE organization_id = @organization_id::uuid AND root_run_id = @root_run_id::uuid AND state = 'OPEN'
-    RETURNING gate.id, gate.ref, gate.node_id, gate.state
+    RETURNING gate.id, gate.ref, gate.node_id, gate.state, gate.organization_id, gate.project_id, gate.root_run_id
 ), closed_gate_deliveries AS (
-    UPDATE control_plane.interaction_deliveries
-    SET state = CASE WHEN state = 'CLAIMED' THEN 'UNKNOWN_OUTCOME' ELSE 'CANCELLED' END,
-        safe_error_code = CASE WHEN state = 'CLAIMED' THEN 'INTERACTION_OUTCOME_UNKNOWN' ELSE safe_error_code END,
+    UPDATE control_plane.interaction_deliveries delivery
+    SET state = CASE WHEN delivery.state = 'CLAIMED' AND (delivery.gate_id IS NOT NULL OR delivery.mattermost_effect_started_at IS NOT NULL)
+                     THEN 'UNKNOWN_OUTCOME' ELSE 'CANCELLED' END,
+        safe_error_code = CASE WHEN delivery.state = 'CLAIMED' AND (delivery.gate_id IS NOT NULL OR delivery.mattermost_effect_started_at IS NOT NULL)
+                               THEN 'INTERACTION_OUTCOME_UNKNOWN' ELSE delivery.safe_error_code END,
         lease_ref = NULL, fence_digest = NULL, workload_instance = NULL, lease_expires_at = NULL,
         version = version + 1, updated_at = clock_timestamp(), completed_at = clock_timestamp()
-    WHERE gate_id IN (SELECT id FROM closed_gates) AND state IN ('WAITING_APPROVAL', 'DUE', 'FAILED', 'CLAIMED')
+    WHERE delivery.state IN ('WAITING_APPROVAL', 'DUE', 'FAILED', 'CLAIMED')
+      AND EXISTS (
+        SELECT 1 FROM closed_gates gate
+        WHERE (delivery.gate_id = gate.id OR (
+            delivery.capability_key = 'mattermost.subscription_notifications' AND delivery.mattermost_event_type = 'HUMAN_GATE'
+            AND delivery.completed_at IS NULL AND gate.organization_id = delivery.organization_id
+            AND gate.project_id = delivery.project_id AND gate.root_run_id = delivery.root_run_id
+            AND gate.ref = delivery.mattermost_snapshot->>'gateRef'))
+    )
 )
 SELECT 'RUN'::text AS kind, ref, ''::text AS node_ref, 'FAILED'::text AS state FROM failed_runs
 UNION ALL
@@ -73,4 +85,9 @@ SELECT 'GATE', gate.ref, node.ref, gate.state FROM closed_gates gate
 JOIN control_plane.run_nodes node ON node.id = gate.node_id
 UNION ALL
 SELECT 'SCHEDULE_OCCURRENCE', id::text, '', 'FAILED' FROM closed_occurrences
+UNION ALL
+SELECT 'INVOCATION', invocation.ref, node.ref, invocation.state
+FROM closed_invocations invocation
+JOIN control_plane.run_nodes node ON node.id = invocation.node_id
+WHERE invocation.state = 'UNKNOWN_OUTCOME'
 ORDER BY kind, ref
