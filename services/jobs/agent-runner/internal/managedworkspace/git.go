@@ -89,8 +89,8 @@ func gitSchemas(input runtimecontract.RunnerInput) (string, map[string]any, map[
 		"branch": textSchema(128), "base_branch": textSchema(128), "head_sha": textSchema(40), "base_sha": textSchema(40),
 		"expected_old_sha": textSchema(40), "title": textSchema(200), "body": textSchema(4096),
 	})
-	output := objectSchema([]string{"head_sha", "branch"}, map[string]any{"head_sha": textSchema(40), "branch": textSchema(128), "number": number, "url": textSchema(2048), "invocationRef": textSchema(128), "receiptRef": textSchema(96)})
-	return "Use GitHub repository_id and repository_full_name or GitLab project_id and project_path. Fetch an exact branch SHA into work/name (new clone or refs/remotes/kodex/<branch> in an existing clone). Use run_workspace_tool for local git switch, add and commit. Push a kodex/... branch with base_branch, base_sha and expected_old_sha (40 zeros for a new branch). Propose its PR or MR with base_branch, base_sha, title and body. Never automatically repeat an unconfirmed operation.", args, output
+	output := objectSchema([]string{"head_sha", "branch"}, map[string]any{"head_sha": textSchema(40), "branch": textSchema(128), "local_ref": textSchema(160), "number": number, "url": textSchema(2048), "invocationRef": textSchema(128), "receiptRef": textSchema(96)})
+	return "Use GitHub repository_id and repository_full_name or GitLab project_id and project_path. Fetch an exact branch SHA into work/name. Use the returned local_ref verbatim for verification, not FETCH_HEAD. An existing clone keeps its current branch. Use run_workspace_tool for local git switch, add and commit. Push a kodex/... branch with base_branch, base_sha and expected_old_sha (40 zeros for a new branch). Propose its PR or MR with base_branch, base_sha, title and body. Never automatically repeat an unconfirmed operation.", args, output
 }
 
 // gitBranch excludes ambiguous references, revision expressions and hidden path components.
@@ -228,9 +228,14 @@ func (handler *Handler) git(parent context.Context, id string, raw json.RawMessa
 		}
 		raw, err := gittransfer.Import(ctx, bundle, gittransfer.Request{Grant: grant, Invocation: invocation, Ref: ref}, handler.transfer)
 		defer clear(raw)
-		if err != nil || handler.gitFetch(ctx, g, raw) != nil {
+		if err != nil {
 			return nil, errGit
 		}
+		fetched, err := handler.gitFetch(ctx, g, raw)
+		if err != nil {
+			return nil, errGit
+		}
+		result["local_ref"] = fetched
 	case "push":
 		if data["branch"] != g.Branch {
 			return nil, errGit

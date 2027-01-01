@@ -222,7 +222,7 @@ func TestGitTransportRoundTrip(t *testing.T) {
 				return map[string]any{"ok": true, "invocationRef": "inv_synthetic", "result": string(raw)}, nil
 			}
 			fetch := gitArguments(provider, "fetch", base)
-			if result := gitTool(t, h, fetch); len(result) != 3 || result["head_sha"] != base {
+			if result := gitTool(t, h, fetch); len(result) != 4 || result["head_sha"] != base || result["local_ref"] != "refs/heads/main" {
 				t.Fatal("invalid fetch receipt")
 			}
 			local := filepath.Join(h.store.root, "work", "source")
@@ -239,7 +239,9 @@ func TestGitTransportRoundTrip(t *testing.T) {
 			if _, err := h.store.write(t.Context(), "work/source/note", "local change", "ABSENT"); err != nil {
 				t.Fatal(err)
 			}
-			gitTool(t, h, fetch)
+			if result := gitTool(t, h, fetch); result["local_ref"] != "refs/remotes/kodex/main" {
+				t.Fatal("missing tracked main reference")
+			}
 			if localGit("branch", "--show-current") != "kodex/unit" || localGit("status", "--short") != "?? note" {
 				t.Fatal("existing work was changed")
 			}
@@ -270,6 +272,21 @@ func TestGitTransportRoundTrip(t *testing.T) {
 			}
 			if localGit("status", "--porcelain") != "" || localGit("rev-parse", "HEAD:note") != gitFixtureCommand(t, remote, "rev-parse", "kodex/unit:note") {
 				t.Fatal("working tree or published file changed")
+			}
+			gitFixtureCommand(t, remote, "bundle", "create", "work.bundle", "refs/heads/kodex/unit")
+			work, err := os.ReadFile(filepath.Join(remote, "work.bundle"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			field, encoded, err = gittransfer.Export(t.Context(), work, gittransfer.Request{}, h.transfer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fetch["branch"], fetch["head_sha"] = "kodex/unit", head
+			fetched := gitTool(t, h, fetch)
+			tracked, ok := fetched["local_ref"].(string)
+			if !ok || tracked != "refs/remotes/kodex/kodex/unit" || localGit("rev-parse", "--verify", tracked) != head {
+				t.Fatal("missing exact nested remote reference")
 			}
 			if native {
 				proposal := gitArguments(provider, "propose", head)

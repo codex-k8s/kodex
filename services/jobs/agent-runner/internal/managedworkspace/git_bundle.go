@@ -92,10 +92,10 @@ func (handler *Handler) gitBundle(ctx context.Context, g gitRequest) ([]byte, er
 // A new checkout is published atomically. An existing checkout retains its current branch.
 // gitFetch сверяет единственную ветку пакета до публикации. Новая копия появляется атомарно.
 // В существующей копии сохраняется текущая локальная ветка.
-func (handler *Handler) gitFetch(ctx context.Context, g gitRequest, raw []byte) error {
+func (handler *Handler) gitFetch(ctx context.Context, g gitRequest, raw []byte) (string, error) {
 	lock, base, dest, err := handler.store.lock(ctx, g.Directory)
 	if err != nil {
-		return errGit
+		return "", errGit
 	}
 	defer lock.Close()
 	defer base.Close()
@@ -103,42 +103,46 @@ func (handler *Handler) gitFetch(ctx context.Context, g gitRequest, raw []byte) 
 	temp := ".git-import-" + rand.Text()
 	source := runtimecontract.RunnerArtifact{FileName: temp, SizeBytes: int64(len(raw)), Open: func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(raw)), nil }}
 	if _, err := handler.store.writeUnderLock(ctx, lock, base, "work/"+temp, temp, source, "ABSENT", nil, nil); err != nil {
-		return errGit
+		return "", errGit
 	}
 	defer unix.Unlinkat(fd, temp, 0)
 	ref := "refs/heads/" + g.Branch
 	heads, err := handler.localGit(ctx, "work", "bundle", "list-heads", temp)
 	if err != nil || heads != g.Head+" "+ref {
-		return errGit
+		return "", errGit
 	}
 	_, err = resultMetadata(fd, dest)
 	if err == nil {
 		dir, e := handler.store.openDirectory(fd, dest+"/.git")
 		if e != nil {
-			return errGit
+			return "", errGit
 		}
 		unix.Close(dir)
-		if _, err = handler.localGit(ctx, g.Directory, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "../"+temp, ref+":refs/remotes/kodex/"+g.Branch); err != nil {
-			return errGit
+		tracked := "refs/remotes/kodex/" + g.Branch
+		if _, err = handler.localGit(ctx, g.Directory, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "../"+temp, ref+":"+tracked); err != nil {
+			return "", errGit
 		}
-		head, e := handler.localGit(ctx, g.Directory, "rev-parse", "--verify", "refs/remotes/kodex/"+g.Branch+"^{commit}")
+		head, e := handler.localGit(ctx, g.Directory, "rev-parse", "--verify", tracked+"^{commit}")
 		if e != nil || head != g.Head {
-			return errGit
+			return "", errGit
 		}
 		_, _, err = handler.store.totalUsage(ctx, int(lock.Fd()))
-		return err
+		if err != nil {
+			return "", err
+		}
+		return tracked, nil
 	}
 	if !errors.Is(err, unix.ENOENT) {
-		return errGit
+		return "", errGit
 	}
 	stage := ".git-stage-" + rand.Text()
 	root, err := os.OpenRoot(handler.store.root)
 	if err != nil {
-		return errGit
+		return "", errGit
 	}
 	defer root.Close()
 	if unix.Mkdirat(fd, stage, 0o770) != nil {
-		return errGit
+		return "", errGit
 	}
 	defer func() {
 		if root.RemoveAll("work/"+stage) != nil {
@@ -146,7 +150,7 @@ func (handler *Handler) gitFetch(ctx context.Context, g gitRequest, raw []byte) 
 		}
 	}()
 	if unix.Fchmodat(fd, stage, 0o2770, 0) != nil {
-		return errGit
+		return "", errGit
 	}
 	// Reserve the staging parent as the role. Git must create both the working tree
 	// and its .git directory as the executor so normal ownership checks stay enabled.
@@ -154,36 +158,36 @@ func (handler *Handler) gitFetch(ctx context.Context, g gitRequest, raw []byte) 
 	// дерево, и .git от своего имени, сохраняя штатную проверку владельца в Git.
 	parent, err := handler.store.openDirectory(fd, stage)
 	if err != nil {
-		return errGit
+		return "", errGit
 	}
 	defer unix.Close(parent)
 	checkout := stage + "/tree"
 	if _, err := handler.localGit(ctx, "work", "clone", "--quiet", "--single-branch", "--no-tags", "--no-local", "--branch", g.Branch, "./"+temp, checkout); err != nil {
-		return errGit
+		return "", errGit
 	}
 	for _, name := range []string{"tree", "tree/.git"} {
 		dir, err := handler.store.openDirectory(parent, name)
 		if err != nil {
-			return errGit
+			return "", errGit
 		}
 		var info unix.Stat_t
 		statErr := unix.Fstat(dir, &info)
 		if unix.Close(dir) != nil || statErr != nil || info.Uid != handler.store.writerUID {
-			return errGit
+			return "", errGit
 		}
 	}
 	if _, err := handler.localGit(ctx, "work/"+checkout, "remote", "remove", "origin"); err != nil {
-		return errGit
+		return "", errGit
 	}
 	head, err := handler.localGit(ctx, "work/"+checkout, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil || head != g.Head {
-		return errGit
+		return "", errGit
 	}
 	if _, _, err := handler.store.totalUsage(ctx, int(lock.Fd())); err != nil || ctx.Err() != nil || handler.closed.Load() {
-		return errGit
+		return "", errGit
 	}
 	if unix.Renameat2(parent, "tree", fd, dest, unix.RENAME_NOREPLACE) != nil || unix.Fsync(parent) != nil || unix.Fsync(fd) != nil {
-		return errGit
+		return "", errGit
 	}
-	return nil
+	return ref, nil
 }
