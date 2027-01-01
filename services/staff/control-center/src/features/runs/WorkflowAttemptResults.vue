@@ -163,11 +163,13 @@ const attemptsWithLinks = computed(() =>
       <details v-if="attempt.reason && !needsChanges">
         <summary>{{ $t("workflowResults.reason") }}</summary>
         {{
-          problemMessage(
-            attempt.reason,
-            "decisions.workflowRecovery.unknownReason",
-            "decisions.workflowRecovery.reasons",
-          )
+          !attempt.accepted && attempt.reason === "RESULT_INVALID"
+            ? $t("workflowResults.responseFormat")
+            : problemMessage(
+                attempt.reason,
+                "decisions.workflowRecovery.unknownReason",
+                "decisions.workflowRecovery.reasons",
+              )
         }}
       </details>
     </article>

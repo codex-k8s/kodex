@@ -216,3 +216,36 @@ it.each([
     ).not.toContain(label);
   },
 );
+
+it("объясняет отказ в приёмке и показывает переход к ходу работы конкретной попытки", async () => {
+  const snapshot: RunGraph = {
+    ...graph,
+    nodes: [
+      {
+        ...node,
+        state: "SUCCEEDED",
+        progressSummary:
+          'Готово.\n\n{"schema":"kodex.workflow-result.v1","results":[{"key":"report","source":{"kind":"CURRENT_COMPLETION"}}]}',
+        workflowResults: [
+          {
+            attempt: 1,
+            runRef: node.runRef,
+            accepted: false,
+            reason: "RESULT_INVALID",
+            results: [],
+          },
+        ],
+      },
+    ],
+  };
+  const html = await render("ru", [], true, snapshot);
+  expect(html).toContain("Обязательные результаты не приняты");
+  expect(html).toContain(
+    "Ответ должен содержать один JSON-объект по форме этапа без пояснений вокруг него.",
+  );
+  expect(html).toContain("Ход работы · " + node.displayName);
+  expect(html).not.toContain("CURRENT_COMPLETION");
+  expect(await render("en", [], true, snapshot)).toContain(
+    "The response must contain one JSON object in the format required by this stage, with no surrounding text.",
+  );
+});

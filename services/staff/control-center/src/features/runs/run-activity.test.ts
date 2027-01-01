@@ -3253,6 +3253,7 @@ it("отличает итоговую квитанцию процесса от �
   for (const summary of [
     "{",
     "{}",
+    "Готово.\n\n" + JSON.stringify(receipt),
     JSON.stringify({ ...receipt, note: "Комментарий" }),
     JSON.stringify({ ...receipt, results: [{}] }),
     JSON.stringify({ results: receipt.results }),

@@ -78,6 +78,9 @@ export const workflowResultMessages = {
       "Условия были пройдены в этой попытке; актуальный допуск указан отдельно",
     rejected: "Обязательные результаты не приняты",
     reason: "Причина остановки",
+    invalidResponse: "Результат не принят. Проверьте формат ответа.",
+    responseFormat:
+      "Ответ должен содержать один JSON-объект по форме этапа без пояснений вокруг него.",
     healthy: "Проверка состояния пройдена",
     healthUnverified: "Проверка состояния не подтверждена",
     mode: "Переход между этапами",
@@ -207,6 +210,9 @@ export const workflowResultMessages = {
       "Predicates passed in this attempt; current eligibility is shown separately",
     rejected: "Required results not accepted",
     reason: "Stop reason",
+    invalidResponse: "Result not accepted. Check the response format.",
+    responseFormat:
+      "The response must contain one JSON object in the format required by this stage, with no surrounding text.",
     healthy: "Health check passed",
     healthUnverified: "Health check not confirmed",
     mode: "Stage progression",

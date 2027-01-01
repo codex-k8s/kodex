@@ -101,6 +101,7 @@ import {
   workspaceSnapshotFailedReason,
 } from "@/features/runs/run-owner";
 import {
+  invalidWorkflowResultNodes,
   presentRuntimeText,
   runtimeProgressKey,
   workflowReviewLabels,
@@ -289,6 +290,11 @@ const runSubtitle = computed(
       : safeRuntimeText(run.value?.currentActivity)) ??
     run.value?.target.displayName,
 );
+const invalidResultNodes = computed(() =>
+  run.value?.target.type === "WORKFLOW"
+    ? invalidWorkflowResultNodes(graph.value?.nodes ?? [])
+    : undefined,
+);
 const presentedGraph = computed(() =>
   graph.value
     ? {
@@ -309,7 +315,9 @@ const presentedGraph = computed(() =>
           progressSummary:
             node.state === "FAILED" && isImageFailureCode(node.safeErrorCode)
               ? serverMessage(`i18n:${node.safeErrorCode}`)
-              : safeRuntimeText(node.progressSummary),
+              : invalidResultNodes.value?.has(node.ref)
+                ? translator.t("workflowResults.invalidResponse")
+                : safeRuntimeText(node.progressSummary),
         })),
         edges: graph.value.edges.map((edge) => ({
           ...edge,

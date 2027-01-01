@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { runActivityNodeFixture } from "@/test-utils/run-activity-fixture";
 
 import {
+  invalidWorkflowResultNodes,
   presentRuntimeText,
   activeProgressKey,
   preparationProgressKey,
@@ -194,4 +196,62 @@ describe("Индикация активного шага", () => {
       }),
     ).toBe("runs.runtimeProgress.modelRequestRunning");
   });
+});
+
+it("скрывает на плитке смесь пояснения и технического ответа без подмены kind пустой строкой", () => {
+  const mixed =
+    'Готово.\n\n{"schema":"kodex.workflow-result.v1","results":[{"key":"report","source":{"kind":"CURRENT_COMPLETION"}}]}';
+  expect(presentRuntimeText(mixed, identity)).toBeUndefined();
+  expect(presentRuntimeText(mixed, identity, "FINAL_MESSAGE")).toContain(
+    "CURRENT_COMPLETION",
+  );
+});
+
+it("привязывает отказ к отдельному запуску попытки и не переносит его на повтор", () => {
+  const first = {
+    ...runActivityNodeFixture("run_first"),
+    state: "SUCCEEDED" as const,
+  };
+  const retry = { ...first, ref: "nod_retry", runRef: "run_retry" };
+  const rejection = {
+    runRef: first.runRef,
+    attempt: 1,
+    accepted: false,
+    reason: "RESULT_INVALID",
+    results: [],
+  };
+  const accepted = {
+    ...rejection,
+    runRef: retry.runRef,
+    attempt: 2,
+    accepted: true,
+    reason: "",
+  };
+  const origin = { ...first, workflowResults: [rejection, accepted] };
+  expect(invalidWorkflowResultNodes([origin, retry])).toEqual(
+    new Set([first.ref]),
+  );
+  expect(
+    invalidWorkflowResultNodes([
+      {
+        ...first,
+        workflowResults: [{ ...rejection, runRef: retry.runRef, attempt: 2 }],
+      },
+      retry,
+    ]),
+  ).toEqual(new Set([retry.ref]));
+  for (const nodes of [
+    [first, retry],
+    [origin, { ...first, ref: "nod_other" }],
+    [{ ...first, workflowResults: [rejection, rejection] }],
+    [
+      {
+        ...first,
+        workflowResults: [{ ...rejection, reason: "CHANGES_REQUIRED" }],
+      },
+    ],
+    [{ ...first, workflowResults: [{ ...rejection, accepted: true }] }],
+    [{ ...origin, state: "FAILED" as const }],
+  ])
+    expect(invalidWorkflowResultNodes(nodes).size).toBe(0);
 });
