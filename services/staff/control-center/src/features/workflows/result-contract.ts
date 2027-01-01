@@ -272,8 +272,9 @@ export function workflowReviewSubjects(
       const pulls = requirements.filter(
         (r) => r.kind === "PULL_REQUEST",
       ).length;
-      if (direct ? pulls === 1 : pulls > 0) authors.set(key, key);
-      else if (!direct && !ambiguous && author) authors.set(key, author);
+      if (pulls === 1 && (direct || !author)) authors.set(key, key);
+      else if (pulls === 0 && !direct && !ambiguous && author)
+        authors.set(key, author);
     }
   }
   return { allowed: new Set(authors.keys()), invalidSteps };

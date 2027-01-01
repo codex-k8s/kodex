@@ -516,6 +516,32 @@ it.each(["ref", "key"] as const)(
       ["review"],
       [{ key: "check", kind: "REVIEW", subjectStepKey: "review" }],
     );
+    const two = step(
+      "author",
+      [],
+      [pr, { ...pr, key: "another", repository: "owner/other" }],
+    );
+    expect(validWorkflowDAG([two], 2, "", field, policy)).toBe(true);
+    expect(workflowReviewSubjects([two, review], field, policy)).toEqual({
+      allowed: new Set(),
+      invalidSteps: [2],
+    });
+    const mixed = step(
+      "review",
+      ["author"],
+      [...review.resultRequirements, pr],
+    );
+    expect(validWorkflowDAG([author, mixed, check], 2, "", field, policy)).toBe(
+      false,
+    );
+    expect(
+      workflowReviewSubjects(
+        [author, mixed, check],
+        field,
+        policy,
+        "GITHUB_REVIEW_QA_V1",
+      ),
+    ).toEqual({ allowed: new Set(["author", "review"]), invalidSteps: [] });
     expect(
       validWorkflowDAG([author, review, check], 2, "", field, policy),
     ).toBe(true);

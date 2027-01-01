@@ -67,3 +67,37 @@ func TestUpstreamReviewChain(t *testing.T) {
 		t.Fatal("independent subjects rejected")
 	}
 }
+
+// TestUpstreamReviewIdentities checks that a subject must identify a single PR. Native evidence
+// filters out reviews before matching the direct PR; the default contract compares all identities.
+// TestUpstreamReviewIdentities проверяет однозначность предмета. Профиль доказательств выбирает
+// прямой PR отдельно от отзывов, а базовый договор сравнивает все идентификаторы.
+func TestUpstreamReviewIdentities(t *testing.T) {
+	for _, kind := range []string{"REVIEW", "QA"} {
+		t.Run(kind, func(t *testing.T) {
+			version := serverVersionFixture()
+			version.ReworkPolicy = OwnerApprovedUpstreamV1
+			version.Steps[1].ResultRequirements[0].Kind = kind
+			other := entity.WorkflowResultRequirement{Key: "another", Kind: "PULL_REQUEST", Repository: "codex-k8s/other"}
+			version.Steps[0].ResultRequirements = append(version.Steps[0].ResultRequirements, other)
+			if !ValidServerVersion(version) || ValidUpstreamReviewSubjects(version) {
+				t.Fatal("two pull requests became one review subject")
+			}
+			version.Steps = version.Steps[:1]
+			if !ValidUpstreamReviewSubjects(version) {
+				t.Fatal("independent pull requests rejected")
+			}
+		})
+	}
+	version := serverVersionFixture()
+	version.ReworkPolicy = OwnerApprovedUpstreamV1
+	version.Steps[1].ResultRequirements = append(version.Steps[1].ResultRequirements, version.Steps[0].ResultRequirements[0])
+	version.Steps = append(version.Steps, entity.WorkflowStep{Key: "next", AgentRef: "agt_next", DependsOn: []string{"reviewer"}, ResultRequirements: []entity.WorkflowResultRequirement{{Key: "decision", Kind: "REVIEW", SubjectStepKey: "reviewer"}}})
+	if !ValidServerVersion(version) || ValidUpstreamReviewSubjects(version) {
+		t.Fatal("an unrelated review masked a second PR identity")
+	}
+	version.ResultEvidenceProfile = GitHubReviewQAV1
+	if !ValidUpstreamReviewSubjects(version) {
+		t.Fatal("the single direct PR lost its native evidence subject")
+	}
+}

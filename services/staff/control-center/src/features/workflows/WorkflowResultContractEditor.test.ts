@@ -154,7 +154,9 @@ it.each(["ru", "en"] as const)(
       const original = structuredClone(props);
       const html = await render();
       expect(html).toContain('<option disabled value="merge"');
-      expect(html).toContain(locale === "ru" ? "исходным PR" : "original PR");
+      expect(html).toContain(
+        locale === "ru" ? "одним исходным PR" : "single original PR",
+      );
       expect(html).not.toContain("workflowResults.");
       expect(props).toEqual(original);
       props.requirements = [

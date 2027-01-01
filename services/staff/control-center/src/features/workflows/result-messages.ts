@@ -26,7 +26,7 @@ export const workflowResultMessages = {
       "Изменить политику доработки в черновике? Это повлияет только на будущую опубликованную версию. Сохранение и публикация выполняются отдельно.",
     reviewSubjectSteps: "Исправьте предмет проверки на этапах {steps}.",
     reviewSubjectHelp:
-      "Выберите в зависимостях этап с исходным PR до слияния и развёртывания. Укажите его как предмет проверки.",
+      "Выберите в зависимостях этап с одним исходным PR до слияния и развёртывания. Если PR несколько, вынесите каждый в отдельный этап.",
     subjectResult: "Проверяемый результат-файл",
     reworkPlan: "План доработки после одобрения",
     reworkApprovedPlan: "Одобренный план доработки",
@@ -155,7 +155,7 @@ export const workflowResultMessages = {
       "Change the draft rework policy? It affects only a future published version. Saving and publication are separate actions.",
     reviewSubjectSteps: "Correct the review subject for steps {steps}.",
     reviewSubjectHelp:
-      "Add the step with the original PR before merge or deployment as a dependency and select it as the review subject.",
+      "Add the step with a single original PR before merge or deployment as a dependency. Put each PR in its own step if there are several.",
     subjectResult: "Artifact result to review",
     reworkPlan: "Rework plan after approval",
     reworkApprovedPlan: "Approved rework plan",

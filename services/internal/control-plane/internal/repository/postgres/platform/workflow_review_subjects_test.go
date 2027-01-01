@@ -37,3 +37,31 @@ func TestWorkflowReviewSubjectPublication(t *testing.T) {
 		t.Fatal("post-merge review reached the publication boundary")
 	}
 }
+
+// TestWorkflowMultiplePullRequestSubject keeps older definitions readable but rejects the
+// publication and launch of reviews with no unique accepted PR. It never writes to the database.
+// TestWorkflowMultiplePullRequestSubject сохраняет чтение истории и запрещает публикацию
+// и запуск рецензий без однозначного PR. Тест не меняет базу.
+func TestWorkflowMultiplePullRequestSubject(t *testing.T) {
+	for _, kind := range []string{"REVIEW", "QA"} {
+		t.Run(kind, func(t *testing.T) {
+			version := validWorkflowFixture()
+			version.ExecutionMode = workflowservice.ServerDAGV1
+			version.ReworkPolicy = workflowservice.OwnerApprovedUpstreamV1
+			version.Steps[0].ResultRequirements = []entity.WorkflowResultRequirement{
+				{Key: "first", Kind: "PULL_REQUEST", Repository: "codex-k8s/test-repo"},
+				{Key: "second", Kind: "PULL_REQUEST", Repository: "codex-k8s/other"},
+			}
+			version.Steps[1].DependsOn = []string{"step-001"}
+			version.Steps[1].ResultRequirements = []entity.WorkflowResultRequirement{
+				{Key: "verdict", Kind: kind, SubjectStepKey: "step-001"},
+			}
+			if !validWorkflowVersion(version) || workflowLaunchInvalidField(version) != workflowInvalidInvariants {
+				t.Fatal("expected historical read only for an ambiguous review subject")
+			}
+			if err := (&Repository{}).checkWorkflowParticipants(t.Context(), nil, "tenant", "project", version); !errors.Is(err, errs.ErrInvalid) {
+				t.Fatal("ambiguous subject reached participant lookup")
+			}
+		})
+	}
+}
