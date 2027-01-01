@@ -270,6 +270,10 @@ func testEmailProducer(t *testing.T, ctx context.Context, repository *Repository
 		// Mailbox Human Gate действует независимо от generic approvalPolicy=NONE.
 		// До решения READ не попал в claim выше; после решения выдаётся ровно один раз.
 		approveEmailFixtureGate(t, ctx, service, owner, readInvocation, "email-producer-read-approve")
+		running, err := service.GetRun(ctx, owner, run.Run.Ref)
+		if err != nil || running.State != "RUNNING" {
+			t.Fatalf("approved mailbox read did not keep its direct run active: %v", err)
+		}
 		readClaims, err := service.ClaimIntegrationInvocations(ctx, gateway, "email-producer-approved-read", 32)
 		if err != nil || len(readClaims) != 1 || stringMap(readClaims[0], "invocationRef") != stringMap(readInvocation, "invocationRef") {
 			t.Fatalf("claim approved mailbox gate: count=%d err=%v", len(readClaims), err)

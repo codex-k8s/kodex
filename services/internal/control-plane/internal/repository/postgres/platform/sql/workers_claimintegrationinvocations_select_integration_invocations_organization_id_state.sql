@@ -140,8 +140,15 @@ WHERE i.organization_id=$1::uuid
         WHERE continuation.organization_id=i.organization_id AND continuation.root_run_id=root.id
           AND continuation.source_node_id=n.id AND continuation.type='CONTINUES')
     ))
-    AND i.risk<>'READ' AND (i.approval_policy='HUMAN_EACH_EFFECT'
-      OR (i.approval_policy='HUMAN_SCOPED' AND (r.id=root.id OR resumed.ordinary_write)))
+    AND ((i.risk<>'READ' AND (i.approval_policy='HUMAN_EACH_EFFECT'
+      OR (i.approval_policy='HUMAN_SCOPED' AND (r.id=root.id OR resumed.ordinary_write))))
+      -- После последнего решения прямой запуск уже RUNNING, но CONTINUES
+      -- ждёт результата чтения. Для ящика отдельное решение возможно и при NONE.
+      -- Ниже обязательны точное ребро Gate, завершённая аренда и актуальные права.
+      OR (i.risk='READ' AND n.state='SUCCEEDED' AND r.id=root.id AND root.state='RUNNING'
+        AND NOT ($5::boolean OR $7::boolean OR $9::boolean)
+        AND (i.approval_policy IN ('HUMAN_EACH_EFFECT','HUMAN_SCOPED')
+          OR (c.definition_key='email' AND i.approval_policy='NONE' AND i.mailbox_gate_required))))
     AND (i.state<>'READY' OR i.generation=0)
     AND n.type='AGENT_EXECUTION' AND n.materialization_state='MATERIALIZED'
     AND n.run_id=r.id AND n.root_run_id=root.id

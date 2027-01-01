@@ -58,6 +58,9 @@ var integrationPendingExpireFixture string
 // execution и получает настоящее immutable continuation с точным замечанием и закрытыми
 // границами replay, проекта, terminal root и публичной проекции. Внешний провайдер не вызывается.
 func TestIntegrationGateFeedbackComponent(t *testing.T) {
+	for _, policy := range []string{"HUMAN_EACH_EFFECT", "HUMAN_SCOPED"} {
+		t.Run("READ_"+policy, func(t *testing.T) { testApprovedIntegrationRead(t, policy) })
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
 	defer cancel()
 	pool, err := pgxpool.New(ctx, isolatedAssistantComponentDSN(t))

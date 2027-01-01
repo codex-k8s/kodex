@@ -16,13 +16,18 @@ JOIN control_plane.projects p ON p.id=r.project_id AND p.organization_id=i.organ
 WHERE i.organization_id=$1::uuid AND i.ref=$2 AND i.state='RUNNING'
   AND root.state IN ('RUNNING','WAITING_HUMAN')
   AND (n.state='RUNNING' OR (
-    n.state='SUCCEEDED' AND root.state='WAITING_HUMAN' AND EXISTS (
+    -- После последнего решения прямой запуск ждёт результата в RUNNING.
+    -- Авторизация повторно сверяет ту же выдачу шлюза и снимок исходного хода.
+    n.state='SUCCEEDED' AND (root.state='WAITING_HUMAN' OR (
+      r.id=root.id AND root.target_type='AGENT' AND root.workflow_version_id IS NULL
+      AND n.root_run_id=root.id AND n.organization_id=i.organization_id AND n.finished_at IS NOT NULL
+    )) AND EXISTS (
       SELECT 1 FROM control_plane.owner_gates gate
       WHERE gate.integration_invocation_id=i.id
         AND gate.organization_id=i.organization_id
         AND gate.root_run_id=r.root_run_id
         AND gate.project_id IS NOT DISTINCT FROM r.project_id
-        AND gate.state='APPROVED'
+        AND gate.state='APPROVED' AND gate.decision='APPROVE'
     )
   ))
   AND i.claimed_workload='integration-gateway' AND i.claimed_lease_ref=$3 AND i.claimed_fence_digest=$4
