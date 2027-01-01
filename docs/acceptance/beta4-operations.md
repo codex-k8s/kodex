@@ -81,7 +81,7 @@ PASS в столбце «Контракт» не подтверждает под
 | `github.repository.content.delete` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.branch.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.branch.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
-| `github.branch.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.branch.create` | WRITE | PASS | PASS | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) · [Стенд](beta4-github.md#создание-ветки-github) |
 | `github.branch.delete` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.commit.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.commit.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
@@ -115,7 +115,7 @@ PASS в столбце «Контракт» не подтверждает под
 | `github.pull_request.comment.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.pull_request.ready` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.git.fetch` | READ | PASS | PASS | NOT RUN | NOT RUN | [Тесты Git](beta4-git-boundary.md) · [Стенд](beta4-github.md#чтение-ветки-github-1-января) |
-| `github.git.push` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Тесты Git](beta4-git-boundary.md) |
+| `github.git.push` | WRITE | PASS | PASS | NOT RUN | NOT RUN | [Тесты Git](beta4-git-boundary.md) · [Существующая ветка](beta4-github.md#обновление-рабочей-ветки-github) · [Отказ для новой](beta4-github.md#создание-ветки-github) |
 | `github.git.propose` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Тесты Git](beta4-git-boundary.md) |
 
 ## GitLab
