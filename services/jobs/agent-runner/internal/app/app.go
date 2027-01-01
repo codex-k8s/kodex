@@ -516,7 +516,18 @@ func completeExecutedTurn(ctx context.Context, input model.Input, client *callba
 			return completeExecutedFailure(ctx, input, client, result, "RUNTIME_WORKSPACE_INVALID", "i18n:RUNTIME_WORKSPACE_INVALID")
 		}
 	}
-	artifacts, err := completionArtifacts(ctx, input, result.FinalMessage)
+	// Probes create and remove entries even on success. Pin the directory through
+	// the last callback retry, which opens every artifact from its original path.
+	// Даже успешная проба меняет каталог. Удерживаем блокировку до последнего
+	// повтора отправки, при котором заново открывается каждый исходный файл.
+	lock, err := lockCompletionOutbox(ctx, input)
+	if lock != nil {
+		defer lock.Close()
+	}
+	var artifacts []runtimecontract.RunnerArtifact
+	if err == nil {
+		artifacts, err = completionArtifacts(ctx, input, result.FinalMessage)
+	}
 	if err != nil {
 		logWorkspaceCompletionDenial(ctx, logger, workspaceCompletionPublish, err)
 		result = result.WithWorkspaceDiagnostic(input, workspaceCompletionPublish, workspaceCompletionDenialReason(err))
@@ -582,10 +593,25 @@ func providerCompletionFailureCode(outcome, code string, diagnostic *runtimecont
 	return safeFailureCode(code)
 }
 
+// publishesArtifacts excludes assistants and turns without the artifact grant from both locking and collecting the outbox.
+// publishesArtifacts исключает помощников и ходы без права на артефакты из блокировки и сбора результатов.
+func publishesArtifacts(input model.Input) bool {
+	return !input.IsAssistant() && hasCapability(input, runtimecontract.ArtifactCapability)
+}
+
+// lockCompletionOutbox returns a lock owned by the sender or no lock for a response without files.
+// lockCompletionOutbox выдаёт отправителю блокировку для передачи файлов или пропускает ответ без вложений.
+func lockCompletionOutbox(ctx context.Context, input model.Input) (*os.File, error) {
+	if !publishesArtifacts(input) {
+		return nil, nil
+	}
+	return workspacepolicy.Lock(ctx, input.WorkspaceRoot)
+}
+
 // completionArtifacts returns no project artifacts for assistant scopes or missing artifact capability; otherwise it delegates outbox collection without enlarging capabilities.
 // completionArtifacts не создаёт проектных артефактов для областей помощника или без artifact capability; иначе передаёт сбор outbox без расширения capabilities.
 func completionArtifacts(ctx context.Context, input model.Input, finalMessage string) ([]runtimecontract.RunnerArtifact, error) {
-	if input.IsAssistant() || !hasCapability(input, runtimecontract.ArtifactCapability) {
+	if !publishesArtifacts(input) {
 		return nil, nil
 	}
 	return collectArtifacts(ctx, input, finalMessage)
