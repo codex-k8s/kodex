@@ -3,7 +3,7 @@ title: Операции интеграций для приёмки beta.4
 type: acceptance
 status: approved
 owner: developer
-updated: 2026-12-30
+updated: 2027-01-01
 ---
 
 # Операции интеграций для приёмки beta.4
@@ -28,9 +28,27 @@ updated: 2026-12-30
 с точным SHA, версией пакета, ролью, входом, наблюдением и квитанцией.
 Неприменимость требует обоснования. Отсутствие живого доступа отмечать NOT RUN.
 
+## Проверка контрактов
+
+На `15d65f162af24ccdf82e600caabcc949299669c8` сверены все 228 строк
+с определениями 13 пакетов, включая класс риска и версию. Из каталога
+`services/external/integration-gateway` выполнена команда
+
+```sh
+go test -p 2 -race ./internal/integration -run '^(TestEveryAdvertisedOperation|TestWorkspaceGitTransport|TestSentryHTTPS.*)$' -count=1 -timeout 4m -json
+```
+
+В [тесте каталога](../../services/external/integration-gateway/internal/integration/catalog_test.go)
+каждой операции соответствует отдельный успешный подтест. Для Sentry и
+серверных редакций Jira и Confluence в его имя входит ключ пакета.
+Использованы тестовые данные, локальные ответы и проверки адаптеров.
+PASS в столбце «Контракт» не подтверждает подключение реального поставщика,
+выдачу разрешения сотруднику или прохождение операции через интерфейс.
+У Sentry [отдельно проверены варианты ответов и отказов](beta4-sentry.md).
+
 ## GitHub
 
-[Пакет github 6.7.0](../../contracts/integrations/v1/definitions/github.yaml) · 52 операции.
+[Пакет github 6.8.0](../../contracts/integrations/v1/definitions/github.yaml) · 52 операции.
 
 Для трёх новых методов Git на `a7d8ed771f4a641ef28bb79aa6da8121d63fb75b`
 прошли только локальные тесты контракта с тестовыми ответами провайдера.
@@ -44,62 +62,62 @@ updated: 2026-12-30
 
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
-| `github.identity.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.repository.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.repository.metadata.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.issue.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.issue.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.issue.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.issue.comment.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.issue.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.repository.content.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.repository.content.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.repository.bundle.publish` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.repository.content.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.repository.content.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.repository.content.delete` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.branch.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.branch.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.branch.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.branch.delete` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.commit.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.commit.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.pull_request.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.pull_request.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.pull_request.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.pull_request.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.pull_request.merge` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.pull_request.review.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.pull_request.review.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.pull_request.review.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.issue.comment.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.issue.comment.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.issue.comment.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.issue.comment.delete` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.check_run.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.check_run.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.actions.workflow.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.actions.workflow.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.actions.workflow.dispatch` | SENSITIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.actions.run.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.actions.run.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.actions.run.rerun` | SENSITIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.actions.run.cancel` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.actions.job.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.actions.job.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.pull_request.file.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.pull_request.comment.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.pull_request.comment.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.pull_request.comment.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.pull_request.comment.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `github.pull_request.ready` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
+| `github.identity.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.repository.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.repository.metadata.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.issue.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.issue.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.issue.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.issue.comment.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.issue.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.repository.content.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.repository.content.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.repository.bundle.publish` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.repository.content.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.repository.content.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.repository.content.delete` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.branch.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.branch.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.branch.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.branch.delete` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.commit.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.commit.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.pull_request.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.pull_request.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.pull_request.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.pull_request.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.pull_request.merge` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.pull_request.review.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.pull_request.review.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.pull_request.review.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.issue.comment.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.issue.comment.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.issue.comment.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.issue.comment.delete` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.check_run.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.check_run.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.actions.workflow.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.actions.workflow.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.actions.workflow.dispatch` | SENSITIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.actions.run.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.actions.run.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.actions.run.rerun` | SENSITIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.actions.run.cancel` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.actions.job.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.actions.job.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.pull_request.file.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.pull_request.comment.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.pull_request.comment.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.pull_request.comment.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.pull_request.comment.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `github.pull_request.ready` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `github.git.fetch` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Тесты Git](beta4-git-boundary.md) |
-| `github.git.push` | SENSITIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Тесты Git](beta4-git-boundary.md) |
-| `github.git.propose` | SENSITIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Тесты Git](beta4-git-boundary.md) |
+| `github.git.push` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Тесты Git](beta4-git-boundary.md) |
+| `github.git.propose` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Тесты Git](beta4-git-boundary.md) |
 
 ## GitLab
 
-[Пакет gitlab 2.2.0](../../contracts/integrations/v1/definitions/gitlab.yaml) · 44 операции.
+[Пакет gitlab 2.3.0](../../contracts/integrations/v1/definitions/gitlab.yaml) · 44 операции.
 
 Первые 41 операции проверялись в версии 2.1.0, три новых метода Git
 прошли отдельный прогон версии 2.2.0. Статус контракта новых методов
@@ -112,47 +130,47 @@ updated: 2026-12-30
 
 | Операция | Действие | Контракт | Адаптер | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `gitlab.scope.health.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.project.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.repository.search` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.project.metadata.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.repository.file.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.issue.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.issue.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.issue.create` | WRITE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.issue.update` | WRITE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.merge_request.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.merge_request.approval.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.merge_request.discussion.create` | WRITE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.branch.create` | SENSITIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.commit.create` | SENSITIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.merge_request.create` | SENSITIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.pipeline.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.pipeline.retry` | SENSITIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.branch.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.branch.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.branch.delete` | DESTRUCTIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.commit.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.commit.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.commit.diff` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.repository.tree.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.issue.note.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.issue.note.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.issue.note.create` | WRITE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.issue.note.update` | WRITE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.issue.note.delete` | DESTRUCTIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.merge_request.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.merge_request.update` | WRITE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.merge_request.merge` | DESTRUCTIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.merge_request.discussion.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.pipeline.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.pipeline.cancel` | DESTRUCTIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.job.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.job.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.job.retry` | SENSITIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.job.cancel` | DESTRUCTIVE | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.job.trace.read` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
-| `gitlab.merge_request.diff.list` | READ | NOT RUN | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.scope.health.read` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.project.list` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.repository.search` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.project.metadata.read` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.repository.file.read` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.read` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.list` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.create` | WRITE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.update` | WRITE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.read` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.approval.read` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.discussion.create` | WRITE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.branch.create` | SENSITIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.commit.create` | SENSITIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.create` | SENSITIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.pipeline.read` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.pipeline.retry` | SENSITIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.branch.list` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.branch.read` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.branch.delete` | DESTRUCTIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.commit.list` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.commit.read` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.commit.diff` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.repository.tree.list` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.note.list` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.note.read` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.note.create` | WRITE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.note.update` | WRITE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.issue.note.delete` | DESTRUCTIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.list` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.update` | WRITE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.merge` | DESTRUCTIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.discussion.list` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.pipeline.list` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.pipeline.cancel` | DESTRUCTIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.job.list` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.job.read` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.job.retry` | SENSITIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.job.cancel` | DESTRUCTIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.job.trace.read` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
+| `gitlab.merge_request.diff.list` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md) |
 | `gitlab.git.fetch` | READ | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md#обмен-git-и-предложение-изменений) |
 | `gitlab.git.push` | SENSITIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md#обмен-git-и-предложение-изменений) |
 | `gitlab.git.propose` | SENSITIVE | PASS | PASS | NOT RUN | NOT RUN | NOT RUN | [GitLab CE](beta4-gitlab.md#обмен-git-и-предложение-изменений) |
@@ -207,28 +225,28 @@ updated: 2026-12-30
 
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
-| `jira.project.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.search` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.comment.write` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.update_limited` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.link.write` | SENSITIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.project.user.search` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.project.user.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.transition.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.transition.apply` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.comment.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.comment.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.comment.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.comment.delete` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.link.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.link.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.issue.link.delete` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.attachment.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.attachment.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.attachment.upload` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `jira.attachment.delete` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
+| `jira.project.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.issue.search` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.issue.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.issue.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.issue.comment.write` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.issue.update_limited` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.issue.link.write` | SENSITIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.project.user.search` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.project.user.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.issue.transition.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.issue.transition.apply` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.issue.comment.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.issue.comment.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.issue.comment.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.issue.comment.delete` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.issue.link.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.issue.link.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.issue.link.delete` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.attachment.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.attachment.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.attachment.upload` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `jira.attachment.delete` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 
 ## Confluence
 
@@ -236,22 +254,22 @@ updated: 2026-12-30
 
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
-| `confluence.space.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.search` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.attachment.upload` | SENSITIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.space.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.descendant.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.comment.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.comment.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.comment.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.comment.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.page.comment.delete` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.attachment.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.attachment.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `confluence.attachment.delete` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
+| `confluence.space.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `confluence.page.search` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `confluence.page.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `confluence.page.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `confluence.page.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `confluence.attachment.upload` | SENSITIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `confluence.space.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `confluence.page.descendant.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `confluence.page.comment.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `confluence.page.comment.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `confluence.page.comment.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `confluence.page.comment.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `confluence.page.comment.delete` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `confluence.attachment.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `confluence.attachment.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `confluence.attachment.delete` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 
 ## Sentry Self-hosted
 
@@ -259,19 +277,19 @@ updated: 2026-12-30
 
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
-| `sentry.project.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.issue.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.issue.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.event.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.issue.status.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.issue.event.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.issue.comment.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.issue.comment.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.issue.assignment.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.release.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.release.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.alert.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.alert.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
+| `sentry.project.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.issue.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.issue.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.event.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.issue.status.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.issue.event.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.issue.comment.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.issue.comment.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.issue.assignment.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.release.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.release.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.alert.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.alert.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
 
 ## Sentry Self-hosted — вся организация
 
@@ -279,19 +297,19 @@ updated: 2026-12-30
 
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
-| `sentry.organization.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.project.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.release.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.release.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.release.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.release.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.alert.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.alert.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.detector.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.detector.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.alert.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.alert.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.alert.delete` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
+| `sentry.organization.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.project.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.release.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.release.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.release.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.release.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.alert.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.alert.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.detector.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.detector.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.alert.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.alert.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.alert.delete` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
 
 ## Sentry Cloud
 
@@ -299,19 +317,19 @@ updated: 2026-12-30
 
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
-| `sentry.project.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.issue.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.issue.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.event.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.issue.status.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.issue.event.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.issue.comment.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.issue.comment.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.issue.assignment.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.release.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.release.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.alert.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.alert.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
+| `sentry.project.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.issue.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.issue.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.event.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.issue.status.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.issue.event.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.issue.comment.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.issue.comment.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.issue.assignment.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.release.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.release.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.alert.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.alert.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
 
 ## Sentry Cloud — вся организация
 
@@ -319,19 +337,19 @@ updated: 2026-12-30
 
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
-| `sentry.organization.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.project.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.release.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.release.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.release.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.release.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.alert.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.alert.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.detector.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.detector.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.alert.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.alert.update` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `sentry.organization.alert.delete` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
+| `sentry.organization.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.project.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.release.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.release.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.release.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.release.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.alert.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.alert.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.detector.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.detector.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.alert.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.alert.update` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
+| `sentry.organization.alert.delete` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [HTTPS](beta4-sentry.md) |
 
 ## Управляемый SSH
 
@@ -339,20 +357,20 @@ updated: 2026-12-30
 
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ssh.target.inspect` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.system.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.process.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.file.list` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.file.stat` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.file.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.file.create` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.file.replace` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.file.delete` | DESTRUCTIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.service.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.service.restart` | SENSITIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.service.reload` | SENSITIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.receipt.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.journal.read` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
+| `ssh.target.inspect` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.system.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.process.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.file.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.file.stat` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.file.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.file.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.file.replace` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.file.delete` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.service.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.service.restart` | SENSITIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.service.reload` | SENSITIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.receipt.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.journal.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 
 ## Произвольная SSH-команда
 
@@ -360,8 +378,8 @@ updated: 2026-12-30
 
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ssh.identity.inspect` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.execute` | SENSITIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
+| `ssh.identity.inspect` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.execute` | SENSITIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 
 ## SSH Compose
 
@@ -369,8 +387,8 @@ updated: 2026-12-30
 
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ssh.compose.inspect` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.compose.deploy` | WRITE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | — |
-| `ssh.compose.status` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | [Проверка SSHv1](beta4-ssh.md) |
-| `application.build` | SENSITIVE | NOT RUN | NOT RUN | NOT RUN | NOT RUN | [Профиль выпуска](beta4-application-release.md) |
-| `application.status` | READ | NOT RUN | NOT RUN | NOT RUN | NOT RUN | [Профиль выпуска](beta4-application-release.md) |
+| `ssh.compose.inspect` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.compose.deploy` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.compose.status` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Проверка SSHv1](beta4-ssh.md) |
+| `application.build` | SENSITIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Профиль выпуска](beta4-application-release.md) |
+| `application.status` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Профиль выпуска](beta4-application-release.md) |
