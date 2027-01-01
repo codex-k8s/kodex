@@ -4,8 +4,8 @@ title: Диагностика agent-runner
 type: runbook
 status: approved
 owner: sre
-version: 2.3.0
-updated: 2026-10-04
+version: 2.4.0
+updated: 2027-01-01
 ---
 
 # Диагностика agent-runner
@@ -44,18 +44,28 @@ Runner не использует shell orchestration. Provider/CLI запуск�
 
 ## Завершение трёх контейнеров (#1073)
 
-Обычные контейнеры `role-runtime`, `provider-runtime` и
-`provider-credential-relay` могут получить SIGTERM в любом порядке. Relay
-сохраняет listener и текущую callback boundary не более 60 секунд после
-сигнала. В этом окне остаются обязательными peer UID, exact lease/fence/
-generation, RuntimeRevision и прежние credential pins. Новые grants и attempts
-не создаются; owner revoke по-прежнему запрещает commit.
+Контейнеры `role-runtime`, `provider-runtime` и `provider-credential-relay`
+могут получить SIGTERM в любом порядке. Для managed OAuth relay оставляет
+Unix-сокет открытым 60 секунд после сигнала. То же правило действует для
+WARM и при отсутствии точного подтверждения формата реквизитов.
 
-Каждое чтение relay ограничено deadline; по окончании drain отменяются callback
-и accepted connection, закрывается listener, watcher и handler завершаются
-до закрытия callback client. Отсутствие ACK не означает успешный refresh и
-не разрешает слепой повтор. Уже измеренный Usage остаётся в частичном broker
-result и в неизменном FAILED completion.
+Для отдельного TURN с ключом API [ускоренное завершение](../acceptance/beta4-relay.md)
+требует трёх обновлённых компонентов. Secret Broker подтверждает формат
+`gateway-api-key` при материализации, Runtime Controller сверяет определение
+провайдера и ревизию и добавляет `gateway_api_key_confirmed` в неизменяемый
+`callback.json`. Relay из образа по умолчанию сверяет весь документ
+с текущим ходом. Получив SIGTERM, он сразу прекращает принимать подключения.
+Уже принятому запросу остаётся прежний срок в 60 секунд от приёма.
+Если после завершения роли и провайдера сохраняется минутное ожидание,
+проверьте версии этих трёх компонентов и время завершения контейнеров.
+Одно название модели или провайдера формат авторизации не подтверждает.
+
+При любом режиме действуют проверки UID, аренды, fence, поколения, ревизии
+исполнения и прежних реквизитов. Отзыв прав запрещает фиксацию.
+Истечение срока отменяет callback и закрывает соединение. Обработчик
+и наблюдатель завершаются до закрытия клиента callback. Отсутствие ACK
+оставляет итог обновления неизвестным и требует сверки. Измеренное
+потребление сохраняется в частичном результате и при завершении FAILED.
 
 Согласованные бюджеты: provider process shutdown12s, refresh commit40s,
 provider response read grace57s, отдельный runner completion60s и cleanup20s.
