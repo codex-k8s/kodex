@@ -336,7 +336,8 @@ export function workflowResultReceipt(item: RunActivityItem): boolean {
 export function ordinaryChatItem(item: RunActivityItem): boolean {
   if (item.modelMeasurement || item.modelRequestStatus || item.childInstruction)
     return false;
-  if (item.failedDelegation) return true;
+  if (item.eventType === "CALLBACK_DELIVERED" || item.failedDelegation)
+    return true;
   if (
     (item.eventType === "DELEGATION_CREATED" &&
       item.messageKind === "USER_MESSAGE") ||
@@ -674,6 +675,7 @@ function textReviewPresentation(
 // После ответа модели сервер ещё может отклонить публикацию или отменить ход.
 function collapsibleFinal(event: RunEvent) {
   return (
+    event.type !== "CALLBACK_DELIVERED" &&
     !event.message &&
     event.messageKind === "FINAL_MESSAGE" &&
     ![event.nodeState, event.runState].some(
@@ -784,7 +786,12 @@ export function buildRunTranscriptItems(
     const previous =
       previousPosition !== undefined ? items[previousPosition] : undefined;
     const presented = event as Partial<PresentedRunEvent>;
-    const state = event.nodeState ?? event.runState;
+    // Квитанция относится к доставке. Её узел — получатель, чей прежний ход
+    // мог быть отменён при возврате исполнителю на доработку.
+    const state =
+      event.type === "CALLBACK_DELIVERED"
+        ? undefined
+        : (event.nodeState ?? event.runState);
     // Привязка повторного подтверждения не выводится из текста или aggregateRef.
     const graphExecutionNodes = context.nodes?.filter(
       (node) => node.ref === event.execution?.nodeRef,

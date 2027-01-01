@@ -601,6 +601,37 @@ describe("компактное представление exact хода", () =>
     ).toHaveLength(2);
   });
 
+  it.each(["CANCELLED", "FAILED", "RUNNING", "SUCCEEDED"] as const)(
+    "не переносит состояние родительского узла %s на доставку результата",
+    (nodeState) => {
+      const delivery: PresentedRunEvent = {
+        ...required(events[0]),
+        message: undefined,
+        type: "CALLBACK_DELIVERED",
+        messageKind: "FINAL_MESSAGE",
+        nodeState,
+        runState: "RUNNING",
+        summary: "Доставка подтверждена",
+        displaySummary: "Доставка подтверждена",
+      };
+      const entry = required(buildRunTranscriptItems([delivery])[0]);
+      expect(entry.summary).toBe(delivery.summary);
+      expect(ordinaryChatItem(entry)).toBe(true);
+      expect(entry.state).toBeUndefined();
+      expect(delivery.nodeState).toBe(nodeState);
+      const stopped = {
+        ...delivery,
+        type: "NODE_STATE_CHANGED" as const,
+        messageKind: "STATE" as const,
+        serviceCode: "RUN_NODE_CANCELLED" as const,
+        nodeState: "CANCELLED" as const,
+      };
+      expect(required(buildRunTranscriptItems([stopped])[0]).state).toBe(
+        "CANCELLED",
+      );
+    },
+  );
+
   it("показывает недостающее заключение даже после ответа координатора", () => {
     const base = required(events[0]);
     const entries = buildRunTranscriptItems([
