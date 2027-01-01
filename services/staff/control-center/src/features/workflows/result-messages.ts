@@ -78,6 +78,7 @@ export const workflowResultMessages = {
       "Условия были пройдены в этой попытке; актуальный допуск указан отдельно",
     rejected: "Обязательные результаты не приняты",
     reason: "Причина остановки",
+    activityDetails: "Подробности в разделе «Ход работы».",
     invalidResponse: "Результат не принят. Проверьте формат ответа.",
     responseFormat:
       "Ответ должен содержать один JSON-объект по форме этапа без пояснений вокруг него.",
@@ -210,6 +211,7 @@ export const workflowResultMessages = {
       "Predicates passed in this attempt; current eligibility is shown separately",
     rejected: "Required results not accepted",
     reason: "Stop reason",
+    activityDetails: "See activity for details.",
     invalidResponse: "Result not accepted. Check the response format.",
     responseFormat:
       "The response must contain one JSON object in the format required by this stage, with no surrounding text.",

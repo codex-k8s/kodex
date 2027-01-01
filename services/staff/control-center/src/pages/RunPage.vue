@@ -103,6 +103,7 @@ import {
 import {
   invalidWorkflowResultNodes,
   presentRuntimeText,
+  runNodeSummary,
   runtimeProgressKey,
   workflowReviewLabels,
 } from "@/features/runs/runtime-text";
@@ -290,6 +291,12 @@ const runSubtitle = computed(
       : safeRuntimeText(run.value?.currentActivity)) ??
     run.value?.target.displayName,
 );
+function graphSummary(value?: string) {
+  return runNodeSummary(value, safeRuntimeText, () =>
+    translator.t("workflowResults.activityDetails"),
+  );
+}
+
 const invalidResultNodes = computed(() =>
   run.value?.target.type === "WORKFLOW"
     ? invalidWorkflowResultNodes(graph.value?.nodes ?? [])
@@ -304,7 +311,7 @@ const presentedGraph = computed(() =>
           role:
             safeRuntimeText(node.role) ??
             translator.t(`runs.nodeTypes.${node.type}`),
-          inputSummary: safeRuntimeText(
+          inputSummary: graphSummary(
             run.value?.target.type === "WORKFLOW" &&
               node.type === "AGENT_EXECUTION"
               ? workflowReviewLabels(node.inputSummary, (key) =>
@@ -317,7 +324,7 @@ const presentedGraph = computed(() =>
               ? serverMessage(`i18n:${node.safeErrorCode}`)
               : invalidResultNodes.value?.has(node.ref)
                 ? translator.t("workflowResults.invalidResponse")
-                : safeRuntimeText(node.progressSummary),
+                : graphSummary(node.progressSummary),
         })),
         edges: graph.value.edges.map((edge) => ({
           ...edge,

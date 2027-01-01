@@ -1,4 +1,4 @@
-import { opaqueRefPattern } from "@/shared/ui/safe-summary";
+import { opaqueRefPattern, safeSummary } from "@/shared/ui/safe-summary";
 import { serverTokenTranslations } from "@/shared/ui/server-message-catalog";
 import type {
   RunEvent,
@@ -157,6 +157,24 @@ export function invalidWorkflowResultNodes(nodes: RunNode[]): Set<string> {
     if (ref && rejected.get(runRef)) invalid.add(ref);
   }
   return invalid;
+}
+
+// Плитка и её подсказка показывают только краткую вводную часть. Останавливаемся
+// перед кодом до удаления служебных токенов, в том числе в оборванной цитате.
+// Подробный ответ по-прежнему читается из истории с её проверками доступа.
+export function runNodeSummary(
+  value: string | undefined,
+  present: (text: string) => string | undefined,
+  details: () => string,
+): string | undefined {
+  if (!value) return undefined;
+  const quote = value.search(/[`{]|~~~|\[\s*"|"[\w.-]+"\s*:/u);
+  const prose = quote < 0 ? value : value.slice(0, quote);
+  const { text } = safeSummary(prose, 120);
+  if (quote < 0) return present(text);
+  // Незаконченная фраза перед цитатой может изменить смысл заключения.
+  const sentence = /^.*[.!?](?=\s|$)/u.exec(text)?.[0];
+  return (sentence && present(sentence)) || details();
 }
 
 export function presentRuntimeText(

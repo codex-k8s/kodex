@@ -8,6 +8,7 @@ import {
   preparationProgressKey,
   runtimeProgressKey,
   runNodeProgressFallbackKey,
+  runNodeSummary,
   workflowReviewLabels,
 } from "@/features/runs/runtime-text";
 
@@ -254,4 +255,42 @@ it("привязывает отказ к отдельному запуску п�
     [{ ...origin, state: "FAILED" as const }],
   ])
     expect(invalidWorkflowResultNodes(nodes).size).toBe(0);
+});
+
+describe("короткий текст плитки", () => {
+  const format = (text: string) =>
+    runNodeSummary(
+      text,
+      (value) => presentRuntimeText(value, identity),
+      () => "Подробнее",
+    );
+
+  it.each([
+    '{"key":"receipt","source":{"kind":"CAPTURED_ARTIFACT"}}',
+    '`{"kind":"CURRENT_COMPLETION"}`',
+    '```json\n{"name":"unverified"',
+    '"status":"NEEDS_ATTENTION"',
+    '[{"source":{"kind":"CURRENT_COMPLETION"}}]',
+    "`some --option`",
+  ])("не выдаёт техническую цитату %s за текст результата", (quote) => {
+    expect(format("**Проверьте отчёт.** В ответе приведено " + quote)).toBe(
+      "Проверьте отчёт.",
+    );
+    expect(format("Только " + quote)).toBe("Подробнее");
+  });
+
+  it("сворачивает Markdown, ограничивает длину и скрывает внутренние ссылки", () => {
+    const text = format(
+      "## **Проверка**\n[Отчёт](/runs/run_internal012345?key=private) готов. " +
+        "Подробности. ".repeat(30),
+    );
+    expect(text).toMatch(/^Проверка Отчёт готов\. .*…$/);
+    expect(text).not.toContain("private");
+    expect(text?.length).toBeLessThanOrEqual(120);
+    expect(format("Проверка завершена.")).toBe("Проверка завершена.");
+    expect(format("Проверены [2] и [3].")).toBe("Проверены [2] и [3].");
+    expect(
+      format("Не хватает данных. " + "Пояснение ".repeat(20) + "`code`"),
+    ).toBe("Не хватает данных.");
+  });
 });
