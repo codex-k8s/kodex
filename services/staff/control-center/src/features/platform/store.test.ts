@@ -1397,6 +1397,62 @@ describe("platform store", () => {
     );
   });
 
+  it("возвращает только разрешённые ответы после свежей сверки, начатой после отзыва", async () => {
+    const store = usePlatformStore();
+    const gate: OwnerGate = {
+      ...ownerGate(),
+      allowedDecisions: ["CANCEL", "REJECT"],
+      nextActions: ["RESOLVE_GATE"],
+      reworkPlan: {
+        schema: "kodex.workflow-upstream-rework-preview.v1",
+        sourceStepKey: "review",
+        sourceAttempt: 1,
+        authors: [],
+        rechecks: [],
+        blockReason: "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED",
+      },
+    };
+    const reply = {
+      data: { items: [gate], total: 1 },
+      response: new Response(null, { status: 200 }),
+    };
+    const delayed = createDeferred<typeof reply>();
+    store.gates[gate.ref] = gate;
+    listOwnerGatesMock
+      .mockReturnValueOnce(delayed.promise)
+      .mockResolvedValueOnce({
+        ...reply,
+        data: { items: [{ ...gate, ref: "gate_other" }, gate], total: 2 },
+      });
+    const old = store.loadGates(gate.projectRef, gate.runRef);
+    store.gates[gate.ref] = { ...gate, nextActions: [] };
+    delayed.resolve(reply);
+    await old;
+    expect(store.gateRestrictions.restrict(gate).nextActions).toEqual([]);
+    store.gates[gate.ref] = { ...gate, nextActions: [] };
+    await store.loadGates(gate.projectRef, gate.runRef);
+    expect(listOwnerGatesMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cache: "no-store" }),
+    );
+    expect(store.gateRestrictions.restrict(gate).allowedDecisions).toEqual([
+      "CANCEL",
+      "REJECT",
+    ]);
+    const stale: OwnerGate = {
+      ...gate,
+      allowedDecisions: ["APPROVE", "CANCEL"],
+      reworkPlan: undefined,
+    };
+    if (!gate.reworkPlan) throw new Error("Missing synthetic rework plan");
+    const oldPlan = { ...gate.reworkPlan, blockReason: undefined };
+    const previous = { ...stale, reworkPlan: oldPlan };
+    expect(store.gateRestrictions.restrict(previous).allowedDecisions).toEqual([
+      "CANCEL",
+    ]);
+    store.clearOwnerState();
+    expect(store.gateRestrictions.restrict(previous)).toBe(previous);
+  });
+
   it("сохраняет ссылки на одинаковые данные realtime и применяет изменения прав при той же версии", () => {
     const store = usePlatformStore();
     const scope = selectedProjectRef();

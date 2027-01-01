@@ -1,8 +1,5 @@
 <script setup lang="ts">
-import {
-  sameOpenGate,
-  useReworkRestrictions,
-} from "@/features/workboard/gate-refresh";
+import { sameOpenGate } from "@/features/workboard/gate-refresh";
 import { useGateDraftRecovery } from "@/features/workboard/gate-draft-recovery";
 import GateDraftRecovery from "@/features/workboard/components/GateDraftRecovery.vue";
 import { onSupportFilesVerified } from "@/features/files/artifact-catalog-revision";
@@ -425,15 +422,7 @@ const runGates = computed(() =>
     (g) => g.runRef === runRef.value || g.runRef === run.value?.rootRunRef,
   ),
 );
-const gateRestrictions = useReworkRestrictions();
-const gateOwner = ownerRequestSignal();
-watch(
-  runGates,
-  (items) => {
-    if (!gateOwner.aborted) items.forEach(gateRestrictions.observe);
-  },
-  { immediate: true, flush: "sync" },
-);
+const gateRestrictions = platform.gateRestrictions;
 const gateList = computed(() => runGates.value.map(gateRestrictions.restrict));
 const progressGates = computed(() => {
   const org = platform.bootstrap?.organizationRef;
@@ -3478,15 +3467,12 @@ watch(
 );
 
 onMounted(async () => {
-  gateOwner.addEventListener("abort", gateRestrictions.clear, { once: true });
   const initialRef = runRef.value;
   const generation = mutationGeneration;
   await load(initialRef);
   if (mutationCurrent(generation, initialRef)) openCurrentStream();
 });
 onBeforeUnmount(() => {
-  gateOwner.removeEventListener("abort", gateRestrictions.clear);
-  gateRestrictions.clear();
   cancelAttachmentCheck();
   artifactController?.abort();
   mutationGeneration++;

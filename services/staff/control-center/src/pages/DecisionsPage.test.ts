@@ -551,6 +551,24 @@ describe("DecisionsPage", () => {
     }
   });
 
+  it("поздняя карточка сверки не возвращает отозванные ответы", async () => {
+    const { app, state, platform, errors } =
+      await mountVerification(restricted);
+    try {
+      const decide = vi.spyOn(platform, "decide").mockResolvedValue(restricted);
+      state.catalog.items.value = [{ ...restricted, nextActions: [] }];
+      await nextTick();
+      state.catalog.items.value = [restricted];
+      await nextTick();
+      expect(state.selected.value?.canResolve).toBe(false);
+      state.selectDecision(restricted, "CANCEL");
+      await state.decide(restricted);
+      expect(decide).not.toHaveBeenCalled();
+      expect(errors).toEqual([]);
+    } finally {
+      app.unmount();
+    }
+  });
   it("не возвращает право ответа из старой сводки после сверки без полномочий", async () => {
     const { app, platform, state, errors } = await mountVerification(pending);
     try {
@@ -570,6 +588,33 @@ describe("DecisionsPage", () => {
     }
   });
 
+  it("принимает повторную выдачу права из новой адресной проверки без возврата APPROVE", async () => {
+    const detail = vi
+      .spyOn(navigation, "readAddressedGate")
+      .mockResolvedValue(restricted);
+    const { app, state, platform, errors } = await mountVerification(
+      { ...restricted, nextActions: [] },
+      true,
+    );
+    try {
+      await vi.waitFor(() =>
+        expect(state.selected.value?.canResolve).toBe(true),
+      );
+      expect(state.selectedDecision.value).toBeUndefined();
+      expect(state.selected.value?.gate.allowedDecisions).toEqual([
+        "REJECT",
+        "CANCEL",
+      ]);
+      const decide = vi.spyOn(platform, "decide").mockResolvedValue(restricted);
+      state.selectDecision(restricted, "CANCEL");
+      await state.decide(restricted);
+      expect(decide).toHaveBeenCalledOnce();
+      expect(errors).toEqual([]);
+    } finally {
+      app.unmount();
+      detail.mockRestore();
+    }
+  });
   it("запоздалое адресное чтение не возвращает отозванное право", async () => {
     const late = createDeferred<OwnerGate>();
     const detail = vi

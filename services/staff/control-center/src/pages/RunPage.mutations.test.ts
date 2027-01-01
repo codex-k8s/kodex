@@ -1,4 +1,4 @@
-import { createPinia, setActivePinia } from "pinia";
+import { createPinia, setActivePinia, type Pinia } from "pinia";
 import {
   defineComponent,
   nextTick,
@@ -29,6 +29,7 @@ import {
 import { resetOwnerRequests } from "@/shared/api/owner-lifetime";
 import { setSupportContext } from "@/shared/api/support-context";
 import RunPage from "./RunPage.vue";
+import DecisionsPage from "./DecisionsPage.vue";
 
 const {
   readSubscription,
@@ -104,7 +105,18 @@ vi.mock("@/features/session/store", () => ({
     }),
   }),
 }));
-vi.mock("@/features/workboard/gate-navigation", () => ({
+vi.mock("@/features/workboard/gate-projects", async () => {
+  const { ref } = await import("vue");
+  return {
+    useGateProjects: () => ({
+      projects: ref({}),
+      ensure: vi.fn(),
+      dispose: vi.fn(),
+    }),
+  };
+});
+vi.mock("@/features/workboard/gate-navigation", async (original) => ({
+  ...(await original<typeof import("@/features/workboard/gate-navigation")>()),
   readAddressedGate: recovery.read,
 }));
 
@@ -116,7 +128,11 @@ afterEach(() => {
 });
 async function page(
   runState: Run["state"] = "SUCCEEDED",
-  options: { fullChat?: boolean; prepare?: (run: Run) => void } = {},
+  options: {
+    pinia?: Pinia;
+    fullChat?: boolean;
+    prepare?: (run: Run) => void;
+  } = {},
 ) {
   preflightWorkMessages.mockReset().mockResolvedValue({ recipients: [] });
   sendWorkMessage.mockReset().mockResolvedValue(undefined);
@@ -128,7 +144,7 @@ async function page(
     setTimeout,
     clearTimeout,
   });
-  const pinia = createPinia();
+  const pinia = options.pinia ?? createPinia();
   setActivePinia(pinia);
   const platform = usePlatformStore();
   platform.bootstrap = {
@@ -310,8 +326,14 @@ async function page(
       }),
     );
   application.mount({});
-  disposers.push(() => application.unmount());
+  function unmount() {
+    application.unmount();
+    disposers.splice(disposers.indexOf(unmount), 1);
+  }
+  disposers.push(unmount);
   return {
+    pinia,
+    unmount,
     state,
     router,
     send,
@@ -2199,6 +2221,10 @@ function reworkGate(
 ): OwnerGate {
   return {
     ...gate,
+    title: "Вернуть работу",
+    contextSummary: "Исправить документ",
+    consequencesSummary: "Доработка",
+    openedAt: "2026-09-26T00:00:00Z",
     allowedDecisions: blockReason
       ? ["REJECT", "CANCEL"]
       : ["APPROVE", "REJECT", "CANCEL"],
@@ -2262,4 +2288,91 @@ it("401 в графе возвращает текст только с подтв
   );
   expect(state.comments.value[gate.ref]).toBe("Сверить исполнение");
   expect(decide).not.toHaveBeenCalled();
+});
+
+async function mountDecisionList(pinia: Pinia) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: "/decisions", component: DecisionsPage }],
+  });
+  await router.push("/decisions");
+  const platform = usePlatformStore(pinia);
+  vi.spyOn(platform, "loadAudit").mockResolvedValue();
+  type PageState = {
+    selected: Ref<{ gate: OwnerGate } | undefined>;
+    selectedDecision: Ref<string | undefined>;
+    catalog: { items: Ref<OwnerGate[]> };
+  };
+  let state!: PageState;
+  const page = DecisionsPage as unknown as {
+    setup(props: object, context: SetupContext): PageState;
+  };
+  const app = createNoopRenderer().createApp(
+    defineComponent({
+      setup(props, context) {
+        state = page.setup(props, context);
+        return () => null;
+      },
+    }),
+  );
+  app.provide(ssrContextKey, { modules: new Set<string>() });
+  app.use(pinia).use(router).use(applicationI18n);
+  app.mount({});
+  await nextTick();
+  return { state, app };
+}
+
+it.each(["в решения", "на граф"])(
+  "переход между поверхностями сохраняет сверку — %s",
+  async (target) => {
+    const first = await page("WAITING_HUMAN");
+    const gate = reworkGate({ ...textReviewGate(), textReview: undefined });
+    const repair = reworkGate(
+      gate,
+      "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED",
+    );
+    if (target === "в решения") first.platform.gates[gate.ref] = repair;
+    first.platform.gates[gate.ref] = gate;
+    await nextTick();
+    first.unmount();
+    const list = await mountDecisionList(first.pinia);
+    try {
+      if (target === "в решения") {
+        expect(list.state.selected.value?.gate.reworkPlan?.blockReason).toBe(
+          repair.reworkPlan?.blockReason,
+        );
+        expect(list.state.selectedDecision.value).toBeUndefined();
+        return;
+      }
+      list.state.catalog.items.value = [repair];
+      await nextTick();
+      expect(list.state.selected.value?.gate.reworkPlan?.blockReason).toBe(
+        repair.reworkPlan?.blockReason,
+      );
+    } finally {
+      list.app.unmount();
+    }
+    const second = await page("WAITING_HUMAN", { pinia: first.pinia });
+    expect(second.state.openGateList.value[0]?.allowedDecisions).toEqual([
+      "REJECT",
+      "CANCEL",
+    ]);
+  },
+);
+
+it("поздняя карточка сверки в графе не возвращает право на отмену", async () => {
+  const { state, gate, platform, decide } = await ordinaryGate();
+  const repair = reworkGate(
+    gate,
+    "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED",
+  );
+  platform.gates[gate.ref] = { ...repair, nextActions: [] };
+  await nextTick();
+  platform.gates[gate.ref] = repair;
+  await nextTick();
+  await state.decide(repair, "CANCEL");
+  expect(decide).not.toHaveBeenCalled();
+  expect(state.openGateList.value[0]?.nextActions).not.toContain(
+    "RESOLVE_GATE",
+  );
 });

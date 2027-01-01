@@ -22,6 +22,7 @@ import {
   type RuntimeScopedResourceIdentity,
 } from "@/features/runtime/resource-scope";
 import { normalizeSecretPage } from "@/features/runtime-secrets/model";
+import { useReworkRestrictions } from "@/features/workboard/gate-refresh";
 import { assertGateScope } from "@/features/workboard/gate-scope";
 import {
   addPlatformMembership,
@@ -328,6 +329,8 @@ export const usePlatformStore = defineStore("platform", () => {
   const graphs = reactive<Record<string, RunGraph>>({});
   const events = reactive<Record<string, Record<number, RunEvent>>>({});
   const gates = reactive<Record<string, OwnerGate>>({});
+  // Обе страницы используют ограничения одного владельца до смены сеанса.
+  const gateRestrictions = useReworkRestrictions();
   const pendingGateCount = ref<number>();
   const gateCatalogRevision = ref(0);
   const roleImageRealtimeRevision = ref(0);
@@ -1353,6 +1356,7 @@ export const usePlatformStore = defineStore("platform", () => {
     projectRef?: string,
     runRef?: string,
   ): Promise<void> {
+    const confirm = gateRestrictions.beginRead();
     await query(
       "gates",
       async () => {
@@ -1362,6 +1366,7 @@ export const usePlatformStore = defineStore("platform", () => {
         do {
           const response = await unwrap(
             listOwnerGates({
+              cache: "no-store",
               query: {
                 ...(projectRef ? { projectRef } : {}),
                 pageSize: 100,
@@ -1391,6 +1396,7 @@ export const usePlatformStore = defineStore("platform", () => {
         return values;
       },
       (values) => {
+        values.forEach(confirm);
         if (runRef)
           replaceScoped(gates, values, (gate) => gate.runRef === runRef);
         else if (projectRef)
@@ -2998,6 +3004,7 @@ export const usePlatformStore = defineStore("platform", () => {
   }
 
   function clearOrganizationCatalogs(): void {
+    gateRestrictions.clear();
     replace(organizationRoleImageRecipes, []);
     replace(organizationRuntimeSecrets, []);
     organizationRoleImagePage.value = undefined;
@@ -3892,6 +3899,9 @@ export const usePlatformStore = defineStore("platform", () => {
   const runList = computed(() => Object.values(runs));
   const realtimeRunList = computed(() => realtimeRuns(selectedProjectRef()));
   const gateList = computed(() => Object.values(gates));
+  watch(gateList, gateRestrictions.observeChanges, {
+    flush: "sync",
+  });
 
   return {
     bootstrap,
@@ -3966,6 +3976,7 @@ export const usePlatformStore = defineStore("platform", () => {
     runList,
     realtimeRunList,
     gateList,
+    gateRestrictions,
     loadBootstrap,
     applyAuthenticatedBootstrap,
     loadOverview,

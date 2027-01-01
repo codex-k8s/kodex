@@ -2002,6 +2002,47 @@ describe("проверка чтения без перехода на вход", 
       read: vi.fn().mockResolvedValue(true),
     };
   }
+  test.each(["без сверки", "отказ", "успех", "обслуживание"])(
+    "срок после отказа прокси на PUT продления — %s",
+    async (cause) => {
+      const { session, read } = await pause();
+      api.renewOwnerSession.mockRejectedValueOnce({
+        code: ingressProxyRecoveryCode,
+        kind: "unavailable",
+        retryable: false,
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(session.problem?.code).toBe(ingressProxyRecoveryCode);
+      const guard = session.captureOwnerRead(owner);
+      if (cause === "обслуживание") await session.setMaintenanceChannel(true);
+      if (cause === "успех" || cause === "отказ") {
+        read.mockResolvedValue(cause === "успех");
+        api.getOwnerSession.mockImplementation(() =>
+          Promise.resolve({
+            data: metadata({
+              renewAfter: new Date(Date.now() + 1_200_000).toISOString(),
+            }),
+          }),
+        );
+        expect(await guard.verify(new AbortController().signal, read)).toBe(
+          cause === "успех",
+        );
+      }
+      if (cause !== "обслуживание") {
+        await vi.advanceTimersByTimeAsync(guard.deadline - Date.now() - 1);
+        expect(session.phase).toBe("authenticated");
+      }
+      await vi.advanceTimersByTimeAsync(guard.deadline - Date.now());
+      expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+      expect(session.phase).toBe(
+        cause === "успех"
+          ? "authenticated"
+          : cause === "обслуживание"
+            ? "maintenance"
+            : "unauthenticated",
+      );
+    },
+  );
   test("продление после отказа прокси возобновляется по последнему проверенному сроку", async () => {
     const { session, read } = await pause();
     api.renewOwnerSession.mockRejectedValueOnce({

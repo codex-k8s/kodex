@@ -56,7 +56,6 @@ import {
   applyReworkRestriction,
   needsManualRepair,
   sameOpenGate,
-  useReworkRestrictions,
 } from "@/features/workboard/gate-refresh";
 import { useGateProjects } from "@/features/workboard/gate-projects";
 import GateProjectFilter from "@/features/workboard/components/GateProjectFilter.vue";
@@ -149,15 +148,12 @@ const pageSize = useAdaptiveCursorPageSize({
 });
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 const addressedGate = ref<OwnerGate>();
-const restrictions = useReworkRestrictions();
+const restrictions = platform.gateRestrictions;
 const pageOwner = ownerRequestSignal();
 watch(
-  [() => platform.gateList, catalog.items, addressedGate],
-  ([live, items, addressed]) => {
-    if (pageOwner.aborted) return;
-    live.forEach(restrictions.observe);
-    items.forEach(restrictions.observe);
-    if (addressed) restrictions.observe(addressed);
+  catalog.items,
+  (items, previous) => {
+    if (!pageOwner.aborted) restrictions.observeChanges(items, previous);
   },
   { immediate: true, flush: "sync" },
 );
@@ -255,6 +251,7 @@ async function loadAddressedGate(): Promise<void> {
   if (!preferredGateRef) return;
   const reference = preferredGateRef;
   const owner = ownerRequestSignal();
+  const confirm = restrictions.beginRead();
   const previous = platform.gates[reference];
   const couldResolve = previous?.nextActions.includes("RESOLVE_GATE");
   const controller = new AbortController();
@@ -286,6 +283,7 @@ async function loadAddressedGate(): Promise<void> {
             response.nextActions.includes("RESOLVE_GATE"))))
     )
       throw new Error("Owner gate readback is outdated");
+    confirm(response);
     const gate = addressedProjection(response);
     view.value = gate.state === "OPEN" ? "PENDING" : "HISTORY";
     platform.gates[gate.ref] = gate;
@@ -493,7 +491,6 @@ watch(
 onBeforeUnmount(() => {
   pageMounted = false;
   pageOwner.removeEventListener("abort", restrictions.clear);
-  restrictions.clear();
   decisionGeneration += 1;
   addressedGateController?.abort();
   clearTimeout(searchTimer);

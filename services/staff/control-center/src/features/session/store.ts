@@ -691,6 +691,33 @@ export const useSessionStore = defineStore("session", () => {
   ): void {
     const normalized = asProblem(error);
     if (normalized.code === ingressProxyRecoveryCode) {
+      if (channel !== channelEpoch) return;
+      // После отказа при PUT таймер продления уже сработал. Закрываем
+      // оболочку в прежний срок и ждём явной сверки без цикла запросов.
+      if (operation === "renewal" && timing) {
+        clearRenewalTimers();
+        const current = generation;
+        const deadline = timing.deadline;
+        const expire = () => {
+          const delay = Math.ceil(deadline - Date.now());
+          if (delay <= 0) return setUnauthenticated();
+          const timer = window.setTimeout(
+            () => {
+              if (
+                channel !== channelEpoch ||
+                !isCurrentSession(current) ||
+                renewalTimer !== timer
+              )
+                return;
+              renewalTimer = undefined;
+              expire();
+            },
+            Math.min(2_147_483_647, delay),
+          );
+          renewalTimer = timer;
+        };
+        expire();
+      }
       problem.value = normalized;
       return;
     }

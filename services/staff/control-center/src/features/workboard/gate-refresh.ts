@@ -44,20 +44,42 @@ interface ReworkLimit {
 
 export function useReworkRestrictions() {
   const limits = ref(new Map<string, ReworkLimit>());
-  function observe(gate: OwnerGate): void {
-    if (gate.state !== "OPEN" || !needsManualRepair(gate)) return;
-    const previous = limits.value.get(gate.ref);
+  function update(gate: OwnerGate, confirmed?: ReworkLimit): void {
+    if (gate.state !== "OPEN" || !gate.reworkPlan) return;
+    const known = limits.value.get(gate.ref);
+    const previous = known && matches(gate, known.identity) ? known : undefined;
+    if (!previous && !needsManualRepair(gate)) return;
+    // Только штатное чтение, начатое после последнего ограничения,
+    // подтверждает новую выдачу. Сводка и событие лишь сужают набор.
+    const rechecked =
+      confirmed && confirmed === previous && needsManualRepair(gate);
     const allowed = gate.nextActions.includes("RESOLVE_GATE")
-      ? gate.allowedDecisions.filter((d) => d === "REJECT" || d === "CANCEL")
+      ? gate.allowedDecisions.filter(
+          (d) =>
+            (d === "REJECT" || d === "CANCEL") &&
+            (!previous || rechecked || previous.allowed.includes(d)),
+        )
       : [];
     if (
       previous &&
-      matches(gate, previous.identity) &&
       previous.allowed.length === allowed.length &&
       allowed.every((d) => previous.allowed.includes(d))
     )
       return;
     limits.value.set(gate.ref, { identity: gateIdentity(gate), allowed });
+  }
+  function observe(gate: OwnerGate) {
+    update(gate);
+  }
+  // При загрузке нескольких решений соседняя запись не подтверждает
+  // прежний отказ, пока её собственное обновление ещё не применено.
+  function observeChanges(items: OwnerGate[], previous?: OwnerGate[]) {
+    const unchanged = new Set(previous);
+    for (const gate of items) if (!unchanged.has(gate)) observe(gate);
+  }
+  function beginRead() {
+    const before = new Map(limits.value);
+    return (gate: OwnerGate) => update(gate, before.get(gate.ref));
   }
   function restrict(gate: OwnerGate): OwnerGate {
     const limit = limits.value.get(gate.ref);
@@ -65,13 +87,19 @@ export function useReworkRestrictions() {
       !limit ||
       gate.state !== "OPEN" ||
       !gate.reworkPlan ||
-      needsManualRepair(gate) ||
       !matches(gate, limit.identity)
     )
       return gate;
-    const allowed = gate.allowedDecisions.filter((d) =>
-      limit.allowed.includes(d),
-    );
+    const canResolve = gate.nextActions.includes("RESOLVE_GATE");
+    const allowed = canResolve
+      ? gate.allowedDecisions.filter((d) => limit.allowed.includes(d))
+      : [];
+    if (
+      needsManualRepair(gate) &&
+      allowed.length === gate.allowedDecisions.length &&
+      canResolve === Boolean(allowed.length)
+    )
+      return gate;
     return {
       ...gate,
       reworkPlan: { ...gate.reworkPlan, blockReason: repairRequired },
@@ -86,6 +114,8 @@ export function useReworkRestrictions() {
   }
   return {
     observe,
+    observeChanges,
+    beginRead,
     restrict,
     forget(gate: OwnerGate) {
       const previous = limits.value.get(gate.ref);
