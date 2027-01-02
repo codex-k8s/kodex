@@ -552,6 +552,28 @@ describe("virtual window", () => {
 });
 
 describe("AsyncEntityPicker", () => {
+  it("показывает причину недоступности один раз и сохраняет отличающиеся сведения", () => {
+    const picker = mountKeyboardPicker(vi.fn());
+    try {
+      const row = {
+        id: "ssh",
+        label: "Проверка узла",
+        description: "Управляемый SSH",
+        meta: "Подключение недоступно",
+        disabled: true,
+        disabledReason: "Подключение недоступно",
+      };
+      expect(picker.state.secondaryText(row)).toBe(
+        "Подключение недоступно · Управляемый SSH",
+      );
+      expect(picker.state.secondaryText({ ...row, meta: "Чтение" })).toBe(
+        "Подключение недоступно · Управляемый SSH · Чтение",
+      );
+    } finally {
+      picker.unmount();
+    }
+  });
+
   it("tooltip остаётся на dropdown option и не расширяет выбранное название", async () => {
     vi.useFakeTimers();
     const loader = vi.fn().mockResolvedValue({
@@ -587,6 +609,12 @@ describe("AsyncEntityPicker", () => {
   function mountKeyboardPicker(loader: ReturnType<typeof vi.fn>) {
     const props = reactive({ loadPage: loader, disabled: false });
     interface State {
+      secondaryText(
+        item: AsyncEntityPickerItem & {
+          meta?: string;
+          disabledReason?: string;
+        },
+      ): string;
       renderedItems: Ref<{ index: number }[]>;
       scrollTop: Ref<number>;
       activeDescendant: Ref<string | undefined>;

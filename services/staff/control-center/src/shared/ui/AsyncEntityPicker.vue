@@ -340,7 +340,8 @@ function isSelected(item: PickerEntry): boolean {
   return selectedIds.value.includes(item.id);
 }
 function secondaryText(item: PickerEntry): string {
-  return [item.description, item.meta, item.disabledReason]
+  // На узком экране конец подписи сокращается, а подсказка по наведению недоступна.
+  return [...new Set([item.disabledReason, item.description, item.meta])]
     .filter((value): value is string => Boolean(value))
     .join(" · ");
 }
@@ -1018,7 +1019,8 @@ watch(
 }
 .async-picker__option:disabled {
   cursor: not-allowed;
-  opacity: 0.58;
+  color: var(--text-secondary);
+  opacity: 1;
 }
 .async-picker__option-copy strong {
   display: -webkit-box;
