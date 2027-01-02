@@ -123,6 +123,14 @@ WHERE i.organization_id=$1::uuid
         OR (n.state='FAILED' AND r.state='FAILED' AND n.finished_at IS NOT NULL
           AND n.safe_error_code='PROVIDER_UNAVAILABLE' AND r.safe_error_code=n.safe_error_code)))
     OR (
+      -- После решения для SSH_TARGET прямой запуск ждёт квитанцию при уже
+      -- завершённом ходе. Ниже обязательны точное решение, снимок и права.
+      $9::boolean AND $6<>'' AND i.ref=$6 AND r.id=root.id AND root.state='RUNNING'
+      AND n.state='SUCCEEDED' AND n.finished_at IS NOT NULL AND i.risk<>'READ'
+      AND NOT EXISTS (SELECT 1 FROM control_plane.run_edges continuation
+        WHERE continuation.organization_id=i.organization_id AND continuation.root_run_id=root.id
+          AND continuation.source_node_id=n.id AND continuation.type='CONTINUES'))
+    OR (
       -- После последнего согласования корень уже RUNNING. Для SSH продолжение
       -- создаётся только по итогу действия, поэтому до него проверяем исходный ход.
       $5::boolean AND root.state='RUNNING' AND r.state='SUCCEEDED' AND n.state='SUCCEEDED'

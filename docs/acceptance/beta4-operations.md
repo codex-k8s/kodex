@@ -366,7 +366,7 @@ PASS в столбце «Контракт» не подтверждает под
 | `ssh.file.list` | READ | PASS | FAIL | NOT RUN | NOT RUN | [Инженер](beta4-application-release.md#вызов-ssh-сотрудником-и-отзыв-доступа) |
 | `ssh.file.stat` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `ssh.file.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
-| `ssh.file.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.file.create` | WRITE | PASS | FAIL | NOT RUN | NOT RUN | [Согласование](beta4-application-release.md#согласование-создания-файла-на-шестом-узле) |
 | `ssh.file.replace` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `ssh.file.delete` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `ssh.service.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
