@@ -4,8 +4,8 @@ title: Конечный допуск персонального TOKEN вызов
 type: operations
 status: approved
 owner: developer
-version: 1.2.0
-updated: 2027-01-01
+version: 1.3.0
+updated: 2027-01-02
 ---
 
 # Конечный допуск персонального TOKEN вызова
@@ -117,17 +117,34 @@ KODEX_TEST_POSTGRES_STORAGE=ram ./scripts/tests/control-plane-postgres-test.sh '
 использует отдельный named SQL. Прежний broker health query сохраняет исходные
 три аргумента; KUBE/SSH не получают TOKEN allowance либо generic token path.
 
-Текущий SSH owner проверяется на полной схеме051 с настоящим native gateway
-consumer, который оснастка собирает до PostgreSQL и закрепляет по SHA256:
+### Проверка выполнения SSH
+
+Для проверки на полной схеме оснастка сначала собирает обработчик Integration
+Gateway с детектором гонок и сверяет его SHA-256. Внешний сервер SSH и
+рабочие ключи для этих проверок не нужны.
 
 ```sh
 make test-ssh-execution-current-entrypoint
 make test-ssh-execution-current-postgres
+make test-ssh-setup-owner-development
 ```
 
-Текущий профиль принимает только явный `--ssh-identity-owner-current` и RAM;
-внешний `KODEX_CONTROL_PLANE_TEST_FILTER` отклоняется до любого IO. Профиль
-применяет обычный full-schema bootstrap, требует exact head051 и штатный
-read-only postcondition. Затем запускается только `TestSSHExecutionOwnerComponent`;
-SSH target и настоящие credentials не используются. Исторический
-`--ssh-identity-owner-development` сохраняет отдельный seed049 и прежние проверки.
+Первая команда проверяет порядок шагов без запуска базы. Вторая использует
+явный профиль `--ssh-identity-owner-current` и PostgreSQL в памяти.
+Внешний фильтр `KODEX_CONTROL_PLANE_TEST_FILTER` запрещён. После проверки
+полной истории миграций, последней версии и текущего снимка каталога
+запускается только `TestSSHExecutionOwnerComponent`.
+
+Третья команда сохраняет проверку исторического перехода. В одноразовой
+базе `TestPersonalEmailOwnerDevelopmentSeed` сначала подтверждает версию
+20261114170000. Затем штатная команда миграций обновляет ту же базу до
+текущей версии. Только после успеха обоих шагов создаётся шаблон для
+девяти проверок SSH. При ошибке подготовки или миграции выполнение
+останавливается. На сборку обработчика отведено до 360 секунд, на девять
+проверок до 240 секунд. Общий предел команды с подготовкой составляет
+780 секунд.
+
+Для отдельных проверок с тем же порядком миграций доступны цели Make
+`test-ssh-pending-root-development`, `test-ssh-receipt-scope-development`,
+`test-ssh-execution-deadline-development`, `test-ssh-setup-revoke-development`
+и `test-shared-integration-health-development`.

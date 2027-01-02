@@ -285,43 +285,37 @@ if [[ "$test_pattern" == --kubernetes-effect-acl-owner-development ]]; then
   owner_test='^TestKubernetes(EffectACLDeadline|NonstreamCredit|SharedIdentity|IdentityHealth|AuthorityFailure|ReadinessACL)OwnerComponent$'
   test_pattern=--review-qa-upgrade
 fi
-if [[ "$test_pattern" == --ssh-identity-owner-development ]]; then
-  ssh_gateway_consumer_required=true
+# Сначала проверяем точную версию 049, затем обновляем эту же базу
+# для текущих выборок прав, профилей и каталога интеграций.
+ssh_owner_test=''
+case "$test_pattern" in
+  --ssh-identity-owner-development)
+    ssh_gateway_consumer_required=true
+    # Девять проверок с реальным истечением сроков занимают более двух минут.
+    owner_timeout=240s
+    ssh_owner_test='^(TestSSHIdentitySetupOwnerComponent|TestSSHIdentityUnreportedObserveOwnerComponent|TestSSHIdentityAuthorityFailureOwnerComponent|TestSSHIdentityRevocationOwnerComponent|TestSSHIdentitySchemaContractOwnerComponent|TestSSHExecution(RevokeContinuation|ReceiptScope|AuthorityDeadline)?OwnerComponent)$'
+    ;;
+  --ssh-integration-pending-root-owner-development)
+    ssh_owner_test='^TestIntegrationPendingRootOwnerComponent$'
+    ;;
+  --ssh-receipt-scope-owner-development)
+    ssh_owner_test='^TestSSHExecutionReceiptScopeOwnerComponent$'
+    ;;
+  --ssh-execution-deadline-owner-development)
+    ssh_owner_test='^TestSSHExecutionAuthorityDeadlineOwnerComponent$'
+    ;;
+  --ssh-identity-revoke-owner-development)
+    ssh_owner_test='^TestSSHIdentityRevocationOwnerComponent$'
+    ;;
+  --shared-integration-health-development)
+    ssh_owner_test='^TestSharedIntegrationHealthOwnerComponent$'
+    ;;
+esac
+if [[ -n "$ssh_owner_test" ]]; then
+  personal_owner_current_schema=true
   volume_owner=true
-  # Рабочие выборки SSH используют общий mailbox guard из049.
   upgrade_test='^TestPersonalEmailOwnerDevelopmentSeed$'
-  owner_test='^(TestSSHIdentitySetupOwnerComponent|TestSSHIdentityUnreportedObserveOwnerComponent|TestSSHIdentityAuthorityFailureOwnerComponent|TestSSHIdentityRevocationOwnerComponent|TestSSHIdentitySchemaContractOwnerComponent|TestSSHExecution(RevokeContinuation|ReceiptScope|AuthorityDeadline)?OwnerComponent)$'
-  test_pattern=--review-qa-upgrade
-fi
-if [[ "$test_pattern" == --ssh-integration-pending-root-owner-development ]]; then
-  volume_owner=true
-  upgrade_test='^TestPersonalEmailOwnerDevelopmentSeed$'
-  owner_test='^TestIntegrationPendingRootOwnerComponent$'
-  test_pattern=--review-qa-upgrade
-fi
-if [[ "$test_pattern" == --ssh-receipt-scope-owner-development ]]; then
-  volume_owner=true
-  upgrade_test='^TestPersonalEmailOwnerDevelopmentSeed$'
-  owner_test='^TestSSHExecutionReceiptScopeOwnerComponent$'
-  test_pattern=--review-qa-upgrade
-fi
-if [[ "$test_pattern" == --ssh-execution-deadline-owner-development ]]; then
-  volume_owner=true
-  upgrade_test='^TestPersonalEmailOwnerDevelopmentSeed$'
-  owner_test='^TestSSHExecutionAuthorityDeadlineOwnerComponent$'
-  test_pattern=--review-qa-upgrade
-fi
-if [[ "$test_pattern" == --ssh-identity-revoke-owner-development ]]; then
-  volume_owner=true
-  upgrade_test='^TestPersonalEmailOwnerDevelopmentSeed$'
-  owner_test='^TestSSHIdentityRevocationOwnerComponent$'
-  test_pattern=--review-qa-upgrade
-fi
-if [[ "$test_pattern" == --shared-integration-health-development ]]; then
-  volume_owner=true
-  # Общая выборка проверок использует mailbox guard, введённый схемой049.
-  upgrade_test='^TestPersonalEmailOwnerDevelopmentSeed$'
-  owner_test='^TestSharedIntegrationHealthOwnerComponent$'
+  owner_test="$ssh_owner_test"
   test_pattern=--review-qa-upgrade
 fi
 if [[ "$test_pattern" == --run-notification-selection ]]; then
@@ -486,7 +480,7 @@ if [[ "$ssh_gateway_consumer_required" == true ]]; then
   ssh_gateway_consumer_directory=$(mktemp -d "${TMPDIR:-/tmp}/kodex-ssh-gateway-consumer.XXXXXXXX")
   chmod 0700 "$ssh_gateway_consumer_directory"
   # Exact gateway consumer собирается до PostgreSQL и не получает DSN либо key bytes.
-  (cd "$repository_root/services/external/integration-gateway" && timeout 180s go test -race -p 1 -c -o "$ssh_gateway_consumer_directory/consumer.test" ./internal/integration)
+  (cd "$repository_root/services/external/integration-gateway" && timeout 360s go test -race -p 1 -c -o "$ssh_gateway_consumer_directory/consumer.test" ./internal/integration)
   chmod 0500 "$ssh_gateway_consumer_directory/consumer.test"
   export KODEX_SSH_GATEWAY_NATIVE_CONSUMER_BINARY="$ssh_gateway_consumer_directory/consumer.test"
   ssh_gateway_consumer_digest=$(sha256sum "$ssh_gateway_consumer_directory/consumer.test")

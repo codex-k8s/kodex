@@ -1074,7 +1074,7 @@ test-telegram-egress-revision-repair:
 
 .PHONY: test-ssh-setup-revoke-development
 test-ssh-setup-revoke-development: check-go-toolchain
-	@timeout 300s bash scripts/tests/ssh-identity-owner-development.sh --revoke
+	@KODEX_TEST_POSTGRES_STORAGE=ram KODEX_CONTROL_PLANE_TEST_GO_PARALLELISM=1 timeout 300s bash scripts/tests/ssh-identity-owner-development.sh --revoke
 
 .PHONY: test-ssh-execution-current-entrypoint
 test-ssh-execution-current-entrypoint:
@@ -1082,11 +1082,11 @@ test-ssh-execution-current-entrypoint:
 
 .PHONY: test-ssh-execution-current-postgres
 test-ssh-execution-current-postgres: check-go-toolchain
-	@timeout --kill-after=10s 300s env KODEX_TEST_POSTGRES_STORAGE=ram bash scripts/tests/control-plane-postgres-test.sh --ssh-identity-owner-current
+	@timeout --kill-after=10s 600s env KODEX_TEST_POSTGRES_STORAGE=ram bash scripts/tests/control-plane-postgres-test.sh --ssh-identity-owner-current
 
 .PHONY: test-ssh-setup-owner-development
 test-ssh-setup-owner-development: check-go-toolchain
-	@KODEX_TEST_POSTGRES_STORAGE=ram KODEX_CONTROL_PLANE_TEST_GO_PARALLELISM=1 timeout 300s bash scripts/tests/ssh-identity-owner-development.sh
+	@KODEX_TEST_POSTGRES_STORAGE=ram KODEX_CONTROL_PLANE_TEST_GO_PARALLELISM=1 timeout 780s bash scripts/tests/ssh-identity-owner-development.sh
 
 .PHONY: test-integration-pending-root-postgres
 test-integration-pending-root-postgres: check-go-toolchain
