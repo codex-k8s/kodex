@@ -3,7 +3,7 @@ title: Операции интеграций для приёмки beta.4
 type: acceptance
 status: approved
 owner: developer
-updated: 2027-01-01
+updated: 2027-01-02
 ---
 
 # Операции интеграций для приёмки beta.4
@@ -360,10 +360,10 @@ PASS в столбце «Контракт» не подтверждает под
 
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ssh.target.inspect` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.target.inspect` | READ | PASS | PASS | NOT RUN | NOT RUN | [Инженер](beta4-application-release.md#вызов-ssh-сотрудником-и-отзыв-доступа) |
 | `ssh.system.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `ssh.process.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
-| `ssh.file.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.file.list` | READ | PASS | FAIL | NOT RUN | NOT RUN | [Инженер](beta4-application-release.md#вызов-ssh-сотрудником-и-отзыв-доступа) |
 | `ssh.file.stat` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `ssh.file.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `ssh.file.create` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |

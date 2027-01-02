@@ -257,3 +257,87 @@ func TestSSHExecutionOperatorAndOwnerCheckPrecedeNativeStart(t *testing.T) {
 		})
 	}
 }
+
+// TestSSHExecutionReadCollections checks that a successful empty page is visible to the caller, including a page whose entries were all omitted by the helper.
+// TestSSHExecutionReadCollections проверяет, что виден успешный пустой список, даже когда помощник пропустил все записи и отметил усечение.
+func TestSSHExecutionReadCollections(t *testing.T) {
+	for _, tc := range []struct{ operation, arguments, field string }{
+		{"ssh.file.list", `{"limit":10,"resource":"documents"}`, "entries"},
+		{"ssh.process.list", `{"limit":10}`, "processes"},
+		{"ssh.journal.read", `{"limit":10,"resource":"worker"}`, "logs"},
+	} {
+		for _, mode := range []string{"empty", "truncated", "rejected", "nonempty"} {
+			t.Run(tc.operation+"/"+mode, func(t *testing.T) {
+				helper, _ := managedFixtureInput()
+				if tc.field == "logs" {
+					pin := strings.Repeat("a", 64)
+					helper.SystemctlDigest, helper.JournalctlDigest, helper.ControlPolicyDigest = pin, pin, pin
+					helper.Services = []managedssh.ServiceScope{{Alias: "worker", Unit: "worker.service", UID: 2001, UnitDigest: pin}}
+				}
+				profile, _ := executeIdentityFixture()
+				profile.Mode, profile.Profile, profile.Groups, profile.IdentityProbe = managedssh.ManagedTransport, &helper, helper.Groups, ""
+				behavior := &fixtureBehavior{command: managedHelperCommand, input: make(chan []byte, 1)}
+				client, target, key := newWireFixture(t, behavior)
+				admission, profile := sshExecutionWireAdmission(t, target, profile, key, tc.operation, []byte(tc.arguments))
+				input, err := managedssh.DecodeOperationInput(tc.operation, admission.CanonicalInput)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer input.Clear()
+				request, err := sshExecutionManagedRequest(admission, input, helper)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reply, err := managedssh.NewReply(request.Wire, managedssh.Observed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := managedssh.ExecutionSucceeded
+				switch mode {
+				case "truncated":
+					reply.Truncated = true
+				case "rejected":
+					reply.Status, reply.Code = managedssh.Rejected, "SCOPE_UNAVAILABLE"
+					want = managedssh.ExecutionFailed
+				case "nonempty":
+					switch tc.field {
+					case "entries":
+						reply.Entries = []managedssh.Entry{{Name: "dispatch.csv", Kind: "FILE"}}
+					case "processes":
+						reply.Processes = []managedssh.Process{{PID: 12, Name: "worker"}}
+					case "logs":
+						reply.Logs = []managedssh.Log{{Microseconds: 1, Message: "ready"}}
+					}
+				}
+				behavior.stdout = managedReply(t, request.Wire, reply)
+				observation, err := client.executeIdentity(t.Context(), admission, target, profile, key, func() error { return nil })
+				if err != nil || observation.Outcome != want || observation.Validate() != nil || behavior.commands.Load() != 1 {
+					t.Fatal("unexpected SSH observation")
+				}
+				if mode == "nonempty" || mode == "rejected" {
+					if !bytes.Equal(observation.Result, behavior.stdout) {
+						t.Fatal("changed populated or rejected result")
+					}
+					return
+				}
+				var result map[string]json.RawMessage
+				if json.Unmarshal(observation.Result, &result) != nil || string(result[tc.field]) != "[]" {
+					t.Fatal("missing explicit empty collection")
+				}
+				if (string(result["truncated"]) == "true") != reply.Truncated {
+					t.Fatal("changed collection completeness")
+				}
+				delete(result, tc.field)
+				var wire map[string]json.RawMessage
+				if json.Unmarshal(behavior.stdout, &wire) != nil || len(result) != len(wire) {
+					t.Fatal("unexpected result fields")
+				}
+				for key, value := range wire {
+					if !bytes.Equal(result[key], value) {
+						t.Fatal("changed helper evidence")
+					}
+				}
+			})
+		}
+	}
+}
