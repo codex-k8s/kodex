@@ -1,14 +1,22 @@
 -- name: integration_grant_candidates :one
 WITH admission_inputs AS MATERIALIZED (
-    -- Поиск connection выполняется до разворачивания recipient/capability rows.
-    -- Это только сужение кандидатов; полный авторитетный admission остаётся ниже.
-    SELECT connection.ref AS connection_ref
+    -- В GRANT на шаге выбора подключения причина зависит от подключения
+    -- и получателя, но одинакова для всех операций. Для точной текущей
+    -- версии достаточно одной существующей операции на получателя.
+    -- Для USE, иных ревизий и явного фильтра сохраняем исходный отбор.
+    SELECT connection.ref AS connection_ref,
+           CASE WHEN @purpose='GRANT' AND @capability_key=''
+                     AND connection.definition_version=definition.definition_version
+                     AND connection.definition_digest=definition.digest
+                THEN COALESCE(definition.capabilities #>> '{0,key}', '')
+                ELSE @capability_key END AS capability_filter
     FROM control_plane.integration_connections connection
+    JOIN control_plane.integration_definitions definition ON definition.stable_key=connection.definition_key
     WHERE @stage='CONNECTION' AND connection.organization_id=@organization_id::uuid
       AND (@connection_ref='' OR connection.ref=@connection_ref)
       AND (@query='' OR strpos(lower(connection.name || ' ' || connection.ref),lower(@query))>0)
     UNION ALL
-    SELECT @connection_ref WHERE @stage<>'CONNECTION'
+    SELECT @connection_ref,@capability_key WHERE @stage<>'CONNECTION'
 ), admission_source AS MATERIALIZED (
     SELECT admission.*, connection.name AS connection_name, definition.name AS provider_name,
            CASE @stage WHEN 'CONNECTION' THEN 'integration.view'
@@ -28,7 +36,7 @@ WITH admission_inputs AS MATERIALIZED (
     FROM admission_inputs input
     CROSS JOIN LATERAL control_plane.integration_grant_admission(
       @organization_id::uuid,@actor_id::uuid,NULLIF(@authority_project_id,'')::uuid,
-      input.connection_ref,@project_ref,@recipient_kind,@recipient_ref,@capability_key,
+      input.connection_ref,@project_ref,@recipient_kind,@recipient_ref,input.capability_filter,
       @purpose,@workflow_capabilities::text[]
     ) admission
     JOIN control_plane.integration_connections connection ON connection.id=admission.connection_id

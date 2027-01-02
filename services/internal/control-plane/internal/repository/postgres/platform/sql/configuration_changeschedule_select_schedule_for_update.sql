@@ -27,7 +27,7 @@ SELECT s.id::text,
        current_revision.target_digest,
        current_revision.automation_text,
        current_revision.prompt_inputs,
-       current_revision.created_at
+       current_revision.created_at, s.draft
 FROM control_plane.schedules s
 JOIN control_plane.projects p ON p.id = s.project_id
 JOIN control_plane.schedule_revisions current_revision

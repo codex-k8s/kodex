@@ -18,6 +18,9 @@ import (
 // personalCredentialProbeAdapter открывает только bounded health/registered READ verification;
 // произвольные capabilities, endpoints, запись либо shell недоступны.
 type personalCredentialProbeAdapter interface {
+	// PersonalCredentialProjected checks the projected name without reading its contents.
+	// PersonalCredentialProjected проверяет наличие имени проекции без чтения содержимого.
+	PersonalCredentialProjected(*integration.CredentialRevision) bool
 	// VerifyPersonalCredential returns safe metadata for its owner-pinned READ batch, never payload.
 	// VerifyPersonalCredential возвращает safe metadata owner-pinned READ batch без payload.
 	VerifyPersonalCredential(context.Context, integration.Request) (integration.CredentialProbeResult, error)
@@ -27,27 +30,47 @@ type personalCredentialProbeAdapter interface {
 // personalCredentialProbeContractVersion объявляет finite allowance capability, отсутствующую у старых gateways; неизвестная версия не получает owner admission.
 const personalCredentialProbeContractVersion uint32 = 1
 
+// personalProjectionWait bounds local preparation without borrowing time from the provider operation.
+// personalProjectionWait ограничивает подготовку без расходования времени проверки провайдера.
+const personalProjectionWait = 90 * time.Second
+
+// personalProbeWorker holds at most one owner claim between sequential polls on this replica.
+// Only its descriptor is retained. Worker loss leaves expiration and audit to the control plane.
+// personalProbeWorker сохраняет один захват между последовательными опросами этой реплики.
+// Хранятся лишь метаданные. При уходе работника срок и аудит контролирует control plane.
+type personalProbeWorker struct {
+	pending  *cp.IntegrationConnectionTestClaim
+	observed time.Time
+}
+
 // processPersonalCredentialTests takes one job at a time so its finite lease is not spent in a
 // local batch. Owner admission is consumed before its pinned READ batch, never retried after lost
 // ACK; metrics count an attempted verification even when subsequent owner completion fails.
 // processPersonalCredentialTests берёт по одному заданию, не расходуя finite lease в локальном batch.
 // Owner admission расходуется перед pinned READ batch и не повторяется после lost ACK; metrics
 // учитывают начатую verification даже при последующей ошибке owner completion.
-func processPersonalCredentialTests(ctx context.Context, client cp.PersonalIntegrationCredentialServiceClient, adapter personalCredentialProbeAdapter, config Config, record func(bool), brokerConsumers ...*brokerIdentityConsumers) (int, error) {
+func (worker *personalProbeWorker) processPersonalCredentialTests(ctx context.Context, client cp.PersonalIntegrationCredentialServiceClient, adapter personalCredentialProbeAdapter, config Config, record func(bool), brokerConsumers ...*brokerIdentityConsumers) (int, error) {
 	if client == nil || adapter == nil || record == nil || len(brokerConsumers) > 1 {
 		return 0, errors.New("personal credential verifier is unavailable")
 	}
-	claims, err := client.ClaimPersonalIntegrationCredentialTests(ctx, &cp.ClaimPersonalIntegrationCredentialTestsRequest{WorkloadInstance: config.InstanceID, Limit: 1})
-	if err != nil {
+	claim, observed := worker.pending, worker.observed
+	worker.pending = nil
+	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	if claims == nil || len(claims.Claims) > 1 {
-		return 0, errors.New("personal credential claim response is invalid")
+	if claim == nil {
+		claims, err := client.ClaimPersonalIntegrationCredentialTests(ctx, &cp.ClaimPersonalIntegrationCredentialTestsRequest{WorkloadInstance: config.InstanceID, Limit: 1})
+		if err != nil {
+			return 0, err
+		}
+		if claims == nil || len(claims.Claims) > 1 {
+			return 0, errors.New("personal credential claim response is invalid")
+		}
+		if len(claims.Claims) == 0 {
+			return 0, nil
+		}
+		claim, observed = claims.Claims[0], time.Now()
 	}
-	if len(claims.Claims) == 0 {
-		return 0, nil
-	}
-	claim := claims.Claims[0]
 	kind, err := healthClaimRepresentation(claim)
 	if err != nil || kind == cp.IntegrationCredentialDeliveryKind_INTEGRATION_CREDENTIAL_DELIVERY_KIND_NONE {
 		return 0, brokerIdentityWorkUnavailable
@@ -60,7 +83,6 @@ func processPersonalCredentialTests(ctx context.Context, client cp.PersonalInteg
 		return runBrokerIdentityProbe(ctx, consumers, claim, true, config, record)
 	}
 	lease := claim.GetLease()
-	observed := time.Now()
 	if lease == nil || lease.GetExpiresAt() == nil || lease.GetExpiresAt().CheckValid() != nil || lease.GetGeneration() != 1 || lease.GetRef() == "" || lease.GetFence() == "" || claim.GetTestRef() == "" || claim.GetCredentialRevision() == nil ||
 		lease.GetExpiresAt().AsTime().Before(observed.Add(config.OperationTimeout+config.RequestTimeout)) {
 		return 0, errors.New("personal credential claim lease is invalid or insufficient")
@@ -68,6 +90,29 @@ func processPersonalCredentialTests(ctx context.Context, client cp.PersonalInteg
 	// Retain one pre-RPC monotonic anchor; fresh permission and transport latency cannot renew the original claim.
 	// Сохраняем один pre-RPC monotonic anchor: fresh permission и transport latency не продлевают original claim.
 	originalUntil := personalInvocationDeadline(observed, lease.GetExpiresAt().AsTime())
+	// A missing projection yields to the rest of the cycle. Never hold a transaction,
+	// a goroutine or a provider allowance across polls, and consume the slot before Begin.
+	// При отсутствии проекции продолжаем остальные задачи цикла. Между опросами нет
+	// транзакции, горутины и допуска провайдера. Перед Begin слот уже освобождён.
+	prepareUntil := observed.Add(personalProjectionWait)
+	if reserve := originalUntil.Add(-config.OperationTimeout - config.RequestTimeout); reserve.Before(prepareUntil) {
+		prepareUntil = reserve
+	}
+	if !time.Now().Before(prepareUntil) {
+		return 0, nil
+	}
+	request := integration.RequestFromTest(claim)
+	projected := adapter.PersonalCredentialProjected(request.Credential)
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if !time.Now().Before(prepareUntil) {
+		return 0, nil
+	}
+	if !projected {
+		worker.pending, worker.observed = claim, observed
+		return 0, nil
+	}
 	admissionContext, cancelAdmission := context.WithDeadline(ctx, originalUntil)
 	defer cancelAdmission()
 	admission, err := client.BeginPersonalIntegrationCredentialProbe(admissionContext, &cp.BeginPersonalIntegrationCredentialProbeRequest{
@@ -95,7 +140,7 @@ func processPersonalCredentialTests(ctx context.Context, client cp.PersonalInteg
 		cancel()
 		return 0, err
 	}
-	observation, operationErr := adapter.VerifyPersonalCredential(operation, integration.RequestFromTest(claim))
+	observation, operationErr := adapter.VerifyPersonalCredential(operation, request)
 	cancel()
 	record(operationErr == nil)
 	outcome := cp.PersonalIntegrationCredentialTestResult_PERSONAL_INTEGRATION_CREDENTIAL_TEST_RESULT_UNAVAILABLE

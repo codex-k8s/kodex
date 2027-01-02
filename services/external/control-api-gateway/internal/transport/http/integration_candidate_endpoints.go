@@ -6,7 +6,6 @@ import (
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
-	"github.com/codex-k8s/kodex/libs/go/sshcompose"
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
 	"google.golang.org/protobuf/proto"
 )
@@ -40,7 +39,7 @@ func (s *Server) ListIntegrationGrantConnectionCandidates(w http.ResponseWriter,
 		writeRPCProblem(w, err)
 		return
 	}
-	writeCandidatePage(w, v, c, purpose, 0, int(page(p.PageSize, p.PageToken).PageSize))
+	s.writeCandidatePage(w, v, c, purpose, 0, int(page(p.PageSize, p.PageToken).PageSize))
 }
 
 // ListIntegrationGrantProjectCandidates accepts only the connection-selected GRANT stage, validates the query and reads project candidates through its specialized owner RPC. It forwards the page to contextual validation rather than treating the connection reference as authority.
@@ -56,7 +55,7 @@ func (s *Server) ListIntegrationGrantProjectCandidates(w http.ResponseWriter, r 
 		writeRPCProblem(w, err)
 		return
 	}
-	writeCandidatePage(w, v, c, "GRANT", 1, int(page(p.PageSize, p.PageToken).PageSize))
+	s.writeCandidatePage(w, v, c, "GRANT", 1, int(page(p.PageSize, p.PageToken).PageSize))
 }
 
 // ListIntegrationGrantRecipientCandidates requires the connection/project/recipient-kind prefix for GRANT stage two, then reads and validates owner recipient candidates against it. The client selects a candidate kind, not a role or permission grant.
@@ -72,7 +71,7 @@ func (s *Server) ListIntegrationGrantRecipientCandidates(w http.ResponseWriter, 
 		writeRPCProblem(w, err)
 		return
 	}
-	writeCandidatePage(w, v, c, "GRANT", 2, int(page(p.PageSize, p.PageToken).PageSize))
+	s.writeCandidatePage(w, v, c, "GRANT", 2, int(page(p.PageSize, p.PageToken).PageSize))
 }
 
 // ListIntegrationGrantCapabilityCandidates requires the full connection/project/recipient prefix before the dedicated capability candidate query and public page validation. Current grant refs are display pins; this endpoint neither creates nor edits grants.
@@ -88,7 +87,7 @@ func (s *Server) ListIntegrationGrantCapabilityCandidates(w http.ResponseWriter,
 		writeRPCProblem(w, err)
 		return
 	}
-	writeCandidatePage(w, v, c, "GRANT", 3, int(page(p.PageSize, p.PageToken).PageSize))
+	s.writeCandidatePage(w, v, c, "GRANT", 3, int(page(p.PageSize, p.PageToken).PageSize))
 }
 
 // candidateRequestValid allows only the selected stage's query prefix, rejecting unknown, duplicate and forbidden empty parameters. It checks bounded search/page/refs, empty-context GRANT discovery and complete agent USE context; these structural rules do not replace owner eligibility.
@@ -241,8 +240,8 @@ func candidateReason(reason cp.IntegrationCandidateReason, grantable, usable boo
 
 // writeCandidatePage writes the validated public candidate map or a non-retryable 502 without partial items; all context/type/pin validation is delegated to candidatePageView.
 // writeCandidatePage выдаёт проверенную публичную map кандидатов либо non-retryable 502 без partial items; context/type/pin validation делегирована candidatePageView.
-func writeCandidatePage(w http.ResponseWriter, v candidatePage, c *cp.IntegrationGrantCandidateContext, purpose string, stage, limit int) {
-	result, ok := candidatePageView(v, c, purpose, stage, limit)
+func (s *Server) writeCandidatePage(w http.ResponseWriter, v candidatePage, c *cp.IntegrationGrantCandidateContext, purpose string, stage, limit int) {
+	result, ok := s.candidatePageView(v, c, purpose, stage, limit)
 	if !ok {
 		writeLocalProblem(w, 502, "INVALID_UPSTREAM_RESPONSE", false)
 		return
@@ -250,9 +249,22 @@ func writeCandidatePage(w http.ResponseWriter, v candidatePage, c *cp.Integratio
 	writeJSON(w, 200, result)
 }
 
+// validCandidateCredential checks the package-specific credential hint before exposing a
+// candidate. It never selects credentials or confers permission to use a connection.
+// validCandidateCredential проверяет тип реквизитов пакета перед показом кандидата.
+// Проверка не выбирает реквизиты и не даёт права использовать подключение.
+func validCandidateCredential(key, kind string) bool {
+	switch key {
+	case integrationpackage.SSHManagedDefinitionKey, integrationpackage.SSHExecuteDefinitionKey, integrationpackage.KubernetesDefinitionKey:
+		return kind == string(integrationpackage.CredentialDeliveryBrokerIdentity)
+	default:
+		return kind == "" || kind == "TOKEN" || kind == "PASSWORD"
+	}
+}
+
 // candidatePageView requires a valid concrete protobuf reply matching the selected stage and exact request context, then checks page/item pins, reason flags, unique identities and count bounds. It allocates ordered public items and forwards a shape-valid cursor; it does not recompute the digest, compare cursor advancement or issue a grant.
 // candidatePageView требует допустимый конкретный protobuf reply нужного stage и точный request context, затем сверяет page/item pins, reason flags, уникальные identity и count bounds. Выделяет упорядоченные публичные items и передаёт cursor допустимой формы; digest не пересчитывает, продвижение cursor не сравнивает и grant не выдаёт.
-func candidatePageView(v candidatePage, c *cp.IntegrationGrantCandidateContext, purpose string, stage, limit int) (map[string]any, bool) {
+func (s *Server) candidatePageView(v candidatePage, c *cp.IntegrationGrantCandidateContext, purpose string, stage, limit int) (map[string]any, bool) {
 	if v == nil || !v.ProtoReflect().IsValid() || v.GetContext() == nil || !proto.Equal(v.GetContext(), c) || !validManagedDigest(v.GetContextDigest()) || v.GetTotal() < 0 || v.GetTotal() > maximumSafeJSONInteger {
 		return nil, false
 	}
@@ -293,11 +305,11 @@ func candidatePageView(v candidatePage, c *cp.IntegrationGrantCandidateContext, 
 			return nil, false
 		}
 		for _, i := range x.Items {
-			if i == nil || !fileTargetRef(i.ConnectionRef) || !validSearchText(i.Name, 1, 500) || !validSearchText(i.DefinitionKey, 1, 500) || !validSearchText(i.ProviderName, 0, 500) || (i.CredentialKind != "" && i.CredentialKind != "TOKEN" && i.CredentialKind != "PASSWORD") || (i.ProjectRef != "" && !fileTargetRef(i.ProjectRef)) || len(i.ResourceScope) > 9 || i.DefinitionKey != "ssh-compose" && len(i.ResourceScope) > 8 {
+			if i == nil || !fileTargetRef(i.ConnectionRef) || !validSearchText(i.Name, 1, 500) || !validSearchText(i.DefinitionKey, 1, 500) || !validSearchText(i.ProviderName, 0, 500) || !validCandidateCredential(i.DefinitionKey, i.CredentialKind) || (i.ProjectRef != "" && !fileTargetRef(i.ProjectRef)) || len(i.ResourceScope) > 9 || i.DefinitionKey != "ssh-compose" && len(i.ResourceScope) > 8 {
 				return nil, false
 			}
 			if i.DefinitionKey == "ssh-compose" && len(i.ResourceScope) != 0 {
-				if _, err := sshcompose.TargetFromResourceScope(i.ResourceScope); err != nil {
+				if _, err := s.sshComposeAdmission.TargetFromResourceScope(i.ResourceScope); err != nil {
 					return nil, false
 				}
 			}
@@ -368,7 +380,7 @@ func candidatePageView(v candidatePage, c *cp.IntegrationGrantCandidateContext, 
 			}
 			item := map[string]any{"capability": capability}
 			if len(i.ResourceScope) != 0 {
-				if !validGrantCandidateResourceScope(i) {
+				if !s.validGrantCandidateResourceScope(i) {
 					return nil, false
 				}
 				item["resourceScope"] = i.ResourceScope
@@ -398,7 +410,7 @@ func candidatePageView(v candidatePage, c *cp.IntegrationGrantCandidateContext, 
 
 // validGrantCandidateResourceScope bounds the owner's public scope and validates special managed targets.
 // validGrantCandidateResourceScope ограничивает публичную область владельца и проверяет управляемые цели.
-func validGrantCandidateResourceScope(item *cp.IntegrationGrantCapabilityCandidate) bool {
+func (s *Server) validGrantCandidateResourceScope(item *cp.IntegrationGrantCapabilityCandidate) bool {
 	values := item.ResourceScope
 	if !item.Grantable || len(values) > 9 {
 		return false
@@ -415,7 +427,7 @@ func validGrantCandidateResourceScope(item *cp.IntegrationGrantCapabilityCandida
 		if item.Capability.ResourceKind != cp.IntegrationResourceKind_INTEGRATION_RESOURCE_KIND_SSH_TARGET {
 			return false
 		}
-		_, err := sshcompose.TargetFromResourceScope(values)
+		_, err := s.sshComposeAdmission.TargetFromResourceScope(values)
 		return err == nil
 	}
 	return true

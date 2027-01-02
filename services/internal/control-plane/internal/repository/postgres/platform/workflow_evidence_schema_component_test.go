@@ -11,8 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// TestWorkflowReviewQAEvidenceMigrationProofComponent executes the shipped read-only014 proof on canonical and independently drifted disposable clones; it never prepares business rows.
-// TestWorkflowReviewQAEvidenceMigrationProofComponent исполняет поставляемую read-only014 proof на canonical и отдельно изменённых disposable clones без подготовки business rows.
+// TestWorkflowReviewQAEvidenceMigrationProofComponent executes the exact release catalogue or the historical read-only 014 proof on canonical and independently drifted disposable clones; it never prepares business rows.
+// TestWorkflowReviewQAEvidenceMigrationProofComponent сверяет точный каталог выпуска либо историческую проверку 014 на чистой и изменённых временных копиях схемы без бизнес-данных.
 func TestWorkflowReviewQAEvidenceMigrationProofComponent(t *testing.T) {
 	for _, fixture := range []struct{ name, rejected string }{
 		{"canonical", ""}, {"partial_trigger", "reviewQAEvidenceTriggers"}, {"public_execute", "reviewQAEvidenceFunctionACL"},
@@ -53,6 +53,9 @@ func TestWorkflowReviewQAEvidenceMigrationProofComponent(t *testing.T) {
 				if _, err := conn.Exec(ctx, string(mutation)); err != nil {
 					t.Fatal("apply disposable review QA schema drift")
 				}
+			}
+			if assertCurrentWorkflowReworkCatalog(t, ctx, conn, fixture.rejected == "") {
+				return
 			}
 			source, err := os.ReadFile("../../../../../../../tools/release/workflow-review-qa-evidence-migration-postcondition.sql")
 			if err != nil {

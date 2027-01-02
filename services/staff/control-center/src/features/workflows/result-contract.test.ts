@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   validWorkflowDAG,
+  workflowReviewSubjects,
   workflowEvidenceProfileSteps,
   validWorkflowRequirements,
   workflowArtifactFileNameIssue,
@@ -451,3 +452,121 @@ it("разрешает проверку exact опубликованного ф�
     validWorkflowDAG(self, 2, "", "ref", "OWNER_APPROVED_UPSTREAM_V1"),
   ).toBe(false);
 });
+
+it.each(["ref", "key"] as const)(
+  "ограничивает предмет проверки при возврате автору в редакторе %s",
+  (field) => {
+    const policy = "OWNER_APPROVED_UPSTREAM_V1";
+    const step = (
+      key: string,
+      dependsOn: string[],
+      resultRequirements: WorkflowResultRequirement[],
+    ) => ({
+      [field]: key,
+      dependsOn,
+      resultRequirements,
+      agentRef: "agt_" + key,
+      requiredCapabilityKeys: [],
+    });
+    const repository = "owner/repo";
+    const pr = { key: "pr", kind: "PULL_REQUEST", repository } as const;
+    const merge = {
+      key: "merge",
+      kind: "INTEGRATION_RECEIPT",
+      repository,
+      operation: "github.pull_request.merge",
+      subjectStepKey: "author",
+    } as const;
+    const author = step("author", [], [pr]);
+    const effect = step("effect", ["author"], [merge]);
+    for (const kind of ["QA", "REVIEW"] as const) {
+      const review = step(
+        "review",
+        ["author", "effect"],
+        [{ key: "decision", kind, subjectStepKey: "effect" }],
+      );
+      const steps = [author, effect, review];
+      expect(validWorkflowDAG(steps, 2, "", field)).toBe(true);
+      expect(validWorkflowDAG(steps, 2, "", field, policy)).toBe(false);
+      expect(workflowReviewSubjects(steps, field, policy)).toEqual({
+        allowed: new Set(["author"]),
+        invalidSteps: [3],
+      });
+      expect(
+        validWorkflowDAG(
+          [author, step("effect", ["author"], [merge, pr]), review],
+          2,
+          "",
+          field,
+          policy,
+        ),
+      ).toBe(false);
+      review.resultRequirements = [
+        { key: "decision", kind, subjectStepKey: "author" },
+      ];
+      expect(validWorkflowDAG(steps, 2, "", field, policy)).toBe(true);
+    }
+    const review = step(
+      "review",
+      ["author"],
+      [{ key: "decision", kind: "REVIEW", subjectStepKey: "author" }],
+    );
+    const check = step(
+      "check",
+      ["review"],
+      [{ key: "check", kind: "REVIEW", subjectStepKey: "review" }],
+    );
+    const two = step(
+      "author",
+      [],
+      [pr, { ...pr, key: "another", repository: "owner/other" }],
+    );
+    expect(validWorkflowDAG([two], 2, "", field, policy)).toBe(true);
+    expect(workflowReviewSubjects([two, review], field, policy)).toEqual({
+      allowed: new Set(),
+      invalidSteps: [2],
+    });
+    const mixed = step(
+      "review",
+      ["author"],
+      [...review.resultRequirements, pr],
+    );
+    expect(validWorkflowDAG([author, mixed, check], 2, "", field, policy)).toBe(
+      false,
+    );
+    expect(
+      workflowReviewSubjects(
+        [author, mixed, check],
+        field,
+        policy,
+        "GITHUB_REVIEW_QA_V1",
+      ),
+    ).toEqual({ allowed: new Set(["author", "review"]), invalidSteps: [] });
+    expect(
+      validWorkflowDAG([author, review, check], 2, "", field, policy),
+    ).toBe(true);
+    expect(
+      validWorkflowDAG(
+        [author, review, check],
+        2,
+        "",
+        field,
+        policy,
+        "GITHUB_REVIEW_QA_V1",
+      ),
+    ).toBe(false);
+    const other = step("other", [], [pr]);
+    review.dependsOn.push("other");
+    review.resultRequirements.push({
+      key: "second",
+      kind: "QA",
+      subjectStepKey: "other",
+    });
+    expect(
+      validWorkflowDAG([author, other, review], 2, "", field, policy),
+    ).toBe(true);
+    expect(
+      validWorkflowDAG([author, other, review, check], 2, "", field, policy),
+    ).toBe(false);
+  },
+);

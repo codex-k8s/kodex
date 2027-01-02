@@ -1,5 +1,21 @@
 export const workflowResultMessages = {
   ru: {
+    overview: "Этапы и решения",
+    activeStages: "Сейчас работают — {names}",
+    currentAccepted: "Принято этапов — {count}",
+    elapsed: "Длительность — {time}",
+    stageAttempt: "Попытка этапа {attempt}",
+    afterStages: "Предыдущие этапы — {names}",
+    changesRequired: "Нужны изменения",
+    passed: "Проверка пройдена",
+    checkedRevision: "Проверенная версия",
+    releaseVersion: "Образ поставки",
+    retryScope:
+      "Новая попытка получит исходное задание. История предыдущей попытки сохранится. Для внешних действий могут потребоваться новые решения.",
+    reconcile: "Нужна сверка",
+    unknownAction: "Результат действия неизвестен",
+    checkAction:
+      "Проверьте результат во внешней системе до повторной отправки.",
     reworkPolicy: "Возврат результатов на доработку",
     reworkLegacy: "Повтор текущего этапа после решения владельца",
     reworkUpstream: "Возврат авторам и повтор зависимых проверок",
@@ -8,12 +24,16 @@ export const workflowResultMessages = {
       "Только явное решение владельца возвращает опубликованных авторов. Старые результаты остаются в истории; новые проверки используют свежие результаты. Лимиты попыток и правила внешних действий сохраняются.",
     reworkChange:
       "Изменить политику доработки в черновике? Это повлияет только на будущую опубликованную версию. Сохранение и публикация выполняются отдельно.",
+    reviewSubjectSteps: "Исправьте предмет проверки на этапах {steps}.",
+    reviewSubjectHelp:
+      "Выберите в зависимостях этап с одним исходным PR до слияния и развёртывания. Если PR несколько, вынесите каждый в отдельный этап.",
     subjectResult: "Проверяемый результат-файл",
     reworkPlan: "План доработки после одобрения",
     reworkApprovedPlan: "Одобренный план доработки",
     reworkDeclinedPlan: "План доработки не был разрешён",
     reworkAuthors: "Вернуть авторам",
-    reworkChecks: "Повторить зависимые этапы",
+    reworkChecks: "Зависимые этапы",
+    reworkFirstRun: "Первый запуск",
     reworkAttempt: "Попытка {previous} → {next}",
     reworkExhausted: "Бюджет попыток исчерпан",
     reworkBoundary:
@@ -34,6 +54,8 @@ export const workflowResultMessages = {
       BLOCKED: "Результат не допускает продолжение процесса",
     },
     evidenceProfile: "Профиль проверки результатов",
+    missingFileSteps:
+      "Включите «Файлы и знания» в расширенных настройках этапов с обязательным файлом. Номера этапов — {steps}.",
     missingFileAccess:
       "Этап требует файл. Чтобы сотрудник мог его создать и передать, выберите «Файлы и знания» в расширенных настройках этапа. Если выбор недоступен, проверьте возможности сотрудника.",
     evidenceStandard: "Стандартный",
@@ -56,6 +78,10 @@ export const workflowResultMessages = {
       "Условия были пройдены в этой попытке; актуальный допуск указан отдельно",
     rejected: "Обязательные результаты не приняты",
     reason: "Причина остановки",
+    activityDetails: "Подробности в разделе «Ход работы».",
+    invalidResponse: "Результат не принят. Проверьте формат ответа.",
+    responseFormat:
+      "Ответ должен содержать один JSON-объект по форме этапа без пояснений вокруг него.",
     healthy: "Проверка состояния пройдена",
     healthUnverified: "Проверка состояния не подтверждена",
     mode: "Переход между этапами",
@@ -72,6 +98,10 @@ export const workflowResultMessages = {
     title: "Обязательные результаты и зависимости",
     key: "Ключ этапа",
     dependencies: "Предшествующие этапы",
+    checkDependencies: "Проверьте зависимости",
+    independentStage: "Без зависимостей",
+    afterOne: "После этапа № {numbers}",
+    afterMany: "После этапов № {numbers}",
     help: "Этап получает принятые результаты выбранных предшественников. Один ответ модели не заменяет файл, PR или подтверждение внешнего действия.",
     resultKey: "Ключ результата",
     result: "Результат {number}",
@@ -104,6 +134,21 @@ export const workflowResultMessages = {
     },
   },
   en: {
+    overview: "Stages and decisions",
+    activeStages: "In progress — {names}",
+    currentAccepted: "Accepted stages — {count}",
+    elapsed: "Duration — {time}",
+    stageAttempt: "Stage attempt {attempt}",
+    afterStages: "Previous stages — {names}",
+    changesRequired: "Changes required",
+    passed: "Check passed",
+    checkedRevision: "Revision",
+    releaseVersion: "Release image",
+    retryScope:
+      "A new attempt will receive the original task. The previous attempt stays in history. External actions may require new decisions.",
+    reconcile: "Needs reconciliation",
+    unknownAction: "Action outcome unknown",
+    checkAction: "Check the external system before sending the action again.",
     reworkPolicy: "Result rework policy",
     reworkLegacy: "Retry the current stage after owner decision",
     reworkUpstream: "Return to authors and repeat dependent checks",
@@ -112,12 +157,16 @@ export const workflowResultMessages = {
       "Only an explicit owner decision returns published authors to work. Prior results stay in history; new checks use fresh results. Attempt limits and external-effect rules remain mandatory.",
     reworkChange:
       "Change the draft rework policy? It affects only a future published version. Saving and publication are separate actions.",
+    reviewSubjectSteps: "Correct the review subject for steps {steps}.",
+    reviewSubjectHelp:
+      "Add the step with a single original PR before merge or deployment as a dependency. Put each PR in its own step if there are several.",
     subjectResult: "Artifact result to review",
     reworkPlan: "Rework plan after approval",
     reworkApprovedPlan: "Approved rework plan",
     reworkDeclinedPlan: "Rework plan was not authorized",
     reworkAuthors: "Return to authors",
-    reworkChecks: "Repeat dependent stages",
+    reworkChecks: "Dependent stages",
+    reworkFirstRun: "First run",
     reworkAttempt: "Attempt {previous} → {next}",
     reworkExhausted: "Attempt budget exhausted",
     reworkBoundary:
@@ -138,6 +187,8 @@ export const workflowResultMessages = {
       BLOCKED: "Result cannot advance the workflow",
     },
     evidenceProfile: "Result verification profile",
+    missingFileSteps:
+      "Select Files and knowledge in the advanced settings for steps that must produce files. Step numbers: {steps}.",
     missingFileAccess:
       "This step requires a file. Select Files and knowledge in the advanced step settings so the employee can create and deliver it. If unavailable, check the employee’s capabilities.",
     evidenceStandard: "Standard",
@@ -160,6 +211,10 @@ export const workflowResultMessages = {
       "Predicates passed in this attempt; current eligibility is shown separately",
     rejected: "Required results not accepted",
     reason: "Stop reason",
+    activityDetails: "See activity for details.",
+    invalidResponse: "Result not accepted. Check the response format.",
+    responseFormat:
+      "The response must contain one JSON object in the format required by this stage, with no surrounding text.",
     healthy: "Health check passed",
     healthUnverified: "Health check not confirmed",
     mode: "Stage progression",
@@ -176,6 +231,10 @@ export const workflowResultMessages = {
     title: "Required results and dependencies",
     key: "Stage key",
     dependencies: "Predecessor stages",
+    checkDependencies: "Check dependencies",
+    independentStage: "No dependencies",
+    afterOne: "After stage {numbers}",
+    afterMany: "After stages {numbers}",
     help: "Stages receive accepted predecessor results. A model response alone does not replace a file, PR or external action receipt.",
     resultKey: "Result key",
     result: "Result {number}",

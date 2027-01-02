@@ -20,7 +20,7 @@ import (
 func (fixture *sshComposeComponentFixture) enableSSHComposeComponentDefinition(t *testing.T) ed25519.PublicKey {
 	t.Helper()
 	definition := fixture.repository.integrationDefinitions["ssh-compose"]
-	if definition.Spec.Readiness != "READY" || definition.Metadata.Version != "1.0.0" {
+	if definition.Spec.Readiness != "READY" || definition.Metadata.Version != "1.1.0" {
 		t.Fatal("shipped SSH consumer is not registered")
 	}
 	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))

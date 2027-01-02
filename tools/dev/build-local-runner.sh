@@ -7,13 +7,14 @@ fail() {
 }
 
 usage() {
-  printf 'Usage: %s --source-root <path> --state-directory <path> --context <context> [--build-only] [--image-profile local|full] [--cache-directory <private-path> --expected-manifest sha256:<digest>]\n' "$0" >&2
+  printf 'Usage: %s --source-root <path> --state-directory <path> --context <context> [--build-only] [--serial-tools] [--image-profile local|full] [--cache-directory <private-path> --expected-manifest sha256:<digest>]\n' "$0" >&2
 }
 
 source_root=""
 state_directory=""
 context=""
 build_only=false
+serial_tools=false
 image_profile=local
 image_profile_supplied=false
 cache_directory=""
@@ -22,6 +23,7 @@ cache_directory_supplied=false
 expected_manifest_supplied=false
 while (($# > 0)); do
   case "$1" in
+    --serial-tools) [[ "$serial_tools" == false ]] || fail 'serial-tools argument is duplicated'; serial_tools=true; shift ;;
     --build-only) [[ "$build_only" == false ]] || fail 'build-only argument is duplicated'; build_only=true; shift ;;
     --source-root) source_root=${2:-}; shift 2 ;;
     --state-directory) state_directory=${2:-}; shift 2 ;;
@@ -50,6 +52,13 @@ case "$image_profile" in
   full) image_target=full-runtime ;;
   *) fail 'image profile is invalid' ;;
 esac
+
+if [[ "$serial_tools" == true ]]; then
+  [[ "$image_profile" == full && "$cache_directory_supplied" == false ]] ||
+    fail 'serial tools require a full build without archive reuse'
+  [[ "$state_directory" != *[,\":]* && "$state_directory" != *$'\n'* && "$state_directory" != *$'\r'* ]] ||
+    fail 'serial tools cache path is invalid'
+fi
 
 [[ "$source_root" == /* && -f "$source_root/services/jobs/agent-runner/Dockerfile" ]] ||
   fail 'source root is invalid'
@@ -117,7 +126,12 @@ if [[ ! -s "$archive" ]]; then
   # BuildKit получает только tracked inputs чистого worktree. Сохраняем mode,
   # входящий в provenance и COPY cache key; metadata Git и private files не входят.
   build_context=$(mktemp -d "$cache_directory/runner-source.XXXXXXXX")
-  trap 'rm -rf -- "$build_context"' EXIT
+  tool_cache=""
+  cleanup_context() {
+    rm -rf -- "$build_context"
+    if [[ -n "$tool_cache" ]]; then rm -rf -- "$tool_cache"; fi
+  }
+  trap cleanup_context EXIT
   git -C "$source_root" ls-files -z -- services/jobs/agent-runner libs/go \
     | python3 -c '
 import pathlib, sys
@@ -136,17 +150,29 @@ sys.stdout.buffer.write(b"".join(entry.encode() + b"\0" for entry in sorted(entr
   # Сам контекст находится внутри private cache0700; metadata его корня тоже
   # сохраняется для COPY checksum. Доступ снаружи закрывает родительский каталог.
   chmod --reference="$source_root" "$build_context"
-  docker buildx build --builder "$builder" \
-    --file "$build_context/services/jobs/agent-runner/Dockerfile" \
-    --target "$image_target" \
-    --label "kodex.dev/runner-image-profile=$image_profile" \
-    --platform linux/amd64 \
-    --provenance=false \
-    --sbom=false \
+  build_args=(--builder "$builder" --file "$build_context/services/jobs/agent-runner/Dockerfile"
+    --label "kodex.dev/runner-image-profile=$image_profile" --platform linux/amd64 --provenance=false --sbom=false)
+  cache_args=()
+  if [[ "$serial_tools" == true ]]; then
+    # Каталоги принадлежат только этой сборке. Промежуточные образы не публикуются.
+    # Явный экспорт сохраняет оба результата даже при сборке мусора в BuildKit.
+    private_directory "$cache_directory"
+    tool_cache=$(mktemp -d "$cache_directory/runner-tools.XXXXXXXX")
+    for stage in toolchain-build platform-cli-build; do
+      target="$tool_cache/$stage"
+      docker buildx build "${build_args[@]}" --target "$stage" \
+        --output type=cacheonly --cache-to "type=local,dest=$target,mode=min" "$build_context"
+      digest=$(jq -er '.manifests | select(length == 1) | .[0].digest' "$target/index.json") ||
+        fail 'runner tools cache manifest is unavailable'
+      [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || fail 'runner tools cache manifest is invalid'
+      cache_args+=(--cache-from "type=local,src=$target,digest=$digest")
+    done
+  fi
+  docker buildx build "${build_args[@]}" "${cache_args[@]}" --target "$image_target" \
     --tag "$tag" \
     --output "type=oci,dest=$next_archive" \
     "$build_context"
-  rm -rf -- "$build_context"
+  cleanup_context
   trap - EXIT
   [[ -s "$next_archive" ]] || fail 'runner OCI archive was not produced'
   mv "$next_archive" "$archive"

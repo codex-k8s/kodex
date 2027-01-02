@@ -19,6 +19,12 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
+	PlatformQueryService_ListAutomationRules_FullMethodName                           = "/controlplane.v1.PlatformQueryService/ListAutomationRules"
+	PlatformQueryService_GetAutomationRule_FullMethodName                             = "/controlplane.v1.PlatformQueryService/GetAutomationRule"
+	PlatformQueryService_ListAutomationRevisions_FullMethodName                       = "/controlplane.v1.PlatformQueryService/ListAutomationRevisions"
+	PlatformQueryService_ListAutomationEvents_FullMethodName                          = "/controlplane.v1.PlatformQueryService/ListAutomationEvents"
+	PlatformQueryService_ListAutomationReceivers_FullMethodName                       = "/controlplane.v1.PlatformQueryService/ListAutomationReceivers"
+	PlatformQueryService_PreviewAutomationRule_FullMethodName                         = "/controlplane.v1.PlatformQueryService/PreviewAutomationRule"
 	PlatformQueryService_ListEmailMailboxConfigurations_FullMethodName                = "/controlplane.v1.PlatformQueryService/ListEmailMailboxConfigurations"
 	PlatformQueryService_GetEmailMailboxConfiguration_FullMethodName                  = "/controlplane.v1.PlatformQueryService/GetEmailMailboxConfiguration"
 	PlatformQueryService_ListEmailMailboxCredentials_FullMethodName                   = "/controlplane.v1.PlatformQueryService/ListEmailMailboxCredentials"
@@ -64,6 +70,7 @@ const (
 	PlatformQueryService_GetChatShare_FullMethodName                                  = "/controlplane.v1.PlatformQueryService/GetChatShare"
 	PlatformQueryService_ListChatPins_FullMethodName                                  = "/controlplane.v1.PlatformQueryService/ListChatPins"
 	PlatformQueryService_ListWorkMessages_FullMethodName                              = "/controlplane.v1.PlatformQueryService/ListWorkMessages"
+	PlatformQueryService_GetRunNodeRetry_FullMethodName                               = "/controlplane.v1.PlatformQueryService/GetRunNodeRetry"
 	PlatformQueryService_GetRun_FullMethodName                                        = "/controlplane.v1.PlatformQueryService/GetRun"
 	PlatformQueryService_GetRunGraph_FullMethodName                                   = "/controlplane.v1.PlatformQueryService/GetRunGraph"
 	PlatformQueryService_ListRunEvents_FullMethodName                                 = "/controlplane.v1.PlatformQueryService/ListRunEvents"
@@ -145,6 +152,12 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type PlatformQueryServiceClient interface {
+	ListAutomationRules(ctx context.Context, in *ListAutomationRulesRequest, opts ...grpc.CallOption) (*ListAutomationRulesResponse, error)
+	GetAutomationRule(ctx context.Context, in *GetAutomationRuleRequest, opts ...grpc.CallOption) (*GetAutomationRuleResponse, error)
+	ListAutomationRevisions(ctx context.Context, in *ListAutomationRevisionsRequest, opts ...grpc.CallOption) (*ListAutomationRevisionsResponse, error)
+	ListAutomationEvents(ctx context.Context, in *ListAutomationEventsRequest, opts ...grpc.CallOption) (*ListAutomationEventsResponse, error)
+	ListAutomationReceivers(ctx context.Context, in *ListAutomationReceiversRequest, opts ...grpc.CallOption) (*ListAutomationReceiversResponse, error)
+	PreviewAutomationRule(ctx context.Context, in *PreviewAutomationRuleRequest, opts ...grpc.CallOption) (*PreviewAutomationRuleResponse, error)
 	ListEmailMailboxConfigurations(ctx context.Context, in *ListEmailMailboxConfigurationsRequest, opts ...grpc.CallOption) (*ListEmailMailboxConfigurationsResponse, error)
 	GetEmailMailboxConfiguration(ctx context.Context, in *GetEmailMailboxConfigurationRequest, opts ...grpc.CallOption) (*GetEmailMailboxConfigurationResponse, error)
 	ListEmailMailboxCredentials(ctx context.Context, in *ListEmailMailboxCredentialsRequest, opts ...grpc.CallOption) (*ListEmailMailboxCredentialsResponse, error)
@@ -193,6 +206,7 @@ type PlatformQueryServiceClient interface {
 	GetChatShare(ctx context.Context, in *GetChatShareRequest, opts ...grpc.CallOption) (*GetChatShareResponse, error)
 	ListChatPins(ctx context.Context, in *ListChatPinsRequest, opts ...grpc.CallOption) (*ListChatPinsResponse, error)
 	ListWorkMessages(ctx context.Context, in *ListWorkMessagesRequest, opts ...grpc.CallOption) (*ListWorkMessagesResponse, error)
+	GetRunNodeRetry(ctx context.Context, in *GetRunNodeRetryRequest, opts ...grpc.CallOption) (*GetRunNodeRetryResponse, error)
 	GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error)
 	GetRunGraph(ctx context.Context, in *GetRunGraphRequest, opts ...grpc.CallOption) (*GetRunGraphResponse, error)
 	ListRunEvents(ctx context.Context, in *ListRunEventsRequest, opts ...grpc.CallOption) (*ListRunEventsResponse, error)
@@ -278,6 +292,66 @@ type platformQueryServiceClient struct {
 
 func NewPlatformQueryServiceClient(cc grpc.ClientConnInterface) PlatformQueryServiceClient {
 	return &platformQueryServiceClient{cc}
+}
+
+func (c *platformQueryServiceClient) ListAutomationRules(ctx context.Context, in *ListAutomationRulesRequest, opts ...grpc.CallOption) (*ListAutomationRulesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAutomationRulesResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_ListAutomationRules_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformQueryServiceClient) GetAutomationRule(ctx context.Context, in *GetAutomationRuleRequest, opts ...grpc.CallOption) (*GetAutomationRuleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetAutomationRuleResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_GetAutomationRule_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformQueryServiceClient) ListAutomationRevisions(ctx context.Context, in *ListAutomationRevisionsRequest, opts ...grpc.CallOption) (*ListAutomationRevisionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAutomationRevisionsResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_ListAutomationRevisions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformQueryServiceClient) ListAutomationEvents(ctx context.Context, in *ListAutomationEventsRequest, opts ...grpc.CallOption) (*ListAutomationEventsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAutomationEventsResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_ListAutomationEvents_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformQueryServiceClient) ListAutomationReceivers(ctx context.Context, in *ListAutomationReceiversRequest, opts ...grpc.CallOption) (*ListAutomationReceiversResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAutomationReceiversResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_ListAutomationReceivers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformQueryServiceClient) PreviewAutomationRule(ctx context.Context, in *PreviewAutomationRuleRequest, opts ...grpc.CallOption) (*PreviewAutomationRuleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PreviewAutomationRuleResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_PreviewAutomationRule_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *platformQueryServiceClient) ListEmailMailboxConfigurations(ctx context.Context, in *ListEmailMailboxConfigurationsRequest, opts ...grpc.CallOption) (*ListEmailMailboxConfigurationsResponse, error) {
@@ -724,6 +798,16 @@ func (c *platformQueryServiceClient) ListWorkMessages(ctx context.Context, in *L
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListWorkMessagesResponse)
 	err := c.cc.Invoke(ctx, PlatformQueryService_ListWorkMessages_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformQueryServiceClient) GetRunNodeRetry(ctx context.Context, in *GetRunNodeRetryRequest, opts ...grpc.CallOption) (*GetRunNodeRetryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetRunNodeRetryResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_GetRunNodeRetry_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1484,6 +1568,12 @@ func (c *platformQueryServiceClient) PreviewRunFileRead(ctx context.Context, in 
 // All implementations must embed UnimplementedPlatformQueryServiceServer
 // for forward compatibility.
 type PlatformQueryServiceServer interface {
+	ListAutomationRules(context.Context, *ListAutomationRulesRequest) (*ListAutomationRulesResponse, error)
+	GetAutomationRule(context.Context, *GetAutomationRuleRequest) (*GetAutomationRuleResponse, error)
+	ListAutomationRevisions(context.Context, *ListAutomationRevisionsRequest) (*ListAutomationRevisionsResponse, error)
+	ListAutomationEvents(context.Context, *ListAutomationEventsRequest) (*ListAutomationEventsResponse, error)
+	ListAutomationReceivers(context.Context, *ListAutomationReceiversRequest) (*ListAutomationReceiversResponse, error)
+	PreviewAutomationRule(context.Context, *PreviewAutomationRuleRequest) (*PreviewAutomationRuleResponse, error)
 	ListEmailMailboxConfigurations(context.Context, *ListEmailMailboxConfigurationsRequest) (*ListEmailMailboxConfigurationsResponse, error)
 	GetEmailMailboxConfiguration(context.Context, *GetEmailMailboxConfigurationRequest) (*GetEmailMailboxConfigurationResponse, error)
 	ListEmailMailboxCredentials(context.Context, *ListEmailMailboxCredentialsRequest) (*ListEmailMailboxCredentialsResponse, error)
@@ -1532,6 +1622,7 @@ type PlatformQueryServiceServer interface {
 	GetChatShare(context.Context, *GetChatShareRequest) (*GetChatShareResponse, error)
 	ListChatPins(context.Context, *ListChatPinsRequest) (*ListChatPinsResponse, error)
 	ListWorkMessages(context.Context, *ListWorkMessagesRequest) (*ListWorkMessagesResponse, error)
+	GetRunNodeRetry(context.Context, *GetRunNodeRetryRequest) (*GetRunNodeRetryResponse, error)
 	GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error)
 	GetRunGraph(context.Context, *GetRunGraphRequest) (*GetRunGraphResponse, error)
 	ListRunEvents(context.Context, *ListRunEventsRequest) (*ListRunEventsResponse, error)
@@ -1619,6 +1710,24 @@ type PlatformQueryServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedPlatformQueryServiceServer struct{}
 
+func (UnimplementedPlatformQueryServiceServer) ListAutomationRules(context.Context, *ListAutomationRulesRequest) (*ListAutomationRulesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListAutomationRules not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) GetAutomationRule(context.Context, *GetAutomationRuleRequest) (*GetAutomationRuleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetAutomationRule not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) ListAutomationRevisions(context.Context, *ListAutomationRevisionsRequest) (*ListAutomationRevisionsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListAutomationRevisions not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) ListAutomationEvents(context.Context, *ListAutomationEventsRequest) (*ListAutomationEventsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListAutomationEvents not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) ListAutomationReceivers(context.Context, *ListAutomationReceiversRequest) (*ListAutomationReceiversResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListAutomationReceivers not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) PreviewAutomationRule(context.Context, *PreviewAutomationRuleRequest) (*PreviewAutomationRuleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PreviewAutomationRule not implemented")
+}
 func (UnimplementedPlatformQueryServiceServer) ListEmailMailboxConfigurations(context.Context, *ListEmailMailboxConfigurationsRequest) (*ListEmailMailboxConfigurationsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListEmailMailboxConfigurations not implemented")
 }
@@ -1753,6 +1862,9 @@ func (UnimplementedPlatformQueryServiceServer) ListChatPins(context.Context, *Li
 }
 func (UnimplementedPlatformQueryServiceServer) ListWorkMessages(context.Context, *ListWorkMessagesRequest) (*ListWorkMessagesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListWorkMessages not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) GetRunNodeRetry(context.Context, *GetRunNodeRetryRequest) (*GetRunNodeRetryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRunNodeRetry not implemented")
 }
 func (UnimplementedPlatformQueryServiceServer) GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRun not implemented")
@@ -1998,6 +2110,114 @@ func RegisterPlatformQueryServiceServer(s grpc.ServiceRegistrar, srv PlatformQue
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&PlatformQueryService_ServiceDesc, srv)
+}
+
+func _PlatformQueryService_ListAutomationRules_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAutomationRulesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).ListAutomationRules(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_ListAutomationRules_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).ListAutomationRules(ctx, req.(*ListAutomationRulesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformQueryService_GetAutomationRule_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetAutomationRuleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).GetAutomationRule(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_GetAutomationRule_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).GetAutomationRule(ctx, req.(*GetAutomationRuleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformQueryService_ListAutomationRevisions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAutomationRevisionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).ListAutomationRevisions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_ListAutomationRevisions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).ListAutomationRevisions(ctx, req.(*ListAutomationRevisionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformQueryService_ListAutomationEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAutomationEventsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).ListAutomationEvents(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_ListAutomationEvents_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).ListAutomationEvents(ctx, req.(*ListAutomationEventsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformQueryService_ListAutomationReceivers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAutomationReceiversRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).ListAutomationReceivers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_ListAutomationReceivers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).ListAutomationReceivers(ctx, req.(*ListAutomationReceiversRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformQueryService_PreviewAutomationRule_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PreviewAutomationRuleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).PreviewAutomationRule(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_PreviewAutomationRule_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).PreviewAutomationRule(ctx, req.(*PreviewAutomationRuleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _PlatformQueryService_ListEmailMailboxConfigurations_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -2806,6 +3026,24 @@ func _PlatformQueryService_ListWorkMessages_Handler(srv interface{}, ctx context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(PlatformQueryServiceServer).ListWorkMessages(ctx, req.(*ListWorkMessagesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformQueryService_GetRunNodeRetry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetRunNodeRetryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).GetRunNodeRetry(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_GetRunNodeRetry_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).GetRunNodeRetry(ctx, req.(*GetRunNodeRetryRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -4168,6 +4406,30 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 	HandlerType: (*PlatformQueryServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
+			MethodName: "ListAutomationRules",
+			Handler:    _PlatformQueryService_ListAutomationRules_Handler,
+		},
+		{
+			MethodName: "GetAutomationRule",
+			Handler:    _PlatformQueryService_GetAutomationRule_Handler,
+		},
+		{
+			MethodName: "ListAutomationRevisions",
+			Handler:    _PlatformQueryService_ListAutomationRevisions_Handler,
+		},
+		{
+			MethodName: "ListAutomationEvents",
+			Handler:    _PlatformQueryService_ListAutomationEvents_Handler,
+		},
+		{
+			MethodName: "ListAutomationReceivers",
+			Handler:    _PlatformQueryService_ListAutomationReceivers_Handler,
+		},
+		{
+			MethodName: "PreviewAutomationRule",
+			Handler:    _PlatformQueryService_PreviewAutomationRule_Handler,
+		},
+		{
 			MethodName: "ListEmailMailboxConfigurations",
 			Handler:    _PlatformQueryService_ListEmailMailboxConfigurations_Handler,
 		},
@@ -4346,6 +4608,10 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListWorkMessages",
 			Handler:    _PlatformQueryService_ListWorkMessages_Handler,
+		},
+		{
+			MethodName: "GetRunNodeRetry",
+			Handler:    _PlatformQueryService_GetRunNodeRetry_Handler,
 		},
 		{
 			MethodName: "GetRun",
@@ -4653,6 +4919,24 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
+	PlatformCommandService_CreateAutomationRule_FullMethodName                       = "/controlplane.v1.PlatformCommandService/CreateAutomationRule"
+	PlatformCommandService_SaveAutomationDraft_FullMethodName                        = "/controlplane.v1.PlatformCommandService/SaveAutomationDraft"
+	PlatformCommandService_PublishAutomationRule_FullMethodName                      = "/controlplane.v1.PlatformCommandService/PublishAutomationRule"
+	PlatformCommandService_RotateAutomationKey_FullMethodName                        = "/controlplane.v1.PlatformCommandService/RotateAutomationKey"
+	PlatformCommandService_PauseAutomationRule_FullMethodName                        = "/controlplane.v1.PlatformCommandService/PauseAutomationRule"
+	PlatformCommandService_ResumeAutomationRule_FullMethodName                       = "/controlplane.v1.PlatformCommandService/ResumeAutomationRule"
+	PlatformCommandService_ArchiveAutomationRule_FullMethodName                      = "/controlplane.v1.PlatformCommandService/ArchiveAutomationRule"
+	PlatformCommandService_RestoreAutomationRule_FullMethodName                      = "/controlplane.v1.PlatformCommandService/RestoreAutomationRule"
+	PlatformCommandService_CreateAutomationReceiver_FullMethodName                   = "/controlplane.v1.PlatformCommandService/CreateAutomationReceiver"
+	PlatformCommandService_UpdateAutomationReceiver_FullMethodName                   = "/controlplane.v1.PlatformCommandService/UpdateAutomationReceiver"
+	PlatformCommandService_SetAutomationReceiverEnabled_FullMethodName               = "/controlplane.v1.PlatformCommandService/SetAutomationReceiverEnabled"
+	PlatformCommandService_TestAutomationReceiver_FullMethodName                     = "/controlplane.v1.PlatformCommandService/TestAutomationReceiver"
+	PlatformCommandService_RetryAutomationAction_FullMethodName                      = "/controlplane.v1.PlatformCommandService/RetryAutomationAction"
+	PlatformCommandService_CancelAutomationEvent_FullMethodName                      = "/controlplane.v1.PlatformCommandService/CancelAutomationEvent"
+	PlatformCommandService_ReprocessAutomationEvent_FullMethodName                   = "/controlplane.v1.PlatformCommandService/ReprocessAutomationEvent"
+	PlatformCommandService_SaveScheduleDraft_FullMethodName                          = "/controlplane.v1.PlatformCommandService/SaveScheduleDraft"
+	PlatformCommandService_PublishScheduleDraft_FullMethodName                       = "/controlplane.v1.PlatformCommandService/PublishScheduleDraft"
+	PlatformCommandService_RestoreSchedule_FullMethodName                            = "/controlplane.v1.PlatformCommandService/RestoreSchedule"
 	PlatformCommandService_CreateChatRoom_FullMethodName                             = "/controlplane.v1.PlatformCommandService/CreateChatRoom"
 	PlatformCommandService_ReplaceChatRoomMembers_FullMethodName                     = "/controlplane.v1.PlatformCommandService/ReplaceChatRoomMembers"
 	PlatformCommandService_SendChatRoomMessage_FullMethodName                        = "/controlplane.v1.PlatformCommandService/SendChatRoomMessage"
@@ -4748,6 +5032,7 @@ const (
 	PlatformCommandService_LaunchRun_FullMethodName                                  = "/controlplane.v1.PlatformCommandService/LaunchRun"
 	PlatformCommandService_AddSessionTurn_FullMethodName                             = "/controlplane.v1.PlatformCommandService/AddSessionTurn"
 	PlatformCommandService_CancelRun_FullMethodName                                  = "/controlplane.v1.PlatformCommandService/CancelRun"
+	PlatformCommandService_RetryRunNode_FullMethodName                               = "/controlplane.v1.PlatformCommandService/RetryRunNode"
 	PlatformCommandService_RetryRun_FullMethodName                                   = "/controlplane.v1.PlatformCommandService/RetryRun"
 	PlatformCommandService_ResolveOwnerGate_FullMethodName                           = "/controlplane.v1.PlatformCommandService/ResolveOwnerGate"
 	PlatformCommandService_RevokeIntegrationApprovalConsent_FullMethodName           = "/controlplane.v1.PlatformCommandService/RevokeIntegrationApprovalConsent"
@@ -4864,6 +5149,24 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type PlatformCommandServiceClient interface {
+	CreateAutomationRule(ctx context.Context, in *CreateAutomationRuleRequest, opts ...grpc.CallOption) (*CreateAutomationRuleResponse, error)
+	SaveAutomationDraft(ctx context.Context, in *SaveAutomationDraftRequest, opts ...grpc.CallOption) (*SaveAutomationDraftResponse, error)
+	PublishAutomationRule(ctx context.Context, in *PublishAutomationRuleRequest, opts ...grpc.CallOption) (*PublishAutomationRuleResponse, error)
+	RotateAutomationKey(ctx context.Context, in *RotateAutomationKeyRequest, opts ...grpc.CallOption) (*RotateAutomationKeyResponse, error)
+	PauseAutomationRule(ctx context.Context, in *PauseAutomationRuleRequest, opts ...grpc.CallOption) (*PauseAutomationRuleResponse, error)
+	ResumeAutomationRule(ctx context.Context, in *ResumeAutomationRuleRequest, opts ...grpc.CallOption) (*ResumeAutomationRuleResponse, error)
+	ArchiveAutomationRule(ctx context.Context, in *ArchiveAutomationRuleRequest, opts ...grpc.CallOption) (*ArchiveAutomationRuleResponse, error)
+	RestoreAutomationRule(ctx context.Context, in *RestoreAutomationRuleRequest, opts ...grpc.CallOption) (*RestoreAutomationRuleResponse, error)
+	CreateAutomationReceiver(ctx context.Context, in *CreateAutomationReceiverRequest, opts ...grpc.CallOption) (*CreateAutomationReceiverResponse, error)
+	UpdateAutomationReceiver(ctx context.Context, in *UpdateAutomationReceiverRequest, opts ...grpc.CallOption) (*UpdateAutomationReceiverResponse, error)
+	SetAutomationReceiverEnabled(ctx context.Context, in *SetAutomationReceiverEnabledRequest, opts ...grpc.CallOption) (*SetAutomationReceiverEnabledResponse, error)
+	TestAutomationReceiver(ctx context.Context, in *TestAutomationReceiverRequest, opts ...grpc.CallOption) (*TestAutomationReceiverResponse, error)
+	RetryAutomationAction(ctx context.Context, in *RetryAutomationActionRequest, opts ...grpc.CallOption) (*RetryAutomationActionResponse, error)
+	CancelAutomationEvent(ctx context.Context, in *CancelAutomationEventRequest, opts ...grpc.CallOption) (*CancelAutomationEventResponse, error)
+	ReprocessAutomationEvent(ctx context.Context, in *ReprocessAutomationEventRequest, opts ...grpc.CallOption) (*ReprocessAutomationEventResponse, error)
+	SaveScheduleDraft(ctx context.Context, in *SaveScheduleDraftRequest, opts ...grpc.CallOption) (*SaveScheduleDraftResponse, error)
+	PublishScheduleDraft(ctx context.Context, in *PublishScheduleDraftRequest, opts ...grpc.CallOption) (*PublishScheduleDraftResponse, error)
+	RestoreSchedule(ctx context.Context, in *RestoreScheduleRequest, opts ...grpc.CallOption) (*RestoreScheduleResponse, error)
 	CreateChatRoom(ctx context.Context, in *CreateChatRoomRequest, opts ...grpc.CallOption) (*CreateChatRoomResponse, error)
 	ReplaceChatRoomMembers(ctx context.Context, in *ReplaceChatRoomMembersRequest, opts ...grpc.CallOption) (*ReplaceChatRoomMembersResponse, error)
 	SendChatRoomMessage(ctx context.Context, in *SendChatRoomMessageRequest, opts ...grpc.CallOption) (*SendChatRoomMessageResponse, error)
@@ -4963,6 +5266,7 @@ type PlatformCommandServiceClient interface {
 	LaunchRun(ctx context.Context, in *LaunchRunRequest, opts ...grpc.CallOption) (*LaunchRunResponse, error)
 	AddSessionTurn(ctx context.Context, in *AddSessionTurnRequest, opts ...grpc.CallOption) (*AddSessionTurnResponse, error)
 	CancelRun(ctx context.Context, in *CancelRunRequest, opts ...grpc.CallOption) (*CancelRunResponse, error)
+	RetryRunNode(ctx context.Context, in *RetryRunNodeRequest, opts ...grpc.CallOption) (*RetryRunNodeResponse, error)
 	RetryRun(ctx context.Context, in *RetryRunRequest, opts ...grpc.CallOption) (*RetryRunResponse, error)
 	ResolveOwnerGate(ctx context.Context, in *ResolveOwnerGateRequest, opts ...grpc.CallOption) (*ResolveOwnerGateResponse, error)
 	RevokeIntegrationApprovalConsent(ctx context.Context, in *RevokeIntegrationApprovalConsentRequest, opts ...grpc.CallOption) (*RevokeIntegrationApprovalConsentResponse, error)
@@ -5084,6 +5388,186 @@ type platformCommandServiceClient struct {
 
 func NewPlatformCommandServiceClient(cc grpc.ClientConnInterface) PlatformCommandServiceClient {
 	return &platformCommandServiceClient{cc}
+}
+
+func (c *platformCommandServiceClient) CreateAutomationRule(ctx context.Context, in *CreateAutomationRuleRequest, opts ...grpc.CallOption) (*CreateAutomationRuleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateAutomationRuleResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_CreateAutomationRule_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) SaveAutomationDraft(ctx context.Context, in *SaveAutomationDraftRequest, opts ...grpc.CallOption) (*SaveAutomationDraftResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SaveAutomationDraftResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_SaveAutomationDraft_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) PublishAutomationRule(ctx context.Context, in *PublishAutomationRuleRequest, opts ...grpc.CallOption) (*PublishAutomationRuleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublishAutomationRuleResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_PublishAutomationRule_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) RotateAutomationKey(ctx context.Context, in *RotateAutomationKeyRequest, opts ...grpc.CallOption) (*RotateAutomationKeyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RotateAutomationKeyResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_RotateAutomationKey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) PauseAutomationRule(ctx context.Context, in *PauseAutomationRuleRequest, opts ...grpc.CallOption) (*PauseAutomationRuleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PauseAutomationRuleResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_PauseAutomationRule_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) ResumeAutomationRule(ctx context.Context, in *ResumeAutomationRuleRequest, opts ...grpc.CallOption) (*ResumeAutomationRuleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResumeAutomationRuleResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_ResumeAutomationRule_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) ArchiveAutomationRule(ctx context.Context, in *ArchiveAutomationRuleRequest, opts ...grpc.CallOption) (*ArchiveAutomationRuleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ArchiveAutomationRuleResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_ArchiveAutomationRule_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) RestoreAutomationRule(ctx context.Context, in *RestoreAutomationRuleRequest, opts ...grpc.CallOption) (*RestoreAutomationRuleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RestoreAutomationRuleResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_RestoreAutomationRule_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) CreateAutomationReceiver(ctx context.Context, in *CreateAutomationReceiverRequest, opts ...grpc.CallOption) (*CreateAutomationReceiverResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateAutomationReceiverResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_CreateAutomationReceiver_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) UpdateAutomationReceiver(ctx context.Context, in *UpdateAutomationReceiverRequest, opts ...grpc.CallOption) (*UpdateAutomationReceiverResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateAutomationReceiverResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_UpdateAutomationReceiver_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) SetAutomationReceiverEnabled(ctx context.Context, in *SetAutomationReceiverEnabledRequest, opts ...grpc.CallOption) (*SetAutomationReceiverEnabledResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetAutomationReceiverEnabledResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_SetAutomationReceiverEnabled_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) TestAutomationReceiver(ctx context.Context, in *TestAutomationReceiverRequest, opts ...grpc.CallOption) (*TestAutomationReceiverResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TestAutomationReceiverResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_TestAutomationReceiver_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) RetryAutomationAction(ctx context.Context, in *RetryAutomationActionRequest, opts ...grpc.CallOption) (*RetryAutomationActionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RetryAutomationActionResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_RetryAutomationAction_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) CancelAutomationEvent(ctx context.Context, in *CancelAutomationEventRequest, opts ...grpc.CallOption) (*CancelAutomationEventResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelAutomationEventResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_CancelAutomationEvent_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) ReprocessAutomationEvent(ctx context.Context, in *ReprocessAutomationEventRequest, opts ...grpc.CallOption) (*ReprocessAutomationEventResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReprocessAutomationEventResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_ReprocessAutomationEvent_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) SaveScheduleDraft(ctx context.Context, in *SaveScheduleDraftRequest, opts ...grpc.CallOption) (*SaveScheduleDraftResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SaveScheduleDraftResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_SaveScheduleDraft_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) PublishScheduleDraft(ctx context.Context, in *PublishScheduleDraftRequest, opts ...grpc.CallOption) (*PublishScheduleDraftResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublishScheduleDraftResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_PublishScheduleDraft_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) RestoreSchedule(ctx context.Context, in *RestoreScheduleRequest, opts ...grpc.CallOption) (*RestoreScheduleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RestoreScheduleResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_RestoreSchedule_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *platformCommandServiceClient) CreateChatRoom(ctx context.Context, in *CreateChatRoomRequest, opts ...grpc.CallOption) (*CreateChatRoomResponse, error) {
@@ -6030,6 +6514,16 @@ func (c *platformCommandServiceClient) CancelRun(ctx context.Context, in *Cancel
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CancelRunResponse)
 	err := c.cc.Invoke(ctx, PlatformCommandService_CancelRun_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) RetryRunNode(ctx context.Context, in *RetryRunNodeRequest, opts ...grpc.CallOption) (*RetryRunNodeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RetryRunNodeResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_RetryRunNode_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -7167,6 +7661,24 @@ func (c *platformCommandServiceClient) SetArtifactScanning(ctx context.Context, 
 // All implementations must embed UnimplementedPlatformCommandServiceServer
 // for forward compatibility.
 type PlatformCommandServiceServer interface {
+	CreateAutomationRule(context.Context, *CreateAutomationRuleRequest) (*CreateAutomationRuleResponse, error)
+	SaveAutomationDraft(context.Context, *SaveAutomationDraftRequest) (*SaveAutomationDraftResponse, error)
+	PublishAutomationRule(context.Context, *PublishAutomationRuleRequest) (*PublishAutomationRuleResponse, error)
+	RotateAutomationKey(context.Context, *RotateAutomationKeyRequest) (*RotateAutomationKeyResponse, error)
+	PauseAutomationRule(context.Context, *PauseAutomationRuleRequest) (*PauseAutomationRuleResponse, error)
+	ResumeAutomationRule(context.Context, *ResumeAutomationRuleRequest) (*ResumeAutomationRuleResponse, error)
+	ArchiveAutomationRule(context.Context, *ArchiveAutomationRuleRequest) (*ArchiveAutomationRuleResponse, error)
+	RestoreAutomationRule(context.Context, *RestoreAutomationRuleRequest) (*RestoreAutomationRuleResponse, error)
+	CreateAutomationReceiver(context.Context, *CreateAutomationReceiverRequest) (*CreateAutomationReceiverResponse, error)
+	UpdateAutomationReceiver(context.Context, *UpdateAutomationReceiverRequest) (*UpdateAutomationReceiverResponse, error)
+	SetAutomationReceiverEnabled(context.Context, *SetAutomationReceiverEnabledRequest) (*SetAutomationReceiverEnabledResponse, error)
+	TestAutomationReceiver(context.Context, *TestAutomationReceiverRequest) (*TestAutomationReceiverResponse, error)
+	RetryAutomationAction(context.Context, *RetryAutomationActionRequest) (*RetryAutomationActionResponse, error)
+	CancelAutomationEvent(context.Context, *CancelAutomationEventRequest) (*CancelAutomationEventResponse, error)
+	ReprocessAutomationEvent(context.Context, *ReprocessAutomationEventRequest) (*ReprocessAutomationEventResponse, error)
+	SaveScheduleDraft(context.Context, *SaveScheduleDraftRequest) (*SaveScheduleDraftResponse, error)
+	PublishScheduleDraft(context.Context, *PublishScheduleDraftRequest) (*PublishScheduleDraftResponse, error)
+	RestoreSchedule(context.Context, *RestoreScheduleRequest) (*RestoreScheduleResponse, error)
 	CreateChatRoom(context.Context, *CreateChatRoomRequest) (*CreateChatRoomResponse, error)
 	ReplaceChatRoomMembers(context.Context, *ReplaceChatRoomMembersRequest) (*ReplaceChatRoomMembersResponse, error)
 	SendChatRoomMessage(context.Context, *SendChatRoomMessageRequest) (*SendChatRoomMessageResponse, error)
@@ -7266,6 +7778,7 @@ type PlatformCommandServiceServer interface {
 	LaunchRun(context.Context, *LaunchRunRequest) (*LaunchRunResponse, error)
 	AddSessionTurn(context.Context, *AddSessionTurnRequest) (*AddSessionTurnResponse, error)
 	CancelRun(context.Context, *CancelRunRequest) (*CancelRunResponse, error)
+	RetryRunNode(context.Context, *RetryRunNodeRequest) (*RetryRunNodeResponse, error)
 	RetryRun(context.Context, *RetryRunRequest) (*RetryRunResponse, error)
 	ResolveOwnerGate(context.Context, *ResolveOwnerGateRequest) (*ResolveOwnerGateResponse, error)
 	RevokeIntegrationApprovalConsent(context.Context, *RevokeIntegrationApprovalConsentRequest) (*RevokeIntegrationApprovalConsentResponse, error)
@@ -7389,6 +7902,60 @@ type PlatformCommandServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedPlatformCommandServiceServer struct{}
 
+func (UnimplementedPlatformCommandServiceServer) CreateAutomationRule(context.Context, *CreateAutomationRuleRequest) (*CreateAutomationRuleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateAutomationRule not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) SaveAutomationDraft(context.Context, *SaveAutomationDraftRequest) (*SaveAutomationDraftResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SaveAutomationDraft not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) PublishAutomationRule(context.Context, *PublishAutomationRuleRequest) (*PublishAutomationRuleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishAutomationRule not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) RotateAutomationKey(context.Context, *RotateAutomationKeyRequest) (*RotateAutomationKeyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RotateAutomationKey not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) PauseAutomationRule(context.Context, *PauseAutomationRuleRequest) (*PauseAutomationRuleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PauseAutomationRule not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) ResumeAutomationRule(context.Context, *ResumeAutomationRuleRequest) (*ResumeAutomationRuleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResumeAutomationRule not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) ArchiveAutomationRule(context.Context, *ArchiveAutomationRuleRequest) (*ArchiveAutomationRuleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ArchiveAutomationRule not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) RestoreAutomationRule(context.Context, *RestoreAutomationRuleRequest) (*RestoreAutomationRuleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RestoreAutomationRule not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) CreateAutomationReceiver(context.Context, *CreateAutomationReceiverRequest) (*CreateAutomationReceiverResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateAutomationReceiver not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) UpdateAutomationReceiver(context.Context, *UpdateAutomationReceiverRequest) (*UpdateAutomationReceiverResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateAutomationReceiver not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) SetAutomationReceiverEnabled(context.Context, *SetAutomationReceiverEnabledRequest) (*SetAutomationReceiverEnabledResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetAutomationReceiverEnabled not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) TestAutomationReceiver(context.Context, *TestAutomationReceiverRequest) (*TestAutomationReceiverResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method TestAutomationReceiver not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) RetryAutomationAction(context.Context, *RetryAutomationActionRequest) (*RetryAutomationActionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetryAutomationAction not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) CancelAutomationEvent(context.Context, *CancelAutomationEventRequest) (*CancelAutomationEventResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelAutomationEvent not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) ReprocessAutomationEvent(context.Context, *ReprocessAutomationEventRequest) (*ReprocessAutomationEventResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReprocessAutomationEvent not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) SaveScheduleDraft(context.Context, *SaveScheduleDraftRequest) (*SaveScheduleDraftResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SaveScheduleDraft not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) PublishScheduleDraft(context.Context, *PublishScheduleDraftRequest) (*PublishScheduleDraftResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishScheduleDraft not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) RestoreSchedule(context.Context, *RestoreScheduleRequest) (*RestoreScheduleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RestoreSchedule not implemented")
+}
 func (UnimplementedPlatformCommandServiceServer) CreateChatRoom(context.Context, *CreateChatRoomRequest) (*CreateChatRoomResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateChatRoom not implemented")
 }
@@ -7673,6 +8240,9 @@ func (UnimplementedPlatformCommandServiceServer) AddSessionTurn(context.Context,
 }
 func (UnimplementedPlatformCommandServiceServer) CancelRun(context.Context, *CancelRunRequest) (*CancelRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CancelRun not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) RetryRunNode(context.Context, *RetryRunNodeRequest) (*RetryRunNodeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetryRunNode not implemented")
 }
 func (UnimplementedPlatformCommandServiceServer) RetryRun(context.Context, *RetryRunRequest) (*RetryRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RetryRun not implemented")
@@ -8024,6 +8594,330 @@ func RegisterPlatformCommandServiceServer(s grpc.ServiceRegistrar, srv PlatformC
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&PlatformCommandService_ServiceDesc, srv)
+}
+
+func _PlatformCommandService_CreateAutomationRule_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateAutomationRuleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).CreateAutomationRule(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_CreateAutomationRule_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).CreateAutomationRule(ctx, req.(*CreateAutomationRuleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_SaveAutomationDraft_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SaveAutomationDraftRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).SaveAutomationDraft(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_SaveAutomationDraft_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).SaveAutomationDraft(ctx, req.(*SaveAutomationDraftRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_PublishAutomationRule_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishAutomationRuleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).PublishAutomationRule(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_PublishAutomationRule_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).PublishAutomationRule(ctx, req.(*PublishAutomationRuleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_RotateAutomationKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RotateAutomationKeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).RotateAutomationKey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_RotateAutomationKey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).RotateAutomationKey(ctx, req.(*RotateAutomationKeyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_PauseAutomationRule_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PauseAutomationRuleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).PauseAutomationRule(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_PauseAutomationRule_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).PauseAutomationRule(ctx, req.(*PauseAutomationRuleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_ResumeAutomationRule_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResumeAutomationRuleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).ResumeAutomationRule(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_ResumeAutomationRule_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).ResumeAutomationRule(ctx, req.(*ResumeAutomationRuleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_ArchiveAutomationRule_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ArchiveAutomationRuleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).ArchiveAutomationRule(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_ArchiveAutomationRule_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).ArchiveAutomationRule(ctx, req.(*ArchiveAutomationRuleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_RestoreAutomationRule_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RestoreAutomationRuleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).RestoreAutomationRule(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_RestoreAutomationRule_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).RestoreAutomationRule(ctx, req.(*RestoreAutomationRuleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_CreateAutomationReceiver_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateAutomationReceiverRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).CreateAutomationReceiver(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_CreateAutomationReceiver_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).CreateAutomationReceiver(ctx, req.(*CreateAutomationReceiverRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_UpdateAutomationReceiver_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateAutomationReceiverRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).UpdateAutomationReceiver(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_UpdateAutomationReceiver_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).UpdateAutomationReceiver(ctx, req.(*UpdateAutomationReceiverRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_SetAutomationReceiverEnabled_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetAutomationReceiverEnabledRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).SetAutomationReceiverEnabled(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_SetAutomationReceiverEnabled_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).SetAutomationReceiverEnabled(ctx, req.(*SetAutomationReceiverEnabledRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_TestAutomationReceiver_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TestAutomationReceiverRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).TestAutomationReceiver(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_TestAutomationReceiver_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).TestAutomationReceiver(ctx, req.(*TestAutomationReceiverRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_RetryAutomationAction_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RetryAutomationActionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).RetryAutomationAction(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_RetryAutomationAction_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).RetryAutomationAction(ctx, req.(*RetryAutomationActionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_CancelAutomationEvent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelAutomationEventRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).CancelAutomationEvent(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_CancelAutomationEvent_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).CancelAutomationEvent(ctx, req.(*CancelAutomationEventRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_ReprocessAutomationEvent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReprocessAutomationEventRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).ReprocessAutomationEvent(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_ReprocessAutomationEvent_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).ReprocessAutomationEvent(ctx, req.(*ReprocessAutomationEventRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_SaveScheduleDraft_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SaveScheduleDraftRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).SaveScheduleDraft(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_SaveScheduleDraft_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).SaveScheduleDraft(ctx, req.(*SaveScheduleDraftRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_PublishScheduleDraft_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishScheduleDraftRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).PublishScheduleDraft(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_PublishScheduleDraft_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).PublishScheduleDraft(ctx, req.(*PublishScheduleDraftRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_RestoreSchedule_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RestoreScheduleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).RestoreSchedule(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_RestoreSchedule_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).RestoreSchedule(ctx, req.(*RestoreScheduleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _PlatformCommandService_CreateChatRoom_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -9732,6 +10626,24 @@ func _PlatformCommandService_CancelRun_Handler(srv interface{}, ctx context.Cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(PlatformCommandServiceServer).CancelRun(ctx, req.(*CancelRunRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_RetryRunNode_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RetryRunNodeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).RetryRunNode(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_RetryRunNode_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).RetryRunNode(ctx, req.(*RetryRunNodeRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -11677,6 +12589,78 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 	HandlerType: (*PlatformCommandServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
+			MethodName: "CreateAutomationRule",
+			Handler:    _PlatformCommandService_CreateAutomationRule_Handler,
+		},
+		{
+			MethodName: "SaveAutomationDraft",
+			Handler:    _PlatformCommandService_SaveAutomationDraft_Handler,
+		},
+		{
+			MethodName: "PublishAutomationRule",
+			Handler:    _PlatformCommandService_PublishAutomationRule_Handler,
+		},
+		{
+			MethodName: "RotateAutomationKey",
+			Handler:    _PlatformCommandService_RotateAutomationKey_Handler,
+		},
+		{
+			MethodName: "PauseAutomationRule",
+			Handler:    _PlatformCommandService_PauseAutomationRule_Handler,
+		},
+		{
+			MethodName: "ResumeAutomationRule",
+			Handler:    _PlatformCommandService_ResumeAutomationRule_Handler,
+		},
+		{
+			MethodName: "ArchiveAutomationRule",
+			Handler:    _PlatformCommandService_ArchiveAutomationRule_Handler,
+		},
+		{
+			MethodName: "RestoreAutomationRule",
+			Handler:    _PlatformCommandService_RestoreAutomationRule_Handler,
+		},
+		{
+			MethodName: "CreateAutomationReceiver",
+			Handler:    _PlatformCommandService_CreateAutomationReceiver_Handler,
+		},
+		{
+			MethodName: "UpdateAutomationReceiver",
+			Handler:    _PlatformCommandService_UpdateAutomationReceiver_Handler,
+		},
+		{
+			MethodName: "SetAutomationReceiverEnabled",
+			Handler:    _PlatformCommandService_SetAutomationReceiverEnabled_Handler,
+		},
+		{
+			MethodName: "TestAutomationReceiver",
+			Handler:    _PlatformCommandService_TestAutomationReceiver_Handler,
+		},
+		{
+			MethodName: "RetryAutomationAction",
+			Handler:    _PlatformCommandService_RetryAutomationAction_Handler,
+		},
+		{
+			MethodName: "CancelAutomationEvent",
+			Handler:    _PlatformCommandService_CancelAutomationEvent_Handler,
+		},
+		{
+			MethodName: "ReprocessAutomationEvent",
+			Handler:    _PlatformCommandService_ReprocessAutomationEvent_Handler,
+		},
+		{
+			MethodName: "SaveScheduleDraft",
+			Handler:    _PlatformCommandService_SaveScheduleDraft_Handler,
+		},
+		{
+			MethodName: "PublishScheduleDraft",
+			Handler:    _PlatformCommandService_PublishScheduleDraft_Handler,
+		},
+		{
+			MethodName: "RestoreSchedule",
+			Handler:    _PlatformCommandService_RestoreSchedule_Handler,
+		},
+		{
 			MethodName: "CreateChatRoom",
 			Handler:    _PlatformCommandService_CreateChatRoom_Handler,
 		},
@@ -12055,6 +13039,10 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CancelRun",
 			Handler:    _PlatformCommandService_CancelRun_Handler,
+		},
+		{
+			MethodName: "RetryRunNode",
+			Handler:    _PlatformCommandService_RetryRunNode_Handler,
 		},
 		{
 			MethodName: "RetryRun",
@@ -14783,6 +15771,10 @@ const (
 	RuntimeWorkService_ClaimIntegrationConnectionTests_FullMethodName                 = "/controlplane.v1.RuntimeWorkService/ClaimIntegrationConnectionTests"
 	RuntimeWorkService_GetIntegrationConnectionDefinitionConfiguration_FullMethodName = "/controlplane.v1.RuntimeWorkService/GetIntegrationConnectionDefinitionConfiguration"
 	RuntimeWorkService_CompleteIntegrationConnectionTest_FullMethodName               = "/controlplane.v1.RuntimeWorkService/CompleteIntegrationConnectionTest"
+	RuntimeWorkService_StageWorkspaceGitPush_FullMethodName                           = "/controlplane.v1.RuntimeWorkService/StageWorkspaceGitPush"
+	RuntimeWorkService_ReadWorkspaceGitPush_FullMethodName                            = "/controlplane.v1.RuntimeWorkService/ReadWorkspaceGitPush"
+	RuntimeWorkService_StageWorkspaceGitFetch_FullMethodName                          = "/controlplane.v1.RuntimeWorkService/StageWorkspaceGitFetch"
+	RuntimeWorkService_ReadWorkspaceGitFetch_FullMethodName                           = "/controlplane.v1.RuntimeWorkService/ReadWorkspaceGitFetch"
 	RuntimeWorkService_ResolveIntegrationInvocation_FullMethodName                    = "/controlplane.v1.RuntimeWorkService/ResolveIntegrationInvocation"
 	RuntimeWorkService_ClaimIntegrationInvocations_FullMethodName                     = "/controlplane.v1.RuntimeWorkService/ClaimIntegrationInvocations"
 	RuntimeWorkService_ClaimSSHComposeInvocations_FullMethodName                      = "/controlplane.v1.RuntimeWorkService/ClaimSSHComposeInvocations"
@@ -14849,6 +15841,12 @@ type RuntimeWorkServiceClient interface {
 	// payload consumer и разрешает её по opaque Connection ref внутри tenant.
 	GetIntegrationConnectionDefinitionConfiguration(ctx context.Context, in *GetIntegrationConnectionDefinitionConfigurationRequest, opts ...grpc.CallOption) (*GetIntegrationConnectionDefinitionConfigurationResponse, error)
 	CompleteIntegrationConnectionTest(ctx context.Context, in *CompleteIntegrationConnectionTestRequest, opts ...grpc.CallOption) (*CompleteIntegrationConnectionTestResponse, error)
+	// Части пакетов Git передаются только владельцу. Полномочия каждого
+	// направления различаются и не следуют из владения ссылкой на пакет.
+	StageWorkspaceGitPush(ctx context.Context, in *StageWorkspaceGitPushRequest, opts ...grpc.CallOption) (*StageWorkspaceGitPushResponse, error)
+	ReadWorkspaceGitPush(ctx context.Context, in *ReadWorkspaceGitPushRequest, opts ...grpc.CallOption) (*ReadWorkspaceGitPushResponse, error)
+	StageWorkspaceGitFetch(ctx context.Context, in *StageWorkspaceGitFetchRequest, opts ...grpc.CallOption) (*StageWorkspaceGitFetchResponse, error)
+	ReadWorkspaceGitFetch(ctx context.Context, in *ReadWorkspaceGitFetchRequest, opts ...grpc.CallOption) (*ReadWorkspaceGitFetchResponse, error)
 	ResolveIntegrationInvocation(ctx context.Context, in *ResolveIntegrationInvocationRequest, opts ...grpc.CallOption) (*ResolveIntegrationInvocationResponse, error)
 	ClaimIntegrationInvocations(ctx context.Context, in *ClaimIntegrationInvocationsRequest, opts ...grpc.CallOption) (*ClaimIntegrationInvocationsResponse, error)
 	// Отдельная очередь сохраняет короткий бюджет остальных adapters.
@@ -15269,6 +16267,46 @@ func (c *runtimeWorkServiceClient) CompleteIntegrationConnectionTest(ctx context
 	return out, nil
 }
 
+func (c *runtimeWorkServiceClient) StageWorkspaceGitPush(ctx context.Context, in *StageWorkspaceGitPushRequest, opts ...grpc.CallOption) (*StageWorkspaceGitPushResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StageWorkspaceGitPushResponse)
+	err := c.cc.Invoke(ctx, RuntimeWorkService_StageWorkspaceGitPush_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeWorkServiceClient) ReadWorkspaceGitPush(ctx context.Context, in *ReadWorkspaceGitPushRequest, opts ...grpc.CallOption) (*ReadWorkspaceGitPushResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadWorkspaceGitPushResponse)
+	err := c.cc.Invoke(ctx, RuntimeWorkService_ReadWorkspaceGitPush_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeWorkServiceClient) StageWorkspaceGitFetch(ctx context.Context, in *StageWorkspaceGitFetchRequest, opts ...grpc.CallOption) (*StageWorkspaceGitFetchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StageWorkspaceGitFetchResponse)
+	err := c.cc.Invoke(ctx, RuntimeWorkService_StageWorkspaceGitFetch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeWorkServiceClient) ReadWorkspaceGitFetch(ctx context.Context, in *ReadWorkspaceGitFetchRequest, opts ...grpc.CallOption) (*ReadWorkspaceGitFetchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadWorkspaceGitFetchResponse)
+	err := c.cc.Invoke(ctx, RuntimeWorkService_ReadWorkspaceGitFetch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *runtimeWorkServiceClient) ResolveIntegrationInvocation(ctx context.Context, in *ResolveIntegrationInvocationRequest, opts ...grpc.CallOption) (*ResolveIntegrationInvocationResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ResolveIntegrationInvocationResponse)
@@ -15387,6 +16425,12 @@ type RuntimeWorkServiceServer interface {
 	// payload consumer и разрешает её по opaque Connection ref внутри tenant.
 	GetIntegrationConnectionDefinitionConfiguration(context.Context, *GetIntegrationConnectionDefinitionConfigurationRequest) (*GetIntegrationConnectionDefinitionConfigurationResponse, error)
 	CompleteIntegrationConnectionTest(context.Context, *CompleteIntegrationConnectionTestRequest) (*CompleteIntegrationConnectionTestResponse, error)
+	// Части пакетов Git передаются только владельцу. Полномочия каждого
+	// направления различаются и не следуют из владения ссылкой на пакет.
+	StageWorkspaceGitPush(context.Context, *StageWorkspaceGitPushRequest) (*StageWorkspaceGitPushResponse, error)
+	ReadWorkspaceGitPush(context.Context, *ReadWorkspaceGitPushRequest) (*ReadWorkspaceGitPushResponse, error)
+	StageWorkspaceGitFetch(context.Context, *StageWorkspaceGitFetchRequest) (*StageWorkspaceGitFetchResponse, error)
+	ReadWorkspaceGitFetch(context.Context, *ReadWorkspaceGitFetchRequest) (*ReadWorkspaceGitFetchResponse, error)
 	ResolveIntegrationInvocation(context.Context, *ResolveIntegrationInvocationRequest) (*ResolveIntegrationInvocationResponse, error)
 	ClaimIntegrationInvocations(context.Context, *ClaimIntegrationInvocationsRequest) (*ClaimIntegrationInvocationsResponse, error)
 	// Отдельная очередь сохраняет короткий бюджет остальных adapters.
@@ -15521,6 +16565,18 @@ func (UnimplementedRuntimeWorkServiceServer) GetIntegrationConnectionDefinitionC
 }
 func (UnimplementedRuntimeWorkServiceServer) CompleteIntegrationConnectionTest(context.Context, *CompleteIntegrationConnectionTestRequest) (*CompleteIntegrationConnectionTestResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CompleteIntegrationConnectionTest not implemented")
+}
+func (UnimplementedRuntimeWorkServiceServer) StageWorkspaceGitPush(context.Context, *StageWorkspaceGitPushRequest) (*StageWorkspaceGitPushResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StageWorkspaceGitPush not implemented")
+}
+func (UnimplementedRuntimeWorkServiceServer) ReadWorkspaceGitPush(context.Context, *ReadWorkspaceGitPushRequest) (*ReadWorkspaceGitPushResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReadWorkspaceGitPush not implemented")
+}
+func (UnimplementedRuntimeWorkServiceServer) StageWorkspaceGitFetch(context.Context, *StageWorkspaceGitFetchRequest) (*StageWorkspaceGitFetchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StageWorkspaceGitFetch not implemented")
+}
+func (UnimplementedRuntimeWorkServiceServer) ReadWorkspaceGitFetch(context.Context, *ReadWorkspaceGitFetchRequest) (*ReadWorkspaceGitFetchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReadWorkspaceGitFetch not implemented")
 }
 func (UnimplementedRuntimeWorkServiceServer) ResolveIntegrationInvocation(context.Context, *ResolveIntegrationInvocationRequest) (*ResolveIntegrationInvocationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveIntegrationInvocation not implemented")
@@ -16245,6 +17301,78 @@ func _RuntimeWorkService_CompleteIntegrationConnectionTest_Handler(srv interface
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RuntimeWorkService_StageWorkspaceGitPush_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StageWorkspaceGitPushRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeWorkServiceServer).StageWorkspaceGitPush(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeWorkService_StageWorkspaceGitPush_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeWorkServiceServer).StageWorkspaceGitPush(ctx, req.(*StageWorkspaceGitPushRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeWorkService_ReadWorkspaceGitPush_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadWorkspaceGitPushRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeWorkServiceServer).ReadWorkspaceGitPush(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeWorkService_ReadWorkspaceGitPush_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeWorkServiceServer).ReadWorkspaceGitPush(ctx, req.(*ReadWorkspaceGitPushRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeWorkService_StageWorkspaceGitFetch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StageWorkspaceGitFetchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeWorkServiceServer).StageWorkspaceGitFetch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeWorkService_StageWorkspaceGitFetch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeWorkServiceServer).StageWorkspaceGitFetch(ctx, req.(*StageWorkspaceGitFetchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeWorkService_ReadWorkspaceGitFetch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadWorkspaceGitFetchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeWorkServiceServer).ReadWorkspaceGitFetch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeWorkService_ReadWorkspaceGitFetch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeWorkServiceServer).ReadWorkspaceGitFetch(ctx, req.(*ReadWorkspaceGitFetchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RuntimeWorkService_ResolveIntegrationInvocation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ResolveIntegrationInvocationRequest)
 	if err := dec(in); err != nil {
@@ -16507,6 +17635,22 @@ var RuntimeWorkService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CompleteIntegrationConnectionTest",
 			Handler:    _RuntimeWorkService_CompleteIntegrationConnectionTest_Handler,
+		},
+		{
+			MethodName: "StageWorkspaceGitPush",
+			Handler:    _RuntimeWorkService_StageWorkspaceGitPush_Handler,
+		},
+		{
+			MethodName: "ReadWorkspaceGitPush",
+			Handler:    _RuntimeWorkService_ReadWorkspaceGitPush_Handler,
+		},
+		{
+			MethodName: "StageWorkspaceGitFetch",
+			Handler:    _RuntimeWorkService_StageWorkspaceGitFetch_Handler,
+		},
+		{
+			MethodName: "ReadWorkspaceGitFetch",
+			Handler:    _RuntimeWorkService_ReadWorkspaceGitFetch_Handler,
 		},
 		{
 			MethodName: "ResolveIntegrationInvocation",
@@ -16888,6 +18032,8 @@ var SessionArchiveWorkService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
+	InteractionWorkService_ReceiveAutomationEvent_FullMethodName      = "/controlplane.v1.InteractionWorkService/ReceiveAutomationEvent"
+	InteractionWorkService_DownloadAutomationFile_FullMethodName      = "/controlplane.v1.InteractionWorkService/DownloadAutomationFile"
 	InteractionWorkService_ListInteractionSources_FullMethodName      = "/controlplane.v1.InteractionWorkService/ListInteractionSources"
 	InteractionWorkService_ClaimInteractionDeliveries_FullMethodName  = "/controlplane.v1.InteractionWorkService/ClaimInteractionDeliveries"
 	InteractionWorkService_CompleteInteractionDelivery_FullMethodName = "/controlplane.v1.InteractionWorkService/CompleteInteractionDelivery"
@@ -16903,6 +18049,8 @@ const (
 // Внешние channel/user/post ID являются locator metadata и никогда не
 // определяют organization, Project, target или право Human Gate.
 type InteractionWorkServiceClient interface {
+	ReceiveAutomationEvent(ctx context.Context, in *ReceiveAutomationEventRequest, opts ...grpc.CallOption) (*ReceiveAutomationEventResponse, error)
+	DownloadAutomationFile(ctx context.Context, in *DownloadAutomationFileRequest, opts ...grpc.CallOption) (*DownloadAutomationFileResponse, error)
 	ListInteractionSources(ctx context.Context, in *ListInteractionSourcesRequest, opts ...grpc.CallOption) (*ListInteractionSourcesResponse, error)
 	ClaimInteractionDeliveries(ctx context.Context, in *ClaimInteractionDeliveriesRequest, opts ...grpc.CallOption) (*ClaimInteractionDeliveriesResponse, error)
 	CompleteInteractionDelivery(ctx context.Context, in *CompleteInteractionDeliveryRequest, opts ...grpc.CallOption) (*CompleteInteractionDeliveryResponse, error)
@@ -16916,6 +18064,26 @@ type interactionWorkServiceClient struct {
 
 func NewInteractionWorkServiceClient(cc grpc.ClientConnInterface) InteractionWorkServiceClient {
 	return &interactionWorkServiceClient{cc}
+}
+
+func (c *interactionWorkServiceClient) ReceiveAutomationEvent(ctx context.Context, in *ReceiveAutomationEventRequest, opts ...grpc.CallOption) (*ReceiveAutomationEventResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReceiveAutomationEventResponse)
+	err := c.cc.Invoke(ctx, InteractionWorkService_ReceiveAutomationEvent_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *interactionWorkServiceClient) DownloadAutomationFile(ctx context.Context, in *DownloadAutomationFileRequest, opts ...grpc.CallOption) (*DownloadAutomationFileResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DownloadAutomationFileResponse)
+	err := c.cc.Invoke(ctx, InteractionWorkService_DownloadAutomationFile_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *interactionWorkServiceClient) ListInteractionSources(ctx context.Context, in *ListInteractionSourcesRequest, opts ...grpc.CallOption) (*ListInteractionSourcesResponse, error) {
@@ -16976,6 +18144,8 @@ func (c *interactionWorkServiceClient) AcceptInteractionMessage(ctx context.Cont
 // Внешние channel/user/post ID являются locator metadata и никогда не
 // определяют organization, Project, target или право Human Gate.
 type InteractionWorkServiceServer interface {
+	ReceiveAutomationEvent(context.Context, *ReceiveAutomationEventRequest) (*ReceiveAutomationEventResponse, error)
+	DownloadAutomationFile(context.Context, *DownloadAutomationFileRequest) (*DownloadAutomationFileResponse, error)
 	ListInteractionSources(context.Context, *ListInteractionSourcesRequest) (*ListInteractionSourcesResponse, error)
 	ClaimInteractionDeliveries(context.Context, *ClaimInteractionDeliveriesRequest) (*ClaimInteractionDeliveriesResponse, error)
 	CompleteInteractionDelivery(context.Context, *CompleteInteractionDeliveryRequest) (*CompleteInteractionDeliveryResponse, error)
@@ -16991,6 +18161,12 @@ type InteractionWorkServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedInteractionWorkServiceServer struct{}
 
+func (UnimplementedInteractionWorkServiceServer) ReceiveAutomationEvent(context.Context, *ReceiveAutomationEventRequest) (*ReceiveAutomationEventResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReceiveAutomationEvent not implemented")
+}
+func (UnimplementedInteractionWorkServiceServer) DownloadAutomationFile(context.Context, *DownloadAutomationFileRequest) (*DownloadAutomationFileResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DownloadAutomationFile not implemented")
+}
 func (UnimplementedInteractionWorkServiceServer) ListInteractionSources(context.Context, *ListInteractionSourcesRequest) (*ListInteractionSourcesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListInteractionSources not implemented")
 }
@@ -17026,6 +18202,42 @@ func RegisterInteractionWorkServiceServer(s grpc.ServiceRegistrar, srv Interacti
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&InteractionWorkService_ServiceDesc, srv)
+}
+
+func _InteractionWorkService_ReceiveAutomationEvent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReceiveAutomationEventRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InteractionWorkServiceServer).ReceiveAutomationEvent(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InteractionWorkService_ReceiveAutomationEvent_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InteractionWorkServiceServer).ReceiveAutomationEvent(ctx, req.(*ReceiveAutomationEventRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InteractionWorkService_DownloadAutomationFile_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DownloadAutomationFileRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InteractionWorkServiceServer).DownloadAutomationFile(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InteractionWorkService_DownloadAutomationFile_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InteractionWorkServiceServer).DownloadAutomationFile(ctx, req.(*DownloadAutomationFileRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _InteractionWorkService_ListInteractionSources_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -17125,6 +18337,14 @@ var InteractionWorkService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "controlplane.v1.InteractionWorkService",
 	HandlerType: (*InteractionWorkServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ReceiveAutomationEvent",
+			Handler:    _InteractionWorkService_ReceiveAutomationEvent_Handler,
+		},
+		{
+			MethodName: "DownloadAutomationFile",
+			Handler:    _InteractionWorkService_DownloadAutomationFile_Handler,
+		},
 		{
 			MethodName: "ListInteractionSources",
 			Handler:    _InteractionWorkService_ListInteractionSources_Handler,

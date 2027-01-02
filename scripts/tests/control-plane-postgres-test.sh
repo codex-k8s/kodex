@@ -19,7 +19,7 @@ kubernetes_plan_consumer_required=false
 ssh_gateway_consumer_directory=""
 ssh_gateway_consumer_required=false
 ssh_current_schema_required=false
-test_pattern=${1:-${KODEX_CONTROL_PLANE_TEST_FILTER:-'^(TestSupportViewsComponent|TestChatRoomsComponent|TestChatRoomFileEventsComponent|TestPrivateFilesComponent|TestPrivateAgentChatComponent|TestSentryObservabilityPersonalProfilesComponent|TestAuthorityProofCounterOwnerConcurrencyComponent|TestRoleImageOwnerTransactionRetryComponent|TestRoleImageOwnerTransactionRetryBoundsComponent|TestInstructionCommandProjectionComponent|TestIntegrationAutonomousGitHubInvocationComponent|TestIntegrationGitHubHistoricalAdmissionComponent|TestIntegrationGitHubBackupSchemaProofComponent|TestInstallationFileLimitsComponent|TestBootstrapComponent|TestConcurrentBootstrapComponent|TestWorkerGrantInstancesComponent|TestTrustedWorkloadGenerationComponent|TestServiceCredentialColdStartComponent|TestNativeSessionOwnerComponent|TestWorkspace(PreMain)?WriterOwnerComponent|TestJiraDescriptionComponent|TestChatTextReviewComponent|TestTelegramTextReviewGateComponent|TestWorkspaceWriterRecoveryComponent|TestWorkspaceSnapshotAdmissionComponent|TestWorkspaceUnboundStopOwnerComponent|TestWorkflowWorkspaceOwnerComponent|TestModelDiscoveryEligibilityComponent|TestModelProviderBootstrapComponent|TestProviderRegistrationAccountComponent|TestProviderRouteRegistrationComponent|TestModelProviderCatalogComponent|TestProviderModelProbeComponent|TestProviderModelCatalogRetainsLegacyObservationComponent|TestPersonalModelAccountLaunchComponent|TestProviderModelOfferRevisionComponent|TestAlternativeProviderAccountLaunchComponent|TestModelCatalogBootstrapMethodComponent|TestAssistantCredentialScopesComponent|TestAssistantParallelLifecycleComponent|TestProjectAssistantProfilesComponent|TestProjectAssistantMemoryNoteComponent|TestOrganizationRoleImagesComponent|TestOrganizationRuntimeEnvironmentComponent|TestOrganizationRuntimeSecretComponent|TestAssistantSystemRunProjectScopeComponent|TestArtifactOptionalRuntimeComponent|TestRuntimeWebReadAuthorityComponent|TestRuntimeScannerAdmissionComponent|TestRuntimeResourceQueueComponent|TestRuntimeImagePreparationComponent|TestRuntimePreparedWriterAdmissionComponent|TestRuntimeTerminalStorageComponent|TestRuntimeSecretDraftReadinessComponent|TestRuntimeOverloadCompletionComponent|TestIntegrationGateFeedbackComponent|TestWorkflowMetadataDraftComponent|TestDeletedEnvironmentSecretRetentionComponent|TestHistoricalEnvironmentSecretAdmissionComponent|TestHistoricalSecretRecoveryConcurrencyComponent|TestWorkflowGateDecisionsComponent|TestCompletionReceiptComponent|TestNativeCompletionCapabilityRevokeComponent|TestUsageCompletenessComponent|TestRepositoryBundlePublicationComponent|TestPersonalGitHubScopedPolicyComponent|TestRepositoryBundlePersonalCredentialComponent|TestCommitAckArtifactComponent|TestOwnerGateExpiryComponent|TestOwnerGateServerCompletionComponent|TestOwnerGateExpiryMigrationProofComponent|TestProjectPurgeAuthorityComponent|TestProjectPurgeAuthorityMigrationProofComponent|TestServerWorkflowMigrationProofComponent|TestOverviewEligibilityComponent|TestOrganizationMembershipAccessSourcesComponent|TestWorkflowExceptionContextComponent|TestWorkflowExceptionContextMigrationProofComponent|TestRootRunCursorComponent|TestRuntimeActivityMessagesAndToolLifecycleComponent|TestWorkMessageResumeComponent|TestCoordinatorWorkMessageResumeComponent|TestWorkflowConfluencePersonalGateComponent|TestWorkflowServerGateIsolationComponent|TestWorkflowProviderInterruptionComponent)$'}}
+test_pattern=${1:-${KODEX_CONTROL_PLANE_TEST_FILTER:-'^(TestCalendarDraftComponent|TestAutomationProjectAccessComponent|TestAutomationRulesComponent|TestAutomationFilesComponent|TestAutomationGateOutcomeComponent|TestAutomationSiblingClosureComponent|TestAutomationLaunchComponent|TestAutomationDeliveryComponent|TestSupportViewsComponent|TestChatRoomsComponent|TestChatRoomFileEventsComponent|TestPrivateFilesComponent|TestPrivateAgentChatComponent|TestSentryObservabilityPersonalProfilesComponent|TestAuthorityProofCounterOwnerConcurrencyComponent|TestRoleImageOwnerTransactionRetryComponent|TestRoleImageOwnerTransactionRetryBoundsComponent|TestInstructionCommandProjectionComponent|TestIntegrationAutonomousGitHubInvocationComponent|TestIntegrationGitHubHistoricalAdmissionComponent|TestIntegrationGitHubBackupSchemaProofComponent|TestInstallationFileLimitsComponent|TestBootstrapComponent|TestConcurrentBootstrapComponent|TestWorkerGrantInstancesComponent|TestTrustedWorkloadGenerationComponent|TestServiceCredentialColdStartComponent|TestNativeSessionOwnerComponent|TestWorkspace(PreMain)?WriterOwnerComponent|TestJiraDescriptionComponent|TestChatTextReviewComponent|TestTelegramTextReviewGateComponent|TestWorkspaceWriterRecoveryComponent|TestWorkspaceSnapshotAdmissionComponent|TestWorkspaceUnboundStopOwnerComponent|TestWorkflowWorkspaceOwnerComponent|TestModelDiscoveryEligibilityComponent|TestModelProviderBootstrapComponent|TestProviderRegistrationAccountComponent|TestProviderRouteRegistrationComponent|TestModelProviderCatalogComponent|TestProviderModelProbeComponent|TestProviderModelCatalogRetainsLegacyObservationComponent|TestPersonalModelAccountLaunchComponent|TestProviderModelOfferRevisionComponent|TestAlternativeProviderAccountLaunchComponent|TestModelCatalogBootstrapMethodComponent|TestAssistantCredentialScopesComponent|TestAssistantParallelLifecycleComponent|TestProjectAssistantProfilesComponent|TestProjectAssistantMemoryNoteComponent|TestOrganizationRoleImagesComponent|TestOrganizationRuntimeEnvironmentComponent|TestOrganizationRuntimeSecretComponent|TestAssistantSystemRunProjectScopeComponent|TestArtifactOptionalRuntimeComponent|TestRuntimeWebReadAuthorityComponent|TestRuntimeScannerAdmissionComponent|TestRuntimeResourceQueueComponent|TestRuntimeImagePreparationComponent|TestRuntimePreparedWriterAdmissionComponent|TestRuntimeTerminalStorageComponent|TestRuntimeSecretDraftReadinessComponent|TestRuntimeOverloadCompletionComponent|TestIntegrationGateFeedbackComponent|TestWorkflowMetadataDraftComponent|TestDeletedEnvironmentSecretRetentionComponent|TestHistoricalEnvironmentSecretAdmissionComponent|TestHistoricalSecretRecoveryConcurrencyComponent|TestWorkflowGateDecisionsComponent|TestCompletionReceiptComponent|TestNativeCompletionCapabilityRevokeComponent|TestUsageCompletenessComponent|TestRepositoryBundlePublicationComponent|TestPersonalGitHubScopedPolicyComponent|TestRepositoryBundlePersonalCredentialComponent|TestCommitAckArtifactComponent|TestOwnerGateExpiryComponent|TestOwnerGateServerCompletionComponent|TestOwnerGateExpiryMigrationProofComponent|TestProjectPurgeAuthorityComponent|TestProjectPurgeAuthorityMigrationProofComponent|TestServerWorkflowMigrationProofComponent|TestOverviewEligibilityComponent|TestOrganizationMembershipAccessSourcesComponent|TestWorkflowExceptionContextComponent|TestWorkflowExceptionContextMigrationProofComponent|TestRootRunCursorComponent|TestRuntimeActivityMessagesAndToolLifecycleComponent|TestWorkMessageResumeComponent|TestCoordinatorWorkMessageResumeComponent|TestWorkflowConfluencePersonalGateComponent|TestWorkflowServerGateIsolationComponent|TestWorkflowProviderInterruptionComponent)$'}}
 
 # Оба закрытых upgrade-сценария используют одну и ту же отдельную пустую БД.
 upgrade_timeout=180s
@@ -74,6 +74,42 @@ fi
 if [[ "$test_pattern" == --sentry-observability-backup-upgrade ]]; then
   upgrade_timeout=600s
   upgrade_test='^TestSentryObservabilityBackupUpgrade$'
+  test_pattern=--review-qa-upgrade
+fi
+if [[ "$test_pattern" == --coordinator-retry-upgrade || "$test_pattern" == --coordinator-retry-backup-upgrade ]]; then
+  export KODEX_COORDINATOR_RETRY_UPGRADE_MODE=plain
+  if [[ "$test_pattern" == --coordinator-retry-backup-upgrade ]]; then export KODEX_COORDINATOR_RETRY_UPGRADE_MODE=backup; fi
+  upgrade_test='^TestCoordinatorRetryForwardUpgrade$'
+  test_pattern=--review-qa-upgrade
+fi
+if [[ "$test_pattern" == --git-transfer-upgrade || "$test_pattern" == --git-transfer-backup-upgrade ]]; then
+  export KODEX_GIT_TRANSFER_UPGRADE_MODE=plain
+  if [[ "$test_pattern" == --git-transfer-backup-upgrade ]]; then export KODEX_GIT_TRANSFER_UPGRADE_MODE=backup; fi
+  upgrade_test='^TestGitTransferForwardUpgrade$'
+  test_pattern=--review-qa-upgrade
+fi
+if [[ "$test_pattern" == --automations-upgrade || "$test_pattern" == --automations-backup-upgrade ]]; then
+  export KODEX_AUTOMATIONS_UPGRADE_MODE=plain
+  if [[ "$test_pattern" == --automations-backup-upgrade ]]; then export KODEX_AUTOMATIONS_UPGRADE_MODE=backup; fi
+  upgrade_test='^TestAutomationsForwardUpgrade$'
+  test_pattern=--review-qa-upgrade
+fi
+if [[ "$test_pattern" == --git-workflow-upgrade || "$test_pattern" == --git-workflow-backup-upgrade ]]; then
+  export KODEX_GIT_WORKFLOW_UPGRADE_MODE=plain
+  if [[ "$test_pattern" == --git-workflow-backup-upgrade ]]; then export KODEX_GIT_WORKFLOW_UPGRADE_MODE=backup; fi
+  upgrade_test='^TestGitWorkflowForwardUpgrade$'
+  test_pattern=--review-qa-upgrade
+fi
+if [[ "$test_pattern" == --application-release-upgrade || "$test_pattern" == --application-release-backup-upgrade ]]; then
+  export KODEX_APPLICATION_RELEASE_UPGRADE_MODE=plain
+  if [[ "$test_pattern" == --application-release-backup-upgrade ]]; then export KODEX_APPLICATION_RELEASE_UPGRADE_MODE=backup; fi
+  upgrade_test='^TestApplicationReleaseForwardUpgrade$'
+  test_pattern=--review-qa-upgrade
+fi
+if [[ "$test_pattern" == --git-workspace-upgrade || "$test_pattern" == --git-workspace-backup-upgrade ]]; then
+  export KODEX_GIT_WORKSPACE_UPGRADE_MODE=plain
+  if [[ "$test_pattern" == --git-workspace-backup-upgrade ]]; then export KODEX_GIT_WORKSPACE_UPGRADE_MODE=backup; fi
+  upgrade_test='^TestGitWorkspaceForwardUpgrade$'
   test_pattern=--review-qa-upgrade
 fi
 if [[ "$test_pattern" == --github-repository-scope-upgrade || "$test_pattern" == --github-repository-scope-backup-upgrade ]]; then
@@ -249,43 +285,37 @@ if [[ "$test_pattern" == --kubernetes-effect-acl-owner-development ]]; then
   owner_test='^TestKubernetes(EffectACLDeadline|NonstreamCredit|SharedIdentity|IdentityHealth|AuthorityFailure|ReadinessACL)OwnerComponent$'
   test_pattern=--review-qa-upgrade
 fi
-if [[ "$test_pattern" == --ssh-identity-owner-development ]]; then
-  ssh_gateway_consumer_required=true
+# Сначала проверяем точную версию 049, затем обновляем эту же базу
+# для текущих выборок прав, профилей и каталога интеграций.
+ssh_owner_test=''
+case "$test_pattern" in
+  --ssh-identity-owner-development)
+    ssh_gateway_consumer_required=true
+    # Девять проверок с реальным истечением сроков занимают более двух минут.
+    owner_timeout=240s
+    ssh_owner_test='^(TestSSHIdentitySetupOwnerComponent|TestSSHIdentityUnreportedObserveOwnerComponent|TestSSHIdentityAuthorityFailureOwnerComponent|TestSSHIdentityRevocationOwnerComponent|TestSSHIdentitySchemaContractOwnerComponent|TestSSHExecution(RevokeContinuation|ReceiptScope|AuthorityDeadline)?OwnerComponent)$'
+    ;;
+  --ssh-integration-pending-root-owner-development)
+    ssh_owner_test='^TestIntegrationPendingRootOwnerComponent$'
+    ;;
+  --ssh-receipt-scope-owner-development)
+    ssh_owner_test='^TestSSHExecutionReceiptScopeOwnerComponent$'
+    ;;
+  --ssh-execution-deadline-owner-development)
+    ssh_owner_test='^TestSSHExecutionAuthorityDeadlineOwnerComponent$'
+    ;;
+  --ssh-identity-revoke-owner-development)
+    ssh_owner_test='^TestSSHIdentityRevocationOwnerComponent$'
+    ;;
+  --shared-integration-health-development)
+    ssh_owner_test='^TestSharedIntegrationHealthOwnerComponent$'
+    ;;
+esac
+if [[ -n "$ssh_owner_test" ]]; then
+  personal_owner_current_schema=true
   volume_owner=true
-  # Рабочие выборки SSH используют общий mailbox guard из049.
   upgrade_test='^TestPersonalEmailOwnerDevelopmentSeed$'
-  owner_test='^(TestSSHIdentitySetupOwnerComponent|TestSSHIdentityUnreportedObserveOwnerComponent|TestSSHIdentityAuthorityFailureOwnerComponent|TestSSHIdentityRevocationOwnerComponent|TestSSHIdentitySchemaContractOwnerComponent|TestSSHExecution(RevokeContinuation|ReceiptScope|AuthorityDeadline)?OwnerComponent)$'
-  test_pattern=--review-qa-upgrade
-fi
-if [[ "$test_pattern" == --ssh-integration-pending-root-owner-development ]]; then
-  volume_owner=true
-  upgrade_test='^TestPersonalEmailOwnerDevelopmentSeed$'
-  owner_test='^TestIntegrationPendingRootOwnerComponent$'
-  test_pattern=--review-qa-upgrade
-fi
-if [[ "$test_pattern" == --ssh-receipt-scope-owner-development ]]; then
-  volume_owner=true
-  upgrade_test='^TestPersonalEmailOwnerDevelopmentSeed$'
-  owner_test='^TestSSHExecutionReceiptScopeOwnerComponent$'
-  test_pattern=--review-qa-upgrade
-fi
-if [[ "$test_pattern" == --ssh-execution-deadline-owner-development ]]; then
-  volume_owner=true
-  upgrade_test='^TestPersonalEmailOwnerDevelopmentSeed$'
-  owner_test='^TestSSHExecutionAuthorityDeadlineOwnerComponent$'
-  test_pattern=--review-qa-upgrade
-fi
-if [[ "$test_pattern" == --ssh-identity-revoke-owner-development ]]; then
-  volume_owner=true
-  upgrade_test='^TestPersonalEmailOwnerDevelopmentSeed$'
-  owner_test='^TestSSHIdentityRevocationOwnerComponent$'
-  test_pattern=--review-qa-upgrade
-fi
-if [[ "$test_pattern" == --shared-integration-health-development ]]; then
-  volume_owner=true
-  # Общая выборка проверок использует mailbox guard, введённый схемой049.
-  upgrade_test='^TestPersonalEmailOwnerDevelopmentSeed$'
-  owner_test='^TestSharedIntegrationHealthOwnerComponent$'
+  owner_test="$ssh_owner_test"
   test_pattern=--review-qa-upgrade
 fi
 if [[ "$test_pattern" == --run-notification-selection ]]; then
@@ -450,7 +480,7 @@ if [[ "$ssh_gateway_consumer_required" == true ]]; then
   ssh_gateway_consumer_directory=$(mktemp -d "${TMPDIR:-/tmp}/kodex-ssh-gateway-consumer.XXXXXXXX")
   chmod 0700 "$ssh_gateway_consumer_directory"
   # Exact gateway consumer собирается до PostgreSQL и не получает DSN либо key bytes.
-  (cd "$repository_root/services/external/integration-gateway" && timeout 180s go test -race -p 1 -c -o "$ssh_gateway_consumer_directory/consumer.test" ./internal/integration)
+  (cd "$repository_root/services/external/integration-gateway" && timeout 360s go test -race -p 1 -c -o "$ssh_gateway_consumer_directory/consumer.test" ./internal/integration)
   chmod 0500 "$ssh_gateway_consumer_directory/consumer.test"
   export KODEX_SSH_GATEWAY_NATIVE_CONSUMER_BINARY="$ssh_gateway_consumer_directory/consumer.test"
   ssh_gateway_consumer_digest=$(sha256sum "$ssh_gateway_consumer_directory/consumer.test")
@@ -657,7 +687,7 @@ fi
   schema_version=$(psql "postgresql://postgres@127.0.0.1:${port}/control_plane?sslmode=disable" --no-password -X -qAt -v ON_ERROR_STOP=1 \
     -c 'SELECT max(version_id) FILTER (WHERE is_applied) FROM public.goose_db_version')
   case "$schema_version" in
-    20261124000100|20261125000100|20261125000200|20261125000300|20261201000100|20261202000100|20261202000200|20261202000300|20261202000400|20261202000500|20261202000600|20261202000700|20261202000800|20261203000100|20261204000100|20261204000200|20261204000300|20261205000100|20261205000200|20261205000300|20261205000400|20261206000100|20261209000100|20261209000300|20261209000400|20261209000500|20261209000600|20261209000700|20261209001000|20261209001100|20261209001200|20261209001300|20261209001400|20261210000100|20261210000200|20261214000100|20261217000100|20261217000300|20261217000400|20261218000100|20261218000200|20261222000100|20261222000200|20261222000300|20261222000400|20261222000500|20261222000600|20261222000700|20261223000100|20261224000100|20261224000200|20261228000100|20261228000200|20261228000250|20261228000300|20261228000400|20261229000100|20261229000200|20261230000100|20261230000200|20261230000300|20261230000400|20261230000500|20261230000600)
+    20261124000100|20261125000100|20261125000200|20261125000300|20261201000100|20261202000100|20261202000200|20261202000300|20261202000400|20261202000500|20261202000600|20261202000700|20261202000800|20261203000100|20261204000100|20261204000200|20261204000300|20261205000100|20261205000200|20261205000300|20261205000400|20261206000100|20261209000100|20261209000300|20261209000400|20261209000500|20261209000600|20261209000700|20261209001000|20261209001100|20261209001200|20261209001300|20261209001400|20261210000100|20261210000200|20261214000100|20261217000100|20261217000300|20261217000400|20261218000100|20261218000200|20261222000100|20261222000200|20261222000300|20261222000400|20261222000500|20261222000600|20261222000700|20261223000100|20261224000100|20261224000200|20261228000100|20261228000200|20261228000250|20261228000300|20261228000400|20261229000100|20261229000200|20261230000100|20261230000200|20261230000300|20261230000400|20261230000500|20261230000600|20261230000700|20261230000800|20261230000900|20261230001000|20261230001100|20261230001200)
       schema_proof=workflow-file-provenance-migration-postcondition.sql
       schema_verifier=validateCurrentMigrationFixture
       expected_history=$(printf '0\n'; find "$repository_root/services/internal/control-plane/cmd/cli/migrations" -maxdepth 1 -name '*.sql' -printf '%f\n' | cut -d_ -f1 | sort)
@@ -747,7 +777,7 @@ fi
         20261205000300: "a4f9d3c88f4e6352c8156fde941744de3967a14a2e5ecd54f8db108ce02e11fe",
         20261205000400: "e64f6090d9f79f74d821fb01038786d220ef6c3600f1efabdf7d227f987799b6",
       };
-      for (const [offset, version] of [20261206000100, 20261209000100, 20261209000300, 20261209000400, 20261209000500, 20261209000600, 20261209000700, 20261209001000, 20261209001100, 20261209001200, 20261209001300, 20261209001400, 20261210000100, 20261210000200, 20261214000100, 20261217000100, 20261217000300, 20261217000400, 20261218000100, 20261218000200, 20261222000100, 20261222000200, 20261222000300, 20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100, 20261224000100, 20261224000200, 20261228000100, 20261228000200, 20261228000250, 20261228000300, 20261228000400, 20261229000100, 20261229000200, 20261230000100, 20261230000200, 20261230000300, 20261230000400, 20261230000500, 20261230000600].entries()) {
+      for (const [offset, version] of [20261206000100, 20261209000100, 20261209000300, 20261209000400, 20261209000500, 20261209000600, 20261209000700, 20261209001000, 20261209001100, 20261209001200, 20261209001300, 20261209001400, 20261210000100, 20261210000200, 20261214000100, 20261217000100, 20261217000300, 20261217000400, 20261218000100, 20261218000200, 20261222000100, 20261222000200, 20261222000300, 20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100, 20261224000100, 20261224000200, 20261228000100, 20261228000200, 20261228000250, 20261228000300, 20261228000400, 20261229000100, 20261229000200, 20261230000100, 20261230000200, 20261230000300, 20261230000400, 20261230000500, 20261230000600, 20261230000700, 20261230000800, 20261230000900, 20261230001000, 20261230001100, 20261230001200].entries()) {
         const file = process.argv[offset + 4];
         const pin = JSON.parse(readFileSync(file, "utf8"));
         if (pin.version !== version || !/^[a-f0-9]{64}$/.test(pin.catalogDigest)) {
@@ -808,8 +838,14 @@ fi
       "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/continuation_revision_catalog.json" \
       "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/workflow_journal_effect_catalog.json" \
       "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/model_choice_catalog.json" \
-      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/github_review_url_catalog.json"
-  if [[ "$schema_version" == 20261209000600 || "$schema_version" == 20261209000700 || "$schema_version" == 20261209001000 || "$schema_version" == 20261209001100 || "$schema_version" == 20261209001200 || "$schema_version" == 20261209001300 || "$schema_version" == 20261209001400 || "$schema_version" == 20261210000100 || "$schema_version" == 20261210000200 || "$schema_version" == 20261214000100 || "$schema_version" == 20261217000100 || "$schema_version" == 20261217000300 || "$schema_version" == 20261217000400 || "$schema_version" == 20261218000100 || "$schema_version" == 20261218000200 || "$schema_version" == 20261222000100 || "$schema_version" == 20261222000200 || "$schema_version" == 20261222000300 || "$schema_version" == 20261222000400 || "$schema_version" == 20261222000500 || "$schema_version" == 20261222000600 || "$schema_version" == 20261222000700 || "$schema_version" == 20261223000100 || "$schema_version" == 20261224000100 || "$schema_version" == 20261224000200 || "$schema_version" == 20261228000100 || "$schema_version" == 20261228000200 || "$schema_version" == 20261228000250 || "$schema_version" == 20261228000300 || "$schema_version" == 20261228000400 || "$schema_version" == 20261229000100 || "$schema_version" == 20261229000200 || "$schema_version" == 20261230000100 || "$schema_version" == 20261230000200 || "$schema_version" == 20261230000300 || "$schema_version" == 20261230000400 || "$schema_version" == 20261230000500 || "$schema_version" == 20261230000600 ]]; then
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/github_review_url_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/git_workspace_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/application_release_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/git_workflow_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/automations_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/git_transfer_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/coordinator_retry_catalog.json"
+  if [[ "$schema_version" == 20261209000600 || "$schema_version" == 20261209000700 || "$schema_version" == 20261209001000 || "$schema_version" == 20261209001100 || "$schema_version" == 20261209001200 || "$schema_version" == 20261209001300 || "$schema_version" == 20261209001400 || "$schema_version" == 20261210000100 || "$schema_version" == 20261210000200 || "$schema_version" == 20261214000100 || "$schema_version" == 20261217000100 || "$schema_version" == 20261217000300 || "$schema_version" == 20261217000400 || "$schema_version" == 20261218000100 || "$schema_version" == 20261218000200 || "$schema_version" == 20261222000100 || "$schema_version" == 20261222000200 || "$schema_version" == 20261222000300 || "$schema_version" == 20261222000400 || "$schema_version" == 20261222000500 || "$schema_version" == 20261222000600 || "$schema_version" == 20261222000700 || "$schema_version" == 20261223000100 || "$schema_version" == 20261224000100 || "$schema_version" == 20261224000200 || "$schema_version" == 20261228000100 || "$schema_version" == 20261228000200 || "$schema_version" == 20261228000250 || "$schema_version" == 20261228000300 || "$schema_version" == 20261228000400 || "$schema_version" == 20261229000100 || "$schema_version" == 20261229000200 || "$schema_version" == 20261230000100 || "$schema_version" == 20261230000200 || "$schema_version" == 20261230000300 || "$schema_version" == 20261230000400 || "$schema_version" == 20261230000500 || "$schema_version" == 20261230000600 || "$schema_version" == 20261230000700 || "$schema_version" == 20261230000800 || "$schema_version" == 20261230000900 || "$schema_version" == 20261230001000 || "$schema_version" == 20261230001100 || "$schema_version" == 20261230001200 ]]; then
     psql "postgresql://postgres@127.0.0.1:${port}/control_plane?sslmode=disable" \
       --no-password -X -qAt -v ON_ERROR_STOP=1 --file "$repository_root/tools/release/chat-pins-migration-postcondition.sql" | \
       jq -e --argjson version "$schema_version" '

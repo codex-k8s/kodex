@@ -3,7 +3,9 @@ SELECT node.id::text,node.run_id::text,node.root_run_id::text,node.agent_id::tex
     node.display_name,node.role,physical.session_id::text,agent.ref,root.workflow_version_id::text,
     jsonb_build_object('schema','kodex.legacy-owner-rework-read.v1','completedReads',(
         SELECT jsonb_agg(jsonb_build_object('invocationRef',fact.ref,'state',fact.state,
-            'resultSummary',fact.result_summary,'safeErrorCode',fact.safe_error_code,
+            'resultSummary',CASE WHEN fact.operation IN ('github.git.fetch','gitlab.git.fetch') AND fact.state='SUCCEEDED'
+                THEN jsonb_build_object('head_sha',fact.bounded_input->>'head_sha')::text
+                ELSE fact.result_summary END,'safeErrorCode',fact.safe_error_code,
             'receiptRef',COALESCE(receipt.ref,''),'inputDigest',fact.input_digest,
             'grantRef',grant_record.ref,'grantVersion',fact.grant_version,'definitionDigest',fact.definition_digest)
             ORDER BY fact.ref)

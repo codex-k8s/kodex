@@ -8,6 +8,7 @@ import (
 	"errors"
 	"github.com/codex-k8s/kodex/libs/go/observability"
 	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
+	"github.com/codex-k8s/kodex/libs/go/sshcompose"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/clamavsettings"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/maintenancechannel"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/observability/modelmeasurement"
@@ -69,6 +70,10 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	config, err := loadConfig()
 	if err != nil {
 		return err
+	}
+	composeAdmission, err := sshcompose.LocalAdmission(config.SSHComposeLocalTarget, config.SSHComposeLocalSHA256)
+	if err != nil || config.SSHComposeLocalTarget != "" && (config.RPCProfile != "" || config.SSHComposeSigningKeyFile == "") {
+		return sshcompose.ErrorInvalid
 	}
 	startup, cancelStartup := context.WithTimeout(lifecycle, config.StartupTimeout)
 	defer cancelStartup()
@@ -204,6 +209,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	if err != nil {
 		return startupFailure(stageReadRoleImageLeaseSigningKey, err)
 	}
+	repository.ConfigureSSHComposeAdmission(composeAdmission)
 	if config.SSHComposeSigningKeyFile != "" {
 		key, readErr := securefile.Read(config.SSHComposeSigningKeyFile, 64)
 		if readErr != nil {
@@ -216,6 +222,8 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 		}
 	}
 	if err := repository.ConfigureRoleImages(platformrepository.RoleImageConfig{
+		ApplicationBuilderImage: config.ApplicationBuilderImage, ApplicationSignerSHA256: config.ApplicationSignerSHA256,
+		ApplicationStagingRepository: config.ApplicationStagingRepository, ApplicationPromotedRepository: config.ApplicationPromotedRepository,
 		PolicyRevision: config.ImagePolicyRevision, PolicySHA256: config.ImagePolicySHA256,
 		RoleRuntimeContractRevision: config.RoleRuntimeContractRevision, RoleRuntimeContractSHA256: config.RoleRuntimeContractSHA256,
 		WorkspaceStorageProfile: config.WorkspaceStorageProfile,
@@ -235,6 +243,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	if err != nil {
 		return startupFailure(stageConstructIntegrationCredentialMaterializer, err)
 	}
+	repository.ConfigureAutomationVerifier(credentialMaterializer)
 	searchStore, err := searchservices.InCluster(config.KubernetesAPITimeout)
 	if err != nil {
 		return errors.New("configure search services client")
@@ -423,6 +432,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	controlplanev1.RegisterPlatformCommandServiceServer(grpcServer, transport)
 	controlplanev1.RegisterSystemAssistantServiceServer(grpcServer, transport)
 	controlplanev1.RegisterRuntimeWorkServiceServer(grpcServer, transport)
+	controlplanev1.RegisterWorkflowDeliveryServiceServer(grpcServer, transport)
 	controlplanev1.RegisterManagedConfigurationSourceWorkServiceServer(grpcServer, transport)
 	controlplanev1.RegisterManagedConfigurationGitWriteBackWorkServiceServer(grpcServer, transport)
 	controlplanev1.RegisterRepositoryBundlePublicationServiceServer(grpcServer, transport)
@@ -443,6 +453,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	controlplanev1.RegisterInteractionWorkServiceServer(grpcServer, transport)
 	controlplanev1.RegisterAccessServiceServer(grpcServer, transport)
 	controlplanev1.RegisterOIDCSessionServiceServer(grpcServer, transport)
+	controlplanev1.RegisterApplicationReleaseServiceServer(grpcServer, transport)
 	controlplanev1.RegisterRoleImageServiceServer(grpcServer, roleImageTransport)
 	if proofService != nil {
 		proofTransport, err := platformgrpc.NewAuthorityProofServer(proofService)

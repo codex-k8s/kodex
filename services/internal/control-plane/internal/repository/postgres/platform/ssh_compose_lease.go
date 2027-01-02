@@ -149,6 +149,12 @@ func (repository *Repository) issueSSHComposePermit(ctx context.Context, tx pgx.
 	if runtimeDeadline != nil && runtimeDeadline.EffectiveDeadlineAt.Before(expires) {
 		expires = runtimeDeadline.EffectiveDeadlineAt
 	}
+	if operation == "application.build" || operation == "application.status" {
+		if renew || recovery || (purpose != "" && !(purpose == "STATUS" && operation == "application.build")) {
+			return nil, errs.ErrForbidden
+		}
+		return map[string]any{"snapshot": rawSnapshot, "expiresAt": expires}, nil
+	}
 	if purpose == "" {
 		switch operation {
 		case "ssh.compose.inspect":
@@ -164,14 +170,14 @@ func (repository *Repository) issueSSHComposePermit(ctx context.Context, tx pgx.
 			purpose = "RENEW"
 		}
 	}
-	permit := sshcompose.Permit{Version: sshcompose.ProtocolVersion, Purpose: purpose, Target: stored.Target, InvocationRef: ref, RootRunRef: stored.RootRunRef,
+	permit := sshcompose.Permit{Version: stored.Target.Protocol(), Application: stored.Application, Purpose: purpose, Target: stored.Target, InvocationRef: ref, RootRunRef: stored.RootRunRef,
 		SessionRef: stored.SessionRef, TurnRef: stored.TurnRef, Attempt: stored.Attempt, LeaseRef: leaseRef, Generation: generation, EffectKey: effectKey, InputDigest: inputDigest,
 		DeploymentRef: stored.DeploymentRef, DeploymentInputDigest: stored.DeploymentInputDigest, MergedSHA: stored.MergedSHA, TreeSHA: stored.TreeSHA, BundleSHA256: stored.BundleSHA256,
 		IssuedAt: now.Unix(), ExpiresAt: expires.Unix(), Deadline: deadline.Unix()}
 	if stored.DeploymentEffectKey != "" {
 		permit.EffectKey = stored.DeploymentEffectKey
 	}
-	signed, err := sshcompose.Sign(permit, ed25519.PrivateKey(repository.sshComposeSigningKey), now)
+	signed, err := repository.sshComposeAdmission.Sign(permit, ed25519.PrivateKey(repository.sshComposeSigningKey), now)
 	if err != nil {
 		return nil, errs.ErrForbidden
 	}

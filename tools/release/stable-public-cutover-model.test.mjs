@@ -77,3 +77,28 @@ test("public leaf proof rejects malformed certificates; invalid scope never touc
   await assert.rejects(publicCutover(["plan", "--context", "foreign", "--stage", "identity", "--baseline", "/tmp/example", "--output", "/tmp/example"],
     async () => { calls++; return ""; }), /ARGUMENTS_INVALID/); assert.equal(calls, 0);
 });
+
+test("hook cutover atomically replaces the signed host and keeps only the exact interaction route", () => {
+  const r = ingress("staff-control-center-api");
+  r.metadata.name = "interaction-gateway-hooks";
+  Object.assign(r.metadata.annotations, {
+    "traefik.ingress.kubernetes.io/router.middlewares": "kodex-system-interaction-gateway-hooks@kubernetescrd",
+    "traefik.ingress.kubernetes.io/router.priority": "320",
+    "traefik.ingress.kubernetes.io/router.observability.accesslogs": "false",
+    "traefik.ingress.kubernetes.io/router.observability.tracing": "false",
+  });
+  const path = r.spec.rules[0].http.paths[0];
+  path.path = "/api/v1/hooks/"; path.backend.service.name = "interaction-gateway";
+  const spec = publicIngressSpec(r, endpoints, profile);
+  assert.deepEqual(spec.rules, [{ host: profile.platformHost, http: { paths: [path] } }]);
+  assert.deepEqual(spec.tls, [{ hosts: [profile.platformHost], secretName: profile.platformCertificate }]);
+  const row = publicCutoverRow(r, "spec", spec);
+  assert.deepEqual(applyReverseSpec(spec, row.inverse), r.spec);
+  for (const mutate of [s => s.spec.rules[0].http.paths[0].path = "/api/v1/",
+    s => s.spec.rules[0].http.paths[0].backend.service.name = "control-api-gateway",
+    s => s.metadata.annotations["traefik.ingress.kubernetes.io/router.observability.tracing"] = "true"]) {
+    const changed = structuredClone(r); mutate(changed);
+    assert.throws(() => publicIngressSpec(changed, endpoints, profile), /PUBLIC_CUTOVER_/);
+  }
+  assert.throws(() => publicIngressSpec(r, { ...endpoints, after: endpoints.before }, profile), /HOOKS_ORIGIN_INVALID/);
+});

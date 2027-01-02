@@ -1,0 +1,64 @@
+# Общий для обычной установки и локальной разработки путь вне сессии Control Center.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: interaction-gateway-hooks
+  annotations:
+    argocd.argoproj.io/sync-wave: "-9"
+spec:
+  secretName: interaction-gateway-hooks-tls
+  dnsNames: [interaction-gateway.kodex-system.svc.cluster.local]
+  duration: 720h
+  renewBefore: 120h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [server auth]
+  issuerRef: {name: kodex-installation-ca, kind: Issuer}
+---
+apiVersion: traefik.io/v1alpha1
+kind: ServersTransport
+metadata:
+  name: interaction-gateway-hooks
+spec:
+  serverName: interaction-gateway.kodex-system.svc.cluster.local
+  insecureSkipVerify: false
+  rootCAs:
+    - secret: interaction-gateway-hooks-tls
+  certificatesSecrets:
+    - staff-control-center-ingress-client-tls
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: interaction-gateway-hooks
+spec:
+  headers:
+    customRequestHeaders:
+      Authorization: ""
+      Proxy-Authorization: ""
+      Cookie: ""
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: interaction-gateway-hooks
+  annotations:
+    kubernetes.io/ingress.class: __KODEX_INGRESS_CLASS__
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.priority: "320"
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.observability.accesslogs: "false"
+    traefik.ingress.kubernetes.io/router.observability.tracing: "false"
+    traefik.ingress.kubernetes.io/router.middlewares: kodex-system-interaction-gateway-hooks@kubernetescrd
+spec:
+  ingressClassName: __KODEX_INGRESS_CLASS__
+  tls:
+    - hosts: [__KODEX_PUBLIC_HOST__]
+      secretName: staff-control-center-public-tls
+  rules:
+    - host: __KODEX_PUBLIC_HOST__
+      http:
+        paths:
+          - path: /api/v1/hooks/
+            pathType: Prefix
+            backend:
+              service: {name: interaction-gateway, port: {name: https}}

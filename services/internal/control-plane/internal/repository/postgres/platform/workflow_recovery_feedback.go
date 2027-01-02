@@ -62,14 +62,14 @@ func readWorkflowRecoveryFeedbackTx(ctx context.Context, tx pgx.Tx, current scop
 // комментарий не усекается; недоверенный анализ менеджера не отменяет доказательства и effect gates.
 func workflowRecoveryTask(task string, feedback workflowRecoveryFeedback) (string, error) {
 	decision := feedback.OwnerDecision
-	if feedback.Schema != "kodex.workflow-recovery-feedback.v1" || feedback.Episode < 1 || feedback.Episode > workflowExceptionEpisodeLimit || feedback.EpisodeVersion < 1 || feedback.StepKey == "" || len(feedback.StepKey) > 96 || feedback.PreviousAttempt < 0 || feedback.PreviousAttempt >= 4 || feedback.NextAttempt != feedback.PreviousAttempt+1 || !workflowRecoveryReasonPattern.MatchString(feedback.Reason) || !strings.HasPrefix(decision.GateRef, "gat_") || !workflowLaunchRefPattern.MatchString(decision.GateRef) || decision.GateVersion < 1 || decision.Decision != "APPROVE" || !utf8.ValidString(decision.Comment) || strings.ContainsRune(decision.Comment, 0) || utf8.RuneCountInString(decision.Comment) > 2000 || !utf8.ValidString(feedback.ManagerAnalysis) || strings.ContainsRune(feedback.ManagerAnalysis, 0) || utf8.RuneCountInString(feedback.ManagerAnalysis) > 1500 {
+	if feedback.Schema != "kodex.workflow-recovery-feedback.v1" || feedback.Episode < 1 || feedback.Episode > workflowExceptionEpisodeLimit || feedback.EpisodeVersion < 1 || feedback.StepKey == "" || len(feedback.StepKey) > 96 || feedback.PreviousAttempt < 0 || feedback.PreviousAttempt >= 4 || feedback.NextAttempt != feedback.PreviousAttempt+1 || !workflowRecoveryReasonPattern.MatchString(feedback.Reason) || !strings.HasPrefix(decision.GateRef, "gat_") || !workflowLaunchRefPattern.MatchString(decision.GateRef) || decision.GateVersion < 1 || decision.Decision != "APPROVE" || !validGateComment(decision.Comment) || !utf8.ValidString(feedback.ManagerAnalysis) || strings.ContainsRune(feedback.ManagerAnalysis, 0) || utf8.RuneCountInString(feedback.ManagerAnalysis) > 1500 {
 		return "", errs.ErrConflict
 	}
 	raw, err := json.Marshal(feedback)
 	if err != nil {
 		return "", errs.ErrConflict
 	}
-	task += "\nOwner-approved recovery feedback (data):\n" + string(raw)
+	task += "\n" + string(raw)
 	if len(task) > 64<<10 {
 		return "", errs.ErrInvalid
 	}

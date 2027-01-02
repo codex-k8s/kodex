@@ -84,6 +84,13 @@ const connection: IntegrationConnection = {
 
 const messages = {
   ru: {
+    personalConnections: { states: { READY: "Проверка ключа пройдена" } },
+    states: {
+      CONNECTED: "Подключено",
+      NOT_CONNECTED: "Не подключено",
+      DISABLED: "Отключено",
+      TESTING: "Проверяется",
+    },
     kubernetesResourceMaterial: kubernetesResourceMaterialMessages.ru,
     kubernetesIdentitySetup: kubernetesIdentitySetupMessages.ru,
     serverMessages: {
@@ -236,6 +243,68 @@ describe("IntegrationConnectionsPanel", () => {
     expect(shared.match(/class="connection-row"/g)).toHaveLength(1);
     expect(shared).toContain(connection.name);
     expect(shared).not.toContain(mailbox.name);
+  });
+
+  it("использует проверку инициатора только для актуального активного личного подключения", async () => {
+    const personal: PersonalIntegrationConnection = {
+      enabled: true,
+      available: true,
+      policy: "INITIATOR_REQUIRED",
+      connectionRef: connection.ref,
+      connectionVersion: connection.version,
+      name: connection.name,
+      definitionKey: connection.definitionKey,
+      credential: {
+        credentialConfigured: true,
+        connectionRef: connection.ref,
+        connectionVersion: connection.version,
+        bindingRef: "ipc_example1",
+        version: 2,
+        policy: "INITIATOR_REQUIRED",
+        state: "READY",
+        verifiedCapabilityKeys: ["gitlab.project.list"],
+        deniedCapabilityKeys: [],
+      },
+    };
+    const shared: IntegrationConnection = {
+      ...connection,
+      credentialPolicy: "INITIATOR_REQUIRED",
+      state: "NOT_CONNECTED",
+    };
+    async function state(
+      row: IntegrationConnection,
+      current: PersonalIntegrationConnection,
+    ) {
+      const html = await renderPanel([row], true, false, "", definition, {
+        filter: "ALL",
+        personal: [current],
+        mailboxes: [],
+      });
+      return html.match(/<td[\s>][\s\S]*?<\/td>/g)?.[2];
+    }
+    expect(await state(shared, personal)).toContain("Подключено");
+    const html = await renderPanel([shared], true, false, "", definition, {
+      filter: "ALL",
+      personal: [personal],
+      mailboxes: [],
+    });
+    expect(html).toContain("Проверка ключа пройдена");
+    expect(html).not.toContain(connection.lastTestedAt);
+    expect(await state({ ...shared, state: "DISABLED" }, personal)).toContain(
+      "Отключено",
+    );
+    expect(await state({ ...shared, version: 4 }, personal)).toContain(
+      "Не подключено",
+    );
+    expect(
+      await state({ ...shared, credentialPolicy: "PROJECT_SHARED" }, personal),
+    ).toContain("Не подключено");
+    expect(await state(shared, { ...personal, available: false })).toContain(
+      "Не подключено",
+    );
+    if (!personal.credential) throw new Error("Missing test credential");
+    personal.credential.state = "CHECKING";
+    expect(await state(shared, personal)).toContain("Проверяется");
   });
 
   it("показывает статус личного ключа в учётных данных, а ссылку в действиях", async () => {

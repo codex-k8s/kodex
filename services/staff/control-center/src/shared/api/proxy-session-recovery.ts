@@ -9,6 +9,15 @@ import {
 export const ingressProxyRecoveryCode = "INGRESS_PROXY_AUTHORIZATION_REQUIRED";
 export const ingressProxyRecoveryKey = "kodex.session.proxy-recovery";
 const proxySignInPath = "/oauth2/sign_in";
+export const proxySignInHome = proxySignInPath + "?rd=%2F";
+
+// Страница может удержать текущий документ с несохранённым вводом.
+// Только точный ответ AuthOnly. Ошибка запроса остаётся без повтора.
+const navigationGuards = new Set<() => boolean>();
+export function guardProxyNavigation(guard: () => boolean) {
+  navigationGuards.add(guard);
+  return () => navigationGuards.delete(guard);
+}
 const referencePattern = /^[A-Za-z0-9_-]{8,128}$/;
 const recoveringLocations = new WeakSet();
 
@@ -97,6 +106,7 @@ export function recoverIngressProxySession(
     return false;
   if (recoveringLocations.has(location)) return true;
   try {
+    for (const guard of navigationGuards) if (guard()) return true;
     const storage = context?.storage ?? window.sessionStorage;
     // Один переход до validated owner session readback, в том числе после
     // загрузки нового документа. Никакого повторного API/mutation запроса.

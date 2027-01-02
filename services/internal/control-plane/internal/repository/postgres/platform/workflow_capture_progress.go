@@ -44,15 +44,14 @@ func (repository *Repository) continueWorkflowCaptureTx(ctx context.Context, tx 
 			}
 		}
 	}
-	var agentID, name, role, sessionID, agentRef, task string
+	var agentID, name, role, sessionID, agentRef string
 	var attempt int32
-	if tx.QueryRow(ctx, queryWorkflowCaptureParent, pgx.StrictNamedArgs{"organization_id": current.organizationID, "node_id": lease["nodeID"], "root_run_id": root.ID, "run_id": lease["runID"]}).Scan(&agentID, &attempt, &name, &role, &sessionID, &agentRef, &task) != nil {
+	if tx.QueryRow(ctx, queryWorkflowCaptureParent, pgx.StrictNamedArgs{"organization_id": current.organizationID, "node_id": lease["nodeID"], "root_run_id": root.ID, "run_id": lease["runID"]}).Scan(&agentID, &attempt, &name, &role, &sessionID, &agentRef) != nil {
 		return true, errs.ErrConflict
 	}
-	task += "\nYour explicitly requested intermediate files have been captured. Read their exact revision and digest from the fresh file catalog before using integrations. Continue the assigned step; this is the same business attempt and no downstream step has been accepted. Return the final typed result declaration after all mandatory work finishes."
-	if len(task) > 64<<10 {
-		return true, errs.ErrInvalid
-	}
+	// The same session already holds its assignment. Only confirmed keys cross the turn boundary.
+	// Задание уже есть в сессии. В следующий ход передаём только ключи подтверждённых файлов.
+	task := string(asJSON(map[string]any{"capturedArtifactKeys": declaration.ArtifactKeys}))
 	var lockedSession string
 	var number int64
 	if tx.QueryRow(ctx, queryRuntimeCallbackSelectParentSession, pgx.StrictNamedArgs{"organization_id": current.organizationID, "parent_run_id": lease["runID"]}).Scan(&lockedSession, &number) != nil || lockedSession != sessionID {

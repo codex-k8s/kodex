@@ -33,8 +33,15 @@ SELECT
     WHERE artifact.organization_id = @organization_id::uuid
       AND artifact.admission_state IN ('PENDING', 'CLAIMED')
       AND (artifact.policy_revision <> @policy_revision OR artifact.policy_sha256 <> @policy_sha256)
-  )) AS admission_available,
-  EXISTS (
+  ) OR (@application_enabled::boolean AND EXISTS (
+    SELECT 1 FROM control_plane.integration_invocations release
+    WHERE release.organization_id=@organization_id::uuid AND release.state='SUCCEEDED'
+      AND release.application_state='ADMISSION_PENDING'
+      AND release.application_input->>'policySha256'=@policy_sha256
+      AND (release.application_input->>'policyVersion')::bigint=@policy_revision
+      AND control_plane.runtime_execution_before_deadline(release.organization_id,release.run_id)
+  ))) AS admission_available,
+  (EXISTS (
     SELECT 1
     FROM control_plane.image_artifacts artifact
     JOIN control_plane.role_image_promotion_requests request
@@ -77,4 +84,11 @@ SELECT
         OR (request.state = 'PROMOTING' AND artifact.promotion_state = 'AUTHORIZED'
           AND artifact.promotion_authorization_expires_at <= clock_timestamp())
       )
-  ) AS promotion_available
+  ) OR (@application_enabled::boolean AND EXISTS (
+    SELECT 1 FROM control_plane.integration_invocations release
+    WHERE release.organization_id=@organization_id::uuid AND release.state='SUCCEEDED'
+      AND release.application_state='PROMOTION_PENDING'
+      AND release.application_input->>'policySha256'=@policy_sha256
+      AND (release.application_input->>'policyVersion')::bigint=@policy_revision
+      AND control_plane.runtime_execution_before_deadline(release.organization_id,release.run_id)
+  ))) AS promotion_available

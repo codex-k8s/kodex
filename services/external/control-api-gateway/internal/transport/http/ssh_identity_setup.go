@@ -3,7 +3,6 @@ package httptransport
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -49,14 +48,10 @@ func sshSetupObject(w http.ResponseWriter, r *http.Request, keys ...string) ([]b
 	return raw, true
 }
 
-// sshHTTPSetupReference requires the exact owner-assigned public reference representation, rather than accepting an arbitrary opaque identifier carrying the same prefix.
-// sshHTTPSetupReference требует exact owner-assigned public reference representation вместо произвольного opaque identifier с таким же prefix.
+// sshHTTPSetupReference accepts the 24 unpadded URL-safe characters issued for 18 random bytes and excludes the longer readiness probe.
+// sshHTTPSetupReference принимает 24 символа URL-безопасной кодировки 18 случайных байтов без дополнения и исключает более длинную пробу готовности.
 func sshHTTPSetupReference(ref string) bool {
-	if len(ref) != 36 || !strings.HasPrefix(ref, "ssu_") || strings.ToLower(ref) != ref {
-		return false
-	}
-	raw, err := hex.DecodeString(ref[4:])
-	return err == nil && len(raw) == 16
+	return len(ref) == len("ssu_")+24 && strings.HasPrefix(ref, "ssu_") && managedssh.OwnerReference(ref)
 }
 
 // sshSetupMutation admits only one canonical bounded ETag, with an explicit zero for first personal allocation, without changing the existing positive-version mutation parser.

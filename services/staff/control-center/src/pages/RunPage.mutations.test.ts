@@ -1,4 +1,4 @@
-import { createPinia, setActivePinia } from "pinia";
+import { createPinia, setActivePinia, type Pinia } from "pinia";
 import {
   defineComponent,
   nextTick,
@@ -21,9 +21,15 @@ import type {
   Run,
   WorkMessageMode,
 } from "@/shared/api/generated/openapi/types.gen";
-import { AppProblem } from "@/shared/api/problem";
+import {
+  AppProblem,
+  setUnauthorizedHandler,
+  unwrap,
+} from "@/shared/api/problem";
+import { resetOwnerRequests } from "@/shared/api/owner-lifetime";
 import { setSupportContext } from "@/shared/api/support-context";
 import RunPage from "./RunPage.vue";
+import DecisionsPage from "./DecisionsPage.vue";
 
 const {
   readSubscription,
@@ -87,6 +93,33 @@ vi.mock("@/features/runs/work-messages", async (importOriginal) => {
   };
 });
 
+const recovery = vi.hoisted(() => ({
+  verifyOwnerRead: vi.fn(),
+  read: vi.fn(),
+}));
+vi.mock("@/features/session/store", () => ({
+  useSessionStore: () => ({
+    captureOwnerRead: () => ({
+      deadline: Date.now() + 60000,
+      verify: recovery.verifyOwnerRead,
+    }),
+  }),
+}));
+vi.mock("@/features/workboard/gate-projects", async () => {
+  const { ref } = await import("vue");
+  return {
+    useGateProjects: () => ({
+      projects: ref({}),
+      ensure: vi.fn(),
+      dispose: vi.fn(),
+    }),
+  };
+});
+vi.mock("@/features/workboard/gate-navigation", async (original) => ({
+  ...(await original<typeof import("@/features/workboard/gate-navigation")>()),
+  readAddressedGate: recovery.read,
+}));
+
 const disposers: Array<() => void> = [];
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
@@ -95,7 +128,11 @@ afterEach(() => {
 });
 async function page(
   runState: Run["state"] = "SUCCEEDED",
-  options: { fullChat?: boolean; prepare?: (run: Run) => void } = {},
+  options: {
+    pinia?: Pinia;
+    fullChat?: boolean;
+    prepare?: (run: Run) => void;
+  } = {},
 ) {
   preflightWorkMessages.mockReset().mockResolvedValue({ recipients: [] });
   sendWorkMessage.mockReset().mockResolvedValue(undefined);
@@ -107,7 +144,7 @@ async function page(
     setTimeout,
     clearTimeout,
   });
-  const pinia = createPinia();
+  const pinia = options.pinia ?? createPinia();
   setActivePinia(pinia);
   const platform = usePlatformStore();
   platform.bootstrap = {
@@ -205,6 +242,9 @@ async function page(
     chatDebug: Ref<boolean>;
     canChooseRecipients: Ref<boolean>;
     mentionCandidates: Ref<LogicalWorkSession[]>;
+    recipientLabel(
+      session: Pick<LogicalWorkSession, "sessionRef" | "title">,
+    ): string;
     setRecipients(refs: string[]): void;
     busy: Ref<boolean>;
     canAttachToTurn: Ref<boolean>;
@@ -217,6 +257,7 @@ async function page(
     broadcastSessionLimitExceeded: Ref<boolean>;
     addressedRecipients: Ref<LogicalWorkSession[]>;
     blockedReason: Ref<string | undefined>;
+    workspaceFailures: Ref<ReadonlyMap<string, string>>;
     draftDestination: Ref<string>;
     continuationNotice: Ref<{ message: string; action: string } | undefined>;
     startAgain: Ref<{ path: object; label: string } | undefined>;
@@ -237,7 +278,11 @@ async function page(
     submitChat(mode?: WorkMessageMode): Promise<void>;
     addRecipient(sessionRef: string): Promise<void>;
     comments: Ref<Record<string, string>>;
+    openGateList: Ref<OwnerGate[]>;
+    gateRecovery: { state: Ref<string>; check(): Promise<void> };
     reviewValidation: Ref<Record<string, string>>;
+    gateCommentInputs: Map<string, { focus(): void }>;
+    gateAttachmentStates: Ref<Record<string, { ready: boolean }>>;
     markReview(gate: OwnerGate, ready: boolean): void;
     gateAttachmentComposers: Map<
       string,
@@ -245,7 +290,7 @@ async function page(
     >;
     decide(
       gate: OwnerGate,
-      decision: "APPROVE" | "REQUEST_CHANGES" | "REJECT",
+      decision: OwnerGate["allowedDecisions"][number],
     ): Promise<void>;
     openActivity(nodeRef?: string): void;
   }
@@ -271,13 +316,24 @@ async function page(
       createI18n({
         legacy: false,
         locale: "ru",
+        messages: {
+          ru: {
+            runs: { delivery: { sessionLabel: "{name} · сессия {index}" } },
+          },
+        },
         missingWarn: false,
         fallbackWarn: false,
       }),
     );
   application.mount({});
-  disposers.push(() => application.unmount());
+  function unmount() {
+    application.unmount();
+    disposers.splice(disposers.indexOf(unmount), 1);
+  }
+  disposers.push(unmount);
   return {
+    pinia,
+    unmount,
     state,
     router,
     send,
@@ -607,9 +663,9 @@ it("фиксирует по одному адресату на сотрудни�
     state: "RUNNING",
     lastUsedAt: `2026-12-09T12:00:${second}Z`,
   });
-  const recent = session("ses_recent", "agt_one", "30");
-  const old = session("ses_older", "agt_one", "10");
-  const other = session("ses_other", "agt_two", "20");
+  const recent = { ...session("ses_recent", "agt_one", "30"), titleOrdinal: 3 };
+  const old = { ...session("ses_older", "agt_one", "10"), titleOrdinal: 2 };
+  const other = { ...session("ses_other", "agt_two", "20"), titleOrdinal: 1 };
   readLogicalChat.mockResolvedValue({
     work: {
       rootRunRef: "run_one",
@@ -636,6 +692,10 @@ it("фиксирует по одному адресату на сотрудни�
     [],
     expect.any(AbortSignal),
   );
+  expect(
+    state.recipientLabel({ sessionRef: old.sessionRef, title: old.title }),
+  ).toBe("Сотрудник · сессия 2");
+  expect(state.recipientLabel(recent)).toBe("Сотрудник · сессия 3");
   state.turn.value = "Общий текст";
   await state.submitChat();
   expect(sendWorkMessage).toHaveBeenCalledWith(
@@ -928,6 +988,85 @@ it("сохраняет черновик после точного HTTP 409 и н
   expect(send).toHaveBeenCalledOnce();
   expect(sendWorkMessage).not.toHaveBeenCalled();
   expect(state.turn.value).toBe("Черновик из завершённой сессии");
+});
+
+it("показывает запрет записи из нового снимка с той же версией завершённого запуска", async () => {
+  const { state, platform, send } = await page("FAILED", { fullChat: true });
+  await vi.waitFor(() => expect(readChatRecipient).toHaveBeenCalledOnce());
+  const run = platform.runs.run_one;
+  if (!run?.sessionRef) throw new Error("Synthetic session is missing");
+  state.turn.value = "Проверьте результат";
+  platform.runs[run.ref] = {
+    ...run,
+    sessionReadiness: {
+      sessionRef: run.sessionRef,
+      storageState: "LIVE",
+      reason: "WORKSPACE_WRITER_UNCONFIRMED",
+    },
+  };
+  await vi.waitFor(() =>
+    expect(state.blockedReason.value).toBe(
+      "runs.closedWriter runs.unsentDraft",
+    ),
+  );
+  expect(state.continuationNotice.value?.action).toBe("START_NEW");
+  await state.continueRun();
+  await state.submitChat();
+  expect(state.turn.value).toBe("Проверьте результат");
+  expect(send).not.toHaveBeenCalled();
+  expect(sendWorkMessage).not.toHaveBeenCalled();
+});
+
+it("различает неподтверждённую запись сессии и ошибку снимка у разных получателей", async () => {
+  const { state, send } = await page("RUNNING", {
+    fullChat: true,
+    prepare(run) {
+      run.sessionReadiness = {
+        sessionRef: run.sessionRef,
+        storageState: "LIVE",
+        reason: "WORKSPACE_WRITER_UNCONFIRMED",
+      };
+      readLogicalChat.mockResolvedValue({
+        work: {
+          rootRunRef: run.ref,
+          projectRef: run.projectRef,
+          executionRootRefs: [run.ref],
+          sessions: [
+            { sessionRef: run.sessionRef, runRef: run.ref, state: "RUNNING" },
+            { sessionRef: "session_two", runRef: "run_two", state: "RUNNING" },
+          ],
+        },
+        executions: [],
+      });
+      preflightWorkMessages.mockResolvedValue({
+        recipients: [
+          { sessionRef: run.sessionRef, state: "ACCEPTED" },
+          {
+            sessionRef: "session_two",
+            state: "FAILED",
+            reason: "WORKSPACE_SNAPSHOT_FAILED",
+          },
+        ],
+      });
+    },
+  });
+  await vi.waitFor(() =>
+    expect(state.continuationNotice.value?.message).toBe(
+      "runs.recipientsNotReady",
+    ),
+  );
+  expect(state.workspaceFailures.value.get("session_one")).toBe(
+    "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
+  );
+  expect(state.workspaceFailures.value.get("session_two")).toBe(
+    "serverMessages.WORKSPACE_SNAPSHOT_FAILED",
+  );
+  expect(state.draftDestination.value).toBe("");
+  state.turn.value = "Черновик";
+  await state.submitChat();
+  expect(state.turn.value).toBe("Черновик");
+  expect(send).not.toHaveBeenCalled();
+  expect(sendWorkMessage).not.toHaveBeenCalled();
 });
 
 it("даёт рассылку доступному адресату, сохраняя exact recipient для серверной квитанции отказа", async () => {
@@ -1589,14 +1728,9 @@ it.each([
 );
 
 it("сохраняет исходные version/comment решения при ожидании вложений", async () => {
-  const { state, platform } = await page();
-  const gate = {
-    ref: "gate_one",
-    version: 2,
-    nextActions: ["RESOLVE_GATE"],
-    allowedDecisions: ["APPROVE"],
-  } as OwnerGate;
-  const decide = vi.spyOn(platform, "decide").mockResolvedValue(gate);
+  const { state, gate: current, decide } = await ordinaryGate();
+  // Меняется локальная копия, открытое решение в хранилище по-прежнему той же версии.
+  const gate = { ...current };
   let finish!: (value: string) => void;
   state.gateAttachmentComposers.set(gate.ref, {
     finalize: () =>
@@ -1799,3 +1933,446 @@ it.each([false, true])(
     }
   },
 );
+
+async function ordinaryGate() {
+  const { state, platform } = await page("WAITING_HUMAN");
+  const gate: OwnerGate = {
+    ...textReviewGate(),
+    textReview: undefined,
+    allowedDecisions: ["APPROVE", "REQUEST_CHANGES", "REJECT", "CANCEL"],
+  };
+  platform.gates[gate.ref] = gate;
+  const decide = vi.spyOn(platform, "decide").mockResolvedValue(gate);
+  return { state, platform, gate, decide };
+}
+
+it.each(["REQUEST_CHANGES", "REJECT"] as const)(
+  "проверяет комментарий до вложений и возвращает фокус для обычного решения %s",
+  async (decision) => {
+    const { state, gate, decide } = await ordinaryGate();
+    const finalize = vi.fn().mockResolvedValue("files");
+    const focus = vi.fn();
+    state.gateAttachmentComposers.set(gate.ref, { finalize, clear: vi.fn() });
+    state.comments.value[gate.ref] = "   \n";
+    state.gateCommentInputs.set(gate.ref, { focus });
+    await state.decide(gate, decision);
+    expect(finalize).not.toHaveBeenCalled();
+    expect(decide).not.toHaveBeenCalled();
+    expect(state.reviewValidation.value[gate.ref]).toBe(
+      decision === "REJECT"
+        ? "decisions.rejectionRequired"
+        : "decisions.changesRequired",
+    );
+    expect(focus).toHaveBeenCalledOnce();
+    state.comments.value[gate.ref] = "  Уточните итог  ";
+    await state.decide(gate, decision);
+    expect(decide).toHaveBeenCalledExactlyOnceWith(gate, {
+      decision,
+      comment: "Уточните итог",
+      attachmentSetRef: "files",
+    });
+    expect(state.reviewValidation.value[gate.ref]).toBeUndefined();
+  },
+);
+
+it("отменяет только открытое согласование один раз без обязательной причины", async () => {
+  const { state, gate, decide } = await ordinaryGate();
+  await Promise.all([
+    state.decide(gate, "CANCEL"),
+    state.decide(gate, "CANCEL"),
+  ]);
+  expect(decide).toHaveBeenCalledExactlyOnceWith(gate, {
+    decision: "CANCEL",
+    comment: undefined,
+  });
+});
+
+it.each([
+  "rights",
+  "closed",
+  "removed",
+  "changed",
+  "version",
+  "support",
+] as const)(
+  "перед отменой повторно проверяет решение после загрузки вложения при изменении %s",
+  async (change) => {
+    const { state, platform, gate, decide } = await ordinaryGate();
+    state.comments.value[gate.ref] = "Сохранить обе версии";
+    const pending = createDeferred<string>();
+    const finalize = vi.fn(() => pending.promise);
+    state.gateAttachmentComposers.set(gate.ref, { finalize, clear: vi.fn() });
+    const saving = state.decide(gate, "CANCEL");
+    expect(finalize).toHaveBeenCalledOnce();
+    if (change === "support") setSupportContext("support_fixture");
+    if (change === "rights")
+      platform.gates[gate.ref] = { ...gate, nextActions: [] };
+    if (change === "closed")
+      platform.gates[gate.ref] = { ...gate, state: "REJECTED" };
+    if (change === "removed") Reflect.deleteProperty(platform.gates, gate.ref);
+    if (change === "changed")
+      platform.gates[gate.ref] = { ...gate, allowedDecisions: ["REJECT"] };
+    if (change === "version")
+      platform.gates[gate.ref] = { ...gate, version: gate.version + 1 };
+    pending.resolve("files");
+    await saving;
+    expect(decide).not.toHaveBeenCalled();
+    expect(state.comments.value[gate.ref]).toBe("Сохранить обе версии");
+  },
+);
+
+it("ждёт готовности вложений при отмене и сохраняет добровольную причину", async () => {
+  const { state, gate, decide } = await ordinaryGate();
+  state.comments.value[gate.ref] = "  Сохранить обе версии  ";
+  state.gateAttachmentStates.value[gate.ref] = { ready: false };
+  await state.decide(gate, "CANCEL");
+  expect(decide).not.toHaveBeenCalled();
+  state.gateAttachmentStates.value[gate.ref] = { ready: true };
+  await state.decide(gate, "CANCEL");
+  expect(decide).toHaveBeenCalledExactlyOnceWith(gate, {
+    decision: "CANCEL",
+    comment: "Сохранить обе версии",
+  });
+});
+
+it("проверяет 4000 символов обычного решения до передачи файлов", async () => {
+  const { state, gate, decide } = await ordinaryGate();
+  const finalize = vi.fn().mockResolvedValue("files");
+  state.gateAttachmentComposers.set(gate.ref, { finalize, clear: vi.fn() });
+  const comment = "я".repeat(3999) + "🧭";
+  state.comments.value[gate.ref] = comment + "я";
+  await state.decide(gate, "REQUEST_CHANGES");
+  expect(finalize).not.toHaveBeenCalled();
+  expect(decide).not.toHaveBeenCalled();
+  expect(state.reviewValidation.value[gate.ref]).toBe(
+    "decisions.commentTooLong",
+  );
+  expect(state.comments.value[gate.ref]).toBe(comment + "я");
+  state.comments.value[gate.ref] = comment;
+  await state.decide(gate, "REQUEST_CHANGES");
+  expect(finalize).toHaveBeenCalledTimes(1);
+  expect(decide).toHaveBeenCalledWith(gate, {
+    decision: "REQUEST_CHANGES",
+    comment,
+    attachmentSetRef: "files",
+  });
+});
+
+function mockSignIn() {
+  const replace = vi.fn();
+  const setItem = vi.fn();
+  Object.assign(window, {
+    location: {
+      origin: "https://control.fixture",
+      pathname: "/runs/run_one",
+      search: "",
+      replace,
+    },
+    sessionStorage: { getItem: () => null, setItem },
+  });
+  return { replace, setItem };
+}
+async function proxyUnauthorized(): Promise<OwnerGate> {
+  const response = new Response(null, {
+    status: 401,
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
+  });
+  Object.defineProperty(response, "url", {
+    value: "https://control.fixture/api/v1/owner-gates/gate_text/resolution",
+  });
+  return (
+    await unwrap<OwnerGate>(
+      Promise.resolve({ response, error: "Unauthorized\n" }),
+    )
+  ).data;
+}
+
+it("при истечении входа на отправке оставляет 4000 символов в памяти до проверки того же решения, без повтора", async () => {
+  const { state, gate, decide } = await graphReview();
+  const { replace, setItem } = mockSignIn();
+  decide.mockImplementationOnce(proxyUnauthorized);
+  const draft = "📝".repeat(3999) + "\n";
+  state.comments.value[gate.ref] = draft + "?";
+  await state.decide(gate, "REQUEST_CHANGES");
+  state.comments.value[gate.ref] = draft;
+  await state.decide(gate, "REQUEST_CHANGES");
+  expect(decide).toHaveBeenCalledOnce();
+  expect(replace).not.toHaveBeenCalled();
+  expect(setItem).not.toHaveBeenCalled();
+  expect(state.comments.value[gate.ref]).toBeUndefined();
+  expect(state.gateRecovery.state.value).toBe("paused");
+  recovery.verifyOwnerRead.mockImplementationOnce(proxyUnauthorized);
+  await state.gateRecovery.check();
+  expect(state.gateRecovery.state.value).toBe("login");
+  expect(replace).not.toHaveBeenCalled();
+  expect(state.comments.value[gate.ref]).toBeUndefined();
+  recovery.read.mockResolvedValueOnce(gate);
+  recovery.verifyOwnerRead.mockImplementationOnce(
+    (_signal: AbortSignal, read: () => Promise<boolean>) => read(),
+  );
+  await state.gateRecovery.check();
+  expect(state.gateRecovery.state.value).toBe("restored");
+  expect(state.comments.value[gate.ref]).toBe(draft);
+  expect(decide).toHaveBeenCalledOnce();
+  state.markReview(gate, true);
+  await state.decide(gate, "REQUEST_CHANGES");
+  expect(decide).toHaveBeenCalledTimes(2);
+  expect(decide).toHaveBeenLastCalledWith(gate, {
+    decision: "REQUEST_CHANGES",
+    comment: draft,
+  });
+});
+
+it.each([
+  { version: 3 },
+  { state: "APPROVED" },
+  { nextActions: [] },
+  { allowedDecisions: ["REJECT"] },
+  { textReview: { sha256: "b".repeat(64) } },
+])("не возвращает ввод при изменении согласования %o", async (change) => {
+  const { state, gate, decide } = await graphReview();
+  const { replace } = mockSignIn();
+  state.comments.value[gate.ref] = "Согласовать после исправления";
+  await expect(proxyUnauthorized()).rejects.toMatchObject({ retryable: false });
+  expect(replace).not.toHaveBeenCalled();
+  recovery.read.mockResolvedValueOnce({ ...gate, ...change });
+  recovery.verifyOwnerRead.mockImplementationOnce(
+    (_signal: AbortSignal, read: () => Promise<boolean>) => read(),
+  );
+  await state.gateRecovery.check();
+  expect(state.gateRecovery.state.value).toBe("discarded");
+  expect(state.comments.value[gate.ref]).toBeUndefined();
+  expect(decide).not.toHaveBeenCalled();
+});
+
+it("при пустом редакторе оставляет штатный вход", async () => {
+  await ordinaryGate();
+  const { replace } = mockSignIn();
+  await expect(proxyUnauthorized()).rejects.toMatchObject({ retryable: false });
+  expect(replace).toHaveBeenCalledExactlyOnceWith(
+    "/oauth2/sign_in?rd=%2Fruns%2Frun_one",
+  );
+});
+
+it("истечение срока стирает отложенный текст и исключает запоздалое восстановление", async () => {
+  const { state, gate, decide } = await ordinaryGate();
+  mockSignIn();
+  vi.useFakeTimers();
+  try {
+    state.comments.value[gate.ref] = "Сверить текст";
+    await expect(proxyUnauthorized()).rejects.toMatchObject({
+      retryable: false,
+    });
+    const deferred = createDeferred<boolean>();
+    recovery.verifyOwnerRead.mockReturnValueOnce(deferred.promise);
+    const check = state.gateRecovery.check();
+    vi.advanceTimersByTime(60000);
+    deferred.resolve(true);
+    await check;
+    expect(state.gateRecovery.state.value).toBe("discarded");
+    expect(state.comments.value[gate.ref]).toBeUndefined();
+    expect(decide).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("отзыв BFF во время проверки очищает черновик, поздний ответ его не восстанавливает", async () => {
+  const { state, gate, decide } = await ordinaryGate();
+  const { replace } = mockSignIn();
+  state.comments.value[gate.ref] = "Сверить текст";
+  await expect(proxyUnauthorized()).rejects.toMatchObject({ retryable: false });
+  const read = createDeferred<boolean>();
+  recovery.verifyOwnerRead.mockReturnValueOnce(read.promise);
+  const check = state.gateRecovery.check();
+  const invalidate = vi.fn(resetOwnerRequests);
+  setUnauthorizedHandler(invalidate);
+  try {
+    const response = new Response(null, {
+      status: 401,
+      headers: { "Content-Type": "application/problem+json" },
+    });
+    Object.defineProperty(response, "url", {
+      value: "https://control.fixture/api/v1/session",
+    });
+    await expect(
+      unwrap(
+        Promise.resolve({
+          response,
+          error: { status: 401, code: "UNAUTHENTICATED" },
+        }),
+      ),
+    ).rejects.toMatchObject({ kind: "unauthorized" });
+    expect(invalidate).toHaveBeenCalledOnce();
+    read.resolve(true);
+    await check;
+    expect(state.comments.value).toEqual({});
+    expect(state.gateRecovery.state.value).toBe("discarded");
+    expect(replace).not.toHaveBeenCalled();
+    expect(decide).not.toHaveBeenCalled();
+  } finally {
+    setUnauthorizedHandler(null);
+  }
+});
+
+function reworkGate(
+  gate: OwnerGate,
+  blockReason?: NonNullable<OwnerGate["reworkPlan"]>["blockReason"],
+): OwnerGate {
+  return {
+    ...gate,
+    title: "Вернуть работу",
+    contextSummary: "Исправить документ",
+    consequencesSummary: "Доработка",
+    openedAt: "2026-09-26T00:00:00Z",
+    allowedDecisions: blockReason
+      ? ["REJECT", "CANCEL"]
+      : ["APPROVE", "REJECT", "CANCEL"],
+    decisionConsequences: [],
+    reworkPlan: {
+      schema: "kodex.workflow-upstream-rework-preview.v1",
+      sourceStepKey: "review",
+      sourceAttempt: 1,
+      authors: [{ stepKey: "author", previousAttempt: 1, nextAttempt: 2 }],
+      rechecks: [{ stepKey: "review", previousAttempt: 1, nextAttempt: 2 }],
+      blockReason,
+    },
+  };
+}
+
+it.each([true, false])(
+  "квитанция в графе переживает старый ответ той же версии, один цикл %s",
+  async (batch) => {
+    const { state, gate, platform, decide } = await ordinaryGate();
+    const previous = reworkGate(gate);
+    const repair = reworkGate(
+      gate,
+      "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED",
+    );
+    platform.gates[gate.ref] = repair;
+    if (!batch) await nextTick();
+    platform.gates[gate.ref] = previous;
+    await nextTick();
+    await state.decide(previous, "APPROVE");
+    expect(decide).not.toHaveBeenCalled();
+    expect(state.openGateList.value[0]?.allowedDecisions).toEqual([
+      "REJECT",
+      "CANCEL",
+    ]);
+    expect(state.openGateList.value[0]?.reworkPlan?.blockReason).toBe(
+      repair.reworkPlan?.blockReason,
+    );
+    platform.gates[gate.ref] = { ...previous, version: gate.version + 1 };
+    expect(state.openGateList.value[0]?.allowedDecisions).toContain("APPROVE");
+  },
+);
+
+it("401 в графе возвращает текст только с подтверждённой причиной сверки", async () => {
+  const { state, gate, platform, decide } = await ordinaryGate();
+  const previous = reworkGate(gate, "WORKFLOW_ATTEMPTS_EXHAUSTED");
+  const repair = reworkGate(
+    gate,
+    "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED",
+  );
+  platform.gates[gate.ref] = previous;
+  state.comments.value[gate.ref] = "Сверить исполнение";
+  mockSignIn();
+  await expect(proxyUnauthorized()).rejects.toMatchObject({ retryable: false });
+  recovery.read.mockResolvedValueOnce(repair);
+  recovery.verifyOwnerRead.mockImplementationOnce(
+    (_signal: AbortSignal, read: () => Promise<boolean>) => read(),
+  );
+  await state.gateRecovery.check();
+  expect(state.openGateList.value[0]?.reworkPlan?.blockReason).toBe(
+    repair.reworkPlan?.blockReason,
+  );
+  expect(state.comments.value[gate.ref]).toBe("Сверить исполнение");
+  expect(decide).not.toHaveBeenCalled();
+});
+
+async function mountDecisionList(pinia: Pinia) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: "/decisions", component: DecisionsPage }],
+  });
+  await router.push("/decisions");
+  const platform = usePlatformStore(pinia);
+  vi.spyOn(platform, "loadAudit").mockResolvedValue();
+  type PageState = {
+    selected: Ref<{ gate: OwnerGate } | undefined>;
+    selectedDecision: Ref<string | undefined>;
+    catalog: { items: Ref<OwnerGate[]> };
+  };
+  let state!: PageState;
+  const page = DecisionsPage as unknown as {
+    setup(props: object, context: SetupContext): PageState;
+  };
+  const app = createNoopRenderer().createApp(
+    defineComponent({
+      setup(props, context) {
+        state = page.setup(props, context);
+        return () => null;
+      },
+    }),
+  );
+  app.provide(ssrContextKey, { modules: new Set<string>() });
+  app.use(pinia).use(router).use(applicationI18n);
+  app.mount({});
+  await nextTick();
+  return { state, app };
+}
+
+it.each(["в решения", "на граф"])(
+  "переход между поверхностями сохраняет сверку — %s",
+  async (target) => {
+    const first = await page("WAITING_HUMAN");
+    const gate = reworkGate({ ...textReviewGate(), textReview: undefined });
+    const repair = reworkGate(
+      gate,
+      "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED",
+    );
+    if (target === "в решения") first.platform.gates[gate.ref] = repair;
+    first.platform.gates[gate.ref] = gate;
+    await nextTick();
+    first.unmount();
+    const list = await mountDecisionList(first.pinia);
+    try {
+      if (target === "в решения") {
+        expect(list.state.selected.value?.gate.reworkPlan?.blockReason).toBe(
+          repair.reworkPlan?.blockReason,
+        );
+        expect(list.state.selectedDecision.value).toBeUndefined();
+        return;
+      }
+      list.state.catalog.items.value = [repair];
+      await nextTick();
+      expect(list.state.selected.value?.gate.reworkPlan?.blockReason).toBe(
+        repair.reworkPlan?.blockReason,
+      );
+    } finally {
+      list.app.unmount();
+    }
+    const second = await page("WAITING_HUMAN", { pinia: first.pinia });
+    expect(second.state.openGateList.value[0]?.allowedDecisions).toEqual([
+      "REJECT",
+      "CANCEL",
+    ]);
+  },
+);
+
+it("поздняя карточка сверки в графе не возвращает право на отмену", async () => {
+  const { state, gate, platform, decide } = await ordinaryGate();
+  const repair = reworkGate(
+    gate,
+    "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED",
+  );
+  platform.gates[gate.ref] = { ...repair, nextActions: [] };
+  await nextTick();
+  platform.gates[gate.ref] = repair;
+  await nextTick();
+  await state.decide(repair, "CANCEL");
+  expect(decide).not.toHaveBeenCalled();
+  expect(state.openGateList.value[0]?.nextActions).not.toContain(
+    "RESOLVE_GATE",
+  );
+});

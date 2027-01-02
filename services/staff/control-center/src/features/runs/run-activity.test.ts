@@ -109,6 +109,8 @@ describe("закрытая локализация failed результата", 
     "RUNTIME_CONFIGURATION_STALE",
     "RUNTIME_PROVIDER_UNAVAILABLE",
     "RUNTIME_WORKLOAD_EXITED",
+    "RUNTIME_WORKSPACE_INVALID",
+    "RUNTIME_RESULT_INVALID",
   ])("локализует только точный FAILED %s", (code) => {
     expect(assistantFailureMessageKey(code, "FAILED")).toBe(
       `serverMessages.${code}`,
@@ -597,6 +599,66 @@ describe("компактное представление exact хода", () =>
     expect(
       presentRunTranscriptItems([failure, otherReason, root], null),
     ).toHaveLength(2);
+  });
+
+  it.each(["CANCELLED", "FAILED", "RUNNING", "SUCCEEDED"] as const)(
+    "не переносит состояние родительского узла %s на доставку результата",
+    (nodeState) => {
+      const delivery: PresentedRunEvent = {
+        ...required(events[0]),
+        message: undefined,
+        type: "CALLBACK_DELIVERED",
+        messageKind: "FINAL_MESSAGE",
+        nodeState,
+        runState: "RUNNING",
+        summary: "Доставка подтверждена",
+        displaySummary: "Доставка подтверждена",
+      };
+      const entry = required(buildRunTranscriptItems([delivery])[0]);
+      expect(entry.summary).toBe(delivery.summary);
+      expect(ordinaryChatItem(entry)).toBe(true);
+      expect(entry.state).toBeUndefined();
+      expect(delivery.nodeState).toBe(nodeState);
+      const stopped = {
+        ...delivery,
+        type: "NODE_STATE_CHANGED" as const,
+        messageKind: "STATE" as const,
+        serviceCode: "RUN_NODE_CANCELLED" as const,
+        nodeState: "CANCELLED" as const,
+      };
+      expect(required(buildRunTranscriptItems([stopped])[0]).state).toBe(
+        "CANCELLED",
+      );
+    },
+  );
+
+  it("оставляет обе доставки рядом с итогом координатора без повтора итога", () => {
+    const base = required(events[0]);
+    const delivery: PresentedRunEvent = {
+      ...base,
+      type: "CALLBACK_DELIVERED",
+      messageKind: "FINAL_MESSAGE",
+      message: undefined,
+      nodeState: "SUCCEEDED",
+      displaySummary: "Результат доставлен",
+    };
+    const items = buildRunTranscriptItems([
+      delivery,
+      { ...delivery, sequence: 3, ref: "evt_delivery_2" },
+      {
+        ...base,
+        ref: "evt_answer",
+        sequence: 4,
+        messageKind: "FINAL_MESSAGE",
+        message: { ...required(base.message), phase: "FINAL", text: "Готово" },
+      },
+      { ...delivery, type: "TURN_COMPLETED", ref: "evt_end", sequence: 5 },
+    ]);
+    expect(items.filter(ordinaryChatItem).map((item) => item.summary)).toEqual([
+      "Результат доставлен",
+      "Результат доставлен",
+      "Готово",
+    ]);
   });
 
   it("показывает недостающее заключение даже после ответа координатора", () => {
@@ -3251,6 +3313,7 @@ it("отличает итоговую квитанцию процесса от �
   for (const summary of [
     "{",
     "{}",
+    "Готово.\n\n" + JSON.stringify(receipt),
     JSON.stringify({ ...receipt, note: "Комментарий" }),
     JSON.stringify({ ...receipt, results: [{}] }),
     JSON.stringify({ results: receipt.results }),

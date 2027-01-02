@@ -35,9 +35,16 @@ def main():
             path = directory / ("connection-" + str(index) + ".json")
             path.write_text(json.dumps(configuration))
             connections += ["--ssh-compose-connection", str(path)]
+        source_sha = run(["git", "rev-parse", "HEAD"], root).decode().strip()
+        heads = json.loads(run(["python3", "tools/release/schema-heads.py", "--repository", str(root), "--source-sha", source_sha], root))
+        local = dict(configuration, port="22", address="172.23.1.40")
+        del local["ssh_secret_ref"]
+        local_path = directory / "local.json"
+        local_path.write_text(json.dumps(local, sort_keys=True, separators=(",", ":")))
+        digest = hashlib.sha256(local_path.read_bytes()).hexdigest()
         failures = []
-        for profile in ("web-only",):
-            lock = {"schema_version": 2, "profile": profile, "source_sha": "b" * 40, "build_run_id": "local",
+        for profile, isolated in (("web-only", False), ("web-only", True)):
+            lock = {"schema_version": 2, "profile": profile, "source_sha": source_sha, "schema_heads": heads, "build_run_id": "local",
                     "registry": {"push": "push.fixture.example", "node_pull": "pull.fixture.example", "repository_prefix": "kodex"},
                     "images": [{"component": item["component"], "repository": "kodex/" + item["component"], "digest": "sha256:" + "c" * 64,
                                 "pull_ref": "pull.fixture.example/kodex/" + item["component"] + "@sha256:" + "c" * 64} for item in components],
@@ -55,15 +62,21 @@ def main():
                          "--kubernetes-api-endpoint-cidrs", "192.0.2.11/32", "--kubernetes-api-endpoint-ports", "6443",
                          "--ingress-class", "nginx", "--cluster-issuer", "fixture-issuer", "--ingress-namespace", "ingress-nginx", "--ingress-pod-name", "ingress-nginx",
                          "--oidc-namespace", "kodex-identity", "--oidc-pod-name", "keycloak", "--oidc-pod-component", "identity", "--oidc-target-port", "8443"] + connections
+            if isolated:
+                arguments += ["--ssh-compose-local-target", str(local_path), "--ssh-compose-local-target-sha256", digest]
+            output.unlink(missing_ok=True)
             try:
                 run(arguments, root)
             except RuntimeError as error:
+                if not output.exists():
+                    raise
                 # Render содержит только synthetic metadata; выводим bounded причину fail-closed.
                 zero_pins = [line.strip()[:320] for line in output.read_text().splitlines() if "sha256:" + "0" * 64 in line] if output.exists() else []
                 failures.append(str(error) + " remaining synthetic render zero pins: " + json.dumps(zero_pins[:8]))
             documents = [json.loads(line) for line in run(["yq", "-o=json", "-I=0", ".", str(output)], root).decode().splitlines() if line.strip() != "null"]
             identities = [(item["apiVersion"], item["kind"], item["metadata"].get("namespace", ""), item["metadata"]["name"]) for item in documents]
             assert len(identities) == len(set(identities)), "duplicate environment resources"
+            consumers = set()
             ssh_rules = []
             for item in documents:
                 if item["kind"] == "NetworkPolicy":
@@ -74,6 +87,12 @@ def main():
                             ssh_rules.append(rule["to"])
                 if item["kind"] == "Deployment":
                     pod = item["spec"]["template"]["spec"]
+                    for container in pod["containers"] + pod.get("initContainers", []):
+                        settings = [entry for entry in container.get("env", []) if entry["name"].startswith("KODEX_SSH_COMPOSE_LOCAL_")]
+                        if settings:
+                            assert len(settings) == 2 and item["metadata"]["name"] == container["name"]
+                            assert {"name": "KODEX_SSH_COMPOSE_LOCAL_SHA256", "value": digest} in settings
+                            consumers.add(container["name"])
                     signing = [volume for volume in pod.get("volumes", []) if volume.get("secret", {}).get("secretName") == "kodex-ssh-compose-signing"]
                     if item["metadata"]["name"] == "control-plane":
                         assert len(signing) == 1 and signing[0]["secret"]["defaultMode"] == 0o440
@@ -82,8 +101,12 @@ def main():
                         assert any(mount["name"] == signing[0]["name"] and mount["readOnly"] for mount in main["volumeMounts"])
                     else:
                         assert not signing, "owner signing key projected outside CP"
-            assert sorted(json.dumps(rule, sort_keys=True) for rule in ssh_rules) == sorted(json.dumps([{"ipBlock": {"cidr": cidr}}], sort_keys=True) for cidr in ("8.8.8.8/32", "2606:4700:4700::1111/128"))
-            print("SSH Compose environment boundary passed:", profile, flush=True)
+            peers = ["8.8.8.8/32", "2606:4700:4700::1111/128"]
+            if isolated:
+                peers.append("172.23.1.40/32")
+            assert consumers == ({"control-plane", "control-api-gateway", "integration-gateway"} if isolated else set())
+            assert sorted(json.dumps(rule, sort_keys=True) for rule in ssh_rules) == sorted(json.dumps([{"ipBlock": {"cidr": cidr}}], sort_keys=True) for cidr in peers)
+            print("SSH Compose environment boundary passed:", profile, "local" if isolated else "public", flush=True)
         if failures:
             raise RuntimeError("full environment render failed despite SSH boundary checks: " + " | ".join(failures))
         print("SSH Compose full environment render passed for web-only")

@@ -531,7 +531,7 @@ func TestBootstrapComponent(t *testing.T) {
 		testNestedDelegation(t, ctx, repository)
 	})
 	t.Run("human gate resolves once and completes root", func(t *testing.T) {
-		testHumanGateLifecycle(t, ctx, repository, pool)
+		testHumanGateLifecycle(t, ctx, repository, pool, nil)
 	})
 	t.Run("idempotency occ and concurrent run creation", func(t *testing.T) {
 		testIdempotencyOCCAndConcurrentRuns(t, ctx, repository)
@@ -4631,6 +4631,13 @@ func testProjectMembershipCandidate(t *testing.T, ctx context.Context, repositor
 	if err != nil || len(organizationCandidates) != 1 || organizationCandidates[0].DisplayName != candidateInput.ExternalDisplayName || organizationCandidates[0].EmailMasked != candidateInput.ExternalEmailHint {
 		t.Fatalf("list organization membership candidate: candidates=%#v err=%v", organizationCandidates, err)
 	}
+	// В полном Bootstrap предыдущие проверки уже создали участника организации.
+	// Запоминаем точный состав, чтобы также обнаружить пропажу или замену прежних участников.
+	memberFilter := query.Filter{Page: query.Page{Size: 20}}
+	previousMembers, nextPage, err := service.ListPlatformMemberships(ctx, owner, memberFilter)
+	if err != nil || nextPage != "" || len(previousMembers) == 0 {
+		t.Fatalf("snapshot organization membership before addition: count=%d err=%v", len(previousMembers), err)
+	}
 	organizationMember, err := service.Execute(ctx, command.Command{
 		Kind: command.AddPlatformMembership, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "organization-membership-candidate-add"},
 		Payload: command.PlatformMembershipInput{UserRef: organizationCandidates[0].Ref, Role: "OPERATOR", Active: true},
@@ -4841,14 +4848,25 @@ func testProjectMembershipCandidate(t *testing.T, ctx context.Context, repositor
 	}); !errors.Is(err, domainerrs.ErrNotFound) {
 		t.Fatalf("foreign project membership ref was not hidden: %v", err)
 	}
-	platformMemberships, _, err := service.ListPlatformMemberships(ctx, owner, query.Filter{Page: query.Page{Size: 20}})
-	if err != nil || len(platformMemberships) != 2 {
-		t.Fatalf("list organization memberships: memberships=%#v err=%v", platformMemberships, err)
+	platformMemberships, nextPage, err := service.ListPlatformMemberships(ctx, owner, memberFilter)
+	if err != nil || nextPage != "" || len(platformMemberships) != len(previousMembers)+1 {
+		t.Fatalf("list organization memberships: count=%d err=%v", len(platformMemberships), err)
 	}
 	var ownerMembership entity.Membership
+	listed := make(map[string]entity.Membership, len(platformMemberships))
 	for _, membership := range platformMemberships {
+		listed[membership.Ref] = membership
 		if membership.Role == "OWNER" {
 			ownerMembership = membership
+		}
+	}
+	operator := listed[organizationMember.Membership.Ref]
+	if operator.User.Ref != organizationCandidates[0].Ref || !operator.Active || operator.Role != "OPERATOR" {
+		t.Fatal("added organization operator missing or changed")
+	}
+	for _, previous := range previousMembers {
+		if !reflect.DeepEqual(listed[previous.Ref], previous) {
+			t.Fatal("existing organization membership missing or changed")
 		}
 	}
 	if ownerMembership.Ref == "" {
@@ -5202,7 +5220,7 @@ func testScheduleLifecycle(t *testing.T, ctx context.Context, repository *Reposi
 		Payload:  command.ScheduleInput{Ref: archiveCandidate.Schedule.Ref},
 	}
 	archived, err := service.Execute(ctx, archiveCommand)
-	if err != nil || archived.Schedule == nil || archived.Schedule.State != "ARCHIVED" || archived.Schedule.Enabled || archived.Schedule.NextRunAt != nil || !reflect.DeepEqual(archived.Schedule.NextActions, []string{"OPEN", "DELETE"}) ||
+	if err != nil || archived.Schedule == nil || archived.Schedule.State != "ARCHIVED" || archived.Schedule.Enabled || archived.Schedule.NextRunAt != nil || !reflect.DeepEqual(archived.Schedule.NextActions, []string{"OPEN", "DELETE", "RESTORE"}) ||
 		!reflect.DeepEqual(archived.Schedule.CurrentRevision, archiveCandidate.Schedule.CurrentRevision) {
 		t.Fatalf("archive schedule: schedule=%#v err=%v", archived.Schedule, err)
 	}
@@ -5672,7 +5690,7 @@ func testIdempotencyOCCAndConcurrentRuns(t *testing.T, ctx context.Context, repo
 // REQUEST_CHANGES создаёт отдельный physical child и сохраняет первый gate; новый result gate предшествует final callback.
 // Card counters и исторические source/consequence проверяются по actual owner reads;
 // тестовые команды не являются ручным review или работающим агентом.
-func testHumanGateLifecycle(t *testing.T, ctx context.Context, repository *Repository, pool *pgxpool.Pool) {
+func testHumanGateLifecycle(t *testing.T, ctx context.Context, repository *Repository, pool *pgxpool.Pool, afterApproval func(*platformservice.Service, value.Principal, value.Principal, string, string)) {
 	seedObservedCatalogFixture(t, ctx, repository)
 	t.Helper()
 	owner := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{
@@ -5695,6 +5713,16 @@ func testHumanGateLifecycle(t *testing.T, ctx context.Context, repository *Repos
 		t.Fatalf("create gate project: result=%#v err=%v", project.Project, err)
 	}
 	reviewer := createLifecycleAgent(t, ctx, service, owner, project.Project.Ref, "gate-reviewer", "Legal reviewer")
+	if afterApproval != nil {
+		for _, capability := range []string{"platform.run.delegate", runtimecontract.ArtifactCapability} {
+			assigned, err := service.Execute(ctx, command.Command{Kind: command.ChangeAgentCapability, Principal: owner,
+				Mutation: value.Mutation{IdempotencyKey: "gate-capability-" + capability, ExpectedVersion: &reviewer.Version}, Payload: command.AgentBindingInput{AgentRef: reviewer.Ref, BindingRef: capability, Enabled: true}})
+			if err != nil {
+				t.Fatal("enable reviewed file", err)
+			}
+			reviewer = *assigned.Agent
+		}
+	}
 	draft := entity.WorkflowVersion{Ref: "draft", Name: "Contract review", Purpose: "Prepare a contract recommendation",
 		CoordinatorAgentRef: reviewer.Ref, VersionNumber: 1, Concurrency: 1, TimeoutSeconds: 3600,
 		CompletionCriteria: "A recommendation is approved by the owner", ResultSchema: map[string]any{},
@@ -5702,6 +5730,9 @@ func testHumanGateLifecycle(t *testing.T, ctx context.Context, repository *Repos
 		Steps: []entity.WorkflowStep{{Key: "review", Position: 1, Name: "Review contract", AgentRef: reviewer.Ref,
 			Instructions: "Review the contract and prepare a recommendation.", TimeoutSeconds: 900,
 			ExpectedResult: "A bounded recommendation", HumanGateAfter: true, GateDecisions: []string{"APPROVE", "REJECT", "REQUEST_CHANGES", "CANCEL"}}},
+	}
+	if afterApproval != nil {
+		draft.Steps[0].RequiredCapabilityKeys = []string{runtimecontract.ArtifactCapability}
 	}
 	created, err := service.Execute(ctx, command.Command{Kind: command.CreateWorkflow, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "gate-workflow-create"}, Payload: command.WorkflowInput{
@@ -5747,7 +5778,7 @@ func testHumanGateLifecycle(t *testing.T, ctx context.Context, repository *Repos
 			t.Fatal("materialize the mandatory gated review step")
 		}
 		completeClaimedExecution(t, ctx, service, worker, coordinator, key+"-coordinator", false)
-		claimAndCompleteRun(t, ctx, service, worker, child.Run.Ref, key+"-child", false)
+		claimAndCompleteRun(t, ctx, service, worker, child.Run.Ref, key+"-child", afterApproval != nil)
 		root, graph, err := service.GetRunGraph(ctx, owner, runRef)
 		if err != nil {
 			t.Fatal("read the actual gated root after delegated completion")
@@ -5774,6 +5805,10 @@ func testHumanGateLifecycle(t *testing.T, ctx context.Context, repository *Repos
 	})
 	if err != nil || resolved.Gate == nil || resolved.Gate.State != "APPROVED" || resolved.Run == nil || resolved.Run.State != "RUNNING" {
 		t.Fatalf("resolve terminal owner gate: gate=%#v run=%#v err=%v", resolved.Gate, resolved.Run, err)
+	}
+	if afterApproval != nil {
+		afterApproval(service, owner, worker, launched.Run.Ref, gateRef)
+		return
 	}
 	accepted := claimAndCompleteRun(t, ctx, service, worker, launched.Run.Ref, "gate-accepted-callback", false)
 	if accepted.Run == nil || accepted.Run.State != "SUCCEEDED" || accepted.Graph == nil || graphNodeState(accepted.Graph.Nodes, "ROOT_PROCESS") != "SUCCEEDED" {

@@ -437,22 +437,25 @@ describe("RunPage runtime presentation", () => {
       expect(JSON.stringify(platform.runs[value.ref])).toBe(before);
     }
   });
-  it("разводит мобильные context, graph controls и summary по отдельным полосам", () => {
+  it("разводит мобильные действия, управление графом и уведомления по отдельным полосам", () => {
     const source = readFileSync(
       new URL("./RunPage.vue", import.meta.url),
       "utf8",
     );
-    const mobile = source.slice(source.indexOf("@media (max-width: 760px)"));
+    const mobile = source.slice(
+      source.indexOf("@container run-workspace (max-width: 760px)"),
+    );
     expect(mobile).toMatch(
       /\.run-workspace\s*\{[^}]*--run-graph-toolbar-top: 56px/,
     );
-    expect(mobile).toMatch(/\.run-canvas-summary\s*\{[^}]*top: 136px/);
+    expect(mobile).toMatch(/\.run-notices\s*\{[^}]*top: 136px/);
     expect(mobile).toMatch(
-      /:deep\(\.graph-toolbar\)\s*\{[^}]*display: grid;[^}]*grid-template-columns: repeat\(6, minmax\(0, 1fr\)\);[^}]*grid-template-rows: 44px 16px;[^}]*gap: 4px 2px/,
+      /:deep\(\.graph-toolbar\)\s*\{[^}]*display: grid;[^}]*grid-template-columns: minmax\(0, 1fr\) repeat\(4, 44px\);[^}]*grid-template-rows: 44px 16px;[^}]*gap: 4px 2px/,
     );
     expect(mobile).toMatch(
-      /:deep\(\.graph-toolbar__activity\)\s*\{[^}]*grid-column: 1 \/ span 2;[^}]*grid-row: 1/,
+      /:deep\(\.graph-toolbar__activity\)\s*\{[^}]*grid-column: 1;[^}]*grid-row: 1/,
     );
+    expect(mobile).toMatch(/:has\([^}]*aria-pressed[^}]*repeat\(5, 44px\)/);
     expect(mobile).toMatch(
       /:deep\(\.graph-toolbar > \.icon-button\)\s*\{[^}]*grid-row: 1/,
     );
@@ -480,13 +483,11 @@ describe("RunPage runtime presentation", () => {
     const toolbarHeight = 44 + 16 + 4 + 2 * 4 + 2;
     expect(56 + toolbarHeight + 6).toBe(136);
     for (const viewport of [320, 390]) {
-      const cellWidth = (viewport - 16 - 2 - 8 - 5 * 2) / 6;
-      expect(cellWidth).toBeGreaterThanOrEqual(44);
-      expect(cellWidth * 2 + 2).toBeGreaterThanOrEqual(2 * 44 + 5);
+      for (const actions of [4, 5]) {
+        const activity = viewport - 16 - 2 - 8 - actions * (44 + 2);
+        expect(activity).toBeGreaterThanOrEqual(64);
+      }
     }
-    expect(mobile).toMatch(
-      /\.run-workspace-toolbar\s*\{[^}]*top: 8px;[^}]*left: 8px;[^}]*transform: none/,
-    );
   });
 
   it("блокирует отправку до готовности вложений и проверяет хранилище сессии", () => {
@@ -688,7 +689,8 @@ describe("RunPage runtime presentation", () => {
     expect(html).toContain("run-workspace");
     expect(html).toContain("run-canvas-summary");
     expect(html).toContain("Статистика токенов");
-    expect(html).not.toContain("run-canvas-summary__toggle");
+    expect(html).toMatch(/run-workspace-statistics[^>]*aria-expanded="false"/);
+    expect(html).not.toContain("run-toolbar-action--attention");
     expect(html).toContain("История запуска завершена");
     expect(html).not.toContain("· #1");
     expect(html).not.toContain("Данные поступают в реальном времени");

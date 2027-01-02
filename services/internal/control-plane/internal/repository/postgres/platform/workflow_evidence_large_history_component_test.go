@@ -76,7 +76,7 @@ func workflowPDLCReadHistory(fixture *workflowEvidenceNativeFixture, previous, l
 		SizeBytes           int64  `json:"sizeBytes"`
 		OutcomesCount       int    `json:"outcomesCount"`
 	}
-	if json.Unmarshal([]byte(task[strings.LastIndex(task, "\n")+1:]), &manifest) != nil || manifest.Schema != "kodex.workflow-evidence-manifest.v1" || manifest.OutcomesCount != expectedCount {
+	if json.Unmarshal([]byte(task), &manifest) != nil || manifest.Schema != "kodex.workflow-evidence-manifest.v1" || manifest.OutcomesCount != expectedCount {
 		t.Fatal("large history has no exact complete manifest", manifest.OutcomesCount)
 	}
 	request := query.ExecutionIntegrationOutcomes{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), SourceInvocationRef: manifest.SourceInvocationRef, SourceSHA256: manifest.SourceSHA256, MaximumBytes: 4096}
@@ -104,9 +104,10 @@ func workflowPDLCReadHistory(fixture *workflowEvidenceNativeFixture, previous, l
 		t.Fatal("full history bytes did not reassemble to pinned digest")
 	}
 	var decoded struct {
+		Task           string           `json:"task"`
 		NativeOutcomes []map[string]any `json:"nativeOutcomes"`
 	}
-	if json.Unmarshal([]byte(assembled.String()), &decoded) != nil || len(decoded.NativeOutcomes) != expectedCount {
+	if json.Unmarshal([]byte(assembled.String()), &decoded) != nil || decoded.Task == "" || len(decoded.NativeOutcomes) != expectedCount {
 		t.Fatal("full read omitted settled facts")
 	}
 	for name, mutate := range map[string]func(*query.ExecutionIntegrationOutcomes){

@@ -11,11 +11,46 @@ import (
 	"github.com/google/go-github/v74/github"
 )
 
+// maximumGitHubContentCreateBytes preserves the smaller creation budget independently of the
+// safe response projection and the larger update allowance.
+// maximumGitHubContentCreateBytes сохраняет меньший предел создания файла независимо
+// от размера безопасного ответа и большего допуска для обновления.
+const maximumGitHubContentCreateBytes = 24 << 10
+
 // maximumGitHubContentUpdateBytes bounds decoded update content independently of safe responses;
 // package validation still enforces a smaller managed input schema before provider execution.
 // maximumGitHubContentUpdateBytes ограничивает декодированный update content отдельно от безопасных ответов;
 // проверка package по-прежнему применяет меньшую managed input schema до обращения к провайдеру.
 const maximumGitHubContentUpdateBytes = 256 << 10
+
+// decodeGitHubMutationContent checks the canonical file payload before any scoped identity or
+// membership request. The schema limits creation and any managed narrowing. Updates also need
+// a decoded size check because distinct byte counts can have the same encoded length.
+// decodeGitHubMutationContent проверяет каноническое содержимое файла до проверки пользователя
+// и членства в репозитории. Схема ограничивает создание и учитывает сужение прав. Для обновления
+// дополнительно проверяется размер в байтах, поскольку разные размеры дают одну длину Base64.
+func decodeGitHubMutationContent(operation string, raw []byte) ([]byte, error) {
+	var limit int
+	switch operation {
+	case "github.repository.content.create":
+		limit = maximumGitHubContentCreateBytes
+	case "github.repository.content.update":
+		limit = maximumGitHubContentUpdateBytes
+	default:
+		return nil, nil
+	}
+	var input struct {
+		Content *string `json:"content_base64"`
+	}
+	if json.Unmarshal(raw, &input) != nil || input.Content == nil || strings.ContainsAny(*input.Content, "\r\n") {
+		return nil, &SafeError{Code: "INTEGRATION_REQUEST_REJECTED"}
+	}
+	content, err := base64.StdEncoding.Strict().DecodeString(*input.Content)
+	if err != nil || len(content) > limit {
+		return nil, &SafeError{Code: "INTEGRATION_REQUEST_REJECTED"}
+	}
+	return content, nil
+}
 
 // githubCatalogInput decodes the registered GitHub catalog's operation-specific fields, including explicit pointer-valued optional limits/pins.
 // It is a transport shape, not a grant; package schemas and selected operation handlers enforce field eligibility and scope separately.
@@ -26,7 +61,6 @@ type githubCatalogInput struct {
 	Ref                   string `json:"ref"`
 	SHA                   string `json:"sha"`
 	Branch                string `json:"branch"`
-	Content               string `json:"content_base64"`
 	Message               string `json:"message"`
 	Title                 string `json:"title"`
 	Body                  string `json:"body"`
@@ -166,7 +200,7 @@ func githubReadPage[T any](ctx context.Context, capability integrationpackage.Ca
 // It preserves operation-specific defaults, selected response checks and unknown mutation outcomes; authority comes from upstream request validation.
 // executeGitHubCatalog направляет операции содержимого, веток и коммитов закреплённого репозитория, явно делегируя каталог, чтение файлов и совместную работу.
 // Сохраняются специфичные умолчания, выбранные проверки ответа и неизвестные исходы изменений; полномочия происходят из вышестоящей проверки запроса.
-func (adapter *Adapter) executeGitHubCatalog(ctx context.Context, client *github.Client, owner, repo string, request Request, capability integrationpackage.Capability, raw []byte) (Result, error) {
+func (adapter *Adapter) executeGitHubCatalog(ctx context.Context, client *github.Client, owner, repo string, request Request, capability integrationpackage.Capability, raw, content []byte) (Result, error) {
 	var in githubCatalogInput
 	if json.Unmarshal(raw, &in) != nil {
 		return Result{}, &SafeError{Code: "INTEGRATION_REQUEST_REJECTED"}
@@ -189,14 +223,6 @@ func (adapter *Adapter) executeGitHubCatalog(ctx context.Context, client *github
 	case "github.repository.content.read":
 		return executeGitHubContentRead(ctx, client, owner, repo, request, capability, in)
 	case "github.repository.content.create", "github.repository.content.update", "github.repository.content.delete":
-		maximumContentBytes := maximumResponseBytes
-		if request.Operation == "github.repository.content.update" {
-			maximumContentBytes = maximumGitHubContentUpdateBytes
-		}
-		content, err := base64.StdEncoding.Strict().DecodeString(in.Content)
-		if err != nil || len(content) > maximumContentBytes {
-			return Result{}, &SafeError{Code: "INTEGRATION_REQUEST_REJECTED"}
-		}
 		if request.ApprovalPolicy == "NONE" {
 			if err := requireGitHubAutonomousContentBranch(ctx, client, owner, repo, in.Branch, capability); err != nil {
 				return Result{}, err
@@ -208,6 +234,7 @@ func (adapter *Adapter) executeGitHubCatalog(ctx context.Context, client *github
 		}
 		var result *github.RepositoryContentResponse
 		var response *github.Response
+		var err error
 		switch request.Operation {
 		case "github.repository.content.create":
 			result, response, err = client.Repositories.CreateFile(ctx, owner, repo, url.PathEscape(in.Path), options)

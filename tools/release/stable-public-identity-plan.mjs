@@ -59,7 +59,7 @@ export async function planPublicIdentity(args, port) {
   for (const [namespace, name] of [["kodex-system", "oauth2-control-center"], ["observability", "oauth2-grafana"]]) {
     changes.push({ namespace, name, ...publicOAuthProxy(await read("deployment", name, namespace), endpoints, profile, connectIP) });
   }
-  for (const name of ["control-plane", "control-api-gateway"]) {
+  for (const name of ["control-plane", "control-api-gateway", "interaction-gateway"]) {
     changes.push({ namespace: "kodex-system", name, ...publicBackend(await read("deployment", name, "kodex-system"), endpoints, profile) });
   }
   const certificates = publicCertificates(await read("certificate", "staff-control-center-public", "kodex-system"),

@@ -143,3 +143,37 @@ func TestReadRangeRejectsInvalidOrExpiredRequests(t *testing.T) {
 		t.Fatal("invalid source reached SDK")
 	}
 }
+
+// TestVerifiedPartBudget verifies the distinct byte ceilings and mandatory digest for the binary transfer path.
+// TestVerifiedPartBudget проверяет отдельные пределы размера и обязательный дайджест двоичной передачи.
+func TestVerifiedPartBudget(t *testing.T) {
+	input, reply, body := rangeFixture()
+	payload := strings.Repeat("x", int(objectstorage.MaximumPartBytes))
+	input.Object.SizeBytes = objectstorage.MaximumPartBytes
+	input.Object.Digest = rangeDigest(payload)
+	input.Digest = input.Object.Digest
+	input.Offset, input.Length = 0, input.Object.SizeBytes
+	body.Reader = strings.NewReader(payload)
+	reply.ContentLength = aws.Int64(input.Length)
+	reply.ContentRange = aws.String("bytes 0-524287/524288")
+	reply.Metadata[digestMetadataKey] = input.Digest
+	client := &rangeAPI{reply: reply}
+	store := &Store{client: client, bucket: "fixture"}
+	if _, err := store.ReadRange(t.Context(), input); !errors.Is(err, objectstorage.ErrInvalid) || client.calls != 0 {
+		t.Fatal("range ceiling changed")
+	}
+	got, err := store.ReadVerifiedPart(t.Context(), input)
+	if err != nil || string(got) != payload || client.calls != 1 || !body.closed {
+		t.Fatal("invalid binary transfer")
+	}
+	input.Digest = rangeDigest("wrong")
+	body.Reader = strings.NewReader(payload)
+	if got, err = store.ReadVerifiedPart(t.Context(), input); !errors.Is(err, objectstorage.ErrConflict) || len(got) != 0 {
+		t.Fatal("accepted wrong digest")
+	}
+	input.Length++
+	input.Object.SizeBytes++
+	if _, err = store.ReadVerifiedPart(t.Context(), input); !errors.Is(err, objectstorage.ErrInvalid) || client.calls != 2 {
+		t.Fatal("oversized part was requested")
+	}
+}

@@ -544,7 +544,7 @@ class ImageUpgradeTests(unittest.TestCase):
         previous = None
         for name in ('chat_shares', 'chat_overview', 'private_files', 'chat_rooms', 'support_views',
                      'chat_room_outputs', 'local_model_providers', 'workflow_gate_pause', 'chat_text_review',
-                     'jira_description', 'continuation_revision', 'workflow_journal_effect', 'model_choice', 'github_review_url'):
+                     'jira_description', 'continuation_revision', 'workflow_journal_effect', 'model_choice', 'github_review_url', 'git_workspace', 'application_release', 'git_workflow', 'automations', 'git_transfer', 'coordinator_retry'):
             with self.subTest(name=name):
                 measured = json.loads((directory / f'{name}_catalog.json').read_bytes())
                 version = measured['version']
@@ -559,6 +559,17 @@ class ImageUpgradeTests(unittest.TestCase):
 
     def test_each_schema_requires_its_proved_predecessor(self):
         for target, predecessor, skipped in (
+            (upgrade.COORDINATOR_RETRY_SCHEMA, upgrade.GIT_TRANSFER_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA),
+            (upgrade.COORDINATOR_RETRY_SCHEMA, upgrade.GITHUB_REVIEW_URL_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA),
+            (upgrade.GIT_TRANSFER_SCHEMA, upgrade.AUTOMATIONS_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA),
+            (upgrade.GIT_TRANSFER_SCHEMA, upgrade.GITHUB_REVIEW_URL_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA),
+            (upgrade.AUTOMATIONS_SCHEMA, upgrade.GIT_WORKFLOW_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA),
+            (upgrade.AUTOMATIONS_SCHEMA, upgrade.GITHUB_REVIEW_URL_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA),
+            (upgrade.GIT_WORKFLOW_SCHEMA, upgrade.APPLICATION_RELEASE_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA),
+            (upgrade.GIT_WORKFLOW_SCHEMA, upgrade.GITHUB_REVIEW_URL_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA),
+            (upgrade.APPLICATION_RELEASE_SCHEMA, upgrade.GIT_WORKSPACE_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA),
+            (upgrade.APPLICATION_RELEASE_SCHEMA, upgrade.GITHUB_REVIEW_URL_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA),
+            (upgrade.GIT_WORKSPACE_SCHEMA, upgrade.GITHUB_REVIEW_URL_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA),
             (upgrade.GITHUB_REVIEW_URL_SCHEMA, upgrade.MODEL_CHOICE_SCHEMA, upgrade.WORKFLOW_JOURNAL_EFFECT_SCHEMA),
             (upgrade.MODEL_CHOICE_SCHEMA, upgrade.WORKFLOW_JOURNAL_EFFECT_SCHEMA, upgrade.CONTINUATION_REVISION_SCHEMA),
             (upgrade.MODEL_CHOICE_SCHEMA, upgrade.WORKFLOW_JOURNAL_EFFECT_SCHEMA, upgrade.LOCAL_MODEL_PROVIDERS_SCHEMA),

@@ -107,6 +107,8 @@ func (repository *Repository) evaluateWorkflowStepResultDetailedForProfileTx(ctx
 				result, reason = acceptWorkflowPRCommentResult(requirement, declaration, proof)
 			} else if profile == workflowservice.GitHubPDLCV1 && requirement.Kind == "PULL_REQUEST" {
 				result, reason = acceptWorkflowPDLCReadyResult(requirement, declaration, proof)
+			} else if requirement.Kind == "PULL_REQUEST" && workflowGitProposalSelected(step) {
+				result, reason = acceptWorkflowGitProposal(step, requirement, declaration, proof)
 			} else {
 				result, reason = acceptWorkflowIntegrationResult(requirement, declaration, proof, inputs)
 			}
@@ -164,7 +166,7 @@ func (repository *Repository) evaluateWorkflowStepResultDetailedForProfileTx(ctx
 				if !found || declaration.HeadSHA != subject.HeadSHA {
 					return rejectedWorkflowEvaluation(workflowReviewSubjectMismatch), nil
 				}
-				result = entity.WorkflowAcceptedResult{Key: requirement.Key, Kind: requirement.Kind, Repository: subject.Repository, Number: subject.Number, HeadSHA: subject.HeadSHA, Verdict: declaration.Verdict, Digest: workflowResultSHA(asJSON(declaration))}
+				result = entity.WorkflowAcceptedResult{Key: requirement.Key, Kind: requirement.Kind, TargetRef: subject.TargetRef, Repository: subject.Repository, Number: subject.Number, HeadSHA: subject.HeadSHA, Verdict: declaration.Verdict, Digest: workflowResultSHA(asJSON(declaration))}
 			}
 			if declaration.Verdict != "PASS" {
 				if !upstream && profile == "" {
@@ -183,7 +185,7 @@ func (repository *Repository) evaluateWorkflowStepResultDetailedForProfileTx(ctx
 			if reason != "" {
 				return rejectedWorkflowEvaluation(reason), nil
 			}
-			result, reason = acceptWorkflowDeploymentResult(requirement, declaration, proof, inputs)
+			result, reason = repository.acceptWorkflowDeploymentResult(requirement, declaration, proof, inputs)
 			if reason != "" {
 				return rejectedWorkflowEvaluation(reason), nil
 			}

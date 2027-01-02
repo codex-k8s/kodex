@@ -7,6 +7,9 @@ import {
   listScheduleRevisions,
   listScheduleRuns,
   listSchedules,
+  saveScheduleDraft,
+  publishScheduleDraft,
+  restoreSchedule,
   previewSchedule,
   updateSchedule as updateScheduleRequest,
 } from "@/shared/api/generated/openapi/sdk.gen";
@@ -22,6 +25,7 @@ import { mutate, csrfToken, type MutationHeaders } from "@/shared/api/mutation";
 import { AppProblem, asProblem, unwrap } from "@/shared/api/problem";
 
 import {
+  sameInput,
   verifyScheduleCommandReadback,
   verifyScheduleDeleteReadback,
   verifyScheduleReadback,
@@ -47,7 +51,7 @@ export async function loadSchedulePreview(
   ).data;
 }
 
-function mutationHeaders(headers: MutationHeaders): {
+export function mutationHeaders(headers: MutationHeaders): {
   "Idempotency-Key": string;
   "X-CSRF-Token": string;
 } {
@@ -57,7 +61,7 @@ function mutationHeaders(headers: MutationHeaders): {
   };
 }
 
-function versionedHeaders(headers: MutationHeaders): {
+export function versionedHeaders(headers: MutationHeaders): {
   "Idempotency-Key": string;
   "If-Match": string;
   "X-CSRF-Token": string;
@@ -226,4 +230,101 @@ export async function loadScheduleRunPage(
       kind: "unavailable",
     });
   return page;
+}
+
+function scheduleMismatch(): never {
+  throw new AppProblem({
+    status: 502,
+    code: "SCHEDULE_READBACK_MISMATCH",
+    retryable: false,
+    kind: "unavailable",
+  });
+}
+function scheduleDraftPath(item: Schedule) {
+  return { projectRef: item.projectRef, scheduleRef: item.ref };
+}
+async function changedSchedule(previous: Schedule, mutated: Schedule) {
+  if (
+    previous.ref !== mutated.ref ||
+    previous.projectRef !== mutated.projectRef ||
+    mutated.version <= previous.version
+  )
+    scheduleMismatch();
+  const result = await readSchedule(mutated.ref);
+  if (
+    result.projectRef !== previous.projectRef ||
+    result.version !== mutated.version
+  )
+    scheduleMismatch();
+  return result;
+}
+export async function keepDraft(item: Schedule, body: ScheduleInput) {
+  const mutation = await mutate(
+    (headers) =>
+      saveScheduleDraft({
+        path: scheduleDraftPath(item),
+        body,
+        headers: versionedHeaders(headers),
+        signal: requestSignal(),
+      }),
+    item.version,
+  );
+  const result = await changedSchedule(item, mutation.data);
+  if (
+    !result.draft ||
+    !sameInput(result.draft, body) ||
+    result.currentRevision.ref !== item.currentRevision.ref ||
+    result.currentRevision.digest !== item.currentRevision.digest ||
+    result.state !== item.state
+  )
+    scheduleMismatch();
+  return result;
+}
+export async function publishDraft(item: Schedule) {
+  if (!item.draft) scheduleMismatch();
+  const mutation = await mutate(
+    (headers) =>
+      publishScheduleDraft({
+        path: scheduleDraftPath(item),
+        headers: versionedHeaders(headers),
+        signal: requestSignal(),
+      }),
+    item.version,
+  );
+  const result = await changedSchedule(item, mutation.data);
+  if (
+    result.draft ||
+    result.currentRevision.revision <= item.currentRevision.revision
+  )
+    scheduleMismatch();
+  return verifyScheduleReadback(item.draft, mutation.data, result);
+}
+export async function restoreCopy(item: Schedule, name: string) {
+  const mutation = await mutate(
+    (headers) =>
+      restoreSchedule({
+        path: scheduleDraftPath(item),
+        body: { name },
+        headers: versionedHeaders(headers),
+        signal: requestSignal(),
+      }),
+    item.version,
+  );
+  if (
+    mutation.data.ref === item.ref ||
+    mutation.data.projectRef !== item.projectRef
+  )
+    scheduleMismatch();
+  const result = verifyScheduleCommandReadback(
+    mutation.data,
+    await readSchedule(mutation.data.ref),
+  );
+  if (
+    result.projectRef !== item.projectRef ||
+    result.name !== name ||
+    result.state !== "PAUSED" ||
+    result.nextRunAt
+  )
+    scheduleMismatch();
+  return result;
 }

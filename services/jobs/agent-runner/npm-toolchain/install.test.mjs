@@ -82,9 +82,12 @@ test("закрыто обнаруживает потерю mode, non-root identi
       "RUN chmod 0444 /opt/kodex/npm-toolchain/package.json",
       "RUN chmod 0777 /opt/kodex/npm-toolchain/package.json",
     ],
-    ["runuser -u kodex -- env -i", "env -i"],
+    ['&& test "$(runuser -u kodex -- env -i', '&& test "$(env -i'],
     ["NPM_CONFIG_LOGS_MAX=0", "NPM_CONFIG_LOGS_MAX=10"],
-    ['npm --version)" =', 'npm --version)" !='],
+    [
+      'NPM_CONFIG_UPDATE_NOTIFIER=false npm --version)" =',
+      'NPM_CONFIG_UPDATE_NOTIFIER=false npm --version)" !=',
+    ],
     [
       'require("/opt/kodex/npm-toolchain/npm-cli/package.json").version',
       '"12.2.0"',
@@ -216,12 +219,18 @@ test("проверяет версии фактически установлен�
   }));
 
 for (const [name, version] of [
+  ["axios", "1.20.0"],
+  ["cross-spawn", "7.1.0"],
+  ["js-yaml", "4.3.2"],
   ["tar", "7.5.22"],
   ["undici", "6.27.0"],
+  ["vite", "8.1.6"],
+  ["ws", "8.23.0"],
 ]) {
   test(`отклоняет уязвимый вложенный ${name} ${version} при исправном root lock`, () =>
     temporary((directory) => {
       const nested = installedFixture(directory);
+      mkdirSync(join(nested, name), { recursive: true });
       writeFileSync(
         join(nested, name, "package.json"),
         JSON.stringify({ name, version }),

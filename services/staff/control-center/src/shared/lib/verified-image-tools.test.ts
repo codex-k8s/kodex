@@ -44,7 +44,32 @@ describe("owner-verified inventory для выбора команд", () => {
       { name: "rg", version: "1.2.3" },
       { name: "tsc", version: "1.2.3" },
     ]);
-    expect(value.verifiedToolInventory.platforms[0]?.tools).toHaveLength(50);
+    expect(value.verifiedToolInventory.platforms[0]?.tools).toHaveLength(51);
+  });
+  it("показывает glab только с подтверждённой версией нового образа", () => {
+    const value = artifact();
+    value.verifiedToolInventory = verifiedInventoryFixture(
+      undefined,
+      undefined,
+      ["git", "gh", "glab"],
+    );
+    expect(verifiedImageTools(value).map((tool) => tool.name)).toEqual([
+      "git",
+      "gh",
+      "glab",
+    ]);
+    const tools = value.verifiedToolInventory.platforms[0]?.tools;
+    if (!tools?.[0]) throw new Error("Missing synthetic inventory");
+    tools.pop();
+    expect(verifiedImageTools(value).map((tool) => tool.name)).toEqual([
+      "git",
+      "gh",
+    ]);
+    tools[0].path = "/usr/bin/glab";
+    tools[0].status = "VERIFIED";
+    tools[0].version = "1.2.3";
+    tools[0].sha256 = "a".repeat(64);
+    expect(verifiedImageInventoryAvailable(value)).toBe(false);
   });
   it("не подменяет отсутствующее доказательство декларацией", () => {
     const value = artifact();
@@ -124,7 +149,7 @@ describe("owner-verified inventory для выбора команд", () => {
         value.verifiedToolInventory.platforms.push(structuredClone(first));
     },
     (value: RoleImageArtifact) => {
-      value.verifiedToolInventory.platforms[0]?.tools.pop();
+      value.verifiedToolInventory.platforms[0]?.tools.shift();
     },
     (value: RoleImageArtifact) => {
       const tool = value.verifiedToolInventory.platforms[0]?.tools[2];

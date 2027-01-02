@@ -147,8 +147,48 @@ it("показывает отрицательное native evidence отдель
       },
     ],
   });
-  expect(html).toContain("Обязательные результаты не приняты");
+  expect(html).toContain("Нужны изменения");
   expect(html).toContain("доказательства отклонённой попытки");
   expect(html).toContain("erc_12345678");
   expect(html).not.toContain("Обязательные результаты приняты");
 });
+
+it.each([
+  [
+    "ru",
+    "Нужны изменения",
+    "Актуальный результат попытки",
+    "Исторический результат",
+  ],
+  ["en", "Changes required", "Current attempt result", "Historical result"],
+] as const)(
+  "сразу объясняет возврат и различает прошлую проверку на %s",
+  async (locale, verdict, current, previous) => {
+    const saved = i18n.global.locale.value;
+    i18n.global.locale.value = locale;
+    try {
+      for (const effectiveState of ["CURRENT", "HISTORICAL"] as const) {
+        const html = await renderNode({
+          ...node,
+          state: "SUCCEEDED",
+          workflowResults: [
+            {
+              attempt: 1,
+              runRef: node.runRef,
+              accepted: false,
+              reason: "CHANGES_REQUIRED",
+              results: [],
+              effectiveState,
+            },
+          ],
+        });
+        expect(html).toContain(verdict);
+        expect(html).not.toContain(current);
+        expect(html.includes(previous)).toBe(effectiveState === "HISTORICAL");
+        expect(html).not.toContain("CHANGES_REQUIRED");
+      }
+    } finally {
+      i18n.global.locale.value = saved;
+    }
+  },
+);

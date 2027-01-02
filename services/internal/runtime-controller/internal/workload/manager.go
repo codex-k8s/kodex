@@ -227,6 +227,9 @@ type CredentialProjection struct {
 	Namespace, SecretName, SecretUID, SecretResourceVersion, ContentSHA256 string
 	ProviderAuthKey                                                        string
 	RuntimeSecretKeys                                                      map[string]string
+	// GatewayAPIKeyConfirmed permits early relay shutdown for this turn only and conveys no access rights.
+	// GatewayAPIKeyConfirmed допускает быстрое завершение relay только для этого хода и не даёт прав доступа.
+	GatewayAPIKeyConfirmed bool
 }
 
 // managedChatGPTAuthentication holds the managed OAuth fields needed to compare account lineage during refresh; decoding this view is not full provider-schema validation.
@@ -1273,7 +1276,7 @@ func (manager *Manager) ensureTurnGuarded(ctx context.Context, input runtimecont
 	if err := manager.ensureExecutionPolicy(ctx, input, podName); err != nil {
 		return fmt.Errorf("ensure runtime execution policy: %w", err)
 	}
-	if err := manager.ensureProjection(ctx, podName, "turn", input); err != nil {
+	if err := manager.ensureProjection(ctx, podName, "turn", input, credentials.GatewayAPIKeyConfirmed); err != nil {
 		return fmt.Errorf("ensure runtime VFS projection: %w", err)
 	}
 	if err := manager.ensureTicket(ctx, secretName, podName, "turn", input, token, nil, &providerBinding); err != nil {
@@ -1506,7 +1509,7 @@ func (manager *Manager) EnsureWarm(ctx context.Context, input runtimecontract.Ru
 		if ticketErr = manager.ensureTicket(ctx, secretName, podName, "warm", input, token, environmentSecrets, &providerBinding); ticketErr != nil {
 			return false, ticketErr
 		}
-		if projectionErr := manager.ensureProjection(ctx, podName, "warm", input); projectionErr != nil {
+		if projectionErr := manager.ensureProjection(ctx, podName, "warm", input, false); projectionErr != nil {
 			return false, projectionErr
 		}
 		pod := manager.runtimePod(input, providerBinding, nil, secretName, podName, "warm")
@@ -1863,6 +1866,9 @@ type TurnPodObservation struct {
 	Initialization   *InitializationObservation
 	ObservedPodUID   string
 	FailedBeforeMain bool
+	// PodFailed distinguishes a terminal Pod phase from a single stopped container in Running.
+	// PodFailed отличает конечную фазу Pod от остановки одного контейнера в Running.
+	PodFailed bool
 }
 
 // TurnPodMemoryDiagnostic identifies a current OOMKilled termination of a known runtime container, rather than inferring memory failure from exit code 137 alone.
@@ -1874,6 +1880,39 @@ const TurnPodMemoryDiagnostic = "CONTAINER_OOM_KILLED"
 // TurnPodEvictedDiagnostic обозначает типизированную причину Pod без вывода о диске,
 // памяти, нагрузке узла либо конкретном ресурсе из закрытого сообщения.
 const TurnPodEvictedDiagnostic = "ENVIRONMENT_EVICTED"
+
+// TurnPodTempStorageDiagnostic is issued only for a verified private /tmp volume eviction.
+// TurnPodTempStorageDiagnostic обозначает подтверждённое выселение из-за отдельного тома /tmp.
+const TurnPodTempStorageDiagnostic = "TEMP_STORAGE_EXHAUSTED"
+
+// temporaryStorageEviction compares the entire kubelet v1.35.5 emptyDirMessageFmt
+// (including its final space) against two fixed mounts. It never extracts fields
+// from the message. An unfamiliar format retains the general eviction diagnosis.
+// temporaryStorageEviction сверяет весь текст emptyDirMessageFmt kubelet v1.35.5
+// (включая пробел в конце) с двумя известными точками монтирования. Из сообщения
+// не извлекаются поля. При другом формате сохраняется общая причина выселения.
+func temporaryStorageEviction(pod *corev1.Pod) bool {
+	if pod.UID == "" || pod.Status.Phase != corev1.PodFailed || pod.Status.Reason != "Evicted" {
+		return false
+	}
+	var name, container string
+	switch pod.Status.Message {
+	case `Usage of EmptyDir volume "provider-tmp" exceeds the limit "512Mi". `:
+		name, container = "provider-tmp", "provider-runtime"
+	case `Usage of EmptyDir volume "workspace-executor-tmp" exceeds the limit "512Mi". `:
+		name, container = workspaceExecutorTmpVolume, workspaceExecutorName
+	default:
+		return false
+	}
+	mounted := slices.ContainsFunc(pod.Spec.Containers, func(c corev1.Container) bool {
+		return c.Name == container && slices.Contains(c.VolumeMounts, corev1.VolumeMount{Name: name, MountPath: "/tmp"})
+	})
+	return mounted && slices.ContainsFunc(pod.Spec.Volumes, func(volume corev1.Volume) bool {
+		dir := volume.EmptyDir
+		return volume.Name == name && dir != nil && dir.Medium == corev1.StorageMediumDefault &&
+			dir.SizeLimit != nil && dir.SizeLimit.String() == "512Mi"
+	})
+}
 
 // unscheduledPod requires a pending unassigned Pod and the explicit scheduler condition, without exporting its text.
 // unscheduledPod требует неназначенный Pod и явный признак планировщика, не передавая текст сообщения.
@@ -1949,7 +1988,7 @@ func (manager *Manager) ObserveTurnPod(ctx context.Context, input runtimecontrac
 	case corev1.PodSucceeded:
 		return TurnPodObservation{State: "SUCCEEDED", DiagnosticCode: "POD_SUCCEEDED_WITHOUT_CALLBACK"}, nil
 	case corev1.PodFailed:
-		observation := TurnPodObservation{State: "FAILED", DiagnosticCode: diagnostic, ObservedPodUID: string(pod.UID)}
+		observation := TurnPodObservation{State: "FAILED", DiagnosticCode: diagnostic, ObservedPodUID: string(pod.UID), PodFailed: true}
 		if !warmExecution && diagnostic == "WORKSPACE_INIT_EXITED_NONZERO" {
 			initialized, valid := manager.observeInitializationFailure(input, pod)
 			if !valid {
@@ -1995,10 +2034,10 @@ func (manager *Manager) TurnPodState(ctx context.Context, input runtimecontract.
 }
 
 // terminalContainerDiagnostic prioritizes current known-container OOMKilled, then
-// typed Pod eviction and generic exits. History, exit137 and messages prove no cause.
+// typed Pod eviction and generic exits. History, exit137 and messages alone prove no cause.
 // terminalContainerDiagnostic отдаёт приоритет текущему OOMKilled известного
 // контейнера, затем типизированному выселению Pod и общим выходам. История, exit137
-// и сообщения не доказывают причину.
+// и сообщения сами по себе не доказывают причину.
 func terminalContainerDiagnostic(pod *corev1.Pod) string {
 	// OOM одного известного контейнера важнее обычного выхода соседа.
 	// Исторический LastTerminationState и один exit137 не доказывают OOM.
@@ -2014,6 +2053,9 @@ func terminalContainerDiagnostic(pod *corev1.Pod) string {
 		}
 	}
 	if pod.Status.Reason == "Evicted" {
+		if temporaryStorageEviction(pod) {
+			return TurnPodTempStorageDiagnostic
+		}
 		return TurnPodEvictedDiagnostic
 	}
 	for _, status := range pod.Status.InitContainerStatuses {
@@ -2127,12 +2169,7 @@ func runtimeProjectionData(input runtimecontract.RunnerInput) (map[string]string
 	if err != nil {
 		return nil, err
 	}
-	identity := map[string]any{
-		"organization_ref": input.OrganizationRef, "project_ref": input.ProjectRef, "run_ref": input.RunRef, "node_ref": input.NodeRef,
-		"session_ref": input.SessionRef, "turn_ref": input.TurnRef, "attempt": input.Attempt,
-		"runtime_revision_ref": input.RuntimeRevisionRef, "runtime_revision_version": input.RuntimeRevisionVersion,
-		"runtime_revision_digest": input.RuntimeRevisionDigest, "input_digest": input.InputDigest,
-	}
+	identity := input.ProjectionIdentity()
 	encode := func(value any, diagnostic string) (string, error) {
 		raw, encodeErr := json.Marshal(value)
 		if encodeErr != nil {
@@ -2152,7 +2189,7 @@ func runtimeProjectionData(input runtimecontract.RunnerInput) (map[string]string
 	if err != nil {
 		return nil, err
 	}
-	callback, err := encode(map[string]any{"identity": identity, "binding_digest": input.ExecutionBindingDigest, "url": input.CallbackURL, "tls_server_name": input.CallbackTLS.ServerName}, "encode runtime callback projection")
+	callback, err := input.CallbackProjection(false)
 	if err != nil {
 		return nil, err
 	}
@@ -2163,7 +2200,7 @@ func runtimeProjectionData(input runtimecontract.RunnerInput) (map[string]string
 	return map[string]string{
 		inputKey: string(runtimeRaw), workspacePolicyKey: string(workspaceRaw), inputManifestKey: string(inputs.Bytes),
 		resultManifestKey: results, skillManifestKey: skills, memoryManifestKey: memory,
-		mcpManifestKey: mcp, callbackManifestKey: callback, providerDigestKey: input.ProviderCredentialSHA256,
+		mcpManifestKey: mcp, callbackManifestKey: string(callback), providerDigestKey: input.ProviderCredentialSHA256,
 	}, nil
 }
 
@@ -2189,15 +2226,28 @@ func runtimeProjectionAnnotations(input runtimecontract.RunnerInput, podName str
 	return result
 }
 
-// ensureProjection creates a size-bounded immutable ConfigMap or requires matching metadata, exact text data and no binary data on an existing one; conflicts are rejected rather than patched.
-// ensureProjection создаёт ограниченную по размеру неизменяемую ConfigMap либо требует совпадения метаданных, точных текстовых данных и отсутствия бинарных данных существующей; конфликт отклоняется, не исправляется.
-func (manager *Manager) ensureProjection(ctx context.Context, podName, mode string, input runtimecontract.RunnerInput) error {
+// ensureProjection creates a bounded immutable ConfigMap or checks its exact metadata and data.
+// A verified key may reuse an old document with no hint. A hint without current confirmation conflicts.
+// ensureProjection создаёт ограниченную неизменяемую ConfigMap или сверяет её метаданные и данные.
+// Подтверждённый ключ допускает прежний документ без признака. Признак без свежего подтверждения вызывает конфликт.
+func (manager *Manager) ensureProjection(ctx context.Context, podName, mode string, input runtimecontract.RunnerInput, gatewayAPIKeyConfirmed bool) error {
 	data, err := runtimeProjectionData(input)
 	if err != nil {
 		return err
 	}
 	if stringDataSize(data) > maximumKubernetesProjectionBytes {
 		return errors.New("runtime revision projection exceeds Kubernetes object limit")
+	}
+	legacyCallback := data[callbackManifestKey]
+	if gatewayAPIKeyConfirmed && input.Mode == runtimecontract.RunnerModeTurn {
+		callback, err := input.CallbackProjection(true)
+		if err != nil {
+			return errors.New("encode confirmed runtime callback projection")
+		}
+		data[callbackManifestKey] = string(callback)
+		if stringDataSize(data) > maximumKubernetesProjectionBytes {
+			data[callbackManifestKey] = legacyCallback
+		}
 	}
 	immutable := true
 	desired := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: runtimeProjectionName(input), Namespace: manager.config.RuntimeNamespace,
@@ -2206,6 +2256,10 @@ func (manager *Manager) ensureProjection(ctx context.Context, podName, mode stri
 	_, err = manager.client.CoreV1().ConfigMaps(manager.config.RuntimeNamespace).Create(ctx, desired, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
 		existing, getErr := manager.client.CoreV1().ConfigMaps(manager.config.RuntimeNamespace).Get(ctx, desired.Name, metav1.GetOptions{})
+		// Старая точная проекция остаётся неизменной и сохраняет полное окно обновления.
+		if getErr == nil && existing.Data[callbackManifestKey] == legacyCallback {
+			desired.Data[callbackManifestKey] = legacyCallback
+		}
 		if getErr != nil || existing.Immutable == nil || !*existing.Immutable || !managedMetadataMatches(existing.ObjectMeta, desired.ObjectMeta) || !apiequality.Semantic.DeepEqual(existing.Data, desired.Data) || len(existing.BinaryData) != 0 {
 			return errors.New("existing runtime projection conflicts with immutable revision")
 		}

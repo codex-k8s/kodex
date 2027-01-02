@@ -49,3 +49,46 @@ func TestBoundTurnContext(t *testing.T) {
 		t.Fatal("ordinary turn ceiling replaced the exact owner deadline")
 	}
 }
+
+// TestControllerDeadlineOnlyShortens checks ordinary, workflow and parent clocks without sleeping.
+// TestControllerDeadlineOnlyShortens сравнивает обычный срок, срок процесса и родителя без ожидания.
+func TestControllerDeadlineOnlyShortens(t *testing.T) {
+	now := time.Now()
+	input := Input{}
+	seconds := int64(120)
+	input.EnvironmentPolicy.Resources.TurnSeconds = &seconds
+	local, cancel := BoundTurnContext(t.Context(), input)
+	defer cancel()
+	original, _ := local.Deadline()
+	for _, limit := range []time.Time{{}, original, original.Add(time.Hour)} {
+		scoped, release := BoundControllerDeadline(local, input, limit)
+		deadline, _ := scoped.Deadline()
+		release()
+		if !deadline.Equal(original) {
+			t.Fatal("existing budget extended or lost")
+		}
+	}
+	shortened, release := BoundControllerDeadline(local, input, now)
+	defer release()
+	if !TurnTimedOut(shortened, input) || local.Err() != nil {
+		t.Fatal("earlier controller deadline not applied locally")
+	}
+	parent, stop := context.WithCancel(t.Context())
+	early, finish := BoundControllerDeadline(parent, input, original)
+	defer finish()
+	stop()
+	if early.Err() != context.Canceled || TurnTimedOut(early, input) {
+		t.Fatal("parent stop attributed to the turn")
+	}
+	input.ExecutionDeadline = &runtimecontract.RuntimeExecutionDeadline{EffectiveDeadlineAt: original}
+	workflow, end := BoundControllerDeadline(local, input, now)
+	defer end()
+	if workflow.Err() != nil {
+		t.Fatal("workflow shortened by ordinary turn clock")
+	}
+	foreign, closeForeign := context.WithDeadline(t.Context(), now.Add(-time.Hour))
+	defer closeForeign()
+	if TurnTimedOut(foreign, input) {
+		t.Fatal("earlier parent expiry attributed to workflow")
+	}
+}

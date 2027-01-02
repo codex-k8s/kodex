@@ -72,3 +72,27 @@ test("реестр личных интеграций добавляет обяз
   assert.throws(()=>planPersonalIntegrationsAuthorityRegistry(baseline.replace("interaction-gateway","other-gateway")),/REGISTRY_CLOSURE_REJECTED/);
   assert.throws(()=>planPersonalIntegrationsAuthorityRegistry(baseline+"\nversion: 1\n"),/REGISTRY_PARSE_REJECTED/);
 });
+
+test("policy and registry fit one ConfigMap without changing predecessor bytes or permissions", () => {
+  const targets = readFileSync(new URL("../../deploy/k8s/base/internal-rpc-authority-publisher/key-delivery-targets.yaml", import.meta.url));
+  assert.ok(Buffer.byteLength(source) + targets.length <= 1 << 20);
+  for (const [profile,role,revision] of [
+    ["WORKFLOWS_131_132", "predecessor", 131],
+    ["WORKFLOWS_131_132", "desired", 132],
+    ["NODE_RETRY_132_133", "predecessor", 132],
+    ["NODE_RETRY_132_133", "desired", 133],
+  ]) {
+    const policy = authorityPolicySource(role,profile);
+    const rendered = renderAuthorityPolicyEnvironment(policy.raw, environment);
+    const expected = JSON.parse(policy.raw.replaceAll("__KODEX_OIDC_ISSUER__",environment.oidcIssuer));
+    assert.equal(expected.policy_revision, revision);
+    const pretty = JSON.stringify(expected,null,2) + "\n";
+    const compact = JSON.stringify(expected) + "\n";
+    assert.equal(rendered.raw, revision === 131 ? pretty : compact);
+    assert.ok(Buffer.byteLength(rendered.raw) + targets.length <= 1 << 20);
+    const verified = validateAuthorityPolicy(rendered.raw, role, {profile,environment});
+    assert.equal(verified.revision,revision);
+    assert.equal(verified.sha256,rendered.renderedSHA256);
+    assert.throws(() => validateAuthorityPolicy(revision === 131 ? compact : pretty, role, {profile,environment}), /POLICY_RENDER_CHANGED/);
+  }
+});

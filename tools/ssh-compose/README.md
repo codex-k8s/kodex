@@ -4,8 +4,8 @@ title: Операторский bootstrap SSH/Compose
 type: runbook
 status: approved
 owner: sre
-version: 1.1.0
-updated: 2026-12-28
+version: 1.3.1
+updated: 2027-01-01
 ---
 
 # Операторский bootstrap SSH/Compose (#1838)
@@ -16,11 +16,11 @@ updated: 2026-12-28
 или результатом live-приёмки. Private SSH key вводится через write-only
 project secret с purpose `SSH_COMPOSE`; модель и эти public tools его не читают.
 
-`target.py` принимает отдельный owned regular JSON с девятью строковыми полями:
+В публичном режиме `target.py --connection` принимает отдельный owned regular JSON с девятью строковыми полями:
 `project_ref`, `owner`, `repository`, `address`, `user`, `host_key`,
 `published_port`, `runtime_image`, `ssh_secret_ref`. `address` — один public IP,
 `host_key` — полный заранее сверенный Ed25519 pin, `runtime_image` — готовый
-образ по OCI digest. DNS/CIDR/root/неприкреплённый image отклоняются.
+образ по OCI digest для v1 или `APPLICATION` для v2. DNS/CIDR/root/неприкреплённый image отклоняются.
 
 ```bash
 python3 tools/ssh-compose/target.py network-policy --connection connection.json
@@ -36,6 +36,71 @@ signing bytes предназначены исключительно CP Secret
 `kodex-ssh-compose-signing`/`private-key`, а не gateway или target. На target
 доставляются public trust map, public SSH authorized key, pinned helper binary
 и public plan. Переносом private credentials управляет только владелец.
+
+### Единственная локальная цель испытаний
+
+Для отдельного тестового окружения действует [матрица #1838](../../docs/architecture/ssh-compose-1838.md#одна-локальная-цель-для-испытаний-1838).
+Профиль выключен по умолчанию. Оператор предварительно подтверждает
+резервирование одного статического IPv4 из RFC 1918 за выделенной VM,
+отсутствие пересечений с инфраструктурой и проверенный открытый ключ
+сервера. Нужна отдельная проверка изоляции на обеих сторонах маршрута.
+Назначение IP подтверждается в госте до установки и при `readback` по
+`ip -json address show`. Ровно одна запись должна принадлежать активному
+интерфейсу кроме loopback, иметь `family=inet`, `scope=global` и быть
+готовой к работе. Helper также сверяет наличие адреса на одном активном
+интерфейсе при загрузке и каждом вызове. Эти проверки не доказывают
+отсутствия подмены маршрута или доступности соседних адресов.
+
+Подготовьте отдельный JSON до 4096 байт. Все значения строковые.
+Восемь полей `project_ref`, `owner`, `repository`, `address`, `user`,
+`host_key`, `published_port`, `runtime_image` должны точно совпасть с
+подключением. Девятое поле `port` всегда имеет значение `"22"`.
+`published_port` относится только к приложению. Не включайте в документ
+`ssh_secret_ref` и учётные данные. Для подключения в PWA по-прежнему
+используется `ssh_secret_ref` вместо `port`.
+
+Сохраните файл в формате `target.canonical` с девятью строковыми значениями,
+полями в порядке возрастания имён, без пробелов между элементами и без
+перевода строки в конце. Сверьте SHA-256 байтов с одобренной оператором копией.
+Используйте тот же файл и ту же сумму для обеих команд подготовки.
+
+```bash
+python3 -B tools/ssh-compose/target.py network-policy \
+  --local-target local-target.json --local-target-sha256 "$LOCAL_TARGET_SHA256"
+python3 -B tools/ssh-compose/target.py bootstrap-plan \
+  --local-target local-target.json --local-target-sha256 "$LOCAL_TARGET_SHA256" \
+  --owner-keys owner-public.json --authorized-key deploy-public.pub \
+  --helper-sha256 "$HELPER_SHA256" > bootstrap-plan.json
+```
+
+К штатному `tools/release/render-web-only.sh` для чистого закреплённого
+исходного дерева добавьте однократно
+`--ssh-compose-local-target local-target.json --ssh-compose-local-target-sha256 "$LOCAL_TARGET_SHA256"`.
+Публичные подключения сохраняют прежние параметры. Защитные проверки
+RPC обязательны, режим `trusted-cluster` для локального допуска исключён.
+Проекция для служб и `localTargetSHA256` в плане helper используют тот же
+SHA-256. Другой формат запрещён даже при совпадении его собственной суммы.
+Имя неизменяемого ConfigMap содержит первые 24 знака дайджеста, проверяется
+весь дайджест.
+
+На итоговом рендере повторите офлайн-проверку. Убедитесь, что единственная
+новая цель для integration-worker ограничена `/32` и TCP 22, проекция
+есть только у CP и двух шлюзов. Выдача ключа остаётся у Secret Broker
+по действующей аренде. Новый IP или ключ требует остановки старых выдач,
+проверки неизвестных исходов, снятия прежнего правила и отдельного плана.
+Квалификация и подключение #2156 не участвуют.
+
+```bash
+set -o pipefail
+yq -o=json -I=0 '.' "$RENDERED" | python3 -B tools/ssh-compose/local_profile.py \
+  --check --target local-target.json --sha256 "$LOCAL_TARGET_SHA256"
+```
+
+Для регрессии используйте `python3 -B -m unittest discover -s tools/ssh-compose -p test_target.py`,
+`python3 -B scripts/tests/ssh-compose-render-test.py` на чистой ревизии и
+`KODEX_TEST_POSTGRES_STORAGE=ram KODEX_CONTROL_PLANE_TEST_GO_PARALLELISM=1 bash scripts/tests/control-plane-postgres-test.sh '^TestSSHComposeLocalWorkflowComponent$'`.
+Тесты применяют синтетические данные и не заменяют проверку владельцем
+на выделенной машине.
 
 ### Пара ключей владельца в мастере
 
@@ -193,3 +258,75 @@ merged SHA→OCI digest и private pull credential custody; сейчас эти 
 Context7 route, не изменяя ключи и доверенную границу. SSH protocol tests
 используют isolated loopback transport и synthetic ключи; ни bootstrap, ни
 внешний SSH-подключение эти тесты не выполняют.
+
+## Сборщик для профиля APPLICATION
+
+Для #1942 используется отдельный образ инструментов. Профиль для
+Linux amd64 закрепляет Go 1.26.12 и `modernc.org/sqlite v1.54.0`.
+Модули и их контрольные суммы записаны в
+[modules.mod](application-builder/modules.mod) и
+[modules.sum](application-builder/modules.sum). Включено ровно восемь
+модулей. Для приложения используйте собственный путь модуля, тот же набор
+версий и соответствующие суммы. В корне нужны основной пакет Go и
+`kodex-deploy.json` с полями `containerPort` и `healthPath`. Сервис слушает
+порт из `PORT` и использует каталог `/state` для SQLite. Проверенный путь
+файла — `/state/application.db`. Сборка выполняется без CGO.
+
+### Подготовка
+
+Входом служат доверенная ревизия этого репозитория и заранее заполненный
+локальный кеш Go. Подготовка не читает прикладной репозиторий и не обращается
+в сеть. Нужны Linux, Python 3.11 или новее и доступ к указанному локальному
+кешу. Каталог `$out` должен быть новым приватным каталогом оператора с
+режимом 0700. Из корня репозитория выполните
+
+```sh
+umask 077
+python3 -B tools/ssh-compose/prepare_builder.py \
+  --gomodcache "$(go env GOMODCACHE)" --output "$out/context.tar"
+```
+
+Контекст содержит только Dockerfile, три файла контрольного приложения
+и перечисленные в [modules.sha256](application-builder/modules.sha256)
+файлы публичных модулей. Отсутствие хотя бы одного, подмена содержимого
+или ссылка вместо файла прерывают подготовку. Проверить готовый архив
+можно командой `sha256sum "$out/context.tar"`. Повтор в новый файл на
+той же ревизии и с тем же кешем должен дать ту же сумму. Совпадение
+контекста ещё не подтверждает происхождение итогового образа.
+
+### Автономная сборка и проверка
+
+На доверенном BuildKit нужен заранее полученный базовый образ Go с точным
+дайджестом из Dockerfile. Доступ сборочного узла во внешнюю сеть должен
+быть закрыт на время проверки. Флаг `--network=none` относится к шагам
+`RUN`, разрешение имени базового образа контролируется отдельно. Перед
+началом убедитесь, что путь результата свободен. Пример для локального
+Buildx с уже подготовленным сборщиком
+
+```sh
+docker buildx build --builder kodex-local-dev --platform linux/amd64 \
+  --network=none --provenance=false --sbom=false \
+  --build-arg SOURCE_DATE_EPOCH=0 \
+  --output "type=oci,dest=$out/application-builder.tar,rewrite-timestamp=true" \
+  - < "$out/context.tar"
+```
+
+Шаг проверки читает модули только из локального каталога, собирает
+статическую программу и выполняет запрос SQLite в памяти. В готовый образ
+переходит только кеш модулей. Для самого приложения рецепт закреплён в
+`libs/go/sshcompose`, применяется `GOPROXY=off` и изолированная сеть.
+Перед публикацией оператор отдельно проверяет состав, происхождение,
+SBOM, уязвимости и подпись образа инструментов. Встроенные аттестации
+в локальном OCI отключены для получения единственного манифеста платформы.
+Это не отменяет проверок оператора и обязательного допуска самого приложения.
+
+После разрешённой публикации в `kodex/application-builder` сверяют манифест
+linux/amd64 через реестр, записывают точную ссылку по дайджесту в политику
+и проверяют доступ от имени BuildKit. Команды выше не публикуют образ,
+не изменяют политику и не выдают сотруднику полномочия. Полный порядок
+установки описан в [протоколе #1942](../../docs/acceptance/beta4-application-release.md).
+
+Отдельное подключение SSH Compose для такого выпуска задаёт
+`runtime_image=APPLICATION`. Ограничение [контракта #1838](../../docs/architecture/ssh-compose-1838.md)
+на публичный IP и точный TCP 22 сохраняется. Квалификация частного адреса
+для управляемого SSH #2156 не даёт разрешения на выкладку через SSH Compose.

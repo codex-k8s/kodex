@@ -1201,6 +1201,7 @@ type AttachmentSet struct {
 // сессии, уведомлениями, политиками DST, пропусков и перекрытия и данными следующего и прошлого
 // выполнения; наступившие события не вычисляет и работу не захватывает.
 type Schedule struct {
+	Draft                                                                         *ScheduleDraft
 	Ref, ProjectRef, Name, Preset, CronExpression, TimeOfDay, DayOfWeek, Timezone string
 	SessionPolicy, NotificationPolicy, State                                      string
 	Target                                                                        RunTarget
@@ -1217,6 +1218,18 @@ type Schedule struct {
 	TargetVersion                                                                 int64
 	AutomationText                                                                string
 	PromptInputs                                                                  map[string]any
+}
+
+// ScheduleDraft stores the complete editable definition separately from the executing revision.
+// ScheduleDraft хранит редактируемое определение отдельно от исполняемой ревизии.
+type ScheduleDraft struct {
+	Ref, ProjectRef, Name, Preset, CronExpression, TimeOfDay, DayOfWeek, Timezone, SessionPolicy, NotificationPolicy string
+	DSTGapPolicy, DSTFoldPolicy, MisfirePolicy, OverlapPolicy, AutomationText                                        string
+	Target                                                                                                           RunTarget
+	TargetVersion                                                                                                    int64
+	TargetDigest                                                                                                     string
+	Input, PromptInputs                                                                                              map[string]any
+	Enabled                                                                                                          bool
 }
 
 // SchedulePromptPreviewPin identifies the exact schedule/revision/base, timezone/session, execution

@@ -22,15 +22,16 @@ type ContainerMount struct {
 // ContainerEvidence carries only exact container identity and profile/resource pins, never environment values.
 // ContainerEvidence содержит exact container identity/profile/resource pins без environment values.
 type ContainerEvidence struct {
-	ID       string           `json:"id"`
-	Image    string           `json:"image"`
-	Project  string           `json:"project"`
-	Readonly bool             `json:"readonly"`
-	Memory   int64            `json:"memory"`
-	NanoCPUs int64            `json:"nanoCpus"`
-	PIDs     int64            `json:"pids"`
-	Restart  string           `json:"restart"`
-	Mounts   []ContainerMount `json:"mounts"`
+	ConfigDigest string           `json:"configDigest,omitempty"`
+	ID           string           `json:"id"`
+	Image        string           `json:"image"`
+	Project      string           `json:"project"`
+	Readonly     bool             `json:"readonly"`
+	Memory       int64            `json:"memory"`
+	NanoCPUs     int64            `json:"nanoCpus"`
+	PIDs         int64            `json:"pids"`
+	Restart      string           `json:"restart"`
+	Mounts       []ContainerMount `json:"mounts"`
 }
 
 // BootEvidenceReader observes only the container belonging to the fixed target project.
@@ -56,7 +57,7 @@ func (DockerRunner) Evidence(ctx context.Context, project string) (ContainerEvid
 	if len(ids) != 1 || !digestPattern.MatchString(ids[0]) {
 		return evidence, ErrorInvalid
 	}
-	format := `{"id":{{json .Id}},"image":{{json .Config.Image}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"readonly":{{json .HostConfig.ReadonlyRootfs}},"memory":{{json .HostConfig.Memory}},"nanoCpus":{{json .HostConfig.NanoCpus}},"pids":{{json .HostConfig.PidsLimit}},"restart":{{json .HostConfig.RestartPolicy.Name}},"mounts":[{{range $index,$mount := .Mounts}}{{if $index}},{{end}}{"name":{{json $mount.Name}},"source":{{json $mount.Source}},"destination":{{json $mount.Destination}},"rw":{{json $mount.RW}},"type":{{json $mount.Type}}}{{end}}]}`
+	format := `{"configDigest":{{json .Image}},"id":{{json .Id}},"image":{{json .Config.Image}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"readonly":{{json .HostConfig.ReadonlyRootfs}},"memory":{{json .HostConfig.Memory}},"nanoCpus":{{json .HostConfig.NanoCpus}},"pids":{{json .HostConfig.PidsLimit}},"restart":{{json .HostConfig.RestartPolicy.Name}},"mounts":[{{range $index,$mount := .Mounts}}{{if $index}},{{end}}{"name":{{json $mount.Name}},"source":{{json $mount.Source}},"destination":{{json $mount.Destination}},"rw":{{json $mount.RW}},"type":{{json $mount.Type}}}{{end}}]}`
 	raw, err = readDocker(ctx, 8192, "container", "inspect", "--format", format, ids[0])
 	if err != nil || Decode(raw, &evidence, 8192) != nil || evidence.ID != ids[0] || evidence.Project != project {
 		return ContainerEvidence{}, ErrorInvalid
@@ -92,7 +93,7 @@ func readDocker(ctx context.Context, maximum int, args ...string) ([]byte, error
 // Boot starts only an existing exact container backed by a durable successful health receipt.
 // Boot запускает лишь existing exact container с durable successful health receipt.
 func (helper Helper) Boot(ctx context.Context) error {
-	if helper.Target.Validate() != nil || helper.Runner == nil || !filepath.IsAbs(helper.RootDirectory) || filepath.Clean(helper.RootDirectory) != helper.RootDirectory {
+	if helper.Admission.ValidateTarget(helper.Target) != nil || helper.Runner == nil || !filepath.IsAbs(helper.RootDirectory) || filepath.Clean(helper.RootDirectory) != helper.RootDirectory {
 		return ErrorInvalid
 	}
 	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -117,7 +118,7 @@ func (helper Helper) Boot(ctx context.Context) error {
 		if err != nil {
 			return ErrorInvalid
 		}
-		if receipt.TargetRef == helper.Target.Ref && receipt.ProjectRef == helper.Target.ProjectRef && receipt.State == "SUCCEEDED" && receipt.HealthOK && receipt.Image == helper.Target.RuntimeImage &&
+		if receipt.TargetRef == helper.Target.Ref && receipt.ProjectRef == helper.Target.ProjectRef && receipt.State == "SUCCEEDED" && receipt.HealthOK && receipt.MatchesTarget(helper.Target) &&
 			digestPattern.MatchString(receipt.BundleSHA256) && receipt.FinishedAt > committed.FinishedAt {
 			committed = receipt
 		}
@@ -164,6 +165,9 @@ func validCommittedContainer(target Target, root string, receipt Receipt, eviden
 		default:
 			return false
 		}
+	}
+	if target.Protocol() == ApplicationProtocol {
+		return !source && state && receipt.MatchesTarget(target) && (applicationImagePins{Config: receipt.ConfigDigest, Manifest: receipt.PlatformDigest}).matches(evidence.ConfigDigest)
 	}
 	return source && state && receipt.TargetRef == target.Ref && receipt.ProjectRef == target.ProjectRef
 }

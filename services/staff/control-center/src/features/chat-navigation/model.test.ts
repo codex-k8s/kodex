@@ -37,6 +37,20 @@ describe("Группировка чатов", () => {
     expect(sessionNumber(two, [one, two])).toBe(2);
     expect(sessionNumber(another, process.children)).toBeUndefined();
   });
+  it("нумерует одноимённые сессии по работе, включая получателя из истории", () => {
+    const first = { ...two, titleOrdinal: 1 };
+    const repeated = { ...one, titleOrdinal: 2 };
+    const third = { ...another, title: first.title, titleOrdinal: 3 };
+    const sessions = [third, repeated, first];
+    expect(sessionNumber(two, sessions)).toBe(1);
+    expect(sessionNumber(one, sessions)).toBe(2);
+    expect(sessionNumber(third, [first, third, repeated])).toBe(3);
+    expect(sessionNumber(first, [first, repeated])).toBe(1);
+    expect(sessionNumber(first, [first])).toBeUndefined();
+    expect(sessionNumber(first, [repeated, third])).toBeUndefined();
+    expect(sessionNumber(one, [first, one])).toBeUndefined();
+    expect(sessions).toEqual([third, repeated, first]);
+  });
   it("сверяет контекст ссылки независимо от порядка ключей и параметров отображения", () => {
     const path = "/runs/a?chat=1&sessionRef=s2";
     expect(

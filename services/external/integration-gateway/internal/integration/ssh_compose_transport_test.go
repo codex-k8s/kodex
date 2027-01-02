@@ -54,7 +54,7 @@ func (runner *sshFixtureRunner) Run(_ context.Context, args []string) error {
 // TestSSHComposeTransportPinsIdentityAndJoinsCancellation exercises real SSH framing with synthetic keys over loopback.
 // TestSSHComposeTransportPinsIdentityAndJoinsCancellation проверяет реальный SSH framing с synthetic keys через loopback.
 func TestSSHComposeTransportPinsIdentityAndJoinsCancellation(t *testing.T) {
-	for _, scenario := range []string{"valid", "wrong-host-key", "wrong-user", "wrong-target-response", "oversized-response", "lost-response", "cancel"} {
+	for _, scenario := range []string{"valid", "local", "wrong-host-key", "wrong-user", "wrong-target-response", "oversized-response", "lost-response", "cancel"} {
 		t.Run(scenario, func(t *testing.T) { runSSHComposeTransportScenario(t, scenario, "INSPECT") })
 	}
 }
@@ -98,6 +98,55 @@ func runSSHComposeTransportScenario(t *testing.T, scenario, purpose string) {
 	defer clear(ownerPrivate)
 	target := sshcompose.Target{Ref: "target_fixture", ProjectRef: "project_fixture", Repository: "example/project", Address: "192.0.2.10", Port: 22, User: "deployer", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(host.PublicKey()))), PublishedPort: 8080, RuntimeImage: "docker.io/library/python@sha256:" + strings.Repeat("a", 64)}
 	now := time.Now()
+	var admission sshcompose.Admission
+	if scenario == "local" {
+		fields := map[string]string{"project_ref": target.ProjectRef, "owner": "example", "repository": "project", "address": "172.23.1.40", "port": "22", "user": target.User, "host_key": target.HostKey, "published_port": "8080", "runtime_image": target.RuntimeImage}
+		document, _ := json.Marshal(fields)
+		admission, err = sshcompose.LocalAdmission(string(document), sshcompose.Digest(document))
+		if err != nil {
+			t.Fatal(err)
+		}
+		delete(fields, "port")
+		fields["ssh_secret_ref"] = "secret_fixture"
+		target, err = admission.TargetFromConfiguration(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		adapter := testAdapter(t)
+		definition := adapter.definitions["ssh-compose"]
+		raw, err := json.Marshal(definition)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := Request{DefinitionKey: "ssh-compose", DefinitionVersion: definition.Metadata.Version, DefinitionDigest: definition.Digest, DefinitionPackage: raw, Configuration: map[string]any{}}
+		for k, v := range fields {
+			request.Configuration[k] = v
+		}
+		if err := adapter.ValidateLocalComposeClaim(request, admission, target); err != nil {
+			t.Fatal("local health package rejected", err)
+		}
+		request.CapabilityKey = "ssh.compose." + strings.ToLower(purpose)
+		request.Operation = request.CapabilityKey
+		request.ResourceKind = "SSH_TARGET"
+		cap, ok := definition.Capability(request.CapabilityKey)
+		if !ok {
+			t.Fatal("missing capability")
+		}
+		request.ResourceScope, err = cap.ResourceScopeValues(fields)
+		if err != nil || adapter.ValidateLocalComposeClaim(request, admission, target) != nil {
+			t.Fatal("local invocation rejected", err)
+		}
+		request.DefinitionDigest = strings.Repeat("0", 64)
+		if adapter.ValidateLocalComposeClaim(request, admission, target) == nil {
+			t.Fatal("wrong package")
+		}
+		request.DefinitionDigest = definition.Digest
+		request.ResourceScope["user"] = "foreign"
+		if adapter.ValidateLocalComposeClaim(request, admission, target) == nil {
+			t.Fatal("wrong scope")
+		}
+
+	}
 	permit := sshcompose.Permit{Version: sshcompose.ProtocolVersion, Purpose: purpose, Target: target, InvocationRef: "invocation_fixture", RootRunRef: "root_fixture", SessionRef: "session_fixture", TurnRef: "turn_fixture", Attempt: 1, LeaseRef: "lease_fixture", Generation: 1, EffectKey: "effect_fixture", InputDigest: strings.Repeat("b", 64), IssuedAt: now.Unix(), ExpiresAt: now.Add(30 * time.Second).Unix(), Deadline: now.Add(time.Minute).Unix()}
 
 	var bundle *sshcompose.Bundle
@@ -127,7 +176,7 @@ func runSSHComposeTransportScenario(t *testing.T, scenario, purpose string) {
 			bundle = &value
 		}
 	}
-	signed, err := sshcompose.Sign(permit, ownerPrivate, now)
+	signed, err := admission.Sign(permit, ownerPrivate, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +185,7 @@ func runSSHComposeTransportScenario(t *testing.T, scenario, purpose string) {
 		t.Fatal(err)
 	}
 	runner := &sshFixtureRunner{allowWrite: purpose == "DEPLOY"}
-	helper := sshcompose.Helper{Target: target, RootDirectory: t.TempDir(), OwnerKeys: map[string]ed25519.PublicKey{sshcompose.Digest(ownerPublic): ownerPublic}, Runner: runner}
+	helper := sshcompose.Helper{Admission: admission, Target: target, RootDirectory: t.TempDir(), OwnerKeys: map[string]ed25519.PublicKey{sshcompose.Digest(ownerPublic): ownerPublic}, Runner: runner}
 
 	helper.Health = func(_ context.Context, port int, path string) bool {
 		return port == target.PublishedPort && path == "/health"
@@ -260,17 +309,31 @@ func runSSHComposeTransportScenario(t *testing.T, scenario, purpose string) {
 		defer stop()
 	}
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
-		if network != "tcp" || address != "192.0.2.10:22" {
+		if network != "tcp" || address != target.Address+":22" {
 			return nil, sshcompose.ErrorInvalid
 		}
 		connection, err := (&net.Dialer{}).DialContext(ctx, "tcp", listener.Addr().String())
 		if err != nil {
 			return nil, err
 		}
-		return sshFixtureConnection{Conn: connection, remote: &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 22}}, nil
+		return sshFixtureConnection{Conn: connection, remote: &net.TCPAddr{IP: net.ParseIP(target.Address), Port: 22}}, nil
 	}
-	response, err := runSSHCompose(callContext, target, key, rawPermit, bundle, nil, dial)
-	if scenario == "valid" {
+	if scenario == "local" {
+		reject := func(context.Context, string, string) (net.Conn, error) {
+			t.Fatal("unexpected dial")
+			return nil, sshcompose.ErrorInvalid
+		}
+		if _, err := runSSHCompose(callContext, sshcompose.Admission{}, target, key, rawPermit, bundle, nil, reject); err == nil {
+			t.Fatal("missing admission accepted")
+		}
+		altered := target
+		altered.Port = 2222
+		if _, err := runSSHCompose(callContext, admission, altered, key, rawPermit, bundle, nil, reject); err == nil {
+			t.Fatal("port changed")
+		}
+	}
+	response, err := runSSHCompose(callContext, admission, target, key, rawPermit, bundle, nil, dial)
+	if scenario == "valid" || scenario == "local" {
 		expectedInspections := int32(1)
 		if purpose == "STATUS" {
 			expectedInspections = 0
@@ -304,7 +367,7 @@ func TestSSHComposeTypedCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	definition, found := definitions["ssh-compose"]
-	if !found || len(definition.Spec.Capabilities) != 3 {
+	if !found || len(definition.Spec.Capabilities) != 5 {
 		t.Fatal("closed SSH package missing")
 	}
 	for _, capability := range definition.Spec.Capabilities {
@@ -316,9 +379,20 @@ func TestSSHComposeTypedCatalog(t *testing.T) {
 // testSSHComposeCatalogOperation отклоняет изменённую public registration до запуска typed private consumer protocol.
 func testSSHComposeCatalogOperation(t *testing.T, definition integrationpackage.Package, capability integrationpackage.Capability) {
 	t.Helper()
+	if capability.Operation == "application.build" || capability.Operation == "application.status" {
+		risk, policy := "READ", "NONE"
+		if capability.Operation == "application.build" {
+			risk, policy = "SENSITIVE", "HUMAN_EACH_EFFECT"
+		}
+		if capability.Risk != risk || capability.ApprovalPolicy != policy || capability.Key != capability.Operation || definition.Spec.Adapter != "SSH_COMPOSE" {
+			t.Fatal("application route changed")
+		}
+		return
+	}
 	purpose := map[string]string{"ssh.compose.inspect": "INSPECT", "ssh.compose.deploy": "DEPLOY", "ssh.compose.status": "STATUS"}[capability.Operation]
 	if definition.Metadata.Key != "ssh-compose" || definition.Spec.Adapter != "SSH_COMPOSE" || capability.Key != capability.Operation || purpose == "" || (purpose == "DEPLOY" && (capability.Risk != "WRITE" || capability.ApprovalPolicy != "HUMAN_EACH_EFFECT" || capability.Execution.LeaseProfile != "SSH_COMPOSE_V1")) || (purpose != "DEPLOY" && (capability.Risk != "READ" || capability.ApprovalPolicy != "NONE")) {
 		t.Fatal("SSH catalog typed route changed")
 	}
 	runSSHComposeTransportScenario(t, "valid", purpose)
+	runSSHComposeTransportScenario(t, "local", purpose)
 }

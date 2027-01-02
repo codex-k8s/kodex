@@ -1,5 +1,7 @@
 -- name: workflow_evidence__read_outcomes :many
-SELECT fact.ref,fact.operation,fact.state,fact.result_summary,fact.safe_error_code,
+SELECT fact.ref,fact.operation,fact.state,CASE WHEN fact.operation IN ('github.git.fetch','gitlab.git.fetch') AND fact.state='SUCCEEDED'
+                THEN jsonb_build_object('head_sha',fact.bounded_input->>'head_sha')::text
+                ELSE fact.result_summary END,fact.safe_error_code,
  COALESCE(receipt.ref,''),fact.input_digest,COALESCE(gate.ref,''),COALESCE(gate.version,0),
  COALESCE(gate.decision,''),COALESCE(gate.decision_comment,'')
 FROM control_plane.integration_invocations fact

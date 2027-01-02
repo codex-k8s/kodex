@@ -1,0 +1,169 @@
+openapi: 3.0.3
+info:
+  title: Подписанные запросы автоматизаций Kodex
+  version: 1.0.0
+  description: |
+    Только опубликованный HTTPS-адрес установки. Не передавайте параметры запроса,
+    пользовательскую сессию, ключ подписи или сжатое тело. Каждый заголовок
+    передаётся ровно один раз. Время в секундах Unix, отклонение до 120 секунд.
+    Владелец проверяет подпись, опубликованную настройку и доступ к данным.
+security:
+  - signedRequest: []
+paths:
+  /api/v1/hooks/{endpoint}:
+    post:
+      operationId: receiveAutomationEvent
+      summary: Передать событие выпущенному источнику
+      parameters:
+        - name: endpoint
+          in: path
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{22,96}$'}
+        - {$ref: '#/components/parameters/deliveryId'}
+        - {$ref: '#/components/parameters/idempotency'}
+        - {$ref: '#/components/parameters/timestamp'}
+      requestBody:
+        required: true
+        description: Один объект JSON в UTF-8. Подпись охватывает все исходные байты, включая пробелы.
+        x-max-body-bytes: 262144
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventType]
+              additionalProperties: true
+              properties:
+                eventType:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  x-max-bytes: 128
+                  description: До 128 байт UTF-8. Без начальных и конечных пробелов, переводов строк и нулевого байта.
+            example: {eventType: ticket.created, ticket: {number: "000042", urgent: false}}
+      responses:
+        '202':
+          description: Событие записано или подтверждён повтор прежних байтов с тем же идентификатором.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [eventRef, duplicate]
+                additionalProperties: false
+                properties:
+                  eventRef: {$ref: '#/components/schemas/identifier'}
+                  duplicate: {type: boolean}
+        '400': {$ref: '#/components/responses/invalid'}
+        '401': {$ref: '#/components/responses/authentication'}
+        '403': {$ref: '#/components/responses/denied'}
+        '404': {$ref: '#/components/responses/missing'}
+        '405': {$ref: '#/components/responses/method'}
+        '409': {$ref: '#/components/responses/conflict'}
+        '413': {$ref: '#/components/responses/size'}
+        '415': {$ref: '#/components/responses/encoding'}
+        '429': {$ref: '#/components/responses/capacity'}
+        '502': {$ref: '#/components/responses/badGateway'}
+        '503': {$ref: '#/components/responses/unavailable'}
+  /api/v1/hooks/files/{delivery}/{file}:
+    post:
+      operationId: downloadAutomationFile
+      summary: Прочитать один фрагмент закреплённой версии файла
+      parameters:
+        - name: delivery
+          in: path
+          required: true
+          description: Совпадает с X-Kodex-Delivery.
+          schema: {$ref: '#/components/schemas/identifier'}
+        - name: file
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/identifier'}
+        - {$ref: '#/components/parameters/deliveryId'}
+        - {$ref: '#/components/parameters/idempotency'}
+        - {$ref: '#/components/parameters/timestamp'}
+      requestBody:
+        required: true
+        description: |
+          Подпишите и отправьте ровно {"offset":0,"limit":524288} с нужными
+          числами в десятичной записи, без пробелов и перевода строки.
+          Порядок полей обязателен. Смещение и длина задаются в байтах.
+        x-max-body-bytes: 64
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [offset, limit]
+              properties:
+                offset: {type: integer, format: int64, minimum: 0}
+                limit: {type: integer, format: int32, minimum: 1, maximum: 524288}
+      responses:
+        '200':
+          description: Получен фрагмент до запрошенного предела или конца файла.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+          headers:
+            X-Kodex-File-Size:
+              required: true
+              schema: {type: integer, format: int64, minimum: 0}
+            X-Kodex-File-SHA256:
+              description: Дайджест всего файла, одинаковый для каждого фрагмента.
+              required: true
+              schema: {type: string, pattern: '^[0-9a-f]{64}$'}
+            X-Kodex-File-Media-Type:
+              required: true
+              schema: {type: string, maxLength: 256}
+        '400': {$ref: '#/components/responses/invalid'}
+        '401': {$ref: '#/components/responses/authentication'}
+        '403': {$ref: '#/components/responses/denied'}
+        '404': {$ref: '#/components/responses/missing'}
+        '405': {$ref: '#/components/responses/method'}
+        '409': {$ref: '#/components/responses/conflict'}
+        '413': {$ref: '#/components/responses/size'}
+        '415': {$ref: '#/components/responses/encoding'}
+        '416': {description: Смещение выходит за границы файла.}
+        '429': {$ref: '#/components/responses/capacity'}
+        '502': {$ref: '#/components/responses/badGateway'}
+        '503': {$ref: '#/components/responses/unavailable'}
+components:
+  securitySchemes:
+    signedRequest:
+      type: apiKey
+      in: header
+      name: X-Kodex-Signature
+      description: |
+        Заголовок содержит v1= и 64 строчные шестнадцатеричные цифры HMAC-SHA256.
+        Соедините через LF значения v1, X-Kodex-Timestamp, X-Kodex-Delivery,
+        полный публичный URL и исходные байты тела в указанном порядке.
+        Не добавляйте завершающий разделитель.
+  schemas:
+    identifier: {type: string, pattern: '^[A-Za-z0-9_-]{8,128}$'}
+  parameters:
+    deliveryId:
+      in: header
+      name: X-Kodex-Delivery
+      required: true
+      schema: {$ref: '#/components/schemas/identifier'}
+    idempotency:
+      in: header
+      name: Idempotency-Key
+      required: true
+      description: Совпадает с X-Kodex-Delivery.
+      schema: {$ref: '#/components/schemas/identifier'}
+    timestamp:
+      in: header
+      name: X-Kodex-Timestamp
+      required: true
+      schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
+  responses:
+    invalid: {description: Неверный формат запроса.}
+    authentication: {description: Проверка источника или свежести запроса не пройдена.}
+    denied: {description: Нет действующего доступа.}
+    missing: {description: Адрес или ресурс недоступен.}
+    method: {description: Разрешён только POST.}
+    conflict: {description: Конфликт состояния или повтор с другим телом события.}
+    size: {description: Превышен размер тела запроса.}
+    encoding: {description: Требуется application/json без сжатия.}
+    capacity: {description: Исчерпан лимит обращений.}
+    badGateway: {description: Нельзя подтвердить целостность ответа.}
+    unavailable: {description: Сервис временно недоступен.}

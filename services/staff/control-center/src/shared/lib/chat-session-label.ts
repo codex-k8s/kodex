@@ -1,17 +1,29 @@
 import { useI18n } from "vue-i18n";
 
-type Session = { sessionRef: string; title: string };
+import type { LogicalWorkSession } from "@/shared/api/generated/openapi/types.gen";
 
-// Порядок активности меняется после каждого сообщения. Номер сессии
-// определяется одинаково в дереве, таблице, истории и списке адресатов.
+type Session = Pick<
+  LogicalWorkSession,
+  "sessionRef" | "title" | "titleOrdinal"
+>;
+
+// Адресаты старых сообщений содержат только имя и ссылку. Номер для них,
+// как и для меню, берём из полного доступного состава текущей работы.
 export function sessionNumber(session: Session, sessions: readonly Session[]) {
   const matches = sessions.filter(({ title }) => title === session.title);
   if (matches.length < 2) return undefined;
-  matches.sort((a, b) => a.sessionRef.localeCompare(b.sessionRef));
-  const index = matches.findIndex(
+  const current = matches.find(
     ({ sessionRef }) => sessionRef === session.sessionRef,
   );
-  return index < 0 ? undefined : index + 1;
+  if (!current) return undefined;
+  if (current.titleOrdinal !== undefined) return current.titleOrdinal;
+  if (sessions.some((item) => item.titleOrdinal !== undefined))
+    return undefined;
+
+  // При поэтапном обновлении прежняя страница ещё не сообщает хронологию.
+  // Сохраняем различимые подписи прежней версии независимо от активности.
+  matches.sort((a, b) => a.sessionRef.localeCompare(b.sessionRef));
+  return matches.indexOf(current) + 1;
 }
 
 export function useChatSessionLabel() {

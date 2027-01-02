@@ -307,8 +307,8 @@ var (
 	// queryRuntimeCallbackResolveContinuation содержит блокировку и проверку продолжения SUCCEEDED родителя после всех квитанций обратного вызова и доставки обязательного процесса при активном корне без прежнего CONTINUES; результаты детей берёт из квитанций, не из неограниченного списка файлов.
 	//go:embed sql/runtime_callback_resolve_continuation.sql
 	queryRuntimeCallbackResolveContinuation string
-	// queryRuntimeIntegrationResolveContinuation embeds node/root locking for integration continuation after a gate-consistent terminal invocation newer than the completed node, with exact tenant/project-or-owned-organization scope and no prior CONTINUES edge.
-	// queryRuntimeIntegrationResolveContinuation содержит блокировку узла и корня для продолжения после согласованного с решением шлюза конечного вызова интеграции, обновлённого позднее завершения узла, с точной организацией, проектом либо принадлежащей организационной областью и без прежнего CONTINUES.
+	// queryRuntimeIntegrationResolveContinuation locks the origin and root after the exact decision, including earlier direct outcomes joined by the owner.
+	// queryRuntimeIntegrationResolveContinuation блокирует узел и корень после точного решения с учётом ранних результатов прямого запуска, сверенных владельцем.
 	//go:embed sql/runtime_integration_resolve_continuation.sql
 	queryRuntimeIntegrationResolveContinuation string
 	// queryRuntimeIntegrationResumeChildRun embeds tenant-scoped SUCCEEDED-to-RUNNING resumption only for a non-root run, clearing finish time and advancing version/time; it cannot revive other terminal outcomes.

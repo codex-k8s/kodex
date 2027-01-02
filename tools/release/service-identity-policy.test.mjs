@@ -96,9 +96,29 @@ test("Допуск к настройке личной почты требует 
 });
 test("control-plane policy preserves exact bindings and excludes STT continuation",() => {
   const policy=buildServicePolicy(source,classification);
-  assert.equal(source.policy_revision,131);
-  assert.equal(policy.bindings.length,574);
+  assert.equal(source.policy_revision,133);
+  assert.equal(policy.bindings.length,620);
   for (const [operation, method, caller] of [
+    ["platform.interactions.automations.receive", "/controlplane.v1.InteractionWorkService/ReceiveAutomationEvent", "interaction-gateway"],
+    ["platform.interactions.automations.download", "/controlplane.v1.InteractionWorkService/DownloadAutomationFile", "interaction-gateway"],
+    ["platform.workspace-git.push.stage", "/controlplane.v1.RuntimeWorkService/StageWorkspaceGitPush", "runtime-controller"],
+    ["platform.workspace-git.push.read", "/controlplane.v1.RuntimeWorkService/ReadWorkspaceGitPush", "integration-gateway"],
+    ["platform.workspace-git.fetch.stage", "/controlplane.v1.RuntimeWorkService/StageWorkspaceGitFetch", "integration-gateway"],
+    ["platform.workspace-git.fetch.read", "/controlplane.v1.RuntimeWorkService/ReadWorkspaceGitFetch", "runtime-controller"],
+    ["platform.application-releases.source.register", "/controlplane.v1.ApplicationReleaseService/RegisterApplicationSource", "integration-gateway"],
+    ["platform.application-releases.receipt.read", "/controlplane.v1.ApplicationReleaseService/ReadApplicationRelease", "integration-gateway"],
+    ["platform.application-releases.build.claim", "/controlplane.v1.ApplicationReleaseService/ClaimApplicationBuild", "role-image-builder"],
+    ["platform.application-releases.build.renew", "/controlplane.v1.ApplicationReleaseService/RenewApplicationBuild", "role-image-builder"],
+    ["platform.application-releases.build.complete", "/controlplane.v1.ApplicationReleaseService/CompleteApplicationBuild", "role-image-builder"],
+    ["platform.application-releases.admission.claim", "/controlplane.v1.ApplicationReleaseService/ClaimApplicationAdmission", "image-admission"],
+    ["platform.application-releases.admission.renew", "/controlplane.v1.ApplicationReleaseService/RenewApplicationAdmission", "image-admission"],
+    ["platform.application-releases.admission.complete", "/controlplane.v1.ApplicationReleaseService/CompleteApplicationAdmission", "image-admission"],
+    ["platform.application-releases.promotion.claim", "/controlplane.v1.ApplicationReleaseService/ClaimApplicationPromotion", "image-promotion"],
+    ["platform.application-releases.promotion.authorize", "/controlplane.v1.ApplicationReleaseService/AuthorizeApplicationPromotion", "image-promotion"],
+    ["platform.application-releases.promotion.complete", "/controlplane.v1.ApplicationReleaseService/CompleteApplicationPromotion", "image-promotion"],
+    ["platform.workflow-deliveries.work.claim", "/controlplane.v1.WorkflowDeliveryService/ClaimWorkflowDeliveries", "integration-gateway"],
+    ["platform.workflow-deliveries.work.begin", "/controlplane.v1.WorkflowDeliveryService/BeginWorkflowDelivery", "integration-gateway"],
+    ["platform.workflow-deliveries.work.complete", "/controlplane.v1.WorkflowDeliveryService/CompleteWorkflowDelivery", "integration-gateway"],
     ["platform.runtime.ssh-compose.claim", "/controlplane.v1.RuntimeWorkService/ClaimSSHComposeInvocations", "integration-gateway"],
     ["platform.runtime.ssh-compose.renew", "/controlplane.v1.RuntimeWorkService/RenewSSHComposeInvocation", "integration-gateway"],
     ["platform.runtime.web-read.authorize", "/controlplane.v1.RuntimeWorkService/AuthorizeRuntimeWebRead", "runtime-controller"],
@@ -121,8 +141,8 @@ test("control-plane policy preserves exact bindings and excludes STT continuatio
     assert.equal(bindings[0].actor_mode,"SERVICE_OWNER_RESOLVED");
     assert.equal(bindings[0].project_required,false);
   }
-  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,416);
-  assert.equal(policy.bindings.filter(b=>b.actor_mode==="SERVICE_OWNER_RESOLVED").length,158);
+  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,442);
+  assert.equal(policy.bindings.filter(b=>b.actor_mode==="SERVICE_OWNER_RESOLVED").length,178);
   for (const binding of policy.bindings.filter(b=>b.full_method.includes(".ManagedSSH"))) {
     assert.match(binding.operation_id,/^platform\.(integrations|runtime)\.ssh\./);
     assert.equal(binding.actor_mode,binding.operation_id.startsWith("platform.integrations.")?"USER_CREDENTIAL_REQUIRED":"SERVICE_OWNER_RESOLVED");

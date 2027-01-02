@@ -466,3 +466,37 @@ func writeDockerConfig(t *testing.T, auths map[string]string) string {
 	}
 	return path
 }
+
+// TestApplicationReaderOnlyAdmittedDigests separates exact application reads from node and role credentials.
+// TestApplicationReaderOnlyAdmittedDigests отделяет чтение точных образов приложения от прав узлов и ролей.
+func TestApplicationReaderOnlyAdmittedDigests(t *testing.T) {
+	t.Parallel()
+	host := "registry.invalid"
+	path := filepath.Join(t.TempDir(), "reader.json")
+	cn := "integration-gateway-application-read"
+	auth := base64.StdEncoding.EncodeToString([]byte("fixture:reader"))
+	raw, _ := json.Marshal(map[string]any{"auths": map[string]any{host: map[string]string{"auth": auth}}})
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	profiles := pullProfiles()
+	profile := profiles[cn]
+	profile.configFile = path
+	profiles[cn] = profile
+	cert := &x509.Certificate{Subject: pkix.Name{CommonName: cn}}
+	digest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for _, tc := range []struct {
+		path    string
+		allowed bool
+	}{
+		{"/v2/kodex/applications/manifests/" + digest, true}, {"/v2/kodex/applications/blobs/" + digest, true},
+		{"/v2/kodex/applications/manifests/latest", false}, {"/v2/kodex/applications/manifests/" + digest + "?tag=x", false},
+		{"/v2/kodex/roles/manifests/" + digest, false}, {"/v2/staging/applications/blobs/" + digest, false},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.SetBasicAuth("fixture", "reader")
+		if result := decidePullAuthorizationForProfiles(req, cert, host, profiles); (result.failure == "") != tc.allowed {
+			t.Fatal("application repository scope changed")
+		}
+	}
+}

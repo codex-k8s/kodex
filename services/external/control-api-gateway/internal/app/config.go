@@ -39,6 +39,9 @@ const (
 // Config holds the process environment bindings for listeners, trust/credential paths, OIDC/session state, exact internal targets, NATS and bounded request/concurrency budgets. Values are validated during loading; no secret contents are embedded in this structure.
 // Config содержит process environment bindings listeners, trust и credential paths, OIDC и session state, exact internal targets, NATS и ограниченные request и concurrency budgets. Значения проверяются при загрузке; содержимое секретов в структуру не включается.
 type Config struct {
+	SSHComposeLocalTarget string `env:"KODEX_SSH_COMPOSE_LOCAL_TARGET"`
+	SSHComposeLocalSHA256 string `env:"KODEX_SSH_COMPOSE_LOCAL_SHA256"`
+
 	RPCProfile                        string        `env:"KODEX_RPC_PROFILE"`
 	WebSocketLegacyUntil              string        `env:"KODEX_WS_LEGACY_UNTIL"`
 	HTTPListen                        string        `env:"CONTROL_API_GATEWAY_HTTP_LISTEN"`

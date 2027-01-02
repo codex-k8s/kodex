@@ -20,6 +20,7 @@ export type PersonalConnectionsAPI = Pick<
   | "createPersonalConnection"
   | "savePersonalConnection"
   | "testPersonalConnection"
+  | "readPersonalCheck"
   | "revokePersonalConnection"
 >;
 
@@ -58,7 +59,10 @@ export function personalConnectionAllows(
     connection.enabled &&
     !!credential?.credentialConfigured &&
     credential.state !== "REVOKED" &&
-    credential.state !== "EXPIRED"
+    // Для SSH истекает подтверждение доступа. Повторно проверяем
+    // уже сохранённый ключ только по явной команде пользователя.
+    (credential.state !== "EXPIRED" ||
+      isSSHBrokerDefinition(connection.definitionKey))
   );
 }
 
@@ -85,6 +89,37 @@ export function usePersonalConnections(
   let disposed = false;
   const inactive = ref(false);
   const cursors = new Set<string>();
+  const unconfirmedChecks = ref(new Set<string>());
+
+  // CHECK_REQUIRED бывает и у только что сохранённого ключа. О неудачной
+  // проверке сообщаем лишь после наблюдаемого перехода той же привязки.
+  function replaceItems(entries: PersonalIntegrationConnection[]) {
+    const previous = new Map(
+      items.value.map((item) => [item.connectionRef, item.credential]),
+    );
+    const unconfirmed = new Set<string>();
+    for (const { connectionRef, credential } of entries) {
+      const prior = previous.get(connectionRef);
+      if (
+        !prior ||
+        credential?.state !== "CHECK_REQUIRED" ||
+        !credential.credentialConfigured ||
+        credential.connectionVersion !== prior.connectionVersion ||
+        credential.bindingRef !== prior.bindingRef ||
+        credential.bindingGeneration !== prior.bindingGeneration
+      )
+        continue;
+      if (
+        (prior.state === "CHECKING" &&
+          credential.version === prior.version + 1) ||
+        (prior.version === credential.version &&
+          unconfirmedChecks.value.has(connectionRef))
+      )
+        unconfirmed.add(connectionRef);
+    }
+    unconfirmedChecks.value = unconfirmed;
+    items.value = entries;
+  }
 
   function closeEditor() {
     credentialValue.value = "";
@@ -105,7 +140,7 @@ export function usePersonalConnections(
     generation++;
     controller?.abort();
     closeEditor();
-    items.value = [];
+    replaceItems([]);
     setupConnection.value = undefined;
     nextPageToken.value = "";
     problem.value = undefined;
@@ -170,14 +205,14 @@ export function usePersonalConnections(
         throw new Error("Personal connection cursor sequence is invalid");
       if (!more) cursors.clear();
       if (token) cursors.add(token);
-      items.value = entries;
+      replaceItems(entries);
       setupConnection.value = setup?.connection;
       nextPageToken.value = page.nextPageToken;
       requiresRefresh.value = false;
     } catch (error) {
       if (current(operation.epoch)) {
         if (setupConnectionRef) {
-          items.value = [];
+          replaceItems([]);
           setupConnection.value = undefined;
         }
         problem.value = asProblem(error);
@@ -202,11 +237,49 @@ export function usePersonalConnections(
     connection: PersonalIntegrationConnection,
     credential: PersonalIntegrationCredential,
   ) {
-    items.value = items.value.map((item) =>
-      item.connectionRef === connection.connectionRef
-        ? { ...item, credential }
-        : item,
+    replaceItems(
+      items.value.map((item) =>
+        item.connectionRef === connection.connectionRef
+          ? { ...item, credential }
+          : item,
+      ),
     );
+  }
+  async function refreshCheck(connectionRef: string) {
+    const connection = items.value.find(
+      (item) => item.connectionRef === connectionRef,
+    );
+    if (
+      !connection ||
+      connection.credential?.state !== "CHECKING" ||
+      disposed ||
+      owner.aborted ||
+      loading.value ||
+      busyRef.value ||
+      requiresRefresh.value
+    )
+      return;
+    const operation = begin();
+    loading.value = true;
+    problem.value = undefined;
+    try {
+      const latest = await port.readPersonalCheck(
+        connection,
+        connection.credential,
+        operation.signal,
+      );
+      if (!current(operation.epoch)) return;
+      apply(connection, latest);
+      if (latest.state !== "CHECKING") success.value = undefined;
+    } catch (error) {
+      if (current(operation.epoch)) {
+        problem.value = asProblem(error);
+        success.value = undefined;
+        requiresRefresh.value = true;
+      }
+    } finally {
+      if (current(operation.epoch)) loading.value = false;
+    }
   }
   async function execute(
     connectionRef: string,
@@ -294,6 +367,7 @@ export function usePersonalConnections(
   }
   return {
     items,
+    unconfirmedChecks,
     setupConnection,
     query,
     nextPageToken,
@@ -309,6 +383,7 @@ export function usePersonalConnections(
     edit,
     closeEditor,
     execute,
+    refreshCheck,
     suspend,
   };
 }

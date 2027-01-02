@@ -29,6 +29,10 @@ func TestAllNativeCapabilitiesUseSelectedTransport(t *testing.T) {
 		}
 		for _, capability := range definition.Spec.Capabilities {
 			t.Run(key+"/"+capability.Key, func(t *testing.T) {
+				if isWorkspaceGit(capability.Operation) {
+					testWorkspaceGitCatalog(t, key, capability.Operation)
+					return
+				}
 				adapter := testAdapter(t)
 				token := "test-token"
 				server := key == jiraServerDefinition || key == confluenceServerDefinition

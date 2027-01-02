@@ -8,7 +8,7 @@ import Policy from "./WorkflowReworkPolicyControl.vue";
 import type { OwnerGate } from "@/shared/api/generated/openapi/types.gen";
 
 it.each(["ru", "en"] as const)(
-  "рисует exact план и отдельную supersession без private pins (%s)",
+  "различает первый запуск, повтор и исчерпание попыток без раскрытия служебных ссылок (%s)",
   async (locale) => {
     const previous = i18n.global.locale.value;
     i18n.global.locale.value = locale;
@@ -26,7 +26,11 @@ it.each(["ru", "en"] as const)(
             originNodeId: "PRIVATE_NODE",
           },
         ],
-        rechecks: [{ stepKey: "qa-exact", previousAttempt: 1, nextAttempt: 2 }],
+        rechecks: [
+          { stepKey: "qa-exact", previousAttempt: 1, nextAttempt: 2 },
+          { stepKey: "pending", previousAttempt: 0, nextAttempt: 1 },
+          { stepKey: "blocked", previousAttempt: 4, nextAttempt: 0 },
+        ],
       },
     } as unknown as OwnerGate;
     const before = structuredClone(gate);
@@ -37,6 +41,17 @@ it.each(["ru", "en"] as const)(
       expect(html).toContain("author-exact");
       expect(html).toContain("qa-exact");
       expect(html).toContain("1 → 2");
+      expect(html).not.toContain("0 → 1");
+      expect(html).not.toContain("4 → 0");
+      expect(html).toContain(
+        locale === "ru" ? "Зависимые этапы" : "Dependent stages",
+      );
+      expect(html).toContain(locale === "ru" ? "Первый запуск" : "First run");
+      expect(html).toContain(
+        locale === "ru"
+          ? "Бюджет попыток исчерпан"
+          : "Attempt budget exhausted",
+      );
       expect(html).not.toContain("PRIVATE_NODE");
       expect(html).not.toContain("originNodeId");
       expect(html).not.toContain("workflowResults.");

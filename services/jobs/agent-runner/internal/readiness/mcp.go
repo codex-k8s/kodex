@@ -162,6 +162,7 @@ func StartMCPProxy(ctx context.Context, input model.Input, token string, require
 	localTransport := &http.Transport{DisableCompression: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", mcpAuthoritySocket)
 	}}
+	workspaceTicket := rand.Text()
 	var workspaceHandler *managedworkspace.Handler
 	var executorClient *managedworkspace.ExecutorClient
 	if len(runtimecontract.RuntimeWorkspaceToolNames(input)) > 0 {
@@ -171,10 +172,10 @@ func StartMCPProxy(ctx context.Context, input model.Input, token string, require
 			execute = executorClient.Call
 		}
 		endpoint, _ := url.Parse("http://" + mcpAuthorityHostName + "/mcp")
-		workspaceHandler, err = managedworkspace.NewHandler(input, workspaceOwnerCall(&http.Client{Transport: localTransport, Timeout: time.Duration(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds+5) * time.Second}, endpoint, localToken), execute,
+		workspaceHandler, err = managedworkspace.NewHandler(input, workspaceOwnerCall(&http.Client{Transport: localTransport, Timeout: time.Duration(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds+5) * time.Second}, endpoint, workspaceTicket), execute,
 			func(ctx context.Context, call runtimecontract.NativeToolCall) error {
 				return fileClient.RecordNativeToolCall(ctx, input, call)
-			}, logger, fileClient.OpenWebFile)
+			}, logger, fileClient.OpenWebFile, fileClient.GitTransfer(input))
 		if err != nil {
 			fileClient.Close()
 			listener.Close()
@@ -206,10 +207,19 @@ func StartMCPProxy(ctx context.Context, input model.Input, token string, require
 			}
 			return
 		}
+		if request.URL.Path == "/mcp" && request.URL.RawQuery == "" && request.Method == http.MethodPost &&
+			subtle.ConstantTimeCompare([]byte(request.Header.Get("Authorization")), []byte("Bearer "+workspaceTicket)) == 1 {
+			reverse.ServeHTTP(writer, request)
+			return
+		}
 		if request.URL.Path != "/mcp" || request.URL.RawQuery != "" ||
 			(request.Method != http.MethodPost && request.Method != http.MethodGet && request.Method != http.MethodDelete) ||
 			subtle.ConstantTimeCompare([]byte(request.Header.Get("Authorization")), []byte("Bearer "+localToken)) != 1 {
 			http.Error(writer, "invalid MCP proxy request", http.StatusNotFound)
+			return
+		}
+		if !allowModelIntegration(request, input) {
+			http.Error(writer, "managed workspace operation required", http.StatusForbidden)
 			return
 		}
 		reverse.ServeHTTP(writer, request)

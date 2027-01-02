@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Run, RunGraph } from "@/shared/api/generated/openapi/types.gen";
+import { failedContinuation } from "@/features/runs/coordinator-retry";
 import { usePlatformStore } from "./store";
 import { workflowRetrySnapshot } from "@/test/workflow-retry-snapshot";
 
@@ -881,5 +882,102 @@ it("показывает доработку успешного этапа тол
         runs.map((run) => (run.ref === swap.ref ? swap : run)),
       ),
     ).toThrow();
+  }
+});
+
+describe("Повтор одного хода координатора в той же сессии", () => {
+  beforeEach(() => setActivePinia(createPinia()));
+  function coordinator() {
+    const { runs, graph } = fixture();
+    const root = requiredFixture(runs[0]);
+    root.target.type = "WORKFLOW";
+    root.state = "FAILED";
+    const source = requiredFixture(graph.nodes[0]);
+    source.runRef = root.ref;
+    source.agentRef = "agt_fixture1";
+    source.turnRef = "trn_previous1";
+    source.state = "SUCCEEDED";
+    const failed = {
+      ...source,
+      state: "FAILED" as const,
+      ref: "nod_failed01",
+      turnRef: "trn_failed01",
+      attempt: 2,
+      safeErrorCode: "PROVIDER_UNAVAILABLE",
+      parentNodeRef: source.ref,
+    };
+    graph.nodes.push(failed);
+    graph.edges.push({
+      ref: "edg_previous1",
+      type: "CONTINUES",
+      label: "",
+      runRef: root.ref,
+      sourceNodeRef: source.ref,
+      targetNodeRef: failed.ref,
+    });
+    function retry() {
+      const fresh = {
+        ...source,
+        state: "QUEUED" as const,
+        ref: "nod_retry001",
+        turnRef: "trn_retry001",
+        attempt: 3,
+        parentNodeRef: failed.ref,
+      };
+      graph.nodes.push(fresh);
+      root.state = "RUNNING";
+      graph.edges.push({
+        ref: "edg_retry001",
+        type: "RETRY_OF",
+        label: "",
+        runRef: root.ref,
+        sourceNodeRef: failed.ref,
+        targetNodeRef: fresh.ref,
+      });
+      return fresh;
+    }
+    return { graph, root, source, failed, retry };
+  }
+  it("выбирает только последнее неудачное продолжение и принимает следующую попытку", () => {
+    const { graph, root, source, failed, retry } = coordinator();
+    expect(failedContinuation(root, graph)).toBe(failed);
+    expect(failedContinuation(root, graph, failed.ref)).toBe(failed);
+    expect(failedContinuation(root, graph, source.ref)).toBeUndefined();
+    expect(
+      failedContinuation({ ...root, rootRunRef: "run_other001" }, graph),
+    ).toBeUndefined();
+    retry();
+    expect(
+      failedContinuation({ ...root, state: "FAILED" }, graph),
+    ).toBeUndefined();
+    const store = usePlatformStore();
+    store.applyRunReadinessSnapshot(graph, [root]);
+    expect(store.graphs[root.ref]?.nodes).toHaveLength(3);
+  });
+  for (const problem of [
+    "сотрудник",
+    "ход",
+    "попытка",
+    "родитель",
+    "ребро",
+    "сессия",
+  ]) {
+    it("отвергает снимок при несовпадении привязки — " + problem, () => {
+      const { graph, root, source, failed, retry } = coordinator();
+      const fresh = retry();
+      if (problem === "сотрудник") fresh.agentRef = "agt_other001";
+      if (problem === "ход") fresh.turnRef = failed.turnRef;
+      if (problem === "попытка") fresh.attempt++;
+      if (problem === "родитель") fresh.parentNodeRef = source.ref;
+      if (problem === "ребро")
+        graph.edges.push({
+          ...requiredFixture(graph.edges[1]),
+          ref: "edg_retry002",
+        });
+      if (problem === "сессия") root.sessionRef = "";
+      expect(() =>
+        usePlatformStore().applyRunReadinessSnapshot(graph, [root]),
+      ).toThrow("Invalid coordinator retry lineage");
+    });
   }
 });

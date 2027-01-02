@@ -13,6 +13,7 @@ import {
   validWorkflowDAG,
   workflowEvidenceProfileSteps,
   workflowModeSteps,
+  workflowReviewSubjects,
 } from "@/features/workflows/result-contract";
 
 import { loadAgentCatalogPage } from "@/features/agents/catalog/api";
@@ -121,6 +122,14 @@ const executionMode = computed(() => {
   return mode === undefined ? "MANAGER_DRIVEN" : mode;
 });
 const serverMode = computed(() => executionMode.value === "SERVER_DAG_V1");
+const reviewSubjects = computed(() =>
+  workflowReviewSubjects(
+    steps.value,
+    "key",
+    parameter("reworkPolicy"),
+    parameter("resultEvidenceProfile"),
+  ),
+);
 const validDAG = computed(() =>
   validWorkflowDAG(
     steps.value,
@@ -726,7 +735,19 @@ watch(
       }}</small>
     </div>
     <p v-if="serverMode">{{ $t("workflowResults.bounds") }}</p>
-    <p v-if="serverMode && !validDAG" class="field-error" role="status">
+    <p
+      v-if="serverMode && reviewSubjects.invalidSteps.length"
+      class="field-error"
+      role="status"
+    >
+      {{
+        $t("workflowResults.reviewSubjectSteps", {
+          steps: reviewSubjects.invalidSteps.join(", "),
+        })
+      }}
+      {{ $t("workflowResults.reviewSubjectHelp") }}
+    </p>
+    <p v-else-if="serverMode && !validDAG" class="field-error" role="status">
       {{ $t("workflowResults.invalid") }}
     </p>
     <div v-if="isUpdate" class="field">
@@ -883,6 +904,16 @@ watch(
           :number="index + 1"
           :name="text(step.name)"
           :agent-title="stepAgentTitle(step.agentRef)"
+          :dependency-plan="
+            serverMode
+              ? {
+                  dependsOn: step.dependsOn,
+                  earlier: (steps ?? [])
+                    .slice(0, index)
+                    .map((prior) => text(prior.key)),
+                }
+              : undefined
+          "
           :parallel="step.parallel === true"
           :parallel-group="
             typeof step.parallelGroup === 'string' ||
@@ -902,6 +933,7 @@ watch(
                 text(parameter('resultEvidenceProfile')) || undefined
               "
               :step-key="text(step.key)"
+              :review-subjects="reviewSubjects.allowed"
               :dependencies="step.dependsOn"
               :required-capabilities="step.requiredCapabilityKeys"
               :requirements="step.resultRequirements"
@@ -958,7 +990,7 @@ watch(
               />
             </div>
             <div class="assistant-workflow-form__advanced">
-              <label class="check-field"
+              <label v-if="!serverMode" class="check-field"
                 ><input
                   :checked="step.parallel === true"
                   :id="stepName(index, 'parallel')"
@@ -1044,7 +1076,7 @@ watch(
             <details>
               <summary>{{ $t("common.advanced") }}</summary>
               <div class="assistant-workflow-form__advanced">
-                <label class="field"
+                <label v-if="!serverMode" class="field"
                   ><span>{{ $t("workflows.parallelGroup") }}</span
                   ><input
                     :value="step.parallelGroup ?? 0"

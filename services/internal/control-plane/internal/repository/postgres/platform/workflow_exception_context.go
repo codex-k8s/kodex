@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
@@ -106,7 +105,7 @@ func workflowExceptionTask(original string, context workflowExceptionContext) (s
 	}
 	if context.Reason == "OWNER_CHANGES_REQUESTED" {
 		decision := context.OwnerDecision
-		if decision == nil || !strings.HasPrefix(decision.GateRef, "gat_") || !workflowLaunchRefPattern.MatchString(decision.GateRef) || decision.GateVersion < 1 || decision.Decision != "REQUEST_CHANGES" || !utf8.ValidString(decision.Comment) || strings.ContainsRune(decision.Comment, 0) || strings.TrimSpace(decision.Comment) == "" || utf8.RuneCountInString(decision.Comment) > 2000 {
+		if decision == nil || !strings.HasPrefix(decision.GateRef, "gat_") || !workflowLaunchRefPattern.MatchString(decision.GateRef) || decision.GateVersion < 1 || decision.Decision != "REQUEST_CHANGES" || !validGateComment(decision.Comment) || strings.TrimSpace(decision.Comment) == "" {
 			return "", errs.ErrConflict
 		}
 	} else if context.OwnerDecision != nil {

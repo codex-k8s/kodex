@@ -26,6 +26,93 @@ class PublicTargetTest(unittest.TestCase):
                 "host_key": "ssh-ed25519 " + base64.b64encode(key).decode(), "published_port": "8080", "runtime_image": "docker.io/library/python@sha256:" + "a" * 64,
                 "ssh_secret_ref": "sec_fixture_1838"}
 
+    def test_local_target_and_guest_binding(self):
+        """Для одной локальной цели нужны полный документ, назначенный IP и доверенный план."""
+        cfg = self.configuration()
+        cfg["address"] = "172.23.1.40"
+        with self.assertRaises(ValueError):
+            target_from_configuration(cfg)
+        doc = dict(cfg, port="22")
+        del doc["ssh_secret_ref"]
+        raw = canonical(doc)
+        digest = hashlib.sha256(raw).hexdigest()
+        from target import local_target
+        from bootstrap import check_guest_address
+        target = local_target(raw, digest)
+        self.assertEqual(target["port"], 22)
+        public = bytes([2] * 32)
+        plan = bootstrap_plan(target, {hashlib.sha256(public).hexdigest(): base64.b64encode(public).decode()},
+                              cfg["host_key"], "b" * 64, local_digest=digest)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.json"
+            path.write_bytes(canonical(plan))
+            self.assertEqual(load_plan(path, plan["digest"]), plan)
+            changed = dict(plan, target=dict(plan["target"], address="172.23.1.41"))
+            path.write_bytes(canonical(changed))
+            with self.assertRaises(ValueError):
+                load_plan(path, plan["digest"])
+        interface = {"flags": ["UP"], "addr_info": [{"local": cfg["address"], "family": "inet", "scope": "global"}]}
+        check_guest_address(plan, [interface])
+        for bad in ([], [dict(interface, flags=["UP", "LOOPBACK"])], [dict(interface, flags=[])],
+                    [interface, interface], [dict(interface, addr_info=[{"local": "172.23.1.41"}])]):
+            with self.assertRaises(ValueError):
+                check_guest_address(plan, bad)
+        for key, value in (("address", "8.8.8.8"), ("address", "169.254.169.254"), ("address", "::ffff:172.23.1.40"),
+                           ("address", "host.test"), ("port", "2222"), ("port", 22), ("ssh_secret_ref", "sec_fixture_1838")):
+            invalid = canonical(dict(doc, **{key: value}))
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                local_target(invalid, hashlib.sha256(invalid).hexdigest())
+        with self.assertRaises(ValueError):
+            local_target(raw, "0" * 64)
+        for reformatted in (raw + b"\n", raw.replace(b":", b": ", 1)):
+            with self.assertRaises(ValueError):
+                local_target(reformatted, hashlib.sha256(reformatted).hexdigest())
+
+    def test_local_render_pins_workers_and_address(self):
+        """Сверяет итоговые привязки и отклоняет расширение сети либо замену проекции."""
+        from copy import deepcopy
+        from local_profile import SERVICES, apply_profile
+        doc = dict(self.configuration(), address="172.23.1.40", port="22")
+        del doc["ssh_secret_ref"]
+        raw = canonical(doc)
+        digest = hashlib.sha256(raw).hexdigest()
+        def metadata(name):
+            return {"name": name, "namespace": "kodex-system"}
+        resources = [{"kind": "NetworkPolicy", "metadata": metadata("integration-gateway-default-deny"),
+                      "spec": {"policyTypes": ["Egress"], "podSelector": {"matchLabels": {"app.kubernetes.io/name": "integration-gateway"}}}}]
+        for name in sorted(SERVICES):
+            labels = {"app.kubernetes.io/name": name, "app.kubernetes.io/component": "integration-worker" if name == "integration-gateway" else name}
+            resources.append({"kind": "Deployment", "metadata": metadata(name),
+                              "spec": {"template": {"metadata": {"labels": labels}, "spec": {"containers": [{"name": name}]}}}})
+        apply_profile(resources, raw, digest)
+        apply_profile(resources, raw, digest, check=True)
+        self.assertEqual(resources[-2]["data"]["target.json"].encode(), raw)
+        self.assertEqual(resources[1]["spec"]["template"]["spec"]["containers"][0]["env"][1]["value"], digest)
+        for modify in (
+                lambda items: items[-1]["spec"]["egress"][0]["ports"][0].update(port=2222),
+                lambda items: items[-1]["spec"]["egress"][0]["to"][0]["ipBlock"].update(cidr="172.23.1.0/24"),
+                lambda items: items[-2].update(immutable=False),
+                lambda items: items[1]["spec"]["template"]["spec"]["containers"][0]["env"].pop(),
+                lambda items: items[0]["spec"].update(egress=[{"to": [{"ipBlock": {"cidr": "172.16.0.0/12"}}]}]),
+                lambda items: items.append(deepcopy(items[-2]))):
+            other = deepcopy(resources)
+            modify(other)
+            with self.assertRaises(ValueError):
+                apply_profile(other, raw, digest, check=True)
+
+    def test_application_target_is_independent_of_a_release(self):
+        """Стабильный профиль v2 отделён от v1 и сохраняет цель при смене секрета."""
+        configuration = self.configuration()
+        original = target_from_configuration(configuration)
+        configuration["runtime_image"] = "APPLICATION"
+        application = target_from_configuration(configuration)
+        self.assertNotEqual(original["ref"], application["ref"])
+        configuration["ssh_secret_ref"] = "sec_fixture_1942"
+        self.assertEqual(application, target_from_configuration(configuration))
+        configuration["runtime_image"] = "APPLICATION:latest"
+        with self.assertRaises(ValueError):
+            target_from_configuration(configuration)
+
     def test_fifo_rejected_before_blocking_read(self):
         """Любое открытие канала без писателя должно быть неблокирующим, в том числе при повторной сверке."""
         original = os.open

@@ -1342,6 +1342,168 @@ func (e AuditEventOutcome) Valid() bool {
 	}
 }
 
+// Defines values for AutomationConditionOp.
+const (
+	AutomationConditionOpAND     AutomationConditionOp = "AND"
+	AutomationConditionOpEQ      AutomationConditionOp = "EQ"
+	AutomationConditionOpEXISTS  AutomationConditionOp = "EXISTS"
+	AutomationConditionOpGE      AutomationConditionOp = "GE"
+	AutomationConditionOpGT      AutomationConditionOp = "GT"
+	AutomationConditionOpLE      AutomationConditionOp = "LE"
+	AutomationConditionOpLT      AutomationConditionOp = "LT"
+	AutomationConditionOpMISSING AutomationConditionOp = "MISSING"
+	AutomationConditionOpNE      AutomationConditionOp = "NE"
+	AutomationConditionOpOR      AutomationConditionOp = "OR"
+)
+
+// Valid indicates whether the value is a known member of the AutomationConditionOp enum.
+func (e AutomationConditionOp) Valid() bool {
+	switch e {
+	case AutomationConditionOpAND:
+		return true
+	case AutomationConditionOpEQ:
+		return true
+	case AutomationConditionOpEXISTS:
+		return true
+	case AutomationConditionOpGE:
+		return true
+	case AutomationConditionOpGT:
+		return true
+	case AutomationConditionOpLE:
+		return true
+	case AutomationConditionOpLT:
+		return true
+	case AutomationConditionOpMISSING:
+		return true
+	case AutomationConditionOpNE:
+		return true
+	case AutomationConditionOpOR:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AutomationFieldKind.
+const (
+	AutomationFieldKindBOOLEAN AutomationFieldKind = "BOOLEAN"
+	AutomationFieldKindLIST    AutomationFieldKind = "LIST"
+	AutomationFieldKindNUMBER  AutomationFieldKind = "NUMBER"
+	AutomationFieldKindOBJECT  AutomationFieldKind = "OBJECT"
+	AutomationFieldKindSTRING  AutomationFieldKind = "STRING"
+)
+
+// Valid indicates whether the value is a known member of the AutomationFieldKind enum.
+func (e AutomationFieldKind) Valid() bool {
+	switch e {
+	case AutomationFieldKindBOOLEAN:
+		return true
+	case AutomationFieldKindLIST:
+		return true
+	case AutomationFieldKindNUMBER:
+		return true
+	case AutomationFieldKindOBJECT:
+		return true
+	case AutomationFieldKindSTRING:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AutomationFileMode.
+const (
+	INLINE AutomationFileMode = "INLINE"
+	LINK   AutomationFileMode = "LINK"
+)
+
+// Valid indicates whether the value is a known member of the AutomationFileMode enum.
+func (e AutomationFileMode) Valid() bool {
+	switch e {
+	case INLINE:
+		return true
+	case LINK:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AutomationReceiverInputAuthScheme.
+const (
+	HMACSHA256       AutomationReceiverInputAuthScheme = "HMAC_SHA256"
+	HMACSHA256BEARER AutomationReceiverInputAuthScheme = "HMAC_SHA256_BEARER"
+)
+
+// Valid indicates whether the value is a known member of the AutomationReceiverInputAuthScheme enum.
+func (e AutomationReceiverInputAuthScheme) Valid() bool {
+	switch e {
+	case HMACSHA256:
+		return true
+	case HMACSHA256BEARER:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AutomationRoutingMode.
+const (
+	ALL   AutomationRoutingMode = "ALL"
+	FIRST AutomationRoutingMode = "FIRST"
+)
+
+// Valid indicates whether the value is a known member of the AutomationRoutingMode enum.
+func (e AutomationRoutingMode) Valid() bool {
+	switch e {
+	case ALL:
+		return true
+	case FIRST:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AutomationSourceKind.
+const (
+	RUNFINISHED AutomationSourceKind = "RUN_FINISHED"
+	WEBHOOK     AutomationSourceKind = "WEBHOOK"
+)
+
+// Valid indicates whether the value is a known member of the AutomationSourceKind enum.
+func (e AutomationSourceKind) Valid() bool {
+	switch e {
+	case RUNFINISHED:
+		return true
+	case WEBHOOK:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AutomationTargetKind.
+const (
+	AutomationTargetKindAGENT    AutomationTargetKind = "AGENT"
+	AutomationTargetKindWEBHOOK  AutomationTargetKind = "WEBHOOK"
+	AutomationTargetKindWORKFLOW AutomationTargetKind = "WORKFLOW"
+)
+
+// Valid indicates whether the value is a known member of the AutomationTargetKind enum.
+func (e AutomationTargetKind) Valid() bool {
+	switch e {
+	case AutomationTargetKindAGENT:
+		return true
+	case AutomationTargetKindWEBHOOK:
+		return true
+	case AutomationTargetKindWORKFLOW:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AvailabilityChangeAfterSeconds.
 const (
 	N10 AvailabilityChangeAfterSeconds = 10
@@ -2412,6 +2574,7 @@ const (
 	ImageToolObservationNameGh              ImageToolObservationName = "gh"
 	ImageToolObservationNameGit             ImageToolObservationName = "git"
 	ImageToolObservationNameGitleaks        ImageToolObservationName = "gitleaks"
+	ImageToolObservationNameGlab            ImageToolObservationName = "glab"
 	ImageToolObservationNameGo              ImageToolObservationName = "go"
 	ImageToolObservationNameGofumpt         ImageToolObservationName = "gofumpt"
 	ImageToolObservationNameGoimports       ImageToolObservationName = "goimports"
@@ -2430,6 +2593,7 @@ const (
 	ImageToolObservationNameNode            ImageToolObservationName = "node"
 	ImageToolObservationNameNpm             ImageToolObservationName = "npm"
 	ImageToolObservationNameOapiCodegen     ImageToolObservationName = "oapi-codegen"
+	ImageToolObservationNameOpencode        ImageToolObservationName = "opencode"
 	ImageToolObservationNamePip             ImageToolObservationName = "pip"
 	ImageToolObservationNamePlaywright      ImageToolObservationName = "playwright"
 	ImageToolObservationNamePlaywrightMcp   ImageToolObservationName = "playwright-mcp"
@@ -2479,6 +2643,8 @@ func (e ImageToolObservationName) Valid() bool {
 		return true
 	case ImageToolObservationNameGitleaks:
 		return true
+	case ImageToolObservationNameGlab:
+		return true
 	case ImageToolObservationNameGo:
 		return true
 	case ImageToolObservationNameGofumpt:
@@ -2514,6 +2680,8 @@ func (e ImageToolObservationName) Valid() bool {
 	case ImageToolObservationNameNpm:
 		return true
 	case ImageToolObservationNameOapiCodegen:
+		return true
+	case ImageToolObservationNameOpencode:
 		return true
 	case ImageToolObservationNamePip:
 		return true
@@ -3651,13 +3819,16 @@ func (e IntegrationGrantCandidateContextRecipientKind) Valid() bool {
 
 // Defines values for IntegrationGrantConnectionCandidateCredentialKind.
 const (
-	IntegrationGrantConnectionCandidateCredentialKindPASSWORD IntegrationGrantConnectionCandidateCredentialKind = "PASSWORD"
-	IntegrationGrantConnectionCandidateCredentialKindTOKEN    IntegrationGrantConnectionCandidateCredentialKind = "TOKEN"
+	IntegrationGrantConnectionCandidateCredentialKindBROKERIDENTITY IntegrationGrantConnectionCandidateCredentialKind = "BROKER_IDENTITY"
+	IntegrationGrantConnectionCandidateCredentialKindPASSWORD       IntegrationGrantConnectionCandidateCredentialKind = "PASSWORD"
+	IntegrationGrantConnectionCandidateCredentialKindTOKEN          IntegrationGrantConnectionCandidateCredentialKind = "TOKEN"
 )
 
 // Valid indicates whether the value is a known member of the IntegrationGrantConnectionCandidateCredentialKind enum.
 func (e IntegrationGrantConnectionCandidateCredentialKind) Valid() bool {
 	switch e {
+	case IntegrationGrantConnectionCandidateCredentialKindBROKERIDENTITY:
+		return true
 	case IntegrationGrantConnectionCandidateCredentialKindPASSWORD:
 		return true
 	case IntegrationGrantConnectionCandidateCredentialKindTOKEN:
@@ -10405,6 +10576,63 @@ func (e RunNodeType) Valid() bool {
 	}
 }
 
+// Defines values for RunNodeRetryEffectState.
+const (
+	RunNodeRetryEffectStateNONE    RunNodeRetryEffectState = "NONE"
+	RunNodeRetryEffectStateUNKNOWN RunNodeRetryEffectState = "UNKNOWN"
+)
+
+// Valid indicates whether the value is a known member of the RunNodeRetryEffectState enum.
+func (e RunNodeRetryEffectState) Valid() bool {
+	switch e {
+	case RunNodeRetryEffectStateNONE:
+		return true
+	case RunNodeRetryEffectStateUNKNOWN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunNodeRetryFailurePhase.
+const (
+	RunNodeRetryFailurePhaseBEFORETURNSUBMISSION RunNodeRetryFailurePhase = "BEFORE_TURN_SUBMISSION"
+	RunNodeRetryFailurePhaseUNKNOWN              RunNodeRetryFailurePhase = "UNKNOWN"
+)
+
+// Valid indicates whether the value is a known member of the RunNodeRetryFailurePhase enum.
+func (e RunNodeRetryFailurePhase) Valid() bool {
+	switch e {
+	case RunNodeRetryFailurePhaseBEFORETURNSUBMISSION:
+		return true
+	case RunNodeRetryFailurePhaseUNKNOWN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunNodeRetryRetryDisposition.
+const (
+	RunNodeRetryRetryDispositionAUTOSAFE       RunNodeRetryRetryDisposition = "AUTO_SAFE"
+	RunNodeRetryRetryDispositionBLOCKED        RunNodeRetryRetryDisposition = "BLOCKED"
+	RunNodeRetryRetryDispositionREVIEWREQUIRED RunNodeRetryRetryDisposition = "REVIEW_REQUIRED"
+)
+
+// Valid indicates whether the value is a known member of the RunNodeRetryRetryDisposition enum.
+func (e RunNodeRetryRetryDisposition) Valid() bool {
+	switch e {
+	case RunNodeRetryRetryDispositionAUTOSAFE:
+		return true
+	case RunNodeRetryRetryDispositionBLOCKED:
+		return true
+	case RunNodeRetryRetryDispositionREVIEWREQUIRED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunNotificationChannelKind.
 const (
 	RunNotificationChannelKindMATTERMOST RunNotificationChannelKind = "MATTERMOST"
@@ -13434,28 +13662,28 @@ func (e WorkflowAcceptedResultVerdict) Valid() bool {
 
 // Defines values for WorkflowAttemptResultEffectiveState.
 const (
-	BLOCKED         WorkflowAttemptResultEffectiveState = "BLOCKED"
-	CURRENT         WorkflowAttemptResultEffectiveState = "CURRENT"
-	HISTORICAL      WorkflowAttemptResultEffectiveState = "HISTORICAL"
-	REWORKPENDING   WorkflowAttemptResultEffectiveState = "REWORK_PENDING"
-	STALEDEPENDENCY WorkflowAttemptResultEffectiveState = "STALE_DEPENDENCY"
-	WAITINGOWNER    WorkflowAttemptResultEffectiveState = "WAITING_OWNER"
+	WorkflowAttemptResultEffectiveStateBLOCKED         WorkflowAttemptResultEffectiveState = "BLOCKED"
+	WorkflowAttemptResultEffectiveStateCURRENT         WorkflowAttemptResultEffectiveState = "CURRENT"
+	WorkflowAttemptResultEffectiveStateHISTORICAL      WorkflowAttemptResultEffectiveState = "HISTORICAL"
+	WorkflowAttemptResultEffectiveStateREWORKPENDING   WorkflowAttemptResultEffectiveState = "REWORK_PENDING"
+	WorkflowAttemptResultEffectiveStateSTALEDEPENDENCY WorkflowAttemptResultEffectiveState = "STALE_DEPENDENCY"
+	WorkflowAttemptResultEffectiveStateWAITINGOWNER    WorkflowAttemptResultEffectiveState = "WAITING_OWNER"
 )
 
 // Valid indicates whether the value is a known member of the WorkflowAttemptResultEffectiveState enum.
 func (e WorkflowAttemptResultEffectiveState) Valid() bool {
 	switch e {
-	case BLOCKED:
+	case WorkflowAttemptResultEffectiveStateBLOCKED:
 		return true
-	case CURRENT:
+	case WorkflowAttemptResultEffectiveStateCURRENT:
 		return true
-	case HISTORICAL:
+	case WorkflowAttemptResultEffectiveStateHISTORICAL:
 		return true
-	case REWORKPENDING:
+	case WorkflowAttemptResultEffectiveStateREWORKPENDING:
 		return true
-	case STALEDEPENDENCY:
+	case WorkflowAttemptResultEffectiveStateSTALEDEPENDENCY:
 		return true
-	case WAITINGOWNER:
+	case WorkflowAttemptResultEffectiveStateWAITINGOWNER:
 		return true
 	default:
 		return false
@@ -15051,16 +15279,16 @@ func (e DeclineProviderRouteRegistrationJSONBodyReasonCode) Valid() bool {
 
 // Defines values for ListRunsParamsTargetType.
 const (
-	ListRunsParamsTargetTypeAGENT    ListRunsParamsTargetType = "AGENT"
-	ListRunsParamsTargetTypeWORKFLOW ListRunsParamsTargetType = "WORKFLOW"
+	AGENT    ListRunsParamsTargetType = "AGENT"
+	WORKFLOW ListRunsParamsTargetType = "WORKFLOW"
 )
 
 // Valid indicates whether the value is a known member of the ListRunsParamsTargetType enum.
 func (e ListRunsParamsTargetType) Valid() bool {
 	switch e {
-	case ListRunsParamsTargetTypeAGENT:
+	case AGENT:
 		return true
-	case ListRunsParamsTargetTypeWORKFLOW:
+	case WORKFLOW:
 		return true
 	default:
 		return false
@@ -16036,6 +16264,200 @@ type AuditEvent struct {
 
 // AuditEventOutcome defines model for AuditEvent.Outcome.
 type AuditEventOutcome string
+
+// AutomationAction defines model for AutomationAction.
+type AutomationAction struct {
+	Attempt       int32               `json:"attempt"`
+	Attempts      []AutomationAttempt `json:"attempts"`
+	BranchKey     string              `json:"branchKey"`
+	DeliveryRef   *OpaqueRef          `json:"deliveryRef,omitempty"`
+	NextActions   []string            `json:"nextActions"`
+	NextAttemptAt *time.Time          `json:"nextAttemptAt,omitempty"`
+	Reason        string              `json:"reason"`
+	Ref           OpaqueRef           `json:"ref"`
+	RunRef        *OpaqueRef          `json:"runRef,omitempty"`
+	State         string              `json:"state"`
+	Version       int64               `json:"version"`
+}
+
+// AutomationAttempt defines model for AutomationAttempt.
+type AutomationAttempt struct {
+	Attempt     int32      `json:"attempt"`
+	Code        string     `json:"code"`
+	CompletedAt *time.Time `json:"completedAt,omitempty"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	HttpStatus  int32      `json:"httpStatus"`
+	Outcome     string     `json:"outcome"`
+}
+
+// AutomationBranch defines model for AutomationBranch.
+type AutomationBranch struct {
+	Default *bool                `json:"default,omitempty"`
+	Fields  *[]AutomationField   `json:"fields,omitempty"`
+	Key     string               `json:"key"`
+	When    *AutomationCondition `json:"when,omitempty"`
+}
+
+// AutomationCondition defines model for AutomationCondition.
+type AutomationCondition struct {
+	Op        AutomationConditionOp  `json:"op"`
+	Path      *string                `json:"path,omitempty"`
+	Terms     *[]AutomationCondition `json:"terms,omitempty"`
+	ValueJson *string                `json:"valueJson,omitempty"`
+}
+
+// AutomationConditionOp defines model for AutomationCondition.Op.
+type AutomationConditionOp string
+
+// AutomationDecision defines model for AutomationDecision.
+type AutomationDecision struct {
+	Field     *string `json:"field,omitempty"`
+	InputJson *string `json:"inputJson,omitempty"`
+	Key       string  `json:"key"`
+	Reason    string  `json:"reason"`
+}
+
+// AutomationDefinition defines model for AutomationDefinition.
+type AutomationDefinition struct {
+	MaxAttempts   int32              `json:"maxAttempts"`
+	MaxConcurrent int32              `json:"maxConcurrent"`
+	Name          string             `json:"name"`
+	Routing       AutomationRouting  `json:"routing"`
+	Source        AutomationSource   `json:"source"`
+	Targets       []AutomationTarget `json:"targets"`
+}
+
+// AutomationEvent defines model for AutomationEvent.
+type AutomationEvent struct {
+	Actions      []AutomationAction `json:"actions"`
+	ChainRef     *OpaqueRef         `json:"chainRef,omitempty"`
+	CreatedAt    time.Time          `json:"createdAt"`
+	Depth        int32              `json:"depth"`
+	EventType    string             `json:"eventType"`
+	NextActions  []string           `json:"nextActions"`
+	ParentRunRef *OpaqueRef         `json:"parentRunRef,omitempty"`
+	Reason       string             `json:"reason"`
+	Ref          OpaqueRef          `json:"ref"`
+	Revision     int64              `json:"revision"`
+	RuleRef      OpaqueRef          `json:"ruleRef"`
+	State        string             `json:"state"`
+	Version      int64              `json:"version"`
+}
+
+// AutomationField defines model for AutomationField.
+type AutomationField struct {
+	Entire       *bool               `json:"entire,omitempty"`
+	FallbackJson *string             `json:"fallbackJson,omitempty"`
+	Key          string              `json:"key"`
+	Kind         AutomationFieldKind `json:"kind"`
+	Path         *string             `json:"path,omitempty"`
+	Required     *bool               `json:"required,omitempty"`
+}
+
+// AutomationFieldKind defines model for AutomationField.Kind.
+type AutomationFieldKind string
+
+// AutomationFile defines model for AutomationFile.
+type AutomationFile struct {
+	Mode     AutomationFileMode `json:"mode"`
+	Path     string             `json:"path"`
+	Required bool               `json:"required"`
+}
+
+// AutomationFileMode defines model for AutomationFile.Mode.
+type AutomationFileMode string
+
+// AutomationPreview defines model for AutomationPreview.
+type AutomationPreview struct {
+	Decisions []AutomationDecision `json:"decisions"`
+}
+
+// AutomationReceiver defines model for AutomationReceiver.
+type AutomationReceiver struct {
+	AuthScheme  string    `json:"authScheme"`
+	Enabled     bool      `json:"enabled"`
+	Idempotent  bool      `json:"idempotent"`
+	Name        string    `json:"name"`
+	NextActions []string  `json:"nextActions"`
+	Origin      string    `json:"origin"`
+	Path        string    `json:"path"`
+	ProjectRef  OpaqueRef `json:"projectRef"`
+	Ref         OpaqueRef `json:"ref"`
+	Version     int64     `json:"version"`
+}
+
+// AutomationReceiverInput defines model for AutomationReceiverInput.
+type AutomationReceiverInput struct {
+	AuthScheme  AutomationReceiverInputAuthScheme `json:"authScheme"`
+	BearerToken *string                           `json:"bearerToken,omitempty"`
+	Idempotent  bool                              `json:"idempotent"`
+	Name        string                            `json:"name"`
+	Origin      string                            `json:"origin"`
+	Path        string                            `json:"path"`
+	SigningKey  *string                           `json:"signingKey,omitempty"`
+}
+
+// AutomationReceiverInputAuthScheme defines model for AutomationReceiverInput.AuthScheme.
+type AutomationReceiverInputAuthScheme string
+
+// AutomationRevision defines model for AutomationRevision.
+type AutomationRevision struct {
+	CreatedAt time.Time            `json:"createdAt"`
+	Digest    string               `json:"digest"`
+	Revision  int64                `json:"revision"`
+	Rule      AutomationDefinition `json:"rule"`
+}
+
+// AutomationRouting defines model for AutomationRouting.
+type AutomationRouting struct {
+	Branches []AutomationBranch    `json:"branches"`
+	Mode     AutomationRoutingMode `json:"mode"`
+}
+
+// AutomationRoutingMode defines model for AutomationRouting.Mode.
+type AutomationRoutingMode string
+
+// AutomationRule defines model for AutomationRule.
+type AutomationRule struct {
+	CurrentRevision *AutomationRevision   `json:"currentRevision,omitempty"`
+	Draft           *AutomationDefinition `json:"draft,omitempty"`
+	Endpoint        *string               `json:"endpoint,omitempty"`
+	Name            string                `json:"name"`
+	NextActions     []string              `json:"nextActions"`
+	ProjectRef      OpaqueRef             `json:"projectRef"`
+	Ref             OpaqueRef             `json:"ref"`
+	State           string                `json:"state"`
+	UpdatedAt       time.Time             `json:"updatedAt"`
+	Version         int64                 `json:"version"`
+}
+
+// AutomationSource defines model for AutomationSource.
+type AutomationSource struct {
+	EventTypes    *[]string            `json:"eventTypes,omitempty"`
+	Kind          AutomationSourceKind `json:"kind"`
+	Outcomes      *[]string            `json:"outcomes,omitempty"`
+	TargetRef     *OpaqueRef           `json:"targetRef,omitempty"`
+	TargetType    *string              `json:"targetType,omitempty"`
+	TargetVersion *int64               `json:"targetVersion,omitempty"`
+}
+
+// AutomationSourceKind defines model for AutomationSource.Kind.
+type AutomationSourceKind string
+
+// AutomationTarget defines model for AutomationTarget.
+type AutomationTarget struct {
+	AutomationText    *string              `json:"automationText,omitempty"`
+	ConnectionRef     *OpaqueRef           `json:"connectionRef,omitempty"`
+	ConnectionVersion *int64               `json:"connectionVersion,omitempty"`
+	Files             *[]AutomationFile    `json:"files,omitempty"`
+	Key               string               `json:"key"`
+	Kind              AutomationTargetKind `json:"kind"`
+	TargetRef         *OpaqueRef           `json:"targetRef,omitempty"`
+	TargetVersion     *int64               `json:"targetVersion,omitempty"`
+}
+
+// AutomationTargetKind defines model for AutomationTarget.Kind.
+type AutomationTargetKind string
 
 // AvailabilityChange defines model for AvailabilityChange.
 type AvailabilityChange struct {
@@ -18543,6 +18965,30 @@ type KubernetesToolViewSafeReasonCode string
 // KubernetesToolViewState defines model for KubernetesToolView.State.
 type KubernetesToolViewState string
 
+// ListAutomationEventsPage defines model for ListAutomationEventsPage.
+type ListAutomationEventsPage struct {
+	Items         []AutomationEvent `json:"items"`
+	NextPageToken string            `json:"nextPageToken"`
+}
+
+// ListAutomationReceiversPage defines model for ListAutomationReceiversPage.
+type ListAutomationReceiversPage struct {
+	Items         []AutomationReceiver `json:"items"`
+	NextPageToken string               `json:"nextPageToken"`
+}
+
+// ListAutomationRevisionsPage defines model for ListAutomationRevisionsPage.
+type ListAutomationRevisionsPage struct {
+	Items         []AutomationRevision `json:"items"`
+	NextPageToken string               `json:"nextPageToken"`
+}
+
+// ListAutomationRulesPage defines model for ListAutomationRulesPage.
+type ListAutomationRulesPage struct {
+	Items         []AutomationRule `json:"items"`
+	NextPageToken string           `json:"nextPageToken"`
+}
+
 // LogicalWork defines model for LogicalWork.
 type LogicalWork struct {
 	// EarliestActiveRootRef Первый незавершённый запуск из executionRootRefs. Отсутствует после завершения всех доступных исполнений.
@@ -18580,6 +19026,9 @@ type LogicalWorkSession struct {
 	SessionRef    OpaqueRef           `json:"sessionRef"`
 	State         LogicalWorkRunState `json:"state"`
 	Title         string              `json:"title"`
+
+	// TitleOrdinal Номер среди видимых одноимённых сессий одной работы по первому доступному запуску. Не зависит от порядка активности. Может отсутствовать на всей странице при обновлении сервера.
+	TitleOrdinal *int32 `json:"titleOrdinal,omitempty"`
 }
 
 // MaintenanceServiceObservation defines model for MaintenanceServiceObservation.
@@ -19725,6 +20174,12 @@ type PrepareConfigurationWriteBackInput struct {
 	ExpectedSourceVersion int64  `json:"expectedSourceVersion"`
 }
 
+// PreviewAutomationRuleInput defines model for PreviewAutomationRuleInput.
+type PreviewAutomationRuleInput struct {
+	Rule       AutomationDefinition `json:"rule"`
+	SampleJson string               `json:"sampleJson"`
+}
+
 // Problem defines model for Problem.
 type Problem struct {
 	ActualVersion *int64                      `json:"actualVersion,omitempty"`
@@ -20754,6 +21209,22 @@ type RequestInstallationBackupRequest struct {
 // RequestInstallationBackupRequestAction defines model for RequestInstallationBackupRequest.Action.
 type RequestInstallationBackupRequestAction string
 
+// RestoreAutomationRuleInput defines model for RestoreAutomationRuleInput.
+type RestoreAutomationRuleInput struct {
+	Name string `json:"name"`
+}
+
+// RestoreScheduleInput defines model for RestoreScheduleInput.
+type RestoreScheduleInput struct {
+	Name string `json:"name"`
+}
+
+// RetryRunNodeInput defines model for RetryRunNodeInput.
+type RetryRunNodeInput struct {
+	// EffectsReviewed Подтверждение сверки прошлых действий и возможных последствий.
+	EffectsReviewed bool `json:"effectsReviewed"`
+}
+
 // RevisionImpactItem defines model for RevisionImpactItem.
 type RevisionImpactItem struct {
 	BindingRef      OpaqueRef                      `json:"bindingRef"`
@@ -21226,6 +21697,11 @@ type RoleImageRecipeUpdateInput struct {
 	Name        string                   `json:"name"`
 }
 
+// RotateAutomationKeyInput defines model for RotateAutomationKeyInput.
+type RotateAutomationKeyInput struct {
+	SigningKey *string `json:"signingKey,omitempty"`
+}
+
 // Run defines model for Run.
 type Run struct {
 	ActivitySummary string      `json:"activitySummary"`
@@ -21557,6 +22033,26 @@ type RunNodeState string
 
 // RunNodeType defines model for RunNode.Type.
 type RunNodeType string
+
+// RunNodeRetry defines model for RunNodeRetry.
+type RunNodeRetry struct {
+	Allowed          bool                         `json:"allowed"`
+	EffectState      RunNodeRetryEffectState      `json:"effectState"`
+	FailurePhase     RunNodeRetryFailurePhase     `json:"failurePhase"`
+	NodeRef          OpaqueRef                    `json:"nodeRef"`
+	NodeVersion      int64                        `json:"nodeVersion"`
+	RetryDisposition RunNodeRetryRetryDisposition `json:"retryDisposition"`
+	RunRef           OpaqueRef                    `json:"runRef"`
+}
+
+// RunNodeRetryEffectState defines model for RunNodeRetry.EffectState.
+type RunNodeRetryEffectState string
+
+// RunNodeRetryFailurePhase defines model for RunNodeRetry.FailurePhase.
+type RunNodeRetryFailurePhase string
+
+// RunNodeRetryRetryDisposition defines model for RunNodeRetry.RetryDisposition.
+type RunNodeRetryRetryDisposition string
 
 // RunNotificationChannel defines model for RunNotificationChannel.
 type RunNotificationChannel struct {
@@ -22462,6 +22958,7 @@ type Schedule struct {
 	CronExpression     string                     `json:"cronExpression"`
 	CurrentRevision    ScheduleRevision           `json:"currentRevision"`
 	DayOfWeek          *ScheduleDayOfWeek         `json:"dayOfWeek,omitempty"`
+	Draft              *ScheduleInput             `json:"draft,omitempty"`
 	DstFoldPolicy      ScheduleDstFoldPolicy      `json:"dstFoldPolicy"`
 	DstGapPolicy       ScheduleDstGapPolicy       `json:"dstGapPolicy"`
 	Input              map[string]interface{}     `json:"input"`
@@ -22797,6 +23294,11 @@ type SetArtifactScanningRequest struct {
 
 // SetArtifactScanningRequestArtifactMode defines model for SetArtifactScanningRequest.ArtifactMode.
 type SetArtifactScanningRequestArtifactMode string
+
+// SetAutomationReceiverEnabledInput defines model for SetAutomationReceiverEnabledInput.
+type SetAutomationReceiverEnabledInput struct {
+	Enabled bool `json:"enabled"`
+}
 
 // SetFileLimitsRequest defines model for SetFileLimitsRequest.
 type SetFileLimitsRequest struct {
@@ -23342,6 +23844,13 @@ type TemplateVariablePage struct {
 	Items         []TemplateVariable `json:"items"`
 	NextPageToken *string            `json:"nextPageToken,omitempty"`
 	Total         int64              `json:"total"`
+}
+
+// TestAutomationReceiverInput defines model for TestAutomationReceiverInput.
+type TestAutomationReceiverInput struct {
+	BranchKey  string    `json:"branchKey"`
+	RuleRef    OpaqueRef `json:"ruleRef"`
+	SampleJson string    `json:"sampleJson"`
 }
 
 // Timestamp defines model for Timestamp.
@@ -23890,6 +24399,18 @@ type AuditOutcomeQuery = string
 
 // AuditResourceRefQuery defines model for AuditResourceRefQuery.
 type AuditResourceRefQuery = OpaqueRef
+
+// AutomationActionRef defines model for AutomationActionRef.
+type AutomationActionRef = OpaqueRef
+
+// AutomationEventRef defines model for AutomationEventRef.
+type AutomationEventRef = OpaqueRef
+
+// AutomationReceiverRef defines model for AutomationReceiverRef.
+type AutomationReceiverRef = OpaqueRef
+
+// AutomationRuleRef defines model for AutomationRuleRef.
+type AutomationRuleRef = OpaqueRef
 
 // ConfigurationRef defines model for ConfigurationRef.
 type ConfigurationRef = OpaqueRef
@@ -25775,6 +26296,163 @@ type CreateAttachmentSetDraftParams struct {
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
 }
 
+// RetryAutomationActionParams defines parameters for RetryAutomationAction.
+type RetryAutomationActionParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// ListAutomationEventsParams defines parameters for ListAutomationEvents.
+type ListAutomationEventsParams struct {
+	PageSize  *PageSize  `form:"pageSize,omitempty" json:"pageSize,omitempty"`
+	PageToken *PageToken `form:"pageToken,omitempty" json:"pageToken,omitempty"`
+	RuleRef   *OpaqueRef `form:"ruleRef,omitempty" json:"ruleRef,omitempty"`
+	RunRef    *OpaqueRef `form:"runRef,omitempty" json:"runRef,omitempty"`
+}
+
+// CancelAutomationEventParams defines parameters for CancelAutomationEvent.
+type CancelAutomationEventParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// ReprocessAutomationEventParams defines parameters for ReprocessAutomationEvent.
+type ReprocessAutomationEventParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// PreviewAutomationRuleParams defines parameters for PreviewAutomationRule.
+type PreviewAutomationRuleParams struct {
+	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
+}
+
+// ListAutomationReceiversParams defines parameters for ListAutomationReceivers.
+type ListAutomationReceiversParams struct {
+	PageSize  *PageSize  `form:"pageSize,omitempty" json:"pageSize,omitempty"`
+	PageToken *PageToken `form:"pageToken,omitempty" json:"pageToken,omitempty"`
+}
+
+// CreateAutomationReceiverParams defines parameters for CreateAutomationReceiver.
+type CreateAutomationReceiverParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// UpdateAutomationReceiverParams defines parameters for UpdateAutomationReceiver.
+type UpdateAutomationReceiverParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// SetAutomationReceiverEnabledParams defines parameters for SetAutomationReceiverEnabled.
+type SetAutomationReceiverEnabledParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// TestAutomationReceiverParams defines parameters for TestAutomationReceiver.
+type TestAutomationReceiverParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// ListAutomationRulesParams defines parameters for ListAutomationRules.
+type ListAutomationRulesParams struct {
+	PageSize  *PageSize  `form:"pageSize,omitempty" json:"pageSize,omitempty"`
+	PageToken *PageToken `form:"pageToken,omitempty" json:"pageToken,omitempty"`
+	Query     *string    `form:"query,omitempty" json:"query,omitempty"`
+	State     *string    `form:"state,omitempty" json:"state,omitempty"`
+}
+
+// CreateAutomationRuleParams defines parameters for CreateAutomationRule.
+type CreateAutomationRuleParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// ArchiveAutomationRuleParams defines parameters for ArchiveAutomationRule.
+type ArchiveAutomationRuleParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// SaveAutomationDraftParams defines parameters for SaveAutomationDraft.
+type SaveAutomationDraftParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// RotateAutomationKeyParams defines parameters for RotateAutomationKey.
+type RotateAutomationKeyParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// PauseAutomationRuleParams defines parameters for PauseAutomationRule.
+type PauseAutomationRuleParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// PublishAutomationRuleParams defines parameters for PublishAutomationRule.
+type PublishAutomationRuleParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// RestoreAutomationRuleParams defines parameters for RestoreAutomationRule.
+type RestoreAutomationRuleParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// ResumeAutomationRuleParams defines parameters for ResumeAutomationRule.
+type ResumeAutomationRuleParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// ListAutomationRevisionsParams defines parameters for ListAutomationRevisions.
+type ListAutomationRevisionsParams struct {
+	PageSize  *PageSize  `form:"pageSize,omitempty" json:"pageSize,omitempty"`
+	PageToken *PageToken `form:"pageToken,omitempty" json:"pageToken,omitempty"`
+}
+
+// SaveScheduleDraftParams defines parameters for SaveScheduleDraft.
+type SaveScheduleDraftParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// PublishScheduleDraftParams defines parameters for PublishScheduleDraft.
+type PublishScheduleDraftParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// RestoreScheduleParams defines parameters for RestoreSchedule.
+type RestoreScheduleParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
 // CreateProjectFolderJSONBody defines parameters for CreateProjectFolder.
 type CreateProjectFolderJSONBody struct {
 	Name       string `json:"name"`
@@ -26579,6 +27257,13 @@ type ListManagedKubernetesStreamInputsParams struct {
 type ListManagedKubernetesToolsParams struct {
 	PageSize  *int    `form:"pageSize,omitempty" json:"pageSize,omitempty"`
 	PageToken *string `form:"pageToken,omitempty" json:"pageToken,omitempty"`
+}
+
+// RetryRunNodeParams defines parameters for RetryRunNode.
+type RetryRunNodeParams struct {
+	IfMatch        IfMatch        `json:"If-Match"`
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
 }
 
 // GetRuntimeRevisionDiffParams defines parameters for GetRuntimeRevisionDiff.
@@ -27414,6 +28099,39 @@ type CreateProjectAssistantJSONRequestBody CreateProjectAssistantJSONBody
 // CreateAttachmentSetDraftJSONRequestBody defines body for CreateAttachmentSetDraft for application/json ContentType.
 type CreateAttachmentSetDraftJSONRequestBody = AttachmentSetDraftInput
 
+// PreviewAutomationRuleJSONRequestBody defines body for PreviewAutomationRule for application/json ContentType.
+type PreviewAutomationRuleJSONRequestBody = PreviewAutomationRuleInput
+
+// CreateAutomationReceiverJSONRequestBody defines body for CreateAutomationReceiver for application/json ContentType.
+type CreateAutomationReceiverJSONRequestBody = AutomationReceiverInput
+
+// UpdateAutomationReceiverJSONRequestBody defines body for UpdateAutomationReceiver for application/json ContentType.
+type UpdateAutomationReceiverJSONRequestBody = AutomationReceiverInput
+
+// SetAutomationReceiverEnabledJSONRequestBody defines body for SetAutomationReceiverEnabled for application/json ContentType.
+type SetAutomationReceiverEnabledJSONRequestBody = SetAutomationReceiverEnabledInput
+
+// TestAutomationReceiverJSONRequestBody defines body for TestAutomationReceiver for application/json ContentType.
+type TestAutomationReceiverJSONRequestBody = TestAutomationReceiverInput
+
+// CreateAutomationRuleJSONRequestBody defines body for CreateAutomationRule for application/json ContentType.
+type CreateAutomationRuleJSONRequestBody = AutomationDefinition
+
+// SaveAutomationDraftJSONRequestBody defines body for SaveAutomationDraft for application/json ContentType.
+type SaveAutomationDraftJSONRequestBody = AutomationDefinition
+
+// RotateAutomationKeyJSONRequestBody defines body for RotateAutomationKey for application/json ContentType.
+type RotateAutomationKeyJSONRequestBody = RotateAutomationKeyInput
+
+// RestoreAutomationRuleJSONRequestBody defines body for RestoreAutomationRule for application/json ContentType.
+type RestoreAutomationRuleJSONRequestBody = RestoreAutomationRuleInput
+
+// SaveScheduleDraftJSONRequestBody defines body for SaveScheduleDraft for application/json ContentType.
+type SaveScheduleDraftJSONRequestBody = ScheduleInput
+
+// RestoreScheduleJSONRequestBody defines body for RestoreSchedule for application/json ContentType.
+type RestoreScheduleJSONRequestBody = RestoreScheduleInput
+
 // CreateProjectFolderJSONRequestBody defines body for CreateProjectFolder for application/json ContentType.
 type CreateProjectFolderJSONRequestBody CreateProjectFolderJSONBody
 
@@ -27566,6 +28284,9 @@ type SendWorkMessageJSONRequestBody SendWorkMessageJSONBody
 
 // PreflightWorkMessageAttachmentsJSONRequestBody defines body for PreflightWorkMessageAttachments for application/json ContentType.
 type PreflightWorkMessageAttachmentsJSONRequestBody PreflightWorkMessageAttachmentsJSONBody
+
+// RetryRunNodeJSONRequestBody defines body for RetryRunNode for application/json ContentType.
+type RetryRunNodeJSONRequestBody = RetryRunNodeInput
 
 // SaveRuntimeEnvironmentDraftJSONRequestBody defines body for SaveRuntimeEnvironmentDraft for application/json ContentType.
 type SaveRuntimeEnvironmentDraftJSONRequestBody = RuntimeEnvironmentDraftSpecification
@@ -29947,6 +30668,78 @@ type ServerInterface interface {
 	// (POST /api/v1/projects/{projectRef}/attachment-sets)
 	CreateAttachmentSetDraft(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params CreateAttachmentSetDraftParams)
 
+	// (POST /api/v1/projects/{projectRef}/automations/actions/{actionRef}/retry)
+	RetryAutomationAction(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, actionRef AutomationActionRef, params RetryAutomationActionParams)
+
+	// (GET /api/v1/projects/{projectRef}/automations/events)
+	ListAutomationEvents(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params ListAutomationEventsParams)
+
+	// (POST /api/v1/projects/{projectRef}/automations/events/{eventRef}/cancel)
+	CancelAutomationEvent(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, eventRef AutomationEventRef, params CancelAutomationEventParams)
+
+	// (POST /api/v1/projects/{projectRef}/automations/events/{eventRef}/reprocess)
+	ReprocessAutomationEvent(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, eventRef AutomationEventRef, params ReprocessAutomationEventParams)
+
+	// (POST /api/v1/projects/{projectRef}/automations/preview)
+	PreviewAutomationRule(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params PreviewAutomationRuleParams)
+
+	// (GET /api/v1/projects/{projectRef}/automations/receivers)
+	ListAutomationReceivers(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params ListAutomationReceiversParams)
+
+	// (POST /api/v1/projects/{projectRef}/automations/receivers)
+	CreateAutomationReceiver(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params CreateAutomationReceiverParams)
+
+	// (PUT /api/v1/projects/{projectRef}/automations/receivers/{receiverRef})
+	UpdateAutomationReceiver(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, receiverRef AutomationReceiverRef, params UpdateAutomationReceiverParams)
+
+	// (POST /api/v1/projects/{projectRef}/automations/receivers/{receiverRef}/enabled)
+	SetAutomationReceiverEnabled(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, receiverRef AutomationReceiverRef, params SetAutomationReceiverEnabledParams)
+
+	// (POST /api/v1/projects/{projectRef}/automations/receivers/{receiverRef}/test)
+	TestAutomationReceiver(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, receiverRef AutomationReceiverRef, params TestAutomationReceiverParams)
+
+	// (GET /api/v1/projects/{projectRef}/automations/rules)
+	ListAutomationRules(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params ListAutomationRulesParams)
+
+	// (POST /api/v1/projects/{projectRef}/automations/rules)
+	CreateAutomationRule(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params CreateAutomationRuleParams)
+
+	// (GET /api/v1/projects/{projectRef}/automations/rules/{ruleRef})
+	GetAutomationRule(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, ruleRef AutomationRuleRef)
+
+	// (POST /api/v1/projects/{projectRef}/automations/rules/{ruleRef}/archive)
+	ArchiveAutomationRule(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, ruleRef AutomationRuleRef, params ArchiveAutomationRuleParams)
+
+	// (PUT /api/v1/projects/{projectRef}/automations/rules/{ruleRef}/draft)
+	SaveAutomationDraft(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, ruleRef AutomationRuleRef, params SaveAutomationDraftParams)
+
+	// (POST /api/v1/projects/{projectRef}/automations/rules/{ruleRef}/key)
+	RotateAutomationKey(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, ruleRef AutomationRuleRef, params RotateAutomationKeyParams)
+
+	// (POST /api/v1/projects/{projectRef}/automations/rules/{ruleRef}/pause)
+	PauseAutomationRule(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, ruleRef AutomationRuleRef, params PauseAutomationRuleParams)
+
+	// (POST /api/v1/projects/{projectRef}/automations/rules/{ruleRef}/publish)
+	PublishAutomationRule(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, ruleRef AutomationRuleRef, params PublishAutomationRuleParams)
+
+	// (POST /api/v1/projects/{projectRef}/automations/rules/{ruleRef}/restore)
+	RestoreAutomationRule(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, ruleRef AutomationRuleRef, params RestoreAutomationRuleParams)
+
+	// (POST /api/v1/projects/{projectRef}/automations/rules/{ruleRef}/resume)
+	ResumeAutomationRule(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, ruleRef AutomationRuleRef, params ResumeAutomationRuleParams)
+
+	// (GET /api/v1/projects/{projectRef}/automations/rules/{ruleRef}/revisions)
+	ListAutomationRevisions(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, ruleRef AutomationRuleRef, params ListAutomationRevisionsParams)
+
+	// (PUT /api/v1/projects/{projectRef}/automations/schedules/{scheduleRef}/draft)
+	SaveScheduleDraft(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, scheduleRef ScheduleRef, params SaveScheduleDraftParams)
+
+	// (POST /api/v1/projects/{projectRef}/automations/schedules/{scheduleRef}/publish)
+	PublishScheduleDraft(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, scheduleRef ScheduleRef, params PublishScheduleDraftParams)
+
+	// (POST /api/v1/projects/{projectRef}/automations/schedules/{scheduleRef}/restore)
+	RestoreSchedule(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, scheduleRef ScheduleRef, params RestoreScheduleParams)
+
 	// (POST /api/v1/projects/{projectRef}/folders)
 	CreateProjectFolder(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params CreateProjectFolderParams)
 
@@ -30270,6 +31063,12 @@ type ServerInterface interface {
 
 	// (GET /api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-tools)
 	ListManagedKubernetesTools(w http.ResponseWriter, r *http.Request, runRef RunRef, nodeRef OpaqueRef, params ListManagedKubernetesToolsParams)
+	// Проверить возможность повторить выбранный ход координатора
+	// (GET /api/v1/runs/{runRef}/nodes/{nodeRef}/retry)
+	GetRunNodeRetry(w http.ResponseWriter, r *http.Request, runRef RunRef, nodeRef OpaqueRef)
+	// Повторить один ход после проверки прежних действий
+	// (POST /api/v1/runs/{runRef}/nodes/{nodeRef}/retry)
+	RetryRunNode(w http.ResponseWriter, r *http.Request, runRef RunRef, nodeRef OpaqueRef, params RetryRunNodeParams)
 
 	// (GET /api/v1/runs/{runRef}/runtime-revision-diff)
 	GetRuntimeRevisionDiff(w http.ResponseWriter, r *http.Request, runRef RunRef, params GetRuntimeRevisionDiffParams)
@@ -51304,6 +52103,2418 @@ func (siw *ServerInterfaceWrapper) CreateAttachmentSetDraft(w http.ResponseWrite
 	handler.ServeHTTP(w, r)
 }
 
+// RetryAutomationAction operation middleware
+func (siw *ServerInterfaceWrapper) RetryAutomationAction(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "actionRef" -------------
+	var actionRef AutomationActionRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "actionRef", r.PathValue("actionRef"), &actionRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "actionRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RetryAutomationActionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RetryAutomationAction(w, r, projectRef, actionRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAutomationEvents operation middleware
+func (siw *ServerInterfaceWrapper) ListAutomationEvents(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAutomationEventsParams
+
+	// ------------- Optional query parameter "pageSize" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "pageSize", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pageSize"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pageSize", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "pageToken" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "pageToken", r.URL.Query(), &params.PageToken, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pageToken"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pageToken", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "ruleRef" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "ruleRef", r.URL.Query(), &params.RuleRef, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ruleRef"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ruleRef", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "runRef" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "runRef", r.URL.Query(), &params.RunRef, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "runRef"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "runRef", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAutomationEvents(w, r, projectRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelAutomationEvent operation middleware
+func (siw *ServerInterfaceWrapper) CancelAutomationEvent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "eventRef" -------------
+	var eventRef AutomationEventRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "eventRef", r.PathValue("eventRef"), &eventRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "eventRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CancelAutomationEventParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelAutomationEvent(w, r, projectRef, eventRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReprocessAutomationEvent operation middleware
+func (siw *ServerInterfaceWrapper) ReprocessAutomationEvent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "eventRef" -------------
+	var eventRef AutomationEventRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "eventRef", r.PathValue("eventRef"), &eventRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "eventRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReprocessAutomationEventParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReprocessAutomationEvent(w, r, projectRef, eventRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewAutomationRule operation middleware
+func (siw *ServerInterfaceWrapper) PreviewAutomationRule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PreviewAutomationRuleParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewAutomationRule(w, r, projectRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAutomationReceivers operation middleware
+func (siw *ServerInterfaceWrapper) ListAutomationReceivers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAutomationReceiversParams
+
+	// ------------- Optional query parameter "pageSize" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "pageSize", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pageSize"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pageSize", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "pageToken" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "pageToken", r.URL.Query(), &params.PageToken, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pageToken"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pageToken", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAutomationReceivers(w, r, projectRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateAutomationReceiver operation middleware
+func (siw *ServerInterfaceWrapper) CreateAutomationReceiver(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateAutomationReceiverParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateAutomationReceiver(w, r, projectRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateAutomationReceiver operation middleware
+func (siw *ServerInterfaceWrapper) UpdateAutomationReceiver(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "receiverRef" -------------
+	var receiverRef AutomationReceiverRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "receiverRef", r.PathValue("receiverRef"), &receiverRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "receiverRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateAutomationReceiverParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateAutomationReceiver(w, r, projectRef, receiverRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetAutomationReceiverEnabled operation middleware
+func (siw *ServerInterfaceWrapper) SetAutomationReceiverEnabled(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "receiverRef" -------------
+	var receiverRef AutomationReceiverRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "receiverRef", r.PathValue("receiverRef"), &receiverRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "receiverRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetAutomationReceiverEnabledParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetAutomationReceiverEnabled(w, r, projectRef, receiverRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestAutomationReceiver operation middleware
+func (siw *ServerInterfaceWrapper) TestAutomationReceiver(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "receiverRef" -------------
+	var receiverRef AutomationReceiverRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "receiverRef", r.PathValue("receiverRef"), &receiverRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "receiverRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params TestAutomationReceiverParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestAutomationReceiver(w, r, projectRef, receiverRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAutomationRules operation middleware
+func (siw *ServerInterfaceWrapper) ListAutomationRules(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAutomationRulesParams
+
+	// ------------- Optional query parameter "pageSize" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "pageSize", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pageSize"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pageSize", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "pageToken" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "pageToken", r.URL.Query(), &params.PageToken, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pageToken"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pageToken", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "query" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "query", r.URL.Query(), &params.Query, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "query"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "query", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAutomationRules(w, r, projectRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateAutomationRule operation middleware
+func (siw *ServerInterfaceWrapper) CreateAutomationRule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateAutomationRuleParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateAutomationRule(w, r, projectRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAutomationRule operation middleware
+func (siw *ServerInterfaceWrapper) GetAutomationRule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "ruleRef" -------------
+	var ruleRef AutomationRuleRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ruleRef", r.PathValue("ruleRef"), &ruleRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ruleRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAutomationRule(w, r, projectRef, ruleRef)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ArchiveAutomationRule operation middleware
+func (siw *ServerInterfaceWrapper) ArchiveAutomationRule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "ruleRef" -------------
+	var ruleRef AutomationRuleRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ruleRef", r.PathValue("ruleRef"), &ruleRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ruleRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ArchiveAutomationRuleParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ArchiveAutomationRule(w, r, projectRef, ruleRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SaveAutomationDraft operation middleware
+func (siw *ServerInterfaceWrapper) SaveAutomationDraft(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "ruleRef" -------------
+	var ruleRef AutomationRuleRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ruleRef", r.PathValue("ruleRef"), &ruleRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ruleRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SaveAutomationDraftParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SaveAutomationDraft(w, r, projectRef, ruleRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RotateAutomationKey operation middleware
+func (siw *ServerInterfaceWrapper) RotateAutomationKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "ruleRef" -------------
+	var ruleRef AutomationRuleRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ruleRef", r.PathValue("ruleRef"), &ruleRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ruleRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RotateAutomationKeyParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RotateAutomationKey(w, r, projectRef, ruleRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PauseAutomationRule operation middleware
+func (siw *ServerInterfaceWrapper) PauseAutomationRule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "ruleRef" -------------
+	var ruleRef AutomationRuleRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ruleRef", r.PathValue("ruleRef"), &ruleRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ruleRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PauseAutomationRuleParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PauseAutomationRule(w, r, projectRef, ruleRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PublishAutomationRule operation middleware
+func (siw *ServerInterfaceWrapper) PublishAutomationRule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "ruleRef" -------------
+	var ruleRef AutomationRuleRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ruleRef", r.PathValue("ruleRef"), &ruleRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ruleRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PublishAutomationRuleParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PublishAutomationRule(w, r, projectRef, ruleRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreAutomationRule operation middleware
+func (siw *ServerInterfaceWrapper) RestoreAutomationRule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "ruleRef" -------------
+	var ruleRef AutomationRuleRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ruleRef", r.PathValue("ruleRef"), &ruleRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ruleRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RestoreAutomationRuleParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreAutomationRule(w, r, projectRef, ruleRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResumeAutomationRule operation middleware
+func (siw *ServerInterfaceWrapper) ResumeAutomationRule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "ruleRef" -------------
+	var ruleRef AutomationRuleRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ruleRef", r.PathValue("ruleRef"), &ruleRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ruleRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ResumeAutomationRuleParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResumeAutomationRule(w, r, projectRef, ruleRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAutomationRevisions operation middleware
+func (siw *ServerInterfaceWrapper) ListAutomationRevisions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "ruleRef" -------------
+	var ruleRef AutomationRuleRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ruleRef", r.PathValue("ruleRef"), &ruleRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ruleRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAutomationRevisionsParams
+
+	// ------------- Optional query parameter "pageSize" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "pageSize", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pageSize"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pageSize", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "pageToken" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "pageToken", r.URL.Query(), &params.PageToken, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pageToken"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pageToken", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAutomationRevisions(w, r, projectRef, ruleRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SaveScheduleDraft operation middleware
+func (siw *ServerInterfaceWrapper) SaveScheduleDraft(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "scheduleRef" -------------
+	var scheduleRef ScheduleRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "scheduleRef", r.PathValue("scheduleRef"), &scheduleRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "scheduleRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SaveScheduleDraftParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SaveScheduleDraft(w, r, projectRef, scheduleRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PublishScheduleDraft operation middleware
+func (siw *ServerInterfaceWrapper) PublishScheduleDraft(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "scheduleRef" -------------
+	var scheduleRef ScheduleRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "scheduleRef", r.PathValue("scheduleRef"), &scheduleRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "scheduleRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PublishScheduleDraftParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PublishScheduleDraft(w, r, projectRef, scheduleRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreSchedule operation middleware
+func (siw *ServerInterfaceWrapper) RestoreSchedule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "scheduleRef" -------------
+	var scheduleRef ScheduleRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "scheduleRef", r.PathValue("scheduleRef"), &scheduleRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "scheduleRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RestoreScheduleParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreSchedule(w, r, projectRef, scheduleRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateProjectFolder operation middleware
 func (siw *ServerInterfaceWrapper) CreateProjectFolder(w http.ResponseWriter, r *http.Request) {
 
@@ -61156,6 +64367,162 @@ func (siw *ServerInterfaceWrapper) ListManagedKubernetesTools(w http.ResponseWri
 	handler.ServeHTTP(w, r)
 }
 
+// GetRunNodeRetry operation middleware
+func (siw *ServerInterfaceWrapper) GetRunNodeRetry(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "runRef" -------------
+	var runRef RunRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "runRef", r.PathValue("runRef"), &runRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "runRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "nodeRef" -------------
+	var nodeRef OpaqueRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nodeRef", r.PathValue("nodeRef"), &nodeRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nodeRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRunNodeRetry(w, r, runRef, nodeRef)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RetryRunNode operation middleware
+func (siw *ServerInterfaceWrapper) RetryRunNode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "runRef" -------------
+	var runRef RunRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "runRef", r.PathValue("runRef"), &runRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "runRef", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "nodeRef" -------------
+	var nodeRef OpaqueRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nodeRef", r.PathValue("nodeRef"), &nodeRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nodeRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RetryRunNodeParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RetryRunNode(w, r, runRef, nodeRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetRuntimeRevisionDiff operation middleware
 func (siw *ServerInterfaceWrapper) GetRuntimeRevisionDiff(w http.ResponseWriter, r *http.Request) {
 
@@ -68444,6 +71811,30 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/assistant", wrapper.CreateProjectAssistant)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/assistant/integration-grant-candidates", wrapper.GetProjectAssistantIntegrationGrantCandidates)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/attachment-sets", wrapper.CreateAttachmentSetDraft)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/actions/{actionRef}/retry", wrapper.RetryAutomationAction)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/events", wrapper.ListAutomationEvents)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/events/{eventRef}/cancel", wrapper.CancelAutomationEvent)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/events/{eventRef}/reprocess", wrapper.ReprocessAutomationEvent)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/preview", wrapper.PreviewAutomationRule)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/receivers", wrapper.ListAutomationReceivers)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/receivers", wrapper.CreateAutomationReceiver)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/receivers/{receiverRef}", wrapper.UpdateAutomationReceiver)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/receivers/{receiverRef}/enabled", wrapper.SetAutomationReceiverEnabled)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/receivers/{receiverRef}/test", wrapper.TestAutomationReceiver)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/rules", wrapper.ListAutomationRules)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/rules", wrapper.CreateAutomationRule)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/rules/{ruleRef}", wrapper.GetAutomationRule)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/rules/{ruleRef}/archive", wrapper.ArchiveAutomationRule)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/rules/{ruleRef}/draft", wrapper.SaveAutomationDraft)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/rules/{ruleRef}/key", wrapper.RotateAutomationKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/rules/{ruleRef}/pause", wrapper.PauseAutomationRule)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/rules/{ruleRef}/publish", wrapper.PublishAutomationRule)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/rules/{ruleRef}/restore", wrapper.RestoreAutomationRule)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/rules/{ruleRef}/resume", wrapper.ResumeAutomationRule)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/rules/{ruleRef}/revisions", wrapper.ListAutomationRevisions)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/schedules/{scheduleRef}/draft", wrapper.SaveScheduleDraft)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/schedules/{scheduleRef}/publish", wrapper.PublishScheduleDraft)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/automations/schedules/{scheduleRef}/restore", wrapper.RestoreSchedule)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/folders", wrapper.CreateProjectFolder)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/projects/{projectRef}/icon", wrapper.SetProjectIcon)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/interaction-deliveries", wrapper.ListInteractionDeliveries)
@@ -68552,6 +71943,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-captures", wrapper.ListManagedKubernetesCaptures)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-stream-inputs", wrapper.ListManagedKubernetesStreamInputs)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-tools", wrapper.ListManagedKubernetesTools)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/retry", wrapper.GetRunNodeRetry)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/runs/{runRef}/nodes/{nodeRef}/retry", wrapper.RetryRunNode)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runs/{runRef}/runtime-revision-diff", wrapper.GetRuntimeRevisionDiff)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/runtime-environment-drafts/{draftRef}", wrapper.DiscardRuntimeEnvironmentDraft)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/runtime-environment-drafts/{draftRef}", wrapper.GetRuntimeEnvironmentDraft)

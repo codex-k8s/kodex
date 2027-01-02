@@ -88,12 +88,10 @@ func TestWorkflowRetryCurrentRootComponent(t *testing.T) {
 	testWorkflowCoordinatorFilesComponent(t, true)
 }
 
-// TestWorkflowRetryLargeRussianNoticeComponent runs the retry variant with large Russian
-// instructions, preserving full generated task and persisted history while bounding the
-// continuation notice.
-// TestWorkflowRetryLargeRussianNoticeComponent выполняет вариант повтора с большой русской
-// инструкцией, сохраняя полную сгенерированную задачу и устойчивую историю при ограничении
-// уведомления продолжения.
+// TestWorkflowRetryLargeRussianNoticeComponent keeps a large Russian user task separate
+// from workflow instructions, preserving both the task and history across a bounded notice.
+// TestWorkflowRetryLargeRussianNoticeComponent проверяет, что длинное русское задание отделено
+// от инструкций процесса, а при ограниченном уведомлении сохраняются задание и история.
 func TestWorkflowRetryLargeRussianNoticeComponent(t *testing.T) {
 	testWorkflowCoordinatorFilesComponent(t, true)
 }
@@ -198,9 +196,16 @@ func testWorkflowCoordinatorFilesComponent(t *testing.T, freshRetry bool) {
 		return execute(command.CompleteExecution, key, completion(lease, text), nil)
 	}
 	language := "en"
+	task := "Read received child results"
 	largeNotice := t.Name() == "TestWorkflowRetryLargeRussianNoticeComponent"
 	if largeNotice {
 		language = "ru"
+		// 32,000 code points occupy 68,000 bytes. Workflow instructions no longer pad the user's text.
+		// 32 000 символов занимают 68 000 байт. Инструкции процесса больше не дополняют текст пользователя.
+		task = strings.Repeat("Счёт—акт", 4000)
+		if !runtimecontract.ValidAssistantTurnContent(task) || len(task) <= runtimecontract.MaximumContinuationNoticeBytes {
+			t.Fatal("expected a valid task larger than the continuation notice")
+		}
 	}
 	project := execute(command.CreateProject, "project", command.ProjectInput{Name: "Coordinator files", Language: language}, nil).Project
 	coordinator := createLifecycleAgent(t, ctx, service, owner, project.Ref, "files-coordinator", "Coordinator")
@@ -237,7 +242,7 @@ func testWorkflowCoordinatorFilesComponent(t *testing.T, freshRetry bool) {
 		Target: entity.RunTarget{Type: "AGENT", Ref: specialist.Ref}, Task: "Produce unrelated output"}, nil).Run
 	foreignResult := complete("foreign-complete", claim("foreign-claim", foreign.Ref), "foreign body").Run.ArtifactRefs[0]
 	outer := execute(command.LaunchRun, "outer", command.LaunchRunInput{ProjectRef: project.Ref,
-		Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}, Task: "Read received child results"}, nil).Run
+		Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}, Task: task}, nil).Run
 	delegate := func(key string, lease map[string]any, stepKey string) *entity.Run {
 		return execute(command.DelegateExecution, key, command.DelegateInput{LeaseRef: stringMap(lease, "leaseRef"),
 			Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"),
@@ -411,11 +416,11 @@ func testWorkflowCoordinatorFilesComponent(t *testing.T, freshRetry bool) {
 			t.Fatalf("native retry must send one bounded notice for the new root, got %d messages", len(notices))
 		}
 		if largeNotice {
-			if len(stringMap(retryLease, "task")) <= runtimecontract.MaximumContinuationNoticeBytes {
-				t.Fatal("fixture lacks the actual large generated coordinator task")
+			if stringMap(initial, "task") != task || stringMap(retryLease, "task") != task {
+				t.Fatal("coordinator input differs from the original user task")
 			}
-			continuation := retryLease["continuationPromptSnapshot"].(entity.PromptMaterializationSnapshot)
-			if continuation.Variables["task"] != stringMap(retryLease, "task") {
+			continuation, ok := retryLease["continuationPromptSnapshot"].(entity.PromptMaterializationSnapshot)
+			if !ok || continuation.Variables["task"] != task {
 				t.Fatal("large native retry changed the full task")
 			}
 		}

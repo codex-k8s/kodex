@@ -43,7 +43,8 @@ func RunCommandChild(args []string) error {
 		args = args[1:]
 	}
 	port := 0
-	if len(args) >= 3 && args[0] == packageCommandFlag {
+	proposal := len(args) >= 3 && args[0] == proposalCommandFlag
+	if proposal || len(args) >= 3 && args[0] == packageCommandFlag {
 		port, _ = strconv.Atoi(args[1])
 		if port < 1024 || port > 65535 {
 			return errExecutor
@@ -64,7 +65,17 @@ func RunCommandChild(args []string) error {
 	}
 	work, tmp := runtimecontract.RuntimeWorkspaceWorkingRoot, "/tmp"
 	environment := commandEnvironment(expanded)
-	if port != 0 {
+	if args[0] == "git" {
+		unix.Umask(0o002)
+	}
+	if proposal {
+		cwd, err := os.Getwd()
+		if err != nil || filepath.Dir(cwd) != "/tmp" || !strings.HasPrefix(cwd, "/tmp/.git-proposal-") || args[0] != "gh" && args[0] != "glab" {
+			return errExecutor
+		}
+		work, tmp = cwd, filepath.Join(cwd, "temp")
+		environment = proposalEnvironment(cwd, args[0])
+	} else if port != 0 {
 		cwd, err := os.Getwd()
 		if err != nil || !strings.HasPrefix(cwd, work+"/.install-") || filepath.Dir(cwd) != work || args[0] != "python3" && args[0] != "npm" {
 			return errExecutor
@@ -98,7 +109,7 @@ func RunCommandChild(args []string) error {
 // commandEnvironment перечисляет лишь fixed public process settings. Provider, callback,
 // integration и user environment variables не наследуются командами репозитория.
 func commandEnvironment(expanded bool) []string {
-	environment := []string{"PATH=" + commandSearchPath, "HOME=/tmp", "TMPDIR=/tmp", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "CI=true", "NO_COLOR=1", "GOMAXPROCS=2", "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOCACHE=/tmp/go-cache", "GOMODCACHE=/tmp/go-mod", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"}
+	environment := []string{"PATH=" + commandSearchPath, "HOME=/tmp", "TMPDIR=/tmp", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "CI=true", "NO_COLOR=1", "GOMAXPROCS=2", "GOROOT=/usr/local/go", "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOCACHE=/tmp/go-cache", "GOMODCACHE=/tmp/go-mod", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"}
 	if expanded {
 		// Offline defaults reduce accidental network attempts and installation side effects.
 		// Network and filesystem enforcement remain independent of process variables.

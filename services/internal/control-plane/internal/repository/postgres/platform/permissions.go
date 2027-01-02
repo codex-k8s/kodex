@@ -25,6 +25,9 @@ import (
 // capability/grant enablement и retry/publication/binding действия проходят свежие проверки до
 // сохранения устаревших прав receipt replay.
 func (repository *Repository) authorizeCommand(ctx context.Context, tx pgx.Tx, current scope, input command.Command) error {
+	if a, ok := input.Payload.(command.AutomationInput); ok {
+		return repository.authorizeAutomation(ctx, tx, current, input, a)
+	}
 	if input.Kind == command.SubmitProviderRouteRegistration || input.Kind == command.CancelProviderRouteRegistration ||
 		input.Kind == command.ApproveProviderRouteRegistration || input.Kind == command.DeclineProviderRouteRegistration {
 		return repository.authorizeProviderRouteRegistration(ctx, tx, current, input)
@@ -185,6 +188,12 @@ func (repository *Repository) authorizeCommand(ctx context.Context, tx pgx.Tx, c
 		return repository.authorizeProjectAssistantConnection(ctx, tx, current, payload, true)
 	case command.ResolveOwnerGate:
 		return repository.authorizeOwnerGateCommand(ctx, tx, current, input.Payload)
+	case command.RetryRunNode:
+		p, ok := input.Payload.(command.RunNodeRetryInput)
+		if !ok || !p.EffectsReviewed || input.Mutation.ExpectedVersion == nil {
+			return errs.ErrInvalid
+		}
+		return repository.authorizeCoordinatorRetry(ctx, tx, current, p.RunRef, p.NodeRef)
 	case command.RetryRun:
 		if handled, err := repository.authorizeAssistantRetry(ctx, tx, current, input); handled {
 			return err
@@ -671,8 +680,25 @@ func (repository *Repository) commandAccessTarget(ctx context.Context, tx pgx.Tx
 		}
 		return repository.resolveCommandTarget(ctx, tx, current, "project.view", "PROJECT", projectRef, projectRef)
 	case command.ScheduleInput:
-		if input.Kind == command.CreateSchedule {
-			return repository.resolveCommandTarget(ctx, tx, current, "project.manage", "PROJECT", payload.ProjectRef, payload.ProjectRef)
+		if input.Kind == command.SaveScheduleDraft || input.Kind == command.PublishScheduleDraft || input.Kind == command.RestoreSchedule {
+			if payload.ProjectRef == "" || current.authorityProjectID == "" {
+				return "", resolvedAccessTarget{}, errs.ErrForbidden
+			}
+		}
+		if input.Kind == command.CreateSchedule || input.Kind == command.RestoreSchedule {
+			if payload.ProjectRef == "" {
+				return "", resolvedAccessTarget{}, errs.ErrInvalid
+			}
+			target, err := repository.resolveAccessQueryTarget(ctx, tx, current, entity.AccessScope{
+				Kind: "RESOURCE_KIND", ResourceKind: "SCHEDULE", ProjectRef: payload.ProjectRef,
+			})
+			if err != nil || input.Kind == command.CreateSchedule {
+				return "schedule.manage", target, err
+			}
+			// Копия требует доступа как к классу расписаний, так и к конкретной записи архива.
+			if err := repository.requireAccess(ctx, tx, current, "schedule.manage", target); err != nil {
+				return "", resolvedAccessTarget{}, err
+			}
 		}
 		return repository.resolveCommandTarget(ctx, tx, current, "schedule.manage", "SCHEDULE", payload.Ref, payload.ProjectRef)
 	case command.ProviderAccountInput:

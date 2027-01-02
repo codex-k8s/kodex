@@ -9,6 +9,7 @@ import (
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
+	"github.com/codex-k8s/kodex/libs/go/managedssh"
 	sshrepo "github.com/codex-k8s/kodex/services/internal/secret-broker/internal/domain/repository/sshtarget"
 	"github.com/codex-k8s/kodex/services/internal/secret-broker/internal/domain/types/value"
 	"google.golang.org/grpc"
@@ -148,7 +149,8 @@ func TestSSHOwnerReadinessUsesProtectedLookup(t *testing.T) {
 		owner, fixture := sshOwnerProtocolFixture()
 		fixture.resolveErr = status.Error(code, "synthetic readiness result")
 		err := owner.CheckSSHIdentitySetupReadiness(t.Context())
-		if (err == nil) != (code == codes.NotFound) || fixture.calls != 1 || fixture.resolvedRequest.GetSetupRef() != "ssu_00000000000000000000000000000000" || fixture.resolvedRequest.GetPermitSha256() != strings.Repeat("0", 64) {
+		if (err == nil) != (code == codes.NotFound) || fixture.calls != 1 || fixture.resolvedRequest.GetSetupRef() != managedssh.UploadProbeRef ||
+			fixture.resolvedRequest.GetPermitSha256() != managedssh.UploadProbeDigest || !managedssh.Digest(fixture.resolvedRequest.GetPermitSha256()) {
 			t.Fatal("readiness bypassed protected lookup boundary")
 		}
 	}

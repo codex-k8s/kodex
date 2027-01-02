@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePersonalConnectionDisplay } from "../personal-connection-display";
 import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -81,6 +82,7 @@ function suspend(): void {
 }
 const {
   items,
+  unconfirmedChecks,
   setupConnection,
   query,
   nextPageToken,
@@ -93,8 +95,9 @@ const {
   success,
   unavailable,
 } = model;
+const displayItems = usePersonalConnectionDisplay(() => items.value);
 const entries = computed(() =>
-  items.value
+  displayItems.value
     .filter(
       (connection) =>
         (!props.focusedConnectionRef ||
@@ -137,22 +140,35 @@ const setupPhase = computed(() => {
     return setupText.value.ready;
   return setupText.value.repositories;
 });
+const pendingCheck = computed(() => {
+  const credential = props.focusedConnectionRef
+    ? entries.value[0]?.connection.credential
+    : setupCredential.value;
+  return credential?.state === "CHECKING" ? credential.bindingRef : undefined;
+});
 let setupPollAttempts = 0;
 watch(
-  [() => setupCredential.value?.state, loading, busyRef],
-  ([state, isLoading, active], previous, onCleanup) => {
-    if (state !== "CHECKING") {
+  [pendingCheck, loading, busyRef, requiresRefresh, problem],
+  ([binding, isLoading, active, stale, failed], previous, onCleanup) => {
+    if (!binding) {
       setupPollAttempts = 0;
       return;
     }
-    if (previous[0] !== state) setupPollAttempts = 0;
-    if (isLoading || active || setupPollAttempts >= 35) return;
+    if (previous[0] !== binding) setupPollAttempts = 0;
+    if (isLoading || active || stale || failed || setupPollAttempts >= 35)
+      return;
+    // Первые результаты показываем быстро. Тот же бюджет в 35 чтений
+    // покрывает и ожидание появления новой версии ключа в шлюзе.
+    const interval = setupPollAttempts < 10 ? 1000 : 5000;
     const timer = setTimeout(() => {
       setupPollAttempts++;
-      void model.load();
-    }, 1000);
+      if (props.focusedConnectionRef)
+        void model.refreshCheck(props.focusedConnectionRef);
+      else void model.load();
+    }, interval);
     onCleanup(() => clearTimeout(timer));
   },
+  { immediate: true },
 );
 onMounted(() => {
   if (props.embeddedModel) return;
@@ -259,7 +275,7 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
     <p v-if="success" role="status">
       {{ t(`personalConnections.success.${success}`) }}
     </p>
-    <p v-if="loadingAny" role="status">
+    <p v-if="loadingAny && !pendingCheck" role="status">
       {{ t("personalConnections.loading") }}
     </p>
     <p
@@ -332,6 +348,16 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
       </header>
       <p
         v-if="
+          unconfirmedChecks.has(connection.connectionRef) &&
+          personalConnectionAllows(connection, 'TEST')
+        "
+        role="alert"
+        class="field-error"
+      >
+        {{ t("personalConnections.checkUnconfirmed") }}
+      </p>
+      <p
+        v-else-if="
           setupConnectionRef ||
           connection.policy === 'INITIATOR_REQUIRED' ||
           connection.credential
@@ -372,9 +398,25 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
       <template v-if="connection.credential">
         <p v-if="connection.credential.expiresAt">
           {{
-            t("personalConnections.expiry", {
-              value: connection.credential.expiresAt,
-            })
+            t(
+              sshContext
+                ? "personalConnections.sshExpiry"
+                : "personalConnections.expiry",
+              {
+                value: new Date(connection.credential.expiresAt).toLocaleString(
+                  locale,
+                  {
+                    year: "numeric",
+                    month: "2-digit",
+                    day: "2-digit",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    second: "2-digit",
+                    timeZoneName: "short",
+                  },
+                ),
+              },
+            )
           }}
         </p>
         <p>{{ t("personalConnections.confirmed") }}</p>
@@ -496,6 +538,15 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
       </p>
       <div class="personal-actions">
         <button
+          v-if="focusedConnectionRef && pendingCheck && !requiresRefresh"
+          type="button"
+          class="button"
+          :disabled="loading || !!busyRef || unavailable"
+          @click="model.refreshCheck(connection.connectionRef)"
+        >
+          {{ t("personalConnections.refresh") }}
+        </button>
+        <button
           v-if="personalConnectionAllows(connection, 'SAVE')"
           class="button"
           type="button"
@@ -543,6 +594,7 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
         }}</label>
         <textarea
           v-if="usesMultilineSSHCredential(connection.definitionKey)"
+          class="ssh-credential-input"
           :id="`${prefix}-key`"
           v-model="credentialValue"
           name="personal-integration-key"

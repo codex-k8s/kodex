@@ -82,7 +82,7 @@ export function isSchedulePreset(
   return ["HOURLY", "DAILY", "WEEKDAYS", "WEEKLY", "CUSTOM"].includes(value);
 }
 
-function canonicalJson(value: unknown): string {
+export function canonicalJson(value: unknown): string {
   function canonical(current: unknown): unknown {
     if (Array.isArray(current)) return current.map(canonical);
     if (typeof current !== "object" || current === null) return current;
@@ -130,7 +130,7 @@ function sameScheduleSharedFields(
   );
 }
 
-function sameInput(left: ScheduleInput, right: ScheduleInput): boolean {
+export function sameInput(left: ScheduleInput, right: ScheduleInput): boolean {
   return (
     left.name === right.name &&
     left.targetRef === right.targetRef &&

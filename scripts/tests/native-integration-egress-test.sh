@@ -15,5 +15,5 @@ done
 (
   cd "$root/services/external/integration-gateway"
   "${test_environment[@]}" "KODEX_TEST_NATIVE_GATEWAY_BINARY=$temporary/native-gateway.test" \
-    timeout 180s go test -race -count=1 -timeout=150s -run '^TestNativeHTTPSProcessKeepsTypedAdapterCredentialsAndTLS$' ./internal/integration
+    timeout 180s go test -race -count=1 -timeout=150s -run '^TestNativeHTTPSProcess(KeepsTypedAdapterCredentialsAndTLS|WorkflowDelivery)$' ./internal/integration
 )

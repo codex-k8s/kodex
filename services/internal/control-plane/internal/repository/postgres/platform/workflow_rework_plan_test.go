@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"fmt"
 	"testing"
 
 	workflowservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/workflow"
@@ -23,6 +24,68 @@ func reworkPlanFixture() (*serverWorkflowRoot, map[string]serverWorkflowAnchor) 
 	r.Receipts[0].Accepted = false
 	r.Receipts[0].Reason = workflowChangesRequired
 	return root, map[string]serverWorkflowAnchor{"author": author, "r": r, "q": freshnessAnchorFixture("q", inputs), "independent": freshnessAnchorFixture("independent", nil)}
+}
+
+// setReworkAttemptFixture advances one branch and keeps its reviewers pinned to the latest file.
+// setReworkAttemptFixture продвигает ветвь и связывает проверки автора с последним файлом.
+func setReworkAttemptFixture(anchors map[string]serverWorkflowAnchor, step string, attempt int32) {
+	anchor := anchors[step]
+	last := anchor.Receipts[0]
+	for n := int32(2); n <= attempt; n++ {
+		anchor.Receipts[n-2].Accepted = false
+		anchor.Receipts[n-2].Reason = workflowChangesRequired
+		next := last
+		next.Attempt = n
+		next.Provenance = &entity.WorkflowCompletionProvenance{OriginNodeID: anchor.ID, NodeID: fmt.Sprintf("%s-%d", step, n)}
+		anchor.Receipts = append(anchor.Receipts, next)
+	}
+	anchor.LatestAttempt = attempt
+	anchors[step] = anchor
+	if step == "author" {
+		for _, reviewer := range []string{"r", "q"} {
+			anchors[reviewer].Inputs[0].Receipt = anchor.Receipts[attempt-1]
+		}
+	}
+}
+
+// TestWorkflowUpstreamPlanBusinessAttemptBoundary checks the last permitted rework and the
+// first blocked one using actual plan derivation, including reviewer and independent budgets.
+// TestWorkflowUpstreamPlanBusinessAttemptBoundary строит план на границе четвёртой попытки.
+// Лимит любого повторяемого этапа блокирует весь план, лимит независимой ветви на него не влияет.
+func TestWorkflowUpstreamPlanBusinessAttemptBoundary(t *testing.T) {
+	for _, step := range []string{"author", "r", "q", "independent"} {
+		for _, attempt := range []int32{3, 4} {
+			t.Run(fmt.Sprintf("%s-after-%d", step, attempt), func(t *testing.T) {
+				root, anchors := reworkPlanFixture()
+				setReworkAttemptFixture(anchors, step, attempt)
+				rejections := []workflowReviewRejection{{RequirementKey: "review", SubjectStepKey: "author", SubjectResultKey: "spec"}}
+				plan, err := buildWorkflowUpstreamPlan(root, anchors, "r", anchors["r"].LatestAttempt, rejections, false)
+				if err != nil || !validWorkflowReworkPlan(plan) {
+					t.Fatal("cannot derive bounded author and reviewer plan", err)
+				}
+				blocked := attempt == 4 && step != "independent"
+				wantReason := ""
+				if blocked {
+					wantReason = "WORKFLOW_ATTEMPTS_EXHAUSTED"
+				}
+				if plan.BlockReason != wantReason {
+					t.Fatal("wrong attempt budget for the affected steps", plan.BlockReason)
+				}
+				for key, current := range anchors {
+					if workflowReworkMember(plan, current) != (!blocked && key != "independent") {
+						t.Fatal("rework authorization did not match the entire affected set", key)
+					}
+				}
+				if blocked {
+					withoutBlock := *plan
+					withoutBlock.BlockReason = ""
+					if validWorkflowReworkPlan(&withoutBlock) {
+						t.Fatal("stored plan admitted attempt five without the budget blocker")
+					}
+				}
+			})
+		}
+	}
 }
 
 // TestWorkflowUpstreamPlanReturnsToAuthorAndInvalidatesBothReviews verifies published targets.

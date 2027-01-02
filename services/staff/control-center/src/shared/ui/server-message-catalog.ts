@@ -85,12 +85,16 @@ export const serverTokenTranslations = {
     "The runtime stopped before saving the first turn. The run ended without automatically repeating the request.",
   ],
   WORKSPACE_WRITER_UNCONFIRMED: [
-    "Не удалось подтвердить, что рабочая область снова доступна для записи. История сохранена.",
-    "The workspace could not be confirmed safe for writing. The history is preserved.",
+    "Не удалось подтвердить готовность рабочей папки или сохранение последнего шага в истории OpenCode.",
+    "We could not confirm that the workspace is ready or that OpenCode saved the latest turn.",
   ],
   SESSION_EFFECT_PENDING: [
     "Результат внешнего действия ещё не подтверждён. Дождитесь сверки перед повтором.",
     "The external action is still unconfirmed. Wait for reconciliation before retrying.",
+  ],
+  RUNTIME_MATERIALIZATION_FAILED: [
+    "Не удалось подготовить среду для этого шага. Проверьте состояние запуска и покажите администратору подробности ошибки.",
+    "The environment for this step could not be prepared. Check the run status and share the error details with an administrator.",
   ],
   RUNTIME_STARTUP_TIMEOUT: [
     "Исполнитель не успел подготовиться. Запуск остановлен без автоматического повтора.",
@@ -211,6 +215,14 @@ export const serverTokenTranslations = {
     "Возобновление обработки ожидающих сообщений",
     "Resuming pending messages",
   ],
+  RUNTIME_WORKSPACE_INVALID: [
+    "Не удалось подготовить или проверить рабочую папку. Перед повтором проверьте, какие изменения сохранились.",
+    "Could not prepare or verify the workspace. Check which changes were saved before retrying.",
+  ],
+  RUNTIME_RESULT_INVALID: [
+    "Не удалось подтвердить результат работы. Перед повтором проверьте, какие действия уже выполнены.",
+    "Could not verify the result. Check which actions have already completed before retrying.",
+  ],
   RUNTIME_WORKLOAD_EXITED: [
     "Исполнитель завершил работу с ошибкой. Перед повтором проверьте, какие действия уже выполнены.",
     "The worker exited with an error. Check which actions have already completed before retrying.",
@@ -218,6 +230,10 @@ export const serverTokenTranslations = {
   RUNTIME_ENVIRONMENT_EVICTED: [
     "Окружение исполнения выселено. Причину следует проверить перед повторным запуском.",
     "The execution environment was evicted. Check the cause before retrying.",
+  ],
+  RUNTIME_TEMP_STORAGE_EXHAUSTED: [
+    "Исполнитель исчерпал лимит временного диска. Перед повторным запуском проверьте размер сборки и кеша.",
+    "The executor reached its temporary storage limit. Check build and cache sizes before retrying.",
   ],
   RUNTIME_MEMORY_EXHAUSTED: [
     "Исполнителю не хватило памяти. Проверьте лимит памяти окружения и свободную память узла перед повторным запуском.",
@@ -461,6 +477,10 @@ export const serverTokenTranslations = {
   RUNTIME_WORKFLOW_INCOMPLETE: [
     "Процесс завершился до выполнения всех этапов",
     "Workflow ended before all steps were executed",
+  ],
+  WORKFLOW_REJECTED: [
+    "Результат этапа отклонён. Решение и комментарий доступны в истории процесса.",
+    "The step result was rejected. See the workflow history for the decision and comments.",
   ],
   WORKFLOW_STEPS_UNFULFILLED: [
     "Процесс не выполнил все запланированные этапы",

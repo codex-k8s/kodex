@@ -126,7 +126,7 @@ func (repository *Repository) resolveKubernetesChildGate(ctx context.Context, tx
 	}
 	// Selected Gate closes first: the invocation trigger may cancel other still-open child Gates.
 	// Выбранный Gate закрывается первым: invocation trigger может отменить остальные OPEN child Gates.
-	resolved, err := tx.Exec(ctx, queryKubernetesGateConsumerResolve, pgx.StrictNamedArgs{"organization_id": current.organizationID, "gate_id": record.gateID, "expected_version": record.version, "state": next, "decision": payload.Decision, "comment": truncate(payload.Comment, 2000), "actor_id": current.actorID, "lease_ref": leaseRef, "generation": generation, "fence_digest": fenceDigest})
+	resolved, err := tx.Exec(ctx, queryKubernetesGateConsumerResolve, pgx.StrictNamedArgs{"organization_id": current.organizationID, "gate_id": record.gateID, "expected_version": record.version, "state": next, "decision": payload.Decision, "comment": payload.Comment, "actor_id": current.actorID, "lease_ref": leaseRef, "generation": generation, "fence_digest": fenceDigest})
 	if err != nil {
 		return empty, true, errs.ErrUnavailable
 	}

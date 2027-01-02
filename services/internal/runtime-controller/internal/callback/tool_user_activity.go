@@ -65,7 +65,12 @@ func attachUserActivity(input runtimecontract.RunnerInput, tool, grantRef string
 			operation := map[string]any{"connection": grant.ConnectionName, "operation": grant.Operation, "name": grant.CapabilityName}
 			switch tool {
 			case "invoke_integration":
-				operation["parameters"] = arguments["input"]
+				if workspaceGitGrant(grant) {
+					fields, _ := arguments["input"].(map[string]any)
+					operation["parameters"] = activitySelection(fields, "repository_id", "repository_full_name", "project_id", "project_path", "branch", "head_sha", "base_branch", "base_sha", "expected_old_sha", "title", "body")
+				} else {
+					operation["parameters"] = arguments["input"]
+				}
 			case repositorybundle.ToolName:
 				operation["parameters"] = activitySelection(arguments, "project_path", "branch", "target_branch", "title")
 			default:
@@ -77,7 +82,14 @@ func attachUserActivity(input runtimecontract.RunnerInput, tool, grantRef string
 			detail["request"] = runtimecontract.ActivityJSON(operation)
 			if value, ok := result.(integrationToolResult); ok && success && receipt != toolProjectionUnavailable {
 				if value.OK && value.state == "SUCCEEDED" {
-					detail["response"] = integrationActivityOutput(value.Result, parameters["searchActivity"] != nil)
+					if workspaceGitGrant(grant) {
+						var fields map[string]any
+						if json.Unmarshal([]byte(value.Result), &fields) == nil {
+							detail["response"] = runtimecontract.ActivityJSON(activitySelection(fields, "branch", "head_sha", "number", "url"))
+						}
+					} else {
+						detail["response"] = integrationActivityOutput(value.Result, parameters["searchActivity"] != nil)
+					}
 				} else if value.ErrorCode != "" {
 					detail["error"] = value.ErrorCode
 				} else {

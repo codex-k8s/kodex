@@ -203,6 +203,9 @@ func (coordinator *Coordinator) NextWarm(ctx context.Context, revisionDigest str
 func (coordinator *Coordinator) Complete(leaseRef string) {
 	coordinator.mu.Lock()
 	defer coordinator.mu.Unlock()
+	if waiting := coordinator.providerExecutions[leaseRef].deadlineReady; waiting != nil {
+		close(waiting)
+	}
 	delete(coordinator.providerExecutions, leaseRef)
 	if done := coordinator.done[leaseRef]; done != nil {
 		close(done)
@@ -352,9 +355,13 @@ func (server *Server) route(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	switch parts[3] {
-	case "delivery-access", "delivery-artifact", "web-file":
+	case "delivery-access", "delivery-artifact", "web-file", "git-transfer":
 		if request.Method != http.MethodPost || request.URL.RawPath != "" || request.URL.ForceQuery {
 			http.NotFound(writer, request)
+			return
+		}
+		if parts[3] == "git-transfer" {
+			server.gitTransfer(writer, request, parts[2])
 			return
 		}
 		if parts[3] == "web-file" {
@@ -692,6 +699,11 @@ func (server *Server) progress(writer http.ResponseWriter, request *http.Request
 		http.Error(writer, "provider process observation conflict", http.StatusConflict)
 		return
 	}
+	if projection.Progress == "i18n:MODEL_REQUEST_RUNNING" && payload.ProviderProcess == nil {
+		if deadline := server.coordinator.turnDeadline(ctx, input); !deadline.IsZero() {
+			writer.Header().Set(turnDeadlineHeader, deadline.UTC().Format(time.RFC3339Nano))
+		}
+	}
 	writer.WriteHeader(http.StatusNoContent)
 }
 
@@ -826,7 +838,7 @@ func tools(input runtimecontract.RunnerInput) []map[string]any {
 // к закреплённой grant-схеме, не выполняя интеграцию.
 func integrationTool() map[string]any {
 	return map[string]any{
-		"name": "invoke_integration", "description": "Invoke one exact grant from this RuntimeRevision. First read the compact get_integration_catalog index, then select its grant_ref to read the input schema. Copy that same grant_ref here with an input matching that schema. The server resolves and revalidates the pinned connection, capability, versions and authority. A successful result may include receiptRef, the owner-issued immutable effect receipt locator for a workflow result declaration; invocationRef is a different locator. Neither grants authority and neither may be invented.",
+		"name": "invoke_integration", "description": "Invoke one exact grant from the integration catalog. First read the compact get_integration_catalog index, then select its grant_ref to read the input schema. Copy that same grant_ref here with an input matching that schema. The server resolves and revalidates the pinned connection, capability, versions and authority. A successful result may include receiptRef, the owner-issued immutable effect receipt locator for a workflow result declaration; invocationRef is a different locator. Neither grants authority and neither may be invented." + workspaceGitGuidance,
 		"inputSchema": objectSchema([]string{"grant_ref", "input"}, map[string]any{
 			"grant_ref": opaqueRefSchema(),
 			"input":     map[string]any{"type": "object"},
@@ -1101,6 +1113,10 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 		if params.Name == runtimecontract.PublicWebReadTool && projectionErr == nil {
 			structured = publicWebReadError(err)
 		}
+		if projectionErr == nil && errors.Is(err, errRuntimePageSize) {
+			structured = map[string]any{"error_code": runtimeFileInputInvalidCode, "retryable": true,
+				"guidance": "This file page is too large to display. Use page_size=4 with the same purpose, query and input cursor. Do not advance until the page succeeds."}
+		}
 		if runtimecontract.IsRuntimeFileTool(params.Name) && projectionErr == nil && errors.Is(err, errRuntimeFileInput) {
 			structured = map[string]any{"error_code": runtimeFileInputInvalidCode, "retryable": true,
 				"guidance": runtimeFileInputGuidance}
@@ -1145,7 +1161,7 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 		if errors.As(err, &catalogInputErr) {
 			guidance := "Retry once using either query and offset, or the exact grant_ref copied from the catalog index, but never both."
 			if catalogInputErr.reason == "selection_missing" {
-				guidance = "That grant is not bound to this run. Call get_integration_catalog with {} to read the compact index, then copy grant_ref from one entry exactly. Do not use an OpenAPI operationId or display name as a grant_ref."
+				guidance = "No matching entry in this catalog. Call get_integration_catalog with {} and copy the exact grant_ref, not an OpenAPI operationId or display name." + workspaceGitGuidance
 			}
 			structured = map[string]any{
 				"error_code": "CATALOG_INPUT_INVALID",
@@ -1198,7 +1214,7 @@ func controlFailureClass(err error) string {
 	if class := delegationInputFailureClass(err); class != "" {
 		return class
 	}
-	if errors.Is(err, errRuntimeFileInput) {
+	if errors.Is(err, errRuntimeFileInput) || errors.Is(err, errRuntimePageSize) {
 		return runtimeFileInputFailureClass
 	}
 	if errors.Is(err, errRuntimeFileReply) {

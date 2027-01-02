@@ -4,8 +4,8 @@ title: Контекст менеджера серверного workflow
 type: operation
 status: approved
 owner: architect
-version: 1.0.0
-updated: 2026-10-27
+version: 1.0.2
+updated: 2026-12-31
 ---
 
 # Контекст менеджера серверного workflow
@@ -24,6 +24,7 @@ Manager exception разбирает уже возникшее отклонен�
 | Задача → manager | Закрытая поясняющая форма `kodex.workflow-exception-context.v1` содержит exact сохранённый comment, причину и public producer/predecessor metadata. Отсутствие owner decision для RESULT_INVALID либо materialization failure остаётся отсутствием, не UNKNOWN или придуманным Gate. |
 | Manager claim → frozen RR | Прежний claim назначает capabilities и полный RR/lease/generation. Новый INVOKER helper принимает только текущий managerNodeId/ref последнего MANAGER_QUEUED episode, root actor, published coordinator и точный source step/attempt. BusinessAttempt0 не получает workflow_inputs, capture или accepted journal. |
 | RR → каталог | Перед созданием frozen RR purpose RUN_RESULT назначается либо обычному assigned step, либо exact active exception-manager через тот же owner helper; отсутствие artifact capability у менеджера не отменяет это узкое чтение. Existing SERVER catalog использует старую assigned-step ветку UNION exact exception pins. Source closed capture может быть ещё не принят: это диагностические данные. Dependency ветка принимает лишь exact accepted receipt, принадлежащий published DependsOn source шага и сохранённым episode inputs. Не открываются PROJECT либо другие outputs того же root/проекта. |
+| Каталог → регистрация вызова | Перед поиском, списком файлов, чтением метаданных, предпросмотром или получением содержимого runtime-controller записывает RUNNING через RecordRunToolCall. Control Plane сверяет аренду, поколение, ссылку на неизменяемый каталог и назначение RUN_RESULT. Для менеджера исключения применяется тот же workflow_exception_context_node, что при чтении каталога. Делегирование задач не требуется. Запись SUCCEEDED повторяет проверку. Чужой каталог и PROJECT отклоняются до вызова инструмента. |
 | Каталог → чтение | Existing lease/catalog/ref/digest/generation fences, canonical project/agent/run/artifact view+download, immutable content и exact effective CLEAN остаются обязательны. Дополнительный coordinator fence в read_catalog пропускает только exact active exception-manager helper. |
 | Complete/cancel/expiry/revoke | Existing owner envelope закрывает прежний lease/manager/root. Context helper перестаёт выдавать membership после завершения manager либо смены episode. Задача, сохранённые решения и файл остаются историческими данными; они не возобновляют execution. |
 
@@ -76,7 +77,14 @@ DDL forward-only; после012 восстанавливать совмести�
 ## Поддерживаемая проверка
 
 `make test-workflow-exception-context-postgres` — штатный disposable PostgreSQL
-entrypoint, 300s плюс bounded cleanup. Сценарии создают настоящие два шага,
+с пределом 600 секунд и дополнительными 10 секундами на завершение.
+На снимке `3c3ca063f` сами тесты занимали 306,62 секунды. Прежнего
+ограничения в 300 секунд не хватало даже без подготовки базы и сборки.
+Новый предел учитывает до 160 секунд подготовки и запас около четверти
+общего времени. Неподтверждённое завершение одноразовой базы остаётся
+ошибкой всей команды.
+
+Сценарии создают настоящие два шага,
 source/dependency files, exact result Gate/REQUEST_CHANGES и manager claim.
 Manifest, metadata, preview и bytes читаются через реальные runtime-controller
 principals. Есть owner replay, RESULT_INVALID без выдуманного решения,

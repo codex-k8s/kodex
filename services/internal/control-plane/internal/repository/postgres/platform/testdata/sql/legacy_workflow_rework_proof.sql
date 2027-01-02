@@ -7,7 +7,10 @@ SELECT root.state,child.state,source.state,
     (SELECT count(*) FROM control_plane.run_edges edge WHERE edge.root_run_id=root.id AND edge.type='CONTINUES'),
     (SELECT count(*) FROM control_plane.run_events event WHERE event.root_run_id=root.id),
     (SELECT count(*) FROM control_plane.runs attempt WHERE attempt.root_run_id=root.id),
-    (SELECT count(*) FROM control_plane.run_events event WHERE event.root_run_id=root.id AND event.run_state='CANCELLED')
+    (SELECT count(*) FROM control_plane.run_events event WHERE event.root_run_id=root.id AND event.run_state='CANCELLED'),
+    (SELECT count(*) FROM control_plane.integration_invocations invocation
+       JOIN control_plane.runs physical ON physical.id=invocation.run_id AND physical.organization_id=invocation.organization_id
+       WHERE physical.root_run_id=root.id AND invocation.risk='WRITE')
 FROM control_plane.runs root
 JOIN control_plane.runs child ON child.root_run_id=root.id AND child.organization_id=root.organization_id
 JOIN control_plane.run_nodes source ON source.run_id=child.id AND source.organization_id=root.organization_id

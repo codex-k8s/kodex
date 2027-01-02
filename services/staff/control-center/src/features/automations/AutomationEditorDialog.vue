@@ -34,6 +34,7 @@ const props = defineProps<{
   problem?: AppProblem;
   projectRef: string;
   schedule?: Schedule;
+  draftTargetName?: string;
   currentUser?: UserSummary;
 }>();
 const emit = defineEmits<{
@@ -43,7 +44,11 @@ const emit = defineEmits<{
 }>();
 const { locale, t } = useI18n();
 const fieldPrefix = `automation-editor-${useId()}`;
-const initial = props.schedule ? scheduleInput(props.schedule) : undefined;
+// Версия зафиксирована при открытии. Обновление каталога не позволяет
+// перезаписать чужое изменение тем же открытым черновиком.
+const baseline = props.schedule;
+const initial =
+  baseline?.draft ?? (baseline ? scheduleInput(baseline) : undefined);
 const baseInput = { ...(initial?.input ?? {}) };
 const selectedTarget = ref<ExecutionTargetPickerOption>();
 const form = reactive({
@@ -104,7 +109,7 @@ const custom = computed(() =>
         advancedSchedule: "Advanced schedule",
         targetType: "Target type",
         versionHint: props.schedule
-          ? `Saving creates the next version from version ${String(props.schedule.version)} and fails if the automation changed.`
+          ? `A draft based on version ${String(baseline?.version)} does not change the active schedule until published.`
           : "The automation will be created after server validation.",
         workflow: "Process",
       }
@@ -118,7 +123,7 @@ const custom = computed(() =>
         advancedSchedule: "Расширенное расписание",
         targetType: "Тип цели",
         versionHint: props.schedule
-          ? `Сохранение создаст следующую версию на основе версии ${String(props.schedule.version)} и будет отклонено, если автоматизация уже изменилась.`
+          ? `Черновик на основе версии ${String(baseline?.version)} изменит расписание только после публикации.`
           : "Автоматизация будет создана только после проверки сервером.",
         workflow: "Процесс",
       },
@@ -186,6 +191,14 @@ const selectedTargetOption = computed<
       meta: `v${String(props.schedule.targetVersion)}`,
     };
   }
+  if (
+    baseline?.draft?.targetRef === form.targetRef &&
+    baseline.draft.targetType === form.targetType
+  )
+    return {
+      ref: form.targetRef,
+      title: props.draftTargetName || form.targetRef,
+    };
   return undefined;
 });
 
@@ -264,7 +277,7 @@ function submit(): void {
       ? { cronExpression: preview.value.normalizedCronExpression }
       : {}),
   };
-  emit("submit", input, props.schedule);
+  emit("submit", input, baseline);
 }
 </script>
 
@@ -533,7 +546,9 @@ function submit(): void {
         "
       >
         <Save :size="16" aria-hidden="true" />
-        {{ schedule ? $t("common.save") : $t("common.create") }}
+        {{
+          schedule ? $t("eventRules.saveScheduleDraft") : $t("common.create")
+        }}
       </button>
     </template>
   </ModalDialog>

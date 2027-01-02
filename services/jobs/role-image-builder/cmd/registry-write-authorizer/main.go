@@ -160,7 +160,7 @@ func allowedEvidenceRequest(commonName, method, path string) bool {
 			commonName == "kodex-image-registry-evidence-probe"
 	}
 	if commonName == "kodex-image-registry-evidence-probe" || method == http.MethodDelete ||
-		!pathInRegistryRepository(path, "evidence/role-image-admission") || strings.ContainsAny(path, "\r\n\\") {
+		(!pathInRegistryRepository(path, "evidence/role-image-admission") && !pathInRegistryRepository(path, "evidence/application-admission")) || strings.ContainsAny(path, "\r\n\\") {
 		return false
 	}
 	if commonName == "image-promotion" {
@@ -235,7 +235,7 @@ func allowedRegistryWrite(method, path string) bool {
 	if method == http.MethodDelete || !strings.HasPrefix(path, "/v2/") || strings.ContainsAny(path, "\r\n\\") {
 		return false
 	}
-	for _, candidate := range []string{"staging/role-images", "staging/readiness"} {
+	for _, candidate := range []string{"staging/role-images", "staging/readiness", "staging/applications"} {
 		if pathInRegistryRepository(path, candidate) {
 			switch method {
 			case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPatch, http.MethodPut:

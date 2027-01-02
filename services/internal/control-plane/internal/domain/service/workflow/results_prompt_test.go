@@ -153,3 +153,46 @@ func TestFinalPromptRejectsAmbiguousRequirements(t *testing.T) {
 		}
 	}
 }
+
+// TestReviewPromptArtifactSourceRoundTrip feeds the advertised fields into the real parser
+// and keeps catalog metadata outside the selector even when the reviewer requests changes.
+// TestReviewPromptArtifactSourceRoundTrip подставляет опубликованные поля в настоящий декодер
+// и проверяет, что сведения о каталоге остаются вне ссылки даже при возврате на доработку.
+func TestReviewPromptArtifactSourceRoundTrip(t *testing.T) {
+	requirements := []entity.WorkflowResultRequirement{
+		{Key: "check", Kind: "ARTIFACT_REVIEW", SubjectStepKey: "author", SubjectResultKey: "balance"},
+		{Key: "summary", Kind: "ARTIFACT", FileName: "review.md", MediaType: "text/markdown"},
+	}
+	for _, profile := range []string{"", GitHubReviewQAV1, GitHubPDLCV1} {
+		prompt, err := ResultDeclarationPromptForProfile(requirements, profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, _, _ := strings.Cut(prompt, "\n")
+		var metadata struct {
+			Source map[string]any `json:"CAPTURED_ARTIFACT"`
+		}
+		if json.Unmarshal([]byte(line), &metadata) != nil || len(metadata.Source) != 4 {
+			t.Fatalf("profile %q: expected exactly four source fields", profile)
+		}
+		source := metadata.Source
+		if source["kind"] != "CAPTURED_ARTIFACT" || source["artifactRef"] != "string" || source["revision"] != "integer" || source["digest"] != "sha256:[0-9a-f]{64}" {
+			t.Fatalf("profile %q: invalid captured artifact shape", profile)
+		}
+		source["artifactRef"], source["revision"], source["digest"] = "art_fixture12345", 1, "sha256:"+strings.Repeat("a", 64)
+		for _, verdict := range []string{"CHANGES_REQUIRED", "PASS"} {
+			raw, err := json.Marshal(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			value := `{"schema":"kodex.workflow-result.v1","results":[{"key":"check","source":` + string(raw) + `,"verdict":"` + verdict + `"},{"key":"summary","source":{"kind":"CURRENT_COMPLETION"}}]}`
+			if _, err := DecodeDeclarationForProfile(value, requirements, profile); err != nil {
+				t.Fatalf("profile %q: advertised source rejected: %v", profile, err)
+			}
+			withCatalog := strings.Replace(value, `"artifactRef":`, `"catalog":"RUN_RESULT","artifactRef":`, 1)
+			if _, err := DecodeDeclarationForProfile(withCatalog, requirements, profile); err == nil {
+				t.Fatal("catalog metadata admitted inside closed artifact source")
+			}
+		}
+	}
+}

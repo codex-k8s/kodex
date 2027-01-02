@@ -58,6 +58,7 @@ spec:
             - name: SENTRY_EXPECTED_HOST
               value: sentry-relay.observability.svc:8443
           ports:
+            - {name: https, containerPort: 8443, protocol: TCP}
             - name: metrics
               containerPort: 9090
               protocol: TCP
@@ -69,6 +70,9 @@ spec:
               cpu: "2"
               memory: 256Mi
           volumeMounts:
+            - name: hooks-tls
+              mountPath: /var/run/secrets/kodex/interaction-gateway/hooks-tls
+              readOnly: true
             - name: workload-tls
               mountPath: /var/run/secrets/kodex/interaction-gateway/workload-tls
               readOnly: true
@@ -88,6 +92,8 @@ spec:
               mountPath: /var/run/secrets/kodex/interaction-gateway/observability
               readOnly: true
       volumes:
+        - name: hooks-tls
+          secret: {secretName: interaction-gateway-hooks-tls, defaultMode: 0440}
         - name: workload-tls
           secret:
             secretName: internal-rpc-authority-interaction-gateway-workload-tls

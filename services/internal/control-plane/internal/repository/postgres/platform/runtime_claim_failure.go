@@ -338,6 +338,12 @@ func (repository *Repository) failRuntimeGraphWithGateExpiry(ctx context.Context
 		return errs.ErrUnavailable
 	}
 	for _, item := range transitions {
+		if item.kind == "INVOCATION" {
+			if _, err := repository.emitIntegrationActionEvent(ctx, tx, current, candidate.projectID, candidate.rootRunID, item.ref, item.nodeRef, item.state); err != nil {
+				return err
+			}
+			continue
+		}
 		if item.kind == "SCHEDULE_OCCURRENCE" {
 			if err := repository.emitScheduleOccurrenceChange(ctx, tx, current, item.ref); err != nil {
 				return err

@@ -2,6 +2,7 @@ package callback
 
 import (
 	"errors"
+	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 )
@@ -13,10 +14,12 @@ import (
 // с поколением и fence аренды. Это не источник полномочий и не устойчивый replay
 // watermark; caller по-прежнему обязан получить свежий owner read по аренде.
 type providerProcessExecution struct {
-	binding     runtimecontract.ProviderProcessObservation
-	generation  int64
-	fence       string
-	observation *runtimecontract.ProviderProcessObservation
+	binding       runtimecontract.ProviderProcessObservation
+	generation    int64
+	fence         string
+	observation   *runtimecontract.ProviderProcessObservation
+	deadline      time.Time
+	deadlineReady chan struct{}
 }
 
 // registerProviderExecution runs under coordinator.mu for an owner-resolved
@@ -39,7 +42,13 @@ func (coordinator *Coordinator) registerProviderExecution(input runtimecontract.
 		return
 	}
 	if !exists || current.binding != binding || current.generation != input.LeaseGeneration || current.fence != input.LeaseFence {
-		coordinator.providerExecutions[input.LeaseRef] = providerProcessExecution{binding: binding, generation: input.LeaseGeneration, fence: input.LeaseFence}
+		if current.deadlineReady != nil {
+			close(current.deadlineReady)
+		}
+		coordinator.providerExecutions[input.LeaseRef] = providerProcessExecution{
+			binding: binding, generation: input.LeaseGeneration, fence: input.LeaseFence,
+			deadlineReady: make(chan struct{}),
+		}
 	}
 }
 
@@ -59,8 +68,7 @@ func (coordinator *Coordinator) recordProviderProcess(input runtimecontract.Runn
 	coordinator.mu.Lock()
 	defer coordinator.mu.Unlock()
 	current, exists := coordinator.providerExecutions[input.LeaseRef]
-	if !exists || current.binding != runtimecontract.BindProviderProcessObservation(input, "") ||
-		current.generation != input.LeaseGeneration || current.fence != input.LeaseFence ||
+	if !exists || !current.matchesTurn(input) ||
 		(current.observation != nil && *current.observation != observation) {
 		return invalid
 	}

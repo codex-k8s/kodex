@@ -30,6 +30,17 @@ if name == "import-local-image.sh":
     sys.exit(42 if os.environ.get("FAIL_IMPORT") else 0)
 assert name == "docker" and args[:2] == ["buildx", "build"]
 profile = args[args.index("--label") + 1].split("=", 1)[1]
+if "--cache-to" in args:
+    assert profile == "full" and args[args.index("--output") + 1] == "type=cacheonly"
+    stage = args[args.index("--target") + 1]
+    cache = pathlib.Path(args[args.index("--cache-to") + 1].split("dest=")[1].split(",")[0])
+    assert cache.name == stage and not cache.exists()
+    cache.mkdir()
+    key = "sha256:" + hashlib.sha256(stage.encode()).hexdigest()
+    if os.environ.get("INVALID_CACHE") == stage:
+        key = "invalid"
+    (cache / "index.json").write_text(json.dumps({"manifests":[{"digest":key}]}))
+    sys.exit(0)
 assert args[args.index("--target") + 1] == profile + "-runtime"
 profile = os.environ.get("PROFILE_LABEL_OVERRIDE", profile)
 tag = args[args.index("--tag") + 1]
@@ -125,6 +136,36 @@ class BuildLocalRunnerProfile(unittest.TestCase):
                              (c["name"] == "docker" and c["args"][:2] == ["buildx", "build"])
                              for c in self.calls()))
         return result
+
+    def test_serial_tools_export_private_caches_only_for_current_context(self):
+        result = self.run_builder("--image-profile", "full", "--build-only", "--serial-tools")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        builds = [c["args"] for c in self.calls() if c["args"][:2] == ["buildx", "build"]]
+        self.assertEqual([b[b.index("--target") + 1] for b in builds],
+                         ["toolchain-build", "platform-cli-build", "full-runtime"])
+        self.assertEqual(len({b[-1] for b in builds}), 1)
+        self.assertEqual(builds[-1].count("--cache-from"), 2)
+        for build in builds[:-1]:
+            cache = build[build.index("--cache-to") + 1].split("dest=")[1].split(",")[0]
+            key = hashlib.sha256(Path(cache).name.encode()).hexdigest()
+            self.assertIn(f"type=local,src={cache},digest=sha256:{key}", builds[-1])
+            self.assertFalse(Path(cache).parent.exists())
+        self.assertFalse(any(c["name"] == "import-local-image.sh" for c in self.calls()))
+
+    def test_invalid_export_stops_before_image_and_removes_cache(self):
+        result = self.run_builder("--image-profile", "full", "--serial-tools",
+                                  overrides={"INVALID_CACHE": "platform-cli-build"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cache manifest is invalid", result.stderr)
+        self.assertFalse(list((self.state / "cache").iterdir()))
+        self.assertFalse((self.state / "agent-runner-image").exists())
+
+    def test_serial_tools_reject_wrong_profile_duplicate_and_external_cache(self):
+        for args in [[], ["--image-profile", "full", "--serial-tools"],
+                     ["--image-profile", "full", "--cache-directory", str(self.state),
+                      "--expected-manifest", "sha256:" + "a" * 64]]:
+            self.assertNotEqual(self.run_builder("--serial-tools", *args).returncode, 0)
+        self.assertFalse(self.calls())
 
     def test_catalog_uses_verified_runner_pin_and_original_git_blob(self):
         result = self.run_builder()
@@ -351,6 +392,17 @@ class BuildLocalRunnerProfile(unittest.TestCase):
         self.assertEqual(len(required), 38)
         for executable in required:
             self.assertIn(executable, dockerfile + manifest)
+
+    def test_developer_commands_and_browser_checks_are_in_the_full_image(self):
+        full = (ROOT / "services/jobs/agent-runner/Dockerfile").read_text().split(" AS full-runtime\n", 1)[1]
+        for executable in ("git", "gh", "glab"):
+            self.assertIn(f"\n\t{executable} --version >/dev/null;", full)
+        self.assertIn("GLAB_CONFIG_DIR=/usr/share/kodex/glab-probe glab --version", full)
+        for script in ("check-developer-tools.sh", "check-browser.mjs"):
+            self.assertIn(f"COPY --chmod=0444 services/jobs/agent-runner/{script} /opt/kodex/{script}", full)
+        checks = full.split("USER 10002:29000", 1)[1].split("USER 10001:10001", 1)[0]
+        self.assertIn("/bin/sh /opt/kodex/check-developer-tools.sh", checks)
+        self.assertIn("RUN --network=none cd /tmp", checks)
 
     def test_only_opencode_runtime_is_built(self):
         dockerfile = (ROOT / "services/jobs/agent-runner/Dockerfile").read_text()

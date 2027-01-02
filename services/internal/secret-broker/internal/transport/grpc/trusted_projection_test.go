@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,9 +11,14 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/serviceidentity"
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/transportprofile"
 	sb "github.com/codex-k8s/kodex/libs/go/secretbrokerapi/gen/secretbroker/v1"
+	kubernetesstore "github.com/codex-k8s/kodex/services/internal/secret-broker/internal/kubernetes"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/dynamicpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -88,5 +94,91 @@ func TestTrustedProjectionManifestUsesOnlyOwnerSnapshot(t *testing.T) {
 				t.Fatal("incomplete owner snapshot accepted")
 			}
 		})
+	}
+}
+
+// gatewayProjectionOwner supplies a pinned credential revision through the synthetic owner port.
+// gatewayProjectionOwner выдаёт закреплённую ревизию реквизитов через тестовый интерфейс владельца.
+type gatewayProjectionOwner struct {
+	*fakeOwner
+}
+
+// ResolveRuntimeCredentialProjection returns only a synthetic owner locator and a short expiry.
+// ResolveRuntimeCredentialProjection возвращает только тестовую привязку владельца и краткий срок действия.
+func (*gatewayProjectionOwner) ResolveRuntimeCredentialProjection(context.Context, *cp.ResolveRuntimeCredentialProjectionRequest) (*cp.ResolveRuntimeCredentialProjectionResponse, error) {
+	return &cp.ResolveRuntimeCredentialProjectionResponse{
+		ProviderCredential: &cp.ProviderCredentialBinding{CredentialRevisionRef: "pcr_fixture1"},
+		ExpiresAt:          timestamppb.New(time.Now().Add(time.Minute)),
+	}, nil
+}
+
+// gatewayProjectionStore isolates the broker-derived format confirmation from owner metadata.
+// gatewayProjectionStore отделяет проверенное брокером подтверждение формата от метаданных владельца.
+type gatewayProjectionStore struct {
+	*fakeStore
+	definition string
+}
+
+// MaterializeRuntimeCredentialProjection models a successful readback with or without a confirmation.
+// MaterializeRuntimeCredentialProjection имитирует успешную сверку с подтверждением формата или без него.
+func (store *gatewayProjectionStore) MaterializeRuntimeCredentialProjection(context.Context, kubernetesstore.CredentialProjectionManifest) (kubernetesstore.CredentialProjection, error) {
+	return kubernetesstore.CredentialProjection{ConfirmedGatewayDefinition: store.definition}, nil
+}
+
+// TestGatewayConfirmationWire checks the response of the shared materializer and decodes the new
+// descriptor with its pre-upgrade schema to ensure the extra field never changes the legacy pins.
+// TestGatewayConfirmationWire проверяет ответ общего обработчика и разбирает новый дескриптор
+// по прежней схеме, чтобы добавленное поле не меняло старые привязки.
+func TestGatewayConfirmationWire(t *testing.T) {
+	store := &gatewayProjectionStore{}
+	server := &Server{owner: &gatewayProjectionOwner{}, store: store}
+	authority := &cp.CredentialProjectionAuthority{ExpiresAt: timestamppb.New(time.Now().Add(2 * time.Minute))}
+	request := &sb.MaterializeRuntimeCredentialsRequest{LeaseRef: "lease_fixture1", Generation: 1}
+	original, err := server.materializeRuntimeCredentials(t.Context(), request, authority)
+	if err != nil || original.GetProjection().GetGatewayApiKeyConfirmation() != nil {
+		t.Fatal("broker synthesized a confirmation from owner metadata")
+	}
+	store.definition = "opencode-fixture"
+	response, err := server.materializeRuntimeCredentials(t.Context(), request, authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := response.GetProjection()
+	confirmation := d.GetGatewayApiKeyConfirmation()
+	if confirmation.GetDefinitionKey() != store.definition || confirmation.GetCredentialRevisionRef() != "pcr_fixture1" {
+		t.Fatal("broker did not bind the exact credential")
+	}
+	legacy := protodesc.ToDescriptorProto(d.ProtoReflect().Descriptor())
+	confirmationIndex := slices.IndexFunc(legacy.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
+		return f.GetNumber() == 17 && f.GetName() == "gateway_api_key_confirmation"
+	})
+	if confirmationIndex < 0 {
+		t.Fatal("unexpected confirmation field number")
+	}
+	legacy.Field = slices.Delete(legacy.Field, confirmationIndex, confirmationIndex+1)
+	file := protodesc.ToFileDescriptorProto(d.ProtoReflect().Descriptor().ParentFile())
+	for i, message := range file.MessageType {
+		if message.GetName() == legacy.GetName() {
+			file.MessageType[i] = legacy
+		}
+	}
+	predecessor, err := protodesc.NewFile(file, protoregistry.GlobalFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := dynamicpb.NewMessage(predecessor.Messages().ByName(d.ProtoReflect().Descriptor().Name()))
+	wire, err := proto.Marshal(d)
+	if err != nil || proto.Unmarshal(wire, before) != nil || len(before.GetUnknown()) == 0 {
+		t.Fatal("legacy reader rejected new descriptor")
+	}
+	before.SetUnknown(nil)
+	wire, err = proto.Marshal(before)
+	var readback sb.RuntimeCredentialProjectionDescriptor
+	if err != nil || proto.Unmarshal(wire, &readback) != nil || readback.GetGatewayApiKeyConfirmation() != nil {
+		t.Fatal("legacy reader emitted a confirmation")
+	}
+	d.GatewayApiKeyConfirmation = nil
+	if !proto.Equal(d, &readback) {
+		t.Fatal("legacy reader lost descriptor pins")
 	}
 }

@@ -114,13 +114,11 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 		return prepareBoundWorkspace(lifecycleContext, input)
 	}
 	if mode == workspaceCanaryMode {
-		err := runWorkspaceCanary(lifecycleContext, input)
-		result := "OK"
-		if err != nil {
-			result = workspacepolicy.DenialReason(err)
+		usage, err := workspacepolicy.CanaryUsage(os.Stdin, input)
+		if err == nil {
+			err = runWorkspaceCanary(workspacepolicy.WithPrivateUsage(lifecycleContext, usage), input)
 		}
-		_, writeErr := io.WriteString(os.Stdout, result)
-		return writeErr
+		return writeCanaryResult(os.Stdout, os.Stderr, err)
 	}
 	if mode == "runtime-provider-credential-relay" {
 		return credentialrelay.Serve(lifecycleContext, input)
@@ -138,7 +136,11 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 		if err != nil {
 			return runtimecontract.InitializationError("CONTEXT_SNAPSHOT", "INPUT_INVALID", err)
 		}
-		if err := materializeWorkspace(lifecycleContext, input); err != nil {
+		usage, err := workspacepolicy.RestoredUsage(input)
+		if err != nil {
+			return runtimecontract.InitializationError("WORKSPACE_LAYOUT", initializationFilesystemReason(err), err)
+		}
+		if err := materializeWorkspace(workspacepolicy.WithPrivateUsage(lifecycleContext, usage), input); err != nil {
 			return runtimecontract.InitializationError("WORKSPACE_LAYOUT", initializationFilesystemReason(err), err)
 		}
 		if input.Mode == runtimecontract.RunnerModeWarm {
@@ -186,7 +188,16 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 	logger := telemetry.Logger(os.Stderr)
 	state := &health{input: input}
 	state.live.Store(true)
-	stopWorkspaceMonitor := startWorkspaceMonitor(lifecycleContext, state, checkWorkspaceProcess)
+	var active atomic.Pointer[managedworkspace.UsageMeter]
+	workspaceReady, stopWorkspaceMonitor := startWorkspaceMonitor(lifecycleContext, state, func(ctx context.Context) error {
+		meter := active.Load()
+		usage := meter.Current()
+		err := checkWorkspaceProcess(workspacepolicy.WithPrivateUsage(ctx, usage))
+		if err == nil && (active.Load() != meter || meter.Current() != usage) {
+			return &workspacepolicy.Denial{Reason: runtimecontract.RuntimeWorkspaceIOError}
+		}
+		return err
+	})
 	defer stopWorkspaceMonitor()
 	server, serverErrors := startHealthServer(lifecycleContext, state)
 	defer func() {
@@ -202,10 +213,10 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 	defer client.Close()
 	runtime := turnRuntime{prepare: prepareRuntimeTurn, execute: func(ctx context.Context, input model.Input, prompt []byte, proxy turnMCPProxy, activity func(runtimecontract.RuntimeActivity) error) (codex.Result, error) {
 		return codex.ExecuteViaBroker(ctx, input, prompt, proxy.SocketPath(), proxy.LocalBearerToken(), activity, deliveryOwner{client, proxy})
-	}, checkWorkspace: checkWorkspaceProcess,
+	}, checkWorkspace: checkWorkspaceProcess, active: &active,
 		workspaceFailure: recordWorkspaceQuiescenceFailure, logger: logger}
 	if mode == "runtime-session" {
-		resultErr = runTurn(lifecycleContext, input, client, func() { state.ready.Store(true) }, runtime)
+		resultErr = runTurn(lifecycleContext, input, client, workspaceReady, runtime)
 		return resultErr
 	}
 	snapshot, err := input.RequiredContextSnapshot(time.Now())
@@ -215,7 +226,7 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 	if err := contextfiles.Verify(input, snapshot); err != nil {
 		return err
 	}
-	state.ready.Store(true)
+	workspaceReady()
 	for {
 		turn, available, nextErr := client.NextWarm(lifecycleContext, input)
 		if nextErr != nil {
@@ -265,6 +276,7 @@ type turnMCPProxy interface {
 // preparedTurn owns the effective snapshot/deadline context, MCP proxy and combined cancellation for one turn; runTurn releases the proxy before cancelling that prepared context.
 // preparedTurn владеет действующим snapshot/deadline context, MCP proxy и объединённой отменой одного хода; runTurn освобождает прокси до отмены подготовленного контекста.
 type preparedTurn struct {
+	meter  *managedworkspace.UsageMeter
 	ctx    context.Context
 	proxy  turnMCPProxy
 	cancel context.CancelFunc
@@ -273,6 +285,7 @@ type preparedTurn struct {
 // turnRuntime injects preparation, broker execution, workspace probing, failure recording and logging. Tests substitute these seams without spawning an actual provider.
 // turnRuntime передаёт подготовку, broker, workspace probe, запись отказа и logging. Тесты заменяют эти зависимости без настоящего провайдера.
 type turnRuntime struct {
+	active           *atomic.Pointer[managedworkspace.UsageMeter]
 	prepare          func(context.Context, model.Input, *callback.Client, *slog.Logger) (preparedTurn, string, error)
 	execute          func(context.Context, model.Input, []byte, turnMCPProxy, func(runtimecontract.RuntimeActivity) error) (codex.Result, error)
 	checkWorkspace   func(context.Context) error
@@ -303,7 +316,12 @@ func prepareRuntimeTurn(ctx context.Context, input model.Input, client *callback
 	if model.TurnTimedOut(ctx, input) {
 		return preparedTurn{}, "RUNTIME_TIMEOUT", atPreparationStage("turn_deadline", ctx.Err())
 	}
-	if err := materializeWorkspace(ctx, input); err != nil {
+	restore := input.WorkspaceStorage != nil && input.WorkspaceStorage.Source != nil && runtimecontract.RuntimeWorkspaceExecutorAvailable(input)
+	if !restore {
+		if err := materializeWorkspace(ctx, input); err != nil {
+			return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", atPreparationStage("workspace_materialize", err)
+		}
+	} else if err := validateMaterializedInstructions(input); err != nil {
 		return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", atPreparationStage("workspace_materialize", err)
 	}
 	if err := verifyInputArtifacts(input); err != nil {
@@ -312,14 +330,36 @@ func prepareRuntimeTurn(ctx context.Context, input model.Input, client *callback
 	if err := codex.ValidateRuntimeProfile(input); err != nil {
 		return preparedTurn{}, runtimeExecutionFailureCode(err), atPreparationStage("runtime_profile", err)
 	}
-	if err := resetWorkspaceDirectory(ctx, input.WorkspaceRoot, ".kodex/outbox"); err != nil {
-		return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", atPreparationStage("outbox_reset", err)
+	reset := func() error { return resetWorkspaceDirectory(ctx, input.WorkspaceRoot, ".kodex/outbox") }
+	if !restore {
+		if err := reset(); err != nil {
+			return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", atPreparationStage("outbox_reset", err)
+		}
 	}
 	mcpProxy, err := readiness.StartMCPProxy(ctx, input, client.Token(), runtimecontract.RuntimeMCPToolNames(input), logger)
 	if err != nil {
 		return preparedTurn{}, "RUNTIME_MCP_UNAVAILABLE", atPreparationStage("mcp_start", err)
 	}
-	return preparedTurn{ctx: ctx, proxy: mcpProxy, cancel: cancelContext}, "", nil
+	meter := mcpProxy.WorkspaceMeter()
+	if restore {
+		defer func() {
+			if resultErr != nil {
+				shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				defer cancel()
+				_ = mcpProxy.Close(shutdown)
+			}
+		}()
+		if meter.Current() == nil {
+			return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", atPreparationStage("workspace_materialize", &workspacepolicy.Denial{Reason: runtimecontract.RuntimeWorkspaceIOError})
+		}
+		if err := materializeWorkspace(workspacepolicy.WithPrivateUsage(ctx, meter.Current()), input); err != nil {
+			return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", atPreparationStage("workspace_materialize", err)
+		}
+		if err := reset(); err != nil {
+			return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", atPreparationStage("outbox_reset", err)
+		}
+	}
+	return preparedTurn{ctx: ctx, proxy: mcpProxy, cancel: cancelContext, meter: meter}, "", nil
 }
 
 // runTurn prepares once, reports readiness/progress, builds the prompt and executes the broker once while validating and delivering typed activity. It preserves measured usage on execution/deadline/activity failures and independently closes the proxy; a nil return means callback delivery succeeded, not necessarily that the model task succeeded.
@@ -343,7 +383,7 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 		if code == "RUNTIME_MCP_UNAVAILABLE" {
 			logMCPStartupFailure(ctx, runtime.logger, err)
 		}
-		runtime.logger.With(errorclass.Cause(err)).WarnContext(ctx, "runtime turn preparation failed", "preparation_stage", preparationStage(err), "duration_ms", time.Since(start).Milliseconds(), "failure_class", safeFailureCode(code), "completion_expected", code != "")
+		runtime.logger.With(errorclass.Cause(err), canaryDiagnostic(err)).WarnContext(ctx, "runtime turn preparation failed", "preparation_stage", preparationStage(err), "duration_ms", time.Since(start).Milliseconds(), "failure_class", safeFailureCode(code), "completion_expected", code != "")
 		if code == "" {
 			return err
 		}
@@ -360,12 +400,21 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 			runtime.logger.With(errorclass.Cause(closeErr)).WarnContext(shutdown, "runtime proxy shutdown failed")
 		}
 	}()
+	if runtime.active != nil {
+		runtime.active.Store(prepared.meter)
+	}
 	if workingPathReady != nil {
 		workingPathReady()
 	}
-	if err := client.Progress(ctx, input, "MODEL_REQUEST_RUNNING"); err != nil {
+	limit, err := client.InitialProgress(ctx, input)
+	if err != nil {
 		runtime.logger.With(errorclass.Cause(err)).WarnContext(ctx, "initial runtime progress callback failed")
 		return err
+	}
+	ctx, stopTurn := model.BoundControllerDeadline(ctx, input, limit)
+	defer stopTurn()
+	if model.TurnTimedOut(ctx, input) {
+		return finishRuntimeTurn(ctx, input, client, runtime, prepared, codex.Result{}, ctx.Err(), false, true)
 	}
 	var prompt []byte
 	if !input.WorkMessagePump {
@@ -410,38 +459,50 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 		activityFailed = activityFailed || err != nil
 		return err
 	})
+	timedOut := model.TurnTimedOut(ctx, input)
 	executionLogger := runtime.logger
 	if result.Outcome != "SUCCEEDED" && result.FailureCode != "" {
 		executionLogger = executionLogger.With("provider_failure_code", providerCompletionFailureCode(result.Outcome, result.FailureCode, result.ProviderDiagnostic(input)))
 	}
-	executionLogger.InfoContext(ctx, "runtime provider execution finished", "duration_ms", time.Since(start).Milliseconds(), "execution_error", executionErr != nil, runtimeExecutionActivityFailedKey, activityFailed, "provider_succeeded", result.Outcome == "SUCCEEDED", "timed_out", model.TurnTimedOut(ctx, input))
+	executionLogger.InfoContext(ctx, "runtime provider execution finished", "duration_ms", time.Since(start).Milliseconds(), "execution_error", executionErr != nil, runtimeExecutionActivityFailedKey, activityFailed, "provider_succeeded", result.Outcome == "SUCCEEDED", "timed_out", timedOut)
 	if executionErr != nil {
 		logRuntimeExecutionFailure(ctx, runtime.logger, executionErr, activityFailed)
 	}
-	start = time.Now()
+	return finishRuntimeTurn(ctx, input, client, runtime, prepared, result, executionErr, activityFailed, timedOut)
+}
+
+// finishRuntimeTurn preserves the execution deadline verdict taken before logging and shutdown.
+// It always attempts the independent writer handshake, even when the budget elapsed before the
+// provider could start. A failed handshake still records a failure and grants no checkpoint.
+// finishRuntimeTurn сохраняет оценку срока до записи журнала и начала остановки. Подтверждение
+// остановки записи запрашивается и при исчерпании бюджета до старта провайдера.
+// Сбой подтверждения по-прежнему фиксируется и не разрешает контрольную точку.
+func finishRuntimeTurn(ctx context.Context, input model.Input, client *callback.Client, runtime turnRuntime, prepared preparedTurn, result codex.Result, executionErr error, activityFailed, timedOut bool) error {
+	start := time.Now()
 	runtime.logger.InfoContext(ctx, "runtime workspace shutdown started")
-	err = quiesceAndPublishWorkspace(ctx, input, result, prepared.proxy, publishWorkspaceQuiescence)
+	err := quiesceAndPublishWorkspace(ctx, input, result, prepared.proxy, publishWorkspaceQuiescence)
 	logWorkspaceStop(ctx, runtime.logger, input, result, start, err)
 	if err != nil {
 		if runtime.workspaceFailure != nil {
 			_ = runtime.workspaceFailure(workspaceBrokerFailure(err, executionErr))
 		}
-		return completeMeasuredFailure(ctx, input, client, result, "RUNTIME_UNAVAILABLE")
+		if !timedOut {
+			return completeMeasuredFailure(ctx, input, client, result, "RUNTIME_UNAVAILABLE")
+		}
 	}
-	if model.TurnTimedOut(ctx, input) {
+	// A later expiry can still deny an unfinished success, never rewrite an earlier failure.
+	// Позднее истечение срока может остановить незавершённый успех, но не заменить прежний отказ.
+	pendingSuccess := result.Outcome == "SUCCEEDED" && executionErr == nil && !activityFailed
+	if timedOut || pendingSuccess && model.TurnTimedOut(ctx, input) {
 		return completeMeasuredFailure(ctx, input, client, result, "RUNTIME_TIMEOUT")
 	}
 	if activityFailed {
 		return completeMeasuredFailure(ctx, input, client, result, "RUNTIME_UNAVAILABLE")
 	}
 	if executionErr != nil {
-		code := runtimeExecutionFailureCode(executionErr)
-		if model.TurnTimedOut(ctx, input) {
-			code = "RUNTIME_TIMEOUT"
-		}
-		return completeMeasuredFailure(ctx, input, client, result, code)
+		return completeMeasuredFailure(ctx, input, client, result, runtimeExecutionFailureCode(executionErr))
 	}
-	return completeExecutedTurn(ctx, input, client, result, runtime.checkWorkspace, runtime.logger)
+	return completeExecutedTurn(workspacepolicy.WithPrivateUsage(ctx, prepared.meter.Current()), input, client, result, runtime.checkWorkspace, runtime.logger)
 }
 
 // completionUsage preserves counters and the parser's closed quality in every executed callback.
@@ -516,7 +577,18 @@ func completeExecutedTurn(ctx context.Context, input model.Input, client *callba
 			return completeExecutedFailure(ctx, input, client, result, "RUNTIME_WORKSPACE_INVALID", "i18n:RUNTIME_WORKSPACE_INVALID")
 		}
 	}
-	artifacts, err := completionArtifacts(ctx, input, result.FinalMessage)
+	// Probes create and remove entries even on success. Pin the directory through
+	// the last callback retry, which opens every artifact from its original path.
+	// Даже успешная проба меняет каталог. Удерживаем блокировку до последнего
+	// повтора отправки, при котором заново открывается каждый исходный файл.
+	lock, err := lockCompletionOutbox(ctx, input)
+	if lock != nil {
+		defer lock.Close()
+	}
+	var artifacts []runtimecontract.RunnerArtifact
+	if err == nil {
+		artifacts, err = completionArtifacts(ctx, input, result.FinalMessage)
+	}
 	if err != nil {
 		logWorkspaceCompletionDenial(ctx, logger, workspaceCompletionPublish, err)
 		result = result.WithWorkspaceDiagnostic(input, workspaceCompletionPublish, workspaceCompletionDenialReason(err))
@@ -582,10 +654,25 @@ func providerCompletionFailureCode(outcome, code string, diagnostic *runtimecont
 	return safeFailureCode(code)
 }
 
+// publishesArtifacts excludes assistants and turns without the artifact grant from both locking and collecting the outbox.
+// publishesArtifacts исключает помощников и ходы без права на артефакты из блокировки и сбора результатов.
+func publishesArtifacts(input model.Input) bool {
+	return !input.IsAssistant() && hasCapability(input, runtimecontract.ArtifactCapability)
+}
+
+// lockCompletionOutbox returns a lock owned by the sender or no lock for a response without files.
+// lockCompletionOutbox выдаёт отправителю блокировку для передачи файлов или пропускает ответ без вложений.
+func lockCompletionOutbox(ctx context.Context, input model.Input) (*os.File, error) {
+	if !publishesArtifacts(input) {
+		return nil, nil
+	}
+	return workspacepolicy.Lock(ctx, input.WorkspaceRoot)
+}
+
 // completionArtifacts returns no project artifacts for assistant scopes or missing artifact capability; otherwise it delegates outbox collection without enlarging capabilities.
 // completionArtifacts не создаёт проектных артефактов для областей помощника или без artifact capability; иначе передаёт сбор outbox без расширения capabilities.
 func completionArtifacts(ctx context.Context, input model.Input, finalMessage string) ([]runtimecontract.RunnerArtifact, error) {
-	if input.IsAssistant() || !hasCapability(input, runtimecontract.ArtifactCapability) {
+	if !publishesArtifacts(input) {
 		return nil, nil
 	}
 	return collectArtifacts(ctx, input, finalMessage)

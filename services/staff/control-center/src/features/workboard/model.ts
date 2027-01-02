@@ -279,6 +279,10 @@ export function groupDecisionInbox(
   return [...groups.values()];
 }
 
+export function requiresDecisionComment(decision?: DecisionAction): boolean {
+  return decision === "REQUEST_CHANGES" || decision === "REJECT";
+}
+
 export function decisionActionLayout(gate: OwnerGate): DecisionActionLayout {
   const priority: DecisionAction[] = [
     "APPROVE",

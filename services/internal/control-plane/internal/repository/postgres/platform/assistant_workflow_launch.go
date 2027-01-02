@@ -44,7 +44,7 @@ func pinAssistantWorkflowLaunch(ctx context.Context, tx pgx.Tx, current scope,
 			return entity.AssistantPlanOperation{}, errs.ErrUnavailable
 		}
 		var version entity.WorkflowVersion
-		if json.Unmarshal(spec, &version) != nil || !validWorkflowVersion(version) || version.CoordinatorAgentRef != coordinatorRef {
+		if json.Unmarshal(spec, &version) != nil || workflowLaunchInvalidField(version) != "" || version.CoordinatorAgentRef != coordinatorRef {
 			return entity.AssistantPlanOperation{}, errs.ErrConflict
 		}
 		operation.Target = entity.AssistantPlanTarget{Kind: "WORKFLOW", Ref: launch.Target.Ref, Name: workflowName}

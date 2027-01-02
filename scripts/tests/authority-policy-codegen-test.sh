@@ -62,7 +62,7 @@ jq -e '
     "platform.provider-credentials.readiness.check"
   ];
   .v == 1 and .policy.default_decision == "DENY" and
-  .policy_revision == 131 and .policy.authority_abi_version == 2 and
+  .policy_revision == 133 and .policy.authority_abi_version == 2 and
   ([
     .policy.operation_bindings[] |
     select(.full_method | startswith("/controlplane.v1.PersonalEmailMailboxService/"))
@@ -842,7 +842,7 @@ jq -e --slurpfile predecessor "$availability_candidate" '
 rooms_candidate="$temporary_directory/authority-policy-131.json"
 (
   cd -- "$repository_root/libs/go/controlplaneclient"
-  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$rooms_candidate" \
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --policy-revision 131 --output "$rooms_candidate" \
     --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
 )
 jq -e --slurpfile predecessor "$sharing_candidate" '
@@ -857,6 +857,104 @@ jq -e --slurpfile predecessor "$sharing_candidate" '
     .policy.operation_bindings |= map(select(.operation_id as $id | $ids | index($id) == null)) |
     .policy.authority_proof_producers[].allowed_operation_ids -= $ids) == $predecessor[0])
 ' "$rooms_candidate" >/dev/null || fail 'chat rooms policy changes a predecessor binding'
-cmp -s "$rooms_candidate" "$canonical" || fail 'generated revision 131 differs from the canonical publisher file'
+workflow_candidate="$temporary_directory/authority-policy-132.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --policy-revision 132 --output "$workflow_candidate" \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$rooms_candidate" '
+  {
+    "platform.interactions.automations.receive":["interaction-gateway", "REQUIRED"],
+    "platform.interactions.automations.download":["interaction-gateway", "FORBIDDEN"],
+    "platform.workspace-git.push.stage":["runtime-controller", "REQUIRED"],
+    "platform.workspace-git.push.read":["integration-gateway", "FORBIDDEN"],
+    "platform.workspace-git.fetch.stage":["integration-gateway", "REQUIRED"],
+    "platform.workspace-git.fetch.read":["runtime-controller", "FORBIDDEN"],
+    "platform.application-releases.source.register":["integration-gateway", "REQUIRED"],
+    "platform.application-releases.receipt.read":["integration-gateway", "FORBIDDEN"],
+    "platform.application-releases.build.claim":["role-image-builder", "FORBIDDEN"],
+    "platform.application-releases.build.renew":["role-image-builder", "FORBIDDEN"],
+    "platform.application-releases.build.complete":["role-image-builder", "REQUIRED"],
+    "platform.application-releases.admission.claim":["image-admission", "FORBIDDEN"],
+    "platform.application-releases.admission.renew":["image-admission", "FORBIDDEN"],
+    "platform.application-releases.admission.complete":["image-admission", "REQUIRED"],
+    "platform.application-releases.promotion.claim":["image-promotion", "FORBIDDEN"],
+    "platform.application-releases.promotion.authorize":["image-promotion", "REQUIRED"],
+    "platform.application-releases.promotion.complete":["image-promotion", "REQUIRED"],
+    "platform.workflow-deliveries.work.claim":["integration-gateway", "FORBIDDEN"],
+    "platform.workflow-deliveries.work.begin":["integration-gateway", "FORBIDDEN"],
+    "platform.workflow-deliveries.work.complete":["integration-gateway", "REQUIRED"]
+  } as $expected | ($expected|keys) as $workers |
+  {
+    "platform.query.automations.rules.list": ["FORBIDDEN", "FORBIDDEN"],
+    "platform.query.automations.rules.get": ["FORBIDDEN", "FORBIDDEN"],
+    "platform.query.automations.revisions.list": ["FORBIDDEN", "FORBIDDEN"],
+    "platform.query.automations.events.list": ["FORBIDDEN", "FORBIDDEN"],
+    "platform.query.automations.receivers.list": ["FORBIDDEN", "FORBIDDEN"],
+    "platform.query.automations.rules.preview": ["FORBIDDEN", "FORBIDDEN"],
+    "platform.command.automations.rules.create": ["FORBIDDEN", "REQUIRED"],
+    "platform.command.automations.rules.save": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.rules.publish": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.rules.rotate": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.rules.pause": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.rules.resume": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.rules.archive": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.rules.restore": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.receivers.create": ["FORBIDDEN", "REQUIRED"],
+    "platform.command.automations.receivers.update": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.receivers.enable": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.receivers.test": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.actions.retry": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.events.cancel": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.events.reprocess": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.calendar.save": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.calendar.publish": ["REQUIRED", "REQUIRED"],
+    "platform.command.automations.calendar.restore": ["REQUIRED", "REQUIRED"]
+  } as $ui | ($ui|keys) as $userOps | ($userOps+$workers) as $ids |
+  ([.policy.operation_bindings[] | select(.operation_id as $id | $userOps | index($id))] as $user |
+   ($user|map(.operation_id)|sort)==$userOps and all($user[];
+     .caller_workload_id == "control-api-gateway" and .target_workload_id == "control-plane" and
+     .authority_proof_producer_id == "control-plane.oidc" and .permission == .operation_id and
+     .authority_sources == ["OIDC_SESSION","DOMAIN_STATE"] and .project_required == true and
+     .request_profile == {mode:"UNARY_PROTO_SHA256",resource:$ui[.operation_id][0],version:$ui[.operation_id][0],
+       attempt:"FORBIDDEN",idempotency:$ui[.operation_id][1]})) and
+  .policy_revision == 132 and
+  ([.policy.operation_bindings[] | select(.operation_id as $id | $workers | index($id))] as $new |
+   ($new|map(.operation_id)|sort) == ($workers|sort) and all($new[];
+     .caller_workload_id == $expected[.operation_id][0] and .target_workload_id == "control-plane" and
+     .authority_proof_producer_id == ("control-plane." + .caller_workload_id) and .permission == .operation_id and
+     .authority_sources == ["DOMAIN_STATE"] and .project_required == false and
+     .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"FORBIDDEN",version:"FORBIDDEN",attempt:"FORBIDDEN",
+       idempotency:$expected[.operation_id][1]})) and
+  ((.policy_revision = 131 |
+    .policy.operation_bindings |= map(select(.operation_id as $id | $ids | index($id) == null)) |
+    .policy.authority_proof_producers[].allowed_operation_ids -= $ids) == $predecessor[0])
+' "$workflow_candidate" >/dev/null || fail 'workflow policy changes a predecessor binding'
+node_retry_candidate="$temporary_directory/authority-policy-133.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$node_retry_candidate" \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile previous "$workflow_candidate" '
+  ["platform.command.runs.node.retry","platform.query.runs.node-retry.get"] as $ids |
+  .policy_revision == 133 and
+  ([.policy.operation_bindings[] | select(.operation_id as $id | $ids | index($id))] as $new |
+   ($new|map(.operation_id)|sort) == $ids and all($new[];
+     .caller_workload_id == "control-api-gateway" and .target_workload_id == "control-plane" and
+     .authority_proof_producer_id == "control-plane.oidc" and .permission == .operation_id and
+     .authority_sources == ["OIDC_SESSION","DOMAIN_STATE"] and .project_required == false and
+     (if .operation_id==$ids[0] then
+       .full_method=="/controlplane.v1.PlatformCommandService/RetryRunNode" and
+       .request_profile=={mode:"UNARY_PROTO_SHA256",resource:"FORBIDDEN",version:"REQUIRED",attempt:"FORBIDDEN",idempotency:"REQUIRED"}
+      else
+       .full_method=="/controlplane.v1.PlatformQueryService/GetRunNodeRetry" and
+       .request_profile=={mode:"UNARY_PROTO_SHA256",resource:"REQUIRED",version:"FORBIDDEN",attempt:"FORBIDDEN",idempotency:"FORBIDDEN"}
+      end))) and
+  ((.policy_revision=132 | .policy.operation_bindings |= map(select(.operation_id as $id | $ids | index($id)==null)) |
+    .policy.authority_proof_producers[].allowed_operation_ids -= $ids) == $previous[0])
+' "$node_retry_candidate" >/dev/null || fail 'node retry policy changes a predecessor binding'
+cmp -s "$node_retry_candidate" "$canonical" || fail 'generated revision 133 differs from the canonical publisher file'
 
 printf 'Authority policy codegen tests passed\n'

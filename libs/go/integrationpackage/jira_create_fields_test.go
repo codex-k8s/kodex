@@ -42,6 +42,61 @@ func TestJiraCreateFieldsRejectsAuthorityAndAmbiguity(t *testing.T) {
 	}
 }
 
+// TestJiraCreateNumberExactBounds checks both signs before approval and during parsing.
+// Accepted decimals retain their original JSON spelling, including exponents and trailing zeros.
+// TestJiraCreateNumberExactBounds проверяет обе границы до согласования и при разборе.
+// Допустимые числа сохраняют исходную запись JSON, включая экспоненту и конечные нули.
+func TestJiraCreateNumberExactBounds(t *testing.T) {
+	definitions, err := LoadShipped()
+	if err != nil {
+		t.Fatal(err)
+	}
+	create, ok := definitions["jira-server-dc"].Capability("jira.issue.create")
+	if !ok {
+		t.Fatal("missing Jira Server create capability")
+	}
+	for _, sign := range []string{"", "-"} {
+		longest := "0." + strings.Repeat("0", 125-len(sign)) + "1"
+		for _, test := range []struct {
+			number string
+			valid  bool
+		}{
+			{"999999999.99999999", true},
+			{"1000000000.00000000", true},
+			{"1000000000.00000001", false},
+			{"1e+9", true},
+			{"1.00000000000000001E9", false},
+			{"100000000000000001e-8", false},
+			{"1e-64", true},
+			{"1e-65", false},
+			{"0e+64", true},
+			{"0e+65", false},
+			{longest, true},
+			{longest + "0", false},
+		} {
+			literal := sign + test.number
+			fields := `{"hours":` + literal + `}`
+			input, err := json.Marshal(map[string]string{"summary": "Synthetic", "fields_json": fields})
+			if err != nil {
+				t.Fatal(err)
+			}
+			values, parseErr := ParseJiraCreateValues(fields)
+			canonical, inputErr := create.ValidateInput(input)
+			if !test.valid {
+				if parseErr == nil || inputErr == nil {
+					t.Errorf("out-of-range number %s: parse error = %v, input error = %v", literal, parseErr, inputErr)
+				}
+				continue
+			}
+			var intent map[string]string
+			if parseErr != nil || values["hours"] != json.Number(literal) || inputErr != nil ||
+				json.Unmarshal(canonical, &intent) != nil || intent["fields_json"] != fields {
+				t.Errorf("number %s rejected or changed: parse error = %v, input error = %v", literal, parseErr, inputErr)
+			}
+		}
+	}
+}
+
 // TestJiraCreateFieldsRemainOptInAndHistoricallyPinned checks connection validation, closed tool
 // schemas, immutable old pins, Cloud isolation and exact explicit input preservation before gating.
 // TestJiraCreateFieldsRemainOptInAndHistoricallyPinned проверяет конфигурацию, закрытые schemas,

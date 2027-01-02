@@ -14,6 +14,55 @@ export const providerRouteRegistrationAuthorityTransition = 'PROVIDER_ROUTE_REGI
 export const searchServicesAuthorityTransition = 'SEARCH_SERVICES_125_126';
 export const searchAndRouteAuthorityTransition = 'SEARCH_AND_ROUTE_DECISIONS_125_127';
 export const routeDecisionAuthorityTransition = 'PROVIDER_ROUTE_DECISION_126_127';
+export const nodeRetryAuthorityTransition = 'NODE_RETRY_132_133';
+const nodeRetryOperations = new Set(['platform.command.runs.node.retry', 'platform.query.runs.node-retry.get']);
+export const workflowAuthorityTransition = 'WORKFLOWS_131_132';
+const workflowOperations = new Set([
+  'platform.command.automations.actions.retry',
+  'platform.command.automations.calendar.publish',
+  'platform.command.automations.calendar.restore',
+  'platform.command.automations.calendar.save',
+  'platform.command.automations.events.cancel',
+  'platform.command.automations.events.reprocess',
+  'platform.command.automations.receivers.create',
+  'platform.command.automations.receivers.enable',
+  'platform.command.automations.receivers.test',
+  'platform.command.automations.receivers.update',
+  'platform.command.automations.rules.archive',
+  'platform.command.automations.rules.create',
+  'platform.command.automations.rules.pause',
+  'platform.command.automations.rules.publish',
+  'platform.command.automations.rules.restore',
+  'platform.command.automations.rules.resume',
+  'platform.command.automations.rules.rotate',
+  'platform.command.automations.rules.save',
+  'platform.interactions.automations.download',
+  'platform.interactions.automations.receive',
+  'platform.query.automations.events.list',
+  'platform.query.automations.receivers.list',
+  'platform.query.automations.revisions.list',
+  'platform.query.automations.rules.get',
+  'platform.query.automations.rules.list',
+  'platform.query.automations.rules.preview',
+  'platform.workspace-git.push.stage',
+  'platform.workspace-git.push.read',
+  'platform.workspace-git.fetch.stage',
+  'platform.workspace-git.fetch.read',
+  'platform.application-releases.source.register',
+  'platform.application-releases.receipt.read',
+  'platform.application-releases.build.claim',
+  'platform.application-releases.build.renew',
+  'platform.application-releases.build.complete',
+  'platform.application-releases.admission.claim',
+  'platform.application-releases.admission.renew',
+  'platform.application-releases.admission.complete',
+  'platform.application-releases.promotion.claim',
+  'platform.application-releases.promotion.authorize',
+  'platform.application-releases.promotion.complete',
+  'platform.workflow-deliveries.work.claim',
+  'platform.workflow-deliveries.work.begin',
+  'platform.workflow-deliveries.work.complete',
+]);
 export const roomsAuthorityTransition = 'CHAT_ROOMS_130_131';
 export const sharingAuthorityTransition = 'CHAT_SHARING_129_130';
 export const availabilityAuthorityTransition = 'INSTALLATION_AVAILABILITY_128_129';
@@ -49,9 +98,13 @@ const catalogSources = {
   128: {sha256:'45884aacb8c020ae6555738077c11222dcceeea0fd033b7bb3b02541ec24be02'},
   129: {sha256:'a7677b38aaca37e3b90e9fbf00c58140c8ec36b7088098b63d09980fe208e7f3'},
   130: {sha256:'c88725cc506ae4ee285eee041130faf3c0fb6c79bb5716eccccb0774a1225d59'},
-  131: {sha256:'f48b922a64597a5530852d00c046922317077c773bf18ae953a25afb1fb58b3b', path:catalogPath},
+  131: {sha256:'f48b922a64597a5530852d00c046922317077c773bf18ae953a25afb1fb58b3b'},
+  132: {sha256:'fca3fcb0fc8dc8d5b5df65262a3e4d4af8448dcde76f207a42d5bbdd5cadecf5'},
+  133: {sha256:'e584f2034842acc4f9747288467a1601fdecbd78167c279ac6ceab27c3ac7415', path:catalogPath},
 };
 const transitions = {
+  [nodeRetryAuthorityTransition]: {predecessor:132, desired:133},
+  [workflowAuthorityTransition]: {predecessor:131, desired:132},
   [roomsAuthorityTransition]: {predecessor:130, desired:131},
   [sharingAuthorityTransition]: {predecessor:129, desired:130},
   [availabilityAuthorityTransition]: {predecessor:128, desired:129},
@@ -100,6 +153,10 @@ export function workChatPolicySource(role, profile = workChatAuthorityTransition
     raw=stripPolicyOperations(workChatPolicySource('desired',runtimeInspectionAuthorityTransition).raw,121,runtimeInspectionOperations);
   }else if(revision===123){
     raw=stripPolicyOperations(workChatPolicySource('desired',runtimeWebReadAuthorityTransition).raw,123,new Set([runtimeWebReadOperation]));
+  }else if(revision===132){
+    raw=stripPolicyOperations(workChatPolicySource('desired',nodeRetryAuthorityTransition).raw,132,nodeRetryOperations);
+  }else if(revision===131){
+    raw=stripPolicyOperations(workChatPolicySource('desired',workflowAuthorityTransition).raw,131,workflowOperations);
   }else if(revision===130){
     raw=stripPolicyOperations(workChatPolicySource('desired',roomsAuthorityTransition).raw,130,new Set(["platform.query.chat-rooms.list", "platform.command.chat-rooms.create", "platform.query.chat-room.read", "platform.command.chat-room.members.replace", "platform.command.chat-room.message.send", "platform.query.support-view.get", "platform.command.support-view.start", "platform.command.support-view.stop"]));
   }else if(revision===129){

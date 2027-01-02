@@ -26,6 +26,30 @@ describe("Сохранённый вопрос восстановления эт�
     ).toBe("Этап проверки");
   });
 
+  it("отделяет только полные подписи шагов перед вопросом", () => {
+    const labels = "- `step-1` · `Проверка` · `Инженер`";
+    const withNames = labels + "\n\n" + contextSummary;
+    expect(
+      workflowRecoveryQuestion({ contextSummary: withNames }),
+    ).toMatchObject({
+      labels,
+      analysis,
+      reason: "ARTIFACT_REQUIRED",
+    });
+    for (const prefix of [
+      "Произвольная строка",
+      "- [ссылка](https://example.test)",
+      labels + " ещё",
+      labels + "\nнеполная",
+    ]) {
+      expect(
+        workflowRecoveryQuestion({
+          contextSummary: prefix + "\n\n" + contextSummary,
+        }),
+      ).toBeUndefined();
+    }
+  });
+
   it("пропускает обычные вопросы и сводки в неизвестном формате", () => {
     expect(
       workflowRecoveryQuestion({ contextSummary: "Проверить результат" }),

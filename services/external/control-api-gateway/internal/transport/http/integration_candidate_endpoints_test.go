@@ -161,14 +161,14 @@ func TestIntegrationCandidateResponseRejectsTampering(t *testing.T) {
 			v := fixtureConnectionCandidatePage()
 			mutate(v)
 			w := httptest.NewRecorder()
-			writeCandidatePage(w, v, &cp.IntegrationGrantCandidateContext{}, "GRANT", 0, 100)
+			new(Server).writeCandidatePage(w, v, &cp.IntegrationGrantCandidateContext{}, "GRANT", 0, 100)
 			if w.Code != 502 {
 				t.Fatalf("tamper accepted: %d", w.Code)
 			}
 		})
 	}
 	v := fixtureConnectionCandidatePage()
-	out, ok := candidatePageView(v, &cp.IntegrationGrantCandidateContext{}, "GRANT", 0, 100)
+	out, ok := new(Server).candidatePageView(v, &cp.IntegrationGrantCandidateContext{}, "GRANT", 0, 100)
 	if !ok {
 		t.Fatal("valid candidate rejected")
 	}
@@ -193,16 +193,16 @@ func TestIntegrationCandidateUseCannotBecomeGrant(t *testing.T) {
 	ic := proto.Clone(c).(*cp.IntegrationGrantCandidateContext)
 	ic.ConnectionRef = i.ConnectionRef
 	i.Pins = fixtureCandidatePins(ic)
-	if _, ok := candidatePageView(v, c, "USE", 0, 100); !ok {
+	if _, ok := new(Server).candidatePageView(v, c, "USE", 0, 100); !ok {
 		t.Fatal("valid use rejected")
 	}
 	i.Pins.RecipientVersion++
-	if _, ok := candidatePageView(v, c, "USE", 0, 100); ok {
+	if _, ok := new(Server).candidatePageView(v, c, "USE", 0, 100); ok {
 		t.Fatal("different selected recipient version accepted")
 	}
 	i.Pins.RecipientVersion--
 	i.Grantable = true
-	if _, ok := candidatePageView(v, c, "USE", 0, 100); ok {
+	if _, ok := new(Server).candidatePageView(v, c, "USE", 0, 100); ok {
 		t.Fatal("use expanded to grant")
 	}
 }
@@ -218,11 +218,11 @@ func TestIntegrationCandidateDependentRowsKeepSelectedPins(t *testing.T) {
 	ic := proto.Clone(c).(*cp.IntegrationGrantCandidateContext)
 	ic.ProjectRef = "prj_fixture01"
 	p := &cp.ListIntegrationGrantProjectCandidatesResponse{Context: c, Pins: fixtureCandidatePins(c), ContextDigest: strings.Repeat("a", 64), Total: 1, Items: []*cp.IntegrationGrantProjectCandidate{{ProjectRef: ic.ProjectRef, Name: "Project", Grantable: true, Reason: cp.IntegrationCandidateReason_INTEGRATION_CANDIDATE_REASON_READY, Pins: fixtureCandidatePins(ic)}}}
-	if _, ok := candidatePageView(p, c, "GRANT", 1, 100); !ok {
+	if _, ok := new(Server).candidatePageView(p, c, "GRANT", 1, 100); !ok {
 		t.Fatal("valid project rejected")
 	}
 	p.Items[0].Pins.DefinitionVersion = "other-version"
-	if _, ok := candidatePageView(p, c, "GRANT", 1, 100); ok {
+	if _, ok := new(Server).candidatePageView(p, c, "GRANT", 1, 100); ok {
 		t.Fatal("selected package changed")
 	}
 	c = ic
@@ -231,11 +231,11 @@ func TestIntegrationCandidateDependentRowsKeepSelectedPins(t *testing.T) {
 	ic.RecipientKind = cp.IntegrationGrantRecipientKind_INTEGRATION_GRANT_RECIPIENT_KIND_WORKFLOW
 	ic.RecipientRef = "wfl_fixture01"
 	r := &cp.ListIntegrationGrantRecipientCandidatesResponse{Context: c, Pins: fixtureCandidatePins(c), ContextDigest: strings.Repeat("a", 64), Total: 1, Items: []*cp.IntegrationGrantRecipientCandidate{{RecipientRef: ic.RecipientRef, RecipientKind: ic.RecipientKind, ProjectRef: c.ProjectRef, Name: "Workflow", Grantable: true, Reason: cp.IntegrationCandidateReason_INTEGRATION_CANDIDATE_REASON_READY, Pins: fixtureCandidatePins(ic)}}}
-	if _, ok := candidatePageView(r, c, "GRANT", 2, 100); !ok {
+	if _, ok := new(Server).candidatePageView(r, c, "GRANT", 2, 100); !ok {
 		t.Fatal("valid workflow recipient rejected")
 	}
 	r.Items[0].ProjectRef = "prj_foreign01"
-	if _, ok := candidatePageView(r, c, "GRANT", 2, 100); ok {
+	if _, ok := new(Server).candidatePageView(r, c, "GRANT", 2, 100); ok {
 		t.Fatal("foreign recipient project accepted")
 	}
 	c = ic
@@ -243,7 +243,7 @@ func TestIntegrationCandidateDependentRowsKeepSelectedPins(t *testing.T) {
 	capability.InputFields = []*cp.IntegrationConfigurationField{{Key: "limit", ValueType: "INTEGER", HasMinimum: true, Minimum: 0}}
 	scope := map[string]string{"owner": "example", "repository": "operations"}
 	v := &cp.ListIntegrationGrantCapabilityCandidatesResponse{Context: c, Pins: fixtureCandidatePins(c), ContextDigest: strings.Repeat("a", 64), Total: 1, Items: []*cp.IntegrationGrantCapabilityCandidate{{Capability: capability, Grantable: true, Reason: cp.IntegrationCandidateReason_INTEGRATION_CANDIDATE_REASON_READY, CurrentGrantRef: "igr_fixture01", CurrentGrantVersion: 3, Pins: fixtureCandidatePins(c), ResourceScope: scope}}}
-	result, ok := candidatePageView(v, c, "GRANT", 3, 100)
+	result, ok := new(Server).candidatePageView(v, c, "GRANT", 3, 100)
 	if !ok {
 		t.Fatal("valid capability rejected")
 	}
@@ -258,23 +258,64 @@ func TestIntegrationCandidateDependentRowsKeepSelectedPins(t *testing.T) {
 	}
 	v.Items[0].Grantable = false
 	v.Items[0].Reason = cp.IntegrationCandidateReason_INTEGRATION_CANDIDATE_REASON_RECIPIENT_UNAVAILABLE
-	if _, ok := candidatePageView(v, c, "GRANT", 3, 100); ok {
+	if _, ok := new(Server).candidatePageView(v, c, "GRANT", 3, 100); ok {
 		t.Fatal("resource scope accepted for a denied candidate")
 	}
 	v.Items[0].ResourceScope = nil
-	if result, ok := candidatePageView(v, c, "GRANT", 3, 100); !ok || result["items"].([]any)[0].(map[string]any)["resourceScope"] != nil {
+	if result, ok := new(Server).candidatePageView(v, c, "GRANT", 3, 100); !ok || result["items"].([]any)[0].(map[string]any)["resourceScope"] != nil {
 		t.Fatal("denied candidate must omit scope")
 	}
 	v.Items[0].Grantable = true
 	v.Items[0].Reason = cp.IntegrationCandidateReason_INTEGRATION_CANDIDATE_REASON_READY
 	v.Items[0].ResourceScope = scope
 	v.Items[0].CurrentGrantVersion = 0
-	if _, ok := candidatePageView(v, c, "GRANT", 3, 100); ok {
+	if _, ok := new(Server).candidatePageView(v, c, "GRANT", 3, 100); ok {
 		t.Fatal("unversioned current grant accepted")
 	}
 	v.Items[0].CurrentGrantVersion = 3
 	capability.ApprovalPolicy = 0
-	if _, ok := candidatePageView(v, c, "GRANT", 3, 100); ok {
+	if _, ok := new(Server).candidatePageView(v, c, "GRANT", 3, 100); ok {
 		t.Fatal("unspecified approval policy accepted")
+	}
+}
+
+// TestIntegrationCandidateBrokerDelivery checks both list purposes against the exact
+// broker definitions. A mixed page must never expose an inconsistent credential hint.
+// TestIntegrationCandidateBrokerDelivery проверяет обе цели чтения для точных пакетов
+// брокера. В смешанной выдаче недопустима противоречивая подсказка о реквизитах.
+func TestIntegrationCandidateBrokerDelivery(t *testing.T) {
+	for _, definition := range []string{"ssh-managed", "ssh-execute", "kubernetes-managed", "github"} {
+		for _, purpose := range []string{"GRANT", "USE"} {
+			t.Run(definition+"/"+purpose, func(t *testing.T) {
+				v := fixtureConnectionCandidatePage()
+				i := v.Items[0]
+				i.DefinitionKey = definition
+				if purpose == "USE" {
+					v.Context = &cp.IntegrationGrantCandidateContext{ProjectRef: "prj_fixture01", RecipientKind: cp.IntegrationGrantRecipientKind_INTEGRATION_GRANT_RECIPIENT_KIND_AGENT, RecipientRef: "agt_fixture01", CapabilityKey: "ssh.target.inspect"}
+					v.Pins = fixtureCandidatePins(v.Context)
+					ic := proto.Clone(v.Context).(*cp.IntegrationGrantCandidateContext)
+					ic.ConnectionRef = i.ConnectionRef
+					i.Pins = fixtureCandidatePins(ic)
+					i.Grantable = false
+					i.Usable = true
+				}
+				for _, kind := range []string{"BROKER_IDENTITY", "TOKEN", "PASSWORD", "", "UNKNOWN"} {
+					i.CredentialKind = kind
+					out, ok := new(Server).candidatePageView(v, v.Context, purpose, 0, 100)
+					want := kind != "UNKNOWN" && (definition != "github") == (kind == "BROKER_IDENTITY")
+					if ok != want {
+						t.Errorf("credential kind %q: accepted %t, want %t", kind, ok, want)
+						continue
+					}
+					if !ok {
+						continue
+					}
+					item := out["items"].([]any)[0].(map[string]any)
+					if kind != "" && item["credentialKind"] != kind || item["grantable"] != i.Grantable || item["usable"] != i.Usable {
+						t.Fatal("candidate metadata mismatch")
+					}
+				}
+			})
+		}
 	}
 }

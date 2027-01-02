@@ -132,3 +132,45 @@ it("предупреждает о недостающем праве этапа �
   props.requiredCapabilities.push("platform.artifact.manage");
   expect(await render()).not.toContain("Этап требует файл");
 });
+
+it.each(["ru", "en"] as const)(
+  "сохраняет прежний предмет и исключает слияние из нового выбора (%s)",
+  async (locale) => {
+    const previous = i18n.global.locale.value;
+    i18n.global.locale.value = locale;
+    const props = {
+      stepKey: "review",
+      dependencies: ["code", "merge"],
+      requirements: [{ key: "decision", kind: "QA", subjectStepKey: "merge" }],
+      predecessors: [
+        { key: "code", name: "Code" },
+        { key: "merge", name: "Merge" },
+      ],
+      reviewSubjects: new Set(["code"]),
+      disabled: false,
+    };
+    const render = () => renderToString(createSSRApp(Editor, props).use(i18n));
+    try {
+      const original = structuredClone(props);
+      const html = await render();
+      expect(html).toContain('<option disabled value="merge"');
+      expect(html).toContain(
+        locale === "ru" ? "одним исходным PR" : "single original PR",
+      );
+      expect(html).not.toContain("workflowResults.");
+      expect(props).toEqual(original);
+      props.requirements = [
+        { key: "decision", kind: "REVIEW", subjectStepKey: "code" },
+      ];
+      const corrected = await render();
+      const subject = corrected.match(
+        /<select[^>]*-subject"[^>]*>[\s\S]*?<\/select>/u,
+      )?.[0];
+      expect(subject).toContain('value="code"');
+      expect(subject).not.toContain('value="merge"');
+      expect(corrected).toContain('value="merge"');
+    } finally {
+      i18n.global.locale.value = previous;
+    }
+  },
+);

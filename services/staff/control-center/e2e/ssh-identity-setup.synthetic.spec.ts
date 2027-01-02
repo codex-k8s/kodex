@@ -20,7 +20,7 @@ const connection: PersonalIntegrationConnection = {
   credentialDelivery: { kind: "BROKER_IDENTITY", brokerPurpose: "SSH_TARGET" },
 };
 const view: SshIdentitySetup = {
-  ref: "ssu_12345678901234567890123456789012",
+  ref: "ssu_aB-_12345678901234567890",
   connectionRef: connection.connectionRef,
   connectionVersion: 7,
   identityRef: "bki_fixture_123",
@@ -211,6 +211,15 @@ for (const width of [1440, 390]) {
     const input = page.getByRole("textbox", { name: /Закрытый SSH-ключ/ });
     await expect(input).toHaveJSProperty("tagName", "TEXTAREA");
     await input.fill(material);
+    expect(
+      await input.evaluate((field) => {
+        const style = getComputedStyle(field);
+        return (
+          style.getPropertyValue("-webkit-text-security") === "disc" ||
+          style.color === "rgba(0, 0, 0, 0)"
+        );
+      }),
+    ).toBe(true);
     await page
       .getByRole("button", { name: "Передать ключ", exact: true })
       .click();
@@ -238,6 +247,38 @@ for (const width of [1440, 390]) {
     ).toBe(true);
   });
 }
+
+test("SSH identity: отмена выбора файла и подтверждение передачи оригинала", async ({
+  page,
+}) => {
+  const f = await fixture(page, "success");
+  const region = page.getByRole("region", { name: "SSH-ключ", exact: true });
+  async function selectFile() {
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      region.getByRole("button", { name: "Выбрать файл" }).click(),
+    ]);
+    await chooser.setFiles(file);
+  }
+  const file = {
+    name: "synthetic-identity",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.from(material),
+  };
+  await selectFile();
+  await expect(region.getByRole("textbox")).toHaveCount(0);
+  await region.getByRole("button", { name: "Убрать файл" }).click();
+  await expect(region.getByRole("textbox")).toHaveValue("");
+  const submit = region.getByRole("button", { name: "Передать ключ" });
+  await expect(submit).toBeDisabled();
+  await selectFile();
+  expect(f.calls).toEqual([]);
+  await submit.click();
+  await expect(region.getByRole("status")).toContainText("Ключ привязан.");
+  expect(f.calls).toEqual(["BEGIN", "UPLOAD", "READ"]);
+  expect(f.failures).toEqual([]);
+  await expect(region.getByRole("textbox")).toHaveValue("");
+});
 
 test("SSH identity: потеря upload ACK разрешает только явный Observe, без второй записи", async ({
   page,

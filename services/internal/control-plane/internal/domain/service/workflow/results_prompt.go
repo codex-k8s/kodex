@@ -72,7 +72,9 @@ func ResultDeclarationPromptForProfile(requirements []entity.WorkflowResultRequi
 	}
 	contract := map[string]any{
 		"profile": profile, "format": "application/json", "additionalProperties": false,
-		"CAPTURED_ARTIFACT": map[string]string{"catalog": "RUN_RESULT", "artifactRef": "string", "revision": "integer", "digest": "sha256:[0-9a-f]{64}"},
+		"sourceLookup":      map[string]any{"catalog": "RUN_RESULT", "readOnly": true},
+		"finalResponse":     map[string]any{"schema": declaration.Schema, "type": "object", "count": 1},
+		"CAPTURED_ARTIFACT": map[string]string{"kind": "CAPTURED_ARTIFACT", "artifactRef": "string", "revision": "integer", "digest": "sha256:[0-9a-f]{64}"},
 	}
 	if profile == GitHubPDLCV1 {
 		contract["REPOSITORY_FILE"] = map[string]string{"headReceiptRef": "github.pull_request.read", "contentReceiptRef": "github.repository.content.read", "contentHash": "source_digest"}

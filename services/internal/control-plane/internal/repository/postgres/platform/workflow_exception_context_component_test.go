@@ -10,6 +10,7 @@ import (
 	"io"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +31,7 @@ import (
 // TestWorkflowExceptionContextComponent передаёт менеджеру настоящее решение и два exact файла,
 // не создавая Gate, episode, grant, capture либо journal через SQL.
 func TestWorkflowExceptionContextComponent(t *testing.T) {
-	for _, mode := range []string{"owner-cancel", "history-before-manager-claim", "invalid-manager-complete", "owner-revoke", "owner-expired-lease"} {
+	for _, mode := range []string{"file-permissions", "owner-cancel", "history-before-manager-claim", "invalid-manager-complete", "owner-revoke", "owner-delete", "owner-expired-lease"} {
 		t.Run(mode, func(t *testing.T) { testWorkflowExceptionContext(t, mode) })
 	}
 }
@@ -59,6 +60,10 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 		{Key: "analysis", Position: 1, Name: "Анализ", AgentRef: producer.Ref, Instructions: "Создать a.md.", TimeoutSeconds: 90, RequiredCapabilityKeys: []string{runtimecontract.ArtifactCapability}, ResultRequirements: []entity.WorkflowResultRequirement{{Key: "report", Kind: "ARTIFACT", FileName: "a.md", MediaType: "text/markdown"}}},
 		{Key: "review", Position: 2, Name: "Проверка", AgentRef: producer.Ref, DependsOn: []string{"analysis"}, Instructions: "Создать b.md.", TimeoutSeconds: 90, RequiredCapabilityKeys: []string{runtimecontract.ArtifactCapability}, HumanGateAfter: true, GateDecisions: []string{"APPROVE", "REQUEST_CHANGES", "REJECT", "CANCEL"}, ResultRequirements: []entity.WorkflowResultRequirement{{Key: "report", Kind: "ARTIFACT", FileName: "b.md", MediaType: "text/markdown"}}},
 	}}
+	if mode == "file-permissions" {
+		f.checkFilePublication(draft, producer)
+		return
+	}
 	workflow := f.execute(command.CreateWorkflow, "context-create", nil, command.WorkflowInput{ProjectRef: project.Ref, Name: draft.Name, Purpose: draft.Purpose, CoordinatorAgentRef: manager.Ref, Draft: &draft}).Workflow
 	workflow = f.execute(command.ValidateWorkflow, "context-validate", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref}).Workflow
 	workflow = f.execute(command.PublishWorkflow, "context-publish", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref}).Workflow
@@ -118,6 +123,27 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 		}
 		workflowExceptionAdvanceRevision(t, f, entity.ExecutionFileDescriptor{ArtifactRef: files[0].Ref, Revision: files[0].Revision})
 	}
+	// Freeze only the two workflow results even when similarly named files already exist.
+	// Каталог должен включать только два результата процесса даже при совпадении имён.
+	var outsiders []entity.Artifact
+	if mode == "owner-delete" {
+		other := f.execute(command.CreateProject, "context-other", nil, command.ProjectInput{Name: "Другой проект", Language: "ru"}).Project
+		for _, sample := range []struct {
+			projectRef, verdict string
+		}{{other.Ref, "CLEAN"}, {project.Ref, "QUARANTINED"}} {
+			if err := repository.ConfigureArtifactScanner(componentArtifactScanner{infected: sample.verdict == "QUARANTINED"}); err != nil {
+				t.Fatal("configure context scanner")
+			}
+			file, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: "context-other-" + sample.verdict}, port.ArtifactUpload{
+				ProjectRef: sample.projectRef, FileName: "b.md", MediaType: "text/markdown", SizeBytes: 5, Reader: strings.NewReader("other"),
+			})
+			if err != nil || file.ScanState != sample.verdict {
+				t.Fatal("context exclusion fixture has unexpected admission", completionOutcomeClass(err))
+			}
+			outsiders = append(outsiders, file)
+		}
+		configureComponentArtifactScanner(t, repository)
+	}
 	var sourceGate entity.OwnerGate
 	const comment = "Исправить AR01 и SEC01.\nСохранить смысл: «точные данные», без повторного UNKNOWN."
 	if mode != "invalid-manager-complete" {
@@ -168,12 +194,29 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 	if _, err := service.GetExecutionFileManifest(ctx, manifestActor, projectFiles, query.Page{Size: 100}); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatal("exception manager acquired undeclared project file access", completionOutcomeClass(err))
 	}
+	activity := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{
+		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation",
+		CallerWorkload: "runtime-controller", Operation: "platform.runtime.tool-call.record",
+	}, "runtime-controller")
+	f.exceptionFileTool(activity, projectFiles, "project", runtimecontract.FileToolManifest, errs.ErrForbidden)
+	otherCatalog := execution
+	otherCatalog.CatalogRef = "vfc_unrelatedcatalog"
+	f.exceptionFileTool(activity, otherCatalog, "unrelated", runtimecontract.FileToolSearch, errs.ErrForbidden)
+	finishManifest := f.exceptionFileTool(activity, execution, "manifest", runtimecontract.FileToolManifest, nil)
 	page, err := service.GetExecutionFileManifest(ctx, manifestActor, execution, query.Page{Size: 100})
 	if err != nil || page.Total != 2 || len(page.Items) != 2 || page.Next != "" {
 		t.Fatalf("manager catalog does not contain exactly source and dependency files: outcome=%s total=%d items=%d next=%t", completionOutcomeClass(err), page.Total, len(page.Items), page.Next != "")
 	}
+	finishManifest()
+	finishSearch := f.exceptionFileTool(activity, execution, "search", runtimecontract.FileToolSearch, nil)
+	found, err := service.SearchExecutionFiles(ctx, runtimeFilesTestPrincipal(t, ctx, repository, "search"), execution, "b.md", query.Page{Size: 20})
+	if err != nil || len(found.Items) != 1 || found.Items[0].Name != "b.md" || found.Items[0].Revision != 1 {
+		t.Fatal("exception discovery did not return the exact submitted file", completionOutcomeClass(err))
+	}
+	finishSearch()
+	reader := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.artifact.read"}, "runtime-controller")
 	metadataActor := runtimeFilesTestPrincipal(t, ctx, repository, "metadata")
-	for _, file := range page.Items {
+	for index, file := range page.Items {
 		if file.Name != "a.md" && file.Name != "b.md" {
 			t.Fatal("manager received an unrelated file")
 		}
@@ -190,7 +233,7 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 		if err != nil || preview.Truncated || preview.Text != string(expected) {
 			t.Fatal("manager exact preview bytes changed", completionOutcomeClass(err))
 		}
-		reader := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.artifact.read"}, "runtime-controller")
+		finishRead := f.exceptionFileTool(activity, execution, "read"+strconv.Itoa(index), runtimecontract.FileToolRead, nil)
 		download, err := service.ReadExecutionArtifact(ctx, reader, execution.LeaseRef, execution.Fence, execution.Generation, file.ArtifactRef)
 		if err != nil {
 			t.Fatal("manager source bytes denied", completionOutcomeClass(err))
@@ -200,6 +243,7 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 		if readErr != nil || closeErr != nil || !bytes.Equal(body, expected) {
 			t.Fatal("manager source bytes changed")
 		}
+		finishRead()
 		forged := exact
 		forged.Revision++
 		if _, err := service.GetExecutionFileMetadata(ctx, metadataActor, execution, forged); !errors.Is(err, errs.ErrNotFound) {
@@ -213,23 +257,44 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 			}
 		}
 	}
-	if mode == "owner-revoke" {
-		f.execute(command.RevokeAccessBinding, "context-revoke", &fileBinding.Version, command.AccessBindingInput{BindingRef: fileBinding.Ref})
-		visible, err := service.GetExecutionFileManifest(ctx, manifestActor, execution, query.Page{Size: 100})
-		if err != nil || visible.Total != 0 || len(visible.Items) != 0 || visible.Catalog.Digest != page.Catalog.Digest {
-			t.Fatal("fresh source ACL did not close frozen manager entries", completionOutcomeClass(err))
+	for _, outside := range outsiders {
+		if _, err := service.ReadExecutionArtifact(ctx, reader, execution.LeaseRef, execution.Fence, execution.Generation, outside.Ref); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatal("manager opened an unrelated or quarantined file", completionOutcomeClass(err))
 		}
-		for _, file := range page.Items {
+	}
+	if mode == "owner-revoke" || mode == "owner-delete" {
+		denied := page.Items
+		if mode == "owner-revoke" {
+			f.execute(command.RevokeAccessBinding, "context-revoke", &fileBinding.Version, command.AccessBindingInput{BindingRef: fileBinding.Ref})
+		} else {
+			denied = page.Items[:1]
+			file := denied[0]
+			impact, err := service.GetArtifactImpact(ctx, owner, file.ArtifactRef, "DELETE")
+			if err != nil || !impact.Permitted || impact.ActiveRuntimeCount == 0 {
+				t.Fatal("live manager is missing from file deletion impact", completionOutcomeClass(err))
+			}
+			f.execute(command.DeleteArtifact, "context-delete", &file.Version, command.ArtifactLifecycleInput{ArtifactRef: file.ArtifactRef, ImpactDigest: impact.Digest})
+			remaining, err := service.SearchExecutionFiles(ctx, runtimeFilesTestPrincipal(t, ctx, repository, "search"), execution, file.Name, query.Page{Size: 20})
+			if err != nil || remaining.Total != 0 || len(remaining.Items) != 0 {
+				t.Fatal("deleted context file remained searchable", completionOutcomeClass(err))
+			}
+		}
+		visible, err := service.GetExecutionFileManifest(ctx, manifestActor, execution, query.Page{Size: 100})
+		expected := page.Items[len(denied):]
+		if err != nil || visible.Total != int64(len(expected)) || visible.Catalog.Digest != page.Catalog.Digest ||
+			!slices.EqualFunc(visible.Items, expected, func(a, b entity.ExecutionFileDescriptor) bool { return a.EntryRef == b.EntryRef }) {
+			t.Fatal("manager manifest did not reflect current file eligibility", completionOutcomeClass(err))
+		}
+		for _, file := range denied {
 			exact := query.ExecutionFileRef{EntryRef: file.EntryRef, ArtifactRef: file.ArtifactRef, Revision: file.Revision, Digest: file.Digest}
 			if _, err := service.GetExecutionFileMetadata(ctx, metadataActor, execution, exact); !errors.Is(err, errs.ErrNotFound) {
-				t.Fatal("revoked exact file metadata remained readable", completionOutcomeClass(err))
+				t.Fatal("ineligible exact file metadata remained readable", completionOutcomeClass(err))
 			}
 			if _, err := service.PreviewExecutionFile(ctx, runtimeFilesTestPrincipal(t, ctx, repository, "preview"), execution, exact, 16384); !errors.Is(err, errs.ErrNotFound) {
-				t.Fatal("revoked exact file preview remained readable", completionOutcomeClass(err))
+				t.Fatal("ineligible exact file preview remained readable", completionOutcomeClass(err))
 			}
-			reader := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.artifact.read"}, "runtime-controller")
 			if _, err := service.ReadExecutionArtifact(ctx, reader, execution.LeaseRef, execution.Fence, execution.Generation, file.ArtifactRef); !errors.Is(err, errs.ErrNotFound) {
-				t.Fatal("revoked exact file bytes remained readable", completionOutcomeClass(err))
+				t.Fatal("ineligible exact file bytes remained readable", completionOutcomeClass(err))
 			}
 		}
 	} else if mode == "owner-expired-lease" {
@@ -245,6 +310,7 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 		if _, err := service.GetExecutionFileManifest(ctx, manifestActor, execution, query.Page{Size: 100}); !errors.Is(err, errs.ErrNotFound) {
 			t.Fatal("expired manager lease retained file access", completionOutcomeClass(err))
 		}
+		f.exceptionFileTool(activity, execution, "expired", runtimecontract.FileToolManifest, errs.ErrForbidden)
 		if pending := f.claims("context-reclaim-before-native-stop"); len(pending) != 0 {
 			t.Fatal("expired manager was replaced before native writer reconciliation")
 		}
@@ -266,6 +332,7 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 		lease, execution = fresh[0], freshCatalog
 	} else if mode == "invalid-manager-complete" {
 		f.complete("context-manager-finished", lease, "", false)
+		f.exceptionFileTool(activity, execution, "complete", runtimecontract.FileToolManifest, errs.ErrForbidden)
 		if _, err := service.GetExecutionFileManifest(ctx, manifestActor, execution, query.Page{Size: 100}); !errors.Is(err, errs.ErrNotFound) {
 			t.Fatal("completed manager retained file access", completionOutcomeClass(err))
 		}
@@ -275,6 +342,7 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 		t.Fatal("read context root for cancellation")
 	}
 	f.execute(command.CancelRun, "context-cancel", &current.Version, command.RunCommandInput{RunRef: root.Ref})
+	f.exceptionFileTool(activity, execution, "cancel", runtimecontract.FileToolManifest, errs.ErrForbidden)
 	if _, err := service.GetExecutionFileManifest(ctx, manifestActor, execution, query.Page{Size: 100}); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatal("cancelled manager retained file access", completionOutcomeClass(err))
 	}
@@ -372,4 +440,80 @@ func workflowExceptionAdvanceRevision(t *testing.T, f *workflowRecoveryRegressio
 		t.Fatal("native revision apply did not produce one distinct receipt")
 	}
 	f.complete("context-revision-finished", lease, "", false)
+}
+
+// exceptionFileTool requires the same admission as a callback before it may read a file.
+// Its completion records the final projection for the same lease and immutable catalog.
+// exceptionFileTool проверяет допуск вызова до чтения файла так же, как обработчик раннера.
+// Возвращённая функция регистрирует завершение для той же аренды и неизменяемого каталога.
+func (f *workflowRecoveryRegression) exceptionFileTool(activity value.Principal, execution query.ExecutionFileContext, label, tool string, denied error) func() {
+	f.t.Helper()
+	input := command.RunToolCallInput{
+		LeaseRef: execution.LeaseRef, Fence: execution.Fence, Generation: execution.Generation,
+		CallRef: "tcl_exception" + label, Tool: tool, GrantRef: execution.CatalogRef,
+		SafeParameters: map[string]any{"purpose": execution.Purpose}, State: "RUNNING", Revision: 1,
+	}
+	record := func() {
+		f.t.Helper()
+		result, err := f.service.Execute(f.ctx, command.Command{
+			Kind: command.RecordRunToolCall, Principal: activity, Payload: input,
+			Mutation: value.Mutation{IdempotencyKey: "exception-file-" + label + "-" + input.State},
+		})
+		if denied != nil {
+			if !errors.Is(err, denied) {
+				f.t.Fatalf("unexpected exception file admission for %s: %s", label, completionOutcomeClass(err))
+			}
+			return
+		}
+		if err != nil || result.Event == nil || result.Event.ToolCall == nil || result.Event.ToolCall.GrantRef != input.GrantRef ||
+			result.Event.ToolCall.State != input.State || result.Event.ToolCall.Tool != tool {
+			f.t.Fatalf("exception file projection %s %s failed: %s", label, input.State, completionOutcomeClass(err))
+		}
+	}
+	record()
+	return func() {
+		f.t.Helper()
+		input.State, input.Revision, input.DurationMS, input.SafeResult = "SUCCEEDED", 2, 1, tool+":completed"
+		record()
+	}
+}
+
+// checkFilePublication verifies that a saved artifact requirement cannot be approved without
+// a step-level capability and that a grant revoked after validation stops publication.
+// checkFilePublication проверяет отказ при отсутствии явного разрешения этапа на выдачу файла
+// и невозможность публикации после отзыва права сотрудника между проверкой и публикацией.
+func (f *workflowRecoveryRegression) checkFilePublication(draft entity.WorkflowVersion, producer entity.Agent) {
+	f.t.Helper()
+	draft.Steps[1].RequiredCapabilityKeys = nil
+	workflow := f.execute(command.CreateWorkflow, "files-create", nil, command.WorkflowInput{
+		ProjectRef: f.projectRef, Name: draft.Name, Purpose: draft.Purpose, CoordinatorAgentRef: draft.CoordinatorAgentRef, Draft: &draft,
+	}).Workflow
+	input := command.WorkflowInput{Ref: workflow.Ref}
+	deny := func(kind command.Kind, key string) {
+		f.t.Helper()
+		_, err := f.service.Execute(f.ctx, command.Command{
+			Kind: kind, Principal: f.owner, Payload: input,
+			Mutation: value.Mutation{IdempotencyKey: key, ExpectedVersion: &workflow.Version},
+		})
+		if !errors.Is(err, errs.ErrInvalid) {
+			f.t.Fatalf("unexpected workflow publication outcome %s: %s", key, completionOutcomeClass(err))
+		}
+		saved, err := f.service.GetWorkflow(f.ctx, f.owner, workflow.Ref)
+		if err != nil || saved.Version != workflow.Version || saved.State != workflow.State || saved.Published != nil {
+			f.t.Fatal("rejected command changed workflow publication")
+		}
+	}
+	deny(command.ValidateWorkflow, "file-step-missing")
+	draft.Steps[1].RequiredCapabilityKeys = []string{runtimecontract.ArtifactCapability}
+	workflow = f.execute(command.UpdateWorkflow, "files-step-update", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref, Draft: &draft}).Workflow
+	workflow = f.execute(command.ValidateWorkflow, "files-validate", &workflow.Version, input).Workflow
+	binding := command.AgentBindingInput{AgentRef: producer.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: false}
+	revoked := f.execute(command.ChangeAgentCapability, "files-revoke", &producer.Version, binding).Agent
+	deny(command.PublishWorkflow, "file-agent-revoked")
+	binding.Enabled = true
+	f.execute(command.ChangeAgentCapability, "files-restore", &revoked.Version, binding)
+	published := f.execute(command.PublishWorkflow, "files-publish", &workflow.Version, input).Workflow
+	if published == nil || published.Published == nil || len(published.Published.Steps) != 2 {
+		f.t.Fatal("explicitly restored file producer could not publish the saved workflow")
+	}
 }

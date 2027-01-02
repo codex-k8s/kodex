@@ -184,6 +184,234 @@ afterEach(() => {
 });
 
 describe("BFF session lifecycle", () => {
+  test("подтверждённый канал обслуживания переживает всё окно повторов 502", async () => {
+    const session = useSessionStore();
+    const initial = metadata({
+      accessExpiresAt: new Date(Date.now() + 180_000).toISOString(),
+    });
+    api.getOwnerSession.mockResolvedValueOnce({ data: initial });
+    api.renewOwnerSession.mockRejectedValue({
+      status: 502,
+      kind: "unavailable",
+      retryable: true,
+    });
+    await session.probe();
+    const identity = session.connectionIdentity;
+    await session.setMaintenanceChannel(true);
+    await vi.advanceTimersByTimeAsync(100_000);
+    expect(api.renewOwnerSession).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("online"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("kodex:session-probe-requested"));
+    await session.refreshMetadata();
+    await session.renew();
+    expect(api.getOwnerSession).toHaveBeenCalledOnce();
+    expect(api.renewOwnerSession).not.toHaveBeenCalled();
+    expect(session.connectionIdentity).toBe(identity);
+    expect(session.phase).toBe("authenticated");
+    expect(api.getBootstrapState).toHaveBeenCalledOnce();
+  });
+
+  test("возврат сверяет текущие метаданные и возобновляет продление по сроку сервера", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    await session.setMaintenanceChannel(true);
+    await vi.advanceTimersByTimeAsync(15_000);
+    version = 2;
+    await session.setMaintenanceChannel(false);
+    expect(api.getOwnerSession).toHaveBeenCalledTimes(2);
+    expect(session.connectionIdentity).toBe(metadata().generation + ":2");
+    expect(api.renewOwnerSession).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+  });
+
+  test.each(["доступ", "сеанс"])(
+    "при истечении срока остаётся только панель восстановления — %s",
+    async (boundary) => {
+      const session = useSessionStore();
+      const expires = new Date(Date.now() + 20_000).toISOString();
+      api.getOwnerSession.mockResolvedValueOnce({
+        data: metadata(
+          boundary === "доступ"
+            ? { accessExpiresAt: expires }
+            : { expiresAt: expires },
+        ),
+      });
+      await session.probe();
+      const proof = "a".repeat(64);
+      rememberMaintenanceLink(proof);
+      preferMaintenanceService(proof);
+      await session.setMaintenanceChannel(true);
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(session.phase).toBe("authenticated");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(session.phase).toBe("maintenance");
+      expect(session.connectionIdentity).toBe("");
+      expect(session.authenticatedBootstrap).toBeUndefined();
+      expect(prefersMaintenanceService()).toBe(true);
+      expect(api.renewOwnerSession).not.toHaveBeenCalled();
+      await session.probe("maintenance");
+      expect(session.phase).toBe("authenticated");
+      expect(api.getOwnerSession).toHaveBeenCalledTimes(2);
+      expect(api.getBootstrapState).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+    },
+  );
+
+  test.each(["чтение", "продление"])(
+    "поздний 502 не срывает повторную передачу панели — %s",
+    async (operation) => {
+      const session = useSessionStore();
+      await session.probe();
+      let fail!: (error: unknown) => void;
+      const pending = new Promise((_, reject) => {
+        fail = reject;
+      });
+      if (operation === "чтение") {
+        api.getOwnerSession.mockReturnValueOnce(pending);
+        void session.refreshMetadata();
+      } else {
+        api.renewOwnerSession.mockReturnValueOnce(pending);
+        await vi.advanceTimersByTimeAsync(10_000);
+      }
+      await session.setMaintenanceChannel(true);
+      const back = session.setMaintenanceChannel(false);
+      await session.setMaintenanceChannel(true);
+      fail({ status: 502, kind: "unavailable", retryable: true });
+      await back;
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(session.phase).toBe("authenticated");
+      expect(api.getOwnerSession).toHaveBeenCalledTimes(
+        operation === "чтение" ? 2 : 1,
+      );
+      expect(api.renewOwnerSession.mock.calls).toHaveLength(
+        operation === "чтение" ? 0 : 1,
+      );
+      await session.setMaintenanceChannel(false);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(api.renewOwnerSession.mock.calls).toHaveLength(
+        operation === "чтение" ? 1 : 2,
+      );
+    },
+  );
+
+  test("поздний ответ продления не заменяет проверку основного сеанса", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    let finish!: (value: { data: OwnerSessionMetadata }) => void;
+    api.renewOwnerSession.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(10_000);
+    await session.setMaintenanceChannel(true);
+    const back = session.setMaintenanceChannel(false);
+    finish({ data: metadata({ version: 99 }) });
+    await back;
+    expect(api.getOwnerSession).toHaveBeenCalledTimes(2);
+    expect(session.connectionIdentity).toBe(metadata().generation + ":1");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.renewOwnerSession.mock.calls).toHaveLength(2);
+  });
+
+  test("пауза 429 на чтении сохраняется при смене канала без досрочного PUT", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    api.getOwnerSession.mockRejectedValueOnce({
+      status: 429,
+      kind: "unavailable",
+      retryable: true,
+      retryAfterSeconds: 12,
+    });
+    await session.refreshMetadata();
+    await session.setMaintenanceChannel(true);
+    await vi.advanceTimersByTimeAsync(11_000);
+    await session.setMaintenanceChannel(false);
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(api.getOwnerSession).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(api.getOwnerSession).toHaveBeenCalledTimes(3);
+    expect(api.renewOwnerSession.mock.calls).toHaveLength(0);
+  });
+
+  test("приостановка относится только к вкладке обслуживания", async () => {
+    const session = useSessionStore();
+    const otherPinia = createPinia();
+    try {
+      const other = useSessionStore(otherPinia);
+      await session.probe();
+      await other.probe();
+      await session.setMaintenanceChannel(true);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(api.renewOwnerSession.mock.calls).toHaveLength(1);
+      expect(session.connectionIdentity).toBe(metadata().generation + ":1");
+      expect(other.connectionIdentity).toBe(metadata().generation + ":2");
+      await session.setMaintenanceChannel(false);
+      expect(session.connectionIdentity).toBe(other.connectionIdentity);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(api.renewOwnerSession.mock.calls).toHaveLength(2);
+    } finally {
+      disposePinia(otherPinia);
+    }
+  });
+
+  test("кеш переходов не открывает старую оболочку и не продлевает вход", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    await session.setMaintenanceChannel(true);
+    for (const phase of ["pagehide", "pageshow"])
+      window.dispatchEvent(
+        Object.assign(new Event(phase), { persisted: true }),
+      );
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(session.phase).toBe("maintenance");
+    expect(session.connectionIdentity).toBe("");
+    expect(api.getOwnerSession).toHaveBeenCalledOnce();
+    expect(api.renewOwnerSession.mock.calls).toHaveLength(0);
+  });
+
+  test("смена поколения при возврате закрывает прежнюю сессию", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    await session.setMaintenanceChannel(true);
+    api.getOwnerSession.mockResolvedValueOnce({
+      data: metadata({ generation: "22222222-2222-4222-8222-222222222222" }),
+    });
+    await session.setMaintenanceChannel(false);
+    expect(session.phase).toBe("unauthenticated");
+    expect(session.connectionIdentity).toBe("");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(api.renewOwnerSession.mock.calls).toHaveLength(0);
+  });
+
+  test("передача на канал отменяет запланированный повтор, а отзыв удаляет отметку", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    const proof = "a".repeat(64);
+    rememberMaintenanceLink(proof);
+    preferMaintenanceService(proof);
+    api.renewOwnerSession.mockRejectedValueOnce({
+      status: 502,
+      kind: "unavailable",
+      retryable: true,
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await session.setMaintenanceChannel(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.renewOwnerSession.mock.calls).toHaveLength(1);
+    expect(session.phase).toBe("authenticated");
+    session.invalidate();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(prefersMaintenanceService()).toBe(false);
+    expect(session.phase).toBe("unauthenticated");
+    expect(api.getOwnerSession).toHaveBeenCalledOnce();
+  });
+
   test("при возврате на отдельный канал приложение ждёт проверенной пары ответов", async () => {
     const session = useSessionStore();
     const proof = "a".repeat(64);
@@ -1753,4 +1981,137 @@ describe("BFF session lifecycle", () => {
     expect(session.phase).toBe("unauthenticated");
     expect(session.connectionIdentity).toBe("");
   });
+});
+
+describe("проверка чтения без перехода на вход", () => {
+  const owner = {
+    organizationRef: "org_synthetic",
+    currentUser: { ref: "usr_owner" },
+    platformRole: "OWNER",
+    nextActions: [],
+  } as unknown as BootstrapState;
+  async function pause() {
+    const session = useSessionStore();
+    api.getBootstrapState.mockResolvedValue({ data: owner, etag: '"7"' });
+    await session.probe();
+    api.getOwnerSession.mockClear();
+    api.getBootstrapState.mockClear();
+    return {
+      session,
+      guard: session.captureOwnerRead(owner),
+      read: vi.fn().mockResolvedValue(true),
+    };
+  }
+  test.each(["без сверки", "отказ", "успех", "обслуживание"])(
+    "срок после отказа прокси на PUT продления — %s",
+    async (cause) => {
+      const { session, read } = await pause();
+      api.renewOwnerSession.mockRejectedValueOnce({
+        code: ingressProxyRecoveryCode,
+        kind: "unavailable",
+        retryable: false,
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(session.problem?.code).toBe(ingressProxyRecoveryCode);
+      const guard = session.captureOwnerRead(owner);
+      if (cause === "обслуживание") await session.setMaintenanceChannel(true);
+      if (cause === "успех" || cause === "отказ") {
+        read.mockResolvedValue(cause === "успех");
+        api.getOwnerSession.mockImplementation(() =>
+          Promise.resolve({
+            data: metadata({
+              renewAfter: new Date(Date.now() + 1_200_000).toISOString(),
+            }),
+          }),
+        );
+        expect(await guard.verify(new AbortController().signal, read)).toBe(
+          cause === "успех",
+        );
+      }
+      if (cause !== "обслуживание") {
+        await vi.advanceTimersByTimeAsync(guard.deadline - Date.now() - 1);
+        expect(session.phase).toBe("authenticated");
+      }
+      await vi.advanceTimersByTimeAsync(guard.deadline - Date.now());
+      expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+      expect(session.phase).toBe(
+        cause === "успех"
+          ? "authenticated"
+          : cause === "обслуживание"
+            ? "maintenance"
+            : "unauthenticated",
+      );
+    },
+  );
+  test("продление после отказа прокси возобновляется по последнему проверенному сроку", async () => {
+    const { session, read } = await pause();
+    api.renewOwnerSession.mockRejectedValueOnce({
+      code: ingressProxyRecoveryCode,
+      kind: "unavailable",
+      retryable: false,
+    });
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+    expect(session.problem?.code).toBe(ingressProxyRecoveryCode);
+    const guard = session.captureOwnerRead(owner);
+    expect(await guard.verify(new AbortController().signal, read)).toBe(true);
+    expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(api.renewOwnerSession).toHaveBeenCalledTimes(2);
+    expect(session.problem).toBeUndefined();
+    expect(session.phase).toBe("authenticated");
+  });
+  test("проверяет текущего владельца и ресурс между двумя GET без записи и смены фазы", async () => {
+    const { session, guard, read } = await pause();
+    expect(await guard.verify(new AbortController().signal, read)).toBe(true);
+    expect(session.phase).toBe("authenticated");
+    expect(read).toHaveBeenCalledOnce();
+    expect(api.getOwnerSession).toHaveBeenCalledTimes(2);
+    expect(api.getBootstrapState).toHaveBeenCalledOnce();
+    expect(api.getBootstrapState).toHaveBeenCalledWith(
+      expect.objectContaining({ cache: "no-store" }),
+    );
+    expect(api.renewOwnerSession).not.toHaveBeenCalled();
+    expect(api.beginOwnerAuthorization).not.toHaveBeenCalled();
+  });
+  test.each([
+    { currentUser: { ref: "usr_other" } },
+    { organizationRef: "org_other" },
+    { supportViewRef: "sup_other" },
+    { platformRole: "MEMBER" },
+    { nextActions: ["CREATE_PROJECT"] },
+  ])("закрывает прежний экран при смене прав %o", async (change) => {
+    const { session, guard, read } = await pause();
+    api.getBootstrapState.mockResolvedValueOnce({
+      data: { ...owner, ...change },
+      etag: '"7"',
+    });
+    expect(await guard.verify(new AbortController().signal, read)).toBe(false);
+    expect(read).not.toHaveBeenCalled();
+    expect(session.phase).toBe("unauthenticated");
+  });
+  test.each(["generation", "sessionRevision", "aborted", "expired"])(
+    "проверка после чтения решения исключает %s",
+    async (cause) => {
+      const { guard, read } = await pause();
+      const controller = new AbortController();
+      read.mockImplementationOnce(() => {
+        if (cause === "aborted") controller.abort();
+        else if (cause === "expired") vi.setSystemTime(guard.deadline);
+        else
+          api.getOwnerSession.mockResolvedValueOnce({
+            data: metadata(
+              cause === "sessionRevision"
+                ? { sessionRevision: 8 }
+                : { generation: "22222222-2222-4222-8222-222222222222" },
+            ),
+          });
+        return Promise.resolve(true);
+      });
+      expect(await guard.verify(controller.signal, read)).toBe(false);
+      expect(read).toHaveBeenCalledOnce();
+    },
+  );
 });

@@ -699,19 +699,34 @@ func (repository *Repository) ReportWarmRuntime(ctx context.Context, principal v
 	return assistant, nil
 }
 
-// ClaimDueSchedules uses database time in ReadCommitted to dead-letter expired work, reclaim
+// ClaimDueSchedules advances durable event work separately from calendar leases. The caller must
+// receive any committed calendar claim immediately, so only idle ticks process event work.
+// ClaimDueSchedules обрабатывает события отдельно от календарных аренд. Уже выданная календарная
+// аренда сразу возвращается исполнителю. События получают свободные такты планировщика.
+func (repository *Repository) ClaimDueSchedules(ctx context.Context, principal value.Principal, instance string, limit int32) ([]map[string]any, error) {
+	claims, err := repository.claimCalendarOccurrences(ctx, principal, instance, limit)
+	if err != nil || len(claims) > 0 {
+		return claims, err
+	}
+	if err = repository.advanceAutomation(ctx, principal, repository.dispatchAutomationResult); err != nil {
+		return nil, err
+	}
+	return claims, repository.advanceAutomation(ctx, principal, repository.launchAutomationAction)
+}
+
+// claimCalendarOccurrences uses database time in ReadCommitted to dead-letter expired work, reclaim
 // expired attempts first and then resolve due schedules with pinned revision/input/prompt/target
 // snapshots. It advances next-run time with OCC, records skipped occurrences without a claim and
 // persists fresh lease/fence/generation/attempt plus change events before commit. Caller supplies
 // a valid bounded limit; historical ignored reference-generation errors and error mappings are
 // preserved.
-// ClaimDueSchedules использует время БД в ReadCommitted для dead-letter, сначала перезахватывает
+// claimCalendarOccurrences использует время БД в ReadCommitted для dead-letter, сначала перезахватывает
 // истёкшие attempts, затем разрешает due schedules с pinned revision/input/prompt/target
 // snapshots. Продвигает next-run через OCC, записывает skipped occurrences без claim, сохраняет
 // свежие lease/fence/generation/attempt и change events до commit. Корректный ограниченный limit
 // передаёт вызывающий; прежние ignored reference-generation errors и отображения ошибок
 // сохраняются.
-func (repository *Repository) ClaimDueSchedules(ctx context.Context, principal value.Principal, instance string, limit int32) ([]map[string]any, error) {
+func (repository *Repository) claimCalendarOccurrences(ctx context.Context, principal value.Principal, instance string, limit int32) ([]map[string]any, error) {
 	scope, tx, err := repository.beginScopedTransaction(ctx, principal, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return nil, err
@@ -1020,6 +1035,7 @@ func (repository *Repository) changeOccurrence(ctx context.Context, tx pgx.Tx, s
 	if json.Unmarshal(scheduleInput, &schedule.Input) != nil || attachScheduleDisplay(&schedule) != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
+	schedule.Draft = nil
 	schedule.NextActions = scheduleActions(schedule, true)
 	currentTargetVersion, currentTargetDigest, err := repository.validateScheduleTarget(ctx, tx, scope.organizationID, projectID, entity.RunTarget{Type: targetType, Ref: targetRef})
 	if err != nil || currentTargetVersion != targetVersion || currentTargetDigest != targetDigest {
@@ -1583,7 +1599,7 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 		}
 	}
 	var workflowAdmission *workflowEffectAdmission
-	if risk == "WRITE" {
+	if risk == "WRITE" || risk == "SENSITIVE" && workflowGitWrite(capability.Operation) {
 		var rejoined map[string]any
 		workflowAdmission, rejoined, err = repository.admitWorkflowEffectTx(ctx, tx, scope, workflowRootID, input, definitionKey, capability.Operation, grantRef, grantVersion, definitionDigest, resourceScopeDigest, approvalPolicy, encodedScope, canonicalInput, semanticInput)
 		if err != nil {
@@ -1631,7 +1647,14 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 	intentDigestHex := hex.EncodeToString(intentDigest[:])
 	effectKey := "eff_" + intentDigestHex[:32]
 	if sshSnapshot != nil && capability.Operation == "ssh.compose.deploy" && workflowRootID == "" {
-		effectKey = "eff_" + sshcompose.Digest([]byte(strings.Join([]string{projectID, sshSnapshot.Target.Ref, sshSnapshot.MergedSHA, sshSnapshot.BundleSHA256}, "\x00")))[:32]
+		release := []string{projectID, sshSnapshot.Target.Ref, sshSnapshot.MergedSHA, sshSnapshot.BundleSHA256}
+		if sshSnapshot.Version == sshcompose.ApplicationProtocol {
+			if sshSnapshot.Application == nil || sshSnapshot.Application.Validate() != nil {
+				return nil, errs.ErrForbidden
+			}
+			release = append(release, sshSnapshot.Application.ManifestDigest, sshSnapshot.Application.AdmissionSHA256, sshSnapshot.Application.InputSHA256)
+		}
+		effectKey = "eff_" + sshcompose.Digest([]byte(strings.Join(release, "\x00")))[:32]
 	}
 	state := "READY"
 	if approvalPolicy == "HUMAN_EACH_EFFECT" && !(definition.Metadata.Key == integrationpackage.KubernetesDefinitionKey && definition.Spec.Adapter == "KUBERNETES") || mailboxGate {
@@ -1731,6 +1754,11 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 		return nil, serializableTransactionError(err, mapWriteError(err))
 	}
 	if resolvedRef == invocationRef {
+		if capability.Operation == "github.git.push" || capability.Operation == "gitlab.git.push" {
+			if err := bindGitPushTx(ctx, tx, scope, resolvedRef, runID, nodeID, projectID, grantRef, canonicalInput); err != nil {
+				return nil, err
+			}
+		}
 		if err := repository.requireArtifactScanner(ctx); err != nil {
 			return nil, err
 		}
@@ -1885,6 +1913,14 @@ func (repository *Repository) ClaimSSHComposeInvocations(ctx context.Context, pr
 // claimIntegrationInvocations keeps independent adapter lanes under the same owner lease protocol.
 // claimIntegrationInvocations сохраняет отдельные очереди adapters под единым owner lease protocol.
 func (repository *Repository) claimIntegrationInvocations(ctx context.Context, principal value.Principal, instance string, limit int32, sshLane bool) ([]map[string]any, error) {
+	return retrySerializableTransaction(ctx, func() ([]map[string]any, error) {
+		return repository.claimIntegrationInvocationsOnce(ctx, principal, instance, limit, sshLane)
+	})
+}
+
+// claimIntegrationInvocationsOnce returns only committed leases. Unknown commit status never marks an attempt for retry.
+// claimIntegrationInvocationsOnce выдаёт только подтверждённые аренды. Неопределённый исход фиксации не допускает повтор.
+func (repository *Repository) claimIntegrationInvocationsOnce(ctx context.Context, principal value.Principal, instance string, limit int32, sshLane bool) ([]map[string]any, error) {
 	scope, tx, route, err := repository.beginIntegrationClaimTransaction(ctx, principal)
 	if err != nil {
 		return nil, err
@@ -1894,8 +1930,11 @@ func (repository *Repository) claimIntegrationInvocations(ctx context.Context, p
 	if err != nil {
 		return nil, err
 	}
-	if tx.Commit(ctx) != nil {
-		return nil, errs.ErrUnavailable
+	if err := tx.Commit(ctx); err != nil {
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
+	}
+	if !sshLane && principal.CallerWorkload == "integration-gateway" && len(result) == 0 {
+		repository.sweepGitTransfers(ctx, scope)
 	}
 	return result, nil
 }
@@ -1907,7 +1946,7 @@ func (repository *Repository) claimIntegrationInvocations(ctx context.Context, p
 func (repository *Repository) claimOrdinaryIntegrationInvocationsTx(ctx context.Context, tx pgx.Tx, scope scope, principal value.Principal, instance string, limit int32, route string, sshLane bool) ([]map[string]any, error) {
 	var err error
 	if _, err := tx.Exec(ctx, queryWorkersClaimintegrationinvocationsExpireStaleInvocationLeases, scope.organizationID, principal.CallerWorkload); err != nil {
-		return nil, errs.ErrUnavailable
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	if err := repository.expireQueuedIntegrationApprovalsTx(ctx, tx, scope, principal.CallerWorkload, route, sshLane); err != nil {
 		return nil, err
@@ -1919,7 +1958,7 @@ func (repository *Repository) claimOrdinaryIntegrationInvocationsTx(ctx context.
 	}
 	var pending bool
 	if err := tx.QueryRow(ctx, queryIntegrationClaimPending, scope.organizationID).Scan(&pending); err != nil {
-		return nil, errs.ErrUnavailable
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	if !pending {
 		return []map[string]any{}, nil
@@ -1930,7 +1969,7 @@ func (repository *Repository) claimOrdinaryIntegrationInvocationsTx(ctx context.
 	}
 	rows, err := tx.Query(ctx, queryWorkersClaimintegrationinvocationsSelectIntegrationInvocationsOrganizationIdState, scope.organizationID, candidateLimit, principal.CallerWorkload, route, sshLane, "", false, false, false)
 	if err != nil {
-		return nil, errs.ErrUnavailable
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 
 	candidates := make([]integrationInvocationCandidate, 0, candidateLimit)
@@ -1938,13 +1977,13 @@ func (repository *Repository) claimOrdinaryIntegrationInvocationsTx(ctx context.
 		var item integrationInvocationCandidate
 		if err := scanIntegrationInvocationCandidate(rows, &item); err != nil {
 			rows.Close()
-			return nil, errs.ErrUnavailable
+			return nil, serializableTransactionError(err, errs.ErrUnavailable)
 		}
 		candidates = append(candidates, item)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, errs.ErrUnavailable
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	result := make([]map[string]any, 0, len(candidates))
 	for _, item := range candidates {
@@ -1952,7 +1991,7 @@ func (repository *Repository) claimOrdinaryIntegrationInvocationsTx(ctx context.
 		if sshLane {
 			candidateTx, err = tx.Begin(ctx)
 			if err != nil {
-				return nil, errs.ErrUnavailable
+				return nil, serializableTransactionError(err, errs.ErrUnavailable)
 			}
 		}
 		claim, claimErr := repository.claimIntegrationInvocationCandidateTx(ctx, candidateTx, scope, principal, instance, sshLane, item)
@@ -1973,7 +2012,7 @@ func (repository *Repository) claimOrdinaryIntegrationInvocationsTx(ctx context.
 				continue
 			}
 			if err := candidateTx.Commit(ctx); err != nil {
-				return nil, errs.ErrUnavailable
+				return nil, serializableTransactionError(err, errs.ErrUnavailable)
 			}
 		} else if claimErr != nil {
 			return nil, claimErr
@@ -2087,6 +2126,13 @@ func (repository *Repository) completeIntegrationInvocationTx(ctx context.Contex
 			return commandOutcome{}, err
 		}
 	}
+	// Use the same root-before-invocation order as cancellation for a direct approval.
+	// Для прямого согласования блокируем запуск до вызова, как при отмене.
+	if !bundle {
+		if _, _, lockErr := lockOrdinaryGateSource(ctx, tx, scope, "", "", payload.InvocationRef); lockErr != nil {
+			return commandOutcome{}, lockErr
+		}
+	}
 	personalPin, err := repository.lockPersonalInvocationCompletion(ctx, tx, scope, input.Principal.CallerWorkload, payload)
 	if err != nil {
 		return commandOutcome{}, err
@@ -2140,6 +2186,9 @@ func (repository *Repository) completeIntegrationInvocationTx(ctx context.Contex
 	}
 	var receiptID any
 	if payload.Success {
+		if err := bindGitFetchTx(ctx, tx, scope, projectID, payload); err != nil {
+			return commandOutcome{}, err
+		}
 		generatedReceiptRef, _ := newRef("erc")
 		var storedReceiptRef string
 		var storedReceiptID string

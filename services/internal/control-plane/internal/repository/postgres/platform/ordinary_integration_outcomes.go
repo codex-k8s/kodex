@@ -50,7 +50,7 @@ func ordinaryIntegrationDecisionPin(task string) (string, error) {
 			OutcomesCount       int                             `json:"outcomesCount"`
 			Outcome             integrationContinuationSnapshot `json:"outcome"`
 		}
-		if internalrpcauth.DecodeExactJSON([]byte(raw), &manifest) != nil || manifest.Schema != "kodex.integration-continuation-manifest.v1" || manifest.OutcomesCount != 1 || manifest.Outcome.InvocationRef != manifest.SourceInvocationRef || manifest.SizeBytes < 1 || manifest.SizeBytes > maximumWorkflowEvidenceSourceBytes {
+		if internalrpcauth.DecodeExactJSON([]byte(raw), &manifest) != nil || manifest.Schema != "kodex.integration-continuation-manifest.v1" || manifest.OutcomesCount < 1 || manifest.OutcomesCount > runtimecontract.MaximumNativeToolCalls || manifest.Outcome.InvocationRef != manifest.SourceInvocationRef || manifest.SizeBytes < 1 || manifest.SizeBytes > maximumWorkflowEvidenceSourceBytes {
 			return "", errs.ErrConflict
 		}
 		snapshot = manifest.Outcome
@@ -67,11 +67,17 @@ func integrationContinuationManifestTask(snapshot integrationContinuationSnapsho
 	if len(source) > maximumWorkflowEvidenceSourceBytes || snapshot.ResultSummary == "" {
 		return "", errs.ErrConflict
 	}
+	return ordinaryGateManifest(snapshot, workflowResultSHA(source), int64(len(source)), 1)
+}
+
+// ordinaryGateManifest identifies the first decision without embedding provider data.
+// ordinaryGateManifest указывает первое решение и не помещает в манифест данные провайдера.
+func ordinaryGateManifest(snapshot integrationContinuationSnapshot, digest string, size int64, count int) (string, error) {
 	inline := snapshot
 	inline.ResultSummary = ""
 	manifest := map[string]any{
 		"schema": "kodex.integration-continuation-manifest.v1", "sourceInvocationRef": snapshot.InvocationRef,
-		"sourceSHA256": workflowResultSHA(source), "sizeBytes": len(source), "outcomesCount": 1, "outcome": inline,
+		"sourceSHA256": digest, "sizeBytes": size, "outcomesCount": count, "outcome": inline,
 	}
 	task := "kodex.integration-continuation-manifest.v1\n\n" + string(asJSON(manifest))
 	if !runtimecontract.ValidAssistantTurnContent(task) {
@@ -85,7 +91,7 @@ func integrationContinuationManifestTask(snapshot integrationContinuationSnapsho
 func (repository *Repository) ordinaryIntegrationOutcomesTx(ctx context.Context, tx pgx.Tx, current scope, input query.ExecutionIntegrationOutcomes, fenceDigest string) (entity.ExecutionIntegrationOutcomes, error) {
 	empty := entity.ExecutionIntegrationOutcomes{}
 	var snapshot integrationContinuationSnapshot
-	var task, pinnedTask string
+	var task, pinnedTask, sourceNode string
 	err := tx.QueryRow(ctx, queryOrdinaryIntegrationTaskPin, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "lease_ref": input.LeaseRef,
 		"fence_digest": fenceDigest, "generation": input.Generation,
@@ -106,7 +112,7 @@ func (repository *Repository) ordinaryIntegrationOutcomesTx(ctx context.Context,
 			"generation": input.Generation, "source_invocation_ref": input.SourceInvocationRef, "decision_gate_ref": gateRef,
 		}).Scan(&snapshot.InvocationRef, &snapshot.State, &snapshot.ResultSummary, &snapshot.SafeErrorCode,
 			&snapshot.ReceiptRef, &snapshot.OwnerDecision.GateRef, &snapshot.OwnerDecision.GateVersion,
-			&snapshot.OwnerDecision.Decision, &snapshot.OwnerDecision.Comment, &task)
+			&snapshot.OwnerDecision.Decision, &snapshot.OwnerDecision.Comment, &task, &sourceNode)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return empty, errs.ErrNotFound
@@ -114,16 +120,38 @@ func (repository *Repository) ordinaryIntegrationOutcomesTx(ctx context.Context,
 	if err != nil {
 		return empty, assistantLockedReadError(err, errs.ErrUnavailable)
 	}
-	expectedTask, err := integrationContinuationTask(snapshot)
-	if err != nil || task != pinnedTask || expectedTask != task && !matchesHistoricalIntegrationTask(snapshot, task) {
-		return empty, errs.ErrConflict
-	}
-	source, err := json.Marshal(snapshot)
-	if err != nil || len(source) > maximumWorkflowEvidenceSourceBytes || workflowResultSHA(source) != input.SourceSHA256 {
+	if task != pinnedTask {
 		return empty, errs.ErrConflict
 	}
 	sink := newWorkflowEvidencePageSink(input.OffsetBytes, int(input.MaximumBytes))
-	if _, err := sink.Write(source); err != nil {
+	count := 1
+	expectedTask, err := integrationContinuationTask(snapshot)
+	if err != nil {
+		return empty, errs.ErrConflict
+	}
+	if expectedTask == task || matchesHistoricalIntegrationTask(snapshot, task) {
+		source, encodeErr := json.Marshal(snapshot)
+		if encodeErr != nil || len(source) > maximumWorkflowEvidenceSourceBytes {
+			return empty, errs.ErrConflict
+		}
+		if _, err := sink.Write(source); err != nil {
+			return empty, errs.ErrConflict
+		}
+	} else {
+		batch, readErr := ordinaryGateBatch(ctx, tx, current, sourceNode, sink)
+		if readErr != nil {
+			return empty, readErr
+		}
+		if batch.count < 2 || batch.first != snapshot {
+			return empty, errs.ErrConflict
+		}
+		expected, buildErr := batch.task(sink)
+		if buildErr != nil || expected != task {
+			return empty, errs.ErrConflict
+		}
+		count = batch.count
+	}
+	if sink.digest() != input.SourceSHA256 {
 		return empty, errs.ErrConflict
 	}
 	text, next, eof, err := sink.result()
@@ -131,7 +159,7 @@ func (repository *Repository) ordinaryIntegrationOutcomesTx(ctx context.Context,
 		return empty, err
 	}
 	return entity.ExecutionIntegrationOutcomes{SourceInvocationRef: input.SourceInvocationRef, SourceSHA256: sink.digest(),
-		SizeBytes: sink.size, OutcomesCount: 1, OffsetBytes: input.OffsetBytes, NextOffsetBytes: next,
+		SizeBytes: sink.size, OutcomesCount: int32(count), OffsetBytes: input.OffsetBytes, NextOffsetBytes: next,
 		EOF: eof, PageSHA256: workflowResultSHA([]byte(text)), Text: text}, nil
 }
 

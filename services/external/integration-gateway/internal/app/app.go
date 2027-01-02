@@ -20,6 +20,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	secretbrokerv1 "github.com/codex-k8s/kodex/libs/go/secretbrokerapi/gen/secretbroker/v1"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
+	"github.com/codex-k8s/kodex/libs/go/sshcompose"
 	"github.com/codex-k8s/kodex/services/external/integration-gateway/internal/integration"
 	businessmetrics "github.com/codex-k8s/kodex/services/external/integration-gateway/internal/observability/metrics"
 	"github.com/google/uuid"
@@ -44,6 +45,10 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	config, err := loadConfig()
 	if err != nil {
 		return err
+	}
+	composeAdmission, err := sshcompose.LocalAdmission(config.SSHComposeLocalTarget, config.SSHComposeLocalSHA256)
+	if err != nil || config.SSHComposeLocalTarget != "" && (config.RPCProfile != "") {
+		return sshcompose.ErrorInvalid
 	}
 	startup, cancelStartup := context.WithTimeout(lifecycle, config.StartupTimeout)
 	defer cancelStartup()
@@ -116,7 +121,7 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 			return err
 		}
 	}
-	sshWorker := &sshComposeWorker{control: control, broker: secretbrokerv1.NewRuntimeCredentialProjectionServiceClient(broker.SSHComposeCredentialConnection()), adapter: adapter, config: config}
+	sshWorker := &sshComposeWorker{admission: composeAdmission, control: control, broker: secretbrokerv1.NewRuntimeCredentialProjectionServiceClient(broker.SSHComposeCredentialConnection()), adapter: adapter, config: config}
 	technical, err := httpserver.New(httpserver.StandardProcessConfig(config.TechnicalListen), readiness, metrics.PrometheusHandler())
 	if err != nil {
 		return err
@@ -170,9 +175,10 @@ func runIntegrationLoop(control *controlplaneclient.Client, adapter *integration
 	return func(ctx context.Context) error {
 		idleBackoff := serviceruntime.NewIdleBackoff(config.PollInterval, 5*time.Second)
 		degraded := false
+		var personal personalProbeWorker
 		for {
 			cycle, cancel := context.WithTimeout(ctx, integrationCycleBudget(config))
-			processed, err := processIntegrationWork(cycle, control, adapter, metrics, logger, config, brokerConsumers, sshWorker)
+			processed, err := personal.processIntegrationWork(cycle, control, adapter, metrics, logger, config, brokerConsumers, sshWorker)
 			cancel()
 			workHealth.record(time.Now(), err)
 			if err != nil {
@@ -202,14 +208,14 @@ func runIntegrationLoop(control *controlplaneclient.Client, adapter *integration
 	}
 }
 
-// processIntegrationWork processes personal credential probes, shared connection tests, invocations, source reads and writebacks in that order, returning completed work even on a later error.
-// RU: processIntegrationWork последовательно обрабатывает личные проверки ключей, общие проверки подключений, вызовы, чтение источников и запись, сохраняя счётчик завершённого при последующей ошибке.
+// processIntegrationWork processes personal credential probes, shared connection tests, invocations, configuration work, bundle publications and workflow deliveries, returning completed work even on a later error.
+// RU: processIntegrationWork последовательно обрабатывает личные проверки ключей, общие проверки подключений, вызовы, конфигурацию, публикации и доставку результатов процессов, сохраняя счётчик завершённого при последующей ошибке.
 // Invocation mode selects read-only recovery or execution; insufficient remaining lease time prevents either provider call.
 // RU: Режим вызова выбирает read-only восстановление либо исполнение; нехватка остатка аренды запрещает оба обращения к провайдеру.
 // External-operation metrics are recorded before owner completion, and an unknown provider outcome remains explicit rather than retried here.
 // RU: Метрики внешней операции учитываются до owner completion; неопределённый результат сохраняется явно и здесь не повторяется.
-func processIntegrationWork(ctx context.Context, control *controlplaneclient.Client, adapter *integration.Adapter, metrics *businessmetrics.Metrics, logger *slog.Logger, config Config, brokerConsumers *brokerIdentityConsumers, sshWorkers ...*sshComposeWorker) (int, error) {
-	processed, err := processPersonalCredentialTests(ctx, control.PersonalCredentials, adapter, config, func(success bool) { metrics.Operation(true, success, false) }, brokerConsumers)
+func (worker *personalProbeWorker) processIntegrationWork(ctx context.Context, control *controlplaneclient.Client, adapter *integration.Adapter, metrics *businessmetrics.Metrics, logger *slog.Logger, config Config, brokerConsumers *brokerIdentityConsumers, sshWorkers ...*sshComposeWorker) (int, error) {
+	processed, err := worker.processPersonalCredentialTests(ctx, control.PersonalCredentials, adapter, config, func(success bool) { metrics.Operation(true, success, false) }, brokerConsumers)
 	if err != nil {
 		return processed, err
 	}
@@ -260,7 +266,7 @@ func processIntegrationWork(ctx context.Context, control *controlplaneclient.Cli
 		return processed, err
 	}
 	for _, claim := range invocations {
-		execution, err := executeInvocationClaim(ctx, control.PersonalCredentials, adapter, claim, config)
+		execution, err := executeInvocationClaim(ctx, control.PersonalCredentials, control.Runtime, adapter, claim, config)
 		if err != nil {
 			return processed, err
 		}
@@ -286,7 +292,14 @@ func processIntegrationWork(ctx context.Context, control *controlplaneclient.Cli
 		return processed, err
 	}
 	bundles, err := processRepositoryBundleWork(ctx, control.RepositoryBundles, adapter, metrics, config)
-	return processed + bundles, err
+	processed += bundles
+	if err != nil {
+		return processed, err
+	}
+	deliveries, err := processWorkflowDelivery(ctx, control.WorkflowDeliveries, config, adapter.SendWorkflowDelivery, func(success, unknown bool) {
+		metrics.Operation(false, success, unknown)
+	})
+	return processed + deliveries, err
 }
 
 // logInvocationOutcome records one closed failure class and an observed numeric HTTP status at the worker boundary.

@@ -111,6 +111,14 @@ const searchServicesPolicyRevision uint64 = 126
 // routeDecisionPolicyRevision связывает два решения пользователя с разными защищёнными RPC.
 const routeDecisionPolicyRevision uint64 = 127
 
+// nodeRetryPolicyRevision permits only the inspection and explicit retry of one coordinator node.
+// nodeRetryPolicyRevision разрешает проверку и явный повтор одного узла координатора.
+const nodeRetryPolicyRevision uint64 = 133
+
+// workflowPolicyRevision introduces owner-fenced delivery of terminal workflow results.
+// workflowPolicyRevision добавляет доставку результатов завершённых процессов с проверкой аренды владельцем.
+const workflowPolicyRevision uint64 = 132
+
 // roomsPolicyRevision registers project chats and support views.
 // roomsPolicyRevision регистрирует общие беседы и просмотр от имени участника.
 const roomsPolicyRevision uint64 = 131
@@ -206,15 +214,44 @@ func main() {
 	output := flag.String("output", "", "path to the resulting authority-policy.json")
 	oidcIssuer := flag.String("oidc-issuer", "", "exact OIDC issuer for this installation")
 	oidcAudience := flag.String("oidc-audience", "kodex-control-api", "exact Control Center OIDC audience")
-	policyRevision := flag.Uint64("policy-revision", roomsPolicyRevision, "version of the authority policy to generate")
+	policyRevision := flag.Uint64("policy-revision", nodeRetryPolicyRevision, "version of the authority policy to generate")
 	flag.Parse()
 	if *output == "" || *oidcIssuer == "" || *oidcAudience == "" {
 		fatal("output path, OIDC issuer and audience are required")
 	}
-	if *policyRevision < predecessorPolicyRevision || *policyRevision > roomsPolicyRevision {
+	if *policyRevision < predecessorPolicyRevision || *policyRevision > nodeRetryPolicyRevision {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
+	interactionOperations := controlplaneclient.InteractionGatewayOperations()
+	builderOperations := controlplaneclient.RoleImageBuilderOperations()
+	admissionOperations := controlplaneclient.ImageAdmissionOperations()
+	promotionOperations := controlplaneclient.ImagePromotionOperations()
+	runtimeOperations := controlplaneclient.RuntimeOperations()
+	integrationOperations := controlplaneclient.IntegrationGatewayOperations()
+	if *policyRevision < nodeRetryPolicyRevision {
+		delete(gatewayOperations, "platform.command.runs.node.retry")
+		delete(gatewayOperations, "platform.query.runs.node-retry.get")
+	}
+	if *policyRevision < workflowPolicyRevision {
+		for _, operations := range []map[string]string{gatewayOperations, interactionOperations} {
+			for operationID := range operations {
+				if strings.HasPrefix(operationID, "platform.command.automations.") || strings.HasPrefix(operationID, "platform.query.automations.") || strings.HasPrefix(operationID, "platform.interactions.automations.") {
+					delete(operations, operationID)
+				}
+			}
+		}
+		for _, operations := range []map[string]string{integrationOperations, runtimeOperations, builderOperations, admissionOperations, promotionOperations} {
+			for operationID := range operations {
+				if strings.HasPrefix(operationID, "platform.application-releases.") || strings.HasPrefix(operationID, "platform.workspace-git.") {
+					delete(operations, operationID)
+				}
+			}
+		}
+		delete(integrationOperations, "platform.workflow-deliveries.work.claim")
+		delete(integrationOperations, "platform.workflow-deliveries.work.begin")
+		delete(integrationOperations, "platform.workflow-deliveries.work.complete")
+	}
 	if *policyRevision < roomsPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.ListChatRoomsOperation)
 		delete(gatewayOperations, controlplaneclient.CreateChatRoomOperation)
@@ -253,7 +290,6 @@ func main() {
 	if *policyRevision < artifactScanningPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.SetArtifactScanningOperation)
 	}
-	runtimeOperations := controlplaneclient.RuntimeOperations()
 	if *policyRevision < runtimeWebReadPolicyRevision {
 		delete(runtimeOperations, controlplaneclient.AuthorizeRuntimeWebReadOperation)
 	}
@@ -327,14 +363,14 @@ func main() {
 		worker("automation-scheduler", "control-plane.automation", controlplaneclient.AutomationSchedulerOperations()),
 		worker("session-archive", "control-plane.session-archive", controlplaneclient.SessionArchiveOperations()),
 		worker("artifact-retention", "control-plane.artifact-retention", controlplaneclient.ArtifactRetentionCaptureOperations()),
-		worker("integration-gateway", "control-plane.integration-gateway", controlplaneclient.IntegrationGatewayOperations()),
-		worker("interaction-gateway", "control-plane.interaction-gateway", controlplaneclient.InteractionGatewayOperations()),
+		worker("integration-gateway", "control-plane.integration-gateway", integrationOperations),
+		worker("interaction-gateway", "control-plane.interaction-gateway", interactionOperations),
 		worker("email-bridge", "control-plane.email-bridge", controlplaneclient.EmailBridgeOperations()),
-		worker("role-image-builder", "control-plane.role-image-builder", controlplaneclient.RoleImageBuilderOperations()),
-		worker("image-admission", "control-plane.image-admission", controlplaneclient.ImageAdmissionOperations()),
+		worker("role-image-builder", "control-plane.role-image-builder", builderOperations),
+		worker("image-admission", "control-plane.image-admission", admissionOperations),
 		// Controller owner reads реализованы только в trusted-cluster. Запись
 		// signed producer без protected identity/key delivery не выдаёт права.
-		worker("image-promotion", "control-plane.image-promotion", controlplaneclient.ImagePromotionOperations()),
+		worker("image-promotion", "control-plane.image-promotion", promotionOperations),
 		worker("secret-broker", "control-plane.secret-broker", controlplaneclient.SecretBrokerOperations()),
 		managedKubernetesBrokerProfile(),
 		targetedWorker("integration-gateway", "secret-broker.managed-ssh", controlplaneclient.SSHIdentityBrokerOperations(), secretBrokerID, secretBrokerPeer, secretBrokerAudience, secretBrokerTLS),
@@ -436,7 +472,13 @@ func main() {
 	sort.Slice(value.Policy.OperationBindings, func(left, right int) bool {
 		return value.Policy.OperationBindings[left].OperationID < value.Policy.OperationBindings[right].OperationID
 	})
-	raw, err := json.MarshalIndent(value, "", "  ")
+	// Keep the published predecessors byte-exact. The current policy shares a ConfigMap with the target registry.
+	// Сохраняем точные байты предшественников. Текущая политика размещена в одной ConfigMap с реестром получателей.
+	encode := json.Marshal
+	if value.PolicyRevision < nodeRetryPolicyRevision {
+		encode = func(v any) ([]byte, error) { return json.MarshalIndent(v, "", "  ") }
+	}
+	raw, err := encode(value)
 	if err != nil {
 		fatal("encode policy: %v", err)
 	}
@@ -586,7 +628,21 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 	if operationID == "platform.command.provider-accounts.queued-work.cancel" || operationID == "platform.command.provider-accounts.concurrency.set" {
 		return requestProfile{Mode: mode, Resource: "REQUIRED", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
 	}
-	if strings.HasPrefix(operationID, "platform.repository-bundles.") || strings.HasPrefix(operationID, "platform.runtime-secret-drafts.") || strings.HasPrefix(operationID, "platform.configuration-sources.work.") || strings.HasPrefix(operationID, "platform.configuration-writebacks.work.") {
+	if strings.HasPrefix(operationID, "platform.application-releases.") || strings.HasPrefix(operationID, "platform.workspace-git.") {
+		idempotency := "FORBIDDEN"
+		switch operationID {
+		case "platform.workspace-git.fetch.stage", "platform.workspace-git.push.stage",
+			"platform.application-releases.source.register", "platform.application-releases.build.complete",
+			"platform.application-releases.admission.complete", "platform.application-releases.promotion.authorize",
+			"platform.application-releases.promotion.complete":
+			idempotency = "REQUIRED"
+		}
+		return requestProfile{Mode: mode, Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: idempotency}
+	}
+	if operationID == "platform.workflow-deliveries.work.complete" {
+		return requestProfile{Mode: mode, Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
+	}
+	if strings.HasPrefix(operationID, "platform.workflow-deliveries.work.") || strings.HasPrefix(operationID, "platform.repository-bundles.") || strings.HasPrefix(operationID, "platform.runtime-secret-drafts.") || strings.HasPrefix(operationID, "platform.configuration-sources.work.") || strings.HasPrefix(operationID, "platform.configuration-writebacks.work.") {
 		return requestProfile{Mode: mode, Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
 	}
 	if operationID == "platform.command.runtime-secret-drafts.save" || operationID == "platform.command.organization.runtime-secret-drafts.create" || operationID == "platform.command.organization.runtime-environment-drafts.create" {
@@ -659,6 +715,13 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 		return requestProfile{Mode: mode, Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "REQUIRED", Idempotency: "REQUIRED"}
 	case "platform.provider-credentials.device-authorize.get":
 		return requestProfile{Mode: mode, Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "REQUIRED", Idempotency: "FORBIDDEN"}
+	}
+	if strings.HasPrefix(operationID, "platform.command.automations.") {
+		byID := !strings.HasSuffix(operationID, ".create")
+		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: required(byID), Version: required(byID), Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
+	}
+	if strings.HasPrefix(operationID, "platform.query.automations.") || strings.HasPrefix(operationID, "platform.interactions.automations.") {
+		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: required(operationID == "platform.interactions.automations.receive")}
 	}
 	resource := operationID == "platform.command.role-image-impact-plans.prepare" || operationID == "platform.command.runtime-secret-drafts.impact.prepare" || operationID == "platform.query.runtime-revisions.diff" || strings.Contains(operationID, ".get") || strings.Contains(operationID, ".update") || strings.Contains(operationID, ".delete") ||
 		strings.Contains(operationID, ".save") || strings.Contains(operationID, ".discard") ||

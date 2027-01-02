@@ -26,8 +26,8 @@ func pinHistoricalGitHubComponent(t *testing.T, r *Repository) {
 	r.integrationDefinitions["github"] = previous
 }
 
-// currentGitHubComponent restores only the trusted currently shipped6.6 contract before Bootstrap for the new personal scope component scenarios.
-// currentGitHubComponent возвращает лишь trusted currently shipped6.6 contract перед Bootstrap для новых personal scope component scenarios.
+// currentGitHubComponent restores only the trusted currently shipped6.8 contract before Bootstrap for the new personal scope component scenarios.
+// currentGitHubComponent возвращает лишь trusted currently shipped6.8 contract перед Bootstrap для новых personal scope component scenarios.
 func currentGitHubComponent(t *testing.T) func(*Repository) {
 	t.Helper()
 	return func(r *Repository) {
@@ -35,7 +35,7 @@ func currentGitHubComponent(t *testing.T) func(*Repository) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if definitions["github"].Metadata.Version != "6.6.0" {
+		if definitions["github"].Metadata.Version != "6.8.0" {
 			t.Fatal("current GitHub scope fixture has an unexpected version")
 		}
 		r.integrationDefinitions["github"] = definitions["github"]

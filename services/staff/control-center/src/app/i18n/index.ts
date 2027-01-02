@@ -32,6 +32,7 @@ import { providerUsageMessages } from "@/features/providers/usage-messages";
 import { providerLifecycleMessages } from "@/features/providers/lifecycle-messages";
 import { workflowLaunchMessages } from "@/features/platform/workflow-launch";
 import { entityCardMessages } from "@/features/workflows/catalog/messages";
+import { eventRuleMessages } from "@/features/automations/events/messages";
 import { automationPreviewMessages } from "@/features/automations/prompt-preview-messages";
 import { vulnerabilityMessages } from "@/features/role-images/vulnerability-messages";
 import { fileRevisionMessages } from "@/features/files/revision-messages";
@@ -65,6 +66,11 @@ const ru = {
   modelMeasurements: modelMeasurementMessages.ru,
   integrationConsents: approvalConsentMessages.ru,
   credentialPolicy: {
+    kinds: {
+      TOKEN: "Токен",
+      PASSWORD: "Пароль",
+      BROKER_IDENTITY: "Защищённое хранилище",
+    },
     title: "Чей ключ использовать",
     choose: "Выбрать режим ключа",
     description:
@@ -156,6 +162,7 @@ const ru = {
     unavailable:
       "Подключение или адаптер отключены. Сохранённый личный ключ можно отозвать.",
     expiry: "Подтверждённый срок действия: {value}",
+    sshExpiry: "Подтверждение доступа по SSH действует до {value}",
     confirmed: "Подтверждённые операции",
     noneConfirmed: "Подтверждённых операций пока нет.",
     denied: "Недостаточно прав для операций: {operations}",
@@ -168,7 +175,7 @@ const ru = {
     jiraWriteHelp:
       "Перед созданием задачи проверяются права в выбранном проекте, перед комментарием и переходом — права на конкретную задачу. Каждая запись требует согласования; проверка ключа не означает разрешение менять все задачи.",
     gitlabWriteHelp:
-      "Создание Issue, ветки или MR требует согласования. Перед записью проверяются актуальный токен, его ограничения и права в выбранном проекте. Защищённые ветки не создаются, автоматического merge нет. Это не общее разрешение на запись.",
+      "Согласование зависит от разрешения на конкретное действие. Перед записью GitLab проверяет права в проекте. Для чтения истории Git используйте read_api и read_repository, для публикации рабочей ветки — read_api и write_repository. Для создания MR нужен api. Публикация ветки не выполняет слияние.",
     replace: "Заменить ключ",
     add: "Добавить ключ",
     test: "Проверить доступ",
@@ -183,6 +190,8 @@ const ru = {
       PROJECT_SHARED: "Общая сервисная учётная запись",
       INITIATOR_REQUIRED: "Личный ключ инициатора",
     },
+    checkUnconfirmed:
+      "Проверка завершилась без подтверждения доступа. Повторите проверку позже. Если это не поможет, попросите администратора проверить доступность сервиса.",
     states: {
       NOT_CONFIGURED: "Личный ключ не добавлен",
       CHECK_REQUIRED: "Нужна проверка доступа",
@@ -208,6 +217,7 @@ const ru = {
   entityCards: entityCardMessages.ru,
   providerLifecycle: providerLifecycleMessages.ru,
   workflowLaunch: workflowLaunchMessages.ru,
+  eventRules: eventRuleMessages.ru,
   automationPreview: automationPreviewMessages.ru,
   providerUsage: providerUsageMessages.ru,
   ...writeBackMessages.ru,
@@ -3362,6 +3372,12 @@ const ru = {
     streamRecovering: "Восстанавливаем обновления…",
     streamOffline: "Обновления недоступны · показаны последние данные",
     selectedNode: "Выбранный узел",
+    retryNodeTitle: "{name} · неудачная попытка {attempt}",
+    retryNodeWarning:
+      "Сотрудник мог выполнить часть действий до сбоя. Проверьте историю и внешние системы. Повторится только этот ход в той же сессии. Завершённые этапы и решения сохранятся.",
+    retryNodeReviewed: "Я сверил прошлые действия и подтверждаю повтор",
+    retryNode: "Повторить ход координатора",
+    retryWorkflow: "Запустить процесс заново",
     noEvents: "События появятся после начала выполнения",
     connections: "связи графа",
     nodeList: "Список узлов",
@@ -3523,11 +3539,13 @@ const ru = {
     draftWarning:
       "В новый чат можно перенести только текст. История и файлы останутся здесь. Если в новом чате уже есть черновик, текст добавится к нему.",
     waitingWriter:
-      "Ждём подтверждения остановки записи в рабочую папку. Не отправляйте задание повторно. Проверьте уже выполненные действия.",
+      "Ждём подтверждения, что рабочая папка готова и история сессии OpenCode сохранена. Не отправляйте задание повторно.",
     cancelWaitingWriter:
       "Чтобы прекратить ожидание, нажмите «Отменить запуск» в заголовке. Остановится весь запуск. Уже выполненные действия сохранятся.",
     closedWriter:
-      "В этом чате больше нельзя отправлять сообщения. Не удалось подтвердить остановку записи в рабочую папку. История сохранена.",
+      "Переписку можно читать, но отправка сообщений недоступна. @:serverMessages.WORKSPACE_WRITER_UNCONFIRMED Перед новым заданием проверьте, что сотрудник уже сделал.",
+    recipientsNotReady:
+      "Сообщение нельзя отправить выбранным получателям. Проверьте состояние их рабочих папок и истории сессий OpenCode.",
     unsentDraft: "Черновик не отправлен.",
     copyDraft: "Скопировать текст",
     copiedDraft: "Текст скопирован",
@@ -3804,16 +3822,24 @@ const ru = {
     sshPrivateKeyValue: "Закрытый SSH-ключ",
     sshSetupTitle: "SSH-ключ",
     sshSetupBoundary:
-      "Ключ отправляется напрямую защищённому broker. Приложение не сохраняет его и не выдаёт повторно.",
+      "Браузер передаёт ключ напрямую в защищённое хранилище. После отправки поле очищается. Получить ключ обратно нельзя.",
     sshSetupPersonal:
       "Ключ используется только от вашего имени в выбранном подключении.",
     sshSetupShared:
-      "Ключ привязывается к явно выбранной служебной identity подключения.",
+      "Ключ будет использоваться от имени выбранной служебной учётной записи.",
     sshSetupNeedsReadback:
       "Нужна проверка исходной настройки. Повторная запись автоматически не выполняется.",
     sshSetupOwnerChanged:
       "Сеанс владельца изменился. Откройте настройку заново.",
     sshSetupUpload: "Передать ключ",
+    sshSetupChooseFile: "Выбрать файл",
+    sshSetupRemoveFile: "Убрать файл",
+    sshSetupFileHelp:
+      "Выберите файл закрытого SSH-ключа без пароля размером до 16 КиБ или введите ключ вручную. Для выбора файла оставьте поле пустым.",
+    sshSetupFileSelected:
+      "Файл выбран. Приложение прочитает и отправит его только после нажатия «Передать ключ».",
+    sshSetupFileSize: "Размер ключа должен быть от 1 до 16 384 байт.",
+    sshSetupFileRead: "Не удалось прочитать файл целиком. Выберите его заново.",
     sshSetupRead: "Проверить состояние",
     sshSetupObserve: "Уточнить исход записи",
     sshSetupCancel: "Закрыть настройку",
@@ -4281,7 +4307,7 @@ const ru = {
       notStarted: "Этап ещё не запускался.",
       retry:
         "Подтверждение начнёт новую попытку с прежними требованиями к результату.",
-      analysis: "Разбор менеджера",
+      analysis: "Разбор менеджера · проверьте выводы ИИ",
       analysisUnavailable: "Запуск менеджера для разбора не состоялся.",
       unknownReason: "не удалось определить причину сбоя",
       reasons: {
@@ -4334,6 +4360,9 @@ const ru = {
     requestedBy: "Запросил",
     consequences: "Что произойдёт",
     approvalScopeTitle: "Что одобряется повторно",
+    approvalFileFingerprint: "Размер в байтах и SHA-256 нового файла",
+    approvalScopeFixed:
+      "Все параметры закреплены. Любое изменение потребует нового решения.",
     approvalScopeExplanation:
       "Следующие значения закрепляются за этим сотрудником и запуском. Повторные вызовы с ними не потребуют нового решения, пока право действует.",
     approvalScopeMutable:
@@ -4378,6 +4407,9 @@ const ru = {
       tree_sha: "Git tree",
       bundle_sha256: "SHA-256 полного исходного кода",
       runtime_image: "Неизменяемый образ приложения",
+      merge_invocation_ref: "Подтверждённое слияние",
+      inspect_invocation_ref: "Проверка выпуска",
+      admission_sha256: "SHA-256 квитанции о допуске образа",
       ssh_host: "Хост SSH",
       ssh_login: "Пользователь SSH",
     },
@@ -4415,11 +4447,24 @@ const ru = {
     changesComment: "Что нужно изменить",
     rejectComment: "Причина отклонения",
     cancelComment: "Причина отмены",
+    cancelGate: "Отменить согласование",
     approveComment: "Комментарий к одобрению",
     changesPlaceholder:
       "Перечислите проверяемые изменения, необходимые для повторного решения",
     rejectPlaceholder: "Укажите причину, которая будет записана в аудит",
     changesRequired: "Опишите необходимые изменения.",
+    verifySession: "Проверить вход",
+    draftPaused:
+      "Подтвердите вход, чтобы вернуться к комментарию. Текст скрыт и доступен только в этой вкладке до пяти минут, пока действует сеанс. Решение не отправится автоматически.",
+    loginRequired:
+      "Войдите в ту же учётную запись в новой вкладке, затем вернитесь сюда и проверьте вход.",
+    loginSeparate: "Войти в новой вкладке",
+    verifyUnavailable: "Не удалось проверить вход. Попробуйте ещё раз.",
+    discardDraft: "Удалить черновик и обновить",
+    draftDiscarded:
+      "Сеанс, права или согласование не удалось подтвердить. Черновик удалён. Обновите страницу, чтобы проверить состояние решения.",
+    draftRestored:
+      "Комментарий восстановлен. Проверьте текст и вложения, затем отправьте решение вручную.",
     commentTooLong: "Сократите комментарий до 4000 символов.",
     rejectionRequired: "Укажите причину отклонения.",
     attachmentsPending:
@@ -4931,6 +4976,11 @@ const ru = {
       "run.view": {
         name: "Просматривать запуски",
         description: "Читать состояние и результаты разрешённых запусков.",
+      },
+      "run.retry": {
+        name: "Повторять ход координатора",
+        description:
+          "Возобновлять остановленный процесс с выбранного хода координатора после сверки прошлых действий.",
       },
       "run.cancel.own": {
         name: "Отменять свои запуски",
@@ -6731,6 +6781,11 @@ const en = {
   modelMeasurements: modelMeasurementMessages.en,
   integrationConsents: approvalConsentMessages.en,
   credentialPolicy: {
+    kinds: {
+      TOKEN: "Token",
+      PASSWORD: "Password",
+      BROKER_IDENTITY: "Secure storage",
+    },
     title: "Whose key to use",
     choose: "Choose credential mode",
     description:
@@ -6822,6 +6877,7 @@ const en = {
     unavailable:
       "The connection or adapter is disabled. You can still revoke your saved personal key.",
     expiry: "Confirmed expiry: {value}",
+    sshExpiry: "SSH access verification valid until {value}",
     confirmed: "Confirmed operations",
     noneConfirmed: "No operations have been confirmed yet.",
     denied: "Insufficient permissions for: {operations}",
@@ -6834,7 +6890,7 @@ const en = {
     jiraWriteHelp:
       "Creating an issue checks permissions in the selected project; commenting and transitioning check the selected issue. Every write requires approval; key verification does not permit changes to every issue.",
     gitlabWriteHelp:
-      "Creating an issue, branch or MR requires approval. Each write checks the current token, its restrictions and access to the selected project. Protected branches are not created, and merging is never automatic. This is not a global write permission.",
+      "Approval depends on the grant for each action. GitLab checks project permissions before a write. Use read_api and read_repository to fetch Git history, read_api and write_repository to push a working branch, and api to open a merge request. Pushing a branch does not merge it.",
     replace: "Replace key",
     add: "Add key",
     test: "Verify access",
@@ -6849,6 +6905,8 @@ const en = {
       PROJECT_SHARED: "Shared service identity",
       INITIATOR_REQUIRED: "Personal initiator key",
     },
+    checkUnconfirmed:
+      "Access could not be confirmed. Try checking again later. If the problem persists, ask your administrator to check service availability.",
     states: {
       NOT_CONFIGURED: "Personal key not configured",
       CHECK_REQUIRED: "Access verification required",
@@ -6874,6 +6932,7 @@ const en = {
   entityCards: entityCardMessages.en,
   providerLifecycle: providerLifecycleMessages.en,
   workflowLaunch: workflowLaunchMessages.en,
+  eventRules: eventRuleMessages.en,
   automationPreview: automationPreviewMessages.en,
   providerUsage: providerUsageMessages.en,
   ...writeBackMessages.en,
@@ -10035,6 +10094,12 @@ const en = {
     streamRecovering: "Restoring updates…",
     streamOffline: "Updates unavailable · showing last received data",
     selectedNode: "Selected node",
+    retryNodeTitle: "{name} · failed attempt {attempt}",
+    retryNodeWarning:
+      "Some actions may have completed before the failure. Check the history and external systems. Only this turn will run again in the same session. Completed steps and decisions will be preserved.",
+    retryNodeReviewed: "I reviewed the previous actions and confirm this retry",
+    retryNode: "Retry coordinator turn",
+    retryWorkflow: "Restart workflow",
     noEvents: "Events will appear after execution starts",
     connections: "graph connections",
     nodeList: "Node list",
@@ -10195,11 +10260,13 @@ const en = {
     draftWarning:
       "Only text can be moved. History and attachments stay here. Text will be appended to any existing draft in the new chat.",
     waitingWriter:
-      "Waiting for confirmation that the workspace writer has stopped. Check the actions already taken before sending any new task.",
+      "Waiting for confirmation that the workspace is ready and the OpenCode session history has been saved. Do not send the task again.",
     cancelWaitingWriter:
       "To stop waiting, use Cancel run in the header. This stops the entire run. Actions already taken will remain in effect.",
     closedWriter:
-      "You can no longer send messages in this chat. Workspace shutdown could not be confirmed. Your history is saved.",
+      "You can read this chat, but you cannot send messages. @:serverMessages.WORKSPACE_WRITER_UNCONFIRMED Check what the agent has already done before starting a new task.",
+    recipientsNotReady:
+      "You cannot send a message to the selected recipients. Check their workspaces and OpenCode session histories.",
     unsentDraft: "Draft not sent.",
     copyDraft: "Copy text",
     copiedDraft: "Text copied",
@@ -10473,7 +10540,7 @@ const en = {
     sshPrivateKeyValue: "SSH private key",
     sshSetupTitle: "SSH key",
     sshSetupBoundary:
-      "The key goes directly to the protected broker. The application does not persist or reveal it again.",
+      "The browser sends the key directly to secure storage and clears the field. You cannot retrieve the key afterwards.",
     sshSetupPersonal:
       "This key is used only on your behalf in the selected connection.",
     sshSetupShared:
@@ -10482,6 +10549,14 @@ const en = {
       "The original setup needs an owner readback. The material write is never retried automatically.",
     sshSetupOwnerChanged: "The owner session changed. Reopen the setup.",
     sshSetupUpload: "Upload key",
+    sshSetupChooseFile: "Choose file",
+    sshSetupRemoveFile: "Remove file",
+    sshSetupFileHelp:
+      "Choose an unencrypted SSH private key file up to 16 KiB or enter the key manually. Leave the field empty to choose a file.",
+    sshSetupFileSelected:
+      "File selected. The application will read and send it only when you choose Upload key.",
+    sshSetupFileSize: "The key must be between 1 and 16,384 bytes.",
+    sshSetupFileRead: "Could not read the entire file. Choose it again.",
     sshSetupRead: "Read setup status",
     sshSetupObserve: "Observe write outcome",
     sshSetupCancel: "Close setup",
@@ -10944,7 +11019,7 @@ const en = {
       notStarted: "The stage has yet to start.",
       retry:
         "Approval starts a fresh attempt with the same result requirements.",
-      analysis: "Manager analysis",
+      analysis: "Manager analysis · verify the AI’s conclusions",
       analysisUnavailable: "The manager run for this analysis did not start.",
       unknownReason: "the cause could not be determined",
       reasons: {
@@ -10997,6 +11072,9 @@ const en = {
     requestedBy: "Requested by",
     consequences: "What happens next",
     approvalScopeTitle: "What this approval covers",
+    approvalFileFingerprint: "New file size in bytes and SHA-256",
+    approvalScopeFixed:
+      "All parameters are fixed. Any change requires a new decision.",
     approvalScopeExplanation:
       "These values are bound to this agent and run. Repeated calls with them need no new decision while the grant remains valid.",
     approvalScopeMutable:
@@ -11041,6 +11119,9 @@ const en = {
       tree_sha: "Git tree",
       bundle_sha256: "Complete source SHA-256",
       runtime_image: "Immutable application image",
+      merge_invocation_ref: "Confirmed merge",
+      inspect_invocation_ref: "Release verification",
+      admission_sha256: "Image admission receipt SHA-256",
       ssh_host: "SSH host",
       ssh_login: "SSH login",
     },
@@ -11078,11 +11159,24 @@ const en = {
     changesComment: "Required changes",
     rejectComment: "Reason for rejection",
     cancelComment: "Reason for cancellation",
+    cancelGate: "Cancel approval request",
     approveComment: "Approval comment",
     changesPlaceholder:
       "List verifiable changes required before another decision",
     rejectPlaceholder: "Enter the reason to record in the audit trail",
     changesRequired: "Describe the required changes.",
+    verifySession: "Check sign-in",
+    draftPaused:
+      "Check your sign-in to return to the comment. The text is hidden in this tab for up to five minutes while your session is valid. The decision will not be sent again automatically.",
+    loginRequired:
+      "Sign in with the same account in a new tab, then return here and check your sign-in.",
+    loginSeparate: "Open sign-in in a new tab",
+    verifyUnavailable: "Could not check your sign-in. Please try again.",
+    discardDraft: "Discard draft and refresh",
+    draftDiscarded:
+      "Your session, access or decision could not be verified. The draft was discarded. Refresh to check the decision status.",
+    draftRestored:
+      "Comment restored. Check the text and attachments, then submit your decision manually.",
     commentTooLong: "Shorten the comment to 4000 characters.",
     rejectionRequired: "Enter a reason for rejection.",
     attachmentsPending:
@@ -11574,6 +11668,11 @@ const en = {
       "run.view": {
         name: "View runs",
         description: "Read state and results of eligible runs.",
+      },
+      "run.retry": {
+        name: "Retry a coordinator turn",
+        description:
+          "Resume a failed workflow from the selected coordinator turn after reviewing prior actions.",
       },
       "run.cancel.own": {
         name: "Cancel own runs",

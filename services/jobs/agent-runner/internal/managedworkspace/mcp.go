@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/codex-k8s/kodex/libs/go/repositorybundle/gittransfer"
 	"io"
 	"log/slog"
 	"net/http"
@@ -60,6 +61,7 @@ type Handler struct {
 	owner       OwnerCall
 	execute     ExecutorCall
 	openWebFile WebFileCall
+	transfer    gittransfer.Call
 	record      RecordCall
 	gate        chan struct{}
 	closed      atomic.Bool
@@ -72,17 +74,22 @@ type Handler struct {
 // logger. It creates no directory, reads no credential and executes no command.
 // NewHandler требует trusted role UID, полный opted-in immutable turn и явный runtime logger.
 // Каталогов не создаёт, credentials не читает и команд не запускает.
-func NewHandler(input runtimecontract.RunnerInput, owner OwnerCall, execute ExecutorCall, record RecordCall, logger *slog.Logger, openWebFile WebFileCall) (*Handler, error) {
+func NewHandler(input runtimecontract.RunnerInput, owner OwnerCall, execute ExecutorCall, record RecordCall, logger *slog.Logger, openWebFile WebFileCall, transfer gittransfer.Call) (*Handler, error) {
 	if os.Geteuid() != 10001 || !runtimecontract.RuntimeWorkspaceToolsAvailable(input) ||
 		input.WorkspaceRoot != runtimecontract.RuntimeWorkspaceRoot || owner == nil || record == nil || logger == nil ||
 		(runtimecontract.RuntimeWorkspaceExecutorAvailable(input) && execute == nil) ||
 		(runtimecontract.RuntimeWebDownloadAvailable(input) && openWebFile == nil) {
 		return nil, errFiles
 	}
+	store := &fileStore{input: input, root: input.WorkspaceRoot, runnerUID: 10001, writerUID: 10002, group: 29000}
+	if input.WorkspaceStorage != nil && runtimecontract.RuntimeWorkspaceExecutorAvailable(input) {
+		store.meter = &UsageMeter{}
+		execute = store.meter.measured(input, execute)
+	}
 	return &Handler{
 		logger: logger,
-		store:  &fileStore{input: input, root: input.WorkspaceRoot, runnerUID: 10001, writerUID: 10002, group: 29000},
-		owner:  owner, execute: execute, openWebFile: openWebFile, record: record, gate: make(chan struct{}, 1),
+		store:  store,
+		owner:  owner, execute: execute, openWebFile: openWebFile, transfer: transfer, record: record, gate: make(chan struct{}, 1),
 	}, nil
 }
 
@@ -469,7 +476,13 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 			handler.closed.Store(true)
 			return nil, errCommandUnknown
 		}
+		if err := handler.store.checkCommandUsage(ctx); err != nil {
+			handler.closed.Store(true)
+			return nil, err
+		}
 		result = commandResult
+	case runtimecontract.WorkspaceToolGit:
+		result, err = handler.git(ctx, id, arguments, argumentCount)
 	case runtimecontract.WorkspaceToolCheckout:
 		result, err = handler.checkout(ctx, id, arguments)
 	default:

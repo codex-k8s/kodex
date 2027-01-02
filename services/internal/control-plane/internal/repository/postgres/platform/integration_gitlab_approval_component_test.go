@@ -2,7 +2,6 @@ package platform
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -30,6 +29,8 @@ func TestIntegrationGitLabApprovalPredecessorsComponent(t *testing.T) {
 		{"1.2.1", "1662b4b83b9a6b62c13ed448e8457ba547eb743f9c296349a4389c8ac1909062",
 			map[string]any{"base_url": "https://git.example.invalid", "project_path": "fixture/project"}},
 		{"2.0.0", "ce63966754a8575e0139b7f2887a6d0e4a8516e7fcfc0e4c4d888f134c51499e",
+			map[string]any{"base_url": "https://git.example.invalid", "scope_kind": "GROUP", "group_path": "fixture"}},
+		{"2.1.0", "ce4be39772c9051cedf9ec4f5ed41d38d0ded0e5352befa3e79576558ba07bbb",
 			map[string]any{"base_url": "https://git.example.invalid", "scope_kind": "GROUP", "group_path": "fixture"}},
 	} {
 		t.Run(historical.version, func(t *testing.T) {
@@ -69,16 +70,10 @@ func TestIntegrationGitLabApprovalPredecessorsComponent(t *testing.T) {
 				FROM control_plane.integration_connections WHERE ref=$1`, connection.Ref).Scan(&raw, &allowed); err != nil {
 				t.Fatal("read native predecessor admission", err)
 			}
-			var projected []struct{ Key, Risk, ApprovalPolicy, ResourceKind string }
-			if allowed || json.Unmarshal(raw, &projected) != nil || len(projected) != len(previous.Spec.Capabilities) {
-				t.Fatal("predecessor inherited the new grant or lost its previous catalog")
+			if allowed != (historical.version == "2.1.0") {
+				t.Fatal("predecessor changed its approval access")
 			}
-			for index, capability := range previous.Spec.Capabilities {
-				got := projected[index]
-				if got.Key != capability.Key || got.Risk != capability.Risk || got.ApprovalPolicy != capability.ApprovalPolicy || got.ResourceKind != capability.ResourceScope.Kind {
-					t.Fatal("SQL predecessor projection changed permission metadata")
-				}
-			}
+			assertGitHistoricalCapabilities(t, raw, previous)
 		})
 	}
 }

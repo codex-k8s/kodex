@@ -4,8 +4,8 @@ title: Диагностика нехватки памяти исполнител
 type: operations
 status: approved
 owner: manager
-version: 1.0.3
-updated: 2026-12-17
+version: 1.0.4
+updated: 2026-12-30
 ---
 
 # Граница изменения в bootstrap #1797
@@ -85,10 +85,11 @@ Usage (включая completeness), artifacts, archive и diagnostic не ме�
 | Отменённое ожидание с exact diagnostic | Прежний callback ticket и owner lease/fence/generation; mapping в runner перед serialization | FAILED с generic code и локализованным прерыванием, прежние usage/archive/artifact receipts; HTTP/WS → SafeSummary |
 | Потерянный callback ACK / retry | Тот же immutable intent и idempotency key; Pod не входит в predicate | Прежний owner replay; изменённый Pod не меняет bytes либо authority |
 | Tracker первым видит текущий `Pod.Status.Reason=Evicted` | Один GET cold Pod, exact metadata и непустой observed UID; прежний callback grace и owner completion | Generic `RUNTIME_UNAVAILABLE`, резюме `RUNTIME_ENVIRONMENT_EVICTED`; без нового event/enum |
+| Tracker видит точное превышение лимита временного тома | Те же проверки и неизменный UID до конца ожидания. RC вызывает CompleteExecution с ключом lease + failure code. Control Plane проверяет lease, fence и generation | FAILED с `RUNTIME_UNAVAILABLE` и резюме `RUNTIME_TEMP_STORAGE_EXHAUSTED`. При ожидающем решении сохраняется согласование и прежний журнал эффектов. HTTP/WS получают SafeSummary через прежний путь. Нового события нет |
 | Текущий OOM известного контейнера | Прежний typed State.Terminated, приоритет над Evicted/обычным выходом | Прежнее `RUNTIME_MEMORY_EXHAUSTED`; exit137/history/чужой контейнер OOM не доказывают |
 | Callback первым завершил ошибку | Только новый успешный owner commit, до cleanup; один bounded cold GET (1s) | Операторские closed `pod_observation/pod_reason/observed_pod_uid`; callback не меняется. Старые memory log keys сохранены |
 | Успех, ошибка владельца или конфликт ключа | Исходный ответ владельца | Дополнительная проверка памяти не выполняется. При конфликте ключа сохраняются ресурсы и фиксируется отказ |
-| Чужие metadata, revision/lease/attempt, пустой UID / read error / missing Pod | Закрытый конфликт либо недоступность | Нет Evicted/OOM; raw message не используется и не выводится |
+| Чужие metadata, revision/lease/attempt, пустой UID / read error / missing Pod | Закрытый конфликт либо недоступность | Нет Evicted/OOM; текст Kubernetes не выводится |
 | Warm | Сохраняется существующий compatibility check; probe не читает общий warm Pod | История его ресурсов не приписывается текущему cold исполнению |
 | Cancel/delete/expiry/late callback | Прежние owner terminal guards и отзыв grants | Наблюдение не открывает root и не восстанавливает lease |
 
@@ -100,15 +101,23 @@ UID одного GET**, а не historical expected UID и не источник
 Историческое UID pinning данным unit не вводится; новых реестров/кэшей/прав нет.
 Root/run полномочия и действительность lease по-прежнему проверяет owner.
 
-Typed `Evicted` не различает storage pressure, лимит emptyDir, memory pressure
-и другие причины. Kubernetes message не парсится. Точная storage-specific
-причина в UI позднего callback **не исправлена**: он получает только нейтральное
-прерывание, а доступный текущий Pod даёт отдельную операторскую диагностику.
-Живое воспроизведение эвикции, новые лимиты, cache/TMPDIR tuning и восстановление
-scratch не входят в проверку. Опубликованные CLEAN artifacts и Git остаются
-штатным путём восстановления; временный checkout не является durable state.
+Само по себе `Evicted` не различает причины выселения. В холодном Pod
+дополнительное условие для кода временного диска — полное совпадение
+с [форматом kubelet v1.35.5](https://github.com/kubernetes/kubernetes/blob/v1.35.5/pkg/kubelet/eviction/helpers.go#L53-L54)
+при [превышении лимита emptyDir](https://github.com/kubernetes/kubernetes/blob/v1.35.5/pkg/kubelet/eviction/eviction_manager.go#L491-L507).
+Разрешены только `provider-tmp` у `provider-runtime` и `workspace-executor-tmp`
+у `workspace-executor`, смонтированные в `/tmp` с лимитом 512 MiB.
+Иной текст, тип тома, точка монтирования или лимит сохраняют общую причину.
+Поля сообщения не извлекаются и не попадают в журнал или ответ. Смена UID
+в период ожидания сбрасывает предыдущую диагностику и отсчёт времени.
+Если callback уже принят, остаётся прежнее нейтральное прерывание. Точная
+причина доступна только оператору при успешном чтении текущего Pod.
 
-Доставка: новый RC с диагностикой принимает прежние callback payloads;
+При управляемом запуске Go-кеши команд занимают отдельный временный том
+исполнителя. Он удаляется вместе с Pod, публикации CLEAN и Git сохраняются
+по своим правилам. Доля кеша в историческом выселении неизвестна.
+
+Доставка: сначала Control Plane с поддержкой резюме в обработчике ожидающего согласования и локализация шлюза, затем RC с диагностикой. Он принимает прежние callback payloads;
 локализация PWA устанавливается до активации нового runner. Proto/DB/RuntimeRevision hash/права/лимиты не
 меняются. Старый runner сохраняет прежнее поведение; это не remap исторических
 completion receipts. Rollback кода не меняет уже сохранённые сообщения.

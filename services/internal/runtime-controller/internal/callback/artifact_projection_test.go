@@ -125,7 +125,7 @@ func TestArtifactProjectionChecksExactOwnerResponseBeforeExposingBytes(t *testin
 			case "version":
 				response.Artifact.Version++
 			case "digest":
-				response.Content = []byte("different content")
+				response.Content = []byte(strings.Repeat("x", len(content)))
 			case "unknown":
 				ref = "artifact_foreign1"
 			}

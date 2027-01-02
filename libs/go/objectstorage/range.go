@@ -26,8 +26,24 @@ type RangeRead struct {
 // Validate отклоняет ambiguous, overflowing либо unversioned ranges до storage IO.
 // Принимается один positive closed range; empty EOF принадлежит owner ledger, не GET.
 func (input RangeRead) Validate() error {
+	return input.validateBound(MaximumRangeBytes)
+}
+
+// MaximumPartBytes bounds one independently verified binary transfer.
+// MaximumPartBytes ограничивает один независимо проверяемый двоичный фрагмент.
+const MaximumPartBytes int64 = 512 << 10
+
+// ValidatePart keeps all object and digest requirements and uses the separate binary transfer limit.
+// ValidatePart сохраняет требования к объекту и дайджесту с отдельным лимитом двоичного фрагмента.
+func (input RangeRead) ValidatePart() error {
+	return input.validateBound(MaximumPartBytes)
+}
+
+// validateBound rejects invalid immutable pins and overflow before any request allocation.
+// validateBound отклоняет неверные привязки и переполнение до выделения памяти под запрос.
+func (input RangeRead) validateBound(maximum int64) error {
 	if !ValidKey(input.Object.Key) || !ValidDigest(input.Object.Digest) || !ValidDigest(input.Digest) ||
-		input.Object.SizeBytes < 1 || input.Offset < 0 || input.Length < 1 || input.Length > MaximumRangeBytes ||
+		input.Object.SizeBytes < 1 || input.Offset < 0 || input.Length < 1 || input.Length > maximum ||
 		input.Length > input.Object.SizeBytes || input.Offset > input.Object.SizeBytes-input.Length ||
 		input.Object.VersionID == "" || input.Object.VersionID == "null" || len(input.Object.VersionID) > 1024 || !utf8.ValidString(input.Object.VersionID) ||
 		input.Object.ETag == "" || len(input.Object.ETag) > 1024 || !utf8.ValidString(input.Object.ETag) ||
@@ -54,4 +70,12 @@ type RangeReader interface {
 	// ReadRange returns owned verified slice bytes, never a transferable object locator or grant.
 	// ReadRange возвращает owned verified slice bytes, не transferable object locator либо grant.
 	ReadRange(context.Context, RangeRead) ([]byte, error)
+}
+
+// PartReader supports independent checksums on pinned binary transfers without changing RangeReader limits.
+// PartReader поддерживает отдельные контрольные суммы двоичных фрагментов без изменения ограничений RangeReader.
+type PartReader interface {
+	// ReadVerifiedPart checks a single immutable slice and returns no bytes when its digest or version differs.
+	// ReadVerifiedPart сверяет один неизменяемый фрагмент и не возвращает байты при расхождении дайджеста или версии.
+	ReadVerifiedPart(context.Context, RangeRead) ([]byte, error)
 }

@@ -20,6 +20,13 @@ import (
 // nativeFixturePolicy загружает настоящую строгую проекцию с одной synthetic private целью.
 func nativeFixturePolicy(t *testing.T) *integrationpolicy.NativeActive {
 	t.Helper()
+	return nativeFixturePolicyForPin(t, "10.77.0.4/32")
+}
+
+// nativeFixturePolicyForPin checks both literal address classes against the standard deployment policy.
+// nativeFixturePolicyForPin сверяет оба класса точных адресов со штатной политикой установки.
+func nativeFixturePolicyForPin(t *testing.T, pin string) *integrationpolicy.NativeActive {
+	t.Helper()
 	path := "../../../../../deploy/k8s/base/egress-gateway/policy.json"
 	digest, err := policy.DigestFile(path)
 	if err != nil {
@@ -29,7 +36,7 @@ func nativeFixturePolicy(t *testing.T) *integrationpolicy.NativeActive {
 	if err != nil {
 		t.Fatal(err)
 	}
-	document := shared.NativeDocument{Schema: shared.NativeSchema, Generation: 1, GatewayPolicyDigest: base.Digest(), Destinations: []shared.NativeDestination{{Hostname: "gitlab.example.invalid", Port: 443, AddressCIDRs: []string{"10.77.0.4/32"}}}}
+	document := shared.NativeDocument{Schema: shared.NativeSchema, Generation: 1, GatewayPolicyDigest: base.Digest(), Destinations: []shared.NativeDestination{{Hostname: "gitlab.example.invalid", Port: 443, AddressCIDRs: []string{pin}}}}
 	raw, _ := json.Marshal(document)
 	active, err := integrationpolicy.LoadNative(raw, document.Digest(), base)
 	if err != nil {

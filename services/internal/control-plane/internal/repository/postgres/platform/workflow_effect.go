@@ -157,6 +157,9 @@ func workflowEffectSlot(step entity.WorkflowStep, dependencies []workflowResultD
 // workflowEffectSlotForProfile выводит новые review/QA slots только из явно опубликованного
 // evidence profile и принятого dependency PR; остальные операции сохраняют прежний отказ.
 func workflowEffectSlotForProfile(profile string, step entity.WorkflowStep, dependencies []workflowResultDependency, operation string, resourceScope, canonicalInput []byte) (string, error) {
+	if workflowGitWrite(operation) {
+		return workflowGitEffectSlot(profile, step, operation, resourceScope, canonicalInput)
+	}
 	var valid bool
 	resourceScope, canonicalInput, valid = workflowGitHubScopeInput(resourceScope, canonicalInput)
 	if !valid {
@@ -177,14 +180,14 @@ func workflowEffectSlotForProfile(profile string, step entity.WorkflowStep, depe
 		if requirement.Kind != "DEPLOYMENT" && requirement.Repository != repository && !(workflowservice.NativeReviewEvidence(profile) && (requirement.Kind == "REVIEW" || requirement.Kind == "QA")) {
 			continue
 		}
-		allowed := requirement.Kind == "PULL_REQUEST" && profile != workflowservice.GitHubPDLCV1 && contains([]string{repositoryBundleOperation, "github.pull_request.create"}, operation)
+		allowed := requirement.Kind == "PULL_REQUEST" && !workflowGitProposalSelected(step) && profile != workflowservice.GitHubPDLCV1 && contains([]string{repositoryBundleOperation, "github.pull_request.create"}, operation)
 		if requirement.Kind == "INTEGRATION_RECEIPT" && operation == "github.pull_request.merge" && requirement.Operation == operation {
 			subject, found := workflowResultSubject(dependencies, requirement.SubjectStepKey)
 			var target struct {
 				Number int64  `json:"pull_request_number"`
 				SHA    string `json:"sha"`
 			}
-			allowed = found && subject.Repository == requirement.Repository && json.Unmarshal(canonicalInput, &target) == nil && target.Number == subject.Number && target.SHA == subject.HeadSHA
+			allowed = found && subject.TargetRef == "" && subject.Repository == requirement.Repository && json.Unmarshal(canonicalInput, &target) == nil && target.Number == subject.Number && target.SHA == subject.HeadSHA
 		}
 		if workflowservice.NativeReviewEvidence(profile) && (requirement.Kind == "REVIEW" || requirement.Kind == "QA") {
 			subject, found := workflowEvidenceSubject(dependencies, requirement.SubjectStepKey)

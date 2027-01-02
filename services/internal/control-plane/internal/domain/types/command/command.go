@@ -591,6 +591,15 @@ const (
 	// UpdateSchedule выбирает новую ревизию автоматизации вместо перезаписи происхождения уже захваченных
 	// событий.
 	UpdateSchedule Kind = "UPDATE_SCHEDULE"
+	// SaveScheduleDraft saves the next schedule without switching the active revision.
+	// SaveScheduleDraft сохраняет черновик без переключения действующей ревизии.
+	SaveScheduleDraft Kind = "SAVE_SCHEDULE_DRAFT"
+	// PublishScheduleDraft revalidates and publishes the saved draft under the current version.
+	// PublishScheduleDraft повторно проверяет и публикует сохранённый черновик по версии.
+	PublishScheduleDraft Kind = "PUBLISH_SCHEDULE_DRAFT"
+	// RestoreSchedule copies an archived revision into a new paused schedule.
+	// RestoreSchedule копирует архивную ревизию в новое приостановленное расписание.
+	RestoreSchedule Kind = "RESTORE_SCHEDULE"
 	// SetScheduleEnabled selects explicit scheduler availability while leaving exact occurrence claims to
 	// their worker lifecycle.
 	// SetScheduleEnabled выбирает явную доступность расписания, оставляя захват событий их worker
@@ -1451,15 +1460,7 @@ type AttachmentSetDraftInput struct {
 // ScheduleInput предлагает закреплённую цель, время, часовой пояс, политики DST, пропусков,
 // перекрытия, сессии и уведомлений, текст и prompt inputs. События не вычисляет и не захватывает; maps
 // остаются изменяемыми.
-type ScheduleInput struct {
-	Ref, ProjectRef, Name, Preset, CronExpression, TimeOfDay, DayOfWeek, Timezone, SessionPolicy, NotificationPolicy string
-	DSTGapPolicy, DSTFoldPolicy, MisfirePolicy, OverlapPolicy, AutomationText                                        string
-	Target                                                                                                           entity.RunTarget
-	TargetVersion                                                                                                    int64
-	TargetDigest                                                                                                     string
-	Input, PromptInputs                                                                                              map[string]any
-	Enabled                                                                                                          bool
-}
+type ScheduleInput = entity.ScheduleDraft
 
 // ProviderAccountInput carries account metadata/concurrency and exact managed
 // authorization/materializer/credential descriptors, with an optional registration fingerprint or blocker/queued-run selections.
@@ -1711,6 +1712,7 @@ type CompletionStream interface {
 // конечный переход и не дают доступа к файловой системе узла; владелец проверяет и фиксирует
 // результат.
 type CompleteExecutionInput struct {
+	FailurePhase, EffectState, RetryDisposition   string `json:",omitempty"`
 	LeaseRef, Fence, ResultSummary, SafeErrorCode string
 	Generation                                    int64
 	Success                                       bool
@@ -1988,6 +1990,9 @@ type MaintenanceModeInput struct {
 // транспортный ответ: каждая граница выбирает типизированное представление, а Duplicate не разрешает
 // повторить эффект.
 type Result struct {
+	AutomationRule     *entity.AutomationRule     `json:",omitempty"`
+	AutomationEvent    *entity.AutomationEvent    `json:",omitempty"`
+	AutomationReceiver *entity.AutomationReceiver `json:",omitempty"`
 	// ImagePreparation delivers exact queued work without creating a runtime lease.
 	// ImagePreparation доставляет точную работу из очереди без выдачи аренды выполнения.
 	ImagePreparation *runtimecontract.RuntimeImagePreparationWork `json:"-"`

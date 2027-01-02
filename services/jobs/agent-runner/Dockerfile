@@ -29,7 +29,7 @@ RUN --mount=type=tmpfs,target=/tmp,size=4294967296 \
 # Локальный runtime сохраняет тот же защищенный entrypoint и UID-контракт, но
 # не собирает полный набор инструментов роли. Production-образ остается
 # последним stage этого Dockerfile и не зависит от local-runtime.
-FROM docker.io/library/node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS opencode-binary
+FROM docker.io/library/node:24.24.0-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f AS opencode-binary
 
 # Версия и checksum принадлежат source; private configuration не попадает в build.
 RUN command -v curl \
@@ -46,7 +46,7 @@ RUN command -v curl \
 	&& rm -f /tmp/opencode.tar.gz
 
 
-FROM docker.io/library/node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS node-runtime
+FROM docker.io/library/node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS node-runtime
 
 # У локального образа тот же проверенный npm и исправления tar, что и у полного.
 # Сборка CLI не устанавливает полный инструментальный набор роли.
@@ -167,6 +167,8 @@ RUN --mount=type=cache,id=kodex-public-go-mod,target=/go/pkg/mod,sharing=shared 
 FROM build AS platform-cli-build
 
 ARG GH_CLI_VERSION=2.95.0
+# Начиная с 1.116.0 glab требуется более новый Go, чем у закреплённого компилятора.
+ARG GLAB_CLI_VERSION=1.115.0
 ARG KUBECTL_VERSION=v1.36.2
 ARG HELM_VERSION=v4.2.1
 ENV GOBIN=/out/kodex-platform
@@ -179,17 +181,21 @@ RUN --mount=type=cache,id=kodex-public-go-mod,target=/go/pkg/mod,sharing=shared 
 	test "$(go env GOVERSION)" = "go1.26.12"; \
 	mkdir -p "${GOBIN}"; \
 	sh /usr/local/bin/kodex-build-go-tool github.com/cli/cli/v2/cmd/gh@"v${GH_CLI_VERSION}"; \
+	sh /usr/local/bin/kodex-build-go-tool gitlab.com/gitlab-org/cli/cmd/glab@"v${GLAB_CLI_VERSION}"; \
 	sh /usr/local/bin/kodex-build-go-tool k8s.io/kubernetes/cmd/kubectl@"${KUBECTL_VERSION}"; \
 	sh /usr/local/bin/kodex-build-go-tool helm.sh/helm/v4/cmd/helm@"${HELM_VERSION}"; \
 	cli_version=$("${GOBIN}/gh" --version); \
 	printf '%s\n' "$cli_version" | awk -v version="${GH_CLI_VERSION}" \
 		'NR == 1 {valid=($1 == "gh" && $2 == "version" && $3 == version)} END {exit !valid}'; \
+	glab_version=$("${GOBIN}/glab" --version); \
+	printf '%s\n' "$glab_version" | awk -v version="${GLAB_CLI_VERSION}" \
+		'NR == 1 {valid=($1 == "glab" && $2 == version)} END {exit !valid}'; \
 	client_version=$("${GOBIN}/kubectl" version --client -o json); \
 	test "$(printf '%s\n' "$client_version" | sed -n 's/.*"gitVersion": "\([^"]*\)".*/\1/p')" = "${KUBECTL_VERSION}"; \
 	test "$("${GOBIN}/helm" version --template '{{.Version}} {{.GoVersion}}')" = "${HELM_VERSION} go1.26.12"
 
 
-FROM docker.io/library/node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS full-runtime
+FROM docker.io/library/node:24.24.0-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f AS full-runtime
 
 COPY --from=opencode-binary --chown=0:0 --chmod=0555 /out/opencode /usr/local/bin/opencode
 
@@ -274,7 +280,7 @@ RUN set -eu; \
 	curl ${curl_flags} -o "/tmp/just.tar.gz" "https://github.com/casey/just/releases/download/${JUST_VERSION}/just-${JUST_VERSION}-${just_arch}-unknown-linux-musl.tar.gz"; \
 	tar -xzf /tmp/just.tar.gz -C /tmp just; \
 	mv /tmp/just /usr/local/bin/just; \
-	chmod +x /usr/local/bin/gh /usr/local/bin/kubectl /usr/local/bin/helm /usr/local/bin/just; \
+	chmod +x /usr/local/bin/gh /usr/local/bin/glab /usr/local/bin/kubectl /usr/local/bin/helm /usr/local/bin/just; \
 	rm -rf /tmp/just.tar.gz; \
 	node /opt/kodex/npm-toolchain/install.mjs prepare-npm; \
 	npm ci --prefix /opt/kodex/npm-toolchain --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/; \
@@ -289,7 +295,9 @@ RUN set -eu; \
 	node --version; \
 	npm --version; \
 	go version; \
+	git --version >/dev/null; \
 	gh --version >/dev/null; \
+	glab --version >/dev/null; \
 	kubectl version --client=true >/dev/null; \
 	helm version --short >/dev/null; \
 	psql --version >/dev/null; \
@@ -347,6 +355,13 @@ ENV HOME=/home/kodex \
 	XDG_CONFIG_HOME=/home/kodex/.config \
 	XDG_CACHE_HOME=/home/kodex/.cache
 
+# Для --version glab требует config.yml и aliases.yml с режимом 0600.
+# Инвентаризация выполняется с запретом записи и без домашнего каталога.
+RUN install -d -m 0555 /usr/share/kodex/glab-probe \
+	&& for name in config aliases; do install -m 0600 -o 10001 -g 10001 /dev/null "/usr/share/kodex/glab-probe/$name.yml"; done \
+	&& runuser -u kodex -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent \
+		GLAB_CONFIG_DIR=/usr/share/kodex/glab-probe glab --version
+
 # Playwright использует штатный executablePath без второго устаревшего браузера.
 # Probe запускается с той же непривилегированной идентичностью, что и помощник.
 RUN runuser -u kodex -- node -e 'const {chromium}=require("/opt/kodex/npm-toolchain/node_modules/playwright"); (async()=>{const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_MCP_EXECUTABLE_PATH,headless:true});try{const page=await browser.newPage();await page.setContent("<title>kodex</title>");if(await page.title()!=="kodex")throw new Error("System Chromium probe failed");}finally{await browser.close();}})().catch(()=>{console.error("System Chromium probe failed");process.exit(1);});'
@@ -391,8 +406,19 @@ RUN set -eu; export DEBIAN_FRONTEND=noninteractive; \
 
 COPY --chmod=0444 services/jobs/agent-runner/kodex_ocr.py /usr/lib/python3/dist-packages/kodex_ocr.py
 
+# Сотрудник запускает проверки из того же контейнера и с той же политикой,
+# что и обычные команды. Оба файла в образе доступны только для чтения.
+COPY --chmod=0444 services/jobs/agent-runner/check-browser.mjs /opt/kodex/check-browser.mjs
+COPY --chmod=0444 services/jobs/agent-runner/check-developer-tools.sh /opt/kodex/check-developer-tools.sh
+
 # Проверка с UID, GID и чистым окружением контейнера команд.
 USER 10002:29000
+
+RUN --network=none cd /tmp \
+	&& /usr/bin/env -i PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp TMPDIR=/tmp \
+		GOROOT=/usr/local/go GOTOOLCHAIN=local GOENV=off GOWORK=off GOMAXPROCS=2 \
+		/bin/sh /opt/kodex/check-developer-tools.sh \
+	&& node --check /opt/kodex/check-browser.mjs
 
 RUN --network=none --mount=type=bind,from=document-check,target=/tmp/document-check,readonly \
 	/usr/bin/env -i PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp TMPDIR=/tmp \

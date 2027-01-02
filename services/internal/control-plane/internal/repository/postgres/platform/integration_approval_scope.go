@@ -77,6 +77,14 @@ func (repository *Repository) approveIntegrationScope(
 	if consent.Lifetime == "INITIATOR_RESOURCE" && (initiatorID == "" || initiatorKind != "USER" || !initiatorActive) {
 		return errs.ErrForbidden
 	}
+	if definition.Metadata.Key == integrationpackage.SSHManagedDefinitionKey {
+		canonicalScopeInput, scopeInputErr := storedSSHScopeInput(boundedInput, inputDigest)
+		if scopeInputErr != nil {
+			return errs.ErrConflict
+		}
+		defer clear(canonicalScopeInput)
+		boundedInput = canonicalScopeInput
+	}
 	approvalScope, err := capability.ResolveApprovalScope(paths, boundedInput)
 	if err != nil {
 		return errs.ErrConflict
@@ -116,4 +124,15 @@ func (repository *Repository) approveIntegrationScope(
 		return pinEmailApprovalScopeTx(ctx, tx, current, invocationID, approvalScopeID)
 	}
 	return nil
+}
+
+// storedSSHScopeInput restores the exact owner input after JSONB formatting and verifies its original digest before scope resolution. The caller must clear the returned bytes.
+// storedSSHScopeInput восстанавливает исходное представление после форматирования JSONB и проверяет хеш перед вычислением области. Вызывающий код очищает возвращённые байты.
+func storedSSHScopeInput(raw []byte, digest string) ([]byte, error) {
+	canonical, err := canonicalSSHStoredInput(raw)
+	if err != nil || sshHealthHash(canonical) != digest {
+		clear(canonical)
+		return nil, errs.ErrUnavailable
+	}
+	return canonical, nil
 }

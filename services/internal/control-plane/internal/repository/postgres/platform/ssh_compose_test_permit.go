@@ -21,10 +21,11 @@ func (repository *Repository) issueSSHComposeTestPermit(ctx context.Context, tx 
 	var id, connectionRef, projectID, projectRef, initiatorRef string
 	var rawConfiguration, rawStored []byte
 	var expires time.Time
+	var version, digest string
 	var attempt int
 	if err := tx.QueryRow(ctx, querySSHComposeTest, pgx.StrictNamedArgs{"organization_id": current.organizationID, "test_ref": binding.ConnectionTestRef,
 		"lease_ref": binding.LeaseRef, "generation": binding.Generation, "fence_digest": sshcompose.Digest([]byte(binding.Fence)), "workload_instance": binding.WorkloadInstance}).Scan(
-		&id, &connectionRef, &rawConfiguration, &projectID, &projectRef, &initiatorRef, &expires, &rawStored, &attempt); err != nil {
+		&id, &connectionRef, &rawConfiguration, &version, &digest, &projectID, &projectRef, &initiatorRef, &expires, &rawStored, &attempt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, errs.ErrForbidden
 		}
@@ -34,7 +35,10 @@ func (repository *Repository) issueSSHComposeTestPermit(ctx context.Context, tx 
 	if json.Unmarshal(rawConfiguration, &configuration) != nil {
 		return nil, errs.ErrUnavailable
 	}
-	target, err := sshcompose.TargetFromConfiguration(configuration)
+	target, err := repository.sshComposeAdmission.TargetFromConfiguration(configuration)
+	if err == nil && repository.sshComposeAdmission.IsLocal(target) {
+		target, err = repository.sshComposeTarget(configuration, version, digest)
+	}
 	if err != nil || target.ProjectRef != projectRef {
 		return nil, errs.ErrForbidden
 	}
@@ -50,7 +54,7 @@ func (repository *Repository) issueSSHComposeTestPermit(ctx context.Context, tx 
 	if err := repository.requireAccess(ctx, tx, initiator, "secret.view", entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "SECRET", ResourceRef: secret.Ref}); err != nil {
 		return nil, err
 	}
-	snapshot := sshcompose.Snapshot{Version: sshcompose.ProtocolVersion, Target: target, SSHSecret: secret, RootRunRef: binding.ConnectionTestRef, SessionRef: binding.ConnectionTestRef, TurnRef: binding.ConnectionTestRef, Attempt: attempt}
+	snapshot := sshcompose.Snapshot{Version: target.Protocol(), Target: target, SSHSecret: secret, RootRunRef: binding.ConnectionTestRef, SessionRef: binding.ConnectionTestRef, TurnRef: binding.ConnectionTestRef, Attempt: attempt}
 	if len(rawStored) > 0 {
 		var stored sshcompose.Snapshot
 		if sshcompose.Decode(rawStored, &stored, 32768) != nil || !reflect.DeepEqual(stored, snapshot) {
@@ -63,10 +67,10 @@ func (repository *Repository) issueSSHComposeTestPermit(ctx context.Context, tx 
 		}
 	}
 	now := time.Now().UTC()
-	permit := sshcompose.Permit{Version: sshcompose.ProtocolVersion, Purpose: "INSPECT", Target: target, InvocationRef: binding.ConnectionTestRef, RootRunRef: binding.ConnectionTestRef,
+	permit := sshcompose.Permit{Version: target.Protocol(), Purpose: "INSPECT", Target: target, InvocationRef: binding.ConnectionTestRef, RootRunRef: binding.ConnectionTestRef,
 		SessionRef: binding.ConnectionTestRef, TurnRef: binding.ConnectionTestRef, Attempt: attempt, LeaseRef: binding.LeaseRef, Generation: binding.Generation,
 		EffectKey: "test_" + sshcompose.Digest([]byte(binding.ConnectionTestRef))[:32], InputDigest: sshcompose.Digest([]byte("{}")), IssuedAt: now.Unix(), ExpiresAt: expires.Unix(), Deadline: expires.Unix()}
-	signed, err := sshcompose.Sign(permit, ed25519.PrivateKey(repository.sshComposeSigningKey), now)
+	signed, err := repository.sshComposeAdmission.Sign(permit, ed25519.PrivateKey(repository.sshComposeSigningKey), now)
 	if err != nil {
 		return nil, errs.ErrForbidden
 	}

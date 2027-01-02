@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	workflowservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/workflow"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 )
@@ -163,18 +164,24 @@ func TestWorkflowQAIssueEvidence(t *testing.T) {
 	}
 }
 
-// TestWorkflowEvidenceContinuationEnvelope retains every failure/receipt and the original task;
+// TestWorkflowEvidenceContinuationEnvelope retains failures and receipts without replaying the assignment;
 // overflow is a typed durable delivery outcome rather than truncated evidence or another effect.
-// TestWorkflowEvidenceContinuationEnvelope сохраняет каждый failure/receipt и исходный task;
+// TestWorkflowEvidenceContinuationEnvelope сохраняет ошибки и квитанции без повтора поручения;
 // overflow — typed durable delivery outcome, не усечение evidence либо повторный effect.
 func TestWorkflowEvidenceContinuationEnvelope(t *testing.T) {
 	snapshot := asJSON(map[string]any{"schema": "kodex.workflow-evidence-outcomes.v1", "task": "Original published stage and final declaration.", "nativeOutcomes": []map[string]any{{"invocationRef": "inv_12345678", "state": "FAILED", "safeErrorCode": "INTEGRATION_REQUEST_REJECTED"}, {"invocationRef": "inv_23456789", "state": "SUCCEEDED", "receiptRef": "erc_12345678", "resultSummary": "Exact result"}}})
 	task, err := workflowEvidenceContinuationTask(snapshot)
-	if err != nil || !strings.Contains(task, "Original published stage") || !strings.Contains(task, "FAILED") || !strings.Contains(task, "erc_12345678") {
-		t.Fatal("continuation omitted owner fact", err)
+	if err != nil || strings.Contains(task, "Original published stage") || !strings.Contains(task, "FAILED") || !strings.Contains(task, "erc_12345678") {
+		t.Fatal("continuation repeated the assignment or omitted owner facts", err)
 	}
-	oversized := asJSON(map[string]any{"schema": "kodex.workflow-evidence-outcomes.v1", "task": strings.Repeat("x", 32768), "nativeOutcomes": []map[string]any{{"state": "SUCCEEDED"}}})
-	if _, err := workflowEvidenceContinuationTask(oversized); !errors.Is(err, errWorkflowEvidenceDeliveryLimit) {
+	boundary := strings.Repeat("я", runtimecontract.MaximumAssistantTurnCodepoints)
+	source := func(initial string) []byte {
+		return asJSON(map[string]any{"schema": workflowEvidenceSnapshotSchema, "task": initial, "nativeOutcomes": []map[string]any{{"state": "SUCCEEDED"}}})
+	}
+	if next, err := workflowEvidenceContinuationTask(source(boundary)); err != nil || strings.Contains(next, boundary) {
+		t.Fatal("source and continuation must have independent turn budgets")
+	}
+	if _, err := workflowEvidenceContinuationTask(source(boundary + "я")); !errors.Is(err, errWorkflowEvidenceDeliveryLimit) {
 		t.Fatal("oversized evidence silently truncated")
 	}
 }

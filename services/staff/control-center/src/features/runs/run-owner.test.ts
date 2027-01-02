@@ -3,6 +3,7 @@ import { createSSRApp, h } from "vue";
 import { createI18n } from "vue-i18n";
 import { describe, expect, it, vi } from "vitest";
 import RunGraphNode from "./RunGraphNode.vue";
+import { presentRuntimeText, runNodeSummary } from "./runtime-text";
 import type { Run, RunNode } from "@/shared/api/generated/openapi/types.gen";
 import {
   assertAssistantRetryIdentity,
@@ -306,10 +307,26 @@ describe("устойчивые подписи канонических типо�
   });
 });
 
+it("показывает в плитке менеджера и её подсказке короткий вывод без служебной цитаты", async () => {
+  const text =
+    '**Итог проверки.** Не хватает данных. Ответ с inline-JSON, в котором указан только `{"key":"receipt","source":{"kind":"CURRENT_COMPLETION"}}` — без сверенных значений.';
+  const html = await renderNodeHeader(
+    "AGENT_EXECUTION",
+    "SUCCEEDED",
+    "EMPLOYEE",
+    text,
+  );
+  expect(html).toContain('title="Итог проверки. Не хватает данных."');
+  expect(html).toContain(">Итог проверки. Не хватает данных.</span>");
+  expect(html).not.toContain("receipt");
+  expect(html).not.toContain("**");
+});
+
 async function renderNodeHeader(
   type: RunNode["type"],
   state: RunNode["state"],
   executionLabel?: "ASSISTANT" | "EMPLOYEE" | "SESSION",
+  progress?: string,
 ): Promise<string> {
   const node: RunNode = {
     ref: "nod_fixture",
@@ -318,6 +335,11 @@ async function renderNodeHeader(
     state,
     displayName: "Имя узла сохраняется",
     role: "Проверенная роль",
+    progressSummary: runNodeSummary(
+      progress,
+      (value) => presentRuntimeText(value, (text) => text),
+      () => "Подробнее",
+    ),
     attempt: 1,
     artifactRefs: [],
     childRunRefs: [],

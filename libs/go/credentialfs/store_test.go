@@ -65,6 +65,13 @@ func TestStoreReadsBoundedPrivateFile(t *testing.T) {
 // ..data, у которых конечный read-only файл остаётся внутри корня Secret.
 func TestStoreReadsProjectedExactSecretKey(t *testing.T) {
 	root := t.TempDir()
+	store, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.KeyProjected("github-token") {
+		t.Fatal("missing key appeared ready before the projection")
+	}
 	data := filepath.Join(root, "..2026_08_28")
 	if err := os.Mkdir(data, 0o700); err != nil {
 		t.Fatal(err)
@@ -78,9 +85,8 @@ func TestStoreReadsProjectedExactSecretKey(t *testing.T) {
 	if err := os.Symlink(filepath.Join("..data", "github-token"), filepath.Join(root, "github-token")); err != nil {
 		t.Fatal(err)
 	}
-	store, err := New(root)
-	if err != nil {
-		t.Fatal(err)
+	if !store.KeyProjected("github-token") || store.KeyProjected("other") || store.KeyProjected("../github-token") {
+		t.Fatal("projected key readiness did not preserve the exact name")
 	}
 	value, err := store.ReadKey("github-token")
 	if err != nil || string(value) != "value" {
@@ -104,6 +110,9 @@ func TestStoreRejectsProjectedKeyOutsideRoot(t *testing.T) {
 	store, err := New(root)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if store.KeyProjected("github-token") {
+		t.Fatal("out-of-root projection appeared ready")
 	}
 	if _, err := store.ReadKey("github-token"); err == nil {
 		t.Fatal("ожидался закрытый отказ для projected key за пределами credential root")

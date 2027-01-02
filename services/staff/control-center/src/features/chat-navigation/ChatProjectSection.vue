@@ -355,7 +355,6 @@ function pinnedItem(
 ): boolean {
   return props.pinned.has(pinKey(childPinIdentity(kind, ref, workRef)));
 }
-let timer: ReturnType<typeof setTimeout> | undefined;
 watch(
   () =>
     props.section === "agents"
@@ -367,14 +366,8 @@ watch(
           .filter((item) => item.projectRef === props.projectRef)
           .map((item) => `${item.ref}:${String(item.version)}`)
           .join("|"),
-  () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      void catalog.load();
-    }, 400);
-  },
+  catalog.invalidate,
 );
-onBeforeUnmount(() => clearTimeout(timer));
 </script>
 
 <template>

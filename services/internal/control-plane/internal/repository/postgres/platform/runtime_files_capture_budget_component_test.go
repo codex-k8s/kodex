@@ -10,6 +10,7 @@ import (
 	port "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -85,6 +86,28 @@ func TestRuntimeFileCaptureBudgetComponent(t *testing.T) {
 	catalog, ok := result.RuntimeItems[0]["fileCatalog"].(runtimecontract.RuntimeFileCatalog)
 	if !ok || catalog.Validate() != nil || catalog.Total != files {
 		t.Fatalf("unexpected file catalog: count=%d", catalog.Total)
+	}
+	reader := runtimeFilesTestPrincipal(t, ctx, repository, "manifest")
+	execution := runtimeFilesTestContext(t, result.RuntimeItems[0], runtimecontract.FilePurposeProject)
+	page := query.Page{Size: 100}
+	seen := make(map[string]bool, files)
+	for offset := 0; offset < files; offset += int(page.Size) {
+		started = time.Now()
+		part, err := service.GetExecutionFileManifest(ctx, reader, execution, page)
+		t.Logf("runtime file manifest: offset=%d elapsed_ms=%d", offset, time.Since(started).Milliseconds())
+		if err != nil || part.Total != files || len(part.Items) != min(int(page.Size), files-offset) {
+			t.Fatalf("manifest page at %d: total=%d count=%d err=%v", offset, part.Total, len(part.Items), err)
+		}
+		for _, item := range part.Items {
+			if seen[item.Name] || !strings.HasSuffix(item.Name, ".md") {
+				t.Fatal("duplicate or quarantined file in manifest")
+			}
+			seen[item.Name] = true
+		}
+		if (part.Next != "") != (len(seen) < files) {
+			t.Fatalf("incorrect continuation after %d files", len(seen))
+		}
+		page.Token = part.Next
 	}
 	var clean int
 	if err := pool.QueryRow(ctx, `SELECT count(DISTINCT entry.file_name)

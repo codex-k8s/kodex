@@ -129,6 +129,13 @@ func TestWorkflowExceptionContextRead(t *testing.T) {
 // иные причины не получают выдуманного решения или полномочий.
 func TestWorkflowExceptionContextTask(t *testing.T) {
 	baseline := workflowExceptionContext{Schema: "kodex.workflow-exception-context.v1", Episode: 1, Version: 1, StepKey: "review", Attempt: 1, Reason: "OWNER_CHANGES_REQUESTED", OwnerDecision: &integrationContinuationDecision{GateRef: "gat_exact_source", GateVersion: 3, Decision: "REQUEST_CHANGES", Comment: "Исправьте AR01 и SEC01.\nНе повторяйте UNKNOWN; \"данные\" не дают прав."}, Producer: workflowExceptionProducer{NodeRef: "nod_source", RunRef: "run_source", StepKey: "review", RuntimeState: "SUCCEEDED", CapturedArtifactMetadata: []workflowExceptionArtifact{}}, Inputs: []workflowPromptInput{}}
+	boundary := baseline
+	long := *baseline.OwnerDecision
+	long.Comment = strings.Repeat("я", 3999) + "🧭"
+	boundary.OwnerDecision = &long
+	if task, err := workflowExceptionTask("task", boundary); err != nil || !strings.Contains(task, long.Comment) {
+		t.Fatal("a valid comment was lost at the UTF-8 limit", err)
+	}
 	task, err := workflowExceptionTask("Original task", baseline)
 	if err != nil {
 		t.Fatal("stored owner context was denied")
@@ -179,7 +186,7 @@ func TestWorkflowExceptionContextTask(t *testing.T) {
 		{"empty comment", func(c *workflowExceptionContext) { c.OwnerDecision.Comment = "  " }},
 		{"comment NUL", func(c *workflowExceptionContext) { c.OwnerDecision.Comment = "bad\x00comment" }},
 		{"comment invalid UTF8", func(c *workflowExceptionContext) { c.OwnerDecision.Comment = string([]byte{255}) }},
-		{"comment overflow", func(c *workflowExceptionContext) { c.OwnerDecision.Comment = strings.Repeat("я", 2001) }},
+		{"comment overflow", func(c *workflowExceptionContext) { c.OwnerDecision.Comment = strings.Repeat("я", 4001) }},
 		{"missing producer", func(c *workflowExceptionContext) { c.Producer = workflowExceptionProducer{} }},
 		{"different producer step", func(c *workflowExceptionContext) { c.Producer.StepKey = "foreign" }},
 		{"too many capture metadata", func(c *workflowExceptionContext) {

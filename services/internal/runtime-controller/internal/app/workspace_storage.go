@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"time"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
@@ -26,6 +27,39 @@ func (runtime *runtime) reconcileWorkspaceStorage(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return runtime.reconcileWorkspaceObservations(ctx, values)
+}
+
+// reconcileCompletedWorkspace polls just the tracked writer after the owner has accepted completion.
+// Cancellation joins the existing tracker. Missing proof or budget expiry leaves the paginated sweep intact.
+// reconcileCompletedWorkspace после квитанции владельца опрашивает только завершившийся процесс записи.
+// Отмена завершает опрос вместе с наблюдателем. При нехватке времени или доказательств остаётся постраничный обход.
+func (runtime *runtime) reconcileCompletedWorkspace(parent context.Context, input runtimecontract.RunnerInput) {
+	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
+	defer cancel()
+	poll := time.NewTicker(time.Second)
+	defer poll.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-poll.C:
+			values, retry := runtime.manager.CompletedWorkspaceQuiescence(ctx, input)
+			if !retry {
+				return
+			}
+			if len(values) != 0 {
+				if runtime.reconcileWorkspaceObservations(ctx, values) != nil {
+					return
+				}
+			}
+		}
+	}
+}
+
+// reconcileWorkspaceObservations releases resources only after an exact matching owner receipt.
+// reconcileWorkspaceObservations освобождает ресурсы только после проверки точной квитанции владельца.
+func (runtime *runtime) reconcileWorkspaceObservations(ctx context.Context, values []workload.WorkspaceQuiescenceObservation) error {
 	ctx, cancel := context.WithTimeout(ctx, runtime.config.RequestTimeout)
 	defer cancel()
 	for _, value := range values {

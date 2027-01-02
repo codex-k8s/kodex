@@ -165,7 +165,7 @@ func completionManifest(input runtimecontract.RunnerInput, payload runtimecontra
 		})
 	}
 	usage := payload.Usage
-	return &cp.CompleteExecutionManifest{
+	manifest := &cp.CompleteExecutionManifest{
 		Mutation: &cp.MutationContext{IdempotencyKey: stableKey(input.LeaseRef, "complete")},
 		LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration,
 		Success: payload.Success, ResultSummary: payload.ResultSummary, SafeErrorCode: payload.SafeErrorCode,
@@ -177,6 +177,10 @@ func completionManifest(input runtimecontract.RunnerInput, payload runtimecontra
 			ReasoningOutputTokens: usage.ReasoningOutputTokens, ModelContextWindow: usage.ModelContextWindow,
 		},
 	}
+	if !manifest.Success {
+		manifest.FailurePhase, manifest.EffectState, manifest.RetryDisposition = "UNKNOWN", "UNKNOWN", "REVIEW_REQUIRED"
+	}
+	return manifest
 }
 
 // forwardCompletion keeps at most one outgoing chunk at a time and preserves owner send

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"os"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
 	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
+	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/hooks"
 	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/mattermost"
 	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/telegram"
 	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/usertext"
@@ -21,6 +23,9 @@ import (
 )
 
 const (
+	// hooksTLS is a server-only projection independent of the internal RPC profile.
+	// hooksTLS задаёт отдельную проекцию серверного сертификата вне профиля внутренних RPC.
+	hooksTLS = "/var/run/secrets/kodex/interaction-gateway/hooks-tls/"
 	// issuerUID pins the workload grant issuer's expected file owner, not the identity of an external chat user.
 	// RU: issuerUID закрепляет ожидаемого владельца файла издателя workload grant, а не идентичность внешнего пользователя чата.
 	issuerUID = 29001
@@ -88,6 +93,18 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	if err != nil {
 		return err
 	}
+	listener, err := net.Listen("tcp", config.HooksListen)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	hookWorker, err := hooks.Worker(listener, hooks.Config{
+		Origin: config.PublicOrigin, Certificate: hooksTLS + "tls.crt", Key: hooksTLS + "tls.key", CA: hooksTLS + "ca.crt",
+		OperationTimeout: config.OperationTimeout, ShutdownTimeout: config.ShutdownTimeout,
+	}, control.Interaction, readiness)
+	if err != nil {
+		return err
+	}
 	if err := technical.Listen(); err != nil {
 		return err
 	}
@@ -96,6 +113,7 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	sources := newSourceManager(control.Interaction, adapter, logger, config)
 	workers := serviceruntime.StartWorkers(lifecycle,
 		technical.Worker(),
+		hookWorker,
 		runInteractionReadiness(control, readiness, metrics, config),
 		runDeliveryLoop(control, adapter, logger, config, telegramAdapter),
 		runInvocationLoop(control.Runtime, executor, logger, config),

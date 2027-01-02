@@ -268,7 +268,7 @@ func testManagedFolderCollection(t *testing.T, input model.Input) {
 		return managedworkspace.CommandResult{Status: "QUIESCENT"}, nil
 	}
 	record := func(_ context.Context, call runtimecontract.NativeToolCall) error { return call.Validate() }
-	handler, err := managedworkspace.NewHandler(input, owner, execute, record, slog.Default(), nil)
+	handler, err := managedworkspace.NewHandler(input, owner, execute, record, slog.Default(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func testManagedImageCollection(t *testing.T, input model.Input) {
 		return map[string]any{"profile": "managed-workspace-v1", "input_digest": input.InputDigest, "tools": runtimecontract.RuntimeWorkspaceToolNames(input)}, nil
 	}
 	record := func(_ context.Context, call runtimecontract.NativeToolCall) error { return call.Validate() }
-	if _, err := managedworkspace.NewHandler(input, owner, nil, record, slog.Default(), nil); err == nil {
+	if _, err := managedworkspace.NewHandler(input, owner, nil, record, slog.Default(), nil, nil); err == nil {
 		t.Fatal("image profile accepted missing callback")
 	}
 	bodies := map[string]string{"a.jpg": "\xff\xd8\xffimage", "b.png": "\x89PNG\r\n\x1a\nimage", "c.gif": "GIF89aimage", "d.webp": "RIFF\x00\x00\x00\x00WEBPVP8 image"}
@@ -333,7 +333,7 @@ func testManagedImageCollection(t *testing.T, input model.Input) {
 		sum := sha256.Sum256([]byte(data))
 		return filetransfer.WebFile{Body: io.NopCloser(strings.NewReader(data)), Digest: func() string { return hex.EncodeToString(sum[:]) }}, nil
 	}
-	h, err := managedworkspace.NewHandler(input, owner, nil, record, slog.Default(), fetch)
+	h, err := managedworkspace.NewHandler(input, owner, nil, record, slog.Default(), fetch, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

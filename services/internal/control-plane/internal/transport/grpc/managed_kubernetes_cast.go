@@ -74,7 +74,19 @@ func managedKubernetesChildToProto(child entity.ManagedKubernetesChildEffect) *c
 // Допускает только fixed current message tree; maps, oversized envelope и excessive nesting
 // требуют явного contract change вместо permissive intermediate representation.
 func managedKubernetesWireValid(input proto.Message) bool {
-	if input == nil || proto.Size(input) > 256<<10 {
+	return boundedRPCFields(input)
+}
+
+// boundedRPCFields validates closed RPC messages before copying any nested fields into a domain command.
+// boundedRPCFields проверяет закрытый состав RPC до копирования вложенных полей в доменную команду.
+func boundedRPCFields(input proto.Message) bool {
+	return boundedRPCFieldsWithSize(input, 256<<10)
+}
+
+// boundedRPCFieldsWithSize rejects unrecognized fields before dispatch within a fixed method budget.
+// boundedRPCFieldsWithSize отвергает неизвестные поля до вызова с учётом фиксированного бюджета метода.
+func boundedRPCFieldsWithSize(input proto.Message, maximum int) bool {
+	if input == nil || proto.Size(input) > maximum {
 		return false
 	}
 	nodes := 0

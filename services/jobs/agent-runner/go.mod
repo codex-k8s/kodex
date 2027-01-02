@@ -5,6 +5,7 @@ go 1.26.12
 require (
 	github.com/codex-k8s/kodex/libs/go/internalrpcauth v0.0.0
 	github.com/codex-k8s/kodex/libs/go/observability v0.0.0
+	github.com/codex-k8s/kodex/libs/go/repositorybundle v0.0.0
 	github.com/codex-k8s/kodex/libs/go/runtimecontract v0.0.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	go.yaml.in/yaml/v2 v2.4.3
@@ -93,3 +94,5 @@ replace github.com/codex-k8s/kodex/libs/go/integrationpackage => ../../../libs/g
 replace github.com/codex-k8s/kodex/libs/go/managedkubernetes => ../../../libs/go/managedkubernetes
 
 replace github.com/codex-k8s/kodex/libs/go/managedssh => ../../../libs/go/managedssh
+
+replace github.com/codex-k8s/kodex/libs/go/repositorybundle => ../../../libs/go/repositorybundle

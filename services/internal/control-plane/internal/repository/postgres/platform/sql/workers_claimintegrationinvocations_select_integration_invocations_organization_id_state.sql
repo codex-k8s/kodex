@@ -123,21 +123,40 @@ WHERE i.organization_id=$1::uuid
         OR (n.state='FAILED' AND r.state='FAILED' AND n.finished_at IS NOT NULL
           AND n.safe_error_code='PROVIDER_UNAVAILABLE' AND r.safe_error_code=n.safe_error_code)))
     OR (
+      -- После решения для SSH_TARGET прямой запуск ждёт квитанцию при уже
+      -- завершённом ходе. Ниже обязательны точное решение, снимок и права.
+      $9::boolean AND $6<>'' AND i.ref=$6 AND r.id=root.id AND root.state='RUNNING'
+      AND n.state='SUCCEEDED' AND n.finished_at IS NOT NULL AND i.risk<>'READ'
+      AND NOT EXISTS (SELECT 1 FROM control_plane.run_edges continuation
+        WHERE continuation.organization_id=i.organization_id AND continuation.root_run_id=root.id
+          AND continuation.source_node_id=n.id AND continuation.type='CONTINUES'))
+    OR (
       -- После последнего согласования корень уже RUNNING. Для SSH продолжение
       -- создаётся только по итогу действия, поэтому до него проверяем исходный ход.
       $5::boolean AND root.state='RUNNING' AND r.state='SUCCEEDED' AND n.state='SUCCEEDED'
-      AND n.finished_at IS NOT NULL AND i.operation='ssh.compose.deploy' AND i.risk='WRITE'
+      AND n.finished_at IS NOT NULL
+      AND ((i.operation='ssh.compose.deploy' AND i.risk='WRITE'
+            AND i.ssh_compose_snapshot->>'deploymentRef'=i.ref
+            AND i.ssh_compose_snapshot->>'deploymentEffectKey'=i.effect_key
+            AND i.ssh_compose_snapshot->>'deploymentInputDigest'=i.input_digest)
+        OR (i.operation='application.build' AND i.risk='SENSITIVE' AND i.capability_key=i.operation
+            AND i.ssh_compose_snapshot->>'version'='2'
+            AND i.ssh_compose_snapshot->'target'->>'runtimeImage'='APPLICATION'))
       AND ((i.state='READY' AND i.generation=0 AND NOT i.ssh_compose_recovery)
         OR (i.state='UNKNOWN_OUTCOME' AND i.generation>0))
-      AND i.ssh_compose_snapshot->>'deploymentRef'=i.ref
-      AND i.ssh_compose_snapshot->>'deploymentEffectKey'=i.effect_key
-      AND i.ssh_compose_snapshot->>'deploymentInputDigest'=i.input_digest
       AND NOT EXISTS (SELECT 1 FROM control_plane.run_edges continuation
         WHERE continuation.organization_id=i.organization_id AND continuation.root_run_id=root.id
           AND continuation.source_node_id=n.id AND continuation.type='CONTINUES')
     ))
-    AND i.risk<>'READ' AND (i.approval_policy='HUMAN_EACH_EFFECT'
-      OR (i.approval_policy='HUMAN_SCOPED' AND (r.id=root.id OR resumed.ordinary_write)))
+    AND ((i.risk<>'READ' AND (i.approval_policy='HUMAN_EACH_EFFECT'
+      OR (i.approval_policy='HUMAN_SCOPED' AND (r.id=root.id OR resumed.ordinary_write))))
+      -- После последнего решения прямой запуск уже RUNNING, но CONTINUES
+      -- ждёт результата чтения. Для ящика отдельное решение возможно и при NONE.
+      -- Ниже обязательны точное ребро Gate, завершённая аренда и актуальные права.
+      OR (i.risk='READ' AND n.state='SUCCEEDED' AND r.id=root.id AND root.state='RUNNING'
+        AND NOT ($5::boolean OR $7::boolean OR $9::boolean)
+        AND (i.approval_policy IN ('HUMAN_EACH_EFFECT','HUMAN_SCOPED')
+          OR (c.definition_key='email' AND i.approval_policy='NONE' AND i.mailbox_gate_required))))
     AND (i.state<>'READY' OR i.generation=0)
     AND n.type='AGENT_EXECUTION' AND n.materialization_state='MATERIALIZED'
     AND n.run_id=r.id AND n.root_run_id=root.id
@@ -296,8 +315,14 @@ WHERE i.organization_id=$1::uuid
     i.state='UNKNOWN_OUTCOME'
     AND ((c.definition_key='synthetic' AND i.operation='synthetic.journal.write')
       OR (c.definition_key='ssh-compose' AND i.operation='ssh.compose.deploy')
+      -- Восстановление регистрации читает только уже сохранённую квитанцию.
+      OR ($5::boolean AND c.definition_key='ssh-compose' AND i.operation='application.build'
+          AND i.capability_key=i.operation AND i.generation<4 AND i.application_state='BUILD_PENDING'
+          AND i.application_version=1 AND i.application_generation=0)
       OR (c.definition_key='gitlab' AND i.operation=i.capability_key AND i.generation<4
-        AND i.operation IN ('gitlab.issue.create','gitlab.merge_request.create'))
+        AND i.operation IN ('gitlab.issue.create','gitlab.merge_request.create','gitlab.git.push','gitlab.git.propose'))
+      OR (c.definition_key='github' AND i.operation=i.capability_key AND i.generation<4
+        AND i.operation IN ('github.git.push','github.git.propose'))
       OR (i.generation<4 AND i.operation=i.capability_key AND
         ((c.definition_key='jira-server-dc' AND i.operation IN ('jira.issue.create','jira.issue.comment.write','jira.issue.description.update'))
          OR (c.definition_key='confluence-server-dc' AND i.operation IN ('confluence.page.create','confluence.page.update')))))

@@ -12,8 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/codex"
@@ -184,5 +186,55 @@ func TestWorkspaceCompletionArtifactCollectionDenialIsObserved(t *testing.T) {
 	}
 	if strings.Contains(output.String(), "PRIVATE_") || len(record) != 5 {
 		t.Fatal("artifact collection diagnostic disclosed a private path or body")
+	}
+}
+
+// TestArtifactRetryExcludesReadinessWriter forces a probe between complete uploads. A retry
+// must reopen the same pinned file, and the workspace must accept probes after the callback.
+// TestArtifactRetryExcludesReadinessWriter вызывает пробу между двумя отправками результата.
+// Повтор открывает тот же файл, после ответа рабочая область снова принимает пробы.
+func TestArtifactRetryExcludesReadinessWriter(t *testing.T) {
+	root := t.TempDir()
+	outbox := filepath.Join(root, ".kodex/outbox")
+	if err := os.MkdirAll(outbox, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outbox, "control.txt"), []byte("000042|0|false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	input := model.Input{RuntimeRevisionDigest: strings.Repeat("a", 64), Attempt: 1, LeaseRef: "lease_fixture",
+		WorkspaceRoot: root, Capabilities: []string{runtimecontract.ArtifactCapability}}
+	result := codex.Result{Outcome: "SUCCEEDED", FinalMessage: "OK"}
+	policy := runtimecontract.RuntimeWorkspacePolicyV1()
+	var calls atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var payload runtimecontract.RunnerCompletionRequest
+		if err := readTestCompletion(request.Body, &payload); err != nil || !payload.Success || len(payload.Artifacts) != 2 || payload.Artifacts[1].FileName != "control.txt" {
+			t.Error("pinned result was not delivered")
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if calls.Add(1) == 1 {
+			probe, cancel := context.WithTimeout(request.Context(), 80*time.Millisecond)
+			defer cancel()
+			if workspacepolicy.RunCanary(probe, root, policy) == nil {
+				t.Error("probe changed the outbox between uploads")
+			}
+			writer.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		writer.WriteHeader(http.StatusNoContent)
+	}))
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAnyClientCert}
+	server.StartTLS()
+	defer server.Close()
+	client := completionTestClient(t, &input, server)
+	if err := completeExecutedTurn(t.Context(), input, client, result, func(ctx context.Context) error {
+		return workspacepolicy.RunCanary(ctx, root, policy)
+	}, slog.Default()); err != nil || calls.Load() != 2 {
+		t.Fatalf("completion attempts = %d, error = %v", calls.Load(), err)
+	}
+	if err := workspacepolicy.RunCanary(t.Context(), root, policy); err != nil {
+		t.Fatal(err)
 	}
 }

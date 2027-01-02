@@ -14,6 +14,7 @@ import { mutateWithRetry } from "@/shared/api/mutation";
 import { asProblem, unwrap, type AppProblem } from "@/shared/api/problem";
 import { versionedMutationHeaders } from "@/shared/api/versioned-mutation-headers";
 import { chatNodeKey } from "./model";
+import type { ChatReadRecovery } from "./read-recovery";
 
 export function pinKey(identity: ChatPinIdentity): string {
   return chatNodeKey(identity.kind, identity.ref, identity.workRef);
@@ -52,7 +53,7 @@ function pinIdentity(pin: ChatPin): ChatPinIdentity {
 }
 
 // BroadcastChannel передаёт только сигнал перечитать сервер. Выбранные чаты, проекты и черновики остаются в своей вкладке.
-export function useChatPins(owner: () => string) {
+export function useChatPins(owner: () => string, recover?: ChatReadRecovery) {
   const page = shallowRef<ChatPinPage>();
   const problem = shallowRef<AppProblem>();
   const loading = ref(false);
@@ -62,7 +63,7 @@ export function useChatPins(owner: () => string) {
   let scopeGeneration = 0;
   let pendingRefresh = false;
 
-  async function load(keepIssue = false): Promise<void> {
+  async function load(keepIssue = false, initial = false): Promise<void> {
     const requestOwner = owner();
     if (!requestOwner) return;
     if (saving.value) {
@@ -91,6 +92,10 @@ export function useChatPins(owner: () => string) {
       if (issue.kind === "forbidden" || issue.kind === "unauthorized")
         page.value = undefined;
       problem.value = issue;
+      if (initial)
+        recover?.(issue, controller.signal, async () => {
+          if (active()) await load();
+        });
     } finally {
       if (active()) loading.value = false;
     }
@@ -194,7 +199,7 @@ export function useChatPins(owner: () => string) {
         channel = new BroadcastChannel(`kodex.chat.pins.${currentOwner}`);
         channel.onmessage = focus;
       }
-      void load();
+      void load(false, true);
     },
     { immediate: true },
   );

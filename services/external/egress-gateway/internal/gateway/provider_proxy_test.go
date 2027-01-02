@@ -71,6 +71,21 @@ func providerProxyFixture(t *testing.T, host string, access runtimecontract.Runt
 	return client, resolver, dialer, done
 }
 
+// providerTimingPolicy shortens only the two waits under test while preserving the signed route.
+// providerTimingPolicy сокращает только два проверяемых срока и сохраняет проверку подписанного маршрута.
+type providerTimingPolicy struct {
+	AuthenticatedAccessPolicy
+}
+
+// Limits separates the short CONNECT budget from the longer model idle interval in tests.
+// Limits разделяет короткий срок приёма CONNECT и более долгий срок ожидания модели в тестах.
+func (p providerTimingPolicy) Limits() policy.Limits {
+	limits := p.AuthenticatedAccessPolicy.Limits()
+	limits.HeaderTimeoutMilliseconds = 500
+	limits.IdleTimeoutMilliseconds = 1500
+	return limits
+}
+
 // providerProxyTransportFixture keeps catalog routing and observability independent of real DNS, sockets and registries.
 // providerProxyTransportFixture отделяет тестовые маршрутизацию и метрики от внешних DNS, сокетов и реестров.
 type providerProxyTransportFixture struct {
@@ -80,6 +95,7 @@ type providerProxyTransportFixture struct {
 	resolver      Resolver
 	dialer        LiteralDialer
 	metrics       *observability.Metrics
+	shortWaits    bool
 }
 
 // connectProviderProxyFixture exercises CONNECT authorization and downstream TLS with a signed synthetic route.
@@ -97,7 +113,11 @@ func connectProviderProxyFixture(t *testing.T, host string, access runtimecontra
 		t.Fatal(err)
 	}
 	proxyCA, roots := proxyAuthorityFixture(t)
-	server, err := NewAuthenticated(t.Context(), ":8084", active, fixture.resolver, fixture.dialer, readyStub(true), fixture.metrics, proxyCA)
+	var route AuthenticatedAccessPolicy = active
+	if fixture.shortWaits {
+		route = providerTimingPolicy{active}
+	}
+	server, err := NewAuthenticated(t.Context(), ":8084", route, fixture.resolver, fixture.dialer, readyStub(true), fixture.metrics, proxyCA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +355,11 @@ func TestModelPOSTOutcomes(t *testing.T) {
 		name, method, path, outcome, statusClass, httpErrorCode string
 		upstreamStatus, downstreamStatus                        int
 		failDial, failTLS, truncate                             bool
+		headerDelay                                             time.Duration
 	}{
+		{name: "slow model headers", method: "POST", path: modelPath, headerDelay: 900 * time.Millisecond, upstreamStatus: 200, downstreamStatus: 200, outcome: "forwarded", statusClass: "2XX"},
+		{name: "slow catalog headers", method: "GET", path: basePath + "/models", headerDelay: 900 * time.Millisecond, upstreamStatus: 200, downstreamStatus: 502},
+		{name: "slow model beyond idle budget", method: "POST", path: modelPath, headerDelay: 2100 * time.Millisecond, upstreamStatus: 200, downstreamStatus: 502, outcome: "upstream_timeout", statusClass: "NONE"},
 		{name: "forwarded success", method: "POST", path: modelPath, upstreamStatus: 200, downstreamStatus: 200, outcome: "forwarded", statusClass: "2XX"},
 		{name: "forwarded redirect", method: "POST", path: modelPath, upstreamStatus: 302, downstreamStatus: 302, outcome: "forwarded", statusClass: "3XX"},
 		{name: "forwarded bad request", method: "POST", path: modelPath, upstreamStatus: 400, downstreamStatus: 400, outcome: "forwarded", statusClass: "4XX", httpErrorCode: "400"},
@@ -361,7 +385,7 @@ func TestModelPOSTOutcomes(t *testing.T) {
 			resolver := &fakeResolver{err: errors.New("synthetic DNS should not be used by a pinned model route")}
 			pipeDialer := &fakeDialer{peers: make(chan net.Conn, 1)}
 			fixture := providerProxyTransportFixture{basePath: basePath, api: runtimecontract.ModelAPIChatCompletions,
-				upstreamRoots: roots, resolver: resolver, dialer: pipeDialer, metrics: metrics}
+				upstreamRoots: roots, resolver: resolver, dialer: pipeDialer, metrics: metrics, shortWaits: test.headerDelay > 0}
 			if test.failDial {
 				fixture.dialer = &operatorPinsDialer{}
 			}
@@ -387,6 +411,13 @@ func TestModelPOSTOutcomes(t *testing.T) {
 					}
 					_, _ = io.Copy(io.Discard, request.Body)
 					_ = request.Body.Close()
+					if test.headerDelay > 0 {
+						select {
+						case <-time.After(test.headerDelay):
+						case <-t.Context().Done():
+							return
+						}
+					}
 					upstreamBody := "synthetic private diagnostic body"
 					length := len(upstreamBody)
 					if test.truncate {

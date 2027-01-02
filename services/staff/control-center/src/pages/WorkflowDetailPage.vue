@@ -27,10 +27,12 @@ import { requestConfirmation } from "@/shared/ui/confirmation";
 import WorkflowReworkPolicyControl from "@/features/workflows/WorkflowReworkPolicyControl.vue";
 import WorkflowResultContractEditor from "@/features/workflows/WorkflowResultContractEditor.vue";
 import {
+  missingWorkflowFileAccess,
   newWorkflowStepKey,
   validWorkflowDAG,
   workflowEvidenceProfileSteps,
   workflowModeSteps,
+  workflowReviewSubjects,
 } from "@/features/workflows/result-contract";
 import type {
   WorkflowInputFieldInput,
@@ -290,6 +292,45 @@ const needsFirstStep = computed(
   () =>
     workflow.value?.nextActions.includes("VALIDATE") && form.steps.length === 0,
 );
+const missingFileSteps = computed(() =>
+  serverMode.value
+    ? form.steps.flatMap((step, index) =>
+        missingWorkflowFileAccess(
+          step.resultRequirements,
+          step.requiredCapabilityKeys,
+        )
+          ? [index + 1]
+          : [],
+      )
+    : [],
+);
+const reviewSubjects = computed(() =>
+  workflowReviewSubjects(
+    form.steps,
+    "ref",
+    form.reworkPolicy,
+    form.resultEvidenceProfile,
+  ),
+);
+const publicationHintId = `${editorId}-publication-hint`;
+const fileAccessHint = computed(() =>
+  missingFileSteps.value.length
+    ? t("workflowResults.missingFileSteps", {
+        steps: missingFileSteps.value.join(", "),
+      })
+    : undefined,
+);
+const publicationHint = computed(() => {
+  const invalid = reviewSubjects.value.invalidSteps;
+  if (!serverMode.value || !invalid.length) return fileAccessHint.value;
+  return [
+    t("workflowResults.reviewSubjectSteps", { steps: invalid.join(", ") }),
+    t("workflowResults.reviewSubjectHelp"),
+    fileAccessHint.value,
+  ]
+    .filter(Boolean)
+    .join(" ");
+});
 watch(
   () => [
     projectRef.value,
@@ -534,7 +575,8 @@ async function command(action: "VALIDATE" | "PUBLISH" | "ARCHIVE") {
     !workflow.value?.nextActions.includes(action) ||
     busy.value ||
     dirty.value ||
-    (action === "VALIDATE" && needsFirstStep.value)
+    (action === "VALIDATE" && needsFirstStep.value) ||
+    (action !== "ARCHIVE" && publicationHint.value)
   )
     return;
   busy.value = true;
@@ -600,10 +642,16 @@ onBeforeUnmount(() => {
           v-if="workflow?.nextActions.includes('VALIDATE')"
           class="button"
           type="button"
-          :disabled="busy || dirty || needsFirstStep"
-          :aria-describedby="needsFirstStep ? firstStepHintId : undefined"
+          :disabled="busy || dirty || needsFirstStep || !!publicationHint"
+          :aria-describedby="
+            needsFirstStep
+              ? firstStepHintId
+              : publicationHint
+                ? publicationHintId
+                : undefined
+          "
           :title="
-            needsFirstStep ? $t('workflows.firstStepRequired') : undefined
+            needsFirstStep ? $t('workflows.firstStepRequired') : publicationHint
           "
           @click="command('VALIDATE')"
         >
@@ -612,7 +660,9 @@ onBeforeUnmount(() => {
           v-if="workflow?.nextActions.includes('PUBLISH')"
           class="button button--primary"
           type="button"
-          :disabled="busy || dirty"
+          :disabled="busy || dirty || !!publicationHint"
+          :aria-describedby="publicationHint ? publicationHintId : undefined"
+          :title="publicationHint"
           @click="command('PUBLISH')"
         >
           <Upload :size="16" />{{ $t("workflows.publish") }}
@@ -833,6 +883,19 @@ onBeforeUnmount(() => {
             <p v-if="needsFirstStep" :id="firstStepHintId" class="empty-inline">
               {{ $t("workflows.firstStepRequired") }}
             </p>
+            <p
+              v-if="
+                publicationHint &&
+                (canEdit ||
+                  workflow.nextActions.includes('PUBLISH') ||
+                  workflow.nextActions.includes('VALIDATE'))
+              "
+              :id="publicationHintId"
+              class="field-error"
+              role="status"
+            >
+              {{ publicationHint }}
+            </p>
             <div class="workflow-step-list">
               <WorkflowStepDisclosure
                 v-for="(step, index) in form.steps"
@@ -841,6 +904,16 @@ onBeforeUnmount(() => {
                 :number="index + 1"
                 :name="step.name"
                 :agent-title="selectedAgent(step.agentRef ?? '')?.title"
+                :dependency-plan="
+                  serverMode
+                    ? {
+                        dependsOn: step.dependsOn,
+                        earlier: form.steps
+                          .slice(0, index)
+                          .map((prior) => prior.ref),
+                      }
+                    : undefined
+                "
                 :parallel="step.parallel"
                 :parallel-group="step.parallelGroup"
                 :human-gate="step.humanGate"
@@ -857,6 +930,7 @@ onBeforeUnmount(() => {
                 <WorkflowResultContractEditor
                   v-if="serverMode"
                   :evidence-profile="form.resultEvidenceProfile"
+                  :review-subjects="reviewSubjects.allowed"
                   :step-key="step.ref ?? ''"
                   :dependencies="step.dependsOn"
                   :required-capabilities="step.requiredCapabilityKeys"
@@ -914,7 +988,7 @@ onBeforeUnmount(() => {
                       :disabled-reason="$t('promptContext.saveStage')"
                     />
                   </div>
-                  <label class="check-field"
+                  <label v-if="!serverMode" class="check-field"
                     ><input
                       v-model="step.parallel"
                       :id="stepControlName(index, 'parallel')"
@@ -970,7 +1044,7 @@ onBeforeUnmount(() => {
                   <details class="field--wide step-advanced">
                     <summary>{{ $t("common.advanced") }}</summary>
                     <div class="form-grid advanced-grid">
-                      <label v-if="step.parallel" class="field"
+                      <label v-if="!serverMode && step.parallel" class="field"
                         ><span>{{ $t("workflows.parallelGroup") }}</span
                         ><input
                           v-model.number="step.parallelGroup"

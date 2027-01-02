@@ -7,6 +7,7 @@ import {
 import { expect, test } from "@playwright/test";
 import type {
   Schedule,
+  ScheduleInput,
   SchedulePreview,
   SchedulePreviewInput,
   ScheduleRunOccurrence,
@@ -295,6 +296,108 @@ test("история автоматизации обновляет открыт�
   expect(failures).toEqual([]);
 });
 
+test("черновик расписания не меняет действующую задачу до подтверждения публикации", async ({
+  page,
+}) => {
+  const failures: string[] = [];
+  const writes: string[] = [];
+  const initial = savedSchedule("AGENT");
+  const path = `/api/v1/projects/${initial.projectRef}/automations/schedules/${initial.ref}`;
+  const revised = "Подготовить сводку за предыдущий день";
+  let saved: Schedule = { ...initial, state: "PAUSED" };
+  await installSyntheticCsrf(page.context(), "a");
+  page.on("pageerror", (error) => failures.push(error.message));
+  page.on("console", (message) => {
+    if (["warning", "error"].includes(message.type()))
+      failures.push(message.text());
+  });
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+    if (
+      url.pathname === `/api/v1/schedules/${saved.ref}` &&
+      route.request().method() === "GET"
+    ) {
+      await route.fulfill({ json: saved });
+      return;
+    }
+    if (url.pathname === "/api/v1/schedules/preview") {
+      const body = route.request().postDataJSON() as SchedulePreviewInput;
+      await route.fulfill({ json: materialized(body, saved) });
+      return;
+    }
+    if (
+      url.pathname === `${path}/draft` &&
+      route.request().method() === "PUT"
+    ) {
+      writes.push("draft");
+      const draft = route.request().postDataJSON() as ScheduleInput;
+      saved = { ...saved, draft, version: 8, nextActions: ["EDIT", "PUBLISH"] };
+      await route.fulfill({ json: saved });
+      return;
+    }
+    if (
+      url.pathname === `${path}/publish` &&
+      route.request().method() === "POST" &&
+      saved.draft
+    ) {
+      writes.push("publish");
+      const automationText = saved.draft.automationText;
+      saved = {
+        ...initial,
+        state: "PAUSED",
+        version: 9,
+        automationText,
+        currentRevision: {
+          ...initial.currentRevision,
+          automationText,
+          ref: "revision_new",
+          revision: 8,
+          digest: "b".repeat(64),
+        },
+      };
+      await route.fulfill({ json: saved });
+      return;
+    }
+    if (url.pathname.startsWith("/api/")) {
+      failures.push(`Unexpected API ${url.pathname}`);
+      await route.fulfill({
+        status: 404,
+        json: { status: 404, code: "NOT_FOUND" },
+      });
+      return;
+    }
+    await forwardSyntheticStaticRequest(route);
+  });
+  await page.goto("/e2e/fixtures/automation-preview.html?history");
+  const panel = page.locator(".automation-details");
+  await panel.getByRole("button", { name: "Изменить автоматизацию" }).click();
+  const dialog = page.getByRole("dialog", { name: "Изменить автоматизацию" });
+  await dialog.getByLabel("Задача", { exact: true }).fill(revised);
+  await dialog
+    .getByRole("button", { name: "Сохранить черновик", exact: true })
+    .click();
+  const draft = panel.locator(".automation-revision");
+  await expect(draft).toContainText(revised);
+  await expect(panel).toContainText(initial.automationText);
+  expect(saved.currentRevision).toEqual(initial.currentRevision);
+  expect(writes).toEqual(["draft"]);
+  const action = { name: "Опубликовать расписание", exact: true };
+  await draft.getByRole("button", action).click();
+  const confirmation = page.getByRole("dialog", action);
+  await expect(confirmation).toBeVisible();
+  expect(writes).toEqual(["draft"]);
+  await confirmation.getByRole("button", action).click();
+  await expect(draft).toHaveCount(0);
+  await expect(panel).toContainText(revised);
+  await expect(panel).not.toContainText(initial.automationText);
+  await expect(
+    panel.locator(".automation-details__status .status-badge"),
+  ).toHaveText("Приостановлено");
+  expect(writes).toEqual(["draft", "publish"]);
+  expect(failures).toEqual([]);
+});
+
 for (const width of [390, 2900]) {
   test(`synthetic: Automation DRAFT/CURRENT и задача ${String(width)}px`, async ({
     page,
@@ -481,7 +584,7 @@ for (const width of [390, 2900]) {
         }),
       ).toBeVisible();
       await page
-        .getByRole("button", { name: "Сохранить", exact: true })
+        .getByRole("button", { name: "Сохранить черновик", exact: true })
         .click();
       const submitted = JSON.parse(
         (await page.locator("#submitted").textContent()) ?? "{}",

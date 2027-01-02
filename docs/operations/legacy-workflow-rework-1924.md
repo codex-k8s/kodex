@@ -4,8 +4,8 @@ title: Неизменяемая доработка результата преж
 type: operation
 status: approved
 owner: manager
-version: 1.0.1
-updated: 2026-10-27
+version: 1.0.2
+updated: 2027-01-01
 ---
 
 # Доработка результата прежнего workflow
@@ -88,10 +88,13 @@ bash scripts/tests/control-plane-postgres-test.sh '^(TestLegacyWorkflowReworkCom
 ```
 
 Реальные бизнес-состояния создаются командами Create/Validate/Publish/Launch,
-Delegate/Claim/Complete/ResolveGate. SQL proof-запросы читают metadata. Одно
-bootstrap-исключение READ-оснастки — существующий synthetic credential metadata
-fixture создаёт credential revision и переводит тестовое connection в CONNECTED;
-credential value и внешняя сеть не используются. DDL drift разрешён только в
+Delegate/Claim/Complete/ResolveGate. Проверочные SQL-запросы читают метаданные.
+В сценариях READ и WRITE_SCOPE при подготовке базы используется одна
+тестовая процедура. Она создаёт метаданные редакции учётных данных
+и переводит тестовое подключение в CONNECTED. Значение секрета и внешняя
+сеть не используются. В WRITE_SCOPE разрешение на создание Issue нужно
+для проверки отказа в доработке до выдачи новой попытки сотруднику.
+DDL drift разрешён только в
 отдельных проверенных loopback clone databases. Прямой SQL
 для постановки child/model/callback в готовое состояние недопустим.
 

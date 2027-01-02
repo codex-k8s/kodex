@@ -217,3 +217,52 @@ func TestWorkspaceCommandModesPreserveLegacyPinsAndDenyUnknown(t *testing.T) {
 		t.Fatal("command settings accepted without managed workspace")
 	}
 }
+
+// TestGitGrantSelectionRequiresPinnedScope covers local command denial, provider risk, duplicate
+// assignments and unsupported approval modes. Each new decision recomputes the current catalog.
+// TestGitGrantSelectionRequiresPinnedScope проверяет отказ команды, риск провайдера, дубли
+// назначений и недопустимые режимы подтверждения. Каталог пересчитывается при каждом решении.
+func TestGitGrantSelectionRequiresPinnedScope(t *testing.T) {
+	for _, provider := range []string{"github", "gitlab"} {
+		for _, action := range []string{"fetch", "push", "propose"} {
+			t.Run(provider+"-"+action, func(t *testing.T) {
+				input := workspaceToolInputFixture()
+				cli, risk := "gh", "WRITE"
+				if provider == "gitlab" {
+					cli, risk = "glab", "SENSITIVE"
+				}
+				grant := workspaceCheckoutGrants()[0]
+				grant.Operation = provider + ".git." + action
+				grant.DefinitionKey, grant.CapabilityKey = provider, grant.Operation
+				grant.ApprovalPolicy, grant.Risk = "HUMAN_EACH_EFFECT", risk
+				if action == "fetch" {
+					grant.ApprovalPolicy, grant.Risk = "NONE", "READ"
+				}
+				input.EnvironmentTools = []RuntimeEnvironmentTool{{Command: "git"}, {Command: cli}}
+				check := func(expected bool) {
+					t.Helper()
+					if (RuntimeWorkspaceGitGrant(input, grant.ConnectionRef, grant.Operation) == grant.Ref) != expected || slices.Contains(RuntimeWorkspaceToolNames(input), WorkspaceToolGit) != expected {
+						t.Fatalf("unexpected Git admission, wanted %v", expected)
+					}
+				}
+				input.IntegrationGrants = []RunnerIntegrationGrant{grant}
+				check(true)
+				input.IntegrationGrants = []RunnerIntegrationGrant{grant, grant}
+				check(false)
+				input.IntegrationGrants = []RunnerIntegrationGrant{grant}
+				input.IntegrationGrants[0].Risk = "INVALID"
+				check(false)
+				input.IntegrationGrants[0] = grant
+				input.IntegrationGrants[0].ApprovalPolicy = "NONE"
+				check(action == "fetch" || provider == "gitlab")
+				input.IntegrationGrants[0].ApprovalPolicy = "HUMAN_SCOPED"
+				check(action != "fetch")
+				input.IntegrationGrants[0] = grant
+				input.EnvironmentTools = input.EnvironmentTools[:1]
+				check(action != "propose")
+				input.EnvironmentTools = nil
+				check(false)
+			})
+		}
+	}
+}

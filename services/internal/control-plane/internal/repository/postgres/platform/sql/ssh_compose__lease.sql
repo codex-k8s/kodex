@@ -28,7 +28,7 @@ WHERE i.organization_id=@organization_id::uuid AND i.ref=@invocation_ref
   AND g.resource_scope_digest=i.resource_scope_digest AND g.approval_policy=i.approval_policy
   AND g.target_kind='AGENT' AND g.target_ref=(SELECT a.ref FROM control_plane.agents a WHERE a.id=n.agent_id)
   AND ((i.risk='READ' AND i.approval_policy='NONE') OR
-    (i.operation='ssh.compose.deploy' AND i.risk='WRITE' AND i.approval_policy='HUMAN_EACH_EFFECT' AND EXISTS (
+    (((i.operation='ssh.compose.deploy' AND i.risk='WRITE') OR (i.operation='application.build' AND i.risk='SENSITIVE')) AND i.approval_policy='HUMAN_EACH_EFFECT' AND EXISTS (
       SELECT 1 FROM control_plane.owner_gates gate WHERE gate.integration_invocation_id=i.id
         AND gate.organization_id=i.organization_id AND gate.root_run_id=r.root_run_id
         AND gate.project_id=r.project_id AND gate.state='APPROVED'

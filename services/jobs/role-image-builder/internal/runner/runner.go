@@ -47,8 +47,7 @@ func New(client *controlplane.Client, executor *build.Executor, metrics *observa
 func (runner *Runner) Cycle(ctx context.Context) error {
 	claim, err := runner.client.Claim(ctx, uuid.NewString())
 	if errors.Is(err, controlplane.ErrNoWork) {
-		runner.metrics.Observe("claim", "empty")
-		return nil
+		return runner.applicationCycle(ctx)
 	}
 	if err != nil {
 		runner.metrics.Observe("claim", "error")

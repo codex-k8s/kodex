@@ -18,6 +18,16 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// personalProbeLease caps a broker claim and the external phase of a personal TOKEN test.
+// personalProbeLease ограничивает аренду брокера и внешнюю фазу личной проверки TOKEN.
+const personalProbeLease = 30 * time.Second
+
+// personalProjectionBudget reserves time for a mounted key to appear before the one-shot admission.
+// It grants no provider access and never changes the existing external probe deadline.
+// personalProjectionBudget оставляет время на появление файла до одноразового допуска.
+// Подготовка не разрешает доступ к провайдеру и не удлиняет срок внешней проверки.
+const personalProjectionBudget = 90 * time.Second
+
 // personalCredentialWorkAuthority admits only the exact integration worker operation and keeps
 // project-signed or browser identities out of the verification worker boundary.
 // personalCredentialWorkAuthority допускает только точную integration worker operation и исключает
@@ -53,7 +63,7 @@ func (repository *Repository) ClaimPersonalIntegrationCredentialTests(ctx contex
 		return nil, errs.ErrUnavailable
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	rows, err := tx.Query(ctx, queryPersonalCredentialTestCandidates, pgx.StrictNamedArgs{"organization_id": current.organizationID, "limit": limit * 2})
+	rows, err := tx.Query(ctx, queryPersonalCredentialTestCandidates, pgx.StrictNamedArgs{"organization_id": current.organizationID, "limit": limit * 2, "probe_seconds": int(personalProbeLease / time.Second)})
 	if err != nil {
 		return nil, errs.ErrUnavailable
 	}
@@ -122,7 +132,10 @@ func (repository *Repository) ClaimPersonalIntegrationCredentialTests(ctx contex
 			return nil, errs.ErrUnavailable
 		}
 		sum := sha256.Sum256([]byte(fence))
-		expires := time.Now().Add(30 * time.Second)
+		expires := time.Now().Add(personalProbeLease)
+		if input.binding.Kind == entity.IntegrationCredentialToken {
+			expires = expires.Add(personalProjectionBudget)
+		}
 		tag, err := tx.Exec(ctx, queryPersonalCredentialTestClaim, pgx.StrictNamedArgs{"organization_id": current.organizationID, "id": job.id, "version": job.version,
 			"lease_ref": lease, "fence_digest": hex.EncodeToString(sum[:]), "instance": instance, "expires_at": expires.UTC()})
 		if err != nil {
@@ -255,6 +268,9 @@ func (repository *Repository) BeginPersonalIntegrationCredentialProbe(ctx contex
 		return empty, errs.ErrForbidden
 	}
 	until := job.leaseUntil
+	if external := time.Now().Add(personalProbeLease); external.Before(until) {
+		until = external
+	}
 	if !selected.accessUntil.IsZero() && selected.accessUntil.Before(until) {
 		until = selected.accessUntil
 	}

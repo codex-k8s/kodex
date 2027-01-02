@@ -1,4 +1,4 @@
-import { opaqueRefPattern } from "@/shared/ui/safe-summary";
+import { opaqueRefPattern, safeSummary } from "@/shared/ui/safe-summary";
 import { serverTokenTranslations } from "@/shared/ui/server-message-catalog";
 import type {
   RunEvent,
@@ -104,6 +104,79 @@ export function runtimeProgressKey(
   }
 }
 
+// Задание проверки может прямо задавать допустимые вердикты. Переводим их
+// до удаления служебных кодов и только в сводке задания этапа.
+export function workflowReviewLabels(
+  value: string | undefined,
+  translate: (key: string) => string,
+): string | undefined {
+  if (!value) return value;
+  const verdicts =
+    /(?<![^\s(«“])(`?)(CHANGES_REQUIRED|PASS)\1(?=$|[\s),.!?;»”])/g;
+  // Самостоятельный PASS встречается и в отчётах о тестах.
+  if (
+    !Array.from(value.matchAll(verdicts)).some(
+      (m) => m[2] === "CHANGES_REQUIRED",
+    )
+  )
+    return value;
+  return value.replace(verdicts, (_, _quote: string, verdict: string) =>
+    translate(
+      verdict === "PASS"
+        ? "workflowResults.passed"
+        : "workflowResults.changesRequired",
+    ),
+  );
+}
+
+// Сервер хранит историю попыток на исходном узле. Повтор получает свой
+// запуск, поэтому связываем отказ только с однозначным исполнителем и
+// единственной квитанцией. Содержимое ответа не определяет исход.
+export function invalidWorkflowResultNodes(nodes: RunNode[]): Set<string> {
+  const executions = new Map<string, string | undefined>();
+  const rejected = new Map<string, boolean>();
+  for (const node of nodes) {
+    if (node.type !== "AGENT_EXECUTION" || !node.runRef) continue;
+    executions.set(
+      node.runRef,
+      executions.has(node.runRef) || node.state !== "SUCCEEDED"
+        ? undefined
+        : node.ref,
+    );
+    for (const attempt of node.workflowResults ?? []) {
+      rejected.set(
+        attempt.runRef,
+        !rejected.has(attempt.runRef) &&
+          !attempt.accepted &&
+          attempt.reason === "RESULT_INVALID",
+      );
+    }
+  }
+  const invalid = new Set<string>();
+  for (const [runRef, ref] of executions) {
+    if (ref && rejected.get(runRef)) invalid.add(ref);
+  }
+  return invalid;
+}
+
+// Плитка и её подсказка показывают только краткую вводную часть. Останавливаемся
+// перед кодом до удаления служебных токенов, в том числе в оборванной цитате.
+// Подробный ответ по-прежнему читается из истории с её проверками доступа.
+export function runNodeSummary(
+  value: string | undefined,
+  present: (text: string) => string | undefined,
+  details: () => string,
+): string | undefined {
+  if (!value) return undefined;
+  const quote = value.search(/[`{]|~~~|\[\s*"|"[\w.-]+"\s*:/u);
+  const prose = quote < 0 ? value : value.slice(0, quote);
+  const { text } = safeSummary(prose, 120);
+  if (quote < 0) return present(text);
+  // Незаконченная фраза перед цитатой может изменить смысл заключения.
+  const sentence = /^.*[.!?](?=\s|$)/u.exec(text)?.[0];
+  return (sentence && present(sentence)) || details();
+}
+
 export function presentRuntimeText(
   value: string | undefined,
   serverMessage: (value: string) => string,
@@ -112,6 +185,15 @@ export function presentRuntimeText(
   const source = value?.trim();
   if (!source) return undefined;
   const conversational = conversationalMessageKinds.has(messageKind);
+  // Сводка может содержать пояснение и часть технического ответа. Удаление
+  // служебных кодов внутри такого JSON исказило бы значения полей.
+  if (
+    !conversational &&
+    /"schema"\s*:\s*"kodex\.workflow-(?:result|capture-progress)\.v1"/.test(
+      source,
+    )
+  )
+    return undefined;
   if (!conversational && (source.startsWith("{") || source.startsWith("["))) {
     try {
       JSON.parse(source);

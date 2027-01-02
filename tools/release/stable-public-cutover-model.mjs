@@ -26,7 +26,8 @@ export function publicCutoverRow(source, field, desired) {
 export function publicIngressSpec(source, endpoints, profile) {
   publicIdentityProfile(profile);
   const sso = source.metadata?.namespace === "identity" && source.metadata.name === "sso";
-  const names = ["staff-control-center", "staff-control-center-api", "staff-control-center-public-assets"];
+  const hooks = source.metadata?.name === "interaction-gateway-hooks";
+  const names = ["interaction-gateway-hooks", "staff-control-center", "staff-control-center-api", "staff-control-center-public-assets"];
   requireValue(source.kind === "Ingress" && (sso || source.metadata?.namespace === "kodex-system" && names.includes(source.metadata.name)) &&
     !source.metadata.annotations?.["meta.helm.sh/release-name"], "PUBLIC_CUTOVER_INGRESS_SCOPE_INVALID");
   const oldHost = new URL(sso ? endpoints.before.oidcIssuer : endpoints.before.publicOrigin).hostname,
@@ -36,16 +37,29 @@ export function publicIngressSpec(source, endpoints, profile) {
       (sso ? "sso-public-tls" : "staff-control-center-public-tls"), "PUBLIC_CUTOVER_INGRESS_SOURCE_INVALID");
   const annotations = source.metadata.annotations ?? {}, middleware = annotations["traefik.ingress.kubernetes.io/router.middlewares"], paths = source.spec.rules[0].http?.paths;
   requireValue(annotations["traefik.ingress.kubernetes.io/router.tls"] === "true" && annotations["traefik.ingress.kubernetes.io/router.entrypoints"] === "websecure" &&
-    paths?.length && paths.every(p => !p.backend.resource && same(p.backend.service, { name: sso ? "sso" : "staff-control-center", port: { name: "https" } })),
+    paths?.length && paths.every(p => !p.backend.resource && same(p.backend.service, { name: sso ? "sso" : hooks ? "interaction-gateway" : "staff-control-center", port: { name: "https" } })),
   "PUBLIC_CUTOVER_INGRESS_TLS_INVALID");
   if (sso) requireValue(!middleware && paths.length === 1 && paths[0].path === "/" && paths[0].pathType === "Prefix", "PUBLIC_CUTOVER_SSO_ROUTE_INVALID");
+  else if (hooks) requireValue(middleware === "kodex-system-interaction-gateway-hooks@kubernetescrd" &&
+    annotations["traefik.ingress.kubernetes.io/router.priority"] === "320" &&
+    annotations["traefik.ingress.kubernetes.io/router.observability.accesslogs"] === "false" &&
+    annotations["traefik.ingress.kubernetes.io/router.observability.tracing"] === "false" &&
+    paths.length === 1 && paths[0].path === "/api/v1/hooks/" && paths[0].pathType === "Prefix", "PUBLIC_CUTOVER_HOOKS_INVALID");
   else if (source.metadata.name.endsWith("-public-assets")) requireValue(!middleware && paths.length === 3 &&
     paths.every(p => p.pathType === "Exact") && same(paths.map(p => p.path).sort(), ["/logo.png", "/manifest.webmanifest", "/sw.js"]), "PUBLIC_CUTOVER_PUBLIC_ASSET_INVALID");
   else if (source.metadata.name.endsWith("-api")) requireValue(middleware === "kodex-system-oauth2-control-center-auth@kubernetescrd" &&
     paths.length === 1 && paths[0].path === "/api/v1" && paths[0].pathType === "Prefix", "PUBLIC_CUTOVER_API_AUTH_INVALID");
   else requireValue(["kodex-system-oauth2-control-center-chain@kubernetescrd", "kodex-system-oauth2-control-center-chain@kubernetescrd,kodex-system-staff-control-center-retry@kubernetescrd"].includes(middleware) &&
     paths.length === 1 && paths[0].path === "/" && paths[0].pathType === "Prefix", "PUBLIC_CUTOVER_FRONTEND_AUTH_INVALID");
-  const next = structuredClone(source.spec); next.rules.push({ ...structuredClone(next.rules[0]), host });
+  const next = structuredClone(source.spec);
+  if (hooks) {
+    // Подпись привязана к единственному публичному адресу установки.
+    requireValue(host === new URL(endpoints.after.publicOrigin).hostname, "PUBLIC_CUTOVER_HOOKS_ORIGIN_INVALID");
+    next.rules[0].host = host;
+    next.tls = [{ hosts: [host], secretName: certificate }];
+    return next;
+  }
+  next.rules.push({ ...structuredClone(next.rules[0]), host });
   next.tls.push({ hosts: [host], secretName: certificate }); return next;
 }
 

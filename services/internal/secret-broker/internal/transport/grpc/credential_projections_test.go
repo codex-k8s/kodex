@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	internalrpcauthorityv1 "github.com/codex-k8s/kodex/libs/go/internalrpcauth/gen/internalrpcauthority/v1"
 	secretbrokerv1 "github.com/codex-k8s/kodex/libs/go/secretbrokerapi/gen/secretbroker/v1"
 	sttv1 "github.com/codex-k8s/kodex/libs/go/sttapi/gen/stt/v1"
@@ -94,10 +95,10 @@ func TestDelegatedAuthorityLocatorAcceptsBoundedContinuation(t *testing.T) {
 	}
 }
 
-// TestOrganizationProjectionScopeIsMethodSpecific rejects orphan project provenance and checks the
-// runtime/assistant/STT absent-versus-present project matrix on synthetic identities.
-// TestOrganizationProjectionScopeIsMethodSpecific отклоняет orphan project provenance и проверяет
-// runtime/assistant/STT матрицу absent/present project на synthetic identities.
+// TestOrganizationProjectionScopeIsMethodSpecific rejects orphan provenance and checks
+// absent, valid and malformed project identities for each supported scope.
+// TestOrganizationProjectionScopeIsMethodSpecific отклоняет сведения о происхождении без
+// проекта и проверяет каждую область с отсутствующим, верным и ошибочным проектом.
 func TestOrganizationProjectionScopeIsMethodSpecific(t *testing.T) {
 	verified, locator := projectionAuthorityFixtures()
 	project := verified.Authority.Project
@@ -114,12 +115,24 @@ func TestOrganizationProjectionScopeIsMethodSpecific(t *testing.T) {
 		method          string
 		absent, present bool
 	}{
+		{controlplanev1.ProviderCredentialMaterializerService_ObserveProviderModelCatalog_FullMethodName, true, false},
+		{secretbrokerv1.ManagedKubernetesService_ExecuteManagedKubernetesOperation_FullMethodName, true, true},
+		{secretbrokerv1.ManagedKubernetesService_ExchangeManagedKubernetesStream_FullMethodName, true, true},
+		{secretbrokerv1.ManagedKubernetesService_CancelManagedKubernetesOperation_FullMethodName, true, true},
+		{secretbrokerv1.ManagedKubernetesService_CheckManagedKubernetesReadiness_FullMethodName, true, true},
+		{secretbrokerv1.RuntimeCredentialProjectionService_ProjectSSHComposeCredential_FullMethodName, true, true},
+		{secretbrokerv1.ManagedSSHService_ProbeSSHIdentity_FullMethodName, true, true},
+		{secretbrokerv1.ManagedSSHService_ExecuteSSHIdentity_FullMethodName, true, true},
+		{secretbrokerv1.ManagedSSHService_ReconcileSSHIdentity_FullMethodName, true, true},
 		{secretbrokerv1.RuntimeCredentialProjectionService_MaterializeRuntimeCredentials_FullMethodName, false, true},
 		{secretbrokerv1.RuntimeCredentialProjectionService_MaterializeSystemAssistantCredentials_FullMethodName, true, false},
 		{sttv1.TranscriptionCredentialProjectionService_ProjectTranscriptionCredential_FullMethodName, true, true},
 	} {
 		if validProjectionProject(test.method, nil) != test.absent || validProjectionProject(test.method, project) != test.present {
-			t.Fatalf("projection scope matrix mismatch: %s", test.method)
+			t.Errorf("projection scope matrix mismatch: %s", test.method)
+		}
+		if validProjectionProject(test.method, &internalrpcauthorityv1.AuthorityIdentity{}) {
+			t.Errorf("malformed project accepted for %s", test.method)
 		}
 	}
 }

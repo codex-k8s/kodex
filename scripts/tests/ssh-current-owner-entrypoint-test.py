@@ -21,7 +21,7 @@ if name == 'go':
     row.update(args=a, cwd=pathlib.Path.cwd().name)
     if '-c' in a:
         row['databaseContext'] = any(k in os.environ for k in ['KODEX_CONTROL_PLANE_TEST_DSN', 'KODEX_CONTROL_PLANE_TEST_ADMIN_DSN', 'KODEX_WORKFLOW_REVIEW_QA_UPGRADE_DSN'])
-    elif a[0] == 'test' and './internal/repository/postgres/platform' in a:
+    elif a[0] == 'test' and './internal/repository/postgres/platform' in a and 'KODEX_SSH_GATEWAY_NATIVE_CONSUMER_BINARY' in os.environ:
         p = pathlib.Path(os.environ['KODEX_SSH_GATEWAY_NATIVE_CONSUMER_BINARY'])
         row['nativeConsumerValid'] = (hashlib.sha256(p.read_bytes()).hexdigest() == os.environ['KODEX_SSH_GATEWAY_NATIVE_CONSUMER_SHA256'] and stat.S_IMODE(p.stat().st_mode) == 0o500 and stat.S_IMODE(p.parent.stat().st_mode) == 0o700)
 with open(os.environ['SSH_ENTRYPOINT_CALLS'], 'a') as f:
@@ -30,6 +30,10 @@ if name == 'go':
     if '-c' in a:
         if os.environ.get('SSH_CONSUMER_FAIL') == '1': sys.exit(19)
         pathlib.Path(a[a.index('-o') + 1]).write_bytes(b'synthetic native consumer')
+    elif a[0] == 'test' and a[-1] == '^TestPersonalEmailOwnerDevelopmentSeed$':
+        sys.exit(int(os.environ.get('SSH_SEED_STATUS', '23')))
+    elif a[0] == 'run' and a[-1] == 'up':
+        sys.exit(int(os.environ.get('SSH_UP_STATUS', '0')))
     elif a[0] == 'test': sys.exit(23)
 elif name == 'docker':
     image = 'sha256:54451ecb8ab38c24c3ec123f2fd501303a3a1856a5c66e98cecf2460d5e1e9d7'
@@ -108,6 +112,36 @@ class SSHCurrentEntrypointTest(unittest.TestCase):
         go = [c for c in calls if c["tool"] == "go"]
         self.assertEqual(go[-1]["args"][-1], "^TestPersonalEmailOwnerDevelopmentSeed$")
         self.assertFalse(any(c["args"][0] == "run" for c in go))
+
+    def test_development_profiles_upgrade_only_after_verified_seed(self):
+        profiles = {
+            LEGACY: "TestSSHExecution(",
+            "--ssh-integration-pending-root-owner-development": "TestIntegrationPendingRootOwnerComponent",
+            "--ssh-receipt-scope-owner-development": "TestSSHExecutionReceiptScopeOwnerComponent",
+            "--ssh-execution-deadline-owner-development": "TestSSHExecutionAuthorityDeadlineOwnerComponent",
+            "--ssh-identity-revoke-owner-development": "TestSSHIdentityRevocationOwnerComponent",
+            "--shared-integration-health-development": "TestSharedIntegrationHealthOwnerComponent",
+        }
+        for profile, expected in profiles.items():
+            with self.subTest(profile=profile):
+                self.log.unlink(missing_ok=True)
+                result, calls = self.run_profile(profile, SSH_SEED_STATUS="0")
+                self.assertEqual(result.returncode, 23, result.stderr.decode())
+                go = [c for c in calls if c["tool"] == "go" and "-c" not in c["args"]]
+                self.assertEqual([c["args"][0] for c in go], ["test", "run", "test"])
+                self.assertEqual(go[0]["args"][-1], "^TestPersonalEmailOwnerDevelopmentSeed$")
+                self.assertEqual(go[1]["args"][-2:], ["./cmd/cli", "up"])
+                self.assertIn(expected, go[-1]["args"][-1])
+                self.assertEqual(go[-1].get("nativeConsumerValid", False), profile == LEGACY)
+                self.assertEqual(list(self.temp.iterdir()), [])
+
+    def test_upgrade_failure_prevents_owner_start(self):
+        result, calls = self.run_profile(LEGACY, SSH_SEED_STATUS="0", SSH_UP_STATUS="31")
+        self.assertEqual(result.returncode, 31, result.stderr.decode())
+        go = [c for c in calls if c["tool"] == "go"]
+        self.assertEqual(go[-1]["args"][-2:], ["./cmd/cli", "up"])
+        self.assertFalse(any(c.get("nativeConsumerValid") for c in calls))
+        self.assertEqual(list(self.temp.iterdir()), [])
 
     def test_wrong_schema_fails_before_owner(self):
         for version in ("20261114170000", "20261121000200", HISTORY[-2]):

@@ -48,6 +48,10 @@ import { resourceIconPath } from "./entity-icon-api";
 import ChatProjectSection from "./ChatProjectSection.vue";
 import ChatPinButton from "./ChatPinButton.vue";
 import { useChatTreePage } from "./catalog";
+import {
+  provideChatReadRecovery,
+  type ChatReadRecovery,
+} from "./read-recovery";
 import { useAssistantCardRevision } from "./project-assistant";
 import {
   chatNodeKey,
@@ -91,6 +95,7 @@ const lastUsed = useTabValue(
 // доступные виды уже войдут в первый запрос дерева. При ошибке или медленном
 // соединении читаем независимо. Последующие обновления не задерживаем.
 const realtime = useRealtimeStore();
+const recoverRead = provideChatReadRecovery(realtime.platformState);
 const firstConnectionSettled = () =>
   realtime.platformState.state === "live" || realtime.platformState.attempt > 0;
 const opening = ref(
@@ -132,6 +137,12 @@ if (!canRead.value) {
   onBeforeUnmount(dispose);
 }
 const readOwner = () => (canRead.value ? owner() : "");
+let projectRefresh: ReturnType<typeof setTimeout> | undefined;
+const recoverRoot: ChatReadRecovery = (issue, signal, read) =>
+  recoverRead(issue, signal, async () => {
+    // Обновление по событию проекта уже включает список и закрепления.
+    if (projectRefresh === undefined) await read();
+  });
 const {
   page: savedPins,
   loading: pinsLoading,
@@ -141,7 +152,7 @@ const {
   move,
   reorder,
   reload: reloadPins,
-} = useChatPins(readOwner);
+} = useChatPins(readOwner, recoverRoot);
 // Скрываем недоступный запуск и его закреплённые сессии без записи в настройки.
 const page = computed(() => {
   const saved = savedPins.value;
@@ -250,6 +261,9 @@ const projectWorkCatalogs = shallowReactive(
     }
   >(),
 );
+function pinsWork(pin: ChatPin): boolean {
+  return ["WORK", "SESSION", "WORK_SESSIONS"].includes(pin.kind);
+}
 function ensureProjectWorks(projectRef: string): void {
   if (!readOwner() || projectWorkCatalogs.has(projectRef)) return;
   const scope = effectScope(true);
@@ -261,6 +275,20 @@ function ensureProjectWorks(projectRef: string): void {
       undefined,
       platform.runReadDenials,
       platform.recheckDeniedRun,
+      (issue, signal, read) =>
+        recoverRead(issue, signal, async () => {
+          // Каталог общий для двух веток, прямой ссылки и закреплений.
+          if (
+            projects.value.some((project) => project.ref === projectRef) ||
+            (currentProject.value === projectRef &&
+              selectedRun.value &&
+              (!props.projectRef || props.projectRef === projectRef)) ||
+            page.value?.items.some(
+              (pin) => pin.projectRef === projectRef && pinsWork(pin),
+            )
+          )
+            await read();
+        }),
     );
     watch(
       () =>
@@ -292,11 +320,7 @@ watch(
 onBeforeUnmount(clearProjectWorks);
 watch(page, (pins) => {
   for (const pin of pins?.items ?? []) {
-    if (
-      pin.projectRef &&
-      ["WORK", "SESSION", "WORK_SESSIONS"].includes(pin.kind)
-    )
-      ensureProjectWorks(pin.projectRef);
+    if (pin.projectRef && pinsWork(pin)) ensureProjectWorks(pin.projectRef);
   }
 });
 const unavailableProject = ref(false);
@@ -341,6 +365,7 @@ const { items, cursor, loading, problem, load } = useChatTreePage(
     }
   },
   (project) => project.ref,
+  recoverRoot,
 );
 const projects = computed(() =>
   items.value
@@ -372,7 +397,6 @@ function matchesProjectPage(): boolean {
     })
   );
 }
-let timer: ReturnType<typeof setTimeout> | undefined;
 watch(
   () =>
     readOwner()
@@ -385,7 +409,8 @@ watch(
           .join("|")
       : undefined,
   (current, previous) => {
-    clearTimeout(timer);
+    clearTimeout(projectRefresh);
+    projectRefresh = undefined;
     if (previous === undefined || current === undefined) return;
     if (
       previous === "" &&
@@ -398,13 +423,14 @@ watch(
       matchesProjectPage()
     )
       return;
-    timer = setTimeout(() => {
+    projectRefresh = setTimeout(() => {
+      projectRefresh = undefined;
       void load();
       void reloadPins();
     }, 500);
   },
 );
-onBeforeUnmount(() => clearTimeout(timer));
+onBeforeUnmount(() => clearTimeout(projectRefresh));
 
 const branchKinds = {
   agents: "PROJECT_AGENTS",

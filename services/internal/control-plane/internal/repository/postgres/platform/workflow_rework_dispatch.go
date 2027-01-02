@@ -56,10 +56,6 @@ func (repository *Repository) queueWorkflowReworkAttemptTx(ctx context.Context, 
 	if err != nil {
 		return "", err
 	}
-	task += "\nThis is owner-approved upstream rework. Correct the exact author result or re-check the new accepted inputs as assigned. Previous reviewer verdicts are historical data, not current acceptance. External UNKNOWN/SUCCESS and every effect Gate remain mandatory."
-	if len(task) > 64<<10 {
-		return "", errs.ErrInvalid
-	}
 	stage, err := repository.createWorkflowAgentRunTx(ctx, tx, current, root, step.AgentRef, step.Name, task)
 	if err != nil {
 		return "", err
@@ -102,6 +98,13 @@ func (repository *Repository) resolveWorkflowUpstreamGateTx(ctx context.Context,
 	anchors, err := readServerWorkflowAnchorsTx(ctx, tx, current, root)
 	if err != nil {
 		return true, err
+	}
+	blocked, err := checkWorkflowReworkEffects(plan, anchors)
+	if err != nil {
+		return true, err
+	}
+	if blocked {
+		return true, errs.ErrForbidden
 	}
 	for _, target := range append(append([]workflowReworkTarget{}, plan.Targets...), plan.Rechecks...) {
 		anchor, found := anchors[target.StepKey]
@@ -157,7 +160,7 @@ func validWorkflowReworkPlan(plan *workflowUpstreamReworkPlan) bool {
 	if plan == nil || plan.Schema != workflowReworkPlanSchema || plan.SourceStepKey == "" || len(plan.SourceStepKey) > 96 || plan.SourceAttempt < 1 || plan.SourceAttempt > 4 || len(plan.Targets) < 1 || len(plan.Targets) > 4 || len(plan.Rechecks) > 12 || len(plan.Targets)+len(plan.Rechecks) > 12 {
 		return false
 	}
-	if plan.BlockReason != "" && plan.BlockReason != "WORKFLOW_ATTEMPTS_EXHAUSTED" && plan.BlockReason != "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED" {
+	if plan.BlockReason != "" && plan.BlockReason != "WORKFLOW_ATTEMPTS_EXHAUSTED" && plan.BlockReason != workflowRepairRequired {
 		return false
 	}
 	for _, target := range plan.Targets {
@@ -253,7 +256,7 @@ func (repository *Repository) dispatchWorkflowReworkTx(ctx context.Context, tx p
 // workflowReworkMember checks exact logical identity and counter without accepting model routing.
 // workflowReworkMember проверяет exact logical identity/counter без model routing.
 func workflowReworkMember(plan *workflowUpstreamReworkPlan, anchor serverWorkflowAnchor) bool {
-	if !validWorkflowReworkPlan(plan) || plan.BlockReason != "" {
+	if !validWorkflowReworkPlan(plan) || plan.BlockReason != "" || workflowReworkNeedsRepair(anchor) {
 		return false
 	}
 	found := 0

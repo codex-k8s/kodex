@@ -113,7 +113,7 @@ func (client Client) executeIdentity(ctx context.Context, admission managedssh.E
 				outcome = managedssh.ExecutionFailed
 			}
 		}
-		raw, err = managedssh.EncodeReply(request.Wire, reply)
+		raw, err = managedObservationResult(request.Wire, reply)
 		if err != nil {
 			return managedssh.ExecutionObservation{Outcome: managedssh.ExecutionUnknown}, nil
 		}
@@ -161,6 +161,34 @@ func (client Client) executeIdentity(ctx context.Context, admission managedssh.E
 	}
 	resultDigest := sha256.Sum256(raw)
 	return managedssh.ExecutionObservation{Outcome: outcome, Result: raw, ResultDigest: hex.EncodeToString(resultDigest[:])}, nil
+}
+
+// managedObservationResult keeps the canonical helper protocol intact and makes empty observed collections explicit to the caller. Truncated pages retain their flag even if no record fits.
+// managedObservationResult сохраняет канонический протокол узла и явно передаёт потребителю пустые списки при успешном чтении. Признак усечения остаётся даже без единой записи.
+func managedObservationResult(request managedssh.Request, reply managedssh.Reply) ([]byte, error) {
+	raw, err := managedssh.EncodeReply(request, reply)
+	if err != nil || reply.Status != managedssh.Observed {
+		return raw, err
+	}
+	switch {
+	case reply.Operation == managedssh.FileList && len(reply.Entries) == 0:
+		return json.Marshal(struct {
+			managedssh.Reply
+			Entries []managedssh.Entry `json:"entries"`
+		}{reply, []managedssh.Entry{}})
+	case reply.Operation == managedssh.ProcessList && len(reply.Processes) == 0:
+		return json.Marshal(struct {
+			managedssh.Reply
+			Processes []managedssh.Process `json:"processes"`
+		}{reply, []managedssh.Process{}})
+	case reply.Operation == managedssh.JournalRead && len(reply.Logs) == 0:
+		return json.Marshal(struct {
+			managedssh.Reply
+			Logs []managedssh.Log `json:"logs"`
+		}{reply, []managedssh.Log{}})
+	default:
+		return raw, nil
+	}
 }
 
 // sshExecutionManagedRequest preserves the original owner invocation UUID and exact helper request digest through read-only reconciliation; no recovery path recreates the original operation.

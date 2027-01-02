@@ -18,6 +18,8 @@ export type SSHSetupPort = Pick<
   | "uploadSSHMaterial"
 >;
 
+const maximumMaterialBytes = 16 * 1024;
+
 // Сценарий не помещает key/permit в Pinia, URL, storage либо recovery metadata.
 // Локальный abort не объявляет material Create отменённым: после него нужен owner read.
 export function useSSHIdentitySetup(
@@ -25,6 +27,10 @@ export function useSSHIdentitySetup(
   port: SSHSetupPort = api,
 ) {
   const privateKey = ref("");
+  const fileSelected = ref(false);
+  const fileError = ref<"size" | "read">();
+  // До явной отправки удерживаем только ссылку на локальный файл.
+  let selectedFile: File | undefined;
   const setup = ref<SshIdentitySetup>();
   const pendingBeginKey = ref("");
   const busy = ref(false);
@@ -50,8 +56,10 @@ export function useSSHIdentitySetup(
     generation++;
     controller?.abort();
     privateKey.value = "";
+    clearFile();
     capability = undefined;
-    if (busy.value) needsReadback.value = true;
+    if (busy.value && (setup.value || pendingBeginKey.value))
+      needsReadback.value = true;
     busy.value = false;
   }
   function resetContext(): void {
@@ -73,6 +81,23 @@ export function useSSHIdentitySetup(
     closeOwner();
   });
 
+  function clearFile(): void {
+    selectedFile = undefined;
+    fileSelected.value = false;
+    fileError.value = undefined;
+  }
+  function selectFile(file: File): void {
+    if (disposed || owner.aborted || busy.value || privateKey.value) return;
+    clearFile();
+    if (source !== JSON.stringify(context())) return;
+    if (file.size < 1 || file.size > maximumMaterialBytes) {
+      fileError.value = "size";
+      return;
+    }
+    selectedFile = file;
+    fileSelected.value = true;
+  }
+
   function begin() {
     if (disposed || owner.aborted || busy.value) return undefined;
     if (source !== JSON.stringify(context())) resetContext();
@@ -90,23 +115,47 @@ export function useSSHIdentitySetup(
   }
 
   async function submit(): Promise<void> {
+    if (!selectedFile && !privateKey.value) return;
     const operation = begin();
     if (!operation) return;
-    const material = new TextEncoder().encode(privateKey.value);
+    const file = selectedFile;
+    clearFile();
+    let material = file
+      ? new Uint8Array(0)
+      : new TextEncoder().encode(privateKey.value);
     privateKey.value = "";
-    capability = undefined;
-    setup.value = undefined;
     try {
-      if (material.byteLength < 1 || material.byteLength > 16384)
-        throw new Error("SSH identity material bounds are invalid");
+      if (file) {
+        try {
+          material = new Uint8Array(await file.arrayBuffer());
+        } catch {
+          if (current(operation.epoch, operation.source))
+            fileError.value = "read";
+          return;
+        }
+        if (!current(operation.epoch, operation.source)) return;
+        if (material.byteLength !== file.size) {
+          fileError.value = "read";
+          return;
+        }
+      }
+      if (
+        material.byteLength < 1 ||
+        material.byteLength > maximumMaterialBytes
+      ) {
+        fileError.value = "size";
+        return;
+      }
       const hash = new Uint8Array(
         await crypto.subtle.digest("SHA-256", material),
       );
-      if (!current(operation.epoch, operation.source)) return;
       const digest = Array.from(hash, (byte) =>
         byte.toString(16).padStart(2, "0"),
       ).join("");
       hash.fill(0);
+      if (!current(operation.epoch, operation.source)) return;
+      capability = undefined;
+      setup.value = undefined;
       const key = idempotencyKey();
       pendingBeginKey.value = key;
       needsReadback.value = true;
@@ -238,6 +287,7 @@ export function useSSHIdentitySetup(
   async function cancel(): Promise<void> {
     const operation = begin();
     if (!operation) return;
+    clearFile();
     try {
       if (!setup.value) return;
       const value = await port.cancelSSHSetup(setup.value, operation.signal);
@@ -266,6 +316,10 @@ export function useSSHIdentitySetup(
   }
   return {
     privateKey,
+    fileSelected,
+    fileError,
+    selectFile,
+    clearFile,
     setup,
     pendingBeginKey,
     busy,

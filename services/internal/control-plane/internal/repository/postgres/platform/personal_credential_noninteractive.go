@@ -75,7 +75,7 @@ func (repository *Repository) requireNoninteractiveTargetCredentials(ctx context
 			return errs.ErrUnavailable
 		}
 		workflow = &entity.WorkflowVersion{}
-		if json.Unmarshal(spec, workflow) != nil || !validWorkflowVersion(*workflow) || workflow.CoordinatorAgentRef != coordinatorRef || pinnedDigest != "" && digest != pinnedDigest {
+		if json.Unmarshal(spec, workflow) != nil || workflowLaunchInvalidField(*workflow) != "" || workflow.CoordinatorAgentRef != coordinatorRef || pinnedDigest != "" && digest != pinnedDigest {
 			return errs.ErrConflict
 		}
 	default:

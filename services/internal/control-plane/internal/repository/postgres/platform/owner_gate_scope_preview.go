@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
+	"github.com/codex-k8s/kodex/libs/go/managedssh"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 )
 
@@ -17,7 +18,7 @@ import (
 // ограничивает selected JSON до64KiB и выводит сортированные mutable schema paths вне выбранных
 // subtrees. Без showValues возвращает лишь path/type, сохраняя scope digest. Ошибки дают
 // Unavailable; display map не выдаёт право менять поля и не отправляет approval.
-func integrationScopedGatePreview(capability integrationpackage.Capability, input []byte, paths []string, showValues bool) (map[string]any, error) {
+func integrationScopedGatePreview(definitionKey string, capability integrationpackage.Capability, input []byte, paths []string, showValues bool) (map[string]any, error) {
 	resolved, err := capability.ResolveApprovalScope(paths, input)
 	if err != nil {
 		return nil, errs.ErrUnavailable
@@ -56,6 +57,24 @@ func integrationScopedGatePreview(capability integrationpackage.Capability, inpu
 	valuesComplete := showValues
 	if showValues {
 		for i, value := range resolved.Values {
+			if definitionKey == integrationpackage.SSHManagedDefinitionKey && capability.Key == capability.Operation && value.Path == "/content_base64" && (capability.Operation == managedssh.FileCreate.Name() || capability.Operation == managedssh.FileReplace.Name()) {
+				// Bind the original validated bytes. The presentation must never change the approval digest or expose the encoded content.
+				// Сверяем исходные байты. Представление не меняет хеш согласования и не раскрывает кодированное содержимое.
+				resolved.Values[i].Value = nil
+				operation, decodeErr := managedssh.DecodeOperationInput(capability.Operation, input)
+				if decodeErr != nil {
+					valuesComplete = false
+					continue
+				}
+				size, digest, summaryErr := operation.FileContentSummary()
+				operation.Clear()
+				if summaryErr != nil {
+					valuesComplete = false
+					continue
+				}
+				resolved.Values[i].Value = map[string]any{"bytes": size, "sha256": digest}
+				continue
+			}
 			if integrationpackage.ProtectedEffectPreviewKey(value.Path) || !safeGatePreviewData(value.Value, 0) {
 				resolved.Values[i].Value = nil
 				valuesComplete = false

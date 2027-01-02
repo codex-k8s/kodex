@@ -962,6 +962,191 @@ write_syft_registry_config() {
   chmod 0600 /tmp/syft.json
 }
 
+# Приложение использует те же изолированные задания, что и образы ролей.
+# Отдельные поля, пути OCI и квитанции исключают смешение двух профилей.
+application_claim() {
+  jq -e '.profile == "APPLICATION"' "$1" >/dev/null 2>&1
+}
+
+application_hash() {
+  sha256sum "$1" | awk '{print $1}'
+}
+
+load_application() {
+  app_state=$1
+  jq -e --arg run "$ADMISSION_RUN_ID" --argjson policy "$POLICY_REVISION" --arg hash "$POLICY_SHA256" '
+    .work.receipt as $r |
+    .profile == "APPLICATION" and .runId == $run and
+    .work.attempt.workload_instance == $run and .work.attempt.lease.expires_at.seconds > now and
+    .work.policy_revision == $policy and .work.policy_sha256 == $hash and
+    $r.platform == "linux/amd64" and
+    ($r.release_ref | test("^inv_[A-Za-z0-9_-]{8,88}$")) and
+    ($r.manifest_digest | test("^sha256:[0-9a-f]{64}$")) and
+    ($r.input_sha256 | test("^[0-9a-f]{64}$")) and
+    (.work.builder_image | test("@sha256:[0-9a-f]{64}$")) and
+    .work.attempt.release_ref == $r.release_ref and .work.attempt.input_sha256 == $r.input_sha256 and
+    .work.staging_reference == ("kodex-image-registry-push.kodex-system.svc.cluster.local:5001/staging/applications@" + $r.manifest_digest)
+  ' "$app_state" >/dev/null || fail "application claim rejected"
+  image_digest=$(jq -er .work.receipt.manifest_digest "$app_state")
+  app_input=$(jq -er .work.receipt.input_sha256 "$app_state")
+  app_release=$(jq -er .work.receipt.release_ref "$app_state")
+  staging_host=kodex-image-registry-staging-read.kodex-system.svc.cluster.local:5004
+  subject_name="$staging_host/staging/applications"
+  source_ref="$subject_name@$image_digest"
+  app_evidence="${EVIDENCE_REPOSITORY%%/*}/evidence/application-admission"
+}
+
+verify_application_image() {
+  regctl manifest get "$source_ref" --format raw-body >/work/application.index
+  [ "sha256:$(application_hash /work/application.index)" = "$image_digest" ] || fail "application index mismatch"
+  jq -e '
+    .schemaVersion == 2 and .mediaType == "application/vnd.oci.image.index.v1+json" and
+    (.manifests|length)==2 and
+    ([.manifests[]|select(.platform.os=="linux" and .platform.architecture=="amd64" and (.platform.variant//"")=="")]|length)==1 and
+    ([.manifests[]|select(.platform.os=="unknown" and .platform.architecture=="unknown")]|length)==1 and
+    all(.manifests[]; .mediaType=="application/vnd.oci.image.manifest.v1+json" and (.digest|test("^sha256:[0-9a-f]{64}$")))
+  ' /work/application.index >/dev/null || fail "application platform rejected"
+  platform_digest=$(jq -er '.manifests[]|select(.platform.os=="linux")|.digest' /work/application.index)
+  platform_ref="$subject_name@$platform_digest"
+  regctl manifest get "$platform_ref" --format raw-body >/work/application.platform
+  [ "sha256:$(application_hash /work/application.platform)" = "$platform_digest" ] &&
+    jq -e '(.layers|length)==1 and .layers[0].mediaType=="application/vnd.oci.image.layer.v1.tar+gzip" and
+      .layers[0].size>0 and .layers[0].size<=49938420 and .config.size<=131072' /work/application.platform >/dev/null ||
+    fail "application layer rejected"
+  regctl image inspect "$platform_ref" --format '{{json .Config}}' >/work/application.config
+  jq -e --slurpfile state "$app_state" '
+    $state[0].work as $w | .Cmd==["/app/server"] and (.Entrypoint // [])==[] and
+    .WorkingDir=="/" and (.Volumes // {})=={} and
+    .Labels["kodex.dev/application-input"]==$w.receipt.input_sha256 and
+    .Labels["kodex.dev/application-source"]==$w.receipt.source_sha256 and
+    .Labels["kodex.dev/application-recipe"]==$w.receipt.recipe_sha256 and
+    .Labels["kodex.dev/policy-sha256"]==$w.policy_sha256
+  ' /work/application.config >/dev/null || fail "application build labels mismatch"
+  attestation=$(jq -er --arg image "$platform_digest" '.manifests[]|select(.platform.os=="unknown" and
+    .annotations["vnd.docker.reference.digest"]==$image)|.digest' /work/application.index)
+  regctl manifest get "$subject_name@$attestation" --format raw-body >/work/application.attestation
+  [ "sha256:$(application_hash /work/application.attestation)" = "$attestation" ] || fail "application attestation mismatch"
+  layer=$(jq -er 'select((.layers|length)==1 and .layers[0].mediaType=="application/vnd.in-toto+json" and .layers[0].size<=1048576)|
+    .layers[0].digest|select(test("^sha256:[0-9a-f]{64}$"))' /work/application.attestation)
+  regctl blob get "$source_ref" "$layer" >/work/application.provenance.json
+  [ "sha256:$(application_hash /work/application.provenance.json)" = "$layer" ] || fail "application provenance changed"
+  builder=$(jq -er .work.builder_image "$app_state")
+  jq -e --arg image "${platform_digest#sha256:}" --arg base "${builder##*@sha256:}" --arg id "$EXPECTED_BUILDER_ID" --arg build "$EXPECTED_BUILD_TYPE" '
+    (._type=="https://in-toto.io/Statement/v0.1" or ._type=="https://in-toto.io/Statement/v1") and
+    .predicateType=="https://slsa.dev/provenance/v1" and (.subject|length)==1 and
+    .subject[0].digest=={sha256:$image} and .predicate.runDetails.builder.id==$id and
+    .predicate.buildDefinition.buildType==$build and
+    (.predicate.buildDefinition.resolvedDependencies|length)==1 and
+    .predicate.buildDefinition.resolvedDependencies[0].digest=={sha256:$base}
+  ' /work/application.provenance.json >/dev/null || fail "application SLSA verification failed"
+  jq -jr --arg id "$EXPECTED_BUILDER_ID" --arg build "$EXPECTED_BUILD_TYPE" '
+    .work.receipt | [.input_sha256,.source_sha256,.recipe_sha256,.manifest_digest,$id,$build]|join("\n")
+  ' "$app_state" >/work/application.binding
+  [ "$(application_hash /work/application.binding)" = "$(jq -er .work.receipt.provenance_sha256 "$app_state")" ] ||
+    fail "application provenance binding changed"
+}
+
+application_verdict() {
+  jq -e --argjson revision "$POLICY_REVISION" --arg policy "$POLICY_SHA256" '
+    .kodexPolicy.policyRevision==$revision and .kodexPolicy.policySHA256==$policy and
+    (.kodexPolicy.blockingMatchCount|type=="number" and .>=0)
+  ' /work/vulnerability.json >/dev/null || fail "application vulnerability policy mismatch"
+  if jq -e '.kodexPolicy.blockingMatchCount==0' /work/vulnerability.json >/dev/null; then
+    app_verdict=SUCCEEDED
+  else
+    app_verdict=REJECTED
+  fi
+}
+
+application_statement() {
+  application_verdict
+  jq -jc --arg verdict "$app_verdict" --arg signer "$(application_hash /identity/cosign.pub)" \
+    --arg sbom "$(application_hash /work/sbom.json)" --arg vulnerability "$(application_hash /work/vulnerability.json)" '
+    .work as $w | $w.receipt as $r |
+    {releaseRef:$r.release_ref,inputSha256:$r.input_sha256,manifestDigest:$r.manifest_digest,platform:$r.platform,
+     provenanceSha256:$r.provenance_sha256,sbomSha256:$sbom,vulnerabilitySha256:$vulnerability,
+     policyRevision:$w.policy_revision,policySha256:$w.policy_sha256,signatureIdentity:$signer,verdict:$verdict}
+  ' "$app_state" >"$1"
+}
+
+application_verify_signature() {
+  application_statement /work/application.expected
+  cmp -s /work/application.expected /work/application.json || fail "application signed bytes mismatch"
+  cosign verify-blob --insecure-ignore-tlog --key /identity/cosign.pub \
+    --bundle /work/application.sigstore.json /work/application.json >/dev/null ||
+    fail "application signature verification failed"
+}
+
+application_evidence() {
+  app_ref=$1
+  app_file=/work/application.evidence.json
+  app_files="application.json application.sigstore.json sbom.json vulnerability.json application.provenance.json"
+  if [ "$admission_phase" = admit ]; then
+    set -- --artifact-type application/vnd.kodex.application-admission.v1 --file-title --strip-dirs
+    for part in $app_files; do
+      [ "$(wc -c <"/work/$part")" -le 16777216 ] || fail "application evidence exceeds bound"
+      set -- "$@" --file-media-type application/json --file "/work/$part"
+    done
+    if ! regctl manifest get "$app_ref" --format raw-body >"$app_file" 2>/dev/null; then
+      regctl artifact put "$@" "$app_ref" >/dev/null || fail "application evidence export failed"
+    fi
+  fi
+  regctl manifest get "$app_ref" --format raw-body >"$app_file"
+  app_manifest="sha256:$(application_hash "$app_file")"
+  if [ "$admission_phase" = promote ]; then
+    [ "$app_manifest" = "${app_ref##*@}" ] || fail "application evidence digest mismatch"
+  fi
+  jq -e '(.layers|length)==5 and all(.layers[]; .size>0 and .size<=16777216 and
+    .mediaType=="application/json" and (.digest|test("^sha256:[a-f0-9]{64}$")))' "$app_file" >/dev/null ||
+    fail "application evidence manifest invalid"
+  for part in $app_files; do
+    blob=$(jq -er --arg part "$part" '.layers[]|select(.annotations["org.opencontainers.image.title"]==$part)|.digest' "$app_file")
+    regctl blob get "$app_evidence@$app_manifest" "$blob" >"/work/$part.readback"
+    [ "sha256:$(application_hash "/work/$part.readback")" = "$blob" ] || fail "application evidence readback mismatch"
+    if [ "$admission_phase" = admit ]; then
+      cmp -s "/work/$part" "/work/$part.readback" || fail "application evidence changed"
+    else
+      mv "/work/$part.readback" "/work/$part"
+    fi
+  done
+}
+
+admit_application() {
+  image-admission-bridge application-renew
+  load_application /work/owner-claim.json
+  application_verify_signature
+  login_registry "${app_evidence%%/*}" /identity/evidence.username /identity/evidence.password
+  application_evidence "$app_evidence:application-$app_release"
+  image-admission-bridge application-record
+  write_marker admission.complete
+}
+
+promote_application() {
+  load_application /work/owner-promotion.json
+  login_registry "${app_evidence%%/*}" /identity/evidence.username /identity/evidence.password
+  evidence_digest=$(jq -er '.work.receipt.admission_manifest_digest|select(test("^sha256:[a-f0-9]{64}$"))' "$app_state")
+  application_evidence "$app_evidence@$evidence_digest"
+  application_verify_signature
+  [ "$app_verdict" = SUCCEEDED ] && [ "$(application_hash /work/application.json)" = "$(jq -er .work.receipt.admission_sha256 "$app_state")" ] &&
+    [ "$(application_hash /work/application.sigstore.json)" = "$(jq -er .work.receipt.signature_sha256 "$app_state")" ] ||
+    fail "application release rejected"
+  login_registry "$staging_host" /identity/staging.username /identity/staging.password
+  verify_application_image
+  promotion_host=${PROMOTION_REPOSITORY%%/*}
+  destination="$promotion_host/kodex/applications"
+  destination_tag="$destination:application-$app_input"
+  login_registry "$promotion_host" /identity/promotion.username /identity/promotion.password
+  image-admission-bridge application-authorize
+  if current_digest=$(regctl image digest "$destination_tag" 2>/dev/null); then
+    [ "$current_digest" = "$image_digest" ] || fail "immutable application tag changed"
+  else
+    regctl image copy "$source_ref" "$destination_tag"
+  fi
+  regctl manifest get "$destination@$image_digest" --format raw-body >/work/promotion.image-manifest.json
+  [ "sha256:$(application_hash /work/promotion.image-manifest.json)" = "$image_digest" ] || fail "application promotion readback mismatch"
+  image-admission-bridge application-promoted
+}
+
 verify_image_and_provenance() {
   regctl manifest get "$source_ref" --format raw-body >/work/image-index.json
   jq -e '.manifests | type == "array" and length >= 2' /work/image-index.json >/dev/null ||
@@ -1115,17 +1300,31 @@ require_policy
 case "${1:-}" in
   claim)
     claim_admission
+    if application_claim /work/owner-claim.json; then
+      load_application /work/owner-claim.json
+      write_marker claim.complete
+      exit 0
+    fi
     load_owner_claim
     recover_risk_source
     write_marker claim.complete
     ;;
   scan)
     wait_for_marker claim.complete
-    load_owner_claim
+    if application_claim /work/owner-claim.json; then
+      load_application /work/owner-claim.json
+      risk_acceptance_sha256=
+    else
+      load_owner_claim
+    fi
     login_registry "$staging_host" /identity/username /identity/password
     [ "$(regctl image digest "$source_ref")" = "$image_digest" ] || fail "staging digest mismatch"
     printf '%s\n' 'Image admission verification started' >&2
-    verify_image_and_provenance
+    if application_claim /work/owner-claim.json; then
+      verify_application_image
+    else
+      verify_image_and_provenance
+    fi
     printf '%s\n' 'Image admission verification completed' >&2
     if [ "$risk_acceptance_sha256" = "" ]; then
     write_syft_registry_config "$staging_host" /identity/username /identity/password
@@ -1146,6 +1345,11 @@ case "${1:-}" in
       /work/vulnerability.raw.json >/work/vulnerability.json ||
       fail "vulnerability policy evaluation failed"
     compact_evidence_json /work/vulnerability.json
+    if application_claim /work/owner-claim.json; then
+      application_verdict
+      write_marker scan.complete
+      exit 0
+    fi
     create_vulnerability_projection /work
     mv /work/vulnerability-report.next.json /work/vulnerability-report.json
     fi
@@ -1165,6 +1369,18 @@ case "${1:-}" in
     ;;
   sign)
     wait_for_marker scan.complete
+    if application_claim /work/owner-claim.json; then
+      load_application /work/owner-claim.json
+      login_registry "$staging_host" /identity/username /identity/password
+      verify_application_image
+      application_statement /work/application.json
+      prepare_offline_signing_config
+      COSIGN_PASSWORD=$(cat /identity/cosign.password) cosign sign-blob --yes --key /identity/cosign.key \
+        --signing-config /work/cosign-signing-config.json \
+        --bundle /work/application.sigstore.json /work/application.json >/dev/null
+      write_marker signature.complete
+      exit 0
+    fi
     load_owner_claim
     verify_current_report_verdict
     printf '%s\n' "$image_digest" >/work/image-digest.subject
@@ -1215,6 +1431,10 @@ case "${1:-}" in
       exit 0
     else
       wait_for_marker signature.complete
+      if application_claim /work/owner-claim.json; then
+        admit_application
+        exit 0
+      fi
       load_owner_claim
     fi
     verdict=$(cat /work/verdict)
@@ -1282,6 +1502,10 @@ EOF
     ;;
   promote)
     claim_promotion
+    if application_claim /work/owner-promotion.json; then
+      promote_application
+      exit 0
+    fi
     load_promotion_claim
     promotion_host=${PROMOTION_REPOSITORY%%/*}
     destination_tag="${PROMOTION_REPOSITORY}:artifact-${artifact_id}"

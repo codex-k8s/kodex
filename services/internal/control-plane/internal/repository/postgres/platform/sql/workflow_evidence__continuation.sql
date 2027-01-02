@@ -7,7 +7,9 @@ SELECT node.id::text,node.run_id::text,node.root_run_id::text,node.agent_id::tex
     (SELECT count(*) FROM control_plane.run_edges edge WHERE edge.organization_id=node.organization_id AND edge.root_run_id=root.id AND edge.type='CONTINUES')<64,
     jsonb_build_object('schema','kodex.workflow-evidence-outcomes.v1','task',physical.task,'nativeOutcomes',(
         SELECT jsonb_agg(jsonb_build_object('invocationRef',fact.ref,'operation',fact.operation,'state',fact.state,
-            'resultSummary',fact.result_summary,'safeErrorCode',fact.safe_error_code,'receiptRef',COALESCE(receipt.ref,''),
+            'resultSummary',CASE WHEN fact.operation IN ('github.git.fetch','gitlab.git.fetch') AND fact.state='SUCCEEDED'
+                THEN jsonb_build_object('head_sha',fact.bounded_input->>'head_sha')::text
+                ELSE fact.result_summary END,'safeErrorCode',fact.safe_error_code,'receiptRef',COALESCE(receipt.ref,''),
             'inputDigest',fact.input_digest,'ownerDecision',CASE WHEN gate.id IS NULL THEN NULL ELSE jsonb_build_object(
                 'gateRef',gate.ref,'version',gate.version,'decision',gate.decision,'comment',gate.decision_comment) END) ORDER BY fact.ref)
         FROM control_plane.integration_invocations fact

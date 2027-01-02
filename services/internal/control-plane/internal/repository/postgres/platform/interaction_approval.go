@@ -152,7 +152,7 @@ func (repository *Repository) resolveInteractionDeliveryGate(ctx context.Context
 		return commandOutcome{}, true, errs.ErrConflict
 	}
 	if _, err := tx.Exec(ctx, queryCommandsResolvegateUpdateOwnerGatesStateDecisionDecisionComment,
-		gateID, gateNext, payload.Decision, truncate(payload.Comment, 2000), current.actorID); err != nil {
+		gateID, gateNext, payload.Decision, payload.Comment, current.actorID); err != nil {
 		return commandOutcome{}, true, errs.ErrUnavailable
 	}
 	if _, err := tx.Exec(ctx, queryCommandsResolvegateUpdateRunNodesStateFinishedAtVersion, nodeID, nodeNext); err != nil {

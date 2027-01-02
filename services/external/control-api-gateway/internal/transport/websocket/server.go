@@ -349,6 +349,8 @@ type runSubscription struct {
 type sessionMultiplexer struct {
 	server                  *Server
 	ctx                     context.Context
+	transportDone           <-chan struct{}
+	terminalStarted         bool
 	expiresAt               time.Time
 	requestRef              string
 	localize                func(string) string
@@ -478,6 +480,12 @@ func (server *Server) acceptSession(owner *socketOwner, writer http.ResponseWrit
 // serveSession запускает чтение и запись для проверенного запроса восстановления. Потеря связи отменяет даже начальное чтение снимка у владельца. Обработчик дожидается обоих работников до возврата места подключения шлюзу.
 func (server *Server) serveSession(parent context.Context, connection *websocket.Conn, resume generated.SessionResumeEnvelope, expiresAt time.Time, localize func(string) string) {
 	streamContext, cancel := context.WithCancel(parent)
+	// A browser session bounds every owner read, including the first cursor and the initial graph.
+	// Keep the transport alive for the final problem because cancelling a socket read also closes the writer.
+	// Срок сеанса ограничивает все чтения у владельца, включая первый курсор и начальный граф.
+	// Транспорт нужен для последней ошибки. Отмена чтения сокета прервала бы и запись.
+	ownerContext, stopOwner := context.WithDeadline(streamContext, expiresAt)
+	defer stopOwner()
 	var workers sync.WaitGroup
 	defer func() {
 		cancel()
@@ -488,7 +496,7 @@ func (server *Server) serveSession(parent context.Context, connection *websocket
 	readErrors := make(chan error, 1)
 	workers.Go(func() {
 		defer cancel()
-		sessionWriter(streamContext, connection, outbound)
+		sessionWriter(streamContext, connection, outbound, expiresAt)
 	})
 	workers.Go(func() {
 		err := sessionReader(streamContext, connection, commands)
@@ -500,15 +508,20 @@ func (server *Server) serveSession(parent context.Context, connection *websocket
 	})
 
 	multiplexer := &sessionMultiplexer{
-		server: server, ctx: streamContext, expiresAt: expiresAt, requestRef: resume.RequestRef,
+		server: server, ctx: ownerContext, transportDone: streamContext.Done(), expiresAt: expiresAt, requestRef: resume.RequestRef,
 		localize: localize, outbound: outbound, commands: commands, readErrors: readErrors,
 		platformSignals: make(chan platformSignal, 128), runSignals: make(chan string, maximumRunSubscriptions),
 		overflow: make(chan struct{}, 1), platformRequestRef: resume.RequestRef,
 		runs: make(map[string]*runSubscription, maximumRunSubscriptions),
 	}
 	defer multiplexer.closeSubscriptions()
+	defer func() {
+		if streamContext.Err() == nil && multiplexer.expired() {
+			multiplexer.terminate("SESSION_EXPIRED", websocket.StatusPolicyViolation)
+		}
+	}()
 	if err := multiplexer.initialize(resume); err != nil {
-		if streamContext.Err() == nil {
+		if ownerContext.Err() == nil {
 			if errors.Is(err, errOrganizationDenied) {
 				multiplexer.terminate("SESSION_EXPIRED", websocket.StatusPolicyViolation)
 			} else {
@@ -518,16 +531,11 @@ func (server *Server) serveSession(parent context.Context, connection *websocket
 		return
 	}
 
-	expiry := time.NewTimer(time.Until(expiresAt))
 	heartbeat := time.NewTicker(heartbeatInterval)
-	defer expiry.Stop()
 	defer heartbeat.Stop()
 	for {
 		select {
-		case <-streamContext.Done():
-			return
-		case <-expiry.C:
-			multiplexer.terminate("SESSION_EXPIRED", websocket.StatusPolicyViolation)
+		case <-ownerContext.Done():
 			return
 		case err := <-readErrors:
 			if errors.Is(err, errOutboundOverflow) {
@@ -541,7 +549,7 @@ func (server *Server) serveSession(parent context.Context, connection *websocket
 				return
 			}
 		case signal := <-multiplexer.platformSignals:
-			if !multiplexer.collectCatalogBurst(signal, expiry.C) || !multiplexer.dispatchPlatformSignal(signal) {
+			if !multiplexer.collectCatalogBurst(signal) || !multiplexer.dispatchPlatformSignal(signal) {
 				return
 			}
 		case runRef := <-multiplexer.runSignals:
@@ -1120,7 +1128,7 @@ func (multiplexer *sessionMultiplexer) heartbeatActive(ctx context.Context) bool
 	if multiplexer.ctx.Err() != nil {
 		return false
 	}
-	if ctx.Err() != nil || (!multiplexer.expiresAt.IsZero() && !time.Now().Before(multiplexer.expiresAt)) {
+	if ctx.Err() != nil || multiplexer.expired() {
 		multiplexer.terminate("SESSION_EXPIRED", websocket.StatusPolicyViolation)
 		return false
 	}
@@ -1183,7 +1191,7 @@ func batchableCatalog(signal platformSignal) bool {
 // It never reads ahead, extends session expiry or associates a wake arriving after the read with an old snapshot.
 // collectCatalogBurst разносит чтения вкладок и даёт серии событий попасть в существующую ограниченную очередь.
 // Сигналы не извлекаются заранее, срок сеанса сохраняется, поступления после чтения требуют свежего снимка.
-func (multiplexer *sessionMultiplexer) collectCatalogBurst(first platformSignal, expiry <-chan time.Time) bool {
+func (multiplexer *sessionMultiplexer) collectCatalogBurst(first platformSignal) bool {
 	if !batchableCatalog(first) || first.Sequence != multiplexer.platformCursor+1 ||
 		platformSignalOutsideScope(first, multiplexer.projectRef) || len(multiplexer.platformSignals) > 0 {
 		return true
@@ -1192,9 +1200,6 @@ func (multiplexer *sessionMultiplexer) collectCatalogBurst(first platformSignal,
 	defer pause.Stop()
 	select {
 	case <-multiplexer.ctx.Done():
-		return false
-	case <-expiry:
-		multiplexer.terminate("SESSION_EXPIRED", websocket.StatusPolicyViolation)
 		return false
 	case <-multiplexer.overflow:
 		multiplexer.terminate("BACKPRESSURE_EXCEEDED", websocket.StatusTryAgainLater)
@@ -1407,9 +1412,18 @@ func (multiplexer *sessionMultiplexer) sendStreamProblem(requestRef, kind, ref s
 	})
 }
 
-// send performs nonblocking frame admission and sets overflow on failure; success does not mean serialization or socket write has completed.
-// send неблокирующе допускает кадр в очередь и выставляет overflow при отказе; успех не означает завершение сериализации или записи в сокет.
+// expired checks the session clock even if the context timer callback has not run yet.
+// expired проверяет срок сеанса даже до вызова обработчика таймера контекста.
+func (multiplexer *sessionMultiplexer) expired() bool {
+	return !multiplexer.expiresAt.IsZero() && !time.Now().Before(multiplexer.expiresAt)
+}
+
+// send rejects frames after cancellation or expiry and marks overflow only on a full queue.
+// send отклоняет кадры при отмене или истечении сеанса и отмечает перегрузку только при полной очереди.
 func (multiplexer *sessionMultiplexer) send(value generated.SessionStream) bool {
+	if multiplexer.ctx.Err() != nil || multiplexer.expired() {
+		return false
+	}
 	select {
 	case multiplexer.outbound <- outboundFrame{value: value}:
 		return true
@@ -1422,6 +1436,13 @@ func (multiplexer *sessionMultiplexer) send(value generated.SessionStream) bool 
 // terminate best-effort queues a terminal session problem/close and waits for attempt completion, timeout or context cancellation. A full queue returns immediately, and written can also close after write failure; no final delivery guarantee is made.
 // terminate пытается поставить терминальную ошибку и закрытие и ждёт завершения попытки, timeout либо отмены. При полной очереди возвращается сразу, written закрывается и после ошибочной записи; финальная доставка не гарантируется.
 func (multiplexer *sessionMultiplexer) terminate(code string, status websocket.StatusCode) {
+	if multiplexer.terminalStarted {
+		return
+	}
+	multiplexer.terminalStarted = true
+	if multiplexer.expired() {
+		code, status = "SESSION_EXPIRED", websocket.StatusPolicyViolation
+	}
 	spec := problemSpec(code)
 	written := make(chan struct{})
 	select {
@@ -1437,7 +1458,7 @@ func (multiplexer *sessionMultiplexer) terminate(code string, status websocket.S
 	select {
 	case <-written:
 	case <-timer.C:
-	case <-multiplexer.ctx.Done():
+	case <-multiplexer.transportDone:
 	}
 }
 
@@ -1491,9 +1512,11 @@ func sessionReader(ctx context.Context, connection *websocket.Conn, commands cha
 	}
 }
 
-// sessionWriter serializes bounded typed frames and stops on a failed write or ping, letting its owner cancel the session. A closed written channel confirms the attempt only.
-// sessionWriter сериализует ограниченные типизированные кадры и останавливается при ошибке записи или ping для отмены сеанса владельцем. Закрытие written подтверждает только попытку.
-func sessionWriter(ctx context.Context, connection *websocket.Conn, frames <-chan outboundFrame) {
+// sessionWriter bounds nonterminal writes by session expiry, dropping any queued data after
+// expiry so the final problem can still be sent. A closed written channel confirms only an attempt.
+// sessionWriter ограничивает запись данных сроком сеанса и после его истечения пропускает
+// очередь до заключительного сообщения. Закрытие written подтверждает только попытку записи.
+func sessionWriter(ctx context.Context, connection *websocket.Conn, frames <-chan outboundFrame, expiresAt time.Time) {
 	ticker := time.NewTicker(pingInterval)
 	defer ticker.Stop()
 	for {
@@ -1501,10 +1524,17 @@ func sessionWriter(ctx context.Context, connection *websocket.Conn, frames <-cha
 		case <-ctx.Done():
 			return
 		case frame := <-frames:
-			value, disclosureDeadline := releaseUpdateWriteBounds(frame.value, time.Now())
+			now := time.Now()
+			if frame.closeCode == 0 && !now.Before(expiresAt) {
+				continue
+			}
+			value, disclosureDeadline := releaseUpdateWriteBounds(frame.value, now)
 			payload, err := json.Marshal(value)
 			if err == nil && len(payload) <= maximumFrameBytes {
 				deadline := time.Now().Add(writeTimeout)
+				if frame.closeCode == 0 && expiresAt.Before(deadline) {
+					deadline = expiresAt
+				}
 				if !disclosureDeadline.IsZero() && disclosureDeadline.Before(deadline) {
 					deadline = disclosureDeadline
 				}

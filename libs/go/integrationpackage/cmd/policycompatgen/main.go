@@ -51,7 +51,11 @@ func main() {
 		}
 		projection := make([]map[string]any, 0, len(previous.Spec.Capabilities))
 		for _, capability := range previous.Spec.Capabilities {
-			projection = append(projection, map[string]any{"key": capability.Key, "name": capability.Name, "operation": capability.Operation, "risk": capability.Risk, "approvalPolicy": capability.ApprovalPolicy, "allowedApprovalPolicies": capability.AllowedApprovalPolicies, "resourceKind": capability.ResourceScope.Kind})
+			fields := map[string]any{"key": capability.Key, "name": capability.Name, "operation": capability.Operation, "risk": capability.Risk, "approvalPolicy": capability.ApprovalPolicy, "allowedApprovalPolicies": capability.AllowedApprovalPolicies, "resourceKind": capability.ResourceScope.Kind}
+			if capability.ApprovalScope != nil {
+				fields["approvalScope"] = capability.ApprovalScope
+			}
+			projection = append(projection, fields)
 		}
 		raw, err = json.Marshal(projection)
 		if err != nil || strings.Contains(string(raw), "$caps$") {

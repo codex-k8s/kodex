@@ -1,8 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	workspacepolicy "github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/workspace"
 )
@@ -28,11 +31,13 @@ func TestWorkspaceCanaryProcessFixture(t *testing.T) {
 	switch mode {
 	case "filesystem":
 		err := workspacepolicy.RunCanary(t.Context(), os.Getenv("KODEX_CANARY_TEST_ROOT"), runtimecontract.RuntimeWorkspacePolicyV1())
-		result := "OK"
-		if err != nil {
-			result = workspacepolicy.DenialReason(err)
+		if writeCanaryResult(os.Stdout, os.Stderr, err) != nil {
+			os.Exit(3)
 		}
-		_, _ = io.WriteString(os.Stdout, result)
+	case "unknown":
+		_, _ = io.WriteString(os.Stdout, "private-output")
+	case "quota":
+		_, _ = io.WriteString(os.Stdout, runtimecontract.RuntimeWorkspaceQuotaExceeded)
 	case "hang":
 		signal.Ignore(syscall.SIGTERM)
 		time.Sleep(time.Minute)
@@ -109,12 +114,13 @@ func TestWorkspaceReadinessUsesOnlyFreshSnapshot(t *testing.T) {
 func TestWorkspaceMonitorCancellationJoinsCheckAndClearsReadiness(t *testing.T) {
 	state := &health{}
 	entered, joined := make(chan struct{}), make(chan struct{})
-	stop := startWorkspaceMonitor(t.Context(), state, func(ctx context.Context) error {
+	ready, stop := startWorkspaceMonitor(t.Context(), state, func(ctx context.Context) error {
 		close(entered)
 		<-ctx.Done()
 		close(joined)
 		return ctx.Err()
 	})
+	ready()
 	<-entered
 	stop()
 	select {
@@ -124,5 +130,120 @@ func TestWorkspaceMonitorCancellationJoinsCheckAndClearsReadiness(t *testing.T) 
 	}
 	if state.workspace.Load() != nil || state.workspaceStatus(time.Now()) == nil {
 		t.Fatal("stopped monitor retained ready state")
+	}
+}
+
+// TestWorkspaceMonitorWaitsForPreparation models a slow monitor holding the same lock
+// as the startup probe. Neither successful nor failed preparation may race this writer.
+// TestWorkspaceMonitorWaitsForPreparation моделирует медленный монитор с той же блокировкой,
+// что и стартовая проверка. Успешная и неуспешная подготовка должны пройти без конкуренции с ним.
+func TestWorkspaceMonitorWaitsForPreparation(t *testing.T) {
+	for _, success := range []bool{false, true} {
+		root := t.TempDir()
+		if success {
+			if err := os.MkdirAll(filepath.Join(root, ".kodex/outbox"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		state := &health{}
+		entered := make(chan struct{})
+		ready, stop := startWorkspaceMonitor(t.Context(), state, func(ctx context.Context) error {
+			lock, err := workspacepolicy.Lock(ctx, root)
+			if err != nil {
+				return err
+			}
+			defer lock.Close()
+			close(entered)
+			select {
+			case <-ctx.Done():
+			case <-time.After(1400 * time.Millisecond):
+			}
+			return ctx.Err()
+		})
+		t.Cleanup(stop)
+		select {
+		case <-entered:
+			t.Error("workspace probe raced preparation")
+		case <-time.After(50 * time.Millisecond):
+		}
+		if state.ready.Load() || state.workspaceStatus(time.Now()) == nil {
+			t.Fatal("unprepared workspace became ready")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), workspaceCanaryBudget)
+		err := workspacepolicy.RunCanary(ctx, root, runtimecontract.RuntimeWorkspacePolicyV1())
+		cancel()
+		if (err == nil) != success {
+			t.Fatalf("unexpected preparation result: %v", err)
+		}
+		if success {
+			ready()
+			select {
+			case <-entered:
+			case <-time.After(time.Second):
+				t.Fatal("monitor never started")
+			}
+			if !state.ready.Load() || state.workspaceStatus(time.Now()) == nil {
+				t.Fatal("first pending probe must not pass readiness")
+			}
+		}
+		stop()
+		if state.ready.Load() || state.workspace.Load() != nil {
+			t.Fatal("monitor shutdown retained readiness")
+		}
+	}
+}
+
+// TestWorkspaceCanaryFailureStages verifies lock contention across processes and bounded
+// diagnostics through the same wrappers used at the turn preparation boundary.
+// TestWorkspaceCanaryFailureStages проверяет межпроцессную блокировку и безопасную
+// диагностику через те же обёртки, что и при подготовке хода.
+func TestWorkspaceCanaryFailureStages(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".kodex/outbox"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := workspacepolicy.Lock(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	for _, tc := range []struct{ mode, stage, reason string }{
+		{"filesystem", "LOCK", runtimecontract.RuntimeWorkspaceIOError},
+		{"unknown", "RESPONSE", runtimecontract.RuntimeWorkspaceIOError},
+		{"quota", "PROBE", runtimecontract.RuntimeWorkspaceQuotaExceeded},
+		{"overflow", "OVERFLOW", runtimecontract.RuntimeWorkspaceIOError},
+		{"missing", "START", runtimecontract.RuntimeWorkspaceIOError},
+		{"cancel", "CANCELLED", runtimecontract.RuntimeWorkspaceIOError},
+		{"expired", "DEADLINE", runtimecontract.RuntimeWorkspaceIOError},
+		{"exit", "EXIT", runtimecontract.RuntimeWorkspaceIOError},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			budget := 3 * time.Second
+			if tc.mode == "expired" {
+				budget = 0
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), budget)
+			defer cancel()
+			if tc.mode == "cancel" {
+				cancel()
+			}
+			exe := os.Args[0]
+			if tc.mode == "missing" {
+				exe = filepath.Join(root, "private-output")
+			}
+			command := exec.CommandContext(ctx, exe, "-test.run=^TestWorkspaceCanaryProcessFixture$")
+			command.Env = []string{"KODEX_CANARY_TEST_MODE=" + tc.mode, "KODEX_CANARY_TEST_ROOT=" + root, "GORACE=atexit_sleep_ms=0"}
+			cause := runCanaryCommand(ctx, command)
+			if cause == nil || workspacepolicy.DenialReason(cause) != tc.reason {
+				t.Fatalf("incorrect public denial: %v", cause)
+			}
+			wrapped := atPreparationStage("workspace_materialize", errorclass.Wrap("workspace canary failed", cause))
+			var out bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&out, nil))
+			logger.Warn("preparation failed", errorclass.Cause(wrapped), canaryDiagnostic(wrapped))
+			if !strings.Contains(out.String(), `"stage":"`+tc.stage+`"`) || !strings.Contains(out.String(), `"reason":"`+tc.reason+`"`) || strings.Contains(out.String(), "private-output") || strings.Contains(out.String(), root) {
+				t.Fatalf("unsafe or incomplete diagnostic: %s", out.String())
+			}
+		})
 	}
 }

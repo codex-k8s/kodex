@@ -1,5 +1,5 @@
 -- name: ssh_compose__context :one
-SELECT c.public_configuration,p.ref,root.ref,
+SELECT c.public_configuration,c.definition_version,c.definition_digest,p.ref,root.ref,
        revision.safe_snapshot->>'sessionRef',revision.safe_snapshot->>'turnRef',
        (revision.safe_snapshot->>'attempt')::integer,revision.id::text,model_lease.id::text,revision.generation
 FROM control_plane.integration_connections c

@@ -21,41 +21,52 @@ type GrantBinding struct {
 	Key     string `json:"key"`
 }
 
+// GitHubSelection identifies the service account and repository ID that must still match the selected release source at read time.
+// GitHubSelection закрепляет служебную учётную запись и ID репозитория, повторно проверяемые при чтении исходников выпуска.
+type GitHubSelection struct {
+	ConnectionVersion int64  `json:"connectionVersion"`
+	RepositoryID      int64  `json:"repositoryId"`
+	ServiceIdentity   string `json:"serviceIdentity"`
+}
+
 // SourceBinding pins the protected GitHub connection and read grants used for one release.
 // SourceBinding закрепляет защищённую GitHub connection и read grants одного release.
 type SourceBinding struct {
-	ConnectionRef         string         `json:"connectionRef"`
-	DefinitionVersion     string         `json:"definitionVersion"`
-	DefinitionDigest      string         `json:"definitionDigest"`
-	CredentialRef         string         `json:"credentialRef"`
-	CredentialRevision    int64          `json:"credentialRevision"`
-	SecretRef             string         `json:"secretRef"`
-	SecretUID             string         `json:"secretUid"`
-	SecretResourceVersion string         `json:"secretResourceVersion"`
-	CredentialSHA256      string         `json:"credentialSha256"`
-	Grants                []GrantBinding `json:"grants"`
+	GitHub                *GitHubSelection `json:"github,omitempty"`
+	ConnectionRef         string           `json:"connectionRef"`
+	DefinitionVersion     string           `json:"definitionVersion"`
+	DefinitionDigest      string           `json:"definitionDigest"`
+	CredentialRef         string           `json:"credentialRef"`
+	CredentialRevision    int64            `json:"credentialRevision"`
+	SecretRef             string           `json:"secretRef"`
+	SecretUID             string           `json:"secretUid"`
+	SecretResourceVersion string           `json:"secretResourceVersion"`
+	CredentialSHA256      string           `json:"credentialSha256"`
+	Grants                []GrantBinding   `json:"grants"`
 }
 
 // Snapshot is owner-assigned immutable worker input; it is never a model credential projection.
 // Snapshot — назначенный owner immutable input worker, не credential projection модели.
 type Snapshot struct {
-	Version                 int            `json:"version"`
-	OriginRuntimeRevisionID string         `json:"originRuntimeRevisionId,omitempty"`
-	OriginLeaseID           string         `json:"originLeaseId,omitempty"`
-	OriginGeneration        int64          `json:"originGeneration,omitempty"`
-	Target                  Target         `json:"target"`
-	SSHSecret               SecretBinding  `json:"sshSecret"`
-	Source                  *SourceBinding `json:"source,omitempty"`
-	MergeInvocationRef      string         `json:"mergeInvocationRef,omitempty"`
-	InspectInvocationRef    string         `json:"inspectInvocationRef,omitempty"`
-	DeploymentRef           string         `json:"deploymentRef,omitempty"`
-	DeploymentInputDigest   string         `json:"deploymentInputDigest,omitempty"`
-	DeploymentEffectKey     string         `json:"deploymentEffectKey,omitempty"`
-	MergedSHA               string         `json:"mergedSha,omitempty"`
-	TreeSHA                 string         `json:"treeSha,omitempty"`
-	BundleSHA256            string         `json:"bundleSha256,omitempty"`
-	RootRunRef              string         `json:"rootRunRef"`
-	SessionRef              string         `json:"sessionRef"`
-	TurnRef                 string         `json:"turnRef"`
-	Attempt                 int            `json:"attempt"`
+	ApplicationReleaseRef   string                 `json:"applicationReleaseRef,omitempty"`
+	Application             *ApplicationDeployment `json:"application,omitempty"`
+	Version                 int                    `json:"version"`
+	OriginRuntimeRevisionID string                 `json:"originRuntimeRevisionId,omitempty"`
+	OriginLeaseID           string                 `json:"originLeaseId,omitempty"`
+	OriginGeneration        int64                  `json:"originGeneration,omitempty"`
+	Target                  Target                 `json:"target"`
+	SSHSecret               SecretBinding          `json:"sshSecret"`
+	Source                  *SourceBinding         `json:"source,omitempty"`
+	MergeInvocationRef      string                 `json:"mergeInvocationRef,omitempty"`
+	InspectInvocationRef    string                 `json:"inspectInvocationRef,omitempty"`
+	DeploymentRef           string                 `json:"deploymentRef,omitempty"`
+	DeploymentInputDigest   string                 `json:"deploymentInputDigest,omitempty"`
+	DeploymentEffectKey     string                 `json:"deploymentEffectKey,omitempty"`
+	MergedSHA               string                 `json:"mergedSha,omitempty"`
+	TreeSHA                 string                 `json:"treeSha,omitempty"`
+	BundleSHA256            string                 `json:"bundleSha256,omitempty"`
+	RootRunRef              string                 `json:"rootRunRef"`
+	SessionRef              string                 `json:"sessionRef"`
+	TurnRef                 string                 `json:"turnRef"`
+	Attempt                 int                    `json:"attempt"`
 }

@@ -101,6 +101,8 @@ func Tools(input runtimecontract.RunnerInput) []map[string]any {
 			}
 			arguments = objectSchema([]string{"command", "arguments", "directory", "timeout_seconds"}, map[string]any{"command": selector, "arguments": map[string]any{"type": "array", "maxItems": 64, "items": textSchema(8192)}, "directory": directory, "timeout_seconds": integerSchema(1, int64(input.EnvironmentPolicy.Resources.CommandTimeoutSeconds()))})
 			output = objectSchema([]string{"status", "exit_code", "output", "truncated"}, map[string]any{"status": map[string]any{"type": "string", "enum": []string{"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED", "UNKNOWN"}}, "exit_code": integerSchema(-1, 255), "output": textSchema(maximumCommandOutput), "truncated": map[string]any{"type": "boolean"}})
+		case runtimecontract.WorkspaceToolGit:
+			description, arguments, output = gitSchemas(input)
 		case runtimecontract.WorkspaceToolCheckout:
 			description = "Materialize one complete authorized GitLab source snapshot at an exact commit SHA into a NEW work directory. Uses managed commit/tree/file read grants, never PAT or git transport. Returns API_SNAPSHOT provenance, not a full git clone or fabricated local HEAD. Symlinks, submodules, unsafe paths, partial pages and oversized files are rejected."
 			destination := textSchema(1024)

@@ -165,7 +165,7 @@ func gitHubScopedOperationAccess(capability integrationpackage.Capability, repos
 	switch capability.Operation {
 	case "github.issue.create", "github.issue.update", "github.issue.comment.create", "github.issue.comment.update", "github.issue.comment.delete", "github.pull_request.create", "github.pull_request.update", "github.pull_request.review.create", "github.pull_request.comment.create", "github.pull_request.comment.update", "github.pull_request.ready":
 		return true
-	case "github.repository.bundle.publish", "github.repository.content.create", "github.repository.content.update", "github.repository.content.delete", "github.branch.create", "github.branch.delete", "github.pull_request.merge", "github.actions.workflow.dispatch", "github.actions.run.rerun", "github.actions.run.cancel":
+	case "github.git.push", "github.git.propose", "github.repository.bundle.publish", "github.repository.content.create", "github.repository.content.update", "github.repository.content.delete", "github.branch.create", "github.branch.delete", "github.pull_request.merge", "github.actions.workflow.dispatch", "github.actions.run.rerun", "github.actions.run.cancel":
 		return repository.CanPush
 	default:
 		return false

@@ -22,18 +22,32 @@ type sentryOrganization struct {
 // sentryDetector projects monitor identity and its server-owned project coordinate without copying arbitrary provider configuration or data sources.
 // sentryDetector проецирует monitor identity и server-owned project coordinate без произвольной конфигурации или data sources провайдера.
 type sentryDetector struct {
-	ID        string  `json:"id"`
-	ProjectID *string `json:"projectId"`
-	Name      string  `json:"name"`
-	Type      string  `json:"type"`
+	ID        string          `json:"id"`
+	ProjectID json.RawMessage `json:"projectId"`
+	Name      string          `json:"name"`
+	Type      string          `json:"type"`
+}
+
+// projection requires an explicit project identifier or a provider-confirmed null for an organization-wide monitor.
+// projection требует явный идентификатор проекта либо подтверждённое значение null для монитора всей организации.
+func (detector sentryDetector) projection() (map[string]any, error) {
+	var project *string
+	if !sentryDecimal(detector.ID) || detector.Name == "" || len(detector.Name) > 2000 || detector.Type == "" || len(detector.Type) > 100 ||
+		json.Unmarshal(detector.ProjectID, &project) != nil || project != nil && !sentryDecimal(*project) {
+		return nil, &SafeError{Code: providerResponseInvalidCode}
+	}
+	return map[string]any{"id": detector.ID, "name": detector.Name, "type": detector.Type, "project_id": project, "includes_all_projects": project == nil}, nil
 }
 
 // sentryWorkflow pins the closed condition/email-action profile used for deterministic create/update readback; unrelated provider configuration is not accepted from input.
 // sentryWorkflow закрепляет закрытый condition/email-action profile для deterministic create/update readback; посторонняя конфигурация не принимается из input.
 type sentryWorkflow struct {
-	sentryAlert
-	DetectorIDs []string `json:"detectorIds"`
-	Config      struct {
+	OrganizationID string   `json:"organizationId"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Enabled        *bool    `json:"enabled"`
+	DetectorIDs    []string `json:"detectorIds"`
+	Config         struct {
 		Frequency *int `json:"frequency"`
 	} `json:"config"`
 	Triggers struct {
@@ -50,11 +64,11 @@ type sentryWorkflow struct {
 		Actions    []struct {
 			Type string `json:"type"`
 			Data struct {
-				Fallthrough string `json:"fallthrough_type"`
+				Fallthrough string `json:"fallthroughType"`
 			} `json:"data"`
 			Config struct {
-				TargetType string `json:"target_type"`
-				TargetID   string `json:"target_identifier"`
+				TargetType string  `json:"targetType"`
+				TargetID   *string `json:"targetIdentifier"`
 			} `json:"config"`
 		} `json:"actions"`
 	} `json:"actionFilters"`
@@ -153,11 +167,11 @@ func sentryWorkflowPayload(input map[string]any) (map[string]any, error) {
 	if !sentryDecimal(detector) || parseErr != nil || name == "" || len(name) > 256 || !enabledPresent || !valid || frequency < 1 || frequency > 10080 || (trigger != "first_seen_event" && trigger != "regression_event" && trigger != "reappeared_event") {
 		return nil, &SafeError{Code: providerRequestRejectedCode}
 	}
-	config := map[string]any{"target_type": kind}
+	config := map[string]any{"targetType": kind}
 	if id != "" {
-		config["target_identifier"] = id
+		config["targetIdentifier"] = id
 	}
-	return map[string]any{"name": name, "enabled": enabled, "detectorIds": []int64{detectorID}, "config": map[string]int{"frequency": frequency}, "triggers": map[string]any{"logicType": "any-short", "conditions": []map[string]any{{"type": trigger, "comparison": true, "conditionResult": true}}}, "actionFilters": []map[string]any{{"logicType": "all", "conditions": []any{}, "actions": []map[string]any{{"type": "email", "data": map[string]any{"fallthrough_type": "NoOne"}, "config": config}}}}}, nil
+	return map[string]any{"name": name, "enabled": enabled, "detectorIds": []int64{detectorID}, "config": map[string]int{"frequency": frequency}, "triggers": map[string]any{"logicType": "any-short", "conditions": []map[string]any{{"type": trigger, "comparison": true, "conditionResult": true}}}, "actionFilters": []map[string]any{{"logicType": "all", "conditions": []any{}, "actions": []map[string]any{{"type": "email", "data": map[string]any{"fallthroughType": "NoOne"}, "config": config}}}}}, nil
 }
 
 // sentryWorkflowMatches proves exact name/state/monitor/trigger/email-recipient/frequency from a successful response; ignored or reshaped configuration leaves the external effect UNKNOWN.
@@ -178,11 +192,18 @@ func sentryWorkflowMatches(workflow sentryWorkflow, input map[string]any, organi
 		return false
 	}
 	filter := workflow.ActionFilters[0]
-	if filter.LogicType != "all" || len(filter.Conditions) != 0 || len(filter.Actions) != 1 || filter.Actions[0].Type != "email" || filter.Actions[0].Data.Fallthrough != "NoOne" {
+	if filter.LogicType != "all" || filter.Conditions == nil || len(filter.Conditions) != 0 || len(filter.Actions) != 1 || filter.Actions[0].Type != "email" || filter.Actions[0].Data.Fallthrough != "NoOne" {
 		return false
 	}
 	kind, target, _ := sentryNotificationTarget(input["notification_target"].(string))
-	return filter.Actions[0].Config.TargetType == kind && filter.Actions[0].Config.TargetID == target
+	config := filter.Actions[0].Config
+	if config.TargetType != kind {
+		return false
+	}
+	if target == "" {
+		return config.TargetID == nil
+	}
+	return config.TargetID != nil && *config.TargetID == target
 }
 
 // executeSentryOrganization requires a separately selected full-organization definition/profile and dispatches only typed shared-release and alert operations; every mutation has its own EACH gate and no transport retry/recovery effect.
@@ -276,6 +297,7 @@ func (adapter *Adapter) sentryOrganizationRelease(ctx context.Context, request R
 	}
 	method := http.MethodGet
 	var payload any
+	var projectID string
 	mutation := capability.Risk != "READ"
 	if mutation {
 		ref, _ := request.Input["ref"].(string)
@@ -296,6 +318,7 @@ func (adapter *Adapter) sentryOrganizationRelease(ctx context.Context, request R
 		if resolved.Organization.ID != organization.ID {
 			return nil, "", &SafeError{Code: providerRequestRejectedCode}
 		}
+		projectID = resolved.ID
 		method = http.MethodPost
 		payload = map[string]any{"version": version, "projects": []string{project}, "status": request.Input["status"], "ref": request.Input["ref"]}
 		query = nil
@@ -358,7 +381,7 @@ func (adapter *Adapter) sentryOrganizationRelease(ctx context.Context, request R
 			if request.Operation == "sentry.organization.release.create" {
 				found := false
 				for _, member := range release.Projects {
-					found = found || member.Slug == request.Input["project_slug"]
+					found = found || string(member.ID) == projectID && member.Slug == request.Input["project_slug"]
 				}
 				if !found {
 					return invalid()
@@ -376,19 +399,19 @@ func (adapter *Adapter) sentryOrganizationRelease(ctx context.Context, request R
 
 // sentryReadDetector resolves a monitor inside the current organization before it can be bound to a newly configured workflow; caller IDs never establish provider ownership.
 // sentryReadDetector разрешает monitor внутри текущей организации перед привязкой к workflow; caller IDs не доказывают provider ownership.
-func (adapter *Adapter) sentryReadDetector(ctx context.Context, request Request, capability integrationpackage.Capability, configuration map[string]string, id string) (sentryDetector, error) {
+func (adapter *Adapter) sentryReadDetector(ctx context.Context, request Request, capability integrationpackage.Capability, configuration map[string]string, id string) (map[string]any, error) {
 	if !sentryDecimal(id) {
-		return sentryDetector{}, &SafeError{Code: providerRequestRejectedCode}
+		return nil, &SafeError{Code: providerRequestRejectedCode}
 	}
 	response, err := adapter.sentryJSON(ctx, request, capability, configuration, http.MethodGet, "/api/0/organizations/"+configuration["organization_slug"]+"/detectors/"+id+"/", nil, nil)
 	if err != nil {
-		return sentryDetector{}, err
+		return nil, err
 	}
 	var detector sentryDetector
-	if integrationpackage.ValidateCredentialPermissionJSON(response.Body) != nil || decodeTypedProviderJSON(response.Body, &detector) != nil || detector.ID != id || detector.Name == "" || len(detector.Name) > 2000 || detector.Type == "" || len(detector.Type) > 100 || detector.ProjectID != nil && !sentryDecimal(*detector.ProjectID) {
-		return sentryDetector{}, &SafeError{Code: providerResponseInvalidCode}
+	if integrationpackage.ValidateCredentialPermissionJSON(response.Body) != nil || decodeTypedProviderJSON(response.Body, &detector) != nil || detector.ID != id {
+		return nil, &SafeError{Code: providerResponseInvalidCode}
 	}
-	return detector, nil
+	return detector.projection()
 }
 
 // sentryOrganizationAlert manages a finite email-only workflow profile and monitor discovery under full-organization authority; delete reports a provider deletion request rather than claiming asynchronous removal has finished.
@@ -402,7 +425,7 @@ func (adapter *Adapter) sentryOrganizationAlert(ctx context.Context, request Req
 		if err != nil {
 			return nil, "", err
 		}
-		return map[string]any{"id": detector.ID, "name": detector.Name, "type": detector.Type, "project_id": detector.ProjectID, "includes_all_projects": detector.ProjectID == nil}, "sentry-detector:" + id, nil
+		return detector, "sentry-detector:" + id, nil
 	}
 	if request.Operation == "sentry.organization.detector.list" {
 		query, limit, err := sentryPageQuery(request.Input)
@@ -421,11 +444,12 @@ func (adapter *Adapter) sentryOrganizationAlert(ctx context.Context, request Req
 		items := []map[string]any{}
 		seen := map[string]bool{}
 		for _, detector := range detectors {
-			if !sentryDecimal(detector.ID) || seen[detector.ID] || detector.Name == "" || len(detector.Name) > 2000 || detector.Type == "" || len(detector.Type) > 100 || detector.ProjectID != nil && !sentryDecimal(*detector.ProjectID) {
+			item, err := detector.projection()
+			if seen[detector.ID] || err != nil {
 				return nil, "", &SafeError{Code: providerResponseInvalidCode}
 			}
 			seen[detector.ID] = true
-			items = append(items, map[string]any{"id": detector.ID, "name": detector.Name, "type": detector.Type, "project_id": detector.ProjectID, "includes_all_projects": detector.ProjectID == nil})
+			items = append(items, item)
 		}
 		result, err := sentryListResult(response, configuration["base_url"], path, query, items)
 		return result, providerRef, err

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePersonalConnectionDisplay } from "../personal-connection-display";
 import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import "@/shared/ui/settings-table.css";
 import {
@@ -80,10 +81,11 @@ const { t } = useI18n();
 const serverMessage = useServerMessage();
 const searchId = useId();
 const filters = ["ALL", "SHARED", "MINE"] as const;
+const displayItems = usePersonalConnectionDisplay(() => props.personal ?? []);
 const rows = computed(() => {
   const items = integrationConnectionRows(
     props.connections,
-    props.personal ?? [],
+    displayItems.value,
     props.mailboxes ?? [],
   );
   if (props.filter === "SHARED")
@@ -125,6 +127,50 @@ function canPrepareKubernetesMaterial(
     delivery.brokerPurpose === "KUBERNETES_TARGET"
   );
 }
+// Для личного режима общая проверка не выполняется. Состояние относится
+// только к текущей привязке пользователя и не разрешает никаких действий.
+function personalState(
+  personal: PersonalIntegrationConnection,
+): IntegrationConnection["state"] {
+  if (!personal.enabled) return "DISABLED";
+  const credential = personal.credential;
+  if (
+    !personal.available ||
+    personal.policy !== "INITIATOR_REQUIRED" ||
+    !credential?.credentialConfigured ||
+    credential.policy !== personal.policy ||
+    credential.connectionRef !== personal.connectionRef ||
+    credential.connectionVersion !== personal.connectionVersion ||
+    (credential.expiresAt !== undefined &&
+      !(Date.parse(credential.expiresAt) > Date.now()))
+  )
+    return "NOT_CONNECTED";
+  if (credential.state === "CHECKING") return "TESTING";
+  return credential.state === "READY" &&
+    credential.verifiedCapabilityKeys.length
+    ? "CONNECTED"
+    : "NOT_CONNECTED";
+}
+
+function visibleState(
+  connection: IntegrationConnection,
+  personal?: PersonalIntegrationConnection,
+): IntegrationConnection["state"] {
+  if (
+    !usesPersonalCredential(connection) ||
+    !personal ||
+    (connection.state !== "NOT_CONNECTED" && connection.state !== "CONNECTED")
+  )
+    return connection.state;
+  if (
+    connection.ref !== personal.connectionRef ||
+    connection.version !== personal.connectionVersion ||
+    connection.definitionKey !== personal.definitionKey
+  )
+    return "NOT_CONNECTED";
+  return personalState(personal);
+}
+
 function usesPersonalCredential(connection: IntegrationConnection): boolean {
   return (
     !needsBinding(connection) &&
@@ -326,7 +372,7 @@ function capabilityPreview(connection: IntegrationConnection): string {
               </td>
               <td :data-label="t('integrationsRedesign.table.state')">
                 <StatusBadge
-                  :state="connection.state"
+                  :state="visibleState(connection, personalConnection)"
                   :variant="
                     connection.state === 'DEGRADED' ? 'message' : undefined
                   "
@@ -369,15 +415,26 @@ function capabilityPreview(connection: IntegrationConnection): string {
                 }}</small>
               </td>
               <td :data-label="t('integrationsRedesign.table.lastTest')">
+                <span v-if="usesPersonalCredential(connection)">
+                  {{
+                    personalConnection &&
+                    visibleState(connection, personalConnection) === "CONNECTED"
+                      ? t("personalConnections.states.READY")
+                      : t("common.noData")
+                  }}
+                </span>
                 <span
-                  v-if="connection.lastTestOutcome"
+                  v-else-if="connection.lastTestOutcome"
                   class="connection-cell-text"
                   :title="serverMessage(connection.lastTestOutcome)"
                   >{{ serverMessage(connection.lastTestOutcome) }}</span
                 >
                 <span v-else>{{ t("common.noData") }}</span>
                 <time
-                  v-if="connection.lastTestedAt"
+                  v-if="
+                    !usesPersonalCredential(connection) &&
+                    connection.lastTestedAt
+                  "
                   :datetime="connection.lastTestedAt"
                   >{{
                     new Date(connection.lastTestedAt).toLocaleString()
@@ -403,11 +460,14 @@ function capabilityPreview(connection: IntegrationConnection): string {
               <td :data-label="t('integrationsRedesign.table.state')">
                 <StatusBadge
                   :state="
-                    !(mailbox?.enabled ?? personalConnection?.enabled)
-                      ? 'DISABLED'
-                      : mailbox?.available ||
-                          personalConnection?.credential?.state === 'READY'
-                        ? 'CONNECTED'
+                    mailbox
+                      ? !mailbox.enabled
+                        ? 'DISABLED'
+                        : mailbox.available
+                          ? 'CONNECTED'
+                          : 'NOT_CONNECTED'
+                      : personalConnection
+                        ? personalState(personalConnection)
                         : 'NOT_CONNECTED'
                   "
                 />
@@ -431,7 +491,13 @@ function capabilityPreview(connection: IntegrationConnection): string {
                 {{ t("integrationsRedesign.forYourself") }}
               </td>
               <td :data-label="t('integrationsRedesign.table.lastTest')">
-                {{ t("common.noData") }}
+                {{
+                  !mailbox &&
+                  personalConnection &&
+                  personalState(personalConnection) === "CONNECTED"
+                    ? t("personalConnections.states.READY")
+                    : t("common.noData")
+                }}
               </td>
             </template>
             <td>

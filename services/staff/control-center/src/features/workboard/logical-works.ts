@@ -96,6 +96,11 @@ export function useLogicalWorks(
   read = loadLogicalWorkPage,
   denied?: ReadonlySet<string>,
   recheck?: (ref: string, signal: AbortSignal) => void,
+  recoverInitial?: (
+    issue: AppProblem,
+    signal: AbortSignal,
+    read: () => Promise<void>,
+  ) => void,
 ) {
   const items = shallowRef<LogicalWork[]>([]);
   const total = ref<number>();
@@ -277,6 +282,12 @@ export function useLogicalWorks(
       )
         clear();
       problem.value = issue;
+      if (!ready.value && !more && !keepWindow)
+        recoverInitial?.(issue, request.signal, async () => {
+          // Отложенное обновление по событию уже перечитает первую страницу.
+          if (active() && refreshTimer === undefined && !deferred)
+            await load(false, true);
+        });
     } finally {
       if (active()) {
         loading.value = false;
@@ -318,6 +329,7 @@ export function useLogicalWorks(
   if (typeof document !== "undefined")
     document.addEventListener("visibilitychange", resume);
   function restoreConnection(): void {
+    if (recoverInitial && !ready.value) return;
     if (problem.value?.status === 0 && problem.value.retryable)
       invalidate(400 + Math.floor(Math.random() * 1200));
   }

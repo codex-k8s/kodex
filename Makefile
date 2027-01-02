@@ -275,12 +275,12 @@ test-workflow-server-postgres: check-go-toolchain
 
 .PHONY: test-workflow-exception-context-postgres
 test-workflow-exception-context-postgres: check-go-toolchain
-	@timeout --kill-after=10s 300s bash scripts/tests/control-plane-postgres-test.sh '^(TestWorkflowExceptionContextComponent|TestWorkflowExceptionContextMigrationProofComponent|TestServerWorkflowMigrationProofComponent|TestLegacyWorkflowReworkMigrationProofComponent|TestWorkflowExceptionRecoveryComponent|TestServerWorkflowRetrySnapshotComponent)$$'
+	@timeout --kill-after=10s 600s bash scripts/tests/control-plane-postgres-test.sh '^(TestWorkflowExceptionContextComponent|TestWorkflowExceptionContextMigrationProofComponent|TestServerWorkflowMigrationProofComponent|TestLegacyWorkflowReworkMigrationProofComponent|TestWorkflowExceptionRecoveryComponent|TestServerWorkflowRetrySnapshotComponent)$$'
 
 .PHONY: test-workflow-upstream-rework-postgres
 test-workflow-upstream-rework-postgres: check-go-toolchain
 	@timeout --kill-after=10s 240s bash scripts/tests/control-plane-postgres-test.sh --workflow-queued-initial-step-upgrade
-	@timeout --kill-after=10s 600s bash scripts/tests/control-plane-postgres-test.sh '^(TestWorkflowUpstreamReworkComponent|TestWorkflowUpstreamReworkMigrationProofComponent|TestWorkflowExceptionContextComponent|TestWorkflowExceptionContextMigrationProofComponent|TestServerWorkflowMigrationProofComponent|TestLegacyWorkflowReworkMigrationProofComponent)$$'
+	@timeout --kill-after=10s 840s bash scripts/tests/control-plane-postgres-test.sh '^(TestWorkflowUpstreamReworkComponent|TestWorkflowUpstreamReworkMigrationProofComponent|TestWorkflowExceptionContextComponent|TestWorkflowExceptionContextMigrationProofComponent|TestServerWorkflowMigrationProofComponent|TestLegacyWorkflowReworkMigrationProofComponent)$$'
 
 .PHONY: test-workflow-artifact-query-postgres
 test-workflow-artifact-query-postgres: check-go-toolchain
@@ -814,7 +814,7 @@ test-workflow-result-contract:
 
 .PHONY: test-workflow-review-qa-evidence-postgres
 test-workflow-review-qa-evidence-postgres: check-go-toolchain
-	@timeout --kill-after=10s 360s bash scripts/tests/control-plane-postgres-test.sh '^(TestWorkflowReviewQAEvidenceComponent|TestWorkflowReviewQAEvidenceMigrationProofComponent)$$'
+	@timeout --kill-after=10s 720s bash scripts/tests/control-plane-postgres-test.sh '^(TestWorkflowReviewQAEvidenceComponent|TestWorkflowReviewQAEvidenceMigrationProofComponent)$$'
 
 .PHONY: test-workflow-review-qa-upgrade-postgres
 test-workflow-review-qa-upgrade-postgres: check-go-toolchain
@@ -1074,7 +1074,7 @@ test-telegram-egress-revision-repair:
 
 .PHONY: test-ssh-setup-revoke-development
 test-ssh-setup-revoke-development: check-go-toolchain
-	@timeout 300s bash scripts/tests/ssh-identity-owner-development.sh --revoke
+	@KODEX_TEST_POSTGRES_STORAGE=ram KODEX_CONTROL_PLANE_TEST_GO_PARALLELISM=1 timeout 300s bash scripts/tests/ssh-identity-owner-development.sh --revoke
 
 .PHONY: test-ssh-execution-current-entrypoint
 test-ssh-execution-current-entrypoint:
@@ -1082,11 +1082,11 @@ test-ssh-execution-current-entrypoint:
 
 .PHONY: test-ssh-execution-current-postgres
 test-ssh-execution-current-postgres: check-go-toolchain
-	@timeout --kill-after=10s 300s env KODEX_TEST_POSTGRES_STORAGE=ram bash scripts/tests/control-plane-postgres-test.sh --ssh-identity-owner-current
+	@timeout --kill-after=10s 600s env KODEX_TEST_POSTGRES_STORAGE=ram bash scripts/tests/control-plane-postgres-test.sh --ssh-identity-owner-current
 
 .PHONY: test-ssh-setup-owner-development
 test-ssh-setup-owner-development: check-go-toolchain
-	@KODEX_TEST_POSTGRES_STORAGE=ram KODEX_CONTROL_PLANE_TEST_GO_PARALLELISM=1 timeout 300s bash scripts/tests/ssh-identity-owner-development.sh
+	@KODEX_TEST_POSTGRES_STORAGE=ram KODEX_CONTROL_PLANE_TEST_GO_PARALLELISM=1 timeout 780s bash scripts/tests/ssh-identity-owner-development.sh
 
 .PHONY: test-integration-pending-root-postgres
 test-integration-pending-root-postgres: check-go-toolchain

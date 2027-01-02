@@ -1684,6 +1684,9 @@ func (repository *Repository) applyResultActionPermissions(
 		result.Gate.NextActions = gateActions(result.Gate.State, permissions.canResolveGates)
 	}
 	if result.Schedule != nil {
+		if !permissions.canManageSchedules {
+			result.Schedule.Draft = nil
+		}
 		result.Schedule.NextActions = scheduleActions(*result.Schedule, permissions.canManageSchedules)
 	}
 	if result.Event != nil {
@@ -2570,6 +2573,9 @@ func (repository *Repository) ListSchedules(ctx context.Context, principal value
 		}, func(item entity.Schedule) entity.AccessScope {
 			return entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "SCHEDULE", ResourceRef: item.Ref, ProjectRef: item.ProjectRef}
 		}, func(_ pgx.Tx, item *entity.Schedule, allowed func(string) bool) error {
+			if !allowed("schedule.manage") {
+				item.Draft = nil
+			}
 			item.NextActions = scheduleActions(*item, allowed("schedule.manage"))
 			return nil
 		})
@@ -2583,12 +2589,24 @@ func (repository *Repository) GetSchedule(ctx context.Context, principal value.P
 		return entity.Schedule{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	return scanSchedule(tx.QueryRow(ctx, queryQueriesGetscheduleSelectSchedulesOrganizationIdRef, pgx.StrictNamedArgs{
+	item, err := scanSchedule(tx.QueryRow(ctx, queryQueriesGetscheduleSelectSchedulesOrganizationIdRef, pgx.StrictNamedArgs{
 		"organization_id": scope.organizationID,
 		"schedule_ref":    ref,
 		"role":            scope.role,
 		"actor_id":        scope.actorID,
 	}))
+	if err != nil {
+		return entity.Schedule{}, err
+	}
+	target := entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "SCHEDULE", ResourceRef: item.Ref, ProjectRef: item.ProjectRef}
+	if err = repository.requireAccess(ctx, tx, scope, "schedule.view", target); err != nil {
+		return entity.Schedule{}, err
+	}
+	if repository.requireAccess(ctx, tx, scope, "schedule.manage", target) != nil {
+		item.NextActions = scheduleActions(item, false)
+		item.Draft = nil
+	}
+	return item, nil
 }
 
 // scanSchedule decodes mutable schedule fields and the complete immutable current revision,
@@ -2604,6 +2622,7 @@ func scanSchedule(row rowScanner) (entity.Schedule, error) {
 	var input, currentRevisionInput, currentRevisionPromptInputs []byte
 	var continueSessionExpected bool
 	var continueSessionRef *string
+	var draft []byte
 	var canManage bool
 	if err := row.Scan(
 		&item.Ref, &item.ProjectRef, &item.Name, &item.Target.Type, &item.Target.Ref, &item.Target.Name,
@@ -2619,7 +2638,7 @@ func scanSchedule(row rowScanner) (entity.Schedule, error) {
 		&item.CurrentRevision.OverlapPolicy, &item.CurrentRevision.TargetVersion,
 		&item.CurrentRevision.TargetDigest, &item.CurrentRevision.AutomationText,
 		&currentRevisionPromptInputs, &item.CurrentRevision.CreatedAt,
-		&continueSessionExpected, &continueSessionRef, &item.LastOutcome, &canManage,
+		&continueSessionExpected, &continueSessionRef, &item.LastOutcome, &canManage, &draft,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return entity.Schedule{}, errs.ErrNotFound
@@ -2644,6 +2663,9 @@ func scanSchedule(row rowScanner) (entity.Schedule, error) {
 	} else if continueSessionRef != nil {
 		return entity.Schedule{}, errs.ErrUnavailable
 	}
+	if canManage && len(draft) > 0 && json.Unmarshal(draft, &item.Draft) != nil {
+		return entity.Schedule{}, errs.ErrUnavailable
+	}
 	item.NextActions = scheduleActions(item, canManage)
 	return item, nil
 }
@@ -2660,7 +2682,10 @@ func scheduleActions(item entity.Schedule, canManage bool) []string {
 		return actions
 	}
 	if item.State == "ARCHIVED" {
-		return append(actions, "DELETE")
+		return append(actions, "DELETE", "RESTORE")
+	}
+	if item.Draft != nil {
+		actions = append(actions, "PUBLISH")
 	}
 	actions = append(actions, "EDIT", "ARCHIVE")
 	if item.Enabled {

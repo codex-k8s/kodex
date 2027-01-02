@@ -107,6 +107,13 @@ func (repository *Repository) completeServerWorkflowRootTx(ctx context.Context, 
 					if step.Key != key {
 						continue
 					}
+					pending, err = repository.joinWorkflowGitTx(ctx, tx, current, lease, step, root.Version.ResultEvidenceProfile, payload.ResultSummary)
+					if err != nil {
+						return commandOutcome{}, err
+					}
+					if pending {
+						break
+					}
 					continued := false
 					blocked, err := workflowConfigurationAttemptTx(ctx, tx, func(child pgx.Tx) error {
 						var cause error

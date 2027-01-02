@@ -20,11 +20,14 @@ import (
 )
 
 const (
-	// maximumFileToolReplyBytes bounds generated file-RPC receive messages and encoded
-	// file-list tool output at 512 KiB; individual previews/pages retain smaller limits.
-	// maximumFileToolReplyBytes ограничивает generated file-RPC receive messages и encoded
-	// file-list tool output 512 KiB; previews/pages имеют отдельные меньшие limits.
+	// maximumFileToolReplyBytes bounds incoming file RPCs before JSON escaping.
+	// maximumFileToolReplyBytes ограничивает входящие ответы RPC до экранирования в JSON.
 	maximumFileToolReplyBytes = 512 << 10
+	// maximumInlineFilePage leaves room below OpenCode 2.4.6's 50 KiB tool limit.
+	// An offloaded response would put the next cursor outside the employee workspace.
+	// maximumInlineFilePage оставляет запас до порога 50 КиБ в OpenCode 2.4.6.
+	// При выгрузке ответа во внешний файл курсор недоступен из рабочей области.
+	maximumInlineFilePage = 48 << 10
 	// runtimeFileInputFailureClass is the closed diagnostic label for rejected local
 	// file-tool arguments, distinct from remote permission or integrity failures.
 	// runtimeFileInputFailureClass — closed diagnostic label неверных local file-tool
@@ -67,6 +70,11 @@ var (
 	// errRuntimeFileInput — comparable fixed local-input отказ без raw selector,file path,
 	// credential и payload details.
 	errRuntimeFileInput = errors.New("runtime file tool input is invalid")
+	// errRuntimePageSize applies only to a fully validated page whose index exceeds
+	// the inline budget. A smaller request may reuse the same owner cursor.
+	// errRuntimePageSize относится только к проверенной странице, чей индекс не
+	// помещается в ответ модели. Меньший запрос может использовать тот же курсор.
+	errRuntimePageSize = errors.New("runtime file index exceeds inline page budget")
 	// errRuntimeFileReply rejects response binding/content-integrity mismatch with fixed
 	// text; it must not be treated as permission to repair input or retry remotely.
 	// errRuntimeFileReply отвергает response binding/content-integrity mismatch с fixed
@@ -398,8 +406,25 @@ func filePageResult(input runtimecontract.RunnerInput, purpose cp.RuntimeFilePur
 	}
 	result := map[string]any{"catalog": input.FileCatalog, "items": items, "total": total, "next_cursor": page.GetNextPageToken()}
 	encoded, err := json.Marshal(result)
-	if err != nil || len(encoded) > maximumFileToolReplyBytes {
+	if err != nil {
 		return nil, errRuntimeFileReply
+	}
+	if len(encoded) > maximumInlineFilePage {
+		// Preserve every row and exact read pin. The metadata tool returns the
+		// download locator and extended provenance after a fresh access check.
+		// Сохраняем все строки и привязки чтения. Адрес скачивания и подробности
+		// происхождения вернёт инструмент метаданных после новой проверки прав.
+		for i, item := range items {
+			items[i] = activitySelection(item, "entry_ref", "artifact_ref", "revision", "version", "digest", "name", "size_bytes", "media_type", "purpose", "run_ref", "source")
+		}
+		result["metadata_tool"] = runtimecontract.FileToolMetadata
+		encoded, err = json.Marshal(result)
+		if err != nil {
+			return nil, errRuntimeFileReply
+		}
+		if len(encoded) > maximumInlineFilePage {
+			return nil, errRuntimePageSize
+		}
 	}
 	return result, nil
 }

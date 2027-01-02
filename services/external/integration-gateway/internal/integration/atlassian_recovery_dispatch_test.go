@@ -123,8 +123,15 @@ func atlassianRecoveryFixture(t *testing.T, request Request, r *http.Request, sc
 			}
 		case "/rest/api/2/issue/DEMO-1":
 			value = issue
-			if scenario == "detail changed" && request.Operation == "jira.issue.create" {
-				fields["summary"] = "other"
+			if request.Operation == "jira.issue.create" {
+				switch scenario {
+				case "detail changed":
+					fields["summary"] = "other"
+				case "changed detail ID":
+					issue["id"] = "2"
+				case "changed issue key":
+					issue["key"] = "DEMO-2"
+				}
 			}
 		case "/rest/api/2/issue/DEMO-1/comment":
 			offset, _ := strconv.Atoi(r.URL.Query().Get("startAt"))
@@ -172,6 +179,9 @@ func atlassianRecoveryFixture(t *testing.T, request Request, r *http.Request, sc
 			value = comment
 			if scenario == "detail changed" {
 				comment["body"] = "changed"
+			}
+			if scenario == "changed detail ID" {
+				comment["id"] = "802"
 			}
 		default:
 			t.Fatalf("unexpected Jira recovery route: %s", path)
@@ -277,6 +287,8 @@ func atlassianRecoveryFixture(t *testing.T, request Request, r *http.Request, sc
 					page["title"] = "inconsistent metadata"
 				}
 				delete(page, "body")
+			} else if scenario == "changed detail ID" && r.URL.Query().Get("status") == "current" {
+				page["id"] = "103"
 			}
 			value = page
 		default:
@@ -315,7 +327,7 @@ func TestAtlassianActualRecoverDispatch(t *testing.T) {
 			scenarios = append(scenarios, "inactive", "missing activity")
 		}
 		if operation == "jira.issue.create" {
-			scenarios = append(scenarios, "duplicate", "split duplicate", "wrong type", "missing total")
+			scenarios = append(scenarios, "duplicate", "split duplicate", "wrong type", "missing total", "changed issue key")
 		}
 		if operation == "jira.issue.comment.write" {
 			scenarios = append(scenarios, "duplicate", "missing total", "second page", "page exhausted", "repeated row", "total drift", "wrong updater")
@@ -326,6 +338,7 @@ func TestAtlassianActualRecoverDispatch(t *testing.T) {
 		if operation == "confluence.page.update" {
 			scenarios = []string{"allow", "title only", "body only", "foreign author", "missing author", "foreign project", "wrong body", "duplicate JSON", "401", "403", "404", "429", "timeout", "later version", "duplicate marker", "wrong title", "wrong history", "wrong preserved body", "metadata changed", "history metadata changed"}
 		}
+		scenarios = append(scenarios, "changed detail ID")
 		for _, personal := range []bool{false, true} {
 			for _, scenario := range scenarios {
 				t.Run(operation+"/"+strconv.FormatBool(personal)+"/"+scenario, func(t *testing.T) {
@@ -362,6 +375,8 @@ func TestAtlassianActualRecoverDispatch(t *testing.T) {
 						}
 					} else if err == nil || result.Receipt.ProviderEffectRef != "" {
 						t.Fatal("unproven Server recovery fabricated a receipt")
+					} else if (scenario == "changed detail ID" || scenario == "changed issue key") && !IsUnknownOutcome(err) {
+						t.Fatal("mismatched detail identity must remain unknown", err)
 					}
 					raw, _ := json.Marshal(result)
 					if strings.Contains(string(raw), "synthetic-server-token") || strings.Contains(string(raw), "synthetic-user") {

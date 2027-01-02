@@ -152,6 +152,52 @@ export function rolloutBudget(name, value) {
   return { flag: `--timeout=${seconds}s`, processMs: (seconds + 10) * 1000 };
 }
 
+// Меняться разрешено только статусу и его служебной записи. Поколение, аннотации,
+// владелец, метки и прочие метаданные сервиса сборки должны остаться прежними.
+function builderIdentity(deployment) {
+  const { resourceVersion, managedFields, ...metadata } = deployment.metadata;
+  return fingerprint({ ...metadata, managedFields: managedFields?.filter(field => field.subresource !== "status") ?? [] });
+}
+
+// Первая запись уже подтверждена. Построенный заново остаток обязан совпасть
+// с исходным планом после единственного перехода BuildKit и уточнения версии CAS.
+export function confirmBuilderContinuation(saved, initial, fresh, latest) {
+  const mismatch = "BUILDER_CONTINUATION_CHANGED";
+  const expected = structuredClone(saved);
+  const daemon = expected.operations.shift();
+  const [worker] = expected.operations;
+  requireValue(expected.phase === "role-image-builder" && expected.operations.length === 1 &&
+    daemon.name === buildKitDeploymentName && worker.name === "role-image-builder" &&
+    [daemon, worker].every(op => op.kind === "Deployment" && op.type === "patch" && op.field === "spec") &&
+    worker.patch[1].op === "test" && worker.patch[1].path === "/metadata/resourceVersion" &&
+    fingerprint(initial.policyUIDs) === fingerprint(fresh.policyUIDs) &&
+    [fresh.builder, latest].every(item => item.kind === worker.kind && item.apiVersion === initial.builder.apiVersion &&
+      item.metadata.uid === worker.uid && item.metadata.name === worker.name &&
+      builderIdentity(item) === builderIdentity(initial.builder) &&
+      fingerprint(item.spec) === expected.guards.builder.spec), mismatch);
+  const deployments = [fresh.buildkit, fresh.builder, latest, fresh.cp, fresh.controller];
+  if (fresh.runtime) deployments.push(fresh.runtime);
+  for (const deployment of deployments) {
+    const { metadata, spec, status } = deployment;
+    requireValue(!metadata.deletionTimestamp && !spec.paused && Number.isSafeInteger(spec.replicas) && spec.replicas > 0 &&
+      Number.isSafeInteger(metadata.generation) && status?.observedGeneration === metadata.generation &&
+      ["replicas", "updatedReplicas", "readyReplicas", "availableReplicas"].every(key => status[key] === spec.replicas) &&
+      !(status.terminatingReplicas ?? 0) && !(status.unavailableReplicas ?? 0), mismatch);
+  }
+  expected.guards.buildkit.spec = daemon.afterSHA256;
+  const plannedResourceVersion = worker.patch[1].value;
+  worker.patch[1].value = fresh.builder.metadata.resourceVersion;
+  samePlan(expected, fresh.current);
+  // Последнее чтение выполнено после запросов к БД и проверки остальных объектов.
+  // Между ним и отправкой CAS возможна новая гонка. Повторять patch нельзя.
+  const casResourceVersion = latest.metadata.resourceVersion;
+  requireValue(typeof casResourceVersion === "string" && /^\d+$/.test(casResourceVersion), mismatch);
+  worker.patch[1].value = casResourceVersion;
+  return { patch: worker.patch, proof: { planSHA256: fingerprint(saved), uid: worker.uid,
+    plannedResourceVersion, casResourceVersion, beforeSHA256: expected.guards.builder.spec,
+    afterSHA256: worker.afterSHA256, remainingSHA256: fingerprint({ ...fresh.current, operations: [worker] }) } };
+}
+
 function main(args) {
   const command = args.shift(), options = {};
   requireValue(["prepare", "inspect", "plan", "apply", "recovery-plan", "recovery-apply"].includes(command), "INVALID_COMMAND");
@@ -201,9 +247,6 @@ function main(args) {
     kubectl(["rollout", "status", `deployment/${name}`, budget.flag], undefined, budget.processMs);
   };
   const get = (kind, name) => JSON.parse(kubectl(["get", kind, name, "-o", "json"]));
-  const clusterUID = get("namespace", "kube-system").metadata.uid;
-  const namespaceUID = get("namespace", namespace).metadata.uid;
-  const controller = get("deployment", "image-admission-controller");
   const postgresIdentity = () => {
     const pod = get("pod", "kodex-postgresql-0"), owners = pod.metadata?.ownerReferences?.filter(owner => owner.controller === true) ?? [];
     requireValue(pod.kind === "Pod" && pod.metadata?.name === "kodex-postgresql-0" && pod.metadata.namespace === namespace &&
@@ -217,10 +260,18 @@ function main(args) {
   const ownerState = (pod, backend) => ownerDatabase.read(
     readFileSync(new URL("./runner-policy-readback.sql", import.meta.url), "utf8"), pod, backend);
   const readerImage = options["--reader-image"];
-  const portableTarget = options["--portable-target"] ? portableRunnerTarget(privateRead(options["--portable-target"]),
-    { context, clusterUID, namespaceUID, installation: get("configmap", "kodex-installation-profile") }) : undefined;
-  requireValue(!portableTarget || !command.startsWith("recovery-"), "PORTABLE_RECOVERY_NOT_SUPPORTED");
-  const targetPin = portableTarget ? { portableTargetSHA256: portableTarget.digest } : {};
+  const readScope = () => {
+    const clusterUID = get("namespace", "kube-system").metadata.uid;
+    const namespaceUID = get("namespace", namespace).metadata.uid;
+    const controller = get("deployment", "image-admission-controller");
+    const portableTarget = options["--portable-target"] ? portableRunnerTarget(privateRead(options["--portable-target"]),
+      { context, clusterUID, namespaceUID, installation: get("configmap", "kodex-installation-profile") }) : undefined;
+    requireValue(!portableTarget || !command.startsWith("recovery-"), "PORTABLE_RECOVERY_NOT_SUPPORTED");
+    const targetPin = portableTarget ? { portableTargetSHA256: portableTarget.digest } : {};
+    return { clusterUID, namespaceUID, controller, portableTarget, targetPin };
+  };
+  const scope = readScope();
+  const { clusterUID, namespaceUID, controller, portableTarget, targetPin } = scope;
 
   if (command === "recovery-plan") {
     requireValue(options["--output"] && !options["--confirm"], "READ_ONLY_RECOVERY_PLAN_REQUIRED");
@@ -293,6 +344,81 @@ function main(args) {
     return;
   }
   const bundle = privateRead(options["--bundle"]);
+  const phase = command === "apply" ? privateRead(options["--plan"]).phase : options["--phase"];
+  const observe = selected => observePhase({ command, options, phase, context, kubeconfig, bundle, readerImage,
+    runnerSource, withContract, ownerState, get, kubectl, ...selected });
+  const initial = observe(scope);
+  if (command === "inspect") return;
+  const { current, readDB, initialPublications, nextPolicy, afterControlPlane, recomputed,
+    confirmContract, confirmLegacyBuilderConfig, confirmedBuildKit, confirmedRoleBuilder, needsSwitchedBuilders } = initial;
+  const { guards, operations } = current;
+  if (command === "plan") {
+    requireValue(options["--output"] && !options["--confirm"], "READ_ONLY_PLAN_REQUIRED");
+    record(options["--output"], { ...current, id: randomUUID(), at: new Date().toISOString() });
+    process.stdout.write(`${JSON.stringify({ status: "PLANNED", phase, operations: operations.length })}\n`); return;
+  }
+  requireValue(options["--confirm"] === (portableTarget ? "APPLY-PORTABLE-RUNNER-POLICY" : "APPLY-STAGING-RUNNER-POLICY") && options["--evidence"], "EXPLICIT_CONFIRMATION_REQUIRED");
+  const saved = privateRead(options["--plan"]); samePlan(saved, current);
+  const fd = openSync(options["--evidence"], "wx", 0o600);
+  const journal = (entry) => { writeSync(fd, `${JSON.stringify({ at: new Date().toISOString(), id: saved.id, phase, ...entry })}\n`); fsyncSync(fd); };
+  let attempted = false;
+  try {
+    journal({ status: "STARTED", bundleSHA256: current.bundleSHA256, guards });
+    for (const [index, operation] of operations.entries()) {
+      const before = readDB();
+      requireIdle(before);
+      verifyPublishedState(before, initialPublications, nextPolicy, false);
+      confirmContract();
+      confirmLegacyBuilderConfig();
+      if (needsSwitchedBuilders || operation.name === "role-image-builder") {
+        confirmedBuildKit(get("deployment", buildKitDeploymentName));
+      }
+      if (needsSwitchedBuilders) confirmedRoleBuilder(get("deployment", "role-image-builder"));
+      let continuation;
+      if (phase === "role-image-builder" && index === 1) {
+        const fresh = observe(readScope());
+        requireValue(fingerprint(privateRead(options["--plan"])) === fingerprint(saved) &&
+          fingerprint(privateRead(options["--bundle"])) === current.bundleSHA256, "PLAN_PRECONDITION_CHANGED");
+        continuation = confirmBuilderContinuation(saved, initial, fresh, get("deployment", "role-image-builder"));
+      }
+      journal({ status: "INTENT", kind: operation.kind ?? operation.resource.kind,
+        name: operation.name ?? operation.resource.metadata.name, ...continuation?.proof });
+      attempted = true;
+      if (operation.type === "create") {
+        kubectl(["create", "-f", "-"], JSON.stringify(operation.resource));
+        requireValue(fingerprint(content(get(operation.resource.kind, operation.resource.metadata.name))) === fingerprint(content(operation.resource)), "CREATE_READBACK_MISMATCH");
+      } else {
+        patchResource(operation.kind, operation.name, continuation?.patch ?? operation.patch);
+        const readback = get(operation.kind, operation.name);
+        requireValue(readback.metadata.uid === operation.uid && fingerprint(readback[operation.field]) === operation.afterSHA256, "PATCH_READBACK_MISMATCH");
+        if (operation.kind === "Deployment") waitForDeployment(operation.name);
+      }
+      journal({ status: "APPLIED", kind: operation.kind ?? operation.resource.kind, name: operation.name ?? operation.resource.metadata.name });
+      attempted = false;
+    }
+    if (phase === "role-image-builder" || needsSwitchedBuilders) {
+      confirmedBuildKit(get("deployment", buildKitDeploymentName));
+      confirmedRoleBuilder(get("deployment", "role-image-builder"));
+    }
+    const finalDB = readDB();
+    requireIdle(finalDB);
+    const switched = withContract && phase === "control-plane";
+    if (switched) pinRuntimeContract(recomputed, get, portableTarget, bundle.previous.roleRuntimeContractSources, "role-image-builder");
+    verifyPublishedState(finalDB, initialPublications, nextPolicy, switched);
+    if (withContract) verifyPublishedState(finalDB, bundle.previous.publications, nextPolicy, afterControlPlane || switched);
+    journal({ status: "PASS", promotedPinsSHA256: finalDB.promotedPinsSHA256,
+      promotedRecordsSHA256: finalDB.promotedRecordsSHA256, promotedArtifactCount: finalDB.promotedArtifactCount,
+      publicationSHA256: fingerprint(publishedState(finalDB)) });
+    process.stdout.write(`${JSON.stringify({ status: "PASS", phase, id: saved.id })}\n`);
+  } catch (error) {
+    journal({ status: attempted ? "UNKNOWN" : "FAIL", code: "RUNNER_POLICY_TRANSITION_FAILED" }); throw error;
+  } finally { closeSync(fd); }
+}
+
+// Один и тот же расчёт для исходного плана, apply и остатка после долгого rollout.
+// У повторного чтения нет пути к patch, create или открытию окна обслуживания.
+function observePhase({ command, options, phase, context, kubeconfig, bundle, readerImage, runnerSource,
+  withContract, ownerState, get, kubectl, clusterUID, namespaceUID, controller, portableTarget, targetPin }) {
   requireValue(bundle.kubeconfig === kubeconfig && bundle.clusterUID === clusterUID && bundle.namespaceUID === namespaceUID && bundle.portableTargetSHA256 === portableTarget?.digest, "CLUSTER_IDENTITY_CHANGED");
   validateMigrationDatabaseIdentity(bundle.postgresBackend);
   const previousPolicy = get("configmap", bundle.previous.policyName), nextPolicy = bundle.resources[0].data;
@@ -305,7 +431,6 @@ function main(args) {
     nextPolicy.authorityIssuerImage !== previousPolicy.data.authorityIssuerImage ? nextPolicy.authorityIssuerImage : undefined,
     nextPolicy.nodeReadbackImage !== previousPolicy.data.nodeReadbackImage ? nextPolicy.nodeReadbackImage : undefined,
     portableTarget, admissionImages, bundle.buildKit?.daemon?.image, ...runnerSource(nextPolicy.trustedRoleBaseDigest));
-  const phase = command === "apply" ? privateRead(options["--plan"]).phase : options["--phase"];
   const cp = get("deployment", "control-plane"), builder = get("deployment", "role-image-builder"), gateway = get("deployment", "control-api-gateway");
   const runtime = withContract ? get("deployment", "runtime-controller") : undefined;
   const currentResource = (kind, name) => kind === "deployment" ?
@@ -408,7 +533,7 @@ function main(args) {
       controller.spec.template.spec.containers.find((item) => item.name === controller.metadata.name)?.image === readerImage,
     "PAUSED_COMPATIBLE_IDLE_READER_REQUIRED");
   }
-  const operations = [];
+  const operations = [], policyUIDs = [];
   const confirmContract = () => {
     if (!withContract || phase !== "open") return;
     for (const resource of bundle.resources) {
@@ -461,7 +586,12 @@ function main(args) {
     }
   } else {
     if (phase !== "reader") for (const resource of bundle.resources) {
-      requireValue(fingerprint(content(get(resource.kind, resource.metadata.name))) === fingerprint(content(resource)), "PREPARED_RESOURCES_REQUIRED");
+      const live = get(resource.kind, resource.metadata.name);
+      requireValue(fingerprint(content(live)) === fingerprint(content(resource)), "PREPARED_RESOURCES_REQUIRED");
+      if (phase === "role-image-builder") {
+        requireValue(live.metadata.uid && !live.metadata.deletionTimestamp, "PREPARED_RESOURCES_REQUIRED");
+        policyUIDs.push(live.metadata.uid);
+      }
     }
     if (phase === "binding") {
       const change = planBinding(binding, role, bundle, portableTarget);
@@ -489,59 +619,9 @@ function main(args) {
     }
   }
   const current = { version: 1, context, kubeconfig, clusterUID, namespaceUID, ...targetPin, phase, readerImage, bundleSHA256: fingerprint(bundle), guards, operations };
-  if (command === "plan") {
-    requireValue(options["--output"] && !options["--confirm"], "READ_ONLY_PLAN_REQUIRED");
-    record(options["--output"], { ...current, id: randomUUID(), at: new Date().toISOString() });
-    process.stdout.write(`${JSON.stringify({ status: "PLANNED", phase, operations: operations.length })}\n`); return;
-  }
-  requireValue(options["--confirm"] === (portableTarget ? "APPLY-PORTABLE-RUNNER-POLICY" : "APPLY-STAGING-RUNNER-POLICY") && options["--evidence"], "EXPLICIT_CONFIRMATION_REQUIRED");
-  const saved = privateRead(options["--plan"]); samePlan(saved, current);
-  const fd = openSync(options["--evidence"], "wx", 0o600);
-  const journal = (entry) => { writeSync(fd, `${JSON.stringify({ at: new Date().toISOString(), id: saved.id, phase, ...entry })}\n`); fsyncSync(fd); };
-  let attempted = false;
-  try {
-    journal({ status: "STARTED", bundleSHA256: current.bundleSHA256, guards });
-    for (const operation of operations) {
-      const before = readDB();
-      requireIdle(before);
-      verifyPublishedState(before, initialPublications, nextPolicy, false);
-      confirmContract();
-      confirmLegacyBuilderConfig();
-      if (needsSwitchedBuilders || operation.name === "role-image-builder") {
-        confirmedBuildKit(get("deployment", buildKitDeploymentName));
-      }
-      if (needsSwitchedBuilders) confirmedRoleBuilder(get("deployment", "role-image-builder"));
-      journal({ status: "INTENT", kind: operation.kind ?? operation.resource.kind, name: operation.name ?? operation.resource.metadata.name });
-      attempted = true;
-      if (operation.type === "create") {
-        kubectl(["create", "-f", "-"], JSON.stringify(operation.resource));
-        requireValue(fingerprint(content(get(operation.resource.kind, operation.resource.metadata.name))) === fingerprint(content(operation.resource)), "CREATE_READBACK_MISMATCH");
-      } else {
-        patchResource(operation.kind, operation.name, operation.patch);
-        const readback = get(operation.kind, operation.name);
-        requireValue(readback.metadata.uid === operation.uid && fingerprint(readback[operation.field]) === operation.afterSHA256, "PATCH_READBACK_MISMATCH");
-        if (operation.kind === "Deployment") waitForDeployment(operation.name);
-      }
-      journal({ status: "APPLIED", kind: operation.kind ?? operation.resource.kind, name: operation.name ?? operation.resource.metadata.name });
-      attempted = false;
-    }
-    if (phase === "role-image-builder" || needsSwitchedBuilders) {
-      confirmedBuildKit(get("deployment", buildKitDeploymentName));
-      confirmedRoleBuilder(get("deployment", "role-image-builder"));
-    }
-    const finalDB = readDB();
-    requireIdle(finalDB);
-    const switched = withContract && phase === "control-plane";
-    if (switched) pinRuntimeContract(recomputed, get, portableTarget, bundle.previous.roleRuntimeContractSources, "role-image-builder");
-    verifyPublishedState(finalDB, initialPublications, nextPolicy, switched);
-    if (withContract) verifyPublishedState(finalDB, bundle.previous.publications, nextPolicy, afterControlPlane || switched);
-    journal({ status: "PASS", promotedPinsSHA256: finalDB.promotedPinsSHA256,
-      promotedRecordsSHA256: finalDB.promotedRecordsSHA256, promotedArtifactCount: finalDB.promotedArtifactCount,
-      publicationSHA256: fingerprint(publishedState(finalDB)) });
-    process.stdout.write(`${JSON.stringify({ status: "PASS", phase, id: saved.id })}\n`);
-  } catch (error) {
-    journal({ status: attempted ? "UNKNOWN" : "FAIL", code: "RUNNER_POLICY_TRANSITION_FAILED" }); throw error;
-  } finally { closeSync(fd); }
+  return { current, readDB, initialPublications, nextPolicy, afterControlPlane, recomputed, policyUIDs,
+    builder, buildkit, cp, runtime, controller, confirmContract, confirmLegacyBuilderConfig,
+    confirmedBuildKit, confirmedRoleBuilder, needsSwitchedBuilders };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

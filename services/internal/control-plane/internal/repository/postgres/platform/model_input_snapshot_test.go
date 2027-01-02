@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/redaction"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +22,7 @@ func TestRedactFormedPromptText(t *testing.T) {
 		"eyJfixtureHeader.fixturePayload.fixtureSignature\n" +
 		"xoxb-fixture-chat-token\n" +
 		"Basic Zml4dHVyZTpiYXNpYw"
-	clean := redactFormedPromptText(text)
+	clean := redaction.Text(text)
 	for _, marker := range []string{
 		"fixture-plain-token", "fixture-inline-key", "fixture-signed-url", "fixture-inline-file",
 		"fixtureSignature", "fixture-chat-token", "Zml4dHVyZTpiYXNpYw",
@@ -54,7 +55,7 @@ func TestFormedPromptAssignments(t *testing.T) {
 	for _, field := range []string{"token", "private_key", "signature", "X_API_KEY", "accessToken", "KODEX_DIAGNOSTIC_SECRET"} {
 		const marker = "fixture-authorization-marker"
 		text := "result: " + field + " = \"" + marker + " with spaces\"\npublic=visible"
-		clean := redactFormedPromptText(text)
+		clean := redaction.Text(text)
 		if strings.Contains(clean, marker) || !strings.Contains(clean, "public=visible") || !strings.Contains(clean, "[REDACTED]") {
 			t.Errorf("invalid assignment redaction for %s", field)
 		}
@@ -87,7 +88,7 @@ func TestModelInputDisclosureDeadline(t *testing.T) {
 func TestFormedPromptPrivateKey(t *testing.T) {
 	for _, kind := range []string{"PRIVATE KEY", "RSA PRIVATE KEY", "OPENSSH PRIVATE KEY"} {
 		prefix := "private_key=-----BEGIN " + kind + "-----\nfixture-key-body\n"
-		clean := redactFormedPromptText(prefix + "-----END " + kind + "-----\npublic=visible\n" + prefix)
+		clean := redaction.Text(prefix + "-----END " + kind + "-----\npublic=visible\n" + prefix)
 		if strings.Contains(clean, "fixture-key-body") || !strings.Contains(clean, "public=visible") {
 			t.Errorf("invalid multiline key redaction for %s", kind)
 		}
@@ -102,14 +103,14 @@ func TestDiagnosticCredentialBoundaries(t *testing.T) {
 			prefix := quote + "line 1\\" + quote + "\r\nfixture-marker"
 			for _, name := range []string{field + "=", field + ": ", quote + field + quote + ": "} {
 				for _, suffix := range []string{quote + "\npublic=visible", "", "\\"} {
-					clean := redactFormedPromptText("tool result: " + name + prefix + suffix)
+					clean := redaction.Text("tool result: " + name + prefix + suffix)
 					if strings.Contains(clean, "fixture-marker") || strings.Contains(clean, "line 1") || strings.HasPrefix(suffix, quote) && !strings.Contains(clean, "public=visible") {
 						t.Errorf("invalid quoted redaction for %s", field)
 					}
 				}
 			}
 		}
-		clean := redactFormedPrompt(map[string]any{field: "fixture-marker", "text": field + "=fixture-marker"}).(map[string]any)
+		clean := redaction.Project(map[string]any{field: "fixture-marker", "text": field + "=fixture-marker"}).(map[string]any)
 		if clean[field] != "[REDACTED]" || strings.Contains(clean["text"].(string), "fixture-marker") {
 			t.Errorf("invalid field redaction for %s", field)
 		}

@@ -398,3 +398,111 @@ it.each(["ru", "en"] as const)(
     expect(primary).not.toContain('role="status"');
   },
 );
+
+it.each(["ru", "en"] as const)(
+  "Сборка и выкладка приложения требуют разных подтверждённых данных (%s)",
+  async (locale) => {
+    const value = intent();
+    value.definitionKey = "ssh-compose";
+    value.resourceScope = {
+      kind: "SSH_TARGET",
+      digest: "a".repeat(64),
+      values: {
+        project_ref: "prj_ssh_fixture",
+        owner: "example",
+        repository: "project",
+        target_ref: "ssh_" + "1".repeat(32),
+        address: "192.0.2.1",
+        user: "deployer",
+        host_key: "ssh-ed25519 public-fixture",
+        published_port: "8080",
+        runtime_image: "APPLICATION",
+      },
+    };
+    for (const build of [true, false]) {
+      value.operation = value.capabilityKey = build
+        ? "application.build"
+        : "ssh.compose.deploy";
+      value.effectPreview.risk = build ? "SENSITIVE" : "WRITE";
+      value.effectPreview.approvalAvailable = true;
+      const coordinates: Record<string, string> = build
+        ? { merge_invocation_ref: "inv_merge", merged_sha: "b".repeat(40) }
+        : {
+            inspect_invocation_ref: "inv_ready",
+            merged_sha: "b".repeat(40),
+            tree_sha: "c".repeat(40),
+            bundle_sha256: "d".repeat(64),
+            runtime_image: "sha256:" + "e".repeat(64),
+            admission_sha256: "f".repeat(64),
+          };
+      const fields = Object.entries(coordinates).map(([key, text]) => ({
+        key,
+        type: "STRING",
+        value: text,
+        bytes: text.length,
+        opaque: false,
+        truncated: false,
+      }));
+      value.effectPreview.fields = fields;
+      expect(canApproveIntegrationPreview(value)).toBe(true);
+      const html = (await render(value, locale)).replace(
+        /<details\b[^]*?<\/details>/g,
+        "",
+      );
+      for (const pin of Object.values(coordinates)) expect(html).toContain(pin);
+      expect(html).toContain(
+        build
+          ? locale === "ru"
+            ? "Подтверждённое слияние"
+            : "Confirmed merge"
+          : locale === "ru"
+            ? "SHA-256 квитанции о допуске образа"
+            : "Image admission receipt SHA-256",
+      );
+      for (const field of fields) {
+        value.effectPreview.fields = fields.filter(
+          (candidate) => candidate.key !== field.key,
+        );
+        expect(canApproveIntegrationPreview(value)).toBe(false);
+        value.effectPreview.fields = fields.map((candidate) =>
+          candidate === field ? { ...candidate, truncated: true } : candidate,
+        );
+        expect(canApproveIntegrationPreview(value)).toBe(false);
+      }
+    }
+  },
+);
+
+it.each(["ru", "en"] as const)(
+  "решение SSH показывает размер и хеш без содержимого (%s)",
+  async (locale) => {
+    const item = intent();
+    item.definitionKey = "ssh-managed";
+    item.operation = item.capabilityKey = "ssh.file.replace";
+    item.resourceScope.kind = "SSH_TARGET";
+    const file = {
+      path: "/content_base64",
+      type: "string",
+      value: {
+        bytes: 85,
+        sha256: "f".repeat(64),
+        extra: "private-file-data",
+      } as unknown,
+    };
+    item.effectPreview.approvalPolicy = "HUMAN_SCOPED";
+    item.effectPreview.approvalScope = { selected: [file], mutablePaths: [] };
+    const html = await render(item, locale);
+    expect(html).toContain(
+      locale === "ru" ? "Размер в байтах" : "New file size",
+    );
+    expect(html).toContain(
+      locale === "ru" ? "Все параметры закреплены" : "All parameters are fixed",
+    );
+    expect(html).toContain("f".repeat(64));
+    expect(html).not.toContain("private-file-data");
+    file.value = "private-file-data";
+    expect(await render(item, locale)).not.toContain("private-file-data");
+    file.value = { bytes: 85, sha256: "private-file-data" };
+    expect(await render(item, locale)).not.toContain("private-file-data");
+  },
+);

@@ -4,12 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/netip"
+	"maps"
+
 	"reflect"
 	"regexp"
-	"strings"
 
-	"github.com/codex-k8s/kodex/libs/go/mailpolicy"
+	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
+
 	"github.com/codex-k8s/kodex/libs/go/sshcompose"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
@@ -26,7 +27,7 @@ var sshComposeCommitPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
 func (repository *Repository) resolveSSHComposeSnapshot(ctx context.Context, tx pgx.Tx, current scope, projectID, nodeID, connectionID, operation string, input map[string]any, origin *sshcompose.Snapshot) (sshcompose.Snapshot, error) {
 	var snapshot sshcompose.Snapshot
 	var rawConfiguration []byte
-	var projectRef string
+	var projectRef, version, digest string
 	if projectID == "" {
 		return snapshot, errs.ErrForbidden
 	}
@@ -38,7 +39,7 @@ func (repository *Repository) resolveSSHComposeSnapshot(ctx context.Context, tx 
 			return snapshot, errs.ErrForbidden
 		}
 	}
-	err := tx.QueryRow(ctx, querySSHComposeContext, pins).Scan(&rawConfiguration, &projectRef, &snapshot.RootRunRef, &snapshot.SessionRef,
+	err := tx.QueryRow(ctx, querySSHComposeContext, pins).Scan(&rawConfiguration, &version, &digest, &projectRef, &snapshot.RootRunRef, &snapshot.SessionRef,
 		&snapshot.TurnRef, &snapshot.Attempt, &snapshot.OriginRuntimeRevisionID, &snapshot.OriginLeaseID, &snapshot.OriginGeneration)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return snapshot, errs.ErrForbidden
@@ -50,11 +51,14 @@ func (repository *Repository) resolveSSHComposeSnapshot(ctx context.Context, tx 
 	if json.Unmarshal(rawConfiguration, &configuration) != nil {
 		return snapshot, errs.ErrUnavailable
 	}
-	target, err := sshcompose.TargetFromConfiguration(configuration)
-	if err != nil || target.ProjectRef != projectRef || mailpolicy.ValidateAddresses([]netip.Addr{netip.MustParseAddr(target.Address)}) != nil {
+	target, err := repository.sshComposeTarget(configuration, version, digest)
+	if err != nil || target.ProjectRef != projectRef {
 		return snapshot, errs.ErrForbidden
 	}
-	snapshot.Version, snapshot.Target = sshcompose.ProtocolVersion, target
+	snapshot.Version, snapshot.Target = target.Protocol(), target
+	if !repository.allowsApplicationOperation(operation, configuration) {
+		return snapshot, errs.ErrForbidden
+	}
 	snapshot.SSHSecret, err = resolveSSHComposeSecret(ctx, tx, current.organizationID, projectID, configuration["ssh_secret_ref"])
 	if err != nil {
 		return snapshot, err
@@ -63,14 +67,23 @@ func (repository *Repository) resolveSSHComposeSnapshot(ctx context.Context, tx 
 		return snapshot, err
 	}
 	switch operation {
-	case "ssh.compose.inspect":
+	case "ssh.compose.inspect", "application.build":
 		mergeRef, _ := input["merge_invocation_ref"].(string)
+		if (operation == "application.build" && mergeRef == "") || (operation == "ssh.compose.inspect" && snapshot.Version == sshcompose.ApplicationProtocol && mergeRef != "") {
+			return snapshot, errs.ErrForbidden
+		}
 		if mergeRef != "" {
 			snapshot.MergeInvocationRef = mergeRef
 			snapshot.Source, snapshot.MergedSHA, err = repository.resolveSSHComposeSource(ctx, tx, current, projectID, nodeID, snapshot.OriginRuntimeRevisionID, target, mergeRef)
 		}
-	case "ssh.compose.deploy", "ssh.compose.status":
+	case "ssh.compose.deploy", "ssh.compose.status", "application.status":
 		key, predecessorOperation := "inspect_invocation_ref", "ssh.compose.inspect"
+		if operation == "application.status" {
+			key, predecessorOperation = "release_ref", "application.build"
+		}
+		if operation == "ssh.compose.deploy" && snapshot.Version == sshcompose.ApplicationProtocol {
+			predecessorOperation = "application.status"
+		}
 		if operation == "ssh.compose.status" {
 			key, predecessorOperation = "deployment_invocation_ref", "ssh.compose.deploy"
 		}
@@ -98,6 +111,10 @@ func (repository *Repository) resolveSSHComposeSnapshot(ctx context.Context, tx 
 		if snapshot.MergedSHA != predecessor.MergedSHA || !reflect.DeepEqual(snapshot.Source, predecessor.Source) {
 			return snapshot, errs.ErrForbidden
 		}
+		if snapshot.Version == sshcompose.ApplicationProtocol && operation != "ssh.compose.status" {
+			err = repository.pinApplicationRelease(ctx, tx, current, projectID, connectionID, operation, predecessorRef, digest, summary, predecessor, &snapshot)
+			return snapshot, err
+		}
 		if operation == "ssh.compose.deploy" {
 			var result struct {
 				Ready        bool   `json:"ready"`
@@ -113,6 +130,7 @@ func (repository *Repository) resolveSSHComposeSnapshot(ctx context.Context, tx 
 			snapshot.InspectInvocationRef, snapshot.TreeSHA, snapshot.BundleSHA256 = predecessorRef, result.TreeSHA, result.BundleSHA256
 		} else {
 			snapshot.InspectInvocationRef, snapshot.TreeSHA, snapshot.BundleSHA256 = predecessor.InspectInvocationRef, predecessor.TreeSHA, predecessor.BundleSHA256
+			snapshot.Application, snapshot.ApplicationReleaseRef = predecessor.Application, predecessor.ApplicationReleaseRef
 			snapshot.DeploymentRef, snapshot.DeploymentInputDigest, snapshot.DeploymentEffectKey = predecessorRef, predecessorInput, predecessorEffect
 		}
 	default:
@@ -124,8 +142,9 @@ func (repository *Repository) resolveSSHComposeSnapshot(ctx context.Context, tx 
 // validateSSHComposeConfiguration binds public metadata to an authorized active project and secret before persistence.
 // validateSSHComposeConfiguration связывает public metadata с разрешёнными active project и secret до сохранения.
 func (repository *Repository) validateSSHComposeConfiguration(ctx context.Context, tx pgx.Tx, current scope, connectionRef string, configuration map[string]string) error {
-	target, err := sshcompose.TargetFromConfiguration(configuration)
-	if err != nil || mailpolicy.ValidateAddresses([]netip.Addr{netip.MustParseAddr(target.Address)}) != nil {
+	definition := repository.integrationDefinitions["ssh-compose"]
+	target, err := repository.sshComposeTarget(configuration, definition.Metadata.Version, definition.Digest)
+	if err != nil {
 		return errs.ErrInvalid
 	}
 	project, err := repository.resolveAccessTarget(ctx, tx, current.organizationID, entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "PROJECT", ResourceRef: target.ProjectRef, ProjectRef: target.ProjectRef})
@@ -210,13 +229,14 @@ func resolveSSHComposeSecret(ctx context.Context, tx pgx.Tx, organizationID, pro
 // исходной connection и три current source read grants. Прежний merge receipt не разрешает
 // читать private repository bytes после отзыва доступа инициатора.
 func (repository *Repository) resolveSSHComposeSource(ctx context.Context, tx pgx.Tx, current scope, projectID, nodeID, revisionID string, target sshcompose.Target, mergeRef string) (*sshcompose.SourceBinding, string, error) {
-	parts := strings.Split(target.Repository, "/")
-	var scopeJSON, summary []byte
+	var scopeJSON, bounded, configuration, summary []byte
+	var resourceKind string
+	var version int64
 	var digest string
 	var source sshcompose.SourceBinding
 	err := tx.QueryRow(ctx, querySSHComposeMerge, pgx.StrictNamedArgs{
-		"organization_id": current.organizationID, "project_id": projectID, "node_id": nodeID, "merge_ref": mergeRef, "owner": parts[0], "repository": parts[1], "target_ref": target.Ref,
-	}).Scan(&scopeJSON, &summary, &digest, &source.ConnectionRef, &source.DefinitionVersion, &source.DefinitionDigest,
+		"organization_id": current.organizationID, "project_id": projectID, "node_id": nodeID, "merge_ref": mergeRef, "repository": target.Repository, "target_ref": target.Ref,
+	}).Scan(&scopeJSON, &bounded, &configuration, &version, &resourceKind, &summary, &digest, &source.ConnectionRef, &source.DefinitionVersion, &source.DefinitionDigest,
 		&source.CredentialRef, &source.CredentialRevision, &source.SecretRef, &source.SecretUID, &source.SecretResourceVersion, &source.CredentialSHA256)
 	var result struct {
 		Merged bool   `json:"merged"`
@@ -234,8 +254,16 @@ func (repository *Repository) resolveSSHComposeSource(ctx context.Context, tx pg
 	if sshcompose.Digest(summary) != digest || sshcompose.Decode(summary, &result, 16384) != nil || !result.Merged || !sshComposeCommitPattern.MatchString(result.SHA) {
 		return nil, "", errs.ErrForbidden
 	}
+	definition, ok := integrationpackage.ResolveShippedRevision(repository.integrationDefinitions["github"], source.DefinitionVersion, source.DefinitionDigest)
+	if !ok {
+		return nil, "", errs.ErrForbidden
+	}
+	source.GitHub, err = sshComposeGitHubSelection(definition, version, target.Repository, resourceKind, configuration, scopeJSON, bounded)
+	if err != nil {
+		return nil, "", err
+	}
 	rows, err := tx.Query(ctx, querySSHComposeSourceGrants, pgx.StrictNamedArgs{
-		"organization_id": current.organizationID, "node_id": nodeID, "runtime_revision_id": revisionID, "connection_ref": source.ConnectionRef, "owner": parts[0], "repository": parts[1],
+		"organization_id": current.organizationID, "node_id": nodeID, "runtime_revision_id": revisionID, "connection_ref": source.ConnectionRef, "resource_kind": resourceKind, "resource_scope": scopeJSON,
 	})
 	if err != nil {
 		return nil, "", errs.ErrUnavailable
@@ -251,8 +279,37 @@ func (repository *Repository) resolveSSHComposeSource(ctx context.Context, tx pg
 	if err := rows.Err(); err != nil {
 		return nil, "", serializableTransactionError(err, errs.ErrUnavailable)
 	}
-	if len(source.Grants) != 3 {
+	if len(source.Grants) != 3 || source.Grants[0].Key != "github.commit.read" || source.Grants[1].Key != "github.repository.content.list" || source.Grants[2].Key != "github.repository.content.read" {
 		return nil, "", errs.ErrForbidden
 	}
 	return &source, result.SHA, nil
+}
+
+// sshComposeGitHubSelection verifies the exact source contract of a committed merge, without deriving authority from the target name or user input.
+// sshComposeGitHubSelection проверяет точный договор принятого слияния, не выводя полномочий из названия цели или ввода пользователя.
+func sshComposeGitHubSelection(definition integrationpackage.Package, version int64, repository, kind string, configuration, scopeJSON, bounded []byte) (*sshcompose.GitHubSelection, error) {
+	var config, actual map[string]string
+	merge, ok := definition.Capability("github.pull_request.merge")
+	if !ok || version < 1 || merge.ResourceScope.Kind != kind || json.Unmarshal(configuration, &config) != nil || definition.ValidateConfiguration(config) != nil || json.Unmarshal(scopeJSON, &actual) != nil {
+		return nil, errs.ErrForbidden
+	}
+	expected, err := merge.ResourceScopeValues(config)
+	if err != nil || !maps.Equal(expected, actual) {
+		return nil, errs.ErrForbidden
+	}
+	if kind == "GITHUB_REPOSITORY" && config["owner"]+"/"+config["repository"] == repository {
+		return nil, nil
+	}
+	selected, err := integrationpackage.ParseGitHubResourceScope(config)
+	if kind != "GITHUB_SCOPE" || err != nil || selected.Kind != "SELECTED" || len(selected.Repositories) != 1 || config["service_identity"] == "" {
+		return nil, errs.ErrForbidden
+	}
+	var input struct {
+		ID   int64  `json:"repository_id"`
+		Name string `json:"repository_full_name"`
+	}
+	if json.Unmarshal(bounded, &input) != nil || input.Name != repository || !selected.AllowsRepository(input.ID, input.Name) {
+		return nil, errs.ErrForbidden
+	}
+	return &sshcompose.GitHubSelection{ConnectionVersion: version, RepositoryID: input.ID, ServiceIdentity: config["service_identity"]}, nil
 }

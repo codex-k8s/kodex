@@ -52,12 +52,13 @@ export function publicFrontendRuntime(source, endpoints, profile, headers, asset
 
 export function publicBackend(deployment, endpoints, profile) {
   publicIdentityProfile(profile);
-  const cp = deployment.metadata?.name === "control-plane", name = cp ? "control-plane" : "control-api-gateway";
+  const hooks = deployment.metadata?.name === "interaction-gateway";
+  const cp = deployment.metadata?.name === "control-plane", name = hooks ? "interaction-gateway" : cp ? "control-plane" : "control-api-gateway";
   identity(deployment, "Deployment", "kodex-system", name);
   const app = deployment.spec?.template?.spec?.containers?.filter(c => c.name === name);
   requireValue(app?.length === 1, "PUBLIC_IDENTITY_BACKEND_APPLICATION_INVALID");
-  const prefix = cp ? "CONTROL_PLANE_" : "CONTROL_API_GATEWAY_", entries = app[0].env ?? [];
-  const required = { OIDC_ISSUER: "oidcIssuer", OIDC_JWKS_URL: "oidcJwksUrl", OIDC_CONNECT_ADDRESS: "oidcConnectAddress", OIDC_TLS_SERVER_NAME: "oidcTlsServerName",
+  const prefix = hooks ? "INTERACTION_" : cp ? "CONTROL_PLANE_" : "CONTROL_API_GATEWAY_", entries = app[0].env ?? [];
+  const required = hooks ? { PUBLIC_ORIGIN: "publicOrigin" } : { OIDC_ISSUER: "oidcIssuer", OIDC_JWKS_URL: "oidcJwksUrl", OIDC_CONNECT_ADDRESS: "oidcConnectAddress", OIDC_TLS_SERVER_NAME: "oidcTlsServerName",
     ...(cp ? {} : { OIDC_BROWSER_ORIGIN: "publicOrigin", ALLOWED_ORIGINS: "publicOrigin" }) };
   for (const [field, key] of Object.entries(required)) {
     const actual = entries.filter(e => e.name === prefix + field);

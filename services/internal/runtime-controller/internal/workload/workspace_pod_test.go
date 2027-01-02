@@ -302,6 +302,25 @@ func TestWorkspaceQuiescenceRequiresClosedRoleAndSidecars(t *testing.T) {
 	if err := manager.ObserveWorkspaceQuiescence(ctx, input, record); err != nil {
 		t.Fatalf("complete init and main exit evidence was rejected: %v", err)
 	}
+	if err := manager.ensureTicket(ctx, ticketName(input.LeaseRef), pod.Name, "turn", input, strings.Repeat("a", 64), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	manager.workspaceObservationContinue = "later-page"
+	client.ClearActions()
+	observations, again := manager.CompletedWorkspaceQuiescence(ctx, input)
+	if !again || len(observations) != 1 || observations[0].Record != record || manager.workspaceObservationContinue != "later-page" {
+		t.Fatal("targeted workspace observation missed exact completion")
+	}
+	for _, action := range client.Actions() {
+		if action.GetVerb() != "get" {
+			t.Fatal("targeted workspace observation must only read individual objects")
+		}
+	}
+	stale := input
+	stale.LeaseGeneration++
+	if values, again := manager.CompletedWorkspaceQuiescence(ctx, stale); again || len(values) != 0 {
+		t.Fatal("stale tracker obtained a newer completion")
+	}
 	ack := runtimecontract.WorkspaceWriterAcknowledgement{Schema: runtimecontract.WorkspaceWriterAcknowledgementSchema,
 		Scope: storage.Scope, WorkspaceRef: storage.WorkspaceRef, Generation: storage.Generation, Writer: writer}
 	for name, mutate := range map[string]func(*corev1.Pod){
@@ -325,6 +344,9 @@ func TestWorkspaceQuiescenceRequiresClosedRoleAndSidecars(t *testing.T) {
 			mutate(candidate)
 			if _, err := client.CoreV1().Pods(manager.config.RuntimeNamespace).UpdateStatus(ctx, candidate, metav1.UpdateOptions{}); err != nil {
 				t.Fatal(err)
+			}
+			if values, _ := manager.CompletedWorkspaceQuiescence(ctx, input); len(values) != 0 {
+				t.Fatal("targeted observation trusted incomplete exit evidence")
 			}
 			if manager.ObserveWorkspaceQuiescence(ctx, input, record) == nil || manager.ReleaseWorkspacePod(ctx, WorkspaceQuiescenceObservation{Input: input, Record: record}, ack) == nil {
 				t.Fatal("unconfirmed writer observation permitted Pod release")

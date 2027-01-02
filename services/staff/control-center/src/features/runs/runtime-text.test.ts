@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { runActivityNodeFixture } from "@/test-utils/run-activity-fixture";
 
 import {
+  invalidWorkflowResultNodes,
   presentRuntimeText,
   activeProgressKey,
   preparationProgressKey,
   runtimeProgressKey,
   runNodeProgressFallbackKey,
+  runNodeSummary,
+  workflowReviewLabels,
 } from "@/features/runs/runtime-text";
 
 const identity = (value: string): string => value;
@@ -31,6 +35,36 @@ describe("сводка узла без progressSummary", () => {
 });
 
 describe("presentRuntimeText", () => {
+  it("сохраняет условия рецензирования этапа без внутренних кодов и ссылок", () => {
+    const format = (text: string) =>
+      presentRuntimeText(
+        workflowReviewLabels(text, (key) =>
+          key === "workflowResults.passed"
+            ? "Проверка пройдена"
+            : "Нужны изменения",
+        ),
+        identity,
+      );
+    expect(
+      format("Без пояснения вердикт CHANGES_REQUIRED. С пояснением — `PASS`."),
+    ).toBe(
+      "Без пояснения вердикт Нужны изменения. С пояснением — Проверка пройдена.",
+    );
+    expect(
+      format("Вердикт CHANGES_REQUIRED (run_fixture001) RUNTIME_INTERRUPTED."),
+    ).toBe("Вердикт Нужны изменения.");
+    for (const text of [
+      "Unit tests PASS",
+      "https://example.test/CHANGES_REQUIRED",
+      "service:CHANGES_REQUIRED",
+      "i18n:`CHANGES_REQUIRED`",
+      "TASK_CHANGES_REQUIRED",
+    ]) {
+      expect(workflowReviewLabels(text, () => "перевод")).toBe(text);
+    }
+    expect(format("NOT_PASS i18n:CHANGES_REQUIRED")).toBeUndefined();
+    expect(format('{"verdict":"CHANGES_REQUIRED"}')).toBeUndefined();
+  });
   it("убирает осиротевшие скобки в сводке, сохраняя формулы и вызовы функций", () => {
     const echo = (s: string) => s;
     expect(
@@ -162,5 +196,101 @@ describe("Индикация активного шага", () => {
         serviceProgressCode: "MODEL_REQUEST_RUNNING",
       }),
     ).toBe("runs.runtimeProgress.modelRequestRunning");
+  });
+});
+
+it("скрывает на плитке смесь пояснения и технического ответа без подмены kind пустой строкой", () => {
+  const mixed =
+    'Готово.\n\n{"schema":"kodex.workflow-result.v1","results":[{"key":"report","source":{"kind":"CURRENT_COMPLETION"}}]}';
+  expect(presentRuntimeText(mixed, identity)).toBeUndefined();
+  expect(presentRuntimeText(mixed, identity, "FINAL_MESSAGE")).toContain(
+    "CURRENT_COMPLETION",
+  );
+});
+
+it("привязывает отказ к отдельному запуску попытки и не переносит его на повтор", () => {
+  const first = {
+    ...runActivityNodeFixture("run_first"),
+    state: "SUCCEEDED" as const,
+  };
+  const retry = { ...first, ref: "nod_retry", runRef: "run_retry" };
+  const rejection = {
+    runRef: first.runRef,
+    attempt: 1,
+    accepted: false,
+    reason: "RESULT_INVALID",
+    results: [],
+  };
+  const accepted = {
+    ...rejection,
+    runRef: retry.runRef,
+    attempt: 2,
+    accepted: true,
+    reason: "",
+  };
+  const origin = { ...first, workflowResults: [rejection, accepted] };
+  expect(invalidWorkflowResultNodes([origin, retry])).toEqual(
+    new Set([first.ref]),
+  );
+  expect(
+    invalidWorkflowResultNodes([
+      {
+        ...first,
+        workflowResults: [{ ...rejection, runRef: retry.runRef, attempt: 2 }],
+      },
+      retry,
+    ]),
+  ).toEqual(new Set([retry.ref]));
+  for (const nodes of [
+    [first, retry],
+    [origin, { ...first, ref: "nod_other" }],
+    [{ ...first, workflowResults: [rejection, rejection] }],
+    [
+      {
+        ...first,
+        workflowResults: [{ ...rejection, reason: "CHANGES_REQUIRED" }],
+      },
+    ],
+    [{ ...first, workflowResults: [{ ...rejection, accepted: true }] }],
+    [{ ...origin, state: "FAILED" as const }],
+  ])
+    expect(invalidWorkflowResultNodes(nodes).size).toBe(0);
+});
+
+describe("короткий текст плитки", () => {
+  const format = (text: string) =>
+    runNodeSummary(
+      text,
+      (value) => presentRuntimeText(value, identity),
+      () => "Подробнее",
+    );
+
+  it.each([
+    '{"key":"receipt","source":{"kind":"CAPTURED_ARTIFACT"}}',
+    '`{"kind":"CURRENT_COMPLETION"}`',
+    '```json\n{"name":"unverified"',
+    '"status":"NEEDS_ATTENTION"',
+    '[{"source":{"kind":"CURRENT_COMPLETION"}}]',
+    "`some --option`",
+  ])("не выдаёт техническую цитату %s за текст результата", (quote) => {
+    expect(format("**Проверьте отчёт.** В ответе приведено " + quote)).toBe(
+      "Проверьте отчёт.",
+    );
+    expect(format("Только " + quote)).toBe("Подробнее");
+  });
+
+  it("сворачивает Markdown, ограничивает длину и скрывает внутренние ссылки", () => {
+    const text = format(
+      "## **Проверка**\n[Отчёт](/runs/run_internal012345?key=private) готов. " +
+        "Подробности. ".repeat(30),
+    );
+    expect(text).toMatch(/^Проверка Отчёт готов\. .*…$/);
+    expect(text).not.toContain("private");
+    expect(text?.length).toBeLessThanOrEqual(120);
+    expect(format("Проверка завершена.")).toBe("Проверка завершена.");
+    expect(format("Проверены [2] и [3].")).toBe("Проверены [2] и [3].");
+    expect(
+      format("Не хватает данных. " + "Пояснение ".repeat(20) + "`code`"),
+    ).toBe("Не хватает данных.");
   });
 });

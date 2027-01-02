@@ -38,6 +38,47 @@ type workflowUpstreamReworkPlan struct {
 	BlockReason   string                 `json:"blockReason,omitempty"`
 }
 
+// workflowRepairRequired blocks automatic retries of steps with confirmed external effects.
+// workflowRepairRequired запрещает автоматический повтор шагов с подтверждённым внешним действием.
+const workflowRepairRequired = "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED"
+
+// workflowReworkNeedsRepair checks both the effect ledger and accepted attempts, including older ones.
+// workflowReworkNeedsRepair проверяет журнал действий и принятые результаты всех попыток.
+func workflowReworkNeedsRepair(anchor serverWorkflowAnchor) bool {
+	if anchor.HasIrreversibleEffect {
+		return true
+	}
+	for _, receipt := range anchor.Receipts {
+		if !receipt.Accepted {
+			continue
+		}
+		for _, result := range receipt.Results {
+			if result.Kind == "INTEGRATION_RECEIPT" || result.Kind == "DEPLOYMENT" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// checkWorkflowReworkEffects compares only affected origins against fresh server evidence.
+// Pending siblings may still lack a receipt when opening or viewing the decision.
+// checkWorkflowReworkEffects сверяет новые подтверждения только для затронутых исходных узлов.
+// При открытии и просмотре решения у параллельной ветви ещё может не быть результата.
+func checkWorkflowReworkEffects(plan *workflowUpstreamReworkPlan, anchors map[string]serverWorkflowAnchor) (bool, error) {
+	blocked := false
+	for _, members := range [][]workflowReworkTarget{plan.Targets, plan.Rechecks} {
+		for _, target := range members {
+			anchor, ok := anchors[target.StepKey]
+			if !ok || anchor.ID != target.OriginNodeID {
+				return false, errs.ErrConflict
+			}
+			blocked = blocked || workflowReworkNeedsRepair(anchor)
+		}
+	}
+	return blocked, nil
+}
+
 // buildWorkflowUpstreamPlan resolves all requested authors and affected consumers from one snapshot.
 // Invalid or ambiguous subjects cannot become launch authority; exhausted or irreversible work is
 // represented as an explicit owner-visible blocker. No state, lease or history is changed here.
@@ -113,18 +154,8 @@ func buildWorkflowUpstreamPlan(root *serverWorkflowRoot, anchors map[string]serv
 		if anchor.LatestAttempt >= 4 && plan.BlockReason == "" {
 			plan.BlockReason = "WORKFLOW_ATTEMPTS_EXHAUSTED"
 		}
-		if anchor.HasIrreversibleEffect {
-			plan.BlockReason = "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED"
-		}
-		for _, receipt := range anchor.Receipts {
-			if !receipt.Accepted {
-				continue
-			}
-			for _, result := range receipt.Results {
-				if result.Kind == "INTEGRATION_RECEIPT" || result.Kind == "DEPLOYMENT" {
-					plan.BlockReason = "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED"
-				}
-			}
+		if workflowReworkNeedsRepair(anchor) {
+			plan.BlockReason = workflowRepairRequired
 		}
 		if !targets[step.Key] {
 			plan.Rechecks = append(plan.Rechecks, workflowReworkTarget{step.Key, anchor.ID, anchor.LatestAttempt, anchor.LatestAttempt + 1})

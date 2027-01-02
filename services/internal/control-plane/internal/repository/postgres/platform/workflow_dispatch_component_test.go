@@ -403,6 +403,7 @@ func testWorkflowDispatchArtifactFanout(t *testing.T) {
 	if !reflect.DeepEqual(final, read()) {
 		t.Fatal("terminal completion replay duplicated or changed DAG outcomes")
 	}
+	assertWorkflowDelivery(t, ctx, repository, owner, initiator, project.Ref, run.Ref, final)
 }
 
 // workflowDispatchStep requires one exact immutable anchor in the independently read graph.

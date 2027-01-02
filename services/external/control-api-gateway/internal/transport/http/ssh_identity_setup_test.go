@@ -11,6 +11,7 @@ import (
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
+	"github.com/codex-k8s/kodex/libs/go/managedssh"
 	"github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -22,7 +23,7 @@ const (
 	sshHTTPFixtureConnection = "int_12345678901234567890123456789012"
 	// sshHTTPFixtureSetup fixes a valid server-assigned setup URL, without providing any upload or ownership authority.
 	// sshHTTPFixtureSetup задаёт valid server-assigned setup URL без upload либо ownership authority.
-	sshHTTPFixtureSetup = "ssu_12345678901234567890123456789012"
+	sshHTTPFixtureSetup = "ssu_aB-_12345678901234567890"
 )
 
 // sshHTTPView builds safe PREPARED metadata independently of the request; no Secret coordinates, private key or claimed actor is present.
@@ -119,6 +120,10 @@ func TestSSHSetupHTTPRejectsForeignOrMalformedOwnerAdmission(t *testing.T) {
 	for _, change := range []func(*cp.BeginSSHIdentitySetupResponse){
 		func(r *cp.BeginSSHIdentitySetupResponse) { r.Setup.ConnectionRef = "int_foreign_123" },
 		func(r *cp.BeginSSHIdentitySetupResponse) { r.Setup.Ref = "ssu_noncanonical_123" },
+		func(r *cp.BeginSSHIdentitySetupResponse) { r.Setup.Ref = managedssh.UploadProbeRef },
+		func(r *cp.BeginSSHIdentitySetupResponse) {
+			r.Setup.Ref = strings.Replace(sshHTTPFixtureSetup, "-", "/", 1)
+		},
 		func(r *cp.BeginSSHIdentitySetupResponse) { r.UploadPermit = nil },
 		func(r *cp.BeginSSHIdentitySetupResponse) { r.ReconcileOnly = true },
 		func(r *cp.BeginSSHIdentitySetupResponse) { r.UploadOrigin = "https://ssh-upload.example.invalid:" },

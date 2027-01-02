@@ -68,6 +68,8 @@ export async function checkGrantCandidates(
   };
   const reads: string[] = [];
   let grants = 0;
+  let revocations = 0;
+  let laterPage = false;
   await page.route("**/api/v1/integration-connections*", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path !== "/api/v1/integration-connections") return route.fallback();
@@ -238,6 +240,28 @@ export async function checkGrantCandidates(
   await page.route(
     `**/api/v1/integration-connections/${connection.ref}/grants`,
     async (route) => {
+      if (laterPage) {
+        expect(route.request().headers()["if-match"]).toBe('"8"');
+        expect(route.request().postDataJSON()).toEqual({
+          capabilityKey: key,
+          agentRef: "agent_candidate",
+          enabled: false,
+          approvalPolicy: capability.approvalPolicy,
+        });
+        revocations++;
+        connection = {
+          ...connection,
+          version: 9,
+          nextActions: ["DISABLE"],
+          grants: connection.grants.map((item) => ({
+            ...item,
+            enabled: false,
+            version: 2,
+          })),
+        };
+        await route.fulfill({ json: connection });
+        return;
+      }
       expect(route.request().headers()["if-match"]).toBe('"7"');
       expect(route.request().headers()["idempotency-key"]).toBeTruthy();
       expect(route.request().headers()["x-csrf-token"]).toBeTruthy();
@@ -274,9 +298,9 @@ export async function checkGrantCandidates(
   );
   installSnapshot?.("INTEGRATION_CONNECTION", () => ({
     connections: {
-      connections: [structuredClone(connection)],
+      connections: laterPage ? [] : [structuredClone(connection)],
       nextActions: [],
-      page: {},
+      page: laterPage ? { nextPageToken: "second" } : {},
     },
   }));
   await page.goto("/integrations");
@@ -344,6 +368,68 @@ export async function checkGrantCandidates(
       target.capabilityName,
     );
     expect(grants).toBe(1);
+    if (!invalidateConnections) {
+      // Поиск находит подключение за пределами первой страницы общего снимка.
+      // После отзыва ответ должен заменить именно найденную строку без перезагрузки.
+      laterPage = true;
+      await page.reload();
+      await page.getByRole("tab", { name: /^Разрешения/ }).click();
+      const search = page.getByRole("searchbox", {
+        name: "Поиск по подключению",
+      });
+      const lookup = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === "/api/v1/integration-connections" &&
+          url.searchParams.get("query") === connection.name
+        );
+      });
+      await search.fill(connection.name);
+      await lookup;
+      const revoke = row.getByRole("button", { name: "Отозвать", exact: true });
+      await revoke.click();
+      await expect(row).toContainText("Отозвано");
+      await expect(revoke).toHaveCount(0);
+      await expect(search).toHaveValue(connection.name);
+      expect(revocations).toBe(1);
+      let commands = 0;
+      await page.route(
+        `**/api/v1/integration-connections/${connection.ref}/commands`,
+        async (route) => {
+          expect(route.request().headers()["if-match"]).toBe('"9"');
+          expect(route.request().postDataJSON()).toEqual({ action: "DISABLE" });
+          commands++;
+          connection = {
+            ...connection,
+            version: 10,
+            state: "DISABLED",
+            nextActions: ["ENABLE"],
+          };
+          await route.fulfill({ json: connection });
+        },
+      );
+      await page.getByRole("tab", { name: /^Подключения/ }).click();
+      const found = page
+        .locator(".connection-row")
+        .filter({ hasText: connection.name });
+      await expect(page.locator(".connection-search input")).toHaveValue(
+        connection.name,
+      );
+      const disable = found.getByRole("button", {
+        name: "Отключить",
+        exact: true,
+      });
+      await disable.click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Отключить", exact: true })
+        .click();
+      await expect(
+        found.getByRole("button", { name: "Включить", exact: true }),
+      ).toBeVisible();
+      await expect(disable).toHaveCount(0);
+      expect(commands).toBe(1);
+    }
   }
   expect(new Set(reads)).toEqual(
     new Set(["connections", "projects", "recipients", "capabilities"]),

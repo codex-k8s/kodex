@@ -21,7 +21,8 @@ const scopes = {
   prepare: ["kodex-system/ConfigMap", "kodex-system/Certificate", "identity/Certificate"],
   identity: ["identity/Deployment/sso", "identity/ServersTransport/sso-public", "identity/Ingress/sso"],
   platform: ["kodex-system/ConfigMap/kodex-platform-endpoints", "kodex-system/Deployment/staff-control-center", "kodex-system/Deployment/control-plane",
-    "kodex-system/Deployment/control-api-gateway", "kodex-system/Ingress/staff-control-center", "kodex-system/Ingress/staff-control-center-api", "kodex-system/Ingress/staff-control-center-public-assets"],
+    "kodex-system/Deployment/control-api-gateway", "kodex-system/Deployment/interaction-gateway", "kodex-system/Ingress/interaction-gateway-hooks",
+    "kodex-system/Ingress/staff-control-center", "kodex-system/Ingress/staff-control-center-api", "kodex-system/Ingress/staff-control-center-public-assets"],
   canonical: ["kodex-system/Middleware", "kodex-system/Ingress", "identity/Middleware", "identity/Ingress"],
 };
 const mapping = { Deployment: ["apps/v1", "deployments"], ConfigMap: ["v1", "configmaps"], Certificate: ["cert-manager.io/v1", "certificates"],
@@ -107,7 +108,7 @@ export async function publicCutover(args, port) {
     const baseline = structuredClone(stage === "prepare" ? sourcePlan : sourcePlan.baseline);
     if (stage === "prepare") {
       baseline.serving = [];
-      for (const [namespace, name] of [["identity", "sso"], ...["staff-control-center", "control-plane", "control-api-gateway"].map(n => ["kodex-system", n])])
+      for (const [namespace, name] of [["identity", "sso"], ...["staff-control-center", "control-plane", "control-api-gateway", "interaction-gateway"].map(n => ["kodex-system", n])])
         baseline.serving.push({ namespace, name, proof: await systemServing(deploymentProfile(namespace, name), kube) });
     }
     const operation = randomBytes(16).toString("hex"), rows = [], serving = [];
@@ -143,9 +144,9 @@ export async function publicCutover(args, port) {
       await patchRow("ConfigMap", profile.endpointsName, "kodex-system", r => {
         requireValue(r.metadata.uid === baseline.endpoints.uid && same(r.data, baseline.endpoints.before), "PUBLIC_CUTOVER_ENDPOINT_DRIFT"); return baseline.endpoints.after;
       }, "data");
-      for (const name of ["staff-control-center", "control-plane", "control-api-gateway"]) await patchRow("Deployment", name, "kodex-system", r =>
+      for (const name of ["staff-control-center", "control-plane", "control-api-gateway", "interaction-gateway"]) await patchRow("Deployment", name, "kodex-system", r =>
         (name === "staff-control-center" ? publicFrontendDeployment(r, baseline.runtime) : publicBackend(r, baseline.endpoints, profile)).spec);
-      for (const name of ["staff-control-center", "staff-control-center-api", "staff-control-center-public-assets"])
+      for (const name of ["staff-control-center", "staff-control-center-api", "staff-control-center-public-assets", "interaction-gateway-hooks"])
         await patchRow("Ingress", name, "kodex-system", r => publicIngressSpec(r, baseline.endpoints, profile));
     } else {
       requireValue(same((await get("configmap", profile.endpointsName, "kodex-system")).data, baseline.endpoints.after), "PUBLIC_CUTOVER_PUBLIC_ENDPOINTS_REQUIRED");
@@ -164,8 +165,8 @@ export async function publicCutover(args, port) {
     plan.rows?.length > 0 && plan.rows.length < 12 && new Set(plan.rows.map(key)).size === plan.rows.length && plan.rows.every(r =>
       mapping[r.kind] && ["kodex-system", "identity"].includes(r.namespace) && /^[a-z0-9-]{1,253}$/.test(r.name) &&
       scopes[plan.stage].some(s => key(r) === s || key(r).startsWith(s + "/"))), "PUBLIC_CUTOVER_PLAN_INVALID");
-  const initialServing = [["identity", "sso"], ...["staff-control-center", "control-plane", "control-api-gateway"].map(n => ["kodex-system", n])];
-  requireValue(plan.baseline?.serving?.length === 4 && initialServing.every(([ns, name]) => plan.baseline.serving.some(s =>
+  const initialServing = [["identity", "sso"], ...["staff-control-center", "control-plane", "control-api-gateway", "interaction-gateway"].map(n => ["kodex-system", n])];
+  requireValue(plan.baseline?.serving?.length === initialServing.length && initialServing.every(([ns, name]) => plan.baseline.serving.some(s =>
     s.namespace === ns && s.name === name && s.proof?.length === 1 && s.proof[0].name === name && s.proof[0].uid)) &&
     plan.baseline.certificates?.length === 2 && plan.baseline.certificates.every(c =>
       c.kind === "Certificate" && c.metadata.name === (c.metadata.namespace === "identity" ? profile.oidcCertificate : profile.platformCertificate)),

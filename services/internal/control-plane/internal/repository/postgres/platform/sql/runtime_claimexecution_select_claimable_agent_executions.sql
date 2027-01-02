@@ -841,6 +841,12 @@ WHERE n.organization_id = $1::uuid
   AND (workspace_storage.id IS NULL OR ($5='SESSION_WORKSPACE_V2' AND workspace_storage.state IN ('EMPTY','CHECKPOINT_READY','RESTORED')))
   AND n.type = 'AGENT_EXECUTION'
   AND n.state = 'QUEUED'
+  AND NOT EXISTS (
+      SELECT 1 FROM control_plane.run_edges retry
+      JOIN control_plane.coordinator_failures failure ON failure.node_id=retry.source_node_id
+      WHERE retry.root_run_id=n.root_run_id AND retry.target_node_id=n.id AND retry.type='RETRY_OF'
+        AND failure.retry_not_before>statement_timestamp()
+  )
   AND (n.progress_summary IS DISTINCT FROM 'i18n:RUNTIME_WAITING_SCHEDULER' OR NOT EXISTS (
       SELECT 1 FROM control_plane.runtime_image_preparations suspended
       WHERE suspended.organization_id=n.organization_id AND suspended.node_id=n.id

@@ -44,7 +44,16 @@ type Manifest struct {
 // Validate confines images, argument vectors and health paths to bounded values.
 // Validate ограничивает образы, векторы аргументов и health paths.
 func (manifest Manifest) Validate() error {
-	if !imagePattern.MatchString(manifest.Image) || len(manifest.Command) < 1 || len(manifest.Command) > 16 ||
+	if !imagePattern.MatchString(manifest.Image) {
+		return ErrorInvalid
+	}
+	return manifest.validateService()
+}
+
+// validateService checks the fixed network and process limits common to both protocol versions.
+// validateService проверяет общие для двух версий протокола ограничения сети и процесса.
+func (manifest Manifest) validateService() error {
+	if len(manifest.Command) < 1 || len(manifest.Command) > 16 ||
 		manifest.ContainerPort < 1024 || manifest.ContainerPort > 65535 || len(manifest.HealthPath) > 120 ||
 		!strings.HasPrefix(manifest.HealthPath, "/") || strings.ContainsAny(manifest.HealthPath, "?#\r\n\\\x00") || strings.Contains(manifest.HealthPath, "..") {
 		return ErrorInvalid
@@ -60,7 +69,13 @@ func (manifest Manifest) Validate() error {
 // Canonical validates ordered paths and blob commitments before exposing a digest.
 // Canonical проверяет порядок paths и blob commitments до выдачи digest.
 func (bundle Bundle) Canonical() ([]byte, Manifest, error) {
-	if bundle.Version != ProtocolVersion || !repositoryPattern.MatchString(bundle.Repository) || !commitPattern.MatchString(bundle.MergedSHA) ||
+	return bundle.canonical(ProtocolVersion)
+}
+
+// canonical reconstructs the exact Git tree before accepting the manifest for the selected protocol.
+// canonical восстанавливает точное дерево Git до приёма манифеста выбранного протокола.
+func (bundle Bundle) canonical(version int) ([]byte, Manifest, error) {
+	if bundle.Version != version || !repositoryPattern.MatchString(bundle.Repository) || !commitPattern.MatchString(bundle.MergedSHA) ||
 		!commitPattern.MatchString(bundle.TreeSHA) || len(bundle.Files) == 0 || len(bundle.Files) > MaximumFiles {
 		return nil, Manifest{}, ErrorInvalid
 	}
@@ -81,7 +96,13 @@ func (bundle Bundle) Canonical() ([]byte, Manifest, error) {
 			return nil, Manifest{}, ErrorInvalid
 		}
 		if file.Path == "kodex-deploy.json" {
-			if Decode(raw, &manifest, 4096) != nil || manifest.Validate() != nil {
+			if version == ApplicationProtocol {
+				var service ApplicationService
+				if Decode(raw, &service, 4096) != nil || service.Validate() != nil {
+					return nil, Manifest{}, ErrorInvalid
+				}
+				manifest = service.manifest()
+			} else if Decode(raw, &manifest, 4096) != nil || manifest.Validate() != nil {
 				return nil, Manifest{}, ErrorInvalid
 			}
 			found = true
@@ -194,9 +215,32 @@ func SortedFiles(values []File) []File {
 // Compose renders a fixed unprivileged service with release-only read mounts and a state volume.
 // Compose создаёт фиксированный непривилегированный сервис с readonly source и state volume.
 func Compose(manifest Manifest, target Target, releaseDirectory string) ([]byte, error) {
-	if manifest.Validate() != nil || target.Validate() != nil || manifest.Image != target.RuntimeImage || !strings.HasPrefix(releaseDirectory, "/") || strings.ContainsAny(releaseDirectory, "$:\r\n\x00") {
+	return Admission{}.Compose(manifest, target, releaseDirectory)
+}
+
+// Compose renders only after checking the exact configured deployment destination.
+// Compose формирует описание только после проверки точного назначения поставки.
+func (a Admission) Compose(manifest Manifest, target Target, releaseDirectory string) ([]byte, error) {
+	if manifest.Validate() != nil || a.ValidateTarget(target) != nil || manifest.Image != target.RuntimeImage || !strings.HasPrefix(releaseDirectory, "/") || strings.ContainsAny(releaseDirectory, "$:\r\n\x00") {
 		return nil, ErrorInvalid
 	}
+	return renderCompose(manifest, target, releaseDirectory)
+}
+
+// applicationCompose renders only after checking the exact configured deployment destination.
+// applicationCompose формирует описание только после проверки точного назначения поставки.
+func (a Admission) applicationCompose(app ApplicationDeployment, target Target) ([]byte, error) {
+	if app.Validate() != nil || a.ValidateTarget(target) != nil || target.Protocol() != ApplicationProtocol {
+		return nil, ErrorInvalid
+	}
+	manifest := app.Service.manifest()
+	manifest.Image = app.LocalImage()
+	return renderCompose(manifest, target, "")
+}
+
+// renderCompose applies identical limits and persistent state to both protocol versions.
+// renderCompose применяет одинаковые ограничения и постоянное хранилище к обеим версиям протокола.
+func renderCompose(manifest Manifest, target Target, releaseDirectory string) ([]byte, error) {
 	service := map[string]any{
 		"image": manifest.Image, "command": manifest.Command, "working_dir": "/app", "user": "0:0",
 		"read_only": true, "cap_drop": []string{"ALL"}, "security_opt": []string{"no-new-privileges:true"},
@@ -206,6 +250,10 @@ func Compose(manifest Manifest, target Target, releaseDirectory string) ([]byte,
 		"volumes":     []any{map[string]any{"type": "bind", "source": releaseDirectory, "target": "/app", "read_only": true}, map[string]any{"type": "volume", "source": "state", "target": "/state"}},
 		"tmpfs":       []string{"/tmp:rw,noexec,nosuid,size=32m,uid=65532,gid=65532"},
 		"environment": map[string]string{"PORT": integer(manifest.ContainerPort), "STATE_DIR": "/state", "PYTHONDONTWRITEBYTECODE": "1"},
+	}
+	if target.Protocol() == ApplicationProtocol {
+		service["volumes"] = []any{map[string]any{"type": "volume", "source": "state", "target": "/state"}}
+		service["pull_policy"] = "never"
 	}
 	return json.Marshal(map[string]any{"services": map[string]any{"app": service}, "volumes": map[string]any{"state": map[string]any{}}})
 }

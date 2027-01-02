@@ -36,6 +36,7 @@ async function setup(
   initial: PersonalIntegrationConnection = connection,
   failSave = false,
   empty = false,
+  focused = false,
 ) {
   const failures: string[] = [];
   let current = structuredClone(initial);
@@ -45,6 +46,7 @@ async function setup(
     return value;
   }
   let writes = 0;
+  let reads = 0;
   const saved: string[] = [];
   page.on("pageerror", () => failures.push("pageerror"));
   await installSyntheticCsrf(page.context(), "p");
@@ -68,6 +70,11 @@ async function setup(
       ) {
         failures.push("unexpected API");
         await route.abort();
+        return;
+      }
+      if (request.method() === "GET" && url.pathname.endsWith("/credential")) {
+        reads++;
+        await route.fulfill({ json: readCredential() });
         return;
       }
       const body: unknown = request.postDataJSON();
@@ -147,7 +154,10 @@ async function setup(
       }),
     });
   });
-  await page.goto("/e2e/fixtures/personal-connections.html");
+  await page.goto(
+    "/e2e/fixtures/personal-connections.html" +
+      (focused ? "?focus=" + initial.connectionRef : ""),
+  );
   if (!empty) {
     await expect(
       page.getByRole("heading", { name: initial.name }),
@@ -155,20 +165,43 @@ async function setup(
   }
   return {
     failures,
+    get reads() {
+      return reads;
+    },
     get writes() {
       return writes;
     },
     get saved() {
       return saved;
     },
-    ready() {
+    unavailable() {
+      current = {
+        ...current,
+        credential: {
+          ...readCredential(),
+          version: readCredential().version + 1,
+          state: "CHECK_REQUIRED",
+        },
+      };
+    },
+    expire() {
+      current = {
+        ...current,
+        credential: { ...readCredential(), state: "EXPIRED" },
+      };
+    },
+    ready(expiresAt?: string) {
       current = {
         ...current,
         credential: {
           ...readCredential(),
           version: readCredential().version + 1,
           state: "READY",
-          verifiedCapabilityKeys: ["gitlab.identity.read"],
+          verifiedCapabilityKeys:
+            current.definitionKey === "ssh-managed"
+              ? ["ssh.target.inspect"]
+              : ["gitlab.identity.read"],
+          ...(expiresAt ? { expiresAt } : {}),
         },
       };
     },
@@ -304,9 +337,17 @@ test("личный ключ: добавить, проверить, readback, з�
 }, testInfo) => {
   const fixture = await setup(page);
   await expect(
-    page.getByText("Создание Issue, ветки или MR требует согласования", {
-      exact: false,
-    }),
+    page.getByText(
+      "Согласование зависит от разрешения на конкретное действие",
+      {
+        exact: false,
+      },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      /read_api и read_repository.*read_api и write_repository.*MR нужен api/,
+    ),
   ).toBeVisible();
   await expect(
     page.getByText("Чтение выбранного файла, задачи или страницы", {
@@ -510,4 +551,184 @@ test("broker identity не раскрывает редактор обычног�
   );
   expect(fixture.writes).toBe(0);
   expect(fixture.failures).toEqual([]);
+});
+
+test("личные настройки получают итог без повтора проверки или перезагрузки списка", async ({
+  page,
+}) => {
+  const fixture = await setup(
+    page,
+    {
+      ...connection,
+      credential: {
+        ...credential,
+        credentialConfigured: true,
+        state: "CHECK_REQUIRED",
+      },
+    },
+    false,
+    false,
+    true,
+  );
+  await page
+    .getByRole("button", { name: "Проверить доступ", exact: true })
+    .click();
+  await expect(
+    page.getByText("Проверка выполняется; обновите сведения для результата", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  fixture.ready();
+  await expect(
+    page.getByText("gitlab.identity.read", { exact: true }),
+  ).toBeVisible();
+  expect(fixture.reads).toBeGreaterThan(0);
+  expect(fixture.writes).toBe(1);
+  expect(fixture.failures).toEqual([]);
+});
+
+test("долгая проверка замедляет опрос, получает результат и останавливается", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date("2026-12-30T08:00:00Z") });
+  const fixture = await setup(
+    page,
+    {
+      ...connection,
+      credential: {
+        ...credential,
+        credentialConfigured: true,
+        state: "CHECK_REQUIRED",
+      },
+    },
+    false,
+    false,
+    true,
+  );
+  await page.clock.pauseAt(new Date("2026-12-30T08:01:00Z"));
+  await page
+    .getByRole("button", { name: "Проверить доступ", exact: true })
+    .click();
+  const refresh = page
+    .locator("article")
+    .getByRole("button", { name: "Обновить", exact: true });
+  await expect(refresh).toBeEnabled();
+  for (let i = 1; i <= 10; i++) {
+    const response = page.waitForResponse(
+      (r) => r.url().endsWith("/credential") && r.request().method() === "GET",
+    );
+    await page.clock.fastForward(1000);
+    await response;
+    await expect(refresh).toBeEnabled();
+    expect(fixture.reads).toBe(i);
+  }
+  await page.clock.fastForward(4999);
+  expect(fixture.reads).toBe(10);
+  fixture.ready();
+  await page.clock.fastForward(1);
+  await expect(
+    page.getByText("gitlab.identity.read", { exact: true }),
+  ).toBeVisible();
+  await page.clock.fastForward(120000);
+  expect(fixture.reads).toBe(11);
+  expect(fixture.writes).toBe(1);
+  expect(fixture.failures).toEqual([]);
+});
+
+test.describe("Срок проверки SSH", () => {
+  test.use({ timezoneId: "Europe/Saratov" });
+  for (const focused of [true, false]) {
+    test(`SSH без подтверждения доступа: ${focused ? "автообновление" : "кнопка обновления"} и явный повтор`, async ({
+      page,
+    }) => {
+      await page.clock.install({ time: new Date("2030-01-01T23:43:37Z") });
+      await page.setViewportSize({ width: focused ? 390 : 1440, height: 860 });
+      const delivery = {
+        kind: "BROKER_IDENTITY",
+        brokerPurpose: "SSH_TARGET",
+      } as const;
+      const fixture = await setup(
+        page,
+        {
+          ...connection,
+          definitionKey: "ssh-managed",
+          name: "Передача документов",
+          credentialDelivery: delivery,
+          credential: {
+            ...credential,
+            credentialConfigured: true,
+            credentialDelivery: delivery,
+            brokerIdentity: { ref: "bir_fixture01", revision: 1 },
+            state: "CHECK_REQUIRED",
+          },
+        },
+        false,
+        false,
+        focused,
+      );
+      const verify = page.getByRole("button", {
+        name: "Проверить доступ",
+        exact: true,
+      });
+      const refresh = page.getByRole("button", {
+        name: "Обновить",
+        exact: true,
+      });
+      const message = page
+        .getByRole("alert")
+        .filter({ hasText: "Проверка завершилась без подтверждения доступа" });
+      await expect(message).toHaveCount(0);
+      await verify.click();
+      await expect(verify).toHaveCount(0);
+      fixture.unavailable();
+      if (!focused) await refresh.click();
+      await expect(message).toBeVisible();
+      await expect(page.getByText(/Проверка поставлена в очередь/)).toHaveCount(
+        0,
+      );
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      ).toBe(true);
+      expect(fixture.writes).toBe(1);
+      await verify.click();
+      await expect(message).toHaveCount(0);
+      await expect(verify).toHaveCount(0);
+      fixture.ready("2030-01-01T23:48:37.019621Z");
+      if (!focused) await refresh.click();
+      await expect(
+        page.getByText("Проверка ключа пройдена", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByText(
+          /Подтверждение доступа по SSH действует до .*02\.01\.2030.*03:48:37/,
+        ),
+      ).toBeVisible();
+      await expect(
+        page.getByText("ssh.target.inspect", { exact: true }),
+      ).toBeVisible();
+      const reads = fixture.reads;
+      await page.clock.fastForward(301000);
+      await expect(
+        page.getByText("Нужна проверка доступа", { exact: true }).last(),
+      ).toBeVisible();
+      await expect(
+        page.getByText("ssh.target.inspect", { exact: true }),
+      ).toHaveCount(0);
+      await expect(verify).toBeEnabled();
+      expect(fixture.reads).toBe(reads);
+      expect(fixture.writes).toBe(2);
+      fixture.expire();
+      await page.reload();
+      await expect(page.getByText("Срок действия ключа истёк")).toHaveCount(0);
+      await expect(
+        page.getByText("Нужна проверка доступа", { exact: true }).last(),
+      ).toBeVisible();
+      await verify.click();
+      await expect(verify).toHaveCount(0);
+      expect(fixture.writes).toBe(3);
+      expect(fixture.failures).toEqual([]);
+    });
+  }
 });

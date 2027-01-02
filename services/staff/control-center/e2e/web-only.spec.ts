@@ -574,6 +574,26 @@ async function expectInsideViewport(
   return box;
 }
 
+async function desktopRunActions(page: Page, workspace: Locator) {
+  const toolbar = workspace.locator(".run-workspace-toolbar");
+  await expect(toolbar.locator(".run-workspace-statistics")).toBeHidden();
+  await expect(toolbar.locator(".run-workspace-assistant")).toBeHidden();
+  const decisions = toolbar.locator(".run-toolbar-action--attention");
+  if ((await decisions.count()) === 0) {
+    await expect(toolbar).toBeHidden();
+    return [];
+  }
+  await expect(decisions).toBeVisible();
+  const box = await expectInsideViewport(page, toolbar, "workspace toolbar");
+  const workspaceBox = await visualBox(workspace, "run workspace");
+  expectNear(
+    (box.left + box.right) / 2,
+    (workspaceBox.left + workspaceBox.right) / 2,
+    "workspace toolbar center",
+  );
+  return [{ label: "workspace toolbar", box }];
+}
+
 test.describe("web-only fresh installation", () => {
   test.describe.configure({ mode: discoveryMode ? "default" : "serial" });
 
@@ -2084,12 +2104,11 @@ test.describe("web-only fresh installation", () => {
     row = page.locator(".automation-row").filter({ hasText: automationName });
     await row.click();
     if ((await readScheduleRevisionState(page, automationRef)).revision === 1) {
+      const schedulePath = `/api/v1/projects/${projectRef}/automations/schedules/${automationRef}`;
       const edit = page.waitForResponse(
         (response) =>
-          response.request().method() === "PATCH" &&
-          /^\/api\/v1\/schedules\/[^/]+$/.test(
-            new URL(response.url()).pathname,
-          ),
+          response.request().method() === "PUT" &&
+          new URL(response.url()).pathname === `${schedulePath}/draft`,
       );
       await page
         .locator(".automation-details")
@@ -2099,10 +2118,31 @@ test.describe("web-only fresh installation", () => {
         name: "Изменить автоматизацию",
       });
       await editDialog.getByLabel("Задача").fill(automationEditedTask);
-      await editDialog.getByRole("button", { name: "Сохранить" }).click();
+      await editDialog
+        .getByRole("button", { name: "Сохранить черновик", exact: true })
+        .click();
       const edited = await edit;
       expect(edited.status()).toBe(200);
       await expect(editDialog).toHaveCount(0);
+      expect(await readScheduleRevisionState(page, automationRef)).toEqual({
+        revision: 1,
+        task: automationTask,
+      });
+      const draft = page.locator(".automation-revision");
+      await expect(draft).toContainText(automationEditedTask);
+      const publish = { name: "Опубликовать расписание", exact: true };
+      await draft.getByRole("button", publish).click();
+      const confirmation = page.getByRole("dialog", publish);
+      const [published] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.request().method() === "POST" &&
+            new URL(response.url()).pathname === `${schedulePath}/publish`,
+        ),
+        confirmation.getByRole("button", publish).click(),
+      ]);
+      expect(published.status()).toBe(200);
+      await expect(draft).toHaveCount(0);
     }
     expect(await readScheduleRevisionState(page, automationRef)).toEqual({
       revision: 2,
@@ -3265,12 +3305,10 @@ test.describe("web-only fresh installation", () => {
 
     const workspace = page.locator(".run-workspace");
     const summary = workspace.locator(".run-canvas-summary");
-    const workspaceToolbar = workspace.locator(".run-workspace-toolbar");
     const graphToolbar = workspace.locator(".graph-toolbar");
     const legend = workspace.locator(".graph-legend");
     await expect(workspace).toBeVisible();
     await expect(summary).toBeVisible();
-    await expect(workspaceToolbar).toBeVisible();
     await expect(graphToolbar).toBeVisible();
     await expect(legend).toBeVisible();
     await expect(
@@ -3321,27 +3359,14 @@ test.describe("web-only fresh installation", () => {
     const panels = [
       { label: "summary", box: await visualBox(summary, "summary") },
       {
-        label: "workspace toolbar",
-        box: await visualBox(workspaceToolbar, "workspace toolbar"),
-      },
-      {
         label: "graph toolbar",
         box: await visualBox(graphToolbar, "graph toolbar"),
       },
       { label: "legend", box: await visualBox(legend, "legend") },
+      ...(await desktopRunActions(page, workspace)),
     ];
-    const [
-      summaryPanel,
-      workspaceToolbarPanel,
-      graphToolbarPanel,
-      legendPanel,
-    ] = panels;
-    if (
-      !summaryPanel ||
-      !workspaceToolbarPanel ||
-      !graphToolbarPanel ||
-      !legendPanel
-    ) {
+    const [summaryPanel, graphToolbarPanel, legendPanel] = panels;
+    if (!summaryPanel || !graphToolbarPanel || !legendPanel) {
       throw new Error("run canvas panels are unavailable");
     }
     expectNear(
@@ -3353,11 +3378,6 @@ test.describe("web-only fresh installation", () => {
       summaryPanel.box.top - workspaceBox.top,
       14,
       "summary top offset",
-    );
-    expectNear(
-      (workspaceToolbarPanel.box.left + workspaceToolbarPanel.box.right) / 2,
-      (workspaceBox.left + workspaceBox.right) / 2,
-      "workspace toolbar center",
     );
     expectNear(
       graphToolbarPanel.box.right,
@@ -3389,6 +3409,39 @@ test.describe("web-only fresh installation", () => {
       }
     }
     await attachVisualEvidence(page, testInfo, "visual-1920x1080-run-canvas");
+
+    for (const width of [768, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(summary).toBeHidden();
+      const actions = workspace.locator(".run-workspace-toolbar");
+      const title = "Статистика токенов";
+      const trigger = actions.getByRole("button", { name: title });
+      await expect(trigger).toBeVisible();
+      expectNoIntersection(
+        {
+          label: "workspace toolbar",
+          box: await visualBox(actions, "actions"),
+        },
+        {
+          label: "graph toolbar",
+          box: await visualBox(graphToolbar, "graph toolbar"),
+        },
+      );
+      await trigger.focus();
+      await trigger.press("Enter");
+      const dialog = page.getByRole("dialog", { name: title });
+      await expect(dialog).toBeVisible();
+      await expect(
+        dialog.locator(".token-usage, [role=status]").first(),
+      ).toBeVisible();
+      await page.keyboard.press("Tab");
+      await expect(
+        dialog.getByRole("button", { name: "Закрыть" }),
+      ).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(trigger).toBeFocused();
+    }
   });
 
   test("финальная визуальная приёмка: badges", async ({ page }) => {
@@ -3592,11 +3645,6 @@ test.describe("web-only fresh installation", () => {
       workspace.locator(".run-canvas-summary"),
       "run summary at 1440",
     );
-    const workspaceToolbarBox = await expectInsideViewport(
-      page,
-      workspace.locator(".run-workspace-toolbar"),
-      "run workspace toolbar at 1440",
-    );
     const graphToolbarBox = await expectInsideViewport(
       page,
       workspace.locator(".graph-toolbar"),
@@ -3614,7 +3662,7 @@ test.describe("web-only fresh installation", () => {
     );
     const overlays = [
       { label: "summary", box: summaryBox },
-      { label: "workspace toolbar", box: workspaceToolbarBox },
+      ...(await desktopRunActions(page, workspace)),
       { label: "graph toolbar", box: graphToolbarBox },
       { label: "legend", box: legendBox },
       { label: "minimap", box: minimapBox },

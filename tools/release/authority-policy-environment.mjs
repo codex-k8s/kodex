@@ -56,7 +56,9 @@ export function renderAuthorityPolicyEnvironment(sourceRaw, environment) {
     count++;
   }
   requireValue(count === 3, "AUTHORITY_POLICY_OIDC_COVERAGE_REJECTED");
-  const renderedRaw = `${JSON.stringify(source,null,2)}\n`;
+  // Зафиксированные байты действующих политик до 131 включительно участвуют в проверке происхождения.
+  // С 132 отступы вместе с реестром получателей превышают лимит одной ConfigMap.
+  const renderedRaw = `${JSON.stringify(source, null, source.policy_revision >= 132 ? 0 : 2)}\n`;
   requireValue(!/__KODEX_[A-Z_]+__/.test(renderedRaw), "AUTHORITY_POLICY_UNRESOLVED_TEMPLATE");
   return {raw:renderedRaw,sourceSHA256:digest(sourceRaw),renderedSHA256:digest(renderedRaw),oidcProducers:count};
 }

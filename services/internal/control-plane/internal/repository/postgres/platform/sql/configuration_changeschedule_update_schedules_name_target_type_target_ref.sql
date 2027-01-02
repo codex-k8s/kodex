@@ -1,6 +1,6 @@
 -- name: configuration_changeschedule_update_schedules_name_target_type_target_ref :one
 UPDATE control_plane.schedules s
-SET name = $4,
+SET draft = NULL, name = $4,
     target_type = $5,
     target_ref = $6,
     preset = $7,

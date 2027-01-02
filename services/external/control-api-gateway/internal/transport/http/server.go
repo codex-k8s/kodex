@@ -16,6 +16,7 @@ import (
 
 	emailbridgeapi "github.com/codex-k8s/kodex/libs/go/emailbridgeapi"
 	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
+	"github.com/codex-k8s/kodex/libs/go/sshcompose"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
@@ -36,14 +37,15 @@ const maximumJSONBody = 1 << 20
 // Server adapts generated HTTP operations to owner clients, secret brokers, optional speech/realtime and the browser boundary. Dependencies are attached during construction; fields are not synchronized for concurrent reconfiguration.
 // Server связывает generated HTTP-операции с клиентами владельца, secret brokers, необязательными speech/realtime и браузерной границей. Зависимости подключаются при сборке; конкурентная перенастройка полей не синхронизирована.
 type Server struct {
-	control      *controlplaneclient.Client
-	secrets      secretbrokerv1.SecretBrokerServiceClient
-	secretDrafts secretbrokerv1.SecretBrokerServiceClient
-	speech       speechToTextClient
-	boundary     *boundary.Boundary
-	logger       *slog.Logger
-	realtime     http.Handler
-	texts        *texti18n.Localizer
+	sshComposeAdmission sshcompose.Admission
+	control             *controlplaneclient.Client
+	secrets             secretbrokerv1.SecretBrokerServiceClient
+	secretDrafts        secretbrokerv1.SecretBrokerServiceClient
+	speech              speechToTextClient
+	boundary            *boundary.Boundary
+	logger              *slog.Logger
+	realtime            http.Handler
+	texts               *texti18n.Localizer
 }
 
 // New requires nonnil control client, boundary, logger and localizer and retains them without dialing upstream services or checking every client field; optional attachments remain unset.
@@ -53,6 +55,12 @@ func New(control *controlplaneclient.Client, security *boundary.Boundary, logger
 		return nil, errors.New("control API HTTP server configuration is invalid")
 	}
 	return &Server{control: control, boundary: security, logger: logger, texts: texts}, nil
+}
+
+// AttachSSHComposeAdmission pins grant-candidate validation before serving requests.
+// AttachSSHComposeAdmission задаёт проверку кандидатов на выдачу прав до запуска HTTP.
+func (server *Server) AttachSSHComposeAdmission(admission sshcompose.Admission) {
+	server.sshComposeAdmission = admission
 }
 
 // AttachSecretBroker sets the secret-operation client exactly once and rejects nil or replacement; callers must attach it before serving concurrent requests.
@@ -637,6 +645,24 @@ func normalizeProtoJSONShape(value map[string]any, descriptor protoreflect.Messa
 // requiredProtoScalarDefault supplies zero/empty defaults only for explicit message-and-field pairs required by the public contract. Other omitted scalars retain absence; financial optional fields deliberately remain omitted rather than inventing data.
 // requiredProtoScalarDefault задаёт нулевые и пустые defaults только для явных пар message/field публичного контракта. Остальные пропущенные scalar сохраняют отсутствие; необязательные финансовые поля намеренно не заполняются выдуманными данными.
 func requiredProtoScalarDefault(descriptor protoreflect.MessageDescriptor, field protoreflect.FieldDescriptor) (any, bool) {
+	switch descriptor.FullName() {
+	case "controlplane.v1.AutomationAction", "controlplane.v1.AutomationEvent", "controlplane.v1.AutomationAttempt":
+		switch field.JSONName() {
+		case "reason", "code":
+			return "", true
+		case "depth", "attempt", "httpStatus":
+			return float64(0), true
+		}
+	case "controlplane.v1.AutomationReceiver":
+		if field.JSONName() == "enabled" || field.JSONName() == "idempotent" {
+			return false, true
+		}
+	case "controlplane.v1.AutomationFile":
+		if field.JSONName() == "required" {
+			return false, true
+		}
+	}
+
 	if descriptor.FullName() == "controlplane.v1.WorkMessage" && field.JSONName() == "mine" {
 		return false, true
 	}
@@ -1418,6 +1444,10 @@ func requiresTerminalCursor(message proto.Message) bool {
 	switch message.(type) {
 	case *controlplanev1.ListIntegrationConnectionsResponse,
 		*controlplanev1.ListSchedulesResponse,
+		*controlplanev1.ListAutomationRulesResponse,
+		*controlplanev1.ListAutomationRevisionsResponse,
+		*controlplanev1.ListAutomationReceiversResponse,
+		*controlplanev1.ListAutomationEventsResponse,
 		*controlplanev1.ListAuditEventsResponse,
 		*controlplanev1.ListScheduleRevisionsResponse,
 		*controlplanev1.ListScheduleRunsResponse,

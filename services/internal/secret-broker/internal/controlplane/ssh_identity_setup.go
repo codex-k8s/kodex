@@ -118,13 +118,13 @@ func sshOwnerUploadMode(input cp.ManagedSSHIdentityUploadMode) (value.SSHIdentit
 	}
 }
 
-// CheckSSHIdentitySetupReadiness probes the same protected Resolve RPC with an unmatchable permit digest; only its authoritative NotFound proves method admission and owner SQL availability, never material custody or SSH reachability.
-// CheckSSHIdentitySetupReadiness проверяет тот же protected Resolve RPC с unmatchable permit digest; лишь authoritative NotFound доказывает method admission и owner SQL availability, не material custody либо SSH reachability.
+// CheckSSHIdentitySetupReadiness probes the same protected Resolve RPC with a valid digest and an unissued setup reference; only its authoritative NotFound proves method admission and owner SQL availability, never material custody or SSH reachability.
+// CheckSSHIdentitySetupReadiness проверяет тот же protected Resolve RPC с допустимым дайджестом и невыдаваемой ссылкой; лишь authoritative NotFound доказывает method admission и owner SQL availability, не material custody либо SSH reachability.
 func (owner *Owner) CheckSSHIdentitySetupReadiness(ctx context.Context) error {
 	if owner == nil || owner.client == nil || owner.client.SSHIdentities == nil || ctx == nil || ctx.Err() != nil {
 		return sshrepo.ErrIdentityUnavailable
 	}
-	_, err := owner.client.SSHIdentities.ResolveSSHIdentityUpload(ctx, &cp.ResolveSSHIdentityUploadRequest{SetupRef: "ssu_00000000000000000000000000000000", PermitSha256: "0000000000000000000000000000000000000000000000000000000000000000"})
+	_, err := owner.client.SSHIdentities.ResolveSSHIdentityUpload(ctx, &cp.ResolveSSHIdentityUploadRequest{SetupRef: managedssh.UploadProbeRef, PermitSha256: managedssh.UploadProbeDigest})
 	if ctx.Err() != nil || status.Code(err) != codes.NotFound {
 		return sshrepo.ErrIdentityUnavailable
 	}

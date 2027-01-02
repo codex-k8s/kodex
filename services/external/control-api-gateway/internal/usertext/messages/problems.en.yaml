@@ -226,10 +226,32 @@ RUNTIME_INTERRUPTED:
   other: Execution was interrupted. Check the results of prior actions before continuing.
 RUNTIME_UNAVAILABLE:
   other: The agent runtime is temporarily unavailable
+PROVIDER_AUTHENTICATION_REQUIRED:
+  other: Connect a model account to continue.
+PROVIDER_OVERLOADED:
+  other: The model is temporarily overloaded. Try again later.
+PROVIDER_POLICY_DENIED:
+  other: The provider policy rejected the request. Check the access settings.
+PROVIDER_RESULT_UNKNOWN:
+  other: A verified model response was not received. Start a new turn.
+PROVIDER_RESULT_UNVERIFIABLE:
+  other: The model response could not be verified. Start a new turn.
+PROVIDER_USAGE_LIMIT_EXCEEDED:
+  other: The model usage limit was reached. Check the account quota.
+RUNTIME_ARTIFACT_INVALID:
+  other: Could not validate or save workspace files
+RUNTIME_CONFIGURATION_STALE:
+  other: The run settings changed. Start a new turn.
+RUNTIME_RESULT_INVALID:
+  other: Could not verify the result. Check which actions have already completed before retrying.
+RUNTIME_WORKSPACE_INVALID:
+  other: Could not prepare or verify the workspace. Check which changes were saved before retrying.
 RUNTIME_WORKLOAD_EXITED:
   other: The worker exited with an error. Check which actions have already completed before retrying.
 RUNTIME_ENVIRONMENT_EVICTED:
   other: The execution environment was evicted. Check the cause before retrying.
+RUNTIME_TEMP_STORAGE_EXHAUSTED:
+  other: The executor reached its temporary storage limit. Check build and cache sizes before retrying.
 RUNTIME_MEMORY_EXHAUSTED:
   other: The executor ran out of memory. Check the environment memory limit and the node's available memory before retrying.
 RUNTIME_LIMIT_EXCEEDED:
@@ -638,6 +660,10 @@ INTEGRATION_ACTION_OUTCOME_UNKNOWN:
   other: Integration action outcome is unknown
 RUNTIME_INPUT_INVALID:
   other: Runtime input is invalid
+RUNTIME_MATERIALIZATION_FAILED:
+  other: The environment for this step could not be prepared. Check the run status and share the error details with an administrator.
+WORKFLOW_REJECTED:
+  other: The step result was rejected. See the workflow history for the decision and comments.
 WORKFLOW_STEPS_UNFULFILLED:
   other: Workflow did not execute every planned step
 INTEGRATION_INVOCATION_COMPLETED:
@@ -1082,6 +1108,10 @@ PERMISSION_PROMPT_FULL_VIEW_NAME:
   other: View full prompts
 PERMISSION_PROMPT_FULL_VIEW_DESCRIPTION:
   other: Read fully materialized prompts for assigned runs
+PERMISSION_RUN_RETRY_NAME:
+  other: Retry a coordinator turn
+PERMISSION_RUN_RETRY_DESCRIPTION:
+  other: Resume a failed workflow from the selected coordinator turn after reviewing prior actions.
 PERMISSION_RUN_CANCEL_NAME:
   other: Cancel runs
 PERMISSION_RUN_CANCEL_DESCRIPTION:

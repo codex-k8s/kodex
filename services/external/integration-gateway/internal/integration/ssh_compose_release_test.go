@@ -16,7 +16,7 @@ import (
 // TestSSHComposeReleaseRequiresCompletePinnedSource rejects partial trees and immutable-source substitution.
 // TestSSHComposeReleaseRequiresCompletePinnedSource отклоняет неполные деревья и подмену immutable source.
 func TestSSHComposeReleaseRequiresCompletePinnedSource(t *testing.T) {
-	for _, scenario := range []string{"valid", "template-141", "limit-256", "overflow-257", "truncated", "symlink", "omitted", "bytes", "bundle-digest", "mutable-image"} {
+	for _, scenario := range []string{"valid", "selected", "missing-pin", "service-changed", "missing-membership", "replaced", "renamed", "no-read", "template-141", "limit-256", "overflow-257", "truncated", "symlink", "omitted", "bytes", "bundle-digest", "mutable-image"} {
 		t.Run(scenario, func(t *testing.T) {
 			adapter := testAdapter(t)
 			credential := testCredential(t, adapter, "ssh-source-fixture-token")
@@ -48,18 +48,54 @@ func TestSSHComposeReleaseRequiresCompletePinnedSource(t *testing.T) {
 				t.Fatal(err)
 			}
 			snapshot := sshcompose.Snapshot{Target: sshcompose.Target{Ref: "target_fixture", ProjectRef: "project_fixture", Repository: bundle.Repository, Address: "192.0.2.10", Port: 22, User: "deployer", HostKey: "ssh-ed25519 " + base64.StdEncoding.EncodeToString(host), PublishedPort: 8080, RuntimeImage: image}, MergedSHA: bundle.MergedSHA, TreeSHA: bundle.TreeSHA, BundleSHA256: sshcompose.Digest(canonical), Source: &sshcompose.SourceBinding{CredentialRef: credential.Ref, CredentialRevision: credential.Revision, SecretRef: credential.SecretRef, SecretUID: credential.SecretUID, SecretResourceVersion: credential.SecretResourceVersion, CredentialSHA256: credential.ContentSHA256}}
+			definition := adapter.definitions["github"]
+			scoped := false
+			switch scenario {
+			case "selected", "missing-pin", "service-changed", "missing-membership", "replaced", "renamed", "no-read":
+				scoped = true
+				if scenario != "missing-pin" {
+					snapshot.Source.GitHub = &sshcompose.GitHubSelection{ConnectionVersion: 4, RepositoryID: 17, ServiceIdentity: "synthetic-service"}
+				}
+			default:
+				definition = invocationFixtureDefinition(t, definition, "github.repository.content.read")
+			}
+			snapshot.Source.DefinitionVersion, snapshot.Source.DefinitionDigest = definition.Metadata.Version, definition.Digest
 			if scenario == "bundle-digest" {
 				snapshot.BundleSHA256 = strings.Repeat("c", 64)
 			}
 			if scenario == "mutable-image" {
 				snapshot.Target.RuntimeImage = "python:latest"
 			}
+			var paths []string
 			client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 				if request.Method != http.MethodGet || request.URL.Host != "api.github.com" || request.Header.Get("Authorization") != "Bearer ssh-source-fixture-token" {
 					t.Fatal("source authority or destination changed")
 				}
 				var value any
+				paths = append(paths, request.URL.Path)
+				repo := map[string]any{"id": 17, "name": "project", "full_name": "example/project", "owner": map[string]any{"id": 9, "login": "example", "type": "Organization"}, "permissions": map[string]bool{"pull": true}}
 				switch request.URL.Path {
+				case "/user":
+					login := "synthetic-service"
+					if scenario == "service-changed" {
+						login = "other"
+					}
+					value = map[string]any{"id": 7, "login": login}
+				case "/user/repos":
+					value = []any{repo}
+					if scenario == "missing-membership" {
+						value = []any{}
+					}
+				case "/repos/example/project":
+					switch scenario {
+					case "replaced":
+						repo["id"] = 18
+					case "renamed":
+						repo["name"], repo["full_name"] = "other", "example/other"
+					case "no-read":
+						repo["permissions"] = map[string]bool{"pull": false}
+					}
+					value = repo
 				case "/repos/example/project/git/commits/" + bundle.MergedSHA:
 					value = map[string]any{"sha": bundle.MergedSHA, "tree": map[string]string{"sha": bundle.TreeSHA}}
 				case "/repos/example/project/git/trees/" + bundle.TreeSHA:
@@ -97,8 +133,17 @@ func TestSSHComposeReleaseRequiresCompletePinnedSource(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(raw))}, nil
 			})}
 			adapter.githubHTTPClient = client
-			_, err = adapter.ReadSSHComposeRelease(t.Context(), snapshot)
-			if (err == nil) != (scenario == "valid" || scenario == "template-141" || scenario == "limit-256") {
+			_, err = adapter.ReadSSHComposeRelease(t.Context(), snapshot, sshcompose.Admission{})
+			if scoped {
+				if scenario == "selected" {
+					if len(paths) < 4 || strings.Join(paths[:3], ",") != "/user,/user/repos,/repos/example/project" || !strings.Contains(paths[3], "/git/commits/") {
+						t.Fatal("missing service repository verification before source read")
+					}
+				} else if strings.Contains(strings.Join(paths, ","), "/git/") || scenario == "missing-pin" && len(paths) != 0 {
+					t.Fatal("unexpected access without exact source permission")
+				}
+			}
+			if (err == nil) != (scenario == "selected" || scenario == "valid" || scenario == "template-141" || scenario == "limit-256") {
 				t.Fatalf("release admission mismatch: %v", err)
 			}
 		})

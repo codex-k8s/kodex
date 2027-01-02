@@ -1,4 +1,5 @@
-import { effectScope, type EffectScope } from "vue";
+import { effectScope, ref, nextTick, type EffectScope } from "vue";
+import { usePersonalConnectionDisplay } from "./personal-connection-display";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetOwnerRequests } from "@/shared/api/owner-lifetime";
 import type {
@@ -58,6 +59,7 @@ function fixture(entries: PersonalIntegrationConnection[] = [connection]) {
     savePersonalConnection: vi
       .fn<PersonalConnectionsAPI["savePersonalConnection"]>()
       .mockResolvedValue(credential),
+    readPersonalCheck: vi.fn<PersonalConnectionsAPI["readPersonalCheck"]>(),
     testPersonalConnection: vi
       .fn<PersonalConnectionsAPI["testPersonalConnection"]>()
       .mockResolvedValue({ ...credential, version: 4, state: "CHECKING" }),
@@ -82,6 +84,106 @@ afterEach(() => {
 });
 
 describe("личные подключения: жизненный цикл UI", () => {
+  it("связывает неподтверждённый результат только с проверенной версией и снимает при повторе", async () => {
+    const { model, port } = fixture([{ ...connection, credential }]);
+    await model.load();
+    expect(model.unconfirmedChecks.value.size).toBe(0);
+    await model.execute(connection.connectionRef, "TEST");
+    const result = { ...credential, version: 5 };
+    port.readPersonalCheck.mockResolvedValueOnce(result);
+    await model.refreshCheck(connection.connectionRef);
+    expect([...model.unconfirmedChecks.value]).toEqual([
+      connection.connectionRef,
+    ]);
+    expect(model.success.value).toBeUndefined();
+    port.loadPersonalConnections.mockResolvedValueOnce({
+      items: [{ ...connection, credential: result }],
+      nextPageToken: "",
+    });
+    await model.load();
+    expect(model.unconfirmedChecks.value.size).toBe(1);
+    expect(port.testPersonalConnection).toHaveBeenCalledOnce();
+    port.testPersonalConnection.mockResolvedValueOnce({
+      ...result,
+      version: 6,
+      state: "CHECKING",
+    });
+    await model.execute(connection.connectionRef, "TEST");
+    expect(model.unconfirmedChecks.value.size).toBe(0);
+    port.readPersonalCheck.mockResolvedValueOnce({
+      ...result,
+      version: 7,
+      state: "INVALID",
+    });
+    await model.refreshCheck(connection.connectionRef);
+    expect(model.unconfirmedChecks.value.size).toBe(0);
+  });
+
+  it.each([
+    { bindingGeneration: 3 },
+    { bindingRef: "ipc_other_01" },
+    { connectionVersion: 8 },
+    { version: 6 },
+  ])(
+    "не переносит неудачу на другую привязку или версию %o",
+    async (change) => {
+      const { model, port } = fixture([{ ...connection, credential }]);
+      await model.load();
+      await model.execute(connection.connectionRef, "TEST");
+      port.loadPersonalConnections.mockResolvedValueOnce({
+        items: [
+          {
+            ...connection,
+            credential: { ...credential, version: 5, ...change },
+          },
+        ],
+        nextPageToken: "",
+      });
+      await model.load();
+      expect(model.unconfirmedChecks.value.size).toBe(0);
+    },
+  );
+
+  it("обновляет одну проверку, сохраняя загруженные страницы без повтора записи", async () => {
+    const second = { ...connection, connectionRef: "int_second01" };
+    const { model, port } = fixture([second, { ...connection, credential }]);
+    await model.load();
+    await model.execute(connection.connectionRef, "TEST");
+    const ready = {
+      ...credential,
+      state: "READY",
+      version: 5,
+      verifiedCapabilityKeys: ["gitlab.project.list"],
+    } as const;
+    port.readPersonalCheck.mockResolvedValueOnce({
+      ...ready,
+      verifiedCapabilityKeys: [...ready.verifiedCapabilityKeys],
+    });
+    await model.refreshCheck(connection.connectionRef);
+    await model.refreshCheck(connection.connectionRef);
+    expect(port.testPersonalConnection).toHaveBeenCalledOnce();
+    expect(port.readPersonalCheck).toHaveBeenCalledOnce();
+    expect(port.loadPersonalConnections).toHaveBeenCalledOnce();
+    expect(model.items.value).toEqual([
+      second,
+      { ...connection, credential: ready },
+    ]);
+    expect(model.success.value).toBeUndefined();
+  });
+
+  it("не возвращает личное подключение в интерфейс при смене пользователя во время проверки", async () => {
+    const { model, port } = fixture([
+      { ...connection, credential: { ...credential, state: "CHECKING" } },
+    ]);
+    await model.load();
+    port.readPersonalCheck.mockResolvedValueOnce(credential);
+    const pending = model.refreshCheck(connection.connectionRef);
+    resetOwnerRequests();
+    await pending;
+    expect(model.items.value).toHaveLength(0);
+    expect(port.readPersonalCheck.mock.calls[0]?.[2].aborted).toBe(true);
+  });
+
   it("сохраняет UNKNOWN у старого receipt и требует readback до следующего setup/test", async () => {
     const retained = { ...credential, version: 4 };
     delete retained.credentialDelivery;
@@ -297,5 +399,101 @@ describe("личные подключения: жизненный цикл UI", 
     await model.load();
     expect(model.problem.value).toBeDefined();
     expect(model.items.value).toHaveLength(1);
+  });
+});
+
+describe("Личные подключения и срок подтверждения", () => {
+  it("пересчитывает ближайший срок, сохраняет источник и освобождает таймер при закрытии", async () => {
+    vi.useFakeTimers();
+    const scope = effectScope();
+    try {
+      const delivery = {
+        kind: "BROKER_IDENTITY",
+        brokerPurpose: "SSH_TARGET",
+      } as const;
+      const ready = { ...credential, state: "READY" as const };
+      const list = ref<PersonalIntegrationConnection[]>([
+        {
+          ...connection,
+          credential: {
+            ...ready,
+            verifiedCapabilityKeys: ["gitlab.identity.read"],
+            expiresAt: new Date(Date.now() + 1000).toISOString(),
+          },
+        },
+        {
+          ...connection,
+          definitionKey: "ssh-managed",
+          credentialDelivery: delivery,
+          credential: {
+            ...ready,
+            credentialDelivery: delivery,
+            verifiedCapabilityKeys: ["ssh.target.inspect"],
+            expiresAt: new Date(Date.now() + 2000).toISOString(),
+          },
+        },
+      ]);
+      const view = required(
+        scope.run(() => usePersonalConnectionDisplay(() => list.value)),
+      );
+      expect(vi.getTimerCount()).toBe(1);
+      vi.advanceTimersByTime(1000);
+      expect(view.value.map((item) => item.credential?.state)).toEqual([
+        "EXPIRED",
+        "READY",
+      ]);
+      expect(personalConnectionAllows(required(view.value[0]), "TEST")).toBe(
+        false,
+      );
+      expect(list.value[0]?.credential?.verifiedCapabilityKeys).toEqual([
+        "gitlab.identity.read",
+      ]);
+      expect(vi.getTimerCount()).toBe(1);
+      vi.advanceTimersByTime(1000);
+      expect(view.value[1]?.credential?.state).toBe("CHECK_REQUIRED");
+      expect(vi.getTimerCount()).toBe(0);
+      const refreshed = required(list.value[1]?.credential);
+      refreshed.expiresAt = new Date(Date.now() + 300000).toISOString();
+      await nextTick();
+      expect(view.value[1]?.credential?.state).toBe("READY");
+      expect(vi.getTimerCount()).toBe(1);
+      scope.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      scope.stop();
+      vi.useRealTimers();
+    }
+  });
+  it("проверяет повторно истекшее подтверждение SSH только при согласованном способе доставки", () => {
+    const delivery = {
+      kind: "BROKER_IDENTITY",
+      brokerPurpose: "SSH_TARGET",
+    } as const;
+    const expired = {
+      ...connection,
+      definitionKey: "ssh-execute",
+      credentialDelivery: delivery,
+      credential: {
+        ...credential,
+        credentialDelivery: delivery,
+        state: "EXPIRED" as const,
+      },
+    };
+    expect(personalConnectionAllows(expired, "TEST")).toBe(true);
+    expect(
+      personalConnectionAllows(
+        { ...expired, credentialDelivery: { kind: "TOKEN" } },
+        "TEST",
+      ),
+    ).toBe(false);
+    expect(
+      personalConnectionAllows({ ...expired, enabled: false }, "TEST"),
+    ).toBe(false);
+    expect(
+      personalConnectionAllows(
+        { ...expired, credential: { ...expired.credential, state: "REVOKED" } },
+        "TEST",
+      ),
+    ).toBe(false);
   });
 });

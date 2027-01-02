@@ -30,6 +30,7 @@ import {
   loadExactIntegrationDefinition,
   loadShippedIntegrationDefinitions,
 } from "@/features/integrations/definition-lookup";
+import { useConnectionDefinitions } from "@/features/integrations/connection-definitions";
 import IntegrationCatalogPanel from "@/features/integrations/ui/IntegrationCatalogPanel.vue";
 import SearchServicesDialog from "@/features/integrations/ui/SearchServicesDialog.vue";
 import { useIntegrationPackageDescriptions } from "@/features/integrations/ui/package-description";
@@ -67,6 +68,7 @@ import { usePersonalConnections } from "@/features/integrations/personal-connect
 import { usePersonalEmailConnections } from "@/features/integrations/personal-email-connections";
 import IntegrationConnectionsPanel from "@/features/integrations/ui/IntegrationConnectionsPanel.vue";
 import IntegrationGrantsPanel from "@/features/integrations/ui/IntegrationGrantsPanel.vue";
+import { useGrantConnection } from "@/features/integrations/grant-connection";
 import type { IntegrationGrantSelection } from "@/features/integrations/grant-candidates";
 import IntegrationSectionTabs from "@/features/integrations/ui/IntegrationSectionTabs.vue";
 import IntegrationKubernetesOperations from "@/features/integrations/ui/IntegrationKubernetesOperations.vue";
@@ -180,6 +182,28 @@ const connectionsUnavailable = computed(
     !platform.realtimeAvailableKinds.includes("INTEGRATION_CONNECTION") &&
     !platform.realtimeAvailableKinds.includes("INTEGRATION_GRANT"),
 );
+
+// Выдача поиска и последующие страницы могут не входить в первый снимок.
+// Сохраняем подтверждённую версию уже видимой строки, не расширяя состав каталога.
+function acceptConnectionReadback(receipt: IntegrationConnection): void {
+  if (
+    !connectionActive ||
+    connectionOwner.aborted ||
+    connectionsUnavailable.value
+  )
+    return;
+  const index = connectionEntries.value.findIndex(
+    (entry) => entry.ref === receipt.ref,
+  );
+  const current = connectionEntries.value[index];
+  if (
+    !current ||
+    current.version > receipt.version ||
+    (platform.connections[receipt.ref]?.version ?? 0) > receipt.version
+  )
+    return;
+  connectionEntries.value[index] = receipt;
+}
 
 function applyConnectionSnapshot(): boolean {
   if (connectionSearch.value.trim()) return false;
@@ -722,9 +746,32 @@ const returnedInvocationRef = computed(() =>
 );
 const detailsProblem = ref<AppProblem>();
 const detailsLoading = ref(false);
+const {
+  definitions: connectionDefinitions,
+  problem: connectionDefinitionProblem,
+  retry: retryConnectionDefinitions,
+} = useConnectionDefinitions(
+  () => platform.definitions,
+  () => {
+    if (
+      connectionsUnavailable.value ||
+      !platform.integrationDefinitionNextPageToken
+    )
+      return [];
+    const keys = [
+      ...connectionEntries.value.map((item) => item.definitionKey),
+      ...personal.items.value.map((item) => item.definitionKey),
+    ];
+    if (detailsConnection.value)
+      keys.push(detailsConnection.value.definitionKey);
+    return keys;
+  },
+  () => platform.integrationRealtimeRevision,
+  connectionOwner,
+);
 const detailsDefinition = computed(() =>
   detailsConnection.value
-    ? platform.definitions[detailsConnection.value.definitionKey]
+    ? connectionDefinitions.value[detailsConnection.value.definitionKey]
     : undefined,
 );
 const detailsGitHubScoped = computed(() => {
@@ -843,6 +890,7 @@ function applyConnectionDetails(snapshot: IntegrationConnection): void {
     snapshot.version < (platform.connections[snapshot.ref]?.version ?? 0)
   )
     return;
+  acceptConnectionReadback(snapshot);
   detailsConnection.value = snapshot;
   platform.connections[snapshot.ref] = snapshot;
 }
@@ -905,13 +953,20 @@ watch(
     pendingTest.value ? platform.connections[pendingTest.value.ref] : undefined,
   refreshTestFeedback,
 );
-const grantConnectionRef = ref("");
-const grantFilterLoading = ref(false);
-const grantFilterProblem = ref<AppProblem>();
-let grantFilterGeneration = 0;
-const wizardConnectionRef = ref("");
-const wizardConnectionLoading = ref(false);
-const wizardConnectionProblem = ref<AppProblem>();
+const grantFilter = useGrantConnection(platform, connectionsUnavailable);
+const wizard = useGrantConnection(platform, connectionsUnavailable);
+const {
+  key: grantConnectionRef,
+  loading: grantFilterLoading,
+  problem: grantFilterProblem,
+  selected: grantFilterConnection,
+} = grantFilter;
+const {
+  key: wizardConnectionRef,
+  loading: wizardConnectionLoading,
+  problem: wizardConnectionProblem,
+  selected: grantConnection,
+} = wizard;
 const grantWizardOpen = ref(false);
 const formSubmitted = ref(false);
 const configurationMode = ref<"FORM" | "YAML">("FORM");
@@ -1050,11 +1105,6 @@ const visibleGrants = computed(() =>
       : []
     : allGrants.value,
 );
-const grantFilterConnection = computed(
-  () =>
-    platform.connections[grantConnectionRef.value] ??
-    connections.value.find((item) => item.ref === grantConnectionRef.value),
-);
 const selectedDefinition = computed(
   () =>
     (assistantCredentialDefinition.value?.key === form.definitionKey
@@ -1066,7 +1116,7 @@ const selectedDefinition = computed(
     visibleCatalogDefinitions.value.find(
       (item) => item.key === form.definitionKey,
     ) ??
-    platform.definitions[form.definitionKey],
+    connectionDefinitions.value[form.definitionKey],
 );
 const configurationDefinition = computed(() => {
   const definition = selectedDefinition.value;
@@ -1231,14 +1281,6 @@ const credentialProblemKey = computed(() => {
       return "integrations.credentialErrors.default";
   }
 });
-const grantConnection = computed(() =>
-  wizardConnectionRef.value &&
-  !wizardConnectionLoading.value &&
-  !wizardConnectionProblem.value
-    ? platform.connections[wizardConnectionRef.value]
-    : undefined,
-);
-
 function selectSection(section: IntegrationsSection): void {
   activeSection.value = section;
   void router.replace({
@@ -1418,8 +1460,13 @@ async function openEdit(connection: IntegrationConnection): Promise<void> {
   operationSuccess.value = "";
   try {
     const current = await platform.readConnection(connection.ref);
-    const definition = platform.definitions[current.definitionKey];
-    if (!definition || !canEditIntegrationConnection(current)) return;
+    if (
+      current.ref !== connection.ref ||
+      !canEditIntegrationConnection(current)
+    )
+      return;
+    const definition = connectionDefinitions.value[current.definitionKey];
+    if (!definition) throw invalidIntegrationPage();
     dialogMode.value = "EDIT";
     editingConnection.value = current;
     credentialConnection.value = undefined;
@@ -1459,7 +1506,7 @@ async function openCredential(
   definitionOverride?: IntegrationDefinition,
 ): Promise<void> {
   const definition =
-    definitionOverride ?? platform.definitions[connection.definitionKey];
+    definitionOverride ?? connectionDefinitions.value[connection.definitionKey];
   if (
     !canConfigureCredential(definition, connection) &&
     !(definition?.available === true && sharedSSHSetupContext(connection))
@@ -1608,6 +1655,7 @@ async function submit(): Promise<void> {
         name: form.name,
         publicConfiguration,
       });
+      acceptConnectionReadback(updated);
       selectSection("CONNECTIONS");
       operationSuccess.value = t("integrationsRedesign.connectionUpdated", {
         name: updated.name,
@@ -1718,6 +1766,7 @@ async function confirmDelete(): Promise<void> {
   problem.value = undefined;
   try {
     const deleted = await platform.deleteConnection(current);
+    acceptConnectionReadback(deleted);
     operationSuccess.value = t("integrationsRedesign.connectionDeleted", {
       name: deleted.name,
     });
@@ -1790,6 +1839,7 @@ async function command(
   pendingTest.value = undefined;
   try {
     const updated = await platform.changeConnection(connection, action);
+    acceptConnectionReadback(updated);
     if (detailsConnection.value?.ref === updated.ref)
       detailsConnection.value = updated;
     if (action === "TEST" && updated.state === "TESTING")
@@ -1815,28 +1865,12 @@ async function command(
   }
 }
 
-let grantSelectionGeneration = 0;
 async function selectGrantConnection(connectionRef: string): Promise<void> {
-  const generation = ++grantSelectionGeneration;
-  wizardConnectionRef.value = connectionRef;
-  wizardConnectionLoading.value = !!connectionRef;
-  wizardConnectionProblem.value = undefined;
   grant.capabilityKey = "";
   grant.projectRef = "";
   grant.targetKind = "AGENT";
   grant.targetRef = "";
-  if (!connectionRef) return;
-  try {
-    const connection = await platform.readConnection(connectionRef);
-    if (connection.ref !== connectionRef)
-      throw new Error("Integration connection readback reference mismatch");
-  } catch (error) {
-    if (generation === grantSelectionGeneration)
-      wizardConnectionProblem.value = asProblem(error);
-  } finally {
-    if (generation === grantSelectionGeneration)
-      wizardConnectionLoading.value = false;
-  }
+  await wizard.select(connectionRef);
 }
 
 function openGrants(connection: IntegrationConnection): void {
@@ -1880,20 +1914,8 @@ async function loadGrantFilterConnections(
 }
 
 async function selectGrantFilter(connectionRef: string): Promise<void> {
-  const generation = ++grantFilterGeneration;
-  grantConnectionRef.value = connectionRef;
-  grantFilterProblem.value = undefined;
-  grantFilterLoading.value = !!connectionRef;
-  if (!connectionRef) return;
-  connectionSearch.value = "";
-  try {
-    await platform.readConnection(connectionRef);
-  } catch (error) {
-    if (generation === grantFilterGeneration)
-      grantFilterProblem.value = asProblem(error);
-  } finally {
-    if (generation === grantFilterGeneration) grantFilterLoading.value = false;
-  }
+  if (connectionRef) connectionSearch.value = "";
+  await grantFilter.select(connectionRef);
 }
 
 function searchGrantList(query: string): void {
@@ -1907,6 +1929,8 @@ async function saveGrant(
 ): Promise<IntegrationConnection> {
   if (
     !grantWizardOpen.value ||
+    wizardConnectionLoading.value ||
+    !grantConnection.value?.nextActions.includes("MANAGE_GRANTS") ||
     selection.connectionRef !== wizardConnectionRef.value ||
     selection.projectRef !== grant.projectRef ||
     selection.recipientKind !== grant.targetKind
@@ -1950,8 +1974,15 @@ async function saveGrant(
     throw new Error(
       "Integration grant receipt does not match the reviewed connection",
     );
+  acceptConnectionReadback(receipt);
+  wizard.accept(receipt);
+  grantFilter.accept(receipt);
   const cached = platform.connections[receipt.ref];
-  if (!cached || cached.version <= receipt.version) {
+  if (
+    cached
+      ? cached.version <= receipt.version
+      : !platform.integrationConnectionNextPageToken
+  ) {
     platform.connections[receipt.ref] = receipt;
     if (
       !connectionSearch.value.trim() &&
@@ -1996,7 +2027,7 @@ async function revokeGrant(item: IntegrationGrantPresentation): Promise<void> {
   busy.value = true;
   problem.value = undefined;
   try {
-    await platform.changeConnectionGrant(item.connection, {
+    const fresh = await platform.changeConnectionGrant(item.connection, {
       capabilityKey: item.capabilityKey,
       approvalPolicy: item.grant.approvalPolicy,
       ...(item.grant.agentRef
@@ -2010,6 +2041,9 @@ async function revokeGrant(item: IntegrationGrantPresentation): Promise<void> {
           }
         : {}),
     });
+    acceptConnectionReadback(fresh);
+    wizard.accept(fresh);
+    grantFilter.accept(fresh);
   } catch (error) {
     problem.value = asProblem(error);
   } finally {
@@ -2073,7 +2107,6 @@ onBeforeUnmount(() => {
   if (connectionTimer) clearTimeout(connectionTimer);
   catalogController?.abort();
   catalogGeneration += 1;
-  grantSelectionGeneration += 1;
   if (catalogTimer) clearTimeout(catalogTimer);
   credentialValue.value = "";
   editingConnection.value = undefined;
@@ -2151,6 +2184,13 @@ onBeforeUnmount(() => {
             :problem="grantFilterProblem"
             :on-retry="() => selectGrantFilter(grantConnectionRef)"
           />
+          <ProblemNotice
+            v-if="
+              activeSection === 'CONNECTIONS' && connectionDefinitionProblem
+            "
+            :problem="connectionDefinitionProblem"
+            :on-retry="retryConnectionDefinitions"
+          />
           <IntegrationKubernetesOperations
             v-if="activeSection === 'CONNECTIONS' && kubernetesOperation"
             :key="JSON.stringify(kubernetesOperation)"
@@ -2159,7 +2199,7 @@ onBeforeUnmount(() => {
           <PersonalConnectionsPanel
             v-if="activeSection === 'CONNECTIONS' && githubPersonalSetupRef"
             :key="githubPersonalSetupRef"
-            :definitions="platform.definitions"
+            :definitions="connectionDefinitions"
             :setup-connection-ref="githubPersonalSetupRef"
           />
           <div
@@ -2185,7 +2225,7 @@ onBeforeUnmount(() => {
             />
             <IntegrationConnectionsPanel
               :connections="connections"
-              :definitions="platform.definitions"
+              :definitions="connectionDefinitions"
               :core-ready="platform.integrationCoreReady === true"
               :busy-ref="commandRef"
               :busy-action="commandAction"
@@ -2303,7 +2343,7 @@ onBeforeUnmount(() => {
             :wizard-open="grantWizardOpen"
             :connection-loading="wizardConnectionLoading"
             :connection-problem="wizardConnectionProblem"
-            :read-connection="platform.readConnection"
+            :read-connection="(ref) => platform.readConnection(ref, false)"
             :write-grant="saveGrant"
             :project-name="grantProjectName"
             :selected-connection="grantConnection"
@@ -2347,7 +2387,7 @@ onBeforeUnmount(() => {
         @close="closePersonalSettings"
       >
         <PersonalConnectionsPanel
-          :definitions="platform.definitions"
+          :definitions="connectionDefinitions"
           :embedded-model="personal"
           :focused-connection-ref="focusedPersonal.connectionRef"
         />

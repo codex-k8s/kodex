@@ -384,6 +384,9 @@ func exposesActorActions(workload string) bool {
 // существующей транзакции, сохраняя nominal payload checks и отклоняя неизвестные kinds как
 // Invalid; не создаёт generic lifecycle mutation либо commit.
 func (repository *Repository) applyCommand(ctx context.Context, tx pgx.Tx, scope scope, input command.Command) (commandOutcome, error) {
+	if a, ok := input.Payload.(command.AutomationInput); ok {
+		return repository.changeAutomation(ctx, tx, scope, input, a)
+	}
 	if input.Kind == command.RequestInstallationAvailability {
 		return repository.requestInstallationAvailability(ctx, tx, scope, input)
 	}
@@ -508,6 +511,8 @@ func (repository *Repository) applyCommand(ctx context.Context, tx pgx.Tx, scope
 		return repository.launchRun(ctx, tx, scope, input)
 	case command.AddSessionTurn:
 		return repository.addSessionTurn(ctx, tx, scope, input)
+	case command.RetryRunNode:
+		return repository.retryRunNode(ctx, tx, scope, input)
 	case command.CancelRun, command.RetryRun:
 		return repository.changeRun(ctx, tx, scope, input)
 	case command.ResolveOwnerGate:
@@ -519,7 +524,8 @@ func (repository *Repository) applyCommand(ctx context.Context, tx pgx.Tx, scope
 	case command.CreateAttachmentSetDraft, command.AddAttachmentSetItems,
 		command.RemoveAttachmentSetItems, command.FinalizeAttachmentSet:
 		return repository.changeAttachmentSet(ctx, tx, scope, input)
-	case command.CreateSchedule, command.UpdateSchedule, command.SetScheduleEnabled, command.ArchiveSchedule, command.DeleteSchedule:
+	case command.CreateSchedule, command.UpdateSchedule, command.SaveScheduleDraft, command.PublishScheduleDraft, command.RestoreSchedule,
+		command.SetScheduleEnabled, command.ArchiveSchedule, command.DeleteSchedule:
 		return repository.changeSchedule(ctx, tx, scope, input)
 	case command.SubmitProviderRouteRegistration, command.CancelProviderRouteRegistration, command.ApproveProviderRouteRegistration, command.DeclineProviderRouteRegistration:
 		return repository.changeProviderRouteRegistration(ctx, tx, scope, input)
@@ -1569,25 +1575,8 @@ func (repository *Repository) changeWorkflow(ctx context.Context, tx pgx.Tx, sco
 		if json.Unmarshal(raw, &draft) != nil || !validWorkflowVersion(draft) {
 			return commandOutcome{}, errs.ErrInvalid
 		}
-		var coordinatorEligible bool
-		coordinatorCapabilities := []string{}
-		if workflowRequiresDelegation(draft) {
-			coordinatorCapabilities = []string{"platform.run.delegate"}
-		}
-		if err := tx.QueryRow(ctx, queryCommandsChangeworkflowValidateAgentCapabilities, scope.organizationID, projectID, draft.CoordinatorAgentRef, coordinatorCapabilities).Scan(&coordinatorEligible); err != nil {
-			return commandOutcome{}, errs.ErrUnavailable
-		}
-		if !coordinatorEligible {
-			return commandOutcome{}, errs.ErrInvalid
-		}
-		for _, step := range draft.Steps {
-			var eligible bool
-			if err := tx.QueryRow(ctx, queryCommandsChangeworkflowValidateAgentCapabilities, scope.organizationID, projectID, step.AgentRef, step.RequiredCapabilityKeys).Scan(&eligible); err != nil {
-				return commandOutcome{}, errs.ErrUnavailable
-			}
-			if !eligible {
-				return commandOutcome{}, errs.ErrInvalid
-			}
+		if err := repository.checkWorkflowParticipants(ctx, tx, scope.organizationID, projectID, draft); err != nil {
+			return commandOutcome{}, err
 		}
 		_, err := tx.Exec(ctx, queryCommandsChangeworkflowMarkWorkflowValid, workflowID)
 		if err != nil {
@@ -1605,6 +1594,9 @@ func (repository *Repository) changeWorkflow(ctx context.Context, tx pgx.Tx, sco
 		var draft entity.WorkflowVersion
 		if json.Unmarshal(raw, &draft) != nil || !validWorkflowVersion(draft) {
 			return commandOutcome{}, errs.ErrConflict
+		}
+		if err := repository.checkWorkflowParticipants(ctx, tx, scope.organizationID, projectID, draft); err != nil {
+			return commandOutcome{}, err
 		}
 		digest := sha256.Sum256(raw)
 		versionRef, _ := newRef("wfv")
@@ -1630,12 +1622,68 @@ func (repository *Repository) changeWorkflow(ctx context.Context, tx pgx.Tx, sco
 	return commandOutcome{result: command.Result{Workflow: &workflow}, projectID: projectID, projectRef: projectRef, resourceKind: "WORKFLOW", resourceRef: payload.Ref, summary: "i18n:WORKFLOW_UPDATED", platformEvent: "WORKFLOW_CHANGED"}, nil
 }
 
+// checkWorkflowParticipants rechecks the published capability selection against current agents at
+// validation and publication. Producing a file requires explicit opt-in on the step and its agent.
+// Reading earlier versions and saving unfinished drafts do not invoke this check.
+// checkWorkflowParticipants сверяет выбранные возможности с действующими правами сотрудников при
+// проверке и публикации. Для выдачи файла нужны явные разрешения этапа и его исполнителя.
+// Чтение прежних версий и сохранение незавершённых черновиков эту проверку не вызывают.
+func (repository *Repository) checkWorkflowParticipants(ctx context.Context, tx pgx.Tx, organizationID, projectID string, draft entity.WorkflowVersion) error {
+	if !workflowservice.ValidUpstreamReviewSubjects(draft) {
+		return errs.ErrInvalid
+	}
+	check := func(agentRef string, capabilities []string) error {
+		eligible, err := repository.agentsHaveCapabilities(ctx, tx, organizationID, projectID, []string{agentRef}, capabilities)
+		if err != nil {
+			return errs.ErrUnavailable
+		}
+		if !eligible {
+			return errs.ErrInvalid
+		}
+		return nil
+	}
+	var coordinatorCapabilities []string
+	if workflowRequiresDelegation(draft) {
+		coordinatorCapabilities = []string{"platform.run.delegate"}
+	}
+	if err := check(draft.CoordinatorAgentRef, coordinatorCapabilities); err != nil {
+		return err
+	}
+	for _, step := range draft.Steps {
+		if draft.ExecutionMode == workflowservice.ServerDAGV1 && !contains(step.RequiredCapabilityKeys, runtimecontract.ArtifactCapability) {
+			for _, requirement := range step.ResultRequirements {
+				if requirement.Kind == "ARTIFACT" {
+					return errs.ErrInvalid
+				}
+			}
+		}
+		if err := check(step.AgentRef, step.RequiredCapabilityKeys); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // validWorkflowVersion accepts only versions whose closed structural/executable invariant checker
 // returns no error code; it does not query agent eligibility.
 // validWorkflowVersion принимает лишь versions без кода ошибки закрытой structural/executable
 // invariant проверки; agent eligibility не запрашивает.
 func validWorkflowVersion(version entity.WorkflowVersion) bool {
 	return workflowVersionInvalidField(version) == ""
+}
+
+// workflowLaunchInvalidField rejects unusable published graphs before a new root is created.
+// Historical reads and already pinned executions retain their original semantics.
+// workflowLaunchInvalidField исключает непригодные опубликованные схемы до создания нового корня.
+// Это не меняет чтение истории и исполнение ранее закреплённых версий.
+func workflowLaunchInvalidField(version entity.WorkflowVersion) string {
+	if field := workflowVersionInvalidField(version); field != "" {
+		return field
+	}
+	if !workflowservice.ValidUpstreamReviewSubjects(version) {
+		return workflowInvalidInvariants
+	}
+	return ""
 }
 
 const (
@@ -2082,7 +2130,7 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		if payload.ExpectedWorkflowRevisionRef != "" && payload.ExpectedWorkflowRevisionRef != workflowVersionRef {
 			return commandOutcome{}, errs.ErrVersionMismatch
 		}
-		if json.Unmarshal(workflowSpec, &workflowVersion) != nil || !validWorkflowVersion(workflowVersion) || workflowVersion.CoordinatorAgentRef != coordinatorRef {
+		if json.Unmarshal(workflowSpec, &workflowVersion) != nil || workflowLaunchInvalidField(workflowVersion) != "" || workflowVersion.CoordinatorAgentRef != coordinatorRef {
 			return commandOutcome{}, errs.ErrConflict
 		}
 		if coordinatorConversation && workflowVersion.ExecutionMode != "" && workflowVersion.ExecutionMode != "MANAGER_DRIVEN" {
@@ -3259,11 +3307,13 @@ func (repository *Repository) changeRun(ctx context.Context, tx pgx.Tx, scope sc
 			}
 		}
 		for _, effect := range cancelledEffects {
-			summary := "i18n:RUN_CANCELLED"
 			if effect.state == "UNKNOWN_OUTCOME" {
-				summary = integrationActionOutcomeMessage(effect.state)
+				if _, err := repository.emitIntegrationActionEvent(ctx, tx, scope, projectID, rootRunID, effect.invocationRef, effect.nodeRef, effect.state); err != nil {
+					return commandOutcome{}, err
+				}
+				continue
 			}
-			if _, err := repository.emitRunEvent(ctx, tx, scope, projectID, rootRunID, effect.invocationRef, "TURN_PROGRESS", effect.nodeRef, "", "", "", summary, "CANCELLED", "CANCELLED"); err != nil {
+			if _, err := repository.emitRunEvent(ctx, tx, scope, projectID, rootRunID, effect.invocationRef, "TURN_PROGRESS", effect.nodeRef, "", "", "", "i18n:RUN_CANCELLED", "CANCELLED", "CANCELLED"); err != nil {
 				return commandOutcome{}, err
 			}
 		}
@@ -3349,6 +3399,12 @@ func (repository *Repository) changeRun(ctx context.Context, tx pgx.Tx, scope sc
 	return outcome, nil
 }
 
+// validGateComment enforces the same Unicode limit on incoming decisions and stored feedback.
+// validGateComment одинаково ограничивает число символов в решении и в задании после него.
+func validGateComment(comment string) bool {
+	return utf8.ValidString(comment) && utf8.RuneCountInString(comment) <= 4000 && !strings.ContainsRune(comment, 0)
+}
+
 // resolveGate routes delivery gates separately, otherwise locks the owner gate, checks OCC/allowed
 // decision and finalized attachments, and applies specialized integration or ordinary workflow
 // effects. REQUEST_CHANGES creates a new turn/requeues the canonical predecessor; terminal
@@ -3364,7 +3420,7 @@ func (repository *Repository) changeRun(ctx context.Context, tx pgx.Tx, scope sc
 func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope scope, input command.Command) (commandOutcome, error) {
 	payload, ok := input.Payload.(command.GateResolutionInput)
 	if !ok || payload.GateRef == "" || input.Mutation.ExpectedVersion == nil ||
-		!utf8.ValidString(payload.Comment) || utf8.RuneCountInString(payload.Comment) > 4000 || strings.ContainsRune(payload.Comment, 0) {
+		!validGateComment(payload.Comment) {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	stateMap := map[string]string{"APPROVE": "APPROVED", "REJECT": "REJECTED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "CANCEL": "CANCELLED"}
@@ -3447,17 +3503,9 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 			return commandOutcome{}, errs.ErrConflict
 		}
 	}
-	decisionComment := truncate(payload.Comment, 2000)
-	if reviewJSON != nil {
-		decisionComment = payload.Comment
-	}
+	decisionComment := payload.Comment
 	if _, err := tx.Exec(ctx, queryCommandsResolvegateUpdateOwnerGatesStateDecisionDecisionComment, gateID, nextState, payload.Decision, decisionComment, scope.actorID); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
-	}
-	if integrationInvocationID != "" && (payload.Decision == "REJECT" || payload.Decision == "CANCEL") {
-		if _, err := repository.scheduleIntegrationContinuation(ctx, tx, scope, integrationInvocationID, projectID); err != nil {
-			return commandOutcome{}, err
-		}
 	}
 	if attachmentSet.ID != "" {
 		tag, err := tx.Exec(ctx, queryAttachmentSetsBindGateResolution, pgx.StrictNamedArgs{
@@ -3490,6 +3538,19 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 	if _, err := tx.Exec(ctx, queryCommandsResolvegateUpdateRunNodesStateFinishedAtVersion, nodeID, nodeState); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
+	rootClosed := false
+	if integrationInvocationID != "" && (payload.Decision == "REJECT" || payload.Decision == "CANCEL") {
+		if _, err := repository.scheduleIntegrationContinuation(ctx, tx, scope, integrationInvocationID, projectID); err != nil {
+			return commandOutcome{}, err
+		}
+		rootClosed, err = gateDeliveryFailed(ctx, tx, scope, rootRunID)
+		if err != nil {
+			return commandOutcome{}, err
+		}
+		if rootClosed {
+			runState = "FAILED"
+		}
+	}
 	if outcome, handled, err := repository.resolveServerWorkflowResultGateTx(ctx, tx, scope, input, rootRunID, gateNodeRef, predecessorNodeID, integrationInvocationID); err != nil || handled {
 		return outcome, err
 	}
@@ -3500,7 +3561,6 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 			return commandOutcome{}, err
 		}
 	}
-	legacyRootClosed := false
 	if legacyRework != nil {
 		switch payload.Decision {
 		case "REQUEST_CHANGES":
@@ -3543,7 +3603,7 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 			if err := repository.closeLegacyReworkRootTx(ctx, tx, scope, input, legacyRework, payload.Decision == "REJECT"); err != nil {
 				return commandOutcome{}, err
 			}
-			legacyRootClosed = true
+			rootClosed = true
 		}
 	}
 	if payload.Decision == "REQUEST_CHANGES" && legacyRework == nil || reviewJSON != nil {
@@ -3602,7 +3662,7 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 			}
 		}
 	}
-	if integrationInvocationID != "" || legacyRework != nil && !legacyRootClosed {
+	if (integrationInvocationID != "" || legacyRework != nil) && !rootClosed {
 		var openGates int64
 		if err := tx.QueryRow(ctx, queryCommandsResolvegateCountOpenGates, pgx.StrictNamedArgs{
 			"organization_id": scope.organizationID, "root_run_id": rootRunID,
@@ -3614,7 +3674,7 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 		}
 	}
 	terminalRootNodeRef := ""
-	if legacyRootClosed {
+	if rootClosed {
 		// The canonical FAILED or CANCELLED path already closed the complete graph in this owner transaction.
 		// Канонический FAILED либо CANCELLED путь уже закрыл полный граф в этой owner-транзакции.
 	} else if runState == "SUCCEEDED" {
@@ -3624,7 +3684,7 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 	} else if _, err := tx.Exec(ctx, queryCommandsResolvegateUpdateRunsStateVersionUpdatedAt, rootRunID, runState); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
-	if !legacyRootClosed && contains([]string{"SUCCEEDED", "FAILED", "CANCELLED"}, runState) {
+	if !rootClosed && contains([]string{"SUCCEEDED", "FAILED", "CANCELLED"}, runState) {
 		if err := tx.QueryRow(ctx, queryCommandsResolvegateUpdateRootNodeState, rootRunID, runState).Scan(&terminalRootNodeRef); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}

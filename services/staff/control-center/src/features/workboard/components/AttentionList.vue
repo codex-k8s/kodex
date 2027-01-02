@@ -9,6 +9,7 @@ import {
 } from "@/features/workboard/model";
 import type { Run } from "@/shared/api/generated/openapi/types.gen";
 import { runPath } from "@/shared/routes";
+import { useWorkflowRecoveryText } from "@/features/workboard/use-workflow-recovery";
 import SafeSummary from "@/shared/ui/SafeSummary.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
@@ -35,6 +36,7 @@ function runTitle(run: Run): string {
   const key = runDefaultTaskTitleKey(run);
   return key ? t(key) : run.title;
 }
+const recoveryText = useWorkflowRecoveryText();
 </script>
 
 <template>
@@ -67,7 +69,7 @@ function runTitle(run: Run): string {
         <SafeSummary
           :content="
             item.kind === 'GATE'
-              ? item.gate.contextSummary
+              ? (recoveryText(item.gate) ?? item.gate.contextSummary)
               : item.incident.safeSummary
           "
         />

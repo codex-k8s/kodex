@@ -123,3 +123,25 @@ func TestExpandedPackageDefaults(t *testing.T) {
 		t.Fatal("process environment leaked into executor")
 	}
 }
+
+// TestDeveloperEnvironment checks the fixed Go root on both sides of exec and keeps
+// ambient toolchain settings and provider credentials out of repository commands.
+// TestDeveloperEnvironment проверяет штатный корень Go до и после exec и исключает
+// унаследованные настройки toolchain и реквизиты провайдера из команд репозитория.
+func TestDeveloperEnvironment(t *testing.T) {
+	t.Setenv("GOROOT", "/untrusted")
+	t.Setenv("GH_TOKEN", "synthetic")
+	t.Setenv("GITLAB_TOKEN", "synthetic")
+	t.Setenv("KODEX_MCP_TOKEN", "synthetic")
+	for _, expanded := range []bool{false, true} {
+		env := commandEnvironment(expanded)
+		if !slices.Contains(env, "GOROOT=/usr/local/go") {
+			t.Fatal("missing fixed GOROOT")
+		}
+		for _, setting := range env {
+			if strings.Contains(setting, "synthetic") || strings.Contains(setting, "/untrusted") {
+				t.Fatal("inherited ambient environment")
+			}
+		}
+	}
+}

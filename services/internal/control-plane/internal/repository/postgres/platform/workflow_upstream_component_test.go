@@ -48,6 +48,9 @@ func TestWorkflowUpstreamReworkComponent(t *testing.T) {
 	for _, scenario := range []string{"review-first", "sibling-gate-first", "parallel-rejections", "owner-request-changes", "cancel-after-approval", "revoked-author-before-approval", "reject-rework", "expire-rework"} {
 		t.Run(scenario, func(t *testing.T) { testWorkflowUpstreamScenario(t, scenario) })
 	}
+	for _, mode := range []string{"late-merge", "late-deployment", "late-merge-exhausted", "late-deployment-exhausted"} {
+		t.Run(mode, func(t *testing.T) { testSSHComposeWorkflow(t, mode) })
+	}
 }
 
 // testWorkflowUpstreamScenario exercises both reviewer orderings and an explicit owner-request path.
@@ -252,11 +255,19 @@ func testWorkflowUpstreamScenario(t *testing.T, scenario string) {
 		raw, _ := json.Marshal(entity.WorkflowResultDeclaration{Schema: "kodex.workflow-result.v1", Results: []entity.WorkflowDeclaredResult{{Key: "review", Source: &entity.WorkflowArtifactSource{Kind: "CAPTURED_ARTIFACT", ArtifactRef: result.ArtifactRef, Revision: revision, Digest: "sha256:" + result.Digest}, Verdict: verdict}, {Key: "notes", Source: &entity.WorkflowArtifactSource{Kind: "CURRENT_COMPLETION"}}}})
 		return string(raw)
 	}
-	finishReview := func(key, verdict string) {
-		complete(key+"1-complete", leases[key], reviewSummary(firstResult, revision1.Revision, verdict), []completionFileFixture{workflowCaptureProgressArtifact(key+".md", []byte("Точные замечания reviewer "+key+".\n"))})
+	reviewCompletion := func(key, verdict string) command.CompleteExecutionInput {
+		return completion(leases[key], reviewSummary(firstResult, revision1.Revision, verdict), []completionFileFixture{workflowCaptureProgressArtifact(key+".md", []byte("Точные замечания reviewer "+key+".\n"))})
 	}
+	finishReview := func(key, verdict string) command.Result {
+		return execute(command.CompleteExecution, key+"1-complete", nil, reviewCompletion(key, verdict))
+	}
+	var rejected command.Result
 	var oldGate entity.OwnerGate
 	switch scenario {
+	case "review-first":
+		// Keep Q1 running through manager analysis to exercise the root-wide approval barrier.
+		// Оставляем Q1 в работе до конца разбора менеджером, чтобы проверить запрет преждевременного согласования.
+		rejected = finishReview("r", "CHANGES_REQUIRED")
 	case "sibling-gate-first":
 		finishReview("q", "PASS")
 		oldGate = findGate(stringMap(leases["q"], "nodeRef"))
@@ -296,6 +307,39 @@ func testWorkflowUpstreamScenario(t *testing.T, scenario string) {
 	gate, err := service.GetOwnerGate(ctx, owner, episode.GateRef)
 	if err != nil || gate.ReworkPlan == nil || len(gate.ReworkPlan.Authors) != 1 || gate.ReworkPlan.Authors[0].StepKey != "author" || len(gate.ReworkPlan.Rechecks) != 2 {
 		t.Fatal("owner preview did not name actual author and affected reviews")
+	}
+	for _, key := range []string{"author", "r", "q"} {
+		if !strings.Contains(gate.ContextSummary, "- `"+key+"` · `"+key+"` · `"+agents[key].Name+"`") {
+			t.Fatal("gate omitted the published step or original agent label")
+		}
+	}
+	if strings.Contains(gate.ContextSummary, "- `independent`") {
+		t.Fatal("gate included an unaffected branch")
+	}
+	if scenario == "review-first" {
+		copy := gate
+		copy.ContextSummary = "plain"
+		noAccess := scope{organizationID: owner.AuthorityTenant, actorID: "00000000-0000-0000-0000-000000000001"}
+		if err := projectWorkflowReworkNames(ctx, pool, noAccess, &copy); err != nil || copy.ContextSummary != "plain" {
+			t.Fatal("workflow labels visible without grants", err)
+		}
+		before := read()
+		if before.ClaimedLeases != 1 || workflowCaptureProgressNodeByRef(t, before, stringMap(leases["q"], "nodeRef")).State != "RUNNING" {
+			t.Fatal("second reviewer is not active before premature approval")
+		}
+		_, err := service.Execute(ctx, command.Command{
+			Kind: command.ResolveOwnerGate, Principal: owner,
+			Mutation: value.Mutation{IdempotencyKey: "upstream-premature-approval", ExpectedVersion: &gate.Version},
+			Payload:  command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"},
+		})
+		current, readErr := service.GetOwnerGate(ctx, owner, gate.Ref)
+		after, floors, _ := history()
+		if !errors.Is(err, errs.ErrConflict) || readErr != nil || current.State != "OPEN" || current.Version != gate.Version ||
+			len(floors) != 0 || !reflect.DeepEqual(episodes, after) || !reflect.DeepEqual(before, read()) {
+			t.Fatal("approval while the second reviewer was active changed the decision or graph", completionOutcomeClass(err))
+		}
+		finishReview("q", "PASS")
+		oldGate = findGate(stringMap(leases["q"], "nodeRef"))
 	}
 	if scenario == "reject-rework" {
 		execute(command.ResolveOwnerGate, "reject-rework", &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "REJECT", Comment: "Не разрешать новую попытку автора."})
@@ -462,7 +506,14 @@ func testWorkflowUpstreamScenario(t *testing.T, scenario string) {
 		t.Fatal("technical continuation lost immutable rework gate")
 	}
 	body2 := []byte("Новый материал после замечаний.\n")
-	complete("author2-complete", author2, `{"schema":"kodex.workflow-result.v1","results":[{"key":"spec","source":{"kind":"CURRENT_COMPLETION"}}]}`, []completionFileFixture{workflowCaptureProgressArtifact("spec.md", body2)})
+	// Each transmission uses the same intent and its own completion stream.
+	// Для каждой отправки сохраняем параметры команды и заново открываем поток файла.
+	finishAuthor := func() command.Result {
+		t.Helper()
+		payload := completion(author2, `{"schema":"kodex.workflow-result.v1","results":[{"key":"spec","source":{"kind":"CURRENT_COMPLETION"}}]}`, []completionFileFixture{workflowCaptureProgressArtifact("spec.md", body2)})
+		return execute(command.CompleteExecution, "author2-complete", nil, payload)
+	}
+	accepted := finishAuthor()
 	proof := read()
 	if proof.State == "SUCCEEDED" || proof.Managers != 1 {
 		t.Fatal("old PASS completed new author work or re-opened covered sibling refusal")
@@ -485,6 +536,40 @@ func testWorkflowUpstreamScenario(t *testing.T, scenario string) {
 	if len(fresh) != 2 {
 		t.Fatal("dependent checks were not physically rerun")
 	}
+	claimed := read()
+	if scenario == "review-first" {
+		// A repeated R1 must use its recorded result. A new command with its closed lease
+		// cannot turn the historical refusal into a PASS after both new claims.
+		// Повтор R1 получает сохранённый результат. Новая команда с закрытой арендой
+		// не может заменить прежний отказ на PASS после выдачи обоих новых заданий.
+		oldReview := finishReview("r", "CHANGES_REQUIRED")
+		if len(rejected.CreatedRefs) != 1 || !reflect.DeepEqual(oldReview.CreatedRefs, rejected.CreatedRefs) || !reflect.DeepEqual(claimed, read()) {
+			t.Fatal("late review replay replaced the rejection or changed the new claims")
+		}
+		_, err = service.Execute(ctx, command.Command{
+			Kind: command.CompleteExecution, Principal: worker,
+			Mutation: value.Mutation{IdempotencyKey: "upstream-late-r1"},
+			Payload:  reviewCompletion("r", "PASS"),
+		})
+		if !errors.Is(err, errs.ErrForbidden) || !reflect.DeepEqual(claimed, read()) {
+			t.Fatal("retired reviewer lease changed a current review", completionOutcomeClass(err))
+		}
+		replayed := finishAuthor()
+		if len(accepted.CreatedRefs) != 1 || !reflect.DeepEqual(accepted.CreatedRefs, replayed.CreatedRefs) || !reflect.DeepEqual(claimed, read()) {
+			t.Fatal("lost author acknowledgement changed the result or already claimed rechecks")
+		}
+		_, err := service.Execute(ctx, command.Command{
+			Kind: command.ResolveOwnerGate, Principal: owner,
+			Mutation: value.Mutation{IdempotencyKey: "upstream-approve-superseded", ExpectedVersion: &oldGate.Version},
+			Payload:  command.GateResolutionInput{GateRef: oldGate.Ref, Decision: "APPROVE"},
+		})
+		closed, readErr := service.GetOwnerGate(ctx, owner, oldGate.Ref)
+		if !errors.Is(err, errs.ErrAlreadyResolved) || readErr != nil || closed.ResolutionKind != "SUPERSEDED" ||
+			closed.State != "CANCELLED" || closed.Version != oldGate.Version+1 || closed.Decision != "" || !reflect.DeepEqual(claimed, read()) {
+			t.Fatal("obsolete approval changed the new review or old gate", completionOutcomeClass(err))
+		}
+	}
+	seen := map[string]bool{}
 	for index, lease := range fresh {
 		key := ""
 		for _, candidate := range []string{"r", "q"} {
@@ -492,8 +577,15 @@ func testWorkflowUpstreamScenario(t *testing.T, scenario string) {
 				key = candidate
 			}
 		}
-		if key == "" || stringMap(lease, "runRef") == stringMap(leases[key], "runRef") {
+		if key == "" || seen[key] || stringMap(lease, "runRef") == stringMap(leases[key], "runRef") {
 			t.Fatal("reviewer reused old physical attempt")
+		}
+		seen[key] = true
+		recheck := workflowCaptureProgressNodeByRef(t, claimed, stringMap(lease, "nodeRef"))
+		if recheck.StepKey != key || recheck.BusinessAttempt != 2 || len(recheck.Inputs) != 1 ||
+			recheck.Inputs[0].StepKey != "author" || recheck.Inputs[0].SourceNodeID != authorAnchor.ID ||
+			!reflect.DeepEqual(recheck.Inputs[0].Receipt, newAuthor.History[1]) {
+			t.Fatal("recheck did not receive the exact second author receipt")
 		}
 		assertWorkflowUpstreamFile(t, ctx, repository, service, lease, secondResult.ArtifactRef, "spec.md", revision2.Digest, revision2.Revision, body2)
 		complete(fmt.Sprintf("review2-%d", index), lease, reviewSummary(secondResult, revision2.Revision, "PASS"), []completionFileFixture{workflowCaptureProgressArtifact(key+".md", []byte("Повторная проверка нового материала.\n"))})

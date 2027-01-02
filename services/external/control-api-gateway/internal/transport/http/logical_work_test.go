@@ -75,3 +75,65 @@ func TestLogicalWorkPageWireBoundary(t *testing.T) {
 		t.Fatal("rejected a completed work without active executions")
 	}
 }
+
+// TestLogicalWorkSessionOrdinals exercises both supported page versions over HTTP.
+// Mixed, incomplete and duplicate groups never reach the browser.
+// TestLogicalWorkSessionOrdinals проверяет обе версии страницы через HTTP.
+// Смешанные, неполные группы и повторы не попадают в браузер.
+func TestLogicalWorkSessionOrdinals(t *testing.T) {
+	at := timestamppb.New(time.Unix(1, 0).UTC())
+	one, two, zero, negative, gap := int32(1), int32(2), int32(0), int32(-1), int32(3)
+	for _, tc := range []struct {
+		name          string
+		recent, first *int32
+		want          int
+	}{
+		{"legacy", nil, nil, http.StatusOK},
+		{"latest first", &two, &one, http.StatusOK},
+		{"mixed", &two, nil, http.StatusBadGateway},
+		{"zero", &zero, &one, http.StatusBadGateway},
+		{"negative", &negative, &one, http.StatusBadGateway},
+		{"gap", &gap, &one, http.StatusBadGateway},
+		{"duplicate", &one, &one, http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			work := &controlplanev1.LogicalWork{
+				RootRunRef: "run_origin001", LatestRunRef: "run_origin001", ExecutionRootRefs: []string{"run_origin001"},
+				Title: "Работа", InitiatorName: "Пользователь", LastUsedAt: at,
+				Target: &controlplanev1.RunTarget{Target: &controlplanev1.RunTarget_WorkflowRef{WorkflowRef: "wfl_fixture01"},
+					DisplayName: "Процесс", TargetVersion: 1},
+				State:  controlplanev1.RunState_RUN_STATE_SUCCEEDED,
+				Source: controlplanev1.RunSource_RUN_SOURCE_CONTROL_CENTER,
+				Sessions: []*controlplanev1.LogicalWorkSession{
+					{SessionRef: "ses_fixture01", RunRef: "run_origin001", Title: "Проверка", State: controlplanev1.RunState_RUN_STATE_SUCCEEDED, LastUsedAt: at, TitleOrdinal: tc.recent},
+					{SessionRef: "ses_fixture02", RunRef: "run_origin002", Title: "Проверка", State: controlplanev1.RunState_RUN_STATE_SUCCEEDED, LastUsedAt: at, TitleOrdinal: tc.first},
+				},
+			}
+			response := &controlplanev1.ListRunsResponse{Works: []*controlplanev1.LogicalWork{work}, Total: 1, Page: &controlplanev1.PageInfo{}}
+			writer := httptest.NewRecorder()
+			writeLogicalWorkPage(writer, response, "", "")
+			if writer.Code != tc.want {
+				t.Fatalf("logical page status = %d, want %d", writer.Code, tc.want)
+			}
+			if tc.want != http.StatusOK {
+				return
+			}
+			var page struct {
+				Works []struct {
+					Sessions []struct {
+						TitleOrdinal *int32 `json:"titleOrdinal"`
+					} `json:"sessions"`
+				} `json:"works"`
+			}
+			if json.Unmarshal(writer.Body.Bytes(), &page) != nil || len(page.Works) != 1 || len(page.Works[0].Sessions) != 2 {
+				t.Fatal("invalid logical page")
+			}
+			for index, session := range page.Works[0].Sessions {
+				expected := work.Sessions[index].TitleOrdinal
+				if (session.TitleOrdinal == nil) != (expected == nil) || expected != nil && *session.TitleOrdinal != *expected {
+					t.Fatal("session ordinal changed during projection")
+				}
+			}
+		})
+	}
+}

@@ -31,6 +31,7 @@ type healthProgressOwner struct {
 	cp.ManagedConfigurationSourceWorkServiceClient
 	cp.ManagedConfigurationGitWriteBackWorkServiceClient
 	cp.RepositoryBundlePublicationServiceClient
+	cp.WorkflowDeliveryServiceClient
 	claim    *cp.IntegrationConnectionTestClaim
 	personal bool
 	steps    []string
@@ -86,8 +87,14 @@ func (*healthProgressOwner) ClaimManagedConfigurationGitWriteBackWork(context.Co
 	return &cp.ClaimManagedConfigurationGitWriteBackWorkResponse{}, nil
 }
 
-// ClaimRepositoryBundlePublications closes the final existing queue with an empty valid owner response.
-// ClaimRepositoryBundlePublications завершает последнюю existing queue пустым valid owner response.
+// ClaimWorkflowDeliveries preserves the final queue check without supplying an external effect.
+// ClaimWorkflowDeliveries сохраняет проверку последней очереди без назначения внешней записи.
+func (*healthProgressOwner) ClaimWorkflowDeliveries(context.Context, *cp.ClaimWorkflowDeliveriesRequest, ...grpc.CallOption) (*cp.ClaimWorkflowDeliveriesResponse, error) {
+	return &cp.ClaimWorkflowDeliveriesResponse{}, nil
+}
+
+// ClaimRepositoryBundlePublications returns a valid empty queue.
+// ClaimRepositoryBundlePublications возвращает допустимую пустую очередь.
 func (*healthProgressOwner) ClaimRepositoryBundlePublications(context.Context, *cp.ClaimRepositoryBundlePublicationsRequest, ...grpc.CallOption) (*cp.ClaimRepositoryBundlePublicationsResponse, error) {
 	return &cp.ClaimRepositoryBundlePublicationsResponse{}, nil
 }
@@ -151,7 +158,7 @@ func TestKubernetesHealthOnlyPreservesOrdinaryProgress(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				processed, err := processIntegrationWork(t.Context(), &controlplaneclient.Client{Runtime: owner, PersonalCredentials: owner, ConfigurationSources: owner, ConfigurationWriteBacks: owner, RepositoryBundles: owner}, adapter, metrics, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{InstanceID: "gateway_fixture", ClaimLimit: 1, RequestTimeout: time.Second}, registry)
+				processed, err := new(personalProbeWorker).processIntegrationWork(t.Context(), &controlplaneclient.Client{Runtime: owner, PersonalCredentials: owner, ConfigurationSources: owner, ConfigurationWriteBacks: owner, RepositoryBundles: owner, WorkflowDeliveries: owner}, adapter, metrics, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{InstanceID: "gateway_fixture", ClaimLimit: 1, RequestTimeout: time.Second}, registry)
 				if err != nil || processed != 1 || !reflect.DeepEqual(owner.steps, []string{"purpose completion", "ordinary Claim"}) {
 					t.Fatal("health-only work prevented ordinary claim progress", err)
 				}

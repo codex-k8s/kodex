@@ -37,8 +37,14 @@ var errSerializableTransactionRetry = errors.New("retry serializable transaction
 // operation вызывается без context precheck; caller сам завершает rollback/cleanup и исключает
 // unsafe external replay.
 func retrySerializableTransaction[T any](ctx context.Context, operation func() (T, error)) (T, error) {
+	return retrySerializableTransactionWithin(ctx, serializableTransactionAttempts, operation)
+}
+
+// retrySerializableTransactionWithin limits marked retries to the caller's attempt budget and existing deadline. Each callback must close the previous transaction before returning.
+// retrySerializableTransactionWithin ограничивает повторы числом попыток и исходным сроком. До возврата каждый вызов должен завершить свою транзакцию.
+func retrySerializableTransactionWithin[T any](ctx context.Context, attempts int, operation func() (T, error)) (T, error) {
 	var zero T
-	for attempt := 0; attempt < serializableTransactionAttempts; attempt++ {
+	for attempt := 0; attempt < attempts; attempt++ {
 		result, err := operation()
 		if err == nil {
 			return result, nil
@@ -46,7 +52,7 @@ func retrySerializableTransaction[T any](ctx context.Context, operation func() (
 		if !errors.Is(err, errSerializableTransactionRetry) {
 			return zero, err
 		}
-		if attempt+1 == serializableTransactionAttempts || ctx.Err() != nil {
+		if attempt+1 == attempts || ctx.Err() != nil {
 			return zero, errs.ErrUnavailable
 		}
 		timer := time.NewTimer(time.Duration(attempt+1) * 5 * time.Millisecond)

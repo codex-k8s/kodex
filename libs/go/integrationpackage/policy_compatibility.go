@@ -14,8 +14,9 @@ var historicalPolicyRevisions = map[string]struct {
 	current, adapter string
 	versions         []string
 }{
-	"gitlab":               {"2.1.0", "GITLAB", []string{"1.2.1", "2.0.0"}},
-	"github":               {"6.6.0", "GITHUB", []string{"6.0.0", "6.1.0", "6.2.0", "6.3.0", "6.4.0", "6.5.0"}},
+	"ssh-compose":          {"1.1.0", "SSH_COMPOSE", []string{"1.0.0"}},
+	"gitlab":               {"2.3.0", "GITLAB", []string{"1.2.1", "2.0.0", "2.1.0", "2.2.0"}},
+	"github":               {"6.8.0", "GITHUB", []string{"6.0.0", "6.1.0", "6.2.0", "6.3.0", "6.4.0", "6.5.0", "6.6.0", "6.7.0"}},
 	"jira":                 {"1.3.0", "JIRA", []string{"1.2.1"}},
 	"jira-server-dc":       {"1.6.0", "JIRA", []string{"1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0"}},
 	"confluence":           {"1.3.0", "CONFLUENCE", []string{"1.2.1"}},

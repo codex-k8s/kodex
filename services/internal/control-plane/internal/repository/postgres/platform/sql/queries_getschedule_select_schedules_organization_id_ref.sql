@@ -52,7 +52,7 @@ SELECT schedule.ref,
              AND membership.subject_id = @actor_id::uuid
              AND membership.active
              AND 'MANAGE_SCHEDULES' = ANY(membership.permissions)
-       ))
+       )), schedule.draft
 FROM control_plane.schedules schedule
 JOIN control_plane.projects project
   ON project.id = schedule.project_id

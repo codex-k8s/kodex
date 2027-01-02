@@ -5,13 +5,23 @@ SELECT root.ref, run.ref, node.ref, session.ref, turn.ref, agent.ref,
        EXISTS (
            SELECT 1 FROM control_plane.run_edges edge
            WHERE edge.organization_id = node.organization_id
-             AND edge.target_node_id = node.id AND edge.type = 'CONTINUES'
+             AND edge.target_node_id=node.id AND (edge.type='CONTINUES' OR (
+                  edge.type='RETRY_OF' AND node.run_id=root.id AND edge.source_node_id=node.parent_node_id
+                  AND node.workflow_step_key='workflow.coordinator.continue.'||node.attempt::text
+                  AND version.spec->>'CoordinatorAgentRef'=agent.ref
+                  AND EXISTS (SELECT 1 FROM control_plane.coordinator_failures failure
+                      JOIN control_plane.run_nodes prior ON prior.id=failure.node_id
+                      WHERE failure.node_id=edge.source_node_id AND failure.retry_disposition IN ('REVIEW_REQUIRED','AUTO_SAFE')
+                        AND prior.state='FAILED' AND prior.attempt=node.attempt-1
+                        AND prior.workflow_step_key='workflow.coordinator.continue.'||prior.attempt::text)
+             ))
        ),
        NOT EXISTS (
            SELECT 1 FROM control_plane.run_edges edge
            LEFT JOIN control_plane.run_nodes origin ON origin.id = edge.source_node_id
            WHERE edge.organization_id = node.organization_id
-             AND edge.target_node_id = node.id AND edge.type = 'CONTINUES'
+             AND edge.target_node_id=node.id AND (edge.type='CONTINUES' OR (edge.type='RETRY_OF'
+                  AND node.run_id=root.id AND node.workflow_step_key='workflow.coordinator.continue.'||node.attempt::text))
              AND (edge.root_run_id IS DISTINCT FROM root.id
                   OR origin.organization_id IS DISTINCT FROM node.organization_id
                   OR origin.root_run_id IS DISTINCT FROM root.id

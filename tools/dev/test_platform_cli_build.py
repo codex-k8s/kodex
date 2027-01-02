@@ -1,4 +1,4 @@
-"""Offline source-build gh/kubectl/Helm: compiler, staging pins и версии без downloads."""
+"""Offline source-build gh/glab/kubectl/Helm: compiler, staging pins и версии без downloads."""
 import json
 import os
 from pathlib import Path
@@ -13,6 +13,7 @@ DOCKERFILE = ROOT / "services/jobs/agent-runner/Dockerfile"
 SELECTIONS = [
     ("github.com/cli/cli/v2/cmd/gh@v2.95.0", "github.com/cli/cli/v2", "gh", "2.95.0"),
     ("k8s.io/kubernetes/cmd/kubectl@v1.36.2", "k8s.io/kubernetes", "kubectl", "v1.36.2"),
+    ("gitlab.com/gitlab-org/cli/cmd/glab@v1.115.0", "gitlab.com/gitlab-org/cli", "glab", "1.115.0"),
     ("helm.sh/helm/v4/cmd/helm@v4.2.1", "helm.sh/helm/v4", "helm", "v4.2.1"),
 ]
 STAGING = """api apiextensions-apiserver apimachinery apiserver cli-runtime client-go
@@ -51,12 +52,15 @@ if args[:2] == ["mod", "edit"]:
     sys.exit()
 module, version = json.loads((root / "identity").read_text())
 staging = json.loads((root / "staging").read_text())
+tool_deps = {"golang.org/x/image": os.environ.get("FIXTURE_IMAGE_VERSION", "v0.20.0")} if module == "gitlab.com/gitlab-org/cli" else {}
+if module == "github.com/cli/cli/v2":
+    tool_deps["github.com/go-openapi/swag/yamlutils"] = os.environ.get("FIXTURE_YAML_VERSION", "v0.26.0")
 if args[:2] == ["list", "-m"]:
     if module == "k8s.io/kubernetes": assert len(staging) == 31
     print("kodex.local/runner-tool")
     print(module, version)
     dependencies = (json.loads((root / "dependencies").read_text()) if (root / "dependencies").exists()
-                    else {**staging, "golang.org/x/net": "v0.49.0", "google.golang.org/grpc": "v1.79.3"})
+                    else {**staging, **tool_deps, "golang.org/x/net": "v0.49.0", "google.golang.org/grpc": "v1.79.3"})
     for name, value in dependencies.items():
         print(name, value)
     sys.exit()
@@ -64,7 +68,7 @@ if args[:1] == ["get"]:
     assert len(args) == 2
     assert args[1].rsplit("@", 1)[1] == version
     (root / "package").write_text(args[1].rsplit("@", 1)[0])
-    dependencies = {**staging, "golang.org/x/net": "v0.49.0", "google.golang.org/grpc": "v1.79.3"}
+    dependencies = {**staging, **tool_deps, "golang.org/x/net": "v0.49.0", "google.golang.org/grpc": "v1.79.3"}
     dependencies.update(json.loads((root / "floors").read_text()))
     # grpc floor допускает более высокий transitive net, а не конфликтует.
     dependencies["golang.org/x/net"] = "v0.65.0"
@@ -76,6 +80,8 @@ if args[:1] == ["build"]:
     binary = pathlib.Path(args[args.index("-o") + 1]).name
     if binary == "gh":
         assert flags == "-X github.com/cli/cli/v2/internal/build.Version=2.95.0"
+    elif binary == "glab":
+        assert flags == "-X main.version=v1.115.0"
     elif binary == "helm":
         assert flags == "-X helm.sh/helm/v4/internal/version.version=v4.2.1"
     elif binary == "kubectl":
@@ -87,7 +93,7 @@ if args[:1] == ["build"]:
     assert os.environ["GOTOOLCHAIN"] == "local"
     assert os.environ["GOSUMDB"] == "sum.golang.org"
     target = pathlib.Path(args[args.index("-o") + 1])
-    runtime = {"gh": "gh version 2.95.0",
+    runtime = {"gh": "gh version 2.95.0", "glab": "glab 1.115.0 ()",
                "kubectl": '{\n  "clientVersion": {\n    "gitVersion": "v1.36.2",\n    "goVersion": "go1.26.12"\n  }\n}',
                "helm": "v4.2.1 go1.26.12"}[binary]
     target.write_text("#!" + sys.executable + "\nimport os, sys\n"
@@ -99,6 +105,8 @@ if args[:2] == ["version", "-m"]:
     print("\tpath\t" + (root / "package").read_text())
     print("\tmod\t" + module + "\t" + os.environ.get("FIXTURE_BINARY_VERSION", version) + "\th1:synthetic")
     deps = json.loads((root / "dependencies").read_text())
+    if os.environ.get("FIXTURE_UNSAFE_IMAGE"): deps["golang.org/x/image"] = "v0.20.0"
+    if os.environ.get("FIXTURE_UNSAFE_YAML"): deps["github.com/go-openapi/swag/yamlutils"] = "v0.26.0"
     if os.environ.get("FIXTURE_UNSAFE_NET"): deps["golang.org/x/net"] = "v0.49.0"
     for name, value in deps.items(): print("\tdep\t" + name + "\t" + value + "\th1:synthetic")
     if os.environ.get("FIXTURE_REPLACED"): print("\t=>\tlocal.invalid/fork\tv1.0.0\th1:synthetic")
@@ -134,7 +142,7 @@ class PlatformCLI(unittest.TestCase):
     def calls(self):
         return [json.loads(line) for line in (self.directory / "calls").read_text().splitlines()]
 
-    def test_all_three_exact_packages_compiler_and_floors(self):
+    def test_all_exact_packages_compiler_and_floors(self):
         for selection, module, binary, _ in SELECTIONS:
             with self.subTest(selection=selection):
                 result = self.build(selection)
@@ -148,6 +156,33 @@ class PlatformCLI(unittest.TestCase):
                 self.assertIn(["mod", "edit", "-require=google.golang.org/grpc@v1.83.2"], constraints)
                 dependencies = json.loads((self.directory / "dependencies").read_text())
                 self.assertEqual(dependencies["golang.org/x/net"], "v0.65.0")
+
+                if binary == "glab":
+                    self.assertIn(["mod", "edit", "-require=golang.org/x/image@v0.45.0"], constraints)
+                    self.assertEqual(dependencies["golang.org/x/image"], "v0.45.0")
+                else:
+                    self.assertNotIn("golang.org/x/image", dependencies)
+
+    def test_gh_requires_fixed_yamlutils_and_preserves_a_newer_release(self):
+        module = "github.com/go-openapi/swag/yamlutils"
+        selection = next(item[0] for item in SELECTIONS if item[2] == "gh")
+        rejected = self.build(selection, FIXTURE_UNSAFE_YAML="1")
+        self.assertIn("DEPENDENCY_VERSION_UNSAFE", rejected.stderr)
+        self.assertFalse((self.output / "gh").exists())
+        self.assertIn(["mod", "edit", f"-require={module}@v0.27.1"], self.calls())
+        accepted = self.build(selection, FIXTURE_YAML_VERSION="v0.29.2")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertEqual(json.loads((self.directory / "dependencies").read_text())[module], "v0.29.2")
+
+    def test_glab_keeps_newer_image_and_refuses_outdated_binary(self):
+        selection = next(item[0] for item in SELECTIONS if item[2] == "glab")
+        rejected = self.build(selection, FIXTURE_UNSAFE_IMAGE="1")
+        self.assertIn("DEPENDENCY_VERSION_UNSAFE", rejected.stderr)
+        self.assertFalse((self.output / "glab").exists())
+        accepted = self.build(selection, FIXTURE_IMAGE_VERSION="v0.46.0")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        dependencies = json.loads((self.directory / "dependencies").read_text())
+        self.assertEqual(dependencies["golang.org/x/image"], "v0.46.0")
 
     def test_kubernetes_canonical_staging_map_before_graph(self):
         result = self.build(SELECTIONS[1][0])
@@ -173,7 +208,7 @@ class PlatformCLI(unittest.TestCase):
 
     def test_full_platform_stage_runtime_versions_and_failed_valid_output(self):
         arguments = dict(re.findall(r"(?m)^ARG (\w+)=(\S+)$", self.stage))
-        self.assertEqual(arguments, {"GH_CLI_VERSION": "2.95.0", "KUBECTL_VERSION": "v1.36.2", "HELM_VERSION": "v4.2.1"})
+        self.assertEqual(arguments, {"GH_CLI_VERSION": "2.95.0", "GLAB_CLI_VERSION": "1.115.0", "KUBECTL_VERSION": "v1.36.2", "HELM_VERSION": "v4.2.1"})
         environment = dict(self.env, **arguments)
         for extra in ({}, {"FIXTURE_RUNTIME_WRONG": "1"}, {"FIXTURE_RUNTIME_FAIL": "1"}):
             result = subprocess.run(["sh", "-c", self.run], env=dict(environment, **extra),

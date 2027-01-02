@@ -41,7 +41,7 @@ var (
 // неизвестный исход команды не получают подсказку для повторного вызова.
 func safeWorkspaceDiagnostic(err error, input runtimecontract.RunnerInput) (string, bool) {
 	switch err {
-	case errSchema, errReadRange, errAdmission, errInvalidPath, errAccess, errMissing, errReadContent:
+	case errGit, errGitDecision, errSchema, errReadRange, errAdmission, errInvalidPath, errAccess, errMissing, errReadContent:
 		return err.Error(), true
 	case errCommandDenied, errCommandConnect, errCommandStart, errCommandAfter, errCommandUnknown:
 		return err.Error(), true

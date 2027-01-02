@@ -1,5 +1,6 @@
 """Доступность, подтверждение и возобновление поставки из окна оператора."""
 
+from dataclasses import replace
 import json
 from pathlib import Path
 import subprocess
@@ -131,6 +132,30 @@ class TransitionTest(unittest.TestCase):
         with patch.object(policy, 'invoke') as call, self.assertRaises(wizard.Rejected):
             self.tx.execute('policy-apply', 'isolate', old)
         call.assert_not_called()
+
+    def test_policy_preflight_blocks_close_plan_and_rechecks_before_apply(self):
+        for profile in ('WORKFLOWS_131_132', 'NODE_RETRY_132_133'):
+            with self.subTest(profile=profile):
+                tx = replace(self.tx, profile=profile)
+                for action in ('policy-plan', 'policy-apply'):
+                    prior = None
+                    if action == 'policy-apply':
+                        wizard.write_json(tx.path('close'), dict(action='close', sourceSHA=tx.revision, target=self.target))
+                        with patch.object(policy, 'invoke', return_value=b''):
+                            prior = tx.execute('policy-plan', 'close', None)
+                    with patch.object(policy, 'invoke', side_effect=wizard.Rejected(policy.INVALID)) as call:
+                        with self.assertRaises(wizard.Rejected):
+                            tx.execute(action, 'close', prior)
+                    call.assert_called_once()
+                    args = call.call_args.args[0]
+                    self.assertEqual(args[2], 'plan')
+                    self.assertEqual(args[args.index('--action') + 1], 'status')
+                    self.assertEqual(args[args.index('--policy-transition') + 1], profile)
+                    self.assertEqual(args[args.index('--source') + 1], str(wizard.ROOT))
+                    self.assertEqual(args[args.index('--revision') + 1], tx.revision)
+                    self.assertEqual(args[-2:], ['--check-predecessor', 'true'])
+                    self.assertFalse(tx.path('close', True).exists())
+                tx.path('close').unlink()
 
     def test_lost_ack_does_not_repeat_close(self):
         wizard.write_json(

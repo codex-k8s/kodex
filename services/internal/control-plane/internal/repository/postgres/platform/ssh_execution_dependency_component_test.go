@@ -24,7 +24,7 @@ var querySSHExecutionTestDependency string
 // TestSSHExecutionRevokeContinuationOwnerComponent revokes real personal authority after the original turn completes, retaining approval history and distinguishing unstarted cancellation from an uncertain attempted effect.
 // TestSSHExecutionRevokeContinuationOwnerComponent отзывает real personal authority после завершения original turn, сохраняя approval history и отличая unstarted cancellation от uncertain attempted effect.
 func TestSSHExecutionRevokeContinuationOwnerComponent(t *testing.T) {
-	for _, scenario := range []string{"open_gate", "approved_gate", "attempted", "grant_revoke_sibling", "legacy_health_preview"} {
+	for _, scenario := range []string{"open_gate", "approved_gate", "attempted", "late_approval", "grant_revoke_sibling", "legacy_health_preview"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newSSHSetupNativeFixture(t)
 			if scenario == "legacy_health_preview" {
@@ -106,7 +106,10 @@ func TestSSHExecutionRevokeContinuationOwnerComponent(t *testing.T) {
 			if scenario == "approved_gate" || scenario == "attempted" {
 				execute(command.ResolveOwnerGate, f.transport, "approve", &gate.Version, command.GateResolutionInput{GateRef: gateRef, Decision: "APPROVE"})
 			}
-			if scenario == "attempted" {
+			// begin claims the exact approved operation and records the only allowed dispatch intent.
+			// begin получает исходную одобренную операцию и фиксирует единственное намерение отправки.
+			begin := func() (managedssh.Binding, managedssh.ExecutionAdmission) {
+				t.Helper()
 				_, _, gateway := resolveIntegrationEffectTestPrincipals(t, f.ctx, f.repository)
 				claims, err := f.service.ClaimIntegrationInvocationsWithCapacity(f.ctx, gateway, "ssh-revoke-gateway", 1, value.IntegrationInvocationDeliveryCapacity{SSH: 1})
 				if err != nil || len(claims) != 1 || stringMap(claims[0], "invocationRef") != stringMap(invocation, "invocationRef") {
@@ -117,13 +120,37 @@ func TestSSHExecutionRevokeContinuationOwnerComponent(t *testing.T) {
 					Fence: stringMap(claim, "fence"), Generation: runtimeRevisionMapInt64(claim, "generation"), InputDigest: stringMap(claim, "inputDigest")}
 				broker := f.broker
 				broker.Permission = "platform.runtime.ssh.execution.begin"
-				if _, err := f.repository.BeginSSHExecution(f.ctx, broker, binding); err != nil {
+				admission, err := f.repository.BeginSSHExecution(f.ctx, broker, binding)
+				if err != nil {
 					t.Fatal("record original SSH dispatch intent", err)
 				}
+				return binding, admission
+			}
+			if scenario == "attempted" {
+				begin()
 			}
 			execute(command.CompleteExecution, worker, "complete-origin", nil, command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(origin),
 				LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"),
 				Success: true, ResultSummary: "Waiting for the SSH owner outcome", Usage: turnUsageFixture()})
+			if scenario == "late_approval" {
+				execute(command.ResolveOwnerGate, f.transport, "approve-after-turn", &gate.Version, command.GateResolutionInput{GateRef: gateRef, Decision: "APPROVE"})
+				binding, admission := begin()
+				broker := f.broker
+				broker.Permission = "platform.runtime.ssh.execution.begin"
+				if _, err := f.repository.BeginSSHExecution(f.ctx, broker, binding); !errors.Is(err, errs.ErrConflict) {
+					t.Fatal("late approval allowed a duplicate dispatch", err)
+				}
+				result := []byte(`{"status":"APPLIED"}`)
+				completion := command.SSHExecutionComplete{Binding: binding, AttemptRef: admission.AttemptRef, SnapshotDigest: admission.SnapshotDigest,
+					Observation: managedssh.ExecutionObservation{Outcome: managedssh.ExecutionSucceeded, Result: result, ResultDigest: sshHealthHash(result)}}
+				broker.Permission = "platform.runtime.ssh.execution.complete"
+				for range 2 {
+					receipt, err := f.repository.CompleteSSHExecution(f.ctx, broker, completion)
+					if err != nil || !receipt.Recorded || !receipt.Applied || receipt.OwnerState != "SUCCEEDED" {
+						t.Fatal("late approval did not preserve the completed result", err)
+					}
+				}
+			}
 			owner := f.transport
 			if scenario == "approved_gate" {
 				owner.Permission = "platform.query.runs.get"
@@ -142,7 +169,7 @@ func TestSSHExecutionRevokeContinuationOwnerComponent(t *testing.T) {
 			if scenario == "grant_revoke_sibling" {
 				f.connection = *execute(command.ChangeIntegrationGrant, f.transport, "revoke-one-grant", &f.connection.Version,
 					command.IntegrationGrantInput{ConnectionRef: f.connection.Ref, AgentRef: agent.Ref, CapabilityKey: "ssh.service.restart", ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: false}).Connection
-			} else {
+			} else if scenario != "late_approval" {
 				execute(command.RevokePersonalIntegrationCredential, revokeActor, "revoke", &personal.Version, command.PersonalIntegrationCredentialInput{ConnectionRef: f.connection.Ref})
 			}
 			current, err := f.repository.resolveScope(f.ctx, f.owner)
@@ -168,6 +195,12 @@ func TestSSHExecutionRevokeContinuationOwnerComponent(t *testing.T) {
 			assertSSHGateTargetDisplay(t, history, sshHealthFixtureTarget, true)
 			if nodeState != "SUCCEEDED" {
 				t.Fatal("revoke fixture did not complete the original turn")
+			}
+			if scenario == "late_approval" {
+				if state != "SUCCEEDED" || gateState != "APPROVED" || decision != "APPROVE" || continuations != 1 {
+					t.Fatalf("late approval lost original outcome: invocation=%s gate=%s continuations=%d", state, gateState, continuations)
+				}
+				return
 			}
 			if scenario == "attempted" {
 				if state != "UNKNOWN_OUTCOME" || reason != "INTEGRATION_OUTCOME_UNKNOWN" || gateState != "APPROVED" || decision != "APPROVE" || continuations != 0 {

@@ -106,6 +106,19 @@ describe("полнота закрытого реестра server tokens", () =>
     },
   );
   it.each([
+    ["ru", "Не удалось подготовить среду", "Повторять ход координатора"],
+    ["en", "The environment for this step", "Retry a coordinator turn"],
+  ] as const)(
+    "показывает сбой подготовки и право на повтор хода отдельно в %s",
+    (locale, failure, permission) => {
+      const translate = (token: string) =>
+        i18n.global.t(serverMessageKey(`i18n:${token}`) ?? "", {}, { locale });
+      expect(translate("RUNTIME_MATERIALIZATION_FAILED")).toContain(failure);
+      expect(translate("PERMISSION_RUN_RETRY_NAME")).toBe(permission);
+    },
+  );
+
+  it.each([
     ["ru", "Модель временно перегружена. Повторите запрос позже."],
     ["en", "The model is temporarily overloaded. Try again later."],
   ] as const)(

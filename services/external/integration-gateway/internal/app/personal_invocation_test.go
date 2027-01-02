@@ -163,7 +163,7 @@ func TestPersonalInvocationExecutionBoundary(t *testing.T) {
 					SecretUid: "10000000-0000-4000-8000-000000000001", SecretResourceVersion: "synthetic-version", ContentSha256: strings.Repeat("a", 64), CreatedAt: timestamppb.New(time.Now())}}}
 			scenario.configure(fixture, claim)
 			original := proto.Clone(claim)
-			result, err := executeInvocationClaim(t.Context(), fixture, fixture, claim, Config{InstanceID: "personal-fixture", RequestTimeout: time.Second, OperationTimeout: time.Second})
+			result, err := executeInvocationClaim(t.Context(), fixture, nil, fixture, claim, Config{InstanceID: "personal-fixture", RequestTimeout: time.Second, OperationTimeout: time.Second})
 			if (err != nil) != scenario.wantError || result.executed != scenario.executed || !reflect.DeepEqual(fixture.steps, scenario.steps) {
 				t.Fatalf("unexpected work path: steps=%v executed=%v error=%v", fixture.steps, result.executed, err)
 			}
@@ -241,7 +241,7 @@ func TestPersonalResourcePermissionDispatch(t *testing.T) {
 				case "shared profile":
 					claim.CredentialAdmissionRequired = false
 				}
-				result, err := executeInvocationClaim(t.Context(), fixture, fixture, claim, Config{InstanceID: "personal-fixture", RequestTimeout: time.Second, OperationTimeout: time.Second})
+				result, err := executeInvocationClaim(t.Context(), fixture, nil, fixture, claim, Config{InstanceID: "personal-fixture", RequestTimeout: time.Second, OperationTimeout: time.Second})
 				if scenario == "ready" {
 					if err != nil || !result.executed || !reflect.DeepEqual(fixture.steps, []string{"begin", "execute"}) {
 						t.Fatal("compatible Jira profile failed dispatch", err)
@@ -269,7 +269,7 @@ func TestPersonalInvocationLateAdmissionACKNeverDispatches(t *testing.T) {
 		CredentialRevision: &cp.IntegrationCredentialRevision{Ref: "icr_personalfixture", Revision: 1, SecretRef: "kodex-system/kodex-integration-credentials#synthetic-personal",
 			SecretUid: "10000000-0000-4000-8000-000000000001", SecretResourceVersion: "synthetic-version", ContentSha256: strings.Repeat("a", 64), CreatedAt: timestamppb.Now()}},
 		beforeACK: func() { time.Sleep(time.Until(until) + time.Millisecond) }}
-	result, err := executeInvocationClaim(t.Context(), fixture, fixture, claim, Config{InstanceID: "late-ack", RequestTimeout: time.Millisecond, OperationTimeout: time.Millisecond})
+	result, err := executeInvocationClaim(t.Context(), fixture, nil, fixture, claim, Config{InstanceID: "late-ack", RequestTimeout: time.Millisecond, OperationTimeout: time.Millisecond})
 	if err == nil || result.executed || !reflect.DeepEqual(fixture.steps, []string{"begin"}) {
 		t.Fatal("expired successful Begin ACK dispatched a new personal effect", err, fixture.steps)
 	}
@@ -338,7 +338,7 @@ func TestPersonalInvocationLateEffectACKRetainsResult(t *testing.T) {
 				t.Fatal("operation deadline did not expire")
 			}
 		}}
-	result, err := executeInvocationClaim(t.Context(), fixture, fixture, claim, Config{InstanceID: "effect-ack", RequestTimeout: time.Millisecond, OperationTimeout: time.Millisecond})
+	result, err := executeInvocationClaim(t.Context(), fixture, nil, fixture, claim, Config{InstanceID: "effect-ack", RequestTimeout: time.Millisecond, OperationTimeout: time.Millisecond})
 	if err != nil || !result.executed || result.result.Summary != "synthetic accepted effect" || writes != 1 || t.Context().Err() != nil || !reflect.DeepEqual(fixture.steps, []string{"begin", "execute"}) {
 		t.Fatal("late native ACK discarded or replayed admitted effect", err, fixture.steps)
 	}

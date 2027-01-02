@@ -39,14 +39,20 @@ defineProps<{ gate: OwnerGate }>();
         <ul>
           <li v-for="step in gate.reworkPlan[group]" :key="step.stepKey">
             <code>{{ step.stepKey }}</code> ·
-            {{
-              step.nextAttempt === 0
-                ? $t("workflowResults.reworkExhausted")
-                : $t("workflowResults.reworkAttempt", {
-                    previous: step.previousAttempt,
-                    next: step.nextAttempt,
-                  })
-            }}
+            <template v-if="step.nextAttempt === 0">
+              {{ $t("workflowResults.reworkExhausted") }}
+            </template>
+            <template v-else-if="step.previousAttempt === 0">
+              {{ $t("workflowResults.reworkFirstRun") }}
+            </template>
+            <template v-else>
+              {{
+                $t("workflowResults.reworkAttempt", {
+                  previous: step.previousAttempt,
+                  next: step.nextAttempt,
+                })
+              }}
+            </template>
           </li>
         </ul>
       </template>

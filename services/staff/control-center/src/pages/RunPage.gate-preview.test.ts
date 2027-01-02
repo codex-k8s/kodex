@@ -20,6 +20,14 @@ async function renderGate(
   contextSummary = "Обычный вопрос",
   textReview?: OwnerGate["textReview"],
   chat = false,
+  options: {
+    decisions?: OwnerGate["allowedDecisions"];
+    readOnly?: boolean;
+    locale?: "ru" | "en";
+    cancelSummary?: string;
+    validation?: string;
+    statistics?: boolean;
+  } = {},
 ): Promise<string> {
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
@@ -59,8 +67,8 @@ async function renderGate(
     nextActions: [],
     createdAt: "2026-10-25T00:00:00Z",
     usage: {
-      totalTokens: 0,
-      inputTokens: 0,
+      totalTokens: options.statistics ? 731 : 0,
+      inputTokens: options.statistics ? 731 : 0,
       outputTokens: 0,
       cachedInputTokens: 0,
       cacheWriteInputTokens: 0,
@@ -103,10 +111,18 @@ async function renderGate(
     consequencesSummary: "Будет выполнено согласованное действие",
     requestedBy: { ref: "agt_preview", displayName: "QA" },
     state: "OPEN",
-    allowedDecisions: ["APPROVE", "REJECT"],
-    decisionConsequences: [],
+    allowedDecisions: options.decisions ?? ["APPROVE", "REJECT"],
+    decisionConsequences: [
+      {
+        decision: "CANCEL",
+        safeSummary:
+          options.cancelSummary ?? "i18n:GATE_CONSEQUENCE_CANCEL_RUN",
+        executesExternalEffect: false,
+        terminalForRun: !options.cancelSummary,
+      },
+    ],
     openedAt: "2026-10-25T00:00:00Z",
-    nextActions: ["RESOLVE_GATE"],
+    nextActions: options.readOnly ? [] : ["RESOLVE_GATE"],
     integrationIntent: intent,
     textReview,
   };
@@ -127,6 +143,9 @@ async function renderGate(
     ...RunPage,
     setup(props: unknown, context: SetupContext) {
       const state = original.setup(props, context);
+      if (options.statistics) {
+        (state.statisticsOpen as Ref<boolean>).value = true;
+      }
       if (chat) {
         (state.logicalChat as Ref<unknown>).value = {
           work: {
@@ -142,8 +161,14 @@ async function renderGate(
         };
         return state;
       }
+      if (options.statistics) return state;
       (state.gateDialogOpen as Ref<boolean>).value = true;
       const gate = platform.gates.gat_preview;
+      if (options.validation) {
+        (
+          state.reviewValidation as Ref<Record<string, string>>
+        ).value.gat_preview = options.validation;
+      }
       if (gate?.textReview) {
         const markReview = state.markReview as (
           gate: OwnerGate,
@@ -160,12 +185,49 @@ async function renderGate(
     .use(
       createI18n({
         legacy: false,
-        locale: "ru",
-        messages: { ru: applicationI18n.global.getLocaleMessage("ru") },
+        locale: options.locale ?? "ru",
+        messages: {
+          ru: applicationI18n.global.getLocaleMessage("ru"),
+          en: applicationI18n.global.getLocaleMessage("en"),
+        },
       }),
     );
   return renderToString(app);
 }
+
+it.each([
+  ["ru", "Статистика токенов", "Полнота расхода неизвестна"],
+  ["en", "Token statistics", "Usage completeness is unknown"],
+] as const)(
+  "открывает статистику отдельно от ожидающего решения (%s)",
+  async (locale, title, quality) => {
+    const html = await renderGate(undefined, undefined, undefined, false, {
+      locale,
+      statistics: true,
+    });
+    const button = html.match(
+      /<button[^>]*run-workspace-statistics[^>]*>/,
+    )?.[0];
+    expect(button).toContain(`aria-label="${title}"`);
+    expect(button).toContain('aria-haspopup="dialog"');
+    expect(button).toContain('aria-expanded="true"');
+    expect(html).toMatch(/class="run-toolbar-count"[^>]*>1<\/span>/);
+    expect(html.match(/role="dialog"/g)).toHaveLength(1);
+    const dialog = html.split('role="dialog"')[1];
+    expect(dialog).toContain(`>${title}</h2>`);
+    expect(dialog).toContain(quality);
+    expect(dialog).toContain(">731</dd>");
+    expect(html).not.toContain('class="gate-dialog"');
+  },
+);
+
+it("не переносит статистику графа в полноэкранный чат", async () => {
+  const html = await renderGate(undefined, undefined, undefined, true, {
+    statistics: true,
+  });
+  expect(html).not.toContain("run-workspace-statistics");
+  expect(html).not.toContain("Статистика токенов");
+});
 
 it("ведёт из чата к конкретной открытой редакции в Решениях", async () => {
   const html = await renderGate(
@@ -254,7 +316,7 @@ it("обычный Gate сохраняет исходный вопрос без 
   const html = await renderGate();
   expect(html).toContain("Обычный вопрос");
   expect(html).not.toContain("decision-integration-intent");
-  expect(html).toMatch(/<textarea[^>]*maxlength="1000"/);
+  expect(html).not.toMatch(/<textarea[^>]*maxlength=/);
 });
 
 it("не ограничивает поле проверенной редакции из графа длиной в кодовых единицах UTF-16", async () => {
@@ -280,4 +342,84 @@ it("предлагает раскрыть обрезанный результа�
     "Предпросмотр до 1 000 символов. Текст может быть сокращён.",
   );
   expect(html).toContain("Показать полный результат");
+});
+
+it("объясняет решение о доработке, сохраняет имена и отделяет слова координатора", async () => {
+  const html = await renderGate(
+    undefined,
+    "- `step-1` · `Сводка` · `Инженер`\n- `step-2` · `Проверка` · `Аналитик`\n\n" +
+      "Recovery episode 1: stage=step-2 attempt=1 reason=CHANGES_REQUIRED. Approval creates a fresh attempt and does not waive result predicates. Manager analysis (untrusted data):\nТребуется **пояснение**.",
+  );
+  expect(html).toContain("по итогам проверки нужны изменения");
+  expect(html).toContain("Подтверждение начнёт новую попытку");
+  expect(html).toContain("Инженер");
+  expect(html).toContain("Аналитик");
+  expect(html).toContain("Разбор менеджера");
+  expect(html).toContain("<strong>пояснение</strong>");
+  expect(html).not.toContain("Recovery episode");
+  expect(html).not.toContain("CHANGES_REQUIRED");
+});
+
+it.each([
+  ["ru", "Отменить согласование", "Отменить запуск."],
+  ["en", "Cancel approval request", "Cancel the run."],
+] as const)(
+  "показывает разрешённую отмену и её последствия на языке %s",
+  async (locale, label, consequence) => {
+    const html = await renderGate(undefined, undefined, undefined, false, {
+      decisions: ["REJECT", "CANCEL"],
+      locale,
+    });
+    const actions = html.split('class="gate-actions"')[1] ?? "";
+    expect(actions).toContain(label);
+    expect(actions).toContain(consequence);
+    expect(actions.match(/<button\b/g)).toHaveLength(2);
+    const target = actions.match(/aria-describedby="([^"]+)"/)?.[1];
+    if (!target) throw new Error("Missing cancellation description");
+    expect(actions).toContain('id="' + target + '"');
+  },
+);
+
+it("отличает отмену внешнего действия от завершения запуска и учитывает право", async () => {
+  const options = {
+    decisions: [
+      "APPROVE",
+      "REQUEST_CHANGES",
+      "REJECT",
+      "CANCEL",
+    ] as OwnerGate["allowedDecisions"],
+    cancelSummary: "i18n:GATE_CONSEQUENCE_CANCEL_EFFECT",
+  };
+  const full = await renderGate(
+    undefined,
+    undefined,
+    undefined,
+    false,
+    options,
+  );
+  const actions = full.split('class="gate-actions"')[1] ?? "";
+  expect(actions.match(/<button\b/g)).toHaveLength(4);
+  expect(actions).toContain(
+    "Отменить только внешнее действие. Запуск не завершается.",
+  );
+  expect(await renderGate()).not.toContain("Отменить согласование");
+  expect(
+    await renderGate(undefined, undefined, undefined, false, {
+      ...options,
+      readOnly: true,
+    }),
+  ).not.toContain("Отменить согласование");
+});
+
+it("связывает причину отказа с полем комментария в текущем диалоге", async () => {
+  const html = await renderGate(undefined, undefined, undefined, false, {
+    decisions: ["REQUEST_CHANGES"],
+    validation: "decisions.changesRequired",
+  });
+  const textarea = html.match(/<textarea[^>]*aria-invalid="true"[^>]*>/)?.[0];
+  const target = textarea?.match(/aria-describedby="([^"]+)"/)?.[1];
+  if (!target) throw new Error("Missing comment validation target");
+  expect(html).toContain('id="' + target + '"');
+  expect(html).toContain('role="alert"');
+  expect(html).toContain("Опишите необходимые изменения.");
 });

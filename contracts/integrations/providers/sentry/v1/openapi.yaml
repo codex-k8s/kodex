@@ -516,7 +516,23 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Event"
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/Event"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "groupID": {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]{0,31}$"
+                          }
+                        },
+                        "required": [
+                          "groupID"
+                        ]
+                      }
+                    ]
                   },
                   "maxItems": 50
                 }
@@ -2060,7 +2076,7 @@
                       "data": {
                         "type": "object",
                         "properties": {
-                          "fallthrough_type": {
+                          "fallthroughType": {
                             "type": "string",
                             "enum": [
                               "NoOne"
@@ -2068,14 +2084,14 @@
                           }
                         },
                         "required": [
-                          "fallthrough_type"
+                          "fallthroughType"
                         ],
                         "additionalProperties": false
                       },
                       "config": {
                         "type": "object",
                         "properties": {
-                          "target_type": {
+                          "targetType": {
                             "type": "string",
                             "enum": [
                               "user",
@@ -2083,7 +2099,7 @@
                               "issue_owners"
                             ]
                           },
-                          "target_identifier": {
+                          "targetIdentifier": {
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 32,
@@ -2091,7 +2107,7 @@
                           }
                         },
                         "required": [
-                          "target_type"
+                          "targetType"
                         ],
                         "additionalProperties": false
                       }
@@ -2214,7 +2230,7 @@
                     "comparison",
                     "conditionResult"
                   ],
-                  "additionalProperties": false
+                  "additionalProperties": true
                 }
               }
             },
@@ -2222,7 +2238,7 @@
               "logicType",
               "conditions"
             ],
-            "additionalProperties": false
+            "additionalProperties": true
           },
           "actionFilters": {
             "type": "array",
@@ -2263,7 +2279,7 @@
                       "data": {
                         "type": "object",
                         "properties": {
-                          "fallthrough_type": {
+                          "fallthroughType": {
                             "type": "string",
                             "enum": [
                               "NoOne"
@@ -2271,14 +2287,14 @@
                           }
                         },
                         "required": [
-                          "fallthrough_type"
+                          "fallthroughType"
                         ],
                         "additionalProperties": false
                       },
                       "config": {
                         "type": "object",
                         "properties": {
-                          "target_type": {
+                          "targetType": {
                             "type": "string",
                             "enum": [
                               "user",
@@ -2286,15 +2302,16 @@
                               "issue_owners"
                             ]
                           },
-                          "target_identifier": {
+                          "targetIdentifier": {
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 32,
-                            "pattern": "^[1-9][0-9]{0,31}$"
+                            "pattern": "^[1-9][0-9]{0,31}$",
+                            "nullable": true
                           }
                         },
                         "required": [
-                          "target_type"
+                          "targetType"
                         ],
                         "additionalProperties": false
                       }
@@ -2304,7 +2321,7 @@
                       "data",
                       "config"
                     ],
-                    "additionalProperties": false
+                    "additionalProperties": true
                   }
                 }
               },
@@ -2313,7 +2330,7 @@
                 "conditions",
                 "actions"
               ],
-              "additionalProperties": false
+              "additionalProperties": true
             }
           }
         },

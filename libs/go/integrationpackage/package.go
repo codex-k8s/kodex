@@ -303,7 +303,7 @@ func (definition Package) CapabilityByOperation(operation string) (Capability, b
 // ValidateConfiguration checks public connection fields and an imported server pin without reading secrets.
 // ValidateConfiguration проверяет public configuration без credential values.
 func (definition Package) ValidateConfiguration(configuration map[string]string) error {
-	return definition.validateConfiguration(configuration, false)
+	return definition.validateConfiguration(configuration, false, false)
 }
 
 // ValidateConnectionBootstrapConfiguration permits initial public configuration of a shipped
@@ -312,20 +312,36 @@ func (definition Package) ValidateConfiguration(configuration map[string]string)
 // OpenAPI-подключение по поставленному шаблону. Исполнение такого шаблона
 // остаётся запрещённым до owner-привязки опубликованной ревизии.
 func (definition Package) ValidateConnectionBootstrapConfiguration(configuration map[string]string) error {
-	return definition.validateConfiguration(configuration, definition.Metadata.Origin == Origin && definition.Spec.Adapter == string(AdapterOpenAPIMCP))
+	return definition.validateConfiguration(configuration, definition.Metadata.Origin == Origin && definition.Spec.Adapter == string(AdapterOpenAPIMCP), false)
+}
+
+// ValidateRecordedLocalCompose checks only the shape of an installed local SSH record, including during revocation.
+// Execution separately requires the complete controller-owned admission and the current shipped digest.
+// ValidateRecordedLocalCompose проверяет только форму локальной записи SSH, включая отзыв.
+// Исполнение отдельно требует полного допуска контроллера и действующего дайджеста поставляемого пакета.
+func (definition Package) ValidateRecordedLocalCompose(configuration map[string]string) error {
+	address, err := netip.ParseAddr(configuration["address"])
+	if definition.Metadata.Origin != Origin || definition.Metadata.Key != "ssh-compose" || definition.Metadata.Version != "1.1.0" ||
+		definition.Spec.Adapter != string(AdapterSSHCompose) || err != nil || !address.Is4() || !address.IsPrivate() || address.String() != configuration["address"] {
+		return errors.New("local SSH Compose record rejected")
+	}
+	return definition.validateConfiguration(configuration, false, true)
 }
 
 // validateConfiguration rejects unknown or missing fields and enforces the pinned OpenAPI server,
 // except during explicit bootstrap of a non-executable shipped template.
 // validateConfiguration отклоняет неизвестные и отсутствующие поля и проверяет закреплённый сервер
 // OpenAPI, кроме явного начального подключения неисполняемого поставленного шаблона.
-func (definition Package) validateConfiguration(configuration map[string]string, allowUnboundTemplate bool) error {
+func (definition Package) validateConfiguration(configuration map[string]string, allowUnboundTemplate, recordedLocalCompose bool) error {
 	fields := make(map[string]Field, len(definition.Spec.ConfigurationFields))
 	for _, field := range definition.Spec.ConfigurationFields {
 		fields[field.Key] = field
 	}
 	for key, raw := range configuration {
 		field, exists := fields[key]
+		if recordedLocalCompose && key == "address" && field.Format == "PUBLIC_IP" {
+			continue
+		}
 		if !exists || validateConfigurationValue(field, raw) != nil {
 			return errors.New("integration configuration is invalid")
 		}
@@ -472,6 +488,15 @@ func validSSHComposeReference(capability Capability) bool {
 		return false
 	}
 	switch capability.Operation {
+	case "application.build":
+		return field.Key == "merge_invocation_ref" && field.Required && capability.Risk == string(RiskSensitive) &&
+			capability.ApprovalPolicy == string(ApprovalHumanEachEffect) && len(capability.AllowedApprovalPolicies) == 1 &&
+			capability.AllowedApprovalPolicies[0] == string(ApprovalHumanEachEffect) &&
+			capability.Execution.Idempotency == string(IdempotencyEffectKey) && capability.Execution.LeaseProfile == ""
+	case "application.status":
+		if field.Key != "release_ref" || !field.Required {
+			return false
+		}
 	case "ssh.compose.deploy":
 		return field.Key == "inspect_invocation_ref" && field.Required && capability.Execution.LeaseProfile == "SSH_COMPOSE_V1"
 	case "ssh.compose.inspect":

@@ -338,7 +338,7 @@ create_release_source_credential() {
 internal_pull_host=kodex-image-registry.kodex-system.svc.cluster.local:5000
 internal_promotion_host=kodex-image-registry-promotion.kodex-system.svc.cluster.local:5003
 internal_staging_host=kodex-image-registry-staging-read.kodex-system.svc.cluster.local:5004
-for name in pull buildkit-base-pull input-read; do
+for name in pull buildkit-base-pull input-read application-read; do
   create_registry_credential "$name" "$internal_pull_host"
 done
 # Каждый reader сохраняет собственный credential; два адреса не объединяют identities.
@@ -376,6 +376,8 @@ for name in pull buildkit-base-pull staging-read evidence-probe evidence-admissi
 done
 put_material kodex/image-registry/staging-read-authorized htpasswd \
   "$staging_read_acl_directory/htpasswd"
+put_material kodex/integration-gateway/application-read docker-config \
+  "$output_directory/registry/application-read/dockerconfig.json"
 put_material kodex/role-image-builder/input-read docker-config \
   "$output_directory/registry/input-read/dockerconfig.json"
 put_material kodex/release-registry/pull dockerconfigjson \

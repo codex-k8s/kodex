@@ -2,7 +2,7 @@ apiVersion: integrations.kodex.io/v1
 kind: IntegrationPackage
 metadata:
   key: github
-  version: 6.6.0
+  version: 6.8.0
   origin: SHIPPED
 spec:
   name: GitHub
@@ -3780,3 +3780,93 @@ spec:
       timeoutSeconds: 30
       maxAttempts: 1
       retryBackoffMilliseconds: 250
+  - key: github.git.fetch
+    name: Получить ветку с историей Git
+    description: Загружает историю одной ветки на указанной версии в рабочий каталог сотрудника.
+    operation: github.git.fetch
+    risk: READ
+    approvalPolicy: NONE
+    allowedApprovalPolicies: [NONE]
+    resourceScope:
+      kind: GITHUB_SCOPE
+      connectionFields: [scope_kind, repositories]
+    inputFields:
+      - { key: repository_full_name, type: STRING, format: IDENTIFIER, required: true, maximumLength: 201 }
+      - { key: repository_id, type: INTEGER, required: true, minimum: 1, maximum: 9007199254740991 }
+      - { key: branch, type: STRING, format: IDENTIFIER, required: true, maximumLength: 128 }
+      - { key: head_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40 }
+    outputFields:
+      - { key: head_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40 }
+      - { key: bundle_base64, type: STRING, format: PLAIN, required: false, maximumLength: 43692 }
+      - { key: bundle_ref, type: STRING, format: IDENTIFIER, required: false, maximumLength: 69 }
+    execution:
+      idempotency: READ_ONLY
+      timeoutSeconds: 60
+      maxAttempts: 1
+      retryBackoffMilliseconds: 500
+  - key: github.git.push
+    name: Опубликовать изменения рабочей ветки
+    description: Создаёт или продолжает рабочую ветку kodex/ без принудительной перезаписи, удаления и слияния.
+    operation: github.git.push
+    risk: WRITE
+    approvalPolicy: HUMAN_EACH_EFFECT
+    allowedApprovalPolicies: [HUMAN_EACH_EFFECT, HUMAN_SCOPED]
+    resourceScope:
+      kind: GITHUB_SCOPE
+      connectionFields: [scope_kind, repositories]
+    approvalScope:
+      name: Репозиторий и пара веток
+      requiredInputPaths: [/repository_id, /repository_full_name, /branch, /base_branch]
+      limits: { durationSeconds: 86400, maxEffects: 100 }
+      allowedLifetimes: [ROOT_RUN]
+    inputFields:
+      - { key: repository_full_name, type: STRING, format: IDENTIFIER, required: true, maximumLength: 201 }
+      - { key: repository_id, type: INTEGER, required: true, minimum: 1, maximum: 9007199254740991 }
+      - { key: branch, type: STRING, format: IDENTIFIER, required: true, maximumLength: 128 }
+      - { key: head_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40 }
+      - { key: base_branch, type: STRING, format: IDENTIFIER, required: true, maximumLength: 128 }
+      - { key: base_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40 }
+      - { key: expected_old_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40 }
+      - { key: bundle_base64, type: STRING, format: PLAIN, required: false, maximumLength: 43692 }
+      - { key: bundle_ref, type: STRING, format: IDENTIFIER, required: false, maximumLength: 69 }
+    outputFields:
+      - { key: head_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40 }
+      - { key: branch, type: STRING, format: IDENTIFIER, required: true, maximumLength: 128 }
+    execution:
+      idempotency: EFFECT_KEY
+      timeoutSeconds: 60
+      maxAttempts: 1
+      retryBackoffMilliseconds: 500
+  - key: github.git.propose
+    name: Создать предложение изменений из Git
+    description: Открывает pull request на проверенных версиях рабочей и целевой веток. Не разрешает слияние.
+    operation: github.git.propose
+    risk: WRITE
+    approvalPolicy: HUMAN_EACH_EFFECT
+    allowedApprovalPolicies: [HUMAN_EACH_EFFECT, HUMAN_SCOPED]
+    resourceScope:
+      kind: GITHUB_SCOPE
+      connectionFields: [scope_kind, repositories]
+    approvalScope:
+      name: Репозиторий и пара веток
+      requiredInputPaths: [/repository_id, /repository_full_name, /branch, /base_branch]
+      limits: { durationSeconds: 86400, maxEffects: 100 }
+      allowedLifetimes: [ROOT_RUN]
+    inputFields:
+      - { key: repository_full_name, type: STRING, format: IDENTIFIER, required: true, maximumLength: 201 }
+      - { key: repository_id, type: INTEGER, required: true, minimum: 1, maximum: 9007199254740991 }
+      - { key: branch, type: STRING, format: IDENTIFIER, required: true, maximumLength: 128 }
+      - { key: head_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40 }
+      - { key: base_branch, type: STRING, format: IDENTIFIER, required: true, maximumLength: 128 }
+      - { key: base_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40 }
+      - { key: title, type: STRING, format: PLAIN, required: true, maximumLength: 200 }
+      - { key: body, type: STRING, format: PLAIN, required: true, maximumLength: 4096 }
+    outputFields:
+      - { key: head_sha, type: STRING, format: IDENTIFIER, required: true, maximumLength: 40 }
+      - { key: url, type: STRING, format: HTTPS_URL, required: true, maximumLength: 2048 }
+      - { key: number, type: INTEGER, required: true, minimum: 1, maximum: 9007199254740991 }
+    execution:
+      idempotency: EFFECT_KEY
+      timeoutSeconds: 60
+      maxAttempts: 1
+      retryBackoffMilliseconds: 500

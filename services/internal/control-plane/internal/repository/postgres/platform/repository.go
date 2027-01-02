@@ -21,6 +21,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/libs/go/objectstorage"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/libs/go/sshcompose"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/artifactpolicy"
@@ -53,8 +54,10 @@ const (
 // Repository реализует хранение владельца через переданные pool и object store с настроенными
 // scanners, каталогами и credential descriptors; закрытие pool ему не принадлежит.
 type Repository struct {
+	sshComposeAdmission             sshcompose.Admission
 	sshIdentityUploadEndpoint       *value.SSHIdentityUploadEndpoint
 	interactionPublicOrigin         string
+	automationVerifier              platformrepo.AutomationVerifier
 	modelMeasurementObserver        func(runtimecontract.ModelMeasurement)
 	sshComposeSigningKey            []byte
 	pool                            *pgxpool.Pool
@@ -103,16 +106,18 @@ type ProviderCredentialConfig struct {
 // RoleImageConfig связывает role-image policy, runtime contract, сроки claims, repositories и
 // default image с ключом подписания fenced supply-chain tokens.
 type RoleImageConfig struct {
-	PolicyRevision, RoleRuntimeContractRevision uint64
-	PolicySHA256, RoleRuntimeContractSHA256     string
-	WorkspaceStorageProfile                     string
-	BuildLeaseDuration, AdmissionClaimTTL       time.Duration
-	PromotionClaimTTL                           time.Duration
-	MaximumAttempts                             uint32
-	StagingRepository, PromotedRepository       string
-	DefaultImageReference, DefaultImageDigest   string
-	TrustedRoleBaseDigest                       string
-	LeaseSigningKey                             []byte
+	ApplicationBuilderImage, ApplicationSignerSHA256            string
+	ApplicationStagingRepository, ApplicationPromotedRepository string
+	PolicyRevision, RoleRuntimeContractRevision                 uint64
+	PolicySHA256, RoleRuntimeContractSHA256                     string
+	WorkspaceStorageProfile                                     string
+	BuildLeaseDuration, AdmissionClaimTTL                       time.Duration
+	PromotionClaimTTL                                           time.Duration
+	MaximumAttempts                                             uint32
+	StagingRepository, PromotedRepository                       string
+	DefaultImageReference, DefaultImageDigest                   string
+	TrustedRoleBaseDigest                                       string
+	LeaseSigningKey                                             []byte
 }
 
 // New requires pool, object store, the supported provider and a model, loads shipped definitions

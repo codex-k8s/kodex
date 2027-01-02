@@ -105,14 +105,19 @@ func (repository *Repository) claimManagedSSHInvocationsTx(ctx context.Context, 
 	var afterRef string
 	args := pgx.StrictNamedArgs{"organization_id": current.organizationID}
 	if err := tx.QueryRow(ctx, querySSHInvocationCursor, args).Scan(&after, &afterRef); err != nil {
-		return nil, errs.ErrUnavailable
+		// A peer holds this queue. Other delivery classes remain eligible.
+		// Эту очередь обходит другая реплика. Остальные очереди остаются доступны.
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	if _, err := tx.Exec(ctx, queryWorkersClaimintegrationinvocationsExpireStaleInvocationLeases, current.organizationID, principal.CallerWorkload); err != nil {
-		return nil, errs.ErrUnavailable
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	rows, err := tx.Query(ctx, querySSHInvocationCandidates, pgx.StrictNamedArgs{"organization_id": current.organizationID, "after_created_at": after, "after_ref": afterRef})
 	if err != nil {
-		return nil, errs.ErrUnavailable
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	// position retains discovery order only; eligibility always comes from a fresh locked owner read.
 	// position хранит только discovery order; eligibility всегда приходит из fresh locked owner read.
@@ -123,15 +128,15 @@ func (repository *Repository) claimManagedSSHInvocationsTx(ctx context.Context, 
 	positions := make([]position, 0, 32)
 	for rows.Next() {
 		var candidate position
-		if rows.Scan(&candidate.ref, &candidate.created) != nil {
+		if err := rows.Scan(&candidate.ref, &candidate.created); err != nil {
 			rows.Close()
-			return nil, errs.ErrUnavailable
+			return nil, serializableTransactionError(err, errs.ErrUnavailable)
 		}
 		positions = append(positions, candidate)
 	}
 	rows.Close()
-	if rows.Err() != nil {
-		return nil, errs.ErrUnavailable
+	if err := rows.Err(); err != nil {
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	claims := make([]map[string]any, 0, limit)
 	processed := 0
@@ -158,7 +163,7 @@ func (repository *Repository) claimManagedSSHInvocationsTx(ctx context.Context, 
 			continue
 		}
 		if err != nil {
-			return nil, errs.ErrUnavailable
+			return nil, serializableTransactionError(err, errs.ErrUnavailable)
 		}
 		claim, err := repository.claimSSHInvocationCandidateTx(ctx, tx, current, principal, instance, candidate)
 		if accessInfrastructureFailure(err) {
@@ -186,7 +191,7 @@ func (repository *Repository) claimManagedSSHInvocationsTx(ctx context.Context, 
 		after, afterRef = time.Unix(0, 0).UTC(), ""
 	}
 	if _, err := tx.Exec(ctx, querySSHInvocationCursorAdvance, pgx.StrictNamedArgs{"organization_id": current.organizationID, "after_created_at": after, "after_ref": afterRef}); err != nil {
-		return nil, errs.ErrUnavailable
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	return claims, nil
 }

@@ -6,10 +6,13 @@ import (
 	"testing"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/authorityclient"
 	internalrpcauthorityv1 "github.com/codex-k8s/kodex/libs/go/internalrpcauth/gen/internalrpcauthority/v1"
 	secretbrokerv1 "github.com/codex-k8s/kodex/libs/go/secretbrokerapi/gen/secretbroker/v1"
 	sttv1 "github.com/codex-k8s/kodex/libs/go/sttapi/gen/stt/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // TestRouteProtectedUnaryProtectsExactServices records interceptor/handler calls for enumerated protected
@@ -51,13 +54,27 @@ func TestRouteProtectedUnaryProtectsExactServices(t *testing.T) {
 		secretbrokerv1.RuntimeCredentialProjectionService_CheckRuntimeCredentialProjectionReadiness_FullMethodName,
 		sttv1.TranscriptionCredentialProjectionService_ProjectTranscriptionCredential_FullMethodName,
 	}
+	// Check every generated managed RPC, including methods added after the initial rollout.
+	// Проверяем все сгенерированные управляемые RPC, включая добавленные после первой поставки.
+	for _, service := range []*grpc.ServiceDesc{
+		&secretbrokerv1.ManagedSSHService_ServiceDesc,
+		&secretbrokerv1.ManagedKubernetesService_ServiceDesc,
+	} {
+		for _, rpc := range service.Methods {
+			protectedMethods = append(protectedMethods, "/"+service.ServiceName+"/"+rpc.MethodName)
+		}
+	}
 	for _, method := range protectedMethods {
 		result, err := interceptor(context.Background(), nil, &grpc.UnaryServerInfo{FullMethod: method}, handler)
 		if err != nil || result != "protected" {
-			t.Fatalf("protected method %q bypassed authorization verifier", method)
+			t.Errorf("protected method %q bypassed authorization verifier", method)
 		}
 	}
-	result, err := interceptor(context.Background(), nil, &grpc.UnaryServerInfo{
+	ctx, err := brokerClientHandshake(t, "control-api-gateway")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{
 		FullMethod: secretbrokerv1.SecretBrokerService_CheckReadiness_FullMethodName,
 	}, handler)
 	if err != nil || result != "handler" || protectedCalls != len(protectedMethods) || handlerCalls != 1 {
@@ -111,6 +128,26 @@ func TestProviderVerifierReadinessFailsClosed(t *testing.T) {
 	} {
 		if err := (providerVerifierReadiness{client: client}).Check(context.Background()); err == nil {
 			t.Fatal("unready verifier was accepted")
+		}
+	}
+}
+
+// TestManagedSSHVerifierRequiresPeer checks that the real interceptor rejects an absent
+// transport identity before any managed SSH handler can access the underlying service.
+// TestManagedSSHVerifierRequiresPeer проверяет отказ штатного перехватчика без данных
+// об удостоверенном клиенте до обращения любого обработчика SSH к службе.
+func TestManagedSSHVerifierRequiresPeer(t *testing.T) {
+	t.Parallel()
+	interceptor := routeProtectedUnary(authorityclient.VerifierUnaryServerInterceptor(verifierReadinessClient{}))
+	service := &secretbrokerv1.ManagedSSHService_ServiceDesc
+	for _, method := range service.Methods {
+		info := &grpc.UnaryServerInfo{FullMethod: "/" + service.ServiceName + "/" + method.MethodName}
+		_, err := interceptor(context.Background(), nil, info, func(context.Context, any) (any, error) {
+			t.Fatalf("unverified request reached %s", info.FullMethod)
+			return nil, nil
+		})
+		if status.Code(err) != codes.Unauthenticated {
+			t.Errorf("expected unauthenticated for %s, got %v", info.FullMethod, err)
 		}
 	}
 }

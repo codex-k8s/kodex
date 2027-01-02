@@ -61,10 +61,18 @@ describe("Closed server message keys", () => {
   );
 
   it.each([
+    ["ru", "WORKFLOW_REJECTED", "Результат этапа отклонён"],
+    ["en", "WORKFLOW_REJECTED", "The step result was rejected"],
+    ["ru", "RUNTIME_WORKSPACE_INVALID", "рабочую папку"],
+    ["en", "RUNTIME_WORKSPACE_INVALID", "workspace"],
+    ["ru", "RUNTIME_RESULT_INVALID", "результат работы"],
+    ["en", "RUNTIME_RESULT_INVALID", "the result"],
     ["ru", "RUNTIME_WORKLOAD_EXITED", "Исполнитель завершил работу с ошибкой"],
     ["en", "RUNTIME_WORKLOAD_EXITED", "The worker exited with an error"],
     ["ru", "RUNTIME_INTERRUPTED", "Исполнение прервано"],
     ["en", "RUNTIME_INTERRUPTED", "Execution was interrupted"],
+    ["ru", "RUNTIME_TEMP_STORAGE_EXHAUSTED", "лимит временного диска"],
+    ["en", "RUNTIME_TEMP_STORAGE_EXHAUSTED", "temporary storage limit"],
     ["ru", "RUNTIME_ENVIRONMENT_EVICTED", "Окружение исполнения выселено"],
     [
       "en",

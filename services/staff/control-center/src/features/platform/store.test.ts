@@ -929,6 +929,149 @@ describe("platform store", () => {
     },
   );
 
+  describe("точность createdAt файла", () => {
+    const projectRef = "project_synthetic";
+    const second = "2027-01-01T14:59:18";
+    const original: Artifact = {
+      ...artifact("art_time", projectRef),
+      createdAt: second + ".99594Z",
+      nextActions: ["DOWNLOAD"],
+    };
+    const incoming = { ...original, createdAt: second + ".995940Z" };
+    it.each([undefined, projectRef])(
+      "сохраняет объект в каталоге %s между эквивалентными снимками, но не через удаление",
+      (scope) => {
+        selectProjectRef(scope);
+        const store = usePlatformStore();
+        const apply = (artifacts: Artifact[]) =>
+          store.applyPlatformSnapshot("ARTIFACT", scope, {
+            catalog: { artifacts },
+          });
+        const other = artifact("art_second", projectRef);
+        apply([original, other]);
+        const first = store.artifacts[original.ref];
+        expect(first).toBeDefined();
+        apply([other, incoming]);
+        expect(store.artifacts[original.ref]).toBe(first);
+        expect(first?.createdAt).toBe(second + ".99594Z");
+        expect(incoming.createdAt).toBe(second + ".995940Z");
+        apply([other]);
+        expect(store.artifacts[original.ref]).toBeUndefined();
+        apply([other, { ...incoming }]);
+        expect(store.artifacts[original.ref]).not.toBe(first);
+      },
+    );
+
+    it("сверяет обзор и адресное чтение с кэшем без переписывания ответов", async () => {
+      const store = usePlatformStore();
+      store.artifacts[original.ref] = original;
+      const first = store.artifacts[original.ref];
+      const active = run(1);
+      const apply = (createdAt: string) =>
+        store.applyPlatformSnapshot("PROJECT", undefined, {
+          catalog: { projects: [], nextActions: [] },
+          overview: {
+            overview: {
+              activeRuns: [{ ...active, createdAt }],
+              pendingGates: [],
+              recentArtifacts: [incoming],
+            },
+          },
+        });
+      apply(original.createdAt);
+      expect(store.overview?.recentArtifacts[0]?.createdAt).toBe(
+        incoming.createdAt,
+      );
+      expect(store.artifacts[original.ref]).toBe(first);
+      const firstRun = store.runs[active.ref];
+      apply(incoming.createdAt);
+      expect(store.runs[active.ref]).not.toBe(firstRun);
+      getArtifactMock.mockResolvedValueOnce({
+        data: incoming,
+        error: undefined,
+        request: new Request("https://kodex.test/api/v1/artifacts/art_time"),
+        response: new Response(null, { status: 200 }),
+      });
+      expect(await store.readArtifact(original.ref)).toBe(incoming);
+      expect(store.artifacts[original.ref]).toBe(first);
+    });
+
+    it.each([
+      ["2027-01-01T14:59:18.524070Z", "2027-01-01T14:59:18.52407Z", true],
+      ["2024-02-29T23:59:59Z", "2024-02-29T23:59:59.000000000Z", true],
+      [second + ".12345678Z", second + ".123456780Z", true],
+      [second + ".123456780Z", second + ".123456781Z", false],
+      [second + ".123456Z", second + ".123457Z", false],
+      [second + ".1Z", second + ".1000000000Z", false],
+      [second + ".1Z", second + ".100+00:00", false],
+      [second + ".1Z", second + ".10Z\n", false],
+      [second + ".1z", second + ".10z", false],
+      ["2027-02-29T14:59:18.1Z", "2027-02-29T14:59:18.10Z", false],
+      ["2027-01-01T24:00:00.1Z", "2027-01-01T24:00:00.10Z", false],
+      [second + "Z", second + ".Z", false],
+    ] as const)(
+      "сопоставляет только канонические UTC-доли без округления %s и %s",
+      (left, right, equal) => {
+        const store = usePlatformStore();
+        store.artifacts[original.ref] = { ...original, createdAt: left };
+        const first = store.artifacts[original.ref];
+        store.applyPlatformSnapshot("ARTIFACT", undefined, {
+          catalog: { artifacts: [{ ...original, createdAt: right }] },
+        });
+        expect(store.artifacts[original.ref] === first).toBe(equal);
+      },
+    );
+
+    it.each([
+      { nextActions: [] },
+      { version: 2 },
+      { currentRevisionRef: "rev_other" },
+      { digest: "other" },
+      { scanState: "QUARANTINED" },
+      { projectRef: "project_other" },
+      { previewAvailable: false },
+      { agentBindings: ["agt_other"] },
+      { deletedAt: second + ".995940Z" },
+    ])("не скрывает разницу в остальных полях %o", (change) => {
+      const store = usePlatformStore();
+      const previous =
+        "deletedAt" in change
+          ? { ...original, deletedAt: original.createdAt }
+          : original;
+      store.artifacts[original.ref] = previous;
+      const first = store.artifacts[original.ref];
+      const updated = { ...incoming, ...change };
+      store.applyPlatformSnapshot("ARTIFACT", undefined, {
+        catalog: { artifacts: [updated] },
+      });
+      expect(store.artifacts[original.ref]).not.toBe(first);
+      expect(store.artifacts[original.ref]).toEqual(updated);
+    });
+
+    it("событие файла явно заменяет равный объект", () => {
+      const store = usePlatformStore();
+      const event = runEvent(2);
+      store.graphs[event.runRef] = {
+        runRef: event.runRef,
+        sequence: 1,
+        revision: 1,
+        nodes: [],
+        edges: [],
+      };
+      store.artifacts[original.ref] = original;
+      const first = store.artifacts[original.ref];
+      expect(
+        store.applyRunEvent({
+          ...event,
+          type: "ARTIFACT_AVAILABLE",
+          artifactRef: incoming.ref,
+          artifact: incoming,
+        }),
+      ).toBe("applied");
+      expect(store.artifacts[original.ref]).not.toBe(first);
+      expect(store.artifacts[original.ref]?.createdAt).toBe(incoming.createdAt);
+    });
+  });
   it("не читает artifact без bootstrap и не кеширует чужой exact ref", async () => {
     const store = usePlatformStore();
     store.bootstrap = undefined;
@@ -1252,6 +1395,62 @@ describe("platform store", () => {
     expect(listOwnerGatesMock).toHaveBeenCalledWith(
       expect.objectContaining({ query: { states: ["OPEN"], pageSize: 1 } }),
     );
+  });
+
+  it("возвращает только разрешённые ответы после свежей сверки, начатой после отзыва", async () => {
+    const store = usePlatformStore();
+    const gate: OwnerGate = {
+      ...ownerGate(),
+      allowedDecisions: ["CANCEL", "REJECT"],
+      nextActions: ["RESOLVE_GATE"],
+      reworkPlan: {
+        schema: "kodex.workflow-upstream-rework-preview.v1",
+        sourceStepKey: "review",
+        sourceAttempt: 1,
+        authors: [],
+        rechecks: [],
+        blockReason: "WORKFLOW_IRREVERSIBLE_EFFECT_REPAIR_REQUIRED",
+      },
+    };
+    const reply = {
+      data: { items: [gate], total: 1 },
+      response: new Response(null, { status: 200 }),
+    };
+    const delayed = createDeferred<typeof reply>();
+    store.gates[gate.ref] = gate;
+    listOwnerGatesMock
+      .mockReturnValueOnce(delayed.promise)
+      .mockResolvedValueOnce({
+        ...reply,
+        data: { items: [{ ...gate, ref: "gate_other" }, gate], total: 2 },
+      });
+    const old = store.loadGates(gate.projectRef, gate.runRef);
+    store.gates[gate.ref] = { ...gate, nextActions: [] };
+    delayed.resolve(reply);
+    await old;
+    expect(store.gateRestrictions.restrict(gate).nextActions).toEqual([]);
+    store.gates[gate.ref] = { ...gate, nextActions: [] };
+    await store.loadGates(gate.projectRef, gate.runRef);
+    expect(listOwnerGatesMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cache: "no-store" }),
+    );
+    expect(store.gateRestrictions.restrict(gate).allowedDecisions).toEqual([
+      "CANCEL",
+      "REJECT",
+    ]);
+    const stale: OwnerGate = {
+      ...gate,
+      allowedDecisions: ["APPROVE", "CANCEL"],
+      reworkPlan: undefined,
+    };
+    if (!gate.reworkPlan) throw new Error("Missing synthetic rework plan");
+    const oldPlan = { ...gate.reworkPlan, blockReason: undefined };
+    const previous = { ...stale, reworkPlan: oldPlan };
+    expect(store.gateRestrictions.restrict(previous).allowedDecisions).toEqual([
+      "CANCEL",
+    ]);
+    store.clearOwnerState();
+    expect(store.gateRestrictions.restrict(previous)).toBe(previous);
   });
 
   it("сохраняет ссылки на одинаковые данные realtime и применяет изменения прав при той же версии", () => {

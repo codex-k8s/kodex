@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
@@ -22,6 +23,18 @@ type CredentialProbeResult struct {
 	ObservedPermissionProfiles                    []string
 	ExpiresAt                                     *time.Time
 	GitHubDiscovery                               *integrationpackage.GitHubDiscoveryPage
+}
+
+// PersonalCredentialProjected checks only the exact mounted name pinned by the owner claim.
+// File contents and the expected digest are checked on each use after fresh probe admission.
+// PersonalCredentialProjected сверяет только наличие имени из полученного от владельца задания.
+// Содержимое и ожидаемый дайджест проверяются при каждом использовании после свежего допуска.
+func (adapter *Adapter) PersonalCredentialProjected(credential *CredentialRevision) bool {
+	if credential == nil {
+		return false
+	}
+	key, ok := strings.CutPrefix(credential.SecretRef, exactCredentialSecretPrefix)
+	return ok && adapter.credentials.KeyProjected(key)
 }
 
 // VerifyPersonalCredential performs the existing health check followed by a finite registry of

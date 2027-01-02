@@ -18,9 +18,9 @@ import {readAuthorityExecutable} from './authority-executable-readback.mjs';
 import {authorityGoImage,createSourceMigrationJob,validateRenderedSourceMigration,validateSourceDeliveryPlan,validateSourceMigrationReceipt,validateSourcePublisher,verifySourceMigrationReadback} from './authority-rotation-source-delivery-model.mjs';
 import {readSourceMigrationReceipt} from './authority-source-migration-receipt.mjs';
 import {workloadPods} from '../dev/component-manifest.mjs';
-import {catalogPolicyTransition, catalogPolicySource, validateCatalogPolicy, isPortableAuthorityTransition, authorityPolicySource, validateAuthorityPolicy, authorityPolicyTransitionConfiguration, authorityPolicyReadbackContract, readAuthorityPrivateJSON, readCatalogTarget, catalogKubeconfig, verifyCatalogTransition, readCatalogMaintenance, verifyCatalogAdmission, writeAuthorityPrivatePlan, syncAuthorityJournalDirectory, parseAuthorityPrivateJSON, readAuthorityPrivateText} from './authority-catalog-transition.mjs';
+import {catalogPolicyTransition, isPortableAuthorityTransition, authorityPolicySource, validateAuthorityPolicy, authorityPolicyTransitionConfiguration, authorityPolicyReadbackContract, readAuthorityPrivateJSON, readCatalogTarget, catalogKubeconfig, verifyCatalogTransition, readCatalogMaintenance, verifyCatalogAdmission, writeAuthorityPrivatePlan, syncAuthorityJournalDirectory, parseAuthorityPrivateJSON, readAuthorityPrivateText} from './authority-catalog-transition.mjs';
 import {renderAuthorityPolicyEnvironment} from './authority-policy-environment.mjs';
-import {runtimeInspectionAuthorityTransition,searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,roomsAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatRegistrySource} from './authority-work-chat-transition.mjs';
+import {runtimeInspectionAuthorityTransition,searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,nodeRetryAuthorityTransition,workflowAuthorityTransition,roomsAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatRegistrySource} from './authority-work-chat-transition.mjs';
 import {personalIntegrationsAuthorityTransition,planPersonalIntegrationsAuthorityRegistry,validatePersonalIntegrationsAuthorityRegistry} from './authority-personal-integrations-source.mjs';
 import {activeDeploymentPods,isProvenStoppedPod} from './stable-archive-transition.mjs';
 import {componentServingReady,readCombinedComponentServingScope,readComponentServingInventories,readComponentServingInventory} from './portable-component-migration.mjs';
@@ -179,6 +179,72 @@ export function validateSourceMigrationPrerequisite(sourceDelivery,receipt,actua
  verifySourceMigrationReadback(actual,expected,receipt);requireValue(actual.status?.succeeded===1,'SOURCE_DELIVERY_MIGRATION_NOT_SUCCEEDED');return expected;
 }
 
+const rotationPolicyPath='deploy/k8s/base/internal-rpc-authority-publisher/authority-policy.json';
+
+// В дереве выпуска хранится полный каталог. Для промежуточного перехода его
+// точные байты проверяются до выбора отдельно закреплённой проекции.
+function readRotationPolicy(source,transition){
+ const bytes=readFileSync(`${source}/${rotationPolicyPath}`);
+ if(!transition)return bytes.toString('utf8');
+ const {profile,environment}=transition;
+ const origin=authorityPolicySource('desired',usesImmutableCatalogProjection(profile)?nodeRetryAuthorityTransition:profile);
+ requireValue(bytes.equals(Buffer.from(origin.raw)),'CATALOG_POLICY_SOURCE_REJECTED');
+ const desired=authorityPolicySource('desired',profile);
+ return renderAuthorityPolicyEnvironment(desired.raw,environment).raw;
+}
+
+// Kubernetes суммирует байты значений data и декодированные значения binaryData.
+// Посторонние записи сохраняются и тоже входят в размер будущего объекта.
+function verifyRegistrySize(registry){
+ let total=0;
+ for(const value of Object.values(registry.data)){
+  requireValue(typeof value==='string','ROTATION_REGISTRY_DATA_REJECTED');
+  total+=Buffer.byteLength(value);
+ }
+ for(const value of Object.values(registry.binaryData??{})){
+  requireValue(typeof value==='string','ROTATION_REGISTRY_DATA_REJECTED');
+  const bytes=Buffer.from(value,'base64');
+  requireValue(bytes.toString('base64')===value,'ROTATION_REGISTRY_DATA_REJECTED');
+  total+=bytes.length;
+ }
+ requireValue(total<=(1<<20),'ROTATION_REGISTRY_CONFIGMAP_TOO_LARGE');
+}
+
+// Предварительная проверка и план под изоляцией используют одинаковую замену.
+function prepareRegistry(plan,liveRegistry,requestedRegistryFile){
+ const profile=plan.policyTransition?.profile,workChat=usesImmutableCatalogProjection(profile),personal=profile===personalIntegrationsAuthorityTransition;
+ const registryFile=`${plan.source}/deploy/k8s/base/internal-rpc-authority-publisher/key-delivery-targets.yaml`;
+ requireValue(!requestedRegistryFile||requestedRegistryFile===registryFile,'EXACT_ROTATION_REGISTRY_FILE_REQUIRED');
+ const policyRaw=readRotationPolicy(plan.source,plan.policyTransition);
+ const desiredPolicy=validateRotationPolicy(policyRaw,plan.policyTransition),previousPolicy=validatePredecessorPolicy(liveRegistry.data?.['authority-policy.json'],plan.policyTransition);
+ const registrySource=readFileSync(registryFile,'utf8');
+ const liveTargets=liveRegistry.data?.['key-delivery-targets.yaml'];
+ const advance=workChat?advanceWorkChatAuthorityRegistry(liveTargets,registrySource)
+   :personal?{raw:planPersonalIntegrationsAuthorityRegistry(liveTargets).raw,previous:deriveRegistryRotationIdentity(liveTargets)}
+   :profile===telegramPolicyTransition?{raw:advanceTelegramRegistry(liveTargets,registrySource),previous:deriveRegistryRotationIdentity(liveTargets)}
+   :deriveCanonicalRegistryAdvance(liveTargets,registrySource);
+ const desiredData=structuredClone(liveRegistry.data);desiredData['key-delivery-targets.yaml']=advance.raw;desiredData['authority-policy.json']=policyRaw;
+ verifyRegistrySize({...liveRegistry,data:desiredData});
+ requireValue(fingerprint(liveRegistry.data)!==fingerprint(desiredData),'ROTATION_REGISTRY_MUST_ADVANCE');
+ const previousIdentity=advance.previous;
+ const identity=deriveRegistryRotationIdentity(desiredData['key-delivery-targets.yaml']);
+ requireValue(identity.sourceRevision===previousIdentity.sourceRevision+1,'ROTATION_REGISTRY_REVISION_MUST_ADVANCE');
+ const registry={...(personal?{predecessorRaw:liveRegistry.data['key-delivery-targets.yaml']}:{}),uid:liveRegistry.metadata.uid,resourceVersion:liveRegistry.metadata.resourceVersion,
+  currentDataSHA256:fingerprint(liveRegistry.data),desiredData,desiredDataSHA256:fingerprint(desiredData),sourceFile:registryFile.slice(plan.source.length+1),
+  previousSourceRevision:previousIdentity.sourceRevision,previousSourceDigestSHA256:previousIdentity.sourceDigestSHA256,
+  sourceRevision:identity.sourceRevision,sourceDigestSHA256:identity.sourceDigestSHA256,
+  policySourceFile:rotationPolicyPath,previousPolicyRevision:previousPolicy.revision,previousPolicySHA256:previousPolicy.sha256,policyRevision:desiredPolicy.revision,policySHA256:desiredPolicy.sha256};
+ return {registry,ownerOperationID:identity.ownerOperationID};
+}
+
+function verifyRegistryPreview(desired,actual){
+ const select=object=>({apiVersion:object.apiVersion,kind:object.kind,name:object.metadata?.name,
+  namespace:object.metadata?.namespace,uid:object.metadata?.uid,resourceVersion:object.metadata?.resourceVersion,
+  labels:object.metadata?.labels??{},annotations:object.metadata?.annotations??{},immutable:object.immutable??false,
+  data:object.data,binaryData:object.binaryData??{}});
+ requireValue(fingerprint(select(desired))===fingerprint(select(actual)),'ROTATION_REGISTRY_DRY_RUN_DRIFT');
+}
+
 export function createRegistryCAS(current,plan){
  requireValue(current?.kind==='ConfigMap'&&current.metadata?.uid===plan.registry.uid&&
   current.metadata?.resourceVersion===plan.registry.resourceVersion&&
@@ -192,6 +258,7 @@ export function createRegistryCAS(current,plan){
  const desired=structuredClone(current);delete desired.status;
  for(const key of ['managedFields','creationTimestamp','generation'])delete desired.metadata[key];
  desired.data=structuredClone(plan.registry.desiredData);
+ verifyRegistrySize(desired);
  desired.metadata.annotations={...desired.metadata.annotations,'kodex.dev/rotation-intent':plan.intentID,
   'kodex.dev/rotation-operation':plan.ownerOperationID,
   'kodex.dev/rotation-registry-sha256':plan.registry.desiredDataSHA256};
@@ -321,6 +388,8 @@ export async function readRuntimeInspectionAuthorityTerminal(input,kube,io={}){r
 export async function readRuntimeWebReadAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,runtimeWebReadAuthorityTransition);}
 export async function readProviderRouteRegistrationAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,providerRouteRegistrationAuthorityTransition);}
 export async function readSearchAndRouteAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,searchAndRouteAuthorityTransition);}
+export async function readNodeRetryAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,nodeRetryAuthorityTransition);}
+export async function readWorkflowAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,workflowAuthorityTransition);}
 export async function readRoomsAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,roomsAuthorityTransition);}
 export async function readSharingAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,sharingAuthorityTransition);}
 export async function readAvailabilityAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,availabilityAuthorityTransition);}
@@ -363,6 +432,7 @@ async function readPortableAuthorityTerminal({plan,events,freshPlan,freshEvents,
   registry.metadata.annotations?.['kodex.dev/rotation-intent']===plan.intentID&&registry.metadata.annotations?.['kodex.dev/rotation-operation']===plan.ownerOperationID&&
   publisher.metadata.uid===plan.publisher.uid&&fingerprint(publisher.spec)===plan.publisher.desiredSpecSHA256&&
   publisher.spec.template.metadata.annotations?.['kodex.dev/authority-rotation-operation']===plan.ownerOperationID,'CATALOG_AUTHORITY_TERMINAL_TARGET_DRIFT');
+ requireValue(readRotationPolicy(plan.source,plan.policyTransition)===registry.data['authority-policy.json'],'ROTATION_REGISTRY_SOURCE_DRIFT');
  const policy=validateAuthorityPolicy(registry.data['authority-policy.json'],'desired',plan.policyTransition);
  const identity=deriveRegistryRotationIdentity(registry.data['key-delivery-targets.yaml']);
  if(profile===telegramPolicyTransition)validateTelegramRegistry(registry.data['key-delivery-targets.yaml'],'desired');
@@ -495,7 +565,7 @@ export async function main(args,io={}){
   requireValue(options['--check-predecessor']==='true'&&workChat&&command==='plan'&&options['--action']==='status',
     'WORK_CHAT_PREFLIGHT_SCOPE_REJECTED');
   await readWorkChatPredecessor(catalogTarget);
-  advanceWorkChatAuthorityRegistry(catalogTarget.registry.data['key-delivery-targets.yaml'],workChatRegistrySource());
+  prepareRegistry({source:options['--source'],policyTransition:catalogTarget.transition},catalogTarget.registry,options['--registry-file']);
  }
  requireValue(catalog||ns.metadata.labels?.['app.kubernetes.io/part-of']==='kodex'&&ns.metadata.labels?.['kodex.dev/environment']==='staging','STAGING_NAMESPACE_REQUIRED');
 	validateRotationPrerequisites(get('serviceaccount','internal-rpc-authority-migrator'),get('networkpolicy','internal-rpc-authority-migrator'),get('networkpolicy','internal-rpc-authority-postgresql-from-migrator'));
@@ -561,29 +631,7 @@ export async function main(args,io={}){
    }
    if(workChat)plan.workChatPredecessorProjectionUID=await readWorkChatPredecessor(catalogTarget);
    const liveRegistry=get('configmap','internal-rpc-authority-publisher-target-registry');
-   const registryFile=`${plan.source}/deploy/k8s/base/internal-rpc-authority-publisher/key-delivery-targets.yaml`;
-   requireValue(!options['--registry-file']||options['--registry-file']===registryFile,'EXACT_ROTATION_REGISTRY_FILE_REQUIRED');
-   const policyFile=`${plan.source}/deploy/k8s/base/internal-rpc-authority-publisher/authority-policy.json`,sourcePolicyRaw=readFileSync(policyFile,'utf8');
-   if(catalog)requireValue(sourcePolicyRaw===authorityPolicySource('desired',profile).raw,'CATALOG_POLICY_SOURCE_REJECTED');
-   const policyRaw=catalog?renderAuthorityPolicyEnvironment(sourcePolicyRaw,plan.policyTransition.environment).raw:sourcePolicyRaw;
-   const desiredPolicy=validateRotationPolicy(policyRaw,plan.policyTransition),previousPolicy=validatePredecessorPolicy(liveRegistry.data?.['authority-policy.json'],plan.policyTransition);
-   const registrySource=readFileSync(registryFile,'utf8');
-   const liveTargets=liveRegistry.data?.['key-delivery-targets.yaml'];
-   const advance=workChat?advanceWorkChatAuthorityRegistry(liveTargets,registrySource)
-     :personal?{raw:planPersonalIntegrationsAuthorityRegistry(liveTargets).raw,previous:deriveRegistryRotationIdentity(liveTargets)}
-     :profile===telegramPolicyTransition?{raw:advanceTelegramRegistry(liveTargets,registrySource),previous:deriveRegistryRotationIdentity(liveTargets)}
-     :deriveCanonicalRegistryAdvance(liveTargets,registrySource);
-   const desiredData=structuredClone(liveRegistry.data);desiredData['key-delivery-targets.yaml']=advance.raw;desiredData['authority-policy.json']=policyRaw;
-   requireValue(fingerprint(liveRegistry.data)!==fingerprint(desiredData),'ROTATION_REGISTRY_MUST_ADVANCE');
-	   const previousIdentity=advance.previous;
-	   const identity=deriveRegistryRotationIdentity(desiredData['key-delivery-targets.yaml']);
-	   requireValue(identity.sourceRevision===previousIdentity.sourceRevision+1,'ROTATION_REGISTRY_REVISION_MUST_ADVANCE');
-	   plan.ownerOperationID=identity.ownerOperationID;
-	   plan.registry={...(personal?{predecessorRaw:liveRegistry.data['key-delivery-targets.yaml']}:{}),uid:liveRegistry.metadata.uid,resourceVersion:liveRegistry.metadata.resourceVersion,
-	    currentDataSHA256:fingerprint(liveRegistry.data),desiredData,desiredDataSHA256:fingerprint(desiredData),sourceFile:registryFile.slice(plan.source.length+1),
-	    previousSourceRevision:previousIdentity.sourceRevision,previousSourceDigestSHA256:previousIdentity.sourceDigestSHA256,
-	    sourceRevision:identity.sourceRevision,sourceDigestSHA256:identity.sourceDigestSHA256,
-      policySourceFile:policyFile.slice(plan.source.length+1),previousPolicyRevision:previousPolicy.revision,previousPolicySHA256:previousPolicy.sha256,policyRevision:desiredPolicy.revision,policySHA256:desiredPolicy.sha256};
+   Object.assign(plan,prepareRegistry(plan,liveRegistry,options['--registry-file']));
    plan.publisher={uid:livePublisher.metadata.uid,resourceVersion:livePublisher.metadata.resourceVersion,
     specSHA256:fingerprint(livePublisher.spec),image:livePublisher.spec.template.spec.containers.find(container=>container.name==='publisher').image,
     command:livePublisher.spec.template.spec.containers.find(container=>container.name==='publisher').command};
@@ -610,7 +658,7 @@ export async function main(args,io={}){
 	 sha.test(plan.registry.desiredDataSHA256)&&fingerprint(plan.registry.desiredData)===plan.registry.desiredDataSHA256&&
 	 typeof plan.registry.desiredData?.['key-delivery-targets.yaml']==='string'&&
 	 typeof plan.registry.desiredData?.['authority-policy.json']==='string'&&validateRotationPolicy(plan.registry.desiredData['authority-policy.json'],plan.policyTransition).revision===plan.registry.policyRevision&&
-	 plan.registry.policySHA256===validateRotationPolicy(plan.registry.desiredData['authority-policy.json'],plan.policyTransition).sha256&&(catalog?plan.registry.previousPolicyRevision===authorityPolicyTransitionConfiguration(profile).predecessorRevision:[76,77].includes(plan.registry.previousPolicyRevision))&&sha.test(plan.registry.previousPolicySHA256)&&plan.registry.policySourceFile==='deploy/k8s/base/internal-rpc-authority-publisher/authority-policy.json'&&
+	 plan.registry.policySHA256===validateRotationPolicy(plan.registry.desiredData['authority-policy.json'],plan.policyTransition).sha256&&(catalog?plan.registry.previousPolicyRevision===authorityPolicyTransitionConfiguration(profile).predecessorRevision:[76,77].includes(plan.registry.previousPolicyRevision))&&sha.test(plan.registry.previousPolicySHA256)&&plan.registry.policySourceFile===rotationPolicyPath&&
 	 deriveRegistryRotationIdentity(plan.registry.desiredData['key-delivery-targets.yaml']).sourceRevision===plan.registry.sourceRevision&&
 	 deriveRegistryRotationIdentity(plan.registry.desiredData['key-delivery-targets.yaml']).sourceDigestSHA256===plan.registry.sourceDigestSHA256&&
 	 deriveRegistryRotationIdentity(plan.registry.desiredData['key-delivery-targets.yaml']).ownerOperationID===plan.ownerOperationID&&
@@ -623,10 +671,15 @@ export async function main(args,io={}){
  requireValue(inspect(plan.source).revision===plan.revision,'EXACT_SOURCE_REQUIRED');const job=createRotationJob(template,plan);
 	if(plan.action==='rotate'){
    requireValue((personal?Boolean(validatePersonalIntegrationsAuthorityRegistry(plan.registry.desiredData['key-delivery-targets.yaml'],plan.registry.predecessorRaw)):canonicalRegistryMatches(plan.registry.desiredData['key-delivery-targets.yaml'],readFileSync(`${plan.source}/${plan.registry.sourceFile}`,'utf8')))&&
-    (catalog?renderAuthorityPolicyEnvironment(readFileSync(`${plan.source}/${plan.registry.policySourceFile}`,'utf8'),plan.policyTransition.environment).raw:readFileSync(`${plan.source}/${plan.registry.policySourceFile}`,'utf8'))===plan.registry.desiredData['authority-policy.json'],'ROTATION_REGISTRY_SOURCE_DRIFT');
+    readRotationPolicy(plan.source,plan.policyTransition)===plan.registry.desiredData['authority-policy.json'],'ROTATION_REGISTRY_SOURCE_DRIFT');
   }
-	if(command==='plan'){
-	 const dryRun=JSON.parse(kubeInput(JSON.stringify(job),'create','--dry-run=server','-f','-','-o','json'));
+ if(command==='plan'){
+  if(plan.action==='rotate'){
+   const desired=createRegistryCAS(get('configmap','internal-rpc-authority-publisher-target-registry'),plan);
+   const preview=parseAuthorityPrivateJSON(kubeInput(JSON.stringify(desired),'replace','--dry-run=server','-f','-','-o','json'));
+   verifyRegistryPreview(desired,preview);
+  }
+  const dryRun=JSON.parse(kubeInput(JSON.stringify(job),'create','--dry-run=server','-f','-','-o','json'));
 	 verifyRotationJobReadback(dryRun,job);
 	 if(catalog)writeAuthorityPrivatePlan(options['--output'],plan);else writeFileSync(options['--output'],JSON.stringify(plan,null,2)+'\n',{flag:'wx',mode:0o600});process.stdout.write(`Authority rotation plan: ${fingerprint(plan)}\n`);return;
 	}
@@ -655,6 +708,8 @@ export async function main(args,io={}){
  };
 	 if(command==='apply'){
   const confirmation=profile===searchAndRouteAuthorityTransition?'APPLY-SEARCH-AND-ROUTES-AUTHORITY'
+      :profile===nodeRetryAuthorityTransition?'APPLY-NODE-RETRY-AUTHORITY'
+      :profile===workflowAuthorityTransition?'APPLY-WORKFLOWS-AUTHORITY'
       :profile===roomsAuthorityTransition?'APPLY-ROOMS-AUTHORITY'
       :profile===sharingAuthorityTransition?'APPLY-SHARING-AUTHORITY'
       :profile===availabilityAuthorityTransition?'APPLY-AVAILABILITY-AUTHORITY'

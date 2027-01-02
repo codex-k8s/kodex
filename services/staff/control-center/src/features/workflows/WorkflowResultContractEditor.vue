@@ -2,6 +2,7 @@
 import { computed, nextTick, useId } from "vue";
 import { nativeWorkflowEvidenceProfile } from "@/shared/api/workflow-pdlc";
 import {
+  missingWorkflowFileAccess,
   workflowArtifactFileNameIssue,
   workflowItem,
   workflowResultKinds,
@@ -10,6 +11,7 @@ import {
 
 const props = defineProps<{
   evidenceProfile?: string;
+  reviewSubjects?: ReadonlySet<string>;
   stepKey: string;
   dependencies: unknown;
   requirements: unknown;
@@ -40,18 +42,18 @@ const deps = computed(() =>
     ? props.dependencies
     : [],
 );
+function subjectOptions(kind: unknown): string[] {
+  const allowed = props.reviewSubjects;
+  if (!allowed || (kind !== "REVIEW" && kind !== "QA")) return deps.value;
+  return deps.value.filter((key) => allowed.has(key));
+}
 const items = computed(() =>
   Array.isArray(props.requirements) && props.requirements.every(workflowItem)
     ? props.requirements
     : undefined,
 );
-const missingFileAccess = computed(
-  () =>
-    items.value?.some((item) => item.kind === "ARTIFACT") &&
-    !(
-      Array.isArray(props.requiredCapabilities) &&
-      props.requiredCapabilities.includes("platform.artifact.manage")
-    ),
+const missingFileAccess = computed(() =>
+  missingWorkflowFileAccess(items.value, props.requiredCapabilities),
 );
 const artifactFileNameIssues = computed(
   () =>
@@ -356,11 +358,37 @@ function selectDependencies(event: Event): void {
           "
         >
           <option value="">{{ $t("workflowResults.missing") }}</option>
-          <option v-for="key in deps" :key="key" :value="key">
+          <option
+            v-if="
+              item.subjectStepKey &&
+              !subjectOptions(item.kind).includes(text(item.subjectStepKey))
+            "
+            disabled
+            :value="text(item.subjectStepKey)"
+          >
+            {{ text(item.subjectStepKey) }} ·
+            {{ $t("workflowResults.unknownDependency") }}
+          </option>
+          <option
+            v-for="key in subjectOptions(item.kind)"
+            :key="key"
+            :value="key"
+          >
             {{ predecessors.find((prior) => prior.key === key)?.name || key }}
           </option>
         </select></label
       >
+      <p
+        v-if="
+          reviewSubjects &&
+          (item.kind === 'REVIEW' || item.kind === 'QA') &&
+          !subjectOptions(item.kind).includes(text(item.subjectStepKey))
+        "
+        class="field-error"
+        role="status"
+      >
+        {{ $t("workflowResults.reviewSubjectHelp") }}
+      </p>
       <label v-if="item.kind === 'ARTIFACT_REVIEW'" class="field">
         <span>{{ $t("workflowResults.subjectResult") }}</span>
         <select

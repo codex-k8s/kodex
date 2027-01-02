@@ -19,6 +19,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/jobs/role-image-builder/internal/clients/imageowner"
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
@@ -55,7 +56,7 @@ func run(ctx context.Context) error {
 		return errors.New("usage: image-admission-bridge claim|record|fail|claim-promotion|authorize-promotion|complete")
 	}
 	operation := os.Args[1]
-	promotionMode := operation == "claim-promotion" || operation == "authorize-promotion" || operation == "complete"
+	promotionMode := operation == "claim-promotion" || operation == "authorize-promotion" || operation == "complete" || operation == "application-authorize" || operation == "application-promoted"
 	config, err := clientConfig(promotionMode)
 	if err != nil {
 		return err
@@ -76,8 +77,15 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if strings.HasPrefix(operation, "application-") {
+		return applicationCommand(ctx, client, operation, runID, statePath, promotionMode)
+	}
 	switch operation {
 	case "fail":
+		var release applicationClaim
+		if readState(statePath, &release) == nil && release.Profile == "APPLICATION" {
+			return applicationCommand(ctx, client, "application-fail", runID, statePath, false)
+		}
 		var claim imageowner.Claim
 		if err := readState(statePath, &claim); err != nil {
 			return err
@@ -97,6 +105,9 @@ func run(ctx context.Context) error {
 		return client.FailWithTerminalRecovery(ctx, admissionIdempotencyKey(operation, runID, claim), idempotencyKey("claim", runID), claim, code)
 	case "claim":
 		claim, err := client.Claim(ctx, idempotencyKey(operation, runID))
+		if status.Code(err) == codes.NotFound {
+			return claimApplication(ctx, client, runID, statePath, false)
+		}
 		if err != nil {
 			return err
 		}
@@ -160,6 +171,9 @@ func run(ctx context.Context) error {
 		return client.Record(ctx, admissionIdempotencyKey(operation, runID, claim), claim, evidence)
 	case "claim-promotion":
 		promotion, err := client.ClaimPromotion(ctx, idempotencyKey(operation, runID))
+		if status.Code(err) == codes.NotFound {
+			return claimApplication(ctx, client, runID, statePath, true)
+		}
 		if err != nil {
 			return err
 		}
@@ -281,6 +295,12 @@ func writeClaimState(path string, claim imageowner.Claim) error {
 	if err := imageowner.ValidateAdmissionClaim(claim); err != nil {
 		return err
 	}
+	return writeExclusiveState(path, claim)
+}
+
+// writeExclusiveState allows a lost response to rejoin only the same durable owner snapshot.
+// writeExclusiveState после потери ответа разрешает возврат только к тому же устойчивому снимку владельца.
+func writeExclusiveState(path string, claim any) error {
 	raw, err := json.Marshal(claim)
 	if err != nil || len(raw) > maximumStateBytes {
 		return errors.New("encode bounded image owner state")
@@ -310,6 +330,17 @@ func writeClaimState(path string, claim imageowner.Claim) error {
 		return nil
 	} else if !errors.Is(err, os.ErrExist) {
 		return errors.New("commit bounded image owner state")
+	}
+	if _, ok := claim.(applicationClaim); ok {
+		var retained applicationClaim
+		if readState(path, &retained) != nil {
+			return errors.New("retained application claim rejected")
+		}
+		previous, _ := json.Marshal(retained)
+		if !bytes.Equal(previous, raw) {
+			return errors.New("retained application claim changed")
+		}
+		return nil
 	}
 	var retained imageowner.Claim
 	if readState(path, &retained) != nil || imageowner.ValidateAdmissionClaim(retained) != nil {
@@ -358,6 +389,12 @@ func readBoundedPrivateFile(name string, maximum int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return readPrivateEvidence(path, maximum)
+}
+
+// readPrivateEvidence limits both the opened file and bytes actually returned for a trusted absolute path.
+// readPrivateEvidence ограничивает открытый файл и прочитанные байты для доверенного абсолютного пути.
+func readPrivateEvidence(path string, maximum int64) ([]byte, error) {
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, errors.New("read bounded image report evidence")

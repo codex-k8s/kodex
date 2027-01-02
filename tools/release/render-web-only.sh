@@ -37,6 +37,7 @@ usage() {
     '  [--artifact-antivirus-mode required|disabled; default required, disabled marks ordinary files NOT_SCANNED]' \
     '  [--disable-monitoring-resources; no Prometheus Operator resources]' \
     '  [--profile <web-only>]' \
+    '  [--ssh-compose-local-target <json> --ssh-compose-local-target-sha256 <64-hex>]' \
     '  [--ssh-compose-connection <public-connection.json>; repeatable]' \
     '  [--image-policy-inputs-mode direct|versioned; default direct]' \
     '  [--provider-apparmor-profile <empty|kodex-provider-runtime>; optional runtime-only projection]' >&2
@@ -92,6 +93,8 @@ image_policy_inputs_mode=direct
 disable_monitoring_resources=false
 profile="web-only"
 ssh_compose_connections=()
+ssh_compose_local_target=""
+ssh_compose_local_digest=""
 
 while (($# > 0)); do
   case "$1" in
@@ -141,6 +144,12 @@ while (($# > 0)); do
     --artifact-antivirus-mode) artifact_antivirus_mode="${2:-}"; shift 2 ;;
     --disable-monitoring-resources) disable_monitoring_resources=true; shift ;;
     --profile) profile="${2:-}"; shift 2 ;;
+    --ssh-compose-local-target)
+      [[ -z "$ssh_compose_local_target" && -n "${2:-}" ]] || fail 'one local SSH Compose target is required'
+      ssh_compose_local_target="$2"; shift 2 ;;
+    --ssh-compose-local-target-sha256)
+      [[ -z "$ssh_compose_local_digest" && "${2:-}" =~ ^[a-f0-9]{64}$ ]] || fail 'one local SSH Compose digest is required'
+      ssh_compose_local_digest="$2"; shift 2 ;;
     --ssh-compose-connection) ssh_compose_connections+=("${2:-}"); shift 2 ;;
     --help) usage; exit 0 ;;
     *) usage; fail "unsupported argument: $1" ;;
@@ -151,6 +160,10 @@ case "$image_admission_memory_profile" in
   default|bounded-2g) ;;
   *) fail 'image admission memory profile is invalid' ;;
 esac
+
+if [[ -n "$ssh_compose_local_target$ssh_compose_local_digest" ]]; then
+  [[ -n "$ssh_compose_local_target" && -n "$ssh_compose_local_digest" ]] || fail 'local SSH Compose target and digest must be paired'
+fi
 
 script_directory=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 repository_root=$(cd -- "$script_directory/../.." && pwd -P)
@@ -306,7 +319,7 @@ for ssh_compose_connection in "${ssh_compose_connections[@]}"; do
     --connection "$ssh_compose_connection" --yaml-document >>"$rendered" ||
     fail 'SSH Compose connection render rejected'
 done
-if ((${#ssh_compose_connections[@]} > 0)); then
+if ((${#ssh_compose_connections[@]} > 0)) || [[ -n "$ssh_compose_local_target" ]]; then
   yq -i '
     with(select(.kind == "Deployment" and .metadata.name == "control-plane");
       .spec.template.spec.volumes += [{"name":"ssh-compose-signing","secret":{"secretName":"kodex-ssh-compose-signing","defaultMode":288}}] |
@@ -741,7 +754,7 @@ yq -i '
   ); del(.metadata.namespace))
 ' "$rendered"
 
-if [[ -n "$deployment_profile" || -n "$oidc_authority_profile" || -n "$native_integration_configuration$native_integration_configuration_sha256" || -n "$observability_qualification$observability_qualification_sha256" || -n "$ssh_identity_upload_configuration$ssh_identity_upload_configuration_sha256" || -n "$ssh_qualification$ssh_qualification_sha256" ]]; then
+if [[ -n "$ssh_compose_local_target" || -n "$deployment_profile" || -n "$oidc_authority_profile" || -n "$native_integration_configuration$native_integration_configuration_sha256" || -n "$observability_qualification$observability_qualification_sha256" || -n "$ssh_identity_upload_configuration$ssh_identity_upload_configuration_sha256" || -n "$ssh_qualification$ssh_qualification_sha256" ]]; then
   [[ "$(git -C "$repository_root" rev-parse HEAD)" == "$source_sha" ]] ||
     fail 'portable release lock differs from source checkout'
   [[ -z "$(git -C "$repository_root" status --porcelain --untracked-files=no)" ]] ||
@@ -799,6 +812,13 @@ python3 -B "$repository_root/tools/install/ssh_qualification_profile.py" --check
 
 python3 "$repository_root/tools/install/workspace_storage_profile.py" --render "$rendered" \
   --profile "$session_workspace_profile" || fail 'workspace storage profile render rejected'
+
+if [[ -n "$ssh_compose_local_target" ]]; then
+  local_compose=(python3 -B "$repository_root/tools/ssh-compose/local_profile.py" --target "$ssh_compose_local_target" --sha256 "$ssh_compose_local_digest")
+  yq -o=json -I=0 '.' "$rendered" | "${local_compose[@]}" >"$temporary_directory/local-compose.yaml" ||
+    fail 'local SSH Compose render rejected'
+  mv -- "$temporary_directory/local-compose.yaml" "$rendered"
+fi
 
 # Canonicalize duplicate resources before validation. The web-only aggregate may
 # include a shared ConfigMap through more than one component base, but the bytes
@@ -915,6 +935,10 @@ python3 "$repository_root/tools/install/image_policy_inputs.py" --render "$outpu
 # Имя и аннотация Job ClamAV закрепляют шаблон CronJob после всех преобразований.
 if [[ "$clamav_mode" == disabled || "$artifact_antivirus_mode" == disabled || "$clamav_storage_profile" != shared-rwx || -n "$clamav_mirrors" ]]; then
   python3 "$repository_root/tools/install/clamav_profile.py" --render "$output" --mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --storage-profile "$clamav_storage_profile" --mirrors "$clamav_mirrors"
+fi
+
+if [[ -n "$ssh_compose_local_target" ]]; then
+  yq -o=json -I=0 '.' "$output" | "${local_compose[@]}" --check || fail 'local SSH Compose final projection rejected'
 fi
 
 printf 'Web-only render created: %s\n' "$output"

@@ -288,7 +288,7 @@ func workflowEvidenceSubject(inputs []workflowResultDependency, key string) (ent
 		}
 		results := make([]entity.WorkflowAcceptedResult, 0, 1)
 		for _, result := range input.Receipt.Results {
-			if result.Kind == "PULL_REQUEST" {
+			if result.Kind == "PULL_REQUEST" && result.TargetRef == "" {
 				results = append(results, result)
 			}
 		}

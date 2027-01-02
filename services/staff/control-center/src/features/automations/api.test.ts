@@ -18,6 +18,9 @@ const mocks = vi.hoisted(() => ({
   revisions: vi.fn(),
   runs: vi.fn(),
   update: vi.fn(),
+  saveDraft: vi.fn(),
+  publishDraft: vi.fn(),
+  restore: vi.fn(),
 }));
 
 vi.mock("@/shared/api/generated/openapi/sdk.gen", () => ({
@@ -29,6 +32,9 @@ vi.mock("@/shared/api/generated/openapi/sdk.gen", () => ({
   listScheduleRuns: mocks.runs,
   listSchedules: mocks.list,
   updateSchedule: mocks.update,
+  saveScheduleDraft: mocks.saveDraft,
+  publishScheduleDraft: mocks.publishDraft,
+  restoreSchedule: mocks.restore,
 }));
 vi.mock("@/shared/api/client", () => ({
   requestSignal: () => new AbortController().signal,
@@ -41,6 +47,9 @@ import {
   loadScheduleRunPage,
   removeSchedule,
   saveSchedule,
+  keepDraft,
+  publishDraft,
+  restoreCopy,
 } from "./api";
 
 const input: ScheduleInput = {
@@ -118,6 +127,59 @@ describe("automation API boundary", () => {
     });
   });
 
+  it("сохраняет отдельный черновик с точной активной редакцией", async () => {
+    const draft = { ...input, name: "Новая сводка" };
+    const saved = schedule({ draft, version: 5 });
+    mocks.saveDraft.mockResolvedValue(response(saved));
+    mocks.get.mockResolvedValue(response(saved));
+    await expect(keepDraft(schedule(), draft)).resolves.toEqual(saved);
+    expect(mocks.saveDraft.mock.calls[0]?.[0]).toMatchObject({
+      path: { projectRef: saved.projectRef, scheduleRef: saved.ref },
+      headers: { "If-Match": '"4"' },
+      body: draft,
+    });
+    expect(mocks.publishDraft).not.toHaveBeenCalled();
+    mocks.get.mockResolvedValue(
+      response({ ...saved, currentRevision: revision(5) }),
+    );
+    await expect(keepDraft(schedule(), draft)).rejects.toMatchObject({
+      code: "SCHEDULE_READBACK_MISMATCH",
+    });
+  });
+  it("подтверждает публикацию по новой редакции и отсутствию черновика", async () => {
+    const before = schedule({ draft: input, nextActions: ["PUBLISH"] });
+    const result = schedule({ version: 5, currentRevision: revision(5) });
+    mocks.publishDraft.mockResolvedValue(response(result));
+    mocks.get.mockResolvedValue(response(result));
+    await expect(publishDraft(before)).resolves.toEqual(result);
+    mocks.get.mockResolvedValue(response({ ...result, draft: input }));
+    await expect(publishDraft(before)).rejects.toMatchObject({
+      code: "SCHEDULE_READBACK_MISMATCH",
+    });
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+  it("при восстановлении допускает только отдельную копию на паузе", async () => {
+    const archived = schedule({ state: "ARCHIVED", nextActions: ["RESTORE"] });
+    const copy = schedule({
+      state: "PAUSED",
+      ref: "schedule_copy",
+      name: "Копия",
+    });
+    mocks.restore.mockResolvedValue(response(copy));
+    mocks.get.mockResolvedValue(response(copy));
+    await expect(restoreCopy(archived, copy.name)).resolves.toEqual(copy);
+    expect(mocks.restore.mock.calls[0]?.[0]).toMatchObject({
+      path: { projectRef: archived.projectRef, scheduleRef: archived.ref },
+      headers: { "If-Match": '"4"' },
+      body: { name: copy.name },
+    });
+    const enabled = { ...copy, state: "ACTIVE" };
+    mocks.restore.mockResolvedValue(response(enabled));
+    mocks.get.mockResolvedValue(response(enabled));
+    await expect(restoreCopy(archived, copy.name)).rejects.toMatchObject({
+      code: "SCHEDULE_READBACK_MISMATCH",
+    });
+  });
   it("передаёт server-side query и cursor списка", async () => {
     mocks.list.mockResolvedValue(
       response({ items: [schedule()], nextPageToken: "next_schedule" }),

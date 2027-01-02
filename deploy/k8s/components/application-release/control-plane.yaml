@@ -1,0 +1,20 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: control-plane
+spec:
+  template:
+    spec:
+      containers:
+        - name: control-plane
+          env:
+            - name: CONTROL_PLANE_APPLICATION_BUILDER_IMAGE
+              valueFrom:
+                configMapKeyRef: {name: kodex-application-release-policy, key: builderImage}
+            - name: CONTROL_PLANE_APPLICATION_SIGNER_SHA256
+              valueFrom:
+                configMapKeyRef: {name: kodex-application-release-policy, key: signerSHA256}
+            - name: CONTROL_PLANE_APPLICATION_STAGING_REPOSITORY
+              value: kodex-image-registry-push.kodex-system.svc.cluster.local:5001/staging/applications
+            - name: CONTROL_PLANE_APPLICATION_PROMOTED_REPOSITORY
+              value: kodex-image-registry.kodex-system.svc.cluster.local:5000/kodex/applications

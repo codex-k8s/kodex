@@ -33,6 +33,9 @@ case "$package" in
   github.com/cli/cli/v2/cmd/gh)
     module=github.com/cli/cli/v2; binary=gh
     linker_flags="-X github.com/cli/cli/v2/internal/build.Version=${version#v}" ;;
+  gitlab.com/gitlab-org/cli/cmd/glab)
+    module=gitlab.com/gitlab-org/cli; binary=glab
+    linker_flags="-X main.version=$version" ;;
   helm.sh/helm/v4/cmd/helm)
     module=helm.sh/helm/v4; binary=helm
     linker_flags="-X helm.sh/helm/v4/internal/version.version=$version" ;;
@@ -72,7 +75,9 @@ run_go() {
 # версию, но helper никогда не понижает уже более новую зависимость.
 floors='github.com/andybalholm/brotli v1.2.7
 github.com/getkin/kin-openapi v0.149.0
+github.com/go-openapi/swag/yamlutils v0.27.1
 golang.org/x/crypto v0.56.0
+golang.org/x/image v0.45.0
 golang.org/x/oauth2 v0.27.0
 google.golang.org/grpc v1.83.2
 oras.land/oras-go/v2 v2.6.2

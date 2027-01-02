@@ -129,7 +129,8 @@ any(resource("Service"; "egress-gateway-openapi");
   .spec.selector == {"app.kubernetes.io/name":"egress-gateway",
     "app.kubernetes.io/component":"platform-egress",
     "kodex.dev/integration-egress-generation":"1"} and
-  .spec.ports == [{name:"openapi-connect",port:8083,targetPort:"openapi-connect",protocol:"TCP"}]) and
+  .spec.ports == [{name:"openapi-connect",port:8083,targetPort:"openapi-connect",protocol:"TCP"},
+    {name:"chat-connect",port:8088,targetPort:"chat-connect",protocol:"TCP"}]) and
 any(resource("Service"; "egress-gateway");
   all(.spec.ports[]; .name != "openapi-connect" and .port != 8083)) and
 any(resource("Deployment"; "egress-gateway");

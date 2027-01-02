@@ -1,3 +1,5 @@
+import { executionFiles } from "@/features/runs/run-progress";
+import { runActivityNodeFixture } from "@/test-utils/run-activity-fixture";
 import { setSupportContext } from "@/shared/api/support-context";
 import { createDeferred } from "@/test-utils/create-deferred";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
@@ -155,6 +157,7 @@ async function mount(view?: string) {
   await router.isReady();
   let state!: {
     artifactList: ComputedRef<Artifact[]>;
+    progressArtifacts: ComputedRef<Artifact[]>;
     run: ComputedRef<Run | undefined>;
     graph: ComputedRef<RunGraph | undefined>;
     hasAuthoritativeSnapshot: ComputedRef<boolean>;
@@ -200,6 +203,175 @@ async function mount(view?: string) {
 }
 
 describe("Восстановление точного Run route", () => {
+  it.each(["доступ", "отказ", "чужой ход"] as const)(
+    "дочитывает пропущенное событие файла при новом снимке графа — %s",
+    async (mode) => {
+      const { platform, state } = await mount();
+      const childRef = "run_child_fixture";
+      const file = {
+        ref: "art_child",
+        projectRef,
+        runRef: childRef,
+        sessionRef: "ses_example",
+        version: 1,
+        currentRevisionRef: "rev_child",
+        digest: "sha256:" + "a".repeat(64),
+        lifecycleState: "ACTIVE",
+        scanState: "CLEAN",
+        source: "AGENT_RESULT",
+        fileName: "report.md",
+        mediaType: "text/markdown",
+        nextActions: mode === "отказ" ? [] : ["DOWNLOAD"],
+      } as Artifact;
+      const node = {
+        ...runActivityNodeFixture(childRef),
+        state: "SUCCEEDED" as const,
+        turnRef: "trn_example",
+        artifactRefs: [file.ref],
+      };
+      const run = workspace(2).run;
+      const event = {
+        run,
+        runRef,
+        type: "ARTIFACT_AVAILABLE",
+        messageKind: "ARTIFACT",
+        sequence: 1,
+        nodeRef: node.ref,
+        execution: {
+          runRef: childRef,
+          sessionRef: file.sessionRef,
+          turnRef: mode === "чужой ход" ? "trn_other" : node.turnRef,
+          nodeRef: node.ref,
+          turnNumber: 1,
+          attempt: 1,
+        },
+        artifact: file,
+        artifactRef: file.ref,
+      };
+      api.getArtifact.mockResolvedValue({
+        data: file,
+        response: new Response(null, { status: 200 }),
+      });
+      api.listRunEvents.mockResolvedValue({
+        data: { items: [event], currentSequence: 1, complete: true },
+        response: new Response(null, { status: 200 }),
+      });
+      const graph = { ...workspace(2).graph, sequence: 1, nodes: [node] };
+      platform.graphs[runRef] = graph;
+      await vi.waitFor(() =>
+        expect(state.progressArtifacts.value).toHaveLength(1),
+      );
+      if (mode !== "отказ") {
+        await vi.waitFor(() =>
+          expect(platform.runTranscriptSequence(runRef)).toBe(1),
+        );
+      }
+      const files = executionFiles(
+        graph,
+        platform.events[runRef] ?? {},
+        state.progressArtifacts.value,
+        projectRef,
+      );
+      if (mode === "доступ") expect(files.get(node.ref)).toEqual([file]);
+      else expect(files.size).toBe(0);
+      platform.graphs[runRef] = { ...graph, sequence: 2, revision: 3 };
+      await nextTick();
+      expect(api.listRunEvents).toHaveBeenCalledTimes(mode === "отказ" ? 0 : 1);
+    },
+  );
+  it("дочитывает только заменённый результат, пока загружается второй файл", async () => {
+    const snapshot = workspace();
+    snapshot.run.artifactRefs = ["art_arithmetic", "art_shift"];
+    api.getRunGraph.mockResolvedValue({
+      data: snapshot,
+      response: new Response(null, { status: 200 }),
+    });
+    const file = (ref: string) => ({
+      data: {
+        ref,
+        projectRef,
+        runRef,
+        version: 1,
+        currentRevisionRef: "rev_" + ref,
+        digest: "same",
+        nextActions: ["DOWNLOAD"],
+      } as Artifact,
+      response: new Response(null, { status: 200 }),
+    });
+    const second = createDeferred<ReturnType<typeof file>>();
+    const refs: string[] = [];
+    api.getArtifact.mockImplementation(
+      ({ path }: { path: { artifactRef: string } }) => {
+        refs.push(path.artifactRef);
+        return path.artifactRef === "art_shift"
+          ? second.promise
+          : file(path.artifactRef);
+      },
+    );
+    const { platform, state } = await mount();
+    await vi.waitFor(() =>
+      expect(state.progressArtifacts.value.map((f) => f.ref)).toEqual([
+        "art_arithmetic",
+      ]),
+    );
+    platform.artifacts.art_arithmetic = file("art_arithmetic").data;
+    await nextTick();
+    expect(state.progressArtifacts.value).toHaveLength(0);
+    second.resolve(file("art_shift"));
+    await vi.waitFor(() =>
+      expect(state.progressArtifacts.value).toHaveLength(2),
+    );
+    expect(refs).toEqual(["art_arithmetic", "art_shift", "art_arithmetic"]);
+  });
+  it("перепроверяет файл этапа после замены объекта событием с той же версией", async () => {
+    const snapshot = workspace();
+    snapshot.run.artifactRefs = ["art_balance"];
+    api.getRunGraph.mockResolvedValue({
+      data: snapshot,
+      response: new Response(null, { status: 200 }),
+    });
+    const file = {
+      ref: "art_balance",
+      projectRef,
+      runRef,
+      version: 1,
+      currentRevisionRef: "rev_result",
+      createdAt: "2027-01-01T14:59:18.99594Z",
+      digest: "same",
+      nextActions: ["DOWNLOAD"],
+    } as Artifact;
+    api.getArtifact.mockImplementation(() => ({
+      data: { ...file },
+      response: new Response(null, { status: 200 }),
+    }));
+    const { platform, state } = await mount();
+    await vi.waitFor(() =>
+      expect(state.progressArtifacts.value).toHaveLength(1),
+    );
+    api.getArtifact.mockClear();
+    const verified = state.progressArtifacts.value[0];
+    platform.applyPlatformSnapshot("ARTIFACT", projectRef, {
+      catalog: {
+        artifacts: [{ ...file, createdAt: "2027-01-01T14:59:18.995940Z" }],
+      },
+    });
+    expect(state.progressArtifacts.value[0]).toBe(verified);
+    await nextTick();
+    expect(api.getArtifact).not.toHaveBeenCalled();
+    platform.artifacts[file.ref] = { ...file };
+    await nextTick();
+    await vi.waitFor(() =>
+      expect(state.progressArtifacts.value).toHaveLength(1),
+    );
+    expect(api.getArtifact).toHaveBeenCalledTimes(1);
+    api.getArtifact.mockResolvedValue({
+      error: { status: 403, code: "FORBIDDEN", retryable: false },
+      response: new Response(null, { status: 403 }),
+    });
+    platform.artifacts[file.ref] = { ...file };
+    await vi.waitFor(() => expect(api.getArtifact).toHaveBeenCalledTimes(2));
+    expect(state.progressArtifacts.value).toHaveLength(0);
+  });
   it("перепроверяет права на файлы при неизменном запуске и дожидается долгого чтения", async () => {
     const view = "view_current";
     const snapshot = workspace();

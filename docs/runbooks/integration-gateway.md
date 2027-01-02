@@ -4,8 +4,8 @@ title: Диагностика integration-gateway
 type: runbook
 status: approved
 owner: sre
-version: 3.3.1
-updated: 2026-12-28
+version: 3.3.2
+updated: 2027-01-01
 ---
 
 # Диагностика integration-gateway
@@ -103,6 +103,28 @@ render. Пока этого не сделано, операция test обяз�
 token как bearer credential. UI и API никогда не возвращают credential value;
 диагностика показывает только masked state, время и локализованный safe outcome
 последней проверки.
+
+## GitHub отклонил публикацию новой ветки
+
+Если `github.git.push` вызван с нулевым `expected_old_sha`, шлюз
+проверяет [правила будущей ветки](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch).
+GitHub может вернуть HTTP 403 для частного репозитория без поддержки
+правил на данном тарифе. Сам код 403 не определяет причину. Сверьте
+сообщение GitHub, права подключения и [условия тарифа](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
+Если шлюз не смог подтвердить отсутствие правил, он отклоняет запрос до
+отправки изменений. Не трактуйте недоступность правил как разрешение.
+
+1. Сверьте состояние вызова, наличие квитанции и фактическую вершину в
+   GitHub. При неопределённом исходе остановите запись до сверки.
+2. Если отказ подтверждён, ветки нет и политика проекта разрешает
+   её создание, отдельно согласуйте `github.branch.create` на точном
+   исходном коммите. Сверьте репозиторий, имя и SHA после создания.
+3. Проверьте, что рабочая ветка не защищена и не является основной.
+   Согласуйте отдельное обновление с фактическим `expected_old_sha`,
+   исходным `base_sha` и проверенным `head_sha`. При изменении вершины
+   остановитесь и заново проверьте разницу. Принудительная запись исключена.
+4. После обновления сравните родителя, изменённые пути и SHA в GitHub
+   с согласованным набором. Для открытия PR нужно отдельное разрешение.
 
 ## Изолированный GitHub fixture
 
@@ -235,8 +257,10 @@ Frontend и browser E2E проверяются parent-волной #992. Лок�
   synthetic contract checks, но не provider live calls.
 - GitLab `base_url` в текущем профиле является origin; installations под URL
   prefix не поддерживаются.
-- Jira и Confluence проверены по Cloud REST contracts. Отличающиеся Server/Data
-  Center API требуют отдельного package/adapter version.
+- Для Jira и Confluence выбирайте пакет по редакции. Для Server/Data Center
+  есть отдельные пакеты `jira-server-dc` и `confluence-server-dc`.
+  [Результаты для локальных установок](../acceptance/beta4-atlassian.md)
+  не подтверждают работу с живыми экземплярами Cloud.
 - Email package не является SMTP client: нужен HTTPS bridge с контрактом
   `/v1/health` и `/v1/messages`.
 - Provider mutation с неизвестным сетевым исходом не повторяется вручную:

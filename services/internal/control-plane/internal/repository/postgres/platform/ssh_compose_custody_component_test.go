@@ -11,6 +11,7 @@ import (
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/libs/go/runtimesecret"
+	"github.com/codex-k8s/kodex/libs/go/sshcompose"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	port "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
@@ -24,6 +25,8 @@ import (
 // sshComposeComponentFixture owns a disposable migrated database and metadata-only secret operations.
 // sshComposeComponentFixture владеет disposable мигрированной БД и операциями только с metadata секрета.
 type sshComposeComponentFixture struct {
+	local                 bool
+	application           bool
 	ctx                   context.Context
 	pool                  *pgxpool.Pool
 	repository            *Repository
@@ -36,7 +39,7 @@ type sshComposeComponentFixture struct {
 
 // newSSHComposeComponentFixture admits only the existing loopback disposable template and starts no external worker.
 // newSSHComposeComponentFixture допускает только штатную loopback disposable template без внешнего worker.
-func newSSHComposeComponentFixture(t *testing.T) *sshComposeComponentFixture {
+func newSSHComposeComponentFixture(t *testing.T, configure ...func(*Repository)) *sshComposeComponentFixture {
 	t.Helper()
 	dsn := isolatedAssistantComponentDSN(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
@@ -52,13 +55,16 @@ func newSSHComposeComponentFixture(t *testing.T) *sshComposeComponentFixture {
 	}
 	t.Cleanup(pool.Close)
 	repository := newConfiguredAssistantComponentRepository(t, pool, "gpt-5")
+	for _, setup := range configure {
+		setup(repository)
+	}
 	t.Log("SSH fixture stage: bootstrap")
 	if err = repository.Bootstrap(ctx); err != nil {
 		t.Fatalf("SSH fixture bootstrap: %v", err)
 	}
 	t.Log("SSH fixture stage: synthetic catalog observation")
 	seedObservedCatalogFixture(t, ctx, repository)
-	service, err := platformservice.New(repository)
+	service, err := platformservice.New(repository, platformservice.WithCredentialMaterializer(&personalCredentialComponentMaterializer{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +137,15 @@ func (fixture *sshComposeComponentFixture) configuration(secret entity.RuntimeSe
 	key := append([]byte{0, 0, 0, 11}, []byte("ssh-ed25519")...)
 	key = append(key, 0, 0, 0, 32)
 	key = append(key, bytes.Repeat([]byte{1}, 32)...)
-	return map[string]string{"project_ref": fixture.projectRef, "owner": "example", "repository": "project", "address": "8.8.8.8", "user": "kdx_fixture", "host_key": "ssh-ed25519 " + base64.StdEncoding.EncodeToString(key), "published_port": "8080", "runtime_image": "docker.io/library/python@sha256:" + strings.Repeat("a", 64), "ssh_secret_ref": secret.Ref}
+	image := "docker.io/library/python@sha256:" + strings.Repeat("a", 64)
+	if fixture.application {
+		image = sshcompose.ApplicationTarget
+	}
+	address := "8.8.8.8"
+	if fixture.local {
+		address = "172.23.1.40"
+	}
+	return map[string]string{"project_ref": fixture.projectRef, "owner": "example", "repository": "project", "address": address, "user": "kdx_fixture", "host_key": "ssh-ed25519 " + base64.StdEncoding.EncodeToString(key), "published_port": "8080", "runtime_image": image, "ssh_secret_ref": secret.Ref}
 }
 
 // reserve submits the real public owner command, including canonical admission, OCC, audit and event persistence.

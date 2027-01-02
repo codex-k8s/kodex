@@ -30,12 +30,16 @@ func TestGitLabGroupPredecessorKeepsExactCapabilities(t *testing.T) {
 		t.Fatal("previous scoped release lost its pinned execution")
 	}
 	const approvalRead = "gitlab.merge_request.approval.read"
-	approval, ok := current.Capability(approvalRead)
-	if !ok || approval.Risk != "READ" || current.Digest != "ce4be39772c9051cedf9ec4f5ed41d38d0ded0e5352befa3e79576558ba07bbb" {
+	release, ok := ResolveShippedRevision(current, "2.1.0", "ce4be39772c9051cedf9ec4f5ed41d38d0ded0e5352befa3e79576558ba07bbb")
+	if !ok || len(current.Spec.Capabilities) != len(release.Spec.Capabilities)+3 || !reflect.DeepEqual(current.Spec.Capabilities[:len(release.Spec.Capabilities)], release.Spec.Capabilities) {
+		t.Fatal("the Git successor modified a previous capability")
+	}
+	approval, ok := release.Capability(approvalRead)
+	if !ok || approval.Risk != "READ" || release.Digest != "ce4be39772c9051cedf9ec4f5ed41d38d0ded0e5352befa3e79576558ba07bbb" {
 		t.Fatal("current digest or approval-read classification changed")
 	}
 	retained := make([]Capability, 0, len(previous.Spec.Capabilities))
-	for _, entry := range current.Spec.Capabilities {
+	for _, entry := range release.Spec.Capabilities {
 		if entry.Key != approvalRead {
 			retained = append(retained, entry)
 		}
@@ -57,7 +61,7 @@ func TestGitLabHistoricalRevisionDoesNotInheritScopes(t *testing.T) {
 	}
 	current := definitions["gitlab"]
 	previous, err := Parse(gitLabOneTwoOneCompatibility)
-	if err != nil || current.Metadata.Version != "2.1.0" || previous.Metadata.Version != "1.2.1" {
+	if err != nil || current.Metadata.Version != "2.3.0" || previous.Metadata.Version != "1.2.1" {
 		t.Fatal("GitLab exact compatibility fixture unavailable")
 	}
 	resolved, ok := ResolveShippedRevision(current, previous.Metadata.Version, previous.Digest)

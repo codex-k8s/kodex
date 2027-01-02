@@ -70,8 +70,14 @@ func (repository *Repository) projectGateIntent(ctx context.Context, runner quer
 	if err != nil {
 		return errs.ErrUnavailable
 	}
-	if err := projectWorkflowReworkPreview(gate, reworkJSON); err != nil {
+	if err := projectWorkflowReworkPreview(ctx, runner, current, gate, reworkJSON); err != nil {
 		return err
+	}
+	if gate.ReworkPlan != nil && actorScoped && current.actorID != "" && len(modes) == 1 &&
+		(modes[0] == kubernetesGatePreviewSummary || modes[0] == kubernetesGatePreviewDetail) {
+		if err := projectWorkflowReworkNames(ctx, runner, current, gate); err != nil {
+			return err
+		}
 	}
 	if textReview {
 		if integration || delivery || gate.ReworkPlan != nil || gate.ScopeKind != "PROJECT" {
@@ -159,7 +165,15 @@ func (repository *Repository) projectGateIntent(ctx context.Context, runner quer
 				if !ok || capability.Operation != intent.Operation {
 					return errs.ErrUnavailable
 				}
-				scopePreview, scopeErr := integrationScopedGatePreview(capability, input, approvalScopePaths, showScopeValues)
+				if definition.Metadata.Key == integrationpackage.SSHManagedDefinitionKey {
+					canonicalScopeInput, scopeInputErr := storedSSHScopeInput(input, inputDigest)
+					if scopeInputErr != nil {
+						return scopeInputErr
+					}
+					defer clear(canonicalScopeInput)
+					input = canonicalScopeInput
+				}
+				scopePreview, scopeErr := integrationScopedGatePreview(definition.Metadata.Key, capability, input, approvalScopePaths, showScopeValues)
 				if scopeErr != nil {
 					return scopeErr
 				}
@@ -167,8 +181,8 @@ func (repository *Repository) projectGateIntent(ctx context.Context, runner quer
 				intent.EffectPreview["approvalAvailable"] = intent.EffectPreview["approvalAvailable"] == true && scopePreview["valuesComplete"] == true
 			}
 		}
-		if intent.Operation == "ssh.compose.deploy" && definitionErr == nil {
-			if err := projectSSHComposeGatePreview(ctx, runner, current, gate.Ref, intent); err != nil {
+		if (intent.Operation == "ssh.compose.deploy" || intent.Operation == "application.build") && definitionErr == nil {
+			if err := repository.projectSSHComposeGatePreview(ctx, runner, current, gate.Ref, intent); err != nil {
 				return err
 			}
 		}

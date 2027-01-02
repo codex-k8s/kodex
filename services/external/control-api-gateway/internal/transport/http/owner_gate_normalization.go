@@ -164,7 +164,7 @@ func validateOwnerGateProjection(gate map[string]any) error {
 					return errOwnerGateShape
 				}
 			default:
-				if _, err := sshcompose.TargetFromResourceScope(pins); err != nil {
+				if _, err := sshcompose.RecordedTarget(pins); err != nil {
 					return errOwnerGateShape
 				}
 			}

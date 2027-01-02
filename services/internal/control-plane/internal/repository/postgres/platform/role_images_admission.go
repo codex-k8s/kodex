@@ -24,9 +24,10 @@ func (repository *Repository) GetSupplyWorkAvailability(ctx context.Context, pri
 		return roleimagerepo.SupplyWorkAvailability{}, err
 	}
 	arguments := pgx.StrictNamedArgs{
-		"organization_id": current.organizationID,
-		"policy_revision": repository.roleImages.PolicyRevision,
-		"policy_sha256":   repository.roleImages.PolicySHA256,
+		"application_enabled": repository.applicationProfile(),
+		"organization_id":     current.organizationID,
+		"policy_revision":     repository.roleImages.PolicyRevision,
+		"policy_sha256":       repository.roleImages.PolicySHA256,
 	}
 	var result roleimagerepo.SupplyWorkAvailability
 	if err := repository.pool.QueryRow(ctx, queryRoleImagesGetSupplyWorkAvailability, arguments).Scan(

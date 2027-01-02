@@ -38,13 +38,23 @@ func (repository *Repository) ListIntegrationGrantConnectionCandidates(ctx conte
 			item.CredentialKind = definition.Spec.Credential.Kind
 		}
 		snapshot, err := integrationCandidateScope(ctx, tx, current, row)
-		if err != nil || definition.ValidateConfiguration(snapshot.configuration) != nil {
+		if err != nil {
 			return errs.ErrUnavailable
 		}
-		if input.Purpose == "USE" {
+		active, recordErr := repository.recordedConnection(definition, snapshot.configuration)
+		if recordErr != nil {
+			return errs.ErrUnavailable
+		}
+		if !active {
+			item.Reason, item.Grantable, item.Usable = "CONNECTION_UNAVAILABLE", false, false
+		}
+		if active && input.Purpose == "USE" {
 			capability, ok := definition.Capability(input.Context.CapabilityKey)
 			if !ok || !capability.CallableByAgent() {
 				return errs.ErrUnavailable
+			}
+			if !repository.allowsApplicationOperation(capability.Operation, snapshot.configuration) {
+				item.Reason, item.Usable = "CONNECTION_UNAVAILABLE", false
 			}
 			item.ResourceScope, err = capability.ResourceScopeValues(snapshot.configuration)
 			if err != nil {
@@ -107,7 +117,11 @@ func (repository *Repository) ListIntegrationGrantCapabilityCandidates(ctx conte
 			return errs.ErrUnavailable
 		}
 		snapshot, err := integrationCandidateScope(ctx, tx, current, row)
-		if err != nil || definition.ValidateConfiguration(snapshot.configuration) != nil {
+		if err != nil {
+			return errs.ErrUnavailable
+		}
+		active, recordErr := repository.recordedConnection(definition, snapshot.configuration)
+		if recordErr != nil {
 			return errs.ErrUnavailable
 		}
 		projection, err := integrationGrantCapabilityProjection(capability, definition.Metadata.Key,
@@ -118,6 +132,9 @@ func (repository *Repository) ListIntegrationGrantCapabilityCandidates(ctx conte
 		resourceScope, err := capability.ResourceScopeValues(snapshot.configuration)
 		if err != nil {
 			return errs.ErrUnavailable
+		}
+		if !active || !repository.allowsApplicationOperation(capability.Operation, snapshot.configuration) {
+			row.Reason = "CONNECTION_UNAVAILABLE"
 		}
 		if capability.Operation == repositoryBundleOperation {
 			eligible, err := repositoryBundleRecipientEligible(ctx, tx, current, row.RecipientKind, row.RecipientRef)

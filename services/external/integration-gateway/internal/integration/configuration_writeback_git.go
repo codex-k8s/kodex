@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/codex-k8s/kodex/libs/go/repositorybundle/gittransfer"
 	"io"
 	"os"
 	"os/exec"
@@ -66,12 +67,19 @@ type writeBackGitWorkspace struct {
 
 // boundedGitOutput captures stdout only up to maximumGitOutput; its caller clears captured bytes when a Git operation fails.
 // RU: boundedGitOutput захватывает stdout только до maximumGitOutput; вызывающий очищает захваченные байты при ошибке Git-операции.
-type boundedGitOutput struct{ bytes.Buffer }
+type boundedGitOutput struct {
+	bytes.Buffer
+	bundle bool
+}
 
 // Write rejects a chunk that would exceed the remaining budget without appending part of it or reporting successful truncation.
 // RU: Write отклоняет блок сверх оставшегося бюджета без частичного добавления и без сообщения об успешном усечении.
 func (output *boundedGitOutput) Write(value []byte) (int, error) {
-	if len(value) > maximumGitOutput-output.Len() {
+	limit := maximumGitOutput
+	if output.bundle {
+		limit = gittransfer.MaximumBytes
+	}
+	if len(value) > limit-output.Len() {
 		return 0, errWriteBackGit
 	}
 	return output.Buffer.Write(value)
@@ -145,6 +153,7 @@ func (workspace *writeBackGitWorkspace) run(ctx context.Context, input []byte, a
 	}
 	process.WaitDelay = time.Second
 	var output boundedGitOutput
+	output.bundle = len(arguments) == 4 && arguments[0] == "bundle" && arguments[1] == "create" && arguments[2] == "-" && strings.HasPrefix(arguments[3], "refs/heads/")
 	process.Stdout = &output
 	if process.Run() != nil {
 		clear(output.Bytes())

@@ -29,6 +29,7 @@ type Config struct {
 	PublicOrigin                string        `env:"INTERACTION_PUBLIC_ORIGIN"`
 	RPCProfile                  string        `env:"KODEX_RPC_PROFILE"`
 	Environment                 string        `env:"DEPLOYMENT_ENVIRONMENT"`
+	HooksListen                 string        `env:"INTERACTION_GATEWAY_HOOKS_LISTEN"`
 	TechnicalListen             string        `env:"INTERACTION_GATEWAY_TECHNICAL_LISTEN"`
 	ControlPlaneTarget          string        `env:"INTERACTION_GATEWAY_CONTROL_PLANE_TARGET"`
 	ControlPlaneTLSServerName   string        `env:"INTERACTION_GATEWAY_CONTROL_PLANE_TLS_SERVER_NAME"`
@@ -54,7 +55,7 @@ type Config struct {
 // RU: loadConfig накладывает переменные окружения на настройки развёртывания по умолчанию и отклоняет неверную конфигурацию до создания зависимостей.
 func loadConfig() (Config, error) {
 	config := Config{
-		TechnicalListen: ":9090", ControlPlaneTarget: "control-plane.kodex-system.svc:8443",
+		HooksListen: ":8443", TechnicalListen: ":9090", ControlPlaneTarget: "control-plane.kodex-system.svc:8443",
 		ControlPlaneTLSServerName:   "control-plane.kodex-system.svc.cluster.local",
 		ControlPlaneCAFile:          "/var/run/config/kodex/interaction-gateway/control-plane/ca.pem",
 		ControlPlaneCertificateFile: "/var/run/secrets/kodex/interaction-gateway/workload-tls/tls.crt",
@@ -88,7 +89,7 @@ func (config Config) validate() error {
 	if config.Environment != "staging" && config.Environment != "production" {
 		return errors.New("interaction-gateway environment is invalid")
 	}
-	for _, endpoint := range []string{config.TechnicalListen, config.ControlPlaneTarget} {
+	for _, endpoint := range []string{config.HooksListen, config.TechnicalListen, config.ControlPlaneTarget} {
 		if _, _, err := net.SplitHostPort(endpoint); err != nil {
 			return errors.New("interaction-gateway endpoint is invalid")
 		}

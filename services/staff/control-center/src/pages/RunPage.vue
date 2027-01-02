@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { sameOpenGate } from "@/features/workboard/gate-refresh";
+import { useGateDraftRecovery } from "@/features/workboard/gate-draft-recovery";
+import GateDraftRecovery from "@/features/workboard/components/GateDraftRecovery.vue";
 import { onSupportFilesVerified } from "@/features/files/artifact-catalog-revision";
 import { supportViewRef } from "@/shared/api/support-context";
 import {
@@ -17,6 +20,7 @@ import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import {
   Files,
   Bot,
+  ChartColumn,
   ListChecks,
   Sparkles,
   Workflow,
@@ -64,6 +68,7 @@ import {
 } from "@/features/assistant/events";
 import {
   isTerminalRun,
+  requiresDecisionComment,
   runDefaultTaskTitleKey,
 } from "@/features/workboard/model";
 import {
@@ -78,7 +83,14 @@ import { canApproveIntegrationPreview } from "@/features/workboard/integration-e
 import RunChatSessions from "@/features/runs/RunChatSessions.vue";
 import { useChatSessionLabel } from "@/shared/lib/chat-session-label";
 import RunActivityDrawer from "@/features/runs/RunActivityDrawer.vue";
+import CoordinatorRetry from "@/features/runs/CoordinatorRetry.vue";
+import { failedContinuation } from "@/features/runs/coordinator-retry";
 import RunGraphCanvas from "@/features/runs/RunGraphCanvas.vue";
+import {
+  executionFileHistoryKey,
+  hasUnknownAction,
+} from "@/features/runs/run-progress";
+import RunProgress from "@/features/runs/RunProgress.vue";
 import RunTokenUsage from "@/features/runs/RunTokenUsage.vue";
 import {
   hydrateRunArtifacts,
@@ -94,8 +106,11 @@ import {
   workspaceSnapshotFailedReason,
 } from "@/features/runs/run-owner";
 import {
+  invalidWorkflowResultNodes,
   presentRuntimeText,
+  runNodeSummary,
   runtimeProgressKey,
+  workflowReviewLabels,
 } from "@/features/runs/runtime-text";
 import {
   indexVisibleRunSessionOwnership,
@@ -162,6 +177,8 @@ import PageFrame from "@/shared/ui/PageFrame.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import { hasStageResult } from "@/features/workboard/stage-result";
+import { workflowRecoveryQuestion } from "@/features/workboard/workflow-recovery-question";
+import WorkflowRecoveryNotice from "@/features/workboard/components/WorkflowRecoveryNotice.vue";
 import DecisionStageResult from "@/features/workboard/components/DecisionStageResult.vue";
 import ChatTextReview from "@/features/workboard/components/ChatTextReview.vue";
 import {
@@ -279,6 +296,17 @@ const runSubtitle = computed(
       : safeRuntimeText(run.value?.currentActivity)) ??
     run.value?.target.displayName,
 );
+function graphSummary(value?: string) {
+  return runNodeSummary(value, safeRuntimeText, () =>
+    translator.t("workflowResults.activityDetails"),
+  );
+}
+
+const invalidResultNodes = computed(() =>
+  run.value?.target.type === "WORKFLOW"
+    ? invalidWorkflowResultNodes(graph.value?.nodes ?? [])
+    : undefined,
+);
 const presentedGraph = computed(() =>
   graph.value
     ? {
@@ -288,11 +316,20 @@ const presentedGraph = computed(() =>
           role:
             safeRuntimeText(node.role) ??
             translator.t(`runs.nodeTypes.${node.type}`),
-          inputSummary: safeRuntimeText(node.inputSummary),
+          inputSummary: graphSummary(
+            run.value?.target.type === "WORKFLOW" &&
+              node.type === "AGENT_EXECUTION"
+              ? workflowReviewLabels(node.inputSummary, (key) =>
+                  translator.t(key),
+                )
+              : node.inputSummary,
+          ),
           progressSummary:
             node.state === "FAILED" && isImageFailureCode(node.safeErrorCode)
               ? serverMessage(`i18n:${node.safeErrorCode}`)
-              : safeRuntimeText(node.progressSummary),
+              : invalidResultNodes.value?.has(node.ref)
+                ? translator.t("workflowResults.invalidResponse")
+                : graphSummary(node.progressSummary),
         })),
         edges: graph.value.edges.map((edge) => ({
           ...edge,
@@ -380,11 +417,19 @@ function presentEvents(events: RunEvent[]): PresentedRunEvent[] {
       displayProgress: safeRuntimeText(event.progress, event.messageKind),
     }));
 }
-const gateList = computed(() =>
+const runGates = computed(() =>
   Object.values(platform.gates).filter(
     (g) => g.runRef === runRef.value || g.runRef === run.value?.rootRunRef,
   ),
 );
+const gateRestrictions = platform.gateRestrictions;
+const gateList = computed(() => runGates.value.map(gateRestrictions.restrict));
+const progressGates = computed(() => {
+  const org = platform.bootstrap?.organizationRef;
+  return org && !platform.problems.gates
+    ? gateList.value.filter((gate) => hasValidGateScope(gate, org))
+    : [];
+});
 const openGateList = computed(() =>
   gateList.value.filter(
     (gate) =>
@@ -399,6 +444,13 @@ const artifactList = computed(() =>
       artifactRefs.value.has(artifact.ref) &&
       (!supportReadOnly || hydratedArtifacts.has(artifact)),
   ),
+);
+const progressArtifacts = computed(() =>
+  artifactProblem.value ||
+  platform.problems.artifacts ||
+  platform.runProblems[runRef.value]
+    ? []
+    : artifactList.value.filter((artifact) => hydratedArtifacts.has(artifact)),
 );
 const artifactRefs = computed(
   () =>
@@ -460,8 +512,26 @@ const missingDelegateResult = computed(() => {
   );
 });
 
+const unknownAction = computed(() => {
+  const current = platform.runs[runRef.value];
+  const snapshot = graph.value;
+  return (
+    !!current &&
+    !!snapshot &&
+    !supportReadOnly &&
+    hasUnknownAction(current, snapshot, platform.events[snapshot.runRef] ?? {})
+  );
+});
+const reconcileLabel = computed(() =>
+  unknownAction.value &&
+  run.value?.state === "WAITING_HUMAN" &&
+  !openGateList.value.length
+    ? translator.t("workflowResults.reconcile")
+    : undefined,
+);
 const resultOutcomeState = computed(() => {
   if (!run.value) return undefined;
+  if (unknownAction.value) return "OUTCOME_NEEDS_ATTENTION";
   if (run.value.state === "FAILED") return "OUTCOME_FAILED";
   if (run.value.state === "CANCELLED") return "OUTCOME_CANCELLED";
   if (
@@ -478,6 +548,8 @@ const integrationConsents = ref<
 >({});
 const comments = ref<Record<string, string>>({});
 const reviewValidation = ref<Record<string, string>>({});
+const gateCommentInputs = new Map<string, { focus(): void }>();
+const gateDialogId = useId();
 const turnAttachmentComposer = ref<AttachmentComposerHandle>();
 const emptyTurnAttachments: AttachmentComposerState = {
   count: 0,
@@ -514,6 +586,20 @@ const runTabOwner = () => {
   const user = bootstrap?.currentUser;
   return tabOwnerKey(bootstrap?.organizationRef, user?.ref);
 };
+const progressReturnGate = useTabValue(
+  runTabOwner,
+  () => runRef.value,
+  "run-progress-return",
+  "",
+  tabString,
+);
+const progressExpanded = useTabValue(
+  runTabOwner,
+  () => runRef.value,
+  "run-progress-expanded",
+  false,
+  (value) => value === true,
+);
 const { canDebug, debugMode, chatDebug } = useChatDebug(runTabOwner);
 watch(
   () => platform.runCatalogInvalidation,
@@ -756,7 +842,9 @@ const activityTarget = computed(() => {
     current.projectRef === recipient.projectRef &&
     current.rootRunRef === recipient.rootRunRef &&
     current.sessionRef === recipient.sessionRef &&
-    runSessionStorageBlocker(current, platform.bootstrap?.organizationRef)
+    (runSessionStorageBlocker(current, platform.bootstrap?.organizationRef) ||
+      (current.sessionReadiness?.sessionRef === expected.sessionRef &&
+        current.sessionReadiness.reason === "WORKSPACE_WRITER_UNCONFIRMED"))
   )
     return { ...recipient, sessionReadiness: current.sessionReadiness };
   return recipient;
@@ -797,6 +885,52 @@ const retryStorageUnavailable = computed(() =>
 const retryBlocked = computed(
   () =>
     retryStorageUnavailable.value || runSessionRecoveryBlocked(actionRun.value),
+);
+const coordinatorRetry = computed(() => {
+  const root = run.value,
+    snapshot = graph.value;
+  if (
+    supportReadOnly ||
+    !root ||
+    !snapshot ||
+    !activityVisible.value ||
+    !logicalChat.value ||
+    logicalChatProblem.value ||
+    refreshProblem.value ||
+    targetReadProblem.value ||
+    unresolvedSession.value ||
+    unresolvedGraphTarget.value ||
+    activityTarget.value?.ref !== root.ref ||
+    activityTarget.value.sessionRef !== root.sessionRef ||
+    retryBlocked.value
+  )
+    return;
+  return failedContinuation(root, snapshot, graphChatNodeRef.value);
+});
+async function coordinatorQueued(nodeRef: string) {
+  const anchor = runRef.value;
+  const generation = mutationGeneration;
+  await load(anchor);
+  if (mutationCurrent(generation, anchor)) {
+    selectedRef.value = nodeRef;
+    if (!fullChat.value) openActivity(nodeRef);
+  }
+}
+const retryLabel = computed(() =>
+  translator.t(
+    actionRun.value?.target.type === "WORKFLOW"
+      ? "runs.retryWorkflow"
+      : "runs.retry",
+  ),
+);
+const retryExplanation = computed(() =>
+  !supportReadOnly &&
+  actionRun.value?.nextActions.includes("RETRY") &&
+  !retryBlocked.value &&
+  (actionRun.value.target.type === "AGENT" ||
+    actionRun.value.target.type === "WORKFLOW")
+    ? translator.t("workflowResults.retryScope")
+    : undefined,
 );
 const chatSnapshotFailure = computed(() => {
   const current = actionRun.value;
@@ -894,6 +1028,7 @@ watch(
     if (rootRef) onCleanup(realtime.acquireRun(rootRef));
   },
 );
+const workspaceWriterMessage = "serverMessages.WORKSPACE_WRITER_UNCONFIRMED";
 const workspaceSnapshotMessage =
   `serverMessages.${workspaceSnapshotFailedReason}` as const;
 const workspaceConflict = ref<{ key: string; refs: readonly string[] }>();
@@ -927,11 +1062,15 @@ const workspaceReadinessFailures = computed(() => {
   const snapshot = logicalChat.value;
   const exact = activityTarget.value;
   const organizationRef = platform.bootstrap?.organizationRef;
-  const failures = new Set(
-    workspaceConflict.value?.key === workspaceRecipientKey.value
-      ? workspaceConflict.value.refs
-      : [],
-  );
+  // Запрет записи не доказывает ошибку снимка. Сохраняем причину по сессии
+  // даже при рассылке, когда нет единственного выбранного запуска.
+  const failures = new Map<
+    string,
+    typeof workspaceSnapshotMessage | typeof workspaceWriterMessage
+  >();
+  if (workspaceConflict.value?.key === workspaceRecipientKey.value)
+    for (const ref of workspaceConflict.value.refs)
+      failures.set(ref, workspaceSnapshotMessage);
   for (const { runRef, sessionRef } of addressedRecipients.value) {
     const cached = platform.runs[runRef];
     const current =
@@ -952,11 +1091,12 @@ const workspaceReadinessFailures = computed(() => {
         Boolean(r && r.sessionReadiness?.sessionRef === sessionRef),
       )
       .sort((a, b) => b.version - a.version)[0];
-    if (
-      runWorkspaceSnapshotFailed(latest, organizationRef) ||
+    if (runWorkspaceSnapshotFailed(latest, organizationRef))
+      failures.set(sessionRef, workspaceSnapshotMessage);
+    else if (
       latest?.sessionReadiness?.reason === "WORKSPACE_WRITER_UNCONFIRMED"
     )
-      failures.add(sessionRef);
+      failures.set(sessionRef, workspaceWriterMessage);
   }
   return failures;
 });
@@ -1297,13 +1437,14 @@ const attachmentAccess = computed(() =>
     : undefined,
 );
 const workspaceFailures = computed(() => {
-  const failures = new Set(workspaceReadinessFailures.value);
+  const failures = new Map(workspaceReadinessFailures.value);
   for (const recipient of attachmentAccess.value?.recipients ?? []) {
     if (
       recipient.state === "FAILED" &&
-      recipient.reason === workspaceSnapshotFailedReason
+      recipient.reason === workspaceSnapshotFailedReason &&
+      !failures.has(recipient.sessionRef)
     )
-      failures.add(recipient.sessionRef);
+      failures.set(recipient.sessionRef, workspaceSnapshotMessage);
   }
   return failures;
 });
@@ -1437,11 +1578,19 @@ const continuationNotice = computed<
       "WORKSPACE_WRITER_UNCONFIRMED"
   )
     return {
-      message: "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
+      message: workspaceWriterMessage,
       action: isTerminalRun(activityTarget.value) ? "START_NEW" : "REFRESH",
     };
   if (workspaceSendBlocked.value)
-    return { message: workspaceSnapshotMessage, action: "START_NEW" };
+    return {
+      message: addressedRecipients.value.some(
+        ({ sessionRef }) =>
+          workspaceFailures.value.get(sessionRef) === workspaceWriterMessage,
+      )
+        ? "runs.recipientsNotReady"
+        : workspaceSnapshotMessage,
+      action: "START_NEW",
+    };
   const target = activityTarget.value;
   if (!target) {
     if (canDeliverWorkMessage.value) return undefined;
@@ -1465,11 +1614,6 @@ const continuationNotice = computed<
     switch (readiness.reason) {
       case "UNSUPPORTED_NATIVE_VERSION":
         return { message: "runs.chatPriorVersion", action: "START_NEW" };
-      case "WORKSPACE_WRITER_UNCONFIRMED":
-        return {
-          message: "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
-          action: "START_NEW",
-        };
       case "SESSION_EFFECT_PENDING":
         return {
           message: "serverMessages.SESSION_EFFECT_PENDING",
@@ -1850,9 +1994,7 @@ watch(
 );
 const blockedDescription = useId();
 const writerBlocked = computed(
-  () =>
-    continuationNotice.value?.message ===
-    "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
+  () => continuationNotice.value?.message === workspaceWriterMessage,
 );
 const blockedReason = computed(() => {
   if (!writerBlocked.value) return undefined;
@@ -1949,7 +2091,8 @@ const historyOnly = computed(() => {
   return (
     fullChat.value &&
     (state === "FAILED" || state === "CANCELLED" || state === "SUCCEEDED") &&
-    continuationNotice.value?.message === workspaceSnapshotMessage &&
+    (reason === workspaceSnapshotMessage ||
+      reason === "runs.recipientsNotReady") &&
     !canChooseRecipients.value &&
     !stoppableRecipients.value.length &&
     !turn.value &&
@@ -2455,6 +2598,10 @@ async function refreshContinuationTarget(): Promise<void> {
     recipientRetry.value++;
 }
 const gateDialogOpen = ref(false);
+const statisticsOpen = ref(false);
+watch([runRef, fullChat], () => {
+  statisticsOpen.value = false;
+});
 const hasAuthoritativeSnapshot = computed(() =>
   Boolean(platform.runs[runRef.value] && graph.value),
 );
@@ -2792,6 +2939,22 @@ async function continueRun() {
     if (mutationCurrent(generation, anchor)) busy.value = false;
   }
 }
+function setGateCommentInput(
+  gateRef: string,
+  component: Element | ComponentPublicInstance | null,
+) {
+  const input = component as { focus(): void } | null;
+  if (input) gateCommentInputs.set(gateRef, input);
+  else gateCommentInputs.delete(gateRef);
+}
+function cancelGateSummary(gate: OwnerGate): string {
+  const summary = gate.decisionConsequences.find(
+    (effect) => effect.decision === "CANCEL",
+  )?.safeSummary;
+  return summary?.trim()
+    ? serverMessage(summary)
+    : translator.t("decisions.consequencesUnavailable");
+}
 function clearReviewValidation(gateRef: string) {
   Reflect.deleteProperty(reviewValidation.value, gateRef);
 }
@@ -2805,21 +2968,36 @@ function canSubmitReview(
 ) {
   if (supportReadOnly || supportViewRef() || platform.bootstrap?.supportViewRef)
     return false;
-  if (!gate.textReview) return true;
   const current = openGateList.value.find(({ ref }) => ref === gate.ref);
   return (
-    current?.version === gate.version &&
-    current.textReview?.sha256 === gate.textReview.sha256 &&
+    !!current &&
+    sameOpenGate(gate, current) &&
+    gateAttachmentsReady(gate.ref) &&
     current.nextActions.includes("RESOLVE_GATE") &&
     current.allowedDecisions.includes(decision) &&
     reviewReady(current)
   );
 }
+const gateRecovery = useGateDraftRecovery(
+  comments,
+  () => platform.bootstrap,
+  () => (supportReadOnly ? [] : openGateList.value),
+  () => runRef.value,
+  () => {
+    integrationConsents.value = {};
+    verifiedBundleManifests.value = {};
+    gateAttachmentStates.value = {};
+    for (const gate of openGateList.value) markReview(gate, false);
+    problem.value = undefined;
+  },
+  { sources: () => runGates.value, observe: gateRestrictions.observe },
+);
 async function decide(
   gate: OwnerGate,
   decision: "APPROVE" | "REJECT" | "REQUEST_CHANGES" | "CANCEL",
 ) {
   if (
+    gateRecovery.blocked.value ||
     busy.value ||
     !validKubernetesChildGate(gate) ||
     !canSubmitReview(gate, decision) ||
@@ -2841,6 +3019,9 @@ async function decide(
     )
   )
     return;
+  gateRecovery.dismiss();
+  const recoveryGeneration = gateRecovery.generation();
+  const active = () => recoveryGeneration === gateRecovery.generation();
   const generation = mutationGeneration;
   const project = run.value?.projectRef;
   const scopeRef = runRef.value;
@@ -2853,22 +3034,20 @@ async function decide(
       ? { ...selectedIntegrationConsent }
       : undefined;
   const draft = comments.value[gate.ref] ?? "";
-  if (gate.textReview) {
-    if (reviewCommentTooLong(draft)) {
-      reviewValidation.value[gate.ref] = "decisions.commentTooLong";
-      return;
-    }
-    if (
-      (decision === "REQUEST_CHANGES" || decision === "REJECT") &&
-      !draft.trim()
-    ) {
-      reviewValidation.value[gate.ref] =
-        decision === "REQUEST_CHANGES"
-          ? "decisions.changesRequired"
-          : "decisions.rejectionRequired";
-      return;
-    }
+  if (reviewCommentTooLong(draft)) {
+    reviewValidation.value[gate.ref] = "decisions.commentTooLong";
+  } else if (requiresDecisionComment(decision) && !draft.trim()) {
+    reviewValidation.value[gate.ref] =
+      decision === "REQUEST_CHANGES"
+        ? "decisions.changesRequired"
+        : "decisions.rejectionRequired";
+  } else {
     clearReviewValidation(gate.ref);
+  }
+  if (reviewValidation.value[gate.ref]) {
+    await nextTick();
+    gateCommentInputs.get(gate.ref)?.focus();
+    return;
   }
   const comment = (gate.textReview ? draft : draft.trim()) || undefined;
   const composer = gateAttachmentComposers.get(gate.ref);
@@ -2878,6 +3057,7 @@ async function decide(
   try {
     const attachmentSetRef = await composer?.finalize();
     if (
+      !active() ||
       !mutationCurrent(generation, scopeRef) ||
       !canSubmitReview(currentGate, decision)
     )
@@ -2888,11 +3068,11 @@ async function decide(
       ...(attachmentSetRef ? { attachmentSetRef } : {}),
       ...(integrationApproval ? { integrationApproval } : {}),
     });
-    if (!mutationCurrent(generation, scopeRef)) return;
+    if (!active() || !mutationCurrent(generation, scopeRef)) return;
     Reflect.deleteProperty(comments.value, gate.ref);
     Reflect.deleteProperty(gateAttachmentStates.value, gate.ref);
   } catch (error) {
-    if (!mutationCurrent(generation, scopeRef)) return;
+    if (!active() || !mutationCurrent(generation, scopeRef)) return;
     problem.value = asProblem(error);
     await platform.loadGates(project, rootRun);
   } finally {
@@ -3111,22 +3291,78 @@ watch(
     });
   },
 );
+watch(
+  () => {
+    const current = sessionGraph.value;
+    if (
+      supportReadOnly ||
+      fullChat.value ||
+      !hasAuthoritativeSnapshot.value ||
+      !current ||
+      run.value?.ref !== current.runRef
+    )
+      return;
+    return executionFileHistoryKey(
+      current,
+      progressArtifacts.value,
+      run.value.projectRef,
+    );
+  },
+  (key, _, onCleanup) => {
+    const current = sessionGraph.value;
+    if (
+      !key ||
+      !current ||
+      platform.runTranscriptSequence(current.runRef) >= current.sequence
+    )
+      return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    void platform.loadRunTranscript(current.runRef, controller.signal);
+  },
+);
 watch(refreshKey, (next) => {
   if (!next || next === lastRefreshKey) return;
   lastRefreshKey = next;
   void refreshScheduler.request(runRef.value);
 });
 watch(
-  () =>
-    `${run.value?.ref ?? ""}:${[...artifactRefs.value].join(",")}:${
-      !supportReadOnly &&
-      [...artifactRefs.value].some((ref) => !platform.artifacts[ref])
-        ? "missing"
-        : "ready"
-    }`,
   () => {
+    const refs = [...artifactRefs.value];
+    // Подтверждение относится к прочитанному объекту. Событие может заменить
+    // один из них с той же версией, пока другой файл ещё загружается.
+    const missing = new Set(
+      supportReadOnly
+        ? []
+        : refs.filter((ref) => {
+            const file = platform.artifacts[ref];
+            return !file || !hydratedArtifacts.has(file);
+          }),
+    );
+    return { scope: [run.value?.ref, ...refs].join(","), missing };
+  },
+  async (next, previous) => {
     if (!run.value || !graph.value) return;
-    // Rejoin и новые ссылки графа читают точные артефакты, без общего каталога.
+    if (next.scope === previous.scope) {
+      if (![...next.missing].some((ref) => !previous.missing.has(ref))) return;
+      // Не прерываем остальные чтения. После них проверяем только ссылки,
+      // для которых ещё нет подтверждения. Отказы сами не повторяем.
+      const pending = artifactHydrationPromise;
+      if (pending !== undefined) {
+        const generation = mutationGeneration;
+        const ref = runRef.value;
+        try {
+          await pending;
+        } catch {
+          return;
+        }
+        if (
+          !mutationCurrent(generation, ref) ||
+          artifactHydrationPromise !== undefined
+        )
+          return;
+      }
+    }
     void hydrateSnapshotArtifacts(run.value, graph.value, true).catch(() => {
       // Ошибка показана локально; следующая авторитетная ревизия может повторить чтение.
     });
@@ -3245,7 +3481,12 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
+  <GateDraftRecovery
+    v-if="gateRecovery.blocked.value"
+    :recovery="gateRecovery"
+  />
   <PageFrame
+    v-else
     class="run-page"
     :class="{
       'run-page--chat': fullChat,
@@ -3311,7 +3552,13 @@ onBeforeUnmount(() => {
         <StatusBadge
           v-if="chatState"
           :state="chatState"
-          :label="chatQueueMessage ? $t('states.QUEUED') : undefined"
+          :label="
+            chatQueueMessage
+              ? $t('states.QUEUED')
+              : actionRun?.ref === run.ref
+                ? reconcileLabel
+                : undefined
+          "
           :tone="
             chatQueueMessage
               ? 'warning'
@@ -3319,7 +3566,11 @@ onBeforeUnmount(() => {
                 ? 'accent'
                 : undefined
           "
-          :title="chatQueueMessage ?? $t(`states.${chatState}`)"
+          :title="
+            chatQueueMessage ??
+            (actionRun?.ref === run.ref ? reconcileLabel : undefined) ??
+            $t(`states.${chatState}`)
+          "
         />
         <RunChatSessions
           v-if="!unresolvedGraphTarget && !unresolvedSession"
@@ -3334,15 +3585,39 @@ onBeforeUnmount(() => {
           <StatusBadge
             v-if="lifecycleState"
             :state="lifecycleState"
-            :label="queueMessage ? $t('states.QUEUED') : undefined"
+            :label="queueMessage ? $t('states.QUEUED') : reconcileLabel"
             :tone="queueMessage ? 'warning' : undefined"
           />
         </span>
         <span v-if="resultOutcomeState">
           <small>{{ $t("common.result") }}</small>
-          <StatusBadge :state="resultOutcomeState" />
+          <StatusBadge
+            :state="resultOutcomeState"
+            :label="
+              unknownAction ? $t('workflowResults.unknownAction') : undefined
+            "
+          />
         </span>
       </div>
+      <RouterLink
+        v-if="
+          !fullChat &&
+          !supportReadOnly &&
+          hasAuthoritativeSnapshot &&
+          run?.projectRef &&
+          run.ref === run.rootRunRef &&
+          platform.projects[run.projectRef]?.nextActions.includes(
+            'CREATE_SCHEDULE',
+          )
+        "
+        class="button"
+        :to="{
+          name: 'automations',
+          params: { projectRef: run.projectRef },
+          query: { source: 'events', runRef: run.ref },
+        }"
+        >{{ $t("eventRules.runHistory") }}</RouterLink
+      >
       <RouterLink
         v-if="fullChat && chatHeader?.execution"
         class="icon-button"
@@ -3416,14 +3691,15 @@ onBeforeUnmount(() => {
           !retryBlocked
         "
         :class="fullChat ? 'icon-button' : 'button button--primary'"
-        :aria-label="$t('runs.retry')"
-        :title="$t('runs.retry')"
+        :aria-label="retryLabel"
+        :title="retryExplanation || retryLabel"
+        :aria-describedby="retryExplanation ? 'run-retry-scope' : undefined"
         type="button"
         :disabled="busy"
         @click="command('RETRY')"
       >
         <RotateCw v-if="fullChat" :size="16" aria-hidden="true" />
-        <template v-else>{{ $t("runs.retry") }}</template>
+        <template v-else>{{ retryLabel }}</template>
       </button></template
     ><AsyncState
       :loading="
@@ -3434,6 +3710,40 @@ onBeforeUnmount(() => {
       :problem="fatalLoadProblem"
       @retry="load"
     >
+      <p v-if="retryExplanation" id="run-retry-scope" class="run-retry-scope">
+        {{ retryExplanation }}
+      </p>
+      <p
+        v-if="run && unknownAction && (!fullChat || actionRun?.ref === run.ref)"
+        role="status"
+        class="offline-banner run-unknown-action"
+      >
+        <strong v-if="fullChat"
+          >{{ $t("workflowResults.unknownAction") }}.</strong
+        >
+        {{ $t("workflowResults.checkAction") }}
+      </p>
+      <RunProgress
+        v-if="
+          !fullChat &&
+          !supportReadOnly &&
+          hasAuthoritativeSnapshot &&
+          run?.projectRef &&
+          sessionGraph &&
+          run.ref === run.rootRunRef &&
+          (sessionGraph.nodes.length || progressGates.length)
+        "
+        :key="run.ref"
+        :run="run"
+        :graph="sessionGraph"
+        :gates="progressGates"
+        :gate-label="gateDisplayTitle"
+        v-model:return-gate="progressReturnGate"
+        v-model:expanded="progressExpanded"
+        :artifacts="progressArtifacts"
+        :events="platform.events[sessionGraph.runRef] ?? {}"
+        @activity="openNodeDetails"
+      />
       <div v-if="run && sessionGraph" class="run-page-body">
         <div class="run-notices" aria-live="polite">
           <div
@@ -3530,6 +3840,17 @@ onBeforeUnmount(() => {
               <Sparkles :size="18" aria-hidden="true" />
             </button>
             <button
+              class="icon-button run-workspace-statistics"
+              type="button"
+              :aria-label="$t('runs.tokenStatistics')"
+              :title="$t('runs.tokenStatistics')"
+              aria-haspopup="dialog"
+              :aria-expanded="statisticsOpen"
+              @click="statisticsOpen = true"
+            >
+              <ChartColumn :size="18" aria-hidden="true" />
+            </button>
+            <button
               v-if="openGateList.length"
               class="icon-button run-toolbar-action--attention"
               type="button"
@@ -3565,6 +3886,14 @@ onBeforeUnmount(() => {
           </section>
         </div>
         <ModalDialog
+          v-if="statisticsOpen && !fullChat"
+          :title="$t('runs.tokenStatistics')"
+          size="sm"
+          @close="statisticsOpen = false"
+        >
+          <RunTokenUsage :usage="run.usage" compact />
+        </ModalDialog>
+        <ModalDialog
           v-if="gateDialogOpen && openGateList.length"
           :title="$t('decisions.title')"
           size="lg"
@@ -3572,6 +3901,9 @@ onBeforeUnmount(() => {
           @close="gateDialogOpen = false"
         >
           <div class="gate-dialog">
+            <p v-if="gateRecovery.state.value === 'restored'" role="status">
+              {{ $t("decisions.draftRestored") }}
+            </p>
             <article
               v-for="gate in openGateList"
               :key="gate.ref"
@@ -3620,6 +3952,10 @@ onBeforeUnmount(() => {
                   :gate="gate"
                   :read="platform.readRunWorkspace"
                 />
+                <WorkflowRecoveryNotice
+                  v-else-if="workflowRecoveryQuestion(gate)"
+                  :gate="gate"
+                />
                 <SafeMarkdown v-else :content="gate.contextSummary" />
                 <KubernetesChildGatePanel :gate="gate" />
                 <IntegrationIntentPreview
@@ -3659,14 +3995,26 @@ onBeforeUnmount(() => {
                 <label class="field"
                   ><span>{{ $t("decisions.comment") }}</span
                   ><VoiceTextarea
+                    :ref="
+                      (component) => setGateCommentInput(gate.ref, component)
+                    "
                     v-model="comments[gate.ref]"
+                    :aria-describedby="
+                      reviewValidation[gate.ref]
+                        ? gateDialogId + '-error-' + gate.ref
+                        : undefined
+                    "
                     :disabled="busy"
-                    :maxlength="gate.textReview ? undefined : 1000"
                     :aria-invalid="Boolean(reviewValidation[gate.ref])"
                     @update:model-value="clearReviewValidation(gate.ref)"
                   />
                 </label>
-                <p v-if="reviewValidation[gate.ref]" role="alert">
+                <p
+                  v-if="reviewValidation[gate.ref]"
+                  :id="gateDialogId + '-error-' + gate.ref"
+                  role="alert"
+                  class="field-error"
+                >
                   {{ reviewValidationMessage(gate.ref) }}
                 </p>
                 <AttachmentComposer
@@ -3725,6 +4073,23 @@ onBeforeUnmount(() => {
                   >
                     {{ $t("common.reject") }}
                   </button>
+                  <template v-if="gate.allowedDecisions.includes('CANCEL')">
+                    <button
+                      class="button button--danger"
+                      type="button"
+                      :aria-describedby="gateDialogId + '-cancel-' + gate.ref"
+                      :disabled="busy || !gateAttachmentsReady(gate.ref)"
+                      @click="decide(gate, 'CANCEL')"
+                    >
+                      {{ $t("decisions.cancelGate") }}
+                    </button>
+                    <p
+                      :id="gateDialogId + '-cancel-' + gate.ref"
+                      class="gate-cancel-summary"
+                    >
+                      {{ cancelGateSummary(gate) }}
+                    </p>
+                  </template>
                 </div>
               </div>
             </article>
@@ -3795,6 +4160,15 @@ onBeforeUnmount(() => {
             @select-session="selectActivitySession"
           >
             <template #composer>
+              <CoordinatorRetry
+                v-if="coordinatorRetry"
+                :key="coordinatorRetry.ref"
+                :run="run"
+                :node="coordinatorRetry"
+                :busy="busy"
+                @pending="busy = $event"
+                @queued="coordinatorQueued"
+              />
               <div v-if="chatReviewRoute" class="run-chat-actions">
                 <RouterLink
                   class="button button--primary"
@@ -4094,7 +4468,13 @@ onBeforeUnmount(() => {
                               workspaceFailures.has(option.ref)
                             "
                           >
-                            · {{ $t(workspaceSnapshotMessage) }}</small
+                            ·
+                            {{
+                              $t(
+                                workspaceFailures.get(option.ref) ??
+                                  workspaceSnapshotMessage,
+                              )
+                            }}</small
                           >
                         </span>
                       </template>
@@ -4564,6 +4944,21 @@ onBeforeUnmount(() => {
   flex-direction: column;
   min-height: 0;
 }
+.run-retry-scope {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.run-unknown-action {
+  flex: 0 0 auto;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-inline-start: 3px solid var(--warning);
+  background: var(--warning-soft);
+  color: var(--text);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
 .run-page--chat .run-notices {
   position: static;
   flex: none;
@@ -4770,6 +5165,7 @@ onBeforeUnmount(() => {
   padding: 0;
 }
 .gate-response {
+  min-width: 0;
   display: grid;
   gap: 10px;
 }
@@ -4778,8 +5174,19 @@ onBeforeUnmount(() => {
 }
 .gate-actions {
   display: flex;
-  gap: 7px;
+  gap: 8px;
   flex-wrap: wrap;
+}
+.gate-actions .button {
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.gate-cancel-summary {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
 }
 .run-workspace {
   position: relative;
@@ -4818,7 +5225,8 @@ onBeforeUnmount(() => {
   border-right: 0;
   border-radius: 0 7px 7px 0;
 }
-.run-workspace-toolbar .run-workspace-assistant {
+.run-workspace-toolbar .run-workspace-assistant,
+.run-workspace-toolbar .run-workspace-statistics {
   display: none;
 }
 .run-toolbar-count {
@@ -4903,15 +5311,38 @@ onBeforeUnmount(() => {
     box-shadow: inset 0 0 0 1px var(--warning);
   }
 }
-@media (min-width: 761px) {
-  .run-workspace-toolbar .icon-button:nth-last-child(2) {
-    border-right: 0;
-    border-radius: 0 7px 7px 0;
+/* Тот же порог ширины графа, с которого runGraphFitViewOptions
+   резервирует место для постоянной сводки. */
+@container run-workspace (width > 1100px) {
+  .run-workspace-toolbar:not(:has(.run-toolbar-action--attention)) {
+    display: none;
+  }
+  .run-workspace-toolbar .run-toolbar-action--attention {
+    border-radius: 7px;
   }
 }
-@media (min-width: 761px) and (max-width: 1100px) {
+@container run-workspace (max-width: 1100px) {
+  .run-canvas-summary {
+    display: none;
+  }
   .run-workspace-toolbar {
-    top: 84px;
+    top: 8px;
+    left: 8px;
+    transform: none;
+  }
+  .run-workspace-toolbar .icon-button {
+    width: 44px;
+    height: 44px;
+    justify-content: center;
+  }
+  .run-workspace-toolbar .run-workspace-statistics {
+    display: inline-flex;
+  }
+}
+@media (min-width: 761px) {
+  .run-workspace-toolbar .run-workspace-statistics {
+    border-top-left-radius: 7px;
+    border-bottom-left-radius: 7px;
   }
 }
 @media (max-width: 760px) {
@@ -4928,23 +5359,43 @@ onBeforeUnmount(() => {
     visibility: hidden;
     pointer-events: none;
   }
+  .run-summary .live-indicator {
+    margin-left: 0;
+  }
+  .gate-dialog article {
+    grid-template-columns: 1fr;
+  }
+}
+@container run-workspace (max-width: 760px) {
   .run-workspace {
     --run-graph-toolbar-top: 56px;
   }
   .graph-panel__canvas :deep(.graph-toolbar) {
+    top: var(--run-graph-toolbar-top);
+    left: 8px;
+    right: 8px;
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr) repeat(4, 44px);
     grid-template-rows: 44px 16px;
     gap: 4px 2px;
+    padding: 4px;
+  }
+  .graph-panel__canvas :deep(.graph-toolbar:has(> .icon-button[aria-pressed])) {
+    grid-template-columns: minmax(0, 1fr) repeat(5, 44px);
   }
   .graph-panel__canvas :deep(.graph-toolbar__activity) {
-    grid-column: 1 / span 2;
+    grid-column: 1;
     grid-row: 1;
     justify-content: center;
+    height: 44px;
+    padding: 0 2px;
+    line-height: 1.15;
   }
   .graph-panel__canvas :deep(.graph-toolbar > .icon-button) {
     grid-row: 1;
     justify-self: center;
+    width: 44px;
+    height: 44px;
   }
   .graph-panel__canvas :deep(.graph-toolbar__count) {
     grid-column: 1 / -1;
@@ -4956,25 +5407,13 @@ onBeforeUnmount(() => {
     display: none;
   }
   .run-notices {
-    top: 116px;
+    top: 136px;
     width: calc(100% - 16px);
   }
-  .run-summary .live-indicator {
-    margin-left: 0;
-  }
-  .gate-dialog article {
-    grid-template-columns: 1fr;
-  }
-  .run-canvas-summary {
-    top: 136px;
-    left: 8px;
-    width: min(320px, calc(100% - 16px));
-    padding: 6px 8px;
-  }
-  .run-workspace-toolbar {
-    top: 8px;
-    left: 8px;
-    transform: none;
+}
+@container run-workspace (max-width: 380px) {
+  .graph-panel__canvas :deep(.graph-toolbar__activity svg) {
+    display: none;
   }
 }
 </style>

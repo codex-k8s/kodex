@@ -11,12 +11,12 @@ import (
 // published target and accepted merge dependency; model text never proves health.
 // acceptWorkflowDeploymentResult принимает только owner-read SSH receipt точной
 // опубликованной цели и принятого merge; текст модели не доказывает health.
-func acceptWorkflowDeploymentResult(requirement entity.WorkflowResultRequirement, declaration entity.WorkflowDeclaredResult, proof workflowIntegrationResult, inputs []workflowResultDependency) (entity.WorkflowAcceptedResult, string) {
+func (repository *Repository) acceptWorkflowDeploymentResult(requirement entity.WorkflowResultRequirement, declaration entity.WorkflowDeclaredResult, proof workflowIntegrationResult, inputs []workflowResultDependency) (entity.WorkflowAcceptedResult, string) {
 	var values map[string]string
 	if requirement.Kind != "DEPLOYMENT" || requirement.Operation != "ssh.compose.deploy" || proof.Operation != requirement.Operation || json.Unmarshal(proof.Scope, &values) != nil {
 		return entity.WorkflowAcceptedResult{}, workflowReceiptScopeMismatch
 	}
-	target, err := sshcompose.TargetFromResourceScope(values)
+	target, err := repository.sshComposeAdmission.TargetFromResourceScope(values)
 	if err != nil || target.Ref != requirement.TargetRef || target.Repository != requirement.Repository {
 		return entity.WorkflowAcceptedResult{}, workflowReceiptScopeMismatch
 	}
@@ -41,14 +41,17 @@ func acceptWorkflowDeploymentResult(requirement entity.WorkflowResultRequirement
 	}
 	var receipt sshcompose.Receipt
 	receiptKeys := []string{"version", "targetRef", "projectRef", "deploymentRef", "effectKey", "inputDigest", "mergedSha", "treeSha", "bundleSha256", "image", "generation", "expiresAt", "deadline", "state", "healthOk", "safeErrorCode", "startedAt", "finishedAt"}
+	if target.Protocol() == sshcompose.ApplicationProtocol {
+		receiptKeys = append(receiptKeys, "application", "configDigest", "platformDigest")
+	}
 	_, valid = workflowResultObject([]byte(output.Receipt), []string{"version", "targetRef", "projectRef", "deploymentRef", "effectKey", "inputDigest", "mergedSha", "treeSha", "bundleSha256", "image", "generation", "state", "healthOk", "startedAt", "finishedAt"}, receiptKeys)
-	if !valid || sshcompose.Decode([]byte(output.Receipt), &receipt, 16384) != nil || receipt.Version != sshcompose.ProtocolVersion ||
+	if !valid || sshcompose.Decode([]byte(output.Receipt), &receipt, 16384) != nil || !receipt.MatchesTarget(target) ||
 		receipt.State != "SUCCEEDED" || !receipt.HealthOK || receipt.SafeErrorCode != "" || receipt.Generation < 1 || receipt.StartedAt < 1 || receipt.FinishedAt < receipt.StartedAt ||
-		receipt.TargetRef != target.Ref || receipt.ProjectRef != target.ProjectRef || receipt.Image != target.RuntimeImage ||
+
 		output.TargetRef != target.Ref || output.SHA != subject.HeadSHA || receipt.MergedSHA != subject.HeadSHA ||
 		!sshComposeCommitPattern.MatchString(receipt.TreeSHA) || !validRuntimeSecretSHA256(receipt.BundleSHA256) || output.Bundle != receipt.BundleSHA256 ||
 		!validRuntimeSecretSHA256(receipt.InputDigest) || proof.ProviderRef != "ssh-compose:"+target.Ref+":"+receipt.DeploymentRef ||
-		output.ImageDigest != target.RuntimeImage[len(target.RuntimeImage)-71:] {
+		output.ImageDigest != (sshcompose.Snapshot{Target: target, Application: receipt.Application}).DeployedDigest() {
 		return entity.WorkflowAcceptedResult{}, workflowReceiptInvalid
 	}
 	return entity.WorkflowAcceptedResult{Key: requirement.Key, Kind: requirement.Kind, Repository: requirement.Repository, ReceiptRef: declaration.ReceiptRef,

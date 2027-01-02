@@ -157,3 +157,60 @@ func projectionTestDescriptor(input runtimecontract.RunnerInput) *secretbrokerv1
 		Attempt: input.Attempt, InputDigest: input.InputDigest, ExpiresAt: timestamppb.New(time.Now().Add(time.Minute)),
 	}
 }
+
+// TestGatewayConfirmationBinding requires an unambiguous broker confirmation for the current turn,
+// preserving materialization without the optimization when either peer lacks a compatible version.
+// TestGatewayConfirmationBinding требует однозначное подтверждение брокера для текущего хода,
+// сохраняя материализацию без ускорения при несовместимых версиях участников.
+func TestGatewayConfirmationBinding(t *testing.T) {
+	input := projectionTestInput()
+	input.Mode, input.Provider = runtimecontract.RunnerModeTurn, "opencode"
+	input.ModelProvider = &runtimecontract.ModelProviderConfiguration{ProviderID: "fixture"}
+	input.ProviderCredentialRef = "pcr_fixture1"
+	descriptor := projectionTestDescriptor(input)
+	descriptor.GatewayApiKeyConfirmation = &secretbrokerv1.GatewayAPIKeyConfirmation{
+		DefinitionKey: input.ModelProvider.DefinitionKey(), CredentialRevisionRef: input.ProviderCredentialRef,
+	}
+	wire, err := proto.Marshal(descriptor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded secretbrokerv1.RuntimeCredentialProjectionDescriptor
+	if err := proto.Unmarshal(wire, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	result, err := projectionFromDescriptor(input, &decoded)
+	if err != nil || !result.GatewayAPIKeyConfirmed {
+		t.Fatalf("confirmed gateway key lost: %v", err)
+	}
+	for name, mutate := range map[string]func(*runtimecontract.RunnerInput, *secretbrokerv1.RuntimeCredentialProjectionDescriptor){
+		"old broker": func(_ *runtimecontract.RunnerInput, d *secretbrokerv1.RuntimeCredentialProjectionDescriptor) {
+			d.GatewayApiKeyConfirmation = nil
+		},
+		"other definition": func(_ *runtimecontract.RunnerInput, d *secretbrokerv1.RuntimeCredentialProjectionDescriptor) {
+			d.GatewayApiKeyConfirmation.DefinitionKey += "-other"
+		},
+		"new credential": func(i *runtimecontract.RunnerInput, _ *secretbrokerv1.RuntimeCredentialProjectionDescriptor) {
+			i.ProviderCredentialRef += "2"
+		},
+		"warm": func(i *runtimecontract.RunnerInput, _ *secretbrokerv1.RuntimeCredentialProjectionDescriptor) {
+			i.Mode = runtimecontract.RunnerModeWarm
+		},
+		"unknown variant": func(_ *runtimecontract.RunnerInput, d *secretbrokerv1.RuntimeCredentialProjectionDescriptor) {
+			d.GatewayApiKeyConfirmation.ProtoReflect().SetUnknown([]byte{0x18, 0x01})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			turn, desc := input, proto.Clone(descriptor).(*secretbrokerv1.RuntimeCredentialProjectionDescriptor)
+			mutate(&turn, desc)
+			projection, err := projectionFromDescriptor(turn, desc)
+			if err != nil || projection.GatewayAPIKeyConfirmed {
+				t.Fatalf("conservative fallback lost: %v", err)
+			}
+		})
+	}
+	descriptor.Generation++
+	if _, err := projectionFromDescriptor(input, descriptor); err == nil {
+		t.Fatal("confirmation bypassed generation check")
+	}
+}

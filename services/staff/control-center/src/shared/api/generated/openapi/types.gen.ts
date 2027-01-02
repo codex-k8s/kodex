@@ -3473,62 +3473,11 @@ export type ImagePlatformToolInventory = {
     platformDigest: string;
     manifestSha256: string;
     inputFeatures?: Array<'context.window_tokens' | 'context.local_windows'>;
-    tools: [
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation,
-        ImageToolObservation
-    ];
+    tools: Array<ImageToolObservation>;
 };
 
 export type ImageToolObservation = {
-    name: 'bash' | 'curl' | 'git' | 'gh' | 'jq' | 'yq' | 'ripgrep' | 'make' | 'just' | 'go' | 'goimports' | 'gofumpt' | 'golangci-lint' | 'staticcheck' | 'goose' | 'sqlc' | 'buf' | 'protoc' | 'protoc-gen-go' | 'protoc-gen-go-grpc' | 'grpcurl' | 'mockgen' | 'oapi-codegen' | 'node' | 'npm' | 'pnpm' | 'yarn' | 'typescript' | 'eslint' | 'prettier' | 'vite' | 'vue-tsc' | 'vitest' | 'playwright' | 'chromium' | 'playwright-mcp' | 'wscat' | 'codex' | 'corepack' | 'python3' | 'pip' | 'kubectl' | 'kustomize' | 'helm' | 'buildctl' | 'docker' | 'shellcheck' | 'hadolint' | 'govulncheck' | 'gitleaks';
+    name: 'bash' | 'curl' | 'git' | 'gh' | 'jq' | 'yq' | 'ripgrep' | 'make' | 'just' | 'go' | 'goimports' | 'gofumpt' | 'golangci-lint' | 'staticcheck' | 'goose' | 'sqlc' | 'buf' | 'protoc' | 'protoc-gen-go' | 'protoc-gen-go-grpc' | 'grpcurl' | 'mockgen' | 'oapi-codegen' | 'node' | 'npm' | 'pnpm' | 'yarn' | 'typescript' | 'eslint' | 'prettier' | 'vite' | 'vue-tsc' | 'vitest' | 'playwright' | 'chromium' | 'playwright-mcp' | 'wscat' | 'codex' | 'opencode' | 'corepack' | 'python3' | 'pip' | 'kubectl' | 'kustomize' | 'helm' | 'buildctl' | 'docker' | 'shellcheck' | 'hadolint' | 'govulncheck' | 'gitleaks' | 'glab';
     required: boolean;
     status: 'VERIFIED' | 'MISSING' | 'PROBE_FAILED';
     path: string;
@@ -4230,6 +4179,23 @@ export type RunInput = {
     notificationSelection?: RunNotificationSelection;
 };
 
+export type RunNodeRetry = {
+    runRef: OpaqueRef;
+    nodeRef: OpaqueRef;
+    nodeVersion: number;
+    failurePhase: 'UNKNOWN' | 'BEFORE_TURN_SUBMISSION';
+    effectState: 'UNKNOWN' | 'NONE';
+    retryDisposition: 'REVIEW_REQUIRED' | 'AUTO_SAFE' | 'BLOCKED';
+    allowed: boolean;
+};
+
+export type RetryRunNodeInput = {
+    /**
+     * Подтверждение сверки прошлых действий и возможных последствий.
+     */
+    effectsReviewed: boolean;
+};
+
 export type RunCommand = {
     action: 'CANCEL' | 'RETRY';
     reason?: string;
@@ -4490,6 +4456,10 @@ export type LogicalWorkSession = {
      * Время последнего доступного сообщения сотрудника или помощника в этой сессии.
      */
     lastMessageAt?: string;
+    /**
+     * Номер среди видимых одноимённых сессий одной работы по первому доступному запуску. Не зависит от порядка активности. Может отсутствовать на всей странице при обновлении сервера.
+     */
+    titleOrdinal?: number;
 };
 
 export type LogicalWorkRunState = 'QUEUED' | 'RUNNING' | 'WAITING_HUMAN' | 'CANCELLING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED';
@@ -4939,7 +4909,209 @@ export type ArtifactImpactRun = {
     projectRef?: OpaqueRef;
 };
 
+export type AutomationCondition = {
+    op: 'EQ' | 'NE' | 'GT' | 'GE' | 'LT' | 'LE' | 'EXISTS' | 'MISSING' | 'AND' | 'OR';
+    path?: string;
+    valueJson?: string;
+    terms?: Array<AutomationCondition>;
+};
+
+export type AutomationField = {
+    key: string;
+    path?: string;
+    entire?: boolean;
+    kind: 'BOOLEAN' | 'STRING' | 'NUMBER' | 'LIST' | 'OBJECT';
+    required?: boolean;
+    fallbackJson?: string;
+};
+
+export type AutomationBranch = {
+    key: string;
+    default?: boolean;
+    when?: AutomationCondition;
+    fields?: Array<AutomationField>;
+};
+
+export type AutomationRouting = {
+    mode: 'FIRST' | 'ALL';
+    branches: Array<AutomationBranch>;
+};
+
+export type AutomationSource = {
+    kind: 'WEBHOOK' | 'RUN_FINISHED';
+    eventTypes?: Array<string>;
+    outcomes?: Array<string>;
+    targetType?: string;
+    targetRef?: OpaqueRef;
+    targetVersion?: number;
+};
+
+export type AutomationFile = {
+    path: string;
+    mode: 'INLINE' | 'LINK';
+    required: boolean;
+};
+
+export type AutomationTarget = {
+    key: string;
+    kind: 'AGENT' | 'WORKFLOW' | 'WEBHOOK';
+    targetRef?: OpaqueRef;
+    targetVersion?: number;
+    automationText?: string;
+    connectionRef?: OpaqueRef;
+    connectionVersion?: number;
+    files?: Array<AutomationFile>;
+};
+
+export type AutomationDefinition = {
+    name: string;
+    source: AutomationSource;
+    routing: AutomationRouting;
+    targets: Array<AutomationTarget>;
+    maxConcurrent: number;
+    maxAttempts: number;
+};
+
+export type AutomationRevision = {
+    revision: number;
+    digest: string;
+    rule: AutomationDefinition;
+    createdAt: string;
+};
+
+export type AutomationRule = {
+    ref: OpaqueRef;
+    projectRef: OpaqueRef;
+    version: number;
+    name: string;
+    state: string;
+    nextActions: Array<string>;
+    draft?: AutomationDefinition;
+    currentRevision?: AutomationRevision;
+    endpoint?: string;
+    updatedAt: string;
+};
+
+export type AutomationReceiverInput = {
+    name: string;
+    origin: string;
+    path: string;
+    authScheme: 'HMAC_SHA256' | 'HMAC_SHA256_BEARER';
+    idempotent: boolean;
+};
+
+export type AutomationReceiver = {
+    ref: OpaqueRef;
+    projectRef: OpaqueRef;
+    version: number;
+    name: string;
+    origin: string;
+    path: string;
+    authScheme: string;
+    idempotent: boolean;
+    enabled: boolean;
+    nextActions: Array<string>;
+};
+
+export type AutomationDecision = {
+    key: string;
+    reason: string;
+    field?: string;
+    inputJson?: string;
+};
+
+export type AutomationEvent = {
+    ref: OpaqueRef;
+    version: number;
+    ruleRef: OpaqueRef;
+    revision: number;
+    eventType: string;
+    state: string;
+    reason: string;
+    parentRunRef?: OpaqueRef;
+    actions: Array<AutomationAction>;
+    nextActions: Array<string>;
+    createdAt: string;
+    chainRef?: OpaqueRef;
+    depth: number;
+};
+
+export type AutomationAction = {
+    ref: OpaqueRef;
+    version: number;
+    branchKey: string;
+    reason: string;
+    state: string;
+    runRef?: OpaqueRef;
+    attempt: number;
+    deliveryRef?: OpaqueRef;
+    nextActions: Array<string>;
+    attempts: Array<AutomationAttempt>;
+    nextAttemptAt?: string;
+};
+
+export type AutomationAttempt = {
+    attempt: number;
+    outcome: string;
+    code: string;
+    httpStatus: number;
+    createdAt: string;
+    completedAt?: string;
+};
+
+export type ListAutomationRulesPage = {
+    items: Array<AutomationRule>;
+    nextPageToken: string;
+};
+
+export type ListAutomationRevisionsPage = {
+    items: Array<AutomationRevision>;
+    nextPageToken: string;
+};
+
+export type ListAutomationEventsPage = {
+    items: Array<AutomationEvent>;
+    nextPageToken: string;
+};
+
+export type ListAutomationReceiversPage = {
+    items: Array<AutomationReceiver>;
+    nextPageToken: string;
+};
+
+export type PreviewAutomationRuleInput = {
+    rule: AutomationDefinition;
+    sampleJson: string;
+};
+
+export type AutomationPreview = {
+    decisions: Array<AutomationDecision>;
+};
+
+export type RotateAutomationKeyInput = {
+    signingKey: string;
+};
+
+export type RestoreAutomationRuleInput = {
+    name: string;
+};
+
+export type SetAutomationReceiverEnabledInput = {
+    enabled: boolean;
+};
+
+export type TestAutomationReceiverInput = {
+    ruleRef: OpaqueRef;
+    branchKey: string;
+    sampleJson: string;
+};
+
+export type RestoreScheduleInput = {
+    name: string;
+};
+
 export type Schedule = {
+    draft?: ScheduleInput;
     ref: OpaqueRef;
     version: number;
     projectRef: OpaqueRef;
@@ -5373,7 +5545,7 @@ export type IntegrationGrantConnectionCandidate = {
     name: string;
     definitionKey: string;
     providerName: string;
-    credentialKind?: 'TOKEN' | 'PASSWORD';
+    credentialKind?: 'TOKEN' | 'PASSWORD' | 'BROKER_IDENTITY';
     projectRef?: OpaqueRef;
     resourceScope: {
         [key: string]: string;
@@ -6980,6 +7152,16 @@ export type GateResolutionReceiptWritable = {
     graph: RunGraph;
 };
 
+export type AutomationReceiverInputWritable = {
+    name: string;
+    origin: string;
+    path: string;
+    authScheme: 'HMAC_SHA256' | 'HMAC_SHA256_BEARER';
+    idempotent: boolean;
+    signingKey: string;
+    bearerToken?: string;
+};
+
 export type ScheduleRunOccurrenceWritable = {
     scheduleRef: OpaqueRef;
     scheduleRevisionRef: OpaqueRef;
@@ -7159,6 +7341,14 @@ export type AuditIncludeTechnicalQuery = boolean;
  * Группа источников для одного owner-запроса; несовместима с sourceKind. Пустая группа не ограничивает источники.
  */
 export type ArtifactSourceKindsQuery = Array<'CONTROL_CENTER' | 'AGENT_RESULT' | 'INTEGRATION_RESULT' | 'KNOWLEDGE_SOURCE' | 'INTERACTION_ATTACHMENT'>;
+
+export type AutomationRuleRef = OpaqueRef;
+
+export type AutomationReceiverRef = OpaqueRef;
+
+export type AutomationActionRef = OpaqueRef;
+
+export type AutomationEventRef = OpaqueRef;
 
 export type ScheduleRef = OpaqueRef;
 
@@ -14420,6 +14610,67 @@ export type ListRunEventsResponses = {
 
 export type ListRunEventsResponse = ListRunEventsResponses[keyof ListRunEventsResponses];
 
+export type GetRunNodeRetryData = {
+    body?: never;
+    path: {
+        runRef: OpaqueRef;
+        nodeRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/runs/{runRef}/nodes/{nodeRef}/retry';
+};
+
+export type GetRunNodeRetryErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type GetRunNodeRetryError = GetRunNodeRetryErrors[keyof GetRunNodeRetryErrors];
+
+export type GetRunNodeRetryResponses = {
+    /**
+     * Текущее состояние узла без резервирования попытки
+     */
+    200: RunNodeRetry;
+};
+
+export type GetRunNodeRetryResponse = GetRunNodeRetryResponses[keyof GetRunNodeRetryResponses];
+
+export type RetryRunNodeData = {
+    body: RetryRunNodeInput;
+    headers: {
+        'If-Match': string;
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        runRef: OpaqueRef;
+        nodeRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/runs/{runRef}/nodes/{nodeRef}/retry';
+};
+
+export type RetryRunNodeErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type RetryRunNodeError = RetryRunNodeErrors[keyof RetryRunNodeErrors];
+
+export type RetryRunNodeResponses = {
+    /**
+     * Граф после постановки одного хода в очередь
+     */
+    200: RunWorkspace;
+};
+
+export type RetryRunNodeResponse = RetryRunNodeResponses[keyof RetryRunNodeResponses];
+
 export type CommandRunData = {
     body: RunCommand;
     headers: {
@@ -15367,6 +15618,779 @@ export type ChangeArtifactBindingResponses = {
 };
 
 export type ChangeArtifactBindingResponse = ChangeArtifactBindingResponses[keyof ChangeArtifactBindingResponses];
+
+export type ListAutomationRulesData = {
+    body?: never;
+    path: {
+        projectRef: OpaqueRef;
+    };
+    query?: {
+        pageSize?: number;
+        pageToken?: string;
+        query?: string;
+        state?: string;
+    };
+    url: '/api/v1/projects/{projectRef}/automations/rules';
+};
+
+export type ListAutomationRulesErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ListAutomationRulesError = ListAutomationRulesErrors[keyof ListAutomationRulesErrors];
+
+export type ListAutomationRulesResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: ListAutomationRulesPage;
+};
+
+export type ListAutomationRulesResponse = ListAutomationRulesResponses[keyof ListAutomationRulesResponses];
+
+export type CreateAutomationRuleData = {
+    body: AutomationDefinition;
+    headers: {
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/rules';
+};
+
+export type CreateAutomationRuleErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type CreateAutomationRuleError = CreateAutomationRuleErrors[keyof CreateAutomationRuleErrors];
+
+export type CreateAutomationRuleResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    201: AutomationRule;
+};
+
+export type CreateAutomationRuleResponse = CreateAutomationRuleResponses[keyof CreateAutomationRuleResponses];
+
+export type GetAutomationRuleData = {
+    body?: never;
+    path: {
+        projectRef: OpaqueRef;
+        ruleRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/rules/{ruleRef}';
+};
+
+export type GetAutomationRuleErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type GetAutomationRuleError = GetAutomationRuleErrors[keyof GetAutomationRuleErrors];
+
+export type GetAutomationRuleResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: AutomationRule;
+};
+
+export type GetAutomationRuleResponse = GetAutomationRuleResponses[keyof GetAutomationRuleResponses];
+
+export type ListAutomationRevisionsData = {
+    body?: never;
+    path: {
+        projectRef: OpaqueRef;
+        ruleRef: OpaqueRef;
+    };
+    query?: {
+        pageSize?: number;
+        pageToken?: string;
+    };
+    url: '/api/v1/projects/{projectRef}/automations/rules/{ruleRef}/revisions';
+};
+
+export type ListAutomationRevisionsErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ListAutomationRevisionsError = ListAutomationRevisionsErrors[keyof ListAutomationRevisionsErrors];
+
+export type ListAutomationRevisionsResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: ListAutomationRevisionsPage;
+};
+
+export type ListAutomationRevisionsResponse = ListAutomationRevisionsResponses[keyof ListAutomationRevisionsResponses];
+
+export type ListAutomationEventsData = {
+    body?: never;
+    path: {
+        projectRef: OpaqueRef;
+    };
+    query?: {
+        pageSize?: number;
+        pageToken?: string;
+        ruleRef?: OpaqueRef;
+        runRef?: OpaqueRef;
+    };
+    url: '/api/v1/projects/{projectRef}/automations/events';
+};
+
+export type ListAutomationEventsErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ListAutomationEventsError = ListAutomationEventsErrors[keyof ListAutomationEventsErrors];
+
+export type ListAutomationEventsResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: ListAutomationEventsPage;
+};
+
+export type ListAutomationEventsResponse = ListAutomationEventsResponses[keyof ListAutomationEventsResponses];
+
+export type ListAutomationReceiversData = {
+    body?: never;
+    path: {
+        projectRef: OpaqueRef;
+    };
+    query?: {
+        pageSize?: number;
+        pageToken?: string;
+    };
+    url: '/api/v1/projects/{projectRef}/automations/receivers';
+};
+
+export type ListAutomationReceiversErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ListAutomationReceiversError = ListAutomationReceiversErrors[keyof ListAutomationReceiversErrors];
+
+export type ListAutomationReceiversResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: ListAutomationReceiversPage;
+};
+
+export type ListAutomationReceiversResponse = ListAutomationReceiversResponses[keyof ListAutomationReceiversResponses];
+
+export type CreateAutomationReceiverData = {
+    body: AutomationReceiverInputWritable;
+    headers: {
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/receivers';
+};
+
+export type CreateAutomationReceiverErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type CreateAutomationReceiverError = CreateAutomationReceiverErrors[keyof CreateAutomationReceiverErrors];
+
+export type CreateAutomationReceiverResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    201: AutomationReceiver;
+};
+
+export type CreateAutomationReceiverResponse = CreateAutomationReceiverResponses[keyof CreateAutomationReceiverResponses];
+
+export type PreviewAutomationRuleData = {
+    body: PreviewAutomationRuleInput;
+    headers: {
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/preview';
+};
+
+export type PreviewAutomationRuleErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type PreviewAutomationRuleError = PreviewAutomationRuleErrors[keyof PreviewAutomationRuleErrors];
+
+export type PreviewAutomationRuleResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: AutomationPreview;
+};
+
+export type PreviewAutomationRuleResponse = PreviewAutomationRuleResponses[keyof PreviewAutomationRuleResponses];
+
+export type SaveAutomationDraftData = {
+    body: AutomationDefinition;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        ruleRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/rules/{ruleRef}/draft';
+};
+
+export type SaveAutomationDraftErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type SaveAutomationDraftError = SaveAutomationDraftErrors[keyof SaveAutomationDraftErrors];
+
+export type SaveAutomationDraftResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: AutomationRule;
+};
+
+export type SaveAutomationDraftResponse = SaveAutomationDraftResponses[keyof SaveAutomationDraftResponses];
+
+export type PublishAutomationRuleData = {
+    body?: never;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        ruleRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/rules/{ruleRef}/publish';
+};
+
+export type PublishAutomationRuleErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type PublishAutomationRuleError = PublishAutomationRuleErrors[keyof PublishAutomationRuleErrors];
+
+export type PublishAutomationRuleResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: AutomationRule;
+};
+
+export type PublishAutomationRuleResponse = PublishAutomationRuleResponses[keyof PublishAutomationRuleResponses];
+
+export type RotateAutomationKeyData = {
+    body: RotateAutomationKeyInput;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        ruleRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/rules/{ruleRef}/key';
+};
+
+export type RotateAutomationKeyErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type RotateAutomationKeyError = RotateAutomationKeyErrors[keyof RotateAutomationKeyErrors];
+
+export type RotateAutomationKeyResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: AutomationRule;
+};
+
+export type RotateAutomationKeyResponse = RotateAutomationKeyResponses[keyof RotateAutomationKeyResponses];
+
+export type PauseAutomationRuleData = {
+    body?: never;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        ruleRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/rules/{ruleRef}/pause';
+};
+
+export type PauseAutomationRuleErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type PauseAutomationRuleError = PauseAutomationRuleErrors[keyof PauseAutomationRuleErrors];
+
+export type PauseAutomationRuleResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: AutomationRule;
+};
+
+export type PauseAutomationRuleResponse = PauseAutomationRuleResponses[keyof PauseAutomationRuleResponses];
+
+export type ResumeAutomationRuleData = {
+    body?: never;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        ruleRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/rules/{ruleRef}/resume';
+};
+
+export type ResumeAutomationRuleErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ResumeAutomationRuleError = ResumeAutomationRuleErrors[keyof ResumeAutomationRuleErrors];
+
+export type ResumeAutomationRuleResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: AutomationRule;
+};
+
+export type ResumeAutomationRuleResponse = ResumeAutomationRuleResponses[keyof ResumeAutomationRuleResponses];
+
+export type ArchiveAutomationRuleData = {
+    body?: never;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        ruleRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/rules/{ruleRef}/archive';
+};
+
+export type ArchiveAutomationRuleErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ArchiveAutomationRuleError = ArchiveAutomationRuleErrors[keyof ArchiveAutomationRuleErrors];
+
+export type ArchiveAutomationRuleResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: AutomationRule;
+};
+
+export type ArchiveAutomationRuleResponse = ArchiveAutomationRuleResponses[keyof ArchiveAutomationRuleResponses];
+
+export type RestoreAutomationRuleData = {
+    body: RestoreAutomationRuleInput;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        ruleRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/rules/{ruleRef}/restore';
+};
+
+export type RestoreAutomationRuleErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type RestoreAutomationRuleError = RestoreAutomationRuleErrors[keyof RestoreAutomationRuleErrors];
+
+export type RestoreAutomationRuleResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: AutomationRule;
+};
+
+export type RestoreAutomationRuleResponse = RestoreAutomationRuleResponses[keyof RestoreAutomationRuleResponses];
+
+export type UpdateAutomationReceiverData = {
+    body: AutomationReceiverInputWritable;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        receiverRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/receivers/{receiverRef}';
+};
+
+export type UpdateAutomationReceiverErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type UpdateAutomationReceiverError = UpdateAutomationReceiverErrors[keyof UpdateAutomationReceiverErrors];
+
+export type UpdateAutomationReceiverResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: AutomationReceiver;
+};
+
+export type UpdateAutomationReceiverResponse = UpdateAutomationReceiverResponses[keyof UpdateAutomationReceiverResponses];
+
+export type SetAutomationReceiverEnabledData = {
+    body: SetAutomationReceiverEnabledInput;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        receiverRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/receivers/{receiverRef}/enabled';
+};
+
+export type SetAutomationReceiverEnabledErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type SetAutomationReceiverEnabledError = SetAutomationReceiverEnabledErrors[keyof SetAutomationReceiverEnabledErrors];
+
+export type SetAutomationReceiverEnabledResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: AutomationReceiver;
+};
+
+export type SetAutomationReceiverEnabledResponse = SetAutomationReceiverEnabledResponses[keyof SetAutomationReceiverEnabledResponses];
+
+export type TestAutomationReceiverData = {
+    body: TestAutomationReceiverInput;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        receiverRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/receivers/{receiverRef}/test';
+};
+
+export type TestAutomationReceiverErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type TestAutomationReceiverError = TestAutomationReceiverErrors[keyof TestAutomationReceiverErrors];
+
+export type TestAutomationReceiverResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: AutomationEvent;
+};
+
+export type TestAutomationReceiverResponse = TestAutomationReceiverResponses[keyof TestAutomationReceiverResponses];
+
+export type RetryAutomationActionData = {
+    body?: never;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        actionRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/actions/{actionRef}/retry';
+};
+
+export type RetryAutomationActionErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type RetryAutomationActionError = RetryAutomationActionErrors[keyof RetryAutomationActionErrors];
+
+export type RetryAutomationActionResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: AutomationEvent;
+};
+
+export type RetryAutomationActionResponse = RetryAutomationActionResponses[keyof RetryAutomationActionResponses];
+
+export type CancelAutomationEventData = {
+    body?: never;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        eventRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/events/{eventRef}/cancel';
+};
+
+export type CancelAutomationEventErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type CancelAutomationEventError = CancelAutomationEventErrors[keyof CancelAutomationEventErrors];
+
+export type CancelAutomationEventResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: AutomationEvent;
+};
+
+export type CancelAutomationEventResponse = CancelAutomationEventResponses[keyof CancelAutomationEventResponses];
+
+export type ReprocessAutomationEventData = {
+    body?: never;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        eventRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/events/{eventRef}/reprocess';
+};
+
+export type ReprocessAutomationEventErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ReprocessAutomationEventError = ReprocessAutomationEventErrors[keyof ReprocessAutomationEventErrors];
+
+export type ReprocessAutomationEventResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: AutomationEvent;
+};
+
+export type ReprocessAutomationEventResponse = ReprocessAutomationEventResponses[keyof ReprocessAutomationEventResponses];
+
+export type SaveScheduleDraftData = {
+    body: ScheduleInput;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        scheduleRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/schedules/{scheduleRef}/draft';
+};
+
+export type SaveScheduleDraftErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type SaveScheduleDraftError = SaveScheduleDraftErrors[keyof SaveScheduleDraftErrors];
+
+export type SaveScheduleDraftResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: Schedule;
+};
+
+export type SaveScheduleDraftResponse = SaveScheduleDraftResponses[keyof SaveScheduleDraftResponses];
+
+export type PublishScheduleDraftData = {
+    body?: never;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        scheduleRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/schedules/{scheduleRef}/publish';
+};
+
+export type PublishScheduleDraftErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type PublishScheduleDraftError = PublishScheduleDraftErrors[keyof PublishScheduleDraftErrors];
+
+export type PublishScheduleDraftResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: Schedule;
+};
+
+export type PublishScheduleDraftResponse = PublishScheduleDraftResponses[keyof PublishScheduleDraftResponses];
+
+export type RestoreScheduleData = {
+    body: RestoreScheduleInput;
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+        scheduleRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/automations/schedules/{scheduleRef}/restore';
+};
+
+export type RestoreScheduleErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type RestoreScheduleError = RestoreScheduleErrors[keyof RestoreScheduleErrors];
+
+export type RestoreScheduleResponses = {
+    /**
+     * Результат операции автоматизации
+     */
+    200: Schedule;
+};
+
+export type RestoreScheduleResponse = RestoreScheduleResponses[keyof RestoreScheduleResponses];
 
 export type ListSchedulesData = {
     body?: never;

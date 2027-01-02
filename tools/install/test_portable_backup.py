@@ -173,7 +173,7 @@ class BackupTest(unittest.TestCase):
         versions = [
             20261218000200, 20261222000100, 20261222000200, 20261222000300,
             20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100, 20261224000100, 20261224000200,
-            20261228000100, 20261228000200, 20261228000250, 20261228000300, 20261228000400, 20261229000100, 20261229000200, 20261230000100, 20261230000200, 20261230000300, 20261230000400, 20261230000500, 20261230000600,
+            20261228000100, 20261228000200, 20261228000250, 20261228000300, 20261228000400, 20261229000100, 20261229000200, 20261230000100, 20261230000200, 20261230000300, 20261230000400, 20261230000500, 20261230000600, 20261230000700, 20261230000800, 20261230000900, 20261230001000, 20261230001100, 20261230001200,
         ]
         old, private, *_, predecessor, new = versions
         for changes in [
@@ -191,26 +191,36 @@ class BackupTest(unittest.TestCase):
             return proof(version, catalogSHA256=rehearsal.MIGRATED[version])
 
         # После миграции без изменения порядка объектов оба каталога могут совпадать.
-        for version in versions[1:]:
+        for source, version in zip(versions, versions[1:]):
             if rehearsal.MIGRATED[version] == rehearsal.RESTORED[version]:
                 self.assertEqual(rehearsal.check(migrated(version)), version)
-                self.assertEqual(rehearsal.check(proof(version), migrated=True), version)
+                self.assertEqual(rehearsal.check(proof(version), restored_from=source), version)
             else:
                 with self.assertRaises(wizard.Rejected):
                     rehearsal.check(migrated(version))
                 with self.assertRaises(wizard.Rejected):
-                    rehearsal.check(proof(version), migrated=True)
+                    rehearsal.check(proof(version), restored_from=source)
             with self.assertRaises(wizard.Rejected):
-                rehearsal.check(proof(version, catalogSHA256='0' * 64), migrated=True)
+                rehearsal.check(proof(version, catalogSHA256='0' * 64), restored_from=source)
         counts = b'1|2|3\n'
         for i in range(len(versions) - 1):
             sequence = versions[i:]
             start = sequence[0]
             answers = [proof(start), counts]
             for target in sequence[1:]:
-                answers.extend([b'', migrated(target), counts])
+                catalog = migrated(target)
+                if start < 20261230001100 and target == 20261230001200:
+                    catalog = proof(target, catalogSHA256='62534e14f75c003c6ab79ea330d6b8b3b5963a71d4490937724f155f842ba637')
+                answers.extend([b'', catalog, counts])
             with patch.object(rehearsal, 'docker', side_effect=answers) as query:
                 self.assertEqual(rehearsal.trial(query), ' → '.join(map(str, sequence)))
+        # Нельзя подменять итог многошаговой пробы каталогом от соседнего перехода.
+        for start, wrong in (
+            (20261230000600, migrated(20261230001200)),
+            (20261230001100, proof(20261230001200, catalogSHA256=rehearsal.AFTER_GIT_TRANSFER[20261230001200])),
+        ):
+            with self.subTest(start=start), self.assertRaises(wizard.Rejected):
+                rehearsal.check(wrong, restored_from=start)
         with self.assertRaises(wizard.Rejected):
             rehearsal.check(proof(private, catalogSHA256='08bffdf824b061874208c1bf40f67b65c79b097eb3ba4bc1482515fa43f2fbf0'))
         with patch.object(

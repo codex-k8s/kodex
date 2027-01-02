@@ -2244,8 +2244,9 @@ PY
       .spec.selector["app.kubernetes.io/name"] == "egress-gateway" and
       .spec.selector["app.kubernetes.io/component"] == "platform-egress" and
       (.spec.selector["kodex.dev/integration-egress-generation"] | test("^[1-9][0-9]*$")) and
-      (.spec.ports | length) == 1 and .spec.ports[0].name == "openapi-connect" and
-      .spec.ports[0].port == 8083 and .spec.ports[0].targetPort == "openapi-connect"
+      (.spec.ports | sort_by(.port)) == [
+        {name:"openapi-connect",port:8083,targetPort:"openapi-connect",protocol:"TCP"},
+        {name:"chat-connect",port:8088,targetPort:"chat-connect",protocol:"TCP"}]
     ' >/dev/null || fail 'OpenAPI egress Service does not select one exact generation'
   fi
   if [[ "$stage" == network && "$mode" == apply ]]; then
@@ -2592,6 +2593,17 @@ PY
           certificate/integration-synthetic-server --timeout=2m >/dev/null ||
           fail 'local integration fixture certificate is unavailable'
       fi
+      if [[ -z "$selected_workload" || "$selected_workload" == interaction-gateway ]]; then
+        apply_render interaction-hook-transport '
+          select(.metadata.namespace == "kodex-system" and (
+            ((.kind == "Certificate" or .kind == "ServersTransport" or .kind == "Middleware") and
+              .metadata.name == "interaction-gateway-hooks") or
+            (.kind == "NetworkPolicy" and .metadata.name == "interaction-gateway-exact-runtime-paths") or
+            (.kind == "Service" and .metadata.name == "interaction-gateway")))
+        '
+        kubectl -n "$namespace" wait --for=condition=Ready certificate/interaction-gateway-hooks --timeout=2m >/dev/null ||
+          fail 'local interaction HTTPS certificate is unavailable'
+      fi
       case "$selected_workload" in
         integration-gateway|interaction-gateway)
           apply_render "$selected_workload-local-configuration" \
@@ -2630,6 +2642,12 @@ PY
       [[ -z "$selected_workload" || "$selected_workload" == "$workload" ]] || continue
       kubectl -n "$namespace" rollout status "deployment/$workload" --timeout=5m >/dev/null ||
         fail "local core Deployment is unavailable: $workload"
+      if [[ "$mode" == apply && "$workload" == interaction-gateway ]]; then
+        apply_render interaction-hook-ingress '
+          select(.kind == "Ingress" and .metadata.namespace == "kodex-system" and
+            .metadata.name == "interaction-gateway-hooks")
+        '
+      fi
       if [[ "$workload" == artifact-retention ]]; then
         readback_local_artifact_retention
       fi

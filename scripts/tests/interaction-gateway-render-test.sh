@@ -10,6 +10,10 @@ for profile in web-only; do
   kubectl kustomize "$repository_root/deploy/k8s/profiles/$profile" \
     >"$temporary_directory/$profile.yaml"
   yq -o=json -I=0 '.' "$temporary_directory/$profile.yaml" | jq -s -e \
+    --arg ingress_ns __KODEX_INGRESS_NAMESPACE__ --arg ingress_pod __KODEX_INGRESS_POD_NAME__ \
+    -f "$repository_root/tools/dev/verify-interaction-hooks.jq" >/dev/null ||
+    fail "signed automation HTTPS ingress is incomplete: $profile"
+  yq -o=json -I=0 '.' "$temporary_directory/$profile.yaml" | jq -s -e \
     --arg profile "$profile" \
     --slurpfile registry "$repository_root/tools/install/secret-projections.json" '
     map(select(.kind != null)) as $resources |

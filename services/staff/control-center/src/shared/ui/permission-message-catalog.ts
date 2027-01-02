@@ -222,6 +222,7 @@ export const serverPermissionKeys = [
   "provider.route.approve",
   "run.cancel",
   "run.cancel.own",
+  "run.retry",
   "run.view",
   "runtime.environment.delete",
   "runtime.environment.disable",

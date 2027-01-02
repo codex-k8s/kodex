@@ -68,7 +68,7 @@ func (args packageArguments) request(input runtimecontract.RunnerInput, staging,
 // complete tree under the writer fence before publishing it at a previously absent destination.
 // install создаёт временную область, запускает изолированный менеджер пакетов и проверяет
 // всё дерево под блокировкой записи до перемещения в ранее отсутствующий каталог.
-func (handler *Handler) install(ctx context.Context, id string, raw json.RawMessage) (any, error) {
+func (handler *Handler) install(ctx context.Context, id string, raw json.RawMessage) (result any, resultErr error) {
 	var args packageArguments
 	input := handler.store.input
 	if internalrpcauth.DecodeStrictJSON(raw, &args) != nil || !validPackageName(args.Ecosystem, args.Name) || len(args.Version) > 96 || args.Ecosystem == runtimecontract.PackagePython && !pythonVersion.MatchString(args.Version) || args.Ecosystem == runtimecontract.PackageNode && !nodeVersion.MatchString(args.Version) || !runtimecontract.RuntimeWorkspacePackageAllowed(input, args.Ecosystem, nil) || handler.openWebFile == nil || handler.execute == nil || !strings.HasPrefix(args.Path, "work/") || strings.Contains(args.Path, "/.") {
@@ -90,7 +90,9 @@ func (handler *Handler) install(ctx context.Context, id string, raw json.RawMess
 		return nil, errFiles
 	}
 	count, used, err := handler.store.totalUsage(ctx, int(lock.Fd()))
-	if err != nil || count >= input.WorkspacePolicy.MaximumFileCount || used >= input.WorkspacePolicy.MaximumWritableBytes {
+	// Reserve the staging root, modules and temp before starting the installer.
+	// До запуска установки резервируем временный каталог и его подкаталоги modules и temp.
+	if err != nil || count > input.WorkspacePolicy.MaximumFileCount-3 || used >= input.WorkspacePolicy.MaximumWritableBytes {
 		return nil, errFiles
 	}
 	nonce := make([]byte, 16)
@@ -109,6 +111,9 @@ func (handler *Handler) install(ctx context.Context, id string, raw json.RawMess
 	defer func() {
 		if rooted.RemoveAll("work/"+staging) != nil {
 			handler.closed.Store(true)
+			if resultErr == nil {
+				result, resultErr = nil, errFiles
+			}
 		}
 	}()
 	for _, directory := range []string{staging, staging + "/modules", staging + "/temp"} {
@@ -139,8 +144,13 @@ func (handler *Handler) install(ctx context.Context, id string, raw json.RawMess
 		return nil, errFiles
 	}
 	defer unix.Close(modules)
-	bytesBefore := used
-	if handler.store.usage(ctx, modules, &count, &used, nil, false) != nil || bytesBefore >= used || handler.authorize(ctx, id+"-commit") != nil || ctx.Err() != nil || handler.closed.Load() {
+	// Validate the installed tree directly, then budget every concurrent file including temp.
+	// Проверяем устанавливаемое дерево напрямую, затем считаем все существующие файлы, включая temp.
+	var moduleEntries, moduleBytes int64
+	if handler.store.usage(ctx, modules, &moduleEntries, &moduleBytes, nil, false) != nil || moduleBytes == 0 {
+		return nil, errFiles
+	}
+	if _, _, err := handler.store.totalUsage(ctx, int(lock.Fd())); err != nil || handler.authorize(ctx, id+"-commit") != nil || ctx.Err() != nil || handler.closed.Load() {
 		return nil, errFiles
 	}
 	if unix.Renameat2(fd, source, int(parent.Fd()), name, unix.RENAME_NOREPLACE) != nil || unix.Fsync(int(parent.Fd())) != nil {

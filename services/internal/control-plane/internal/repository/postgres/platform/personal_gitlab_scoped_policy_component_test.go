@@ -10,6 +10,7 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"strings"
 	"testing"
 	"time"
 )
@@ -17,11 +18,20 @@ import (
 // TestPersonalGitLabScopedPolicyComponent proves each resource mode and selected policy through owner verification, launch, immutable personal pin, optional human gate, claim and one-time Begin; provider effects remain synthetic and unexecuted.
 // TestPersonalGitLabScopedPolicyComponent проверяет каждый resource mode и selected policy через owner verification, launch, immutable personal pin, optional human gate, claim и one-time Begin; provider effects остаются synthetic и не исполняются.
 func TestPersonalGitLabScopedPolicyComponent(t *testing.T) {
-	for _, scenario := range []struct{ kind, policy, change string }{{"PROJECT", "NONE", ""}, {"GROUP", "NONE", ""}, {"GROUP", "HUMAN_EACH_EFFECT", ""}, {"INSTANCE", "HUMAN_SCOPED", ""}, {"GROUP", "HUMAN_EACH_EFFECT", "REVOKE"}, {"GROUP", "HUMAN_EACH_EFFECT", "ROTATE"}} {
+	for _, scenario := range []struct{ kind, policy, change string }{{"PROJECT", "NONE", ""}, {"GROUP", "NONE", ""}, {"GROUP", "HUMAN_EACH_EFFECT", ""}, {"INSTANCE", "HUMAN_SCOPED", ""}, {"GROUP", "HUMAN_EACH_EFFECT", "REVOKE"}, {"GROUP", "HUMAN_EACH_EFFECT", "ROTATE"},
+		{"PROJECT", "NONE", "gitlab.git.fetch"},
+		{"PROJECT", "HUMAN_EACH_EFFECT", "gitlab.git.push"},
+		{"PROJECT", "HUMAN_SCOPED", "gitlab.git.propose"},
+	} {
 		t.Run(scenario.kind+"/"+scenario.policy+"/"+scenario.change, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 			defer cancel()
-			pool, err := pgxpool.New(ctx, isolatedAssistantComponentDSN(t))
+			config, err := pgxpool.ParseConfig(isolatedAssistantComponentDSN(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			config.ConnConfig.Tracer = integrationClaimInterleave{}
+			pool, err := pgxpool.NewWithConfig(ctx, config)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -74,7 +84,11 @@ func TestPersonalGitLabScopedPolicyComponent(t *testing.T) {
 			execute(command.CompletePersonalIntegrationCredentialTest, verifier, "verified", nil, probe)
 			project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Scoped personal project", Language: "en"}).Project
 			agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "scoped-personal-agent", "Scoped commenter")
-			const operation = "gitlab.issue.note.create"
+			operation := "gitlab.issue.note.create"
+			git := strings.HasPrefix(scenario.change, "gitlab.git.")
+			if git {
+				operation = scenario.change
+			}
 			capability, _ := repository.integrationDefinitions["gitlab"].Capability(operation)
 			paths := []string{}
 			if scenario.policy == "HUMAN_SCOPED" {
@@ -104,6 +118,9 @@ func TestPersonalGitLabScopedPolicyComponent(t *testing.T) {
 			}
 			invokeInput := map[string]string{"run_ref": run.Ref, "node_ref": stringMap(runtime[0], "nodeRef"), "connection_ref": connection.Ref, "capability_key": operation, "idempotency_key": "scoped-personal-comment"}
 			boundedInput := map[string]any{"project_path": "fixture/project", "project_id": 7, "issue_iid": 12, "body": "Synthetic comment"}
+			if git {
+				boundedInput = personalWorkspaceGitFixture(operation)
+			}
 			invocation, err := service.ResolveIntegrationInvocation(ctx, runtimeWorker, invokeInput, boundedInput)
 			if err != nil {
 				t.Fatal("scoped personal immutable pin rejected", err)
@@ -121,7 +138,7 @@ func TestPersonalGitLabScopedPolicyComponent(t *testing.T) {
 				if err != nil || stringMap(aliased, "invocationRef") != stringMap(invocation, "invocationRef") || stringMap(aliased, "gateRef") != stringMap(invocation, "gateRef") {
 					t.Fatal("personal pending call did not preserve its immutable credential pin", err)
 				}
-				if scenario.change != "" {
+				if !git && scenario.change != "" {
 					current, err := service.GetPersonalIntegrationCredential(ctx, owner, connection.Ref)
 					if err != nil {
 						t.Fatal(err)
@@ -154,9 +171,17 @@ func TestPersonalGitLabScopedPolicyComponent(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if git && (gate.IntegrationIntent == nil || gate.IntegrationIntent.EffectPreview["approvalAvailable"] != true || strings.Contains(string(asJSON(gate.IntegrationIntent.EffectPreview)), "QnVuZGxl")) {
+					t.Fatal("git approval preview invalid")
+				}
 				execute(command.ResolveOwnerGate, owner, "approve", &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"})
 			}
-			claims, err := service.ClaimIntegrationInvocations(ctx, gateway, "scoped-personal-gateway", 1)
+			var claims []map[string]any
+			if operation == "gitlab.git.push" || operation == "gitlab.git.propose" {
+				claims = raceIntegrationClaim(t, ctx, service, gateway, operation == "gitlab.git.push")
+			} else {
+				claims, err = service.ClaimIntegrationInvocations(ctx, gateway, "scoped-personal-gateway", 1)
+			}
 			if err != nil || len(claims) != 1 {
 				t.Fatal("scoped personal call not claimed", err)
 			}

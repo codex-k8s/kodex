@@ -1160,7 +1160,7 @@ func TestTurnPodStateClassifiesColdRuntimeContainers(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ObserveTurnPod() error = %v", err)
 			}
-			if observation.State != test.want || observation.DiagnosticCode != test.wantDiag {
+			if observation.State != test.want || observation.DiagnosticCode != test.wantDiag || observation.PodFailed != (phase == corev1.PodFailed) {
 				t.Fatalf("ObserveTurnPod() = %#v, want state=%q diagnostic=%q", observation, test.want, test.wantDiag)
 			}
 		})
@@ -2071,7 +2071,7 @@ func TestCleanupStaleTurnsRemovesOrphanedExecutionPolicy(t *testing.T) {
 	if err := manager.ensureExecutionPolicy(context.Background(), input, runtimecontract.RuntimeTurnPodName(input.LeaseRef)); err != nil {
 		t.Fatalf("ensureExecutionPolicy() error = %v", err)
 	}
-	if err := manager.ensureProjection(context.Background(), runtimecontract.RuntimeTurnPodName(input.LeaseRef), "turn", input); err != nil {
+	if err := manager.ensureProjection(context.Background(), runtimecontract.RuntimeTurnPodName(input.LeaseRef), "turn", input, false); err != nil {
 		t.Fatalf("ensureProjection() error = %v", err)
 	}
 	if err := manager.CleanupStaleTurns(context.Background()); err != nil {
@@ -2624,4 +2624,52 @@ func containerByName(t *testing.T, containers []corev1.Container, name string) c
 	}
 	t.Fatalf("container %q is absent", name)
 	return corev1.Container{}
+}
+
+// TestTurnConfirmationProjection exercises first creation, same-attempt reuse and an old controller
+// document. Only the optional confirmation may be absent, and no existing ConfigMap is rewritten.
+// TestTurnConfirmationProjection проверяет первое создание, повтор той же попытки и документ старого
+// контроллера. Допустимо отсутствие только подтверждения, существующая ConfigMap не перезаписывается.
+func TestTurnConfirmationProjection(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		client := fake.NewSimpleClientset()
+		manager := newTestManager(t, client)
+		input, binding, err := manager.BuildTurnInput(testExecution(false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		podName := runtimecontract.RuntimeTurnPodName(input.LeaseRef)
+		if legacy {
+			if err := manager.ensureProjection(t.Context(), podName, "turn", input, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		credentials := testCredentialProjection(input)
+		credentials.GatewayAPIKeyConfirmed = true
+		if err := manager.EnsureTurn(t.Context(), input, binding, credentials); err != nil {
+			t.Fatal(err)
+		}
+		if err := manager.ensureProjection(t.Context(), podName, "turn", input, true); err != nil {
+			t.Fatal(err)
+		}
+		cm, err := client.CoreV1().ConfigMaps("kodex-runtime").Get(t.Context(), runtimeProjectionName(input), metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected, err := input.CallbackProjection(!legacy)
+		if err != nil || len(cm.Data) != 9 || cm.Immutable == nil || !*cm.Immutable ||
+			cm.Data[callbackManifestKey] != string(expected) || strings.Contains(string(expected), "gateway_api_key_confirmed") == legacy {
+			t.Fatalf("unexpected callback projection for legacy=%t", legacy)
+		}
+		if !legacy && manager.ensureProjection(t.Context(), podName, "turn", input, false) == nil {
+			t.Fatal("confirmation reused without broker verification")
+		}
+		cm.Data[callbackManifestKey] += " "
+		if _, err := client.CoreV1().ConfigMaps("kodex-runtime").Update(t.Context(), cm, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if manager.ensureProjection(t.Context(), podName, "turn", input, true) == nil {
+			t.Fatal("noncanonical callback projection reused")
+		}
+	}
 }

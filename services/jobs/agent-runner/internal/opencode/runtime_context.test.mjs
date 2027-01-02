@@ -79,3 +79,17 @@ test("строка пользователя не объявляет вложен
   assert.throws(() => projectDeliveries({ messages: [{ ...delivery, id: "msg_" + "a".repeat(64) }] }, true, true));
   assert.throws(() => projectDeliveries({ messages: [{ ...delivery, content: [{ type: "text", text: "changed" }] }] }, true, true));
 });
+
+test("Git объявляет только выданные подключения и действия рабочего инструмента", () => {
+  const facts = { permissions: { read: true }, work: "/workspace/work", timeout_seconds_max: 20 };
+  const git = { input: { properties: {
+    provider: { enum: ["gitlab"] }, connection_ref: { enum: ["int_fixture123"] }, operation: { enum: ["fetch"] },
+  } } };
+  const command = { input: { properties: { command: { enum: ["git"] } } } };
+  const { workspace } = projection(facts, { workspace_workspace_git: git, workspace_run_workspace_tool: command });
+  assert.equal(workspace.git.tool, "workspace_workspace_git");
+  assert.deepEqual(workspace.git.connection_ref, ["int_fixture123"]);
+  assert.deepEqual(workspace.git.operation, ["fetch"]);
+  assert.equal(projection(facts, { workspace_workspace_git: git }).workspace.git, undefined);
+  assert.equal(projection(facts, { workspace_run_workspace_tool: command }).workspace.git, undefined);
+});
