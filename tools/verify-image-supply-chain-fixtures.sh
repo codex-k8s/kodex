@@ -30,8 +30,8 @@ builder_identity=spiffe://kodex.local/ns/kodex-system/sa/role-image-builder
 build_type=https://github.com/moby/buildkit/blob/master/docs/attestations/slsa-definitions.md
 tools_digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 policy_revision=7
-grype_database_url=https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.10_2026-12-02T00:25:02Z_1796192834.tar.zst
-grype_database_sha256=a9fa80d51dad02ae5848335942f20fb336eda603972a6af8d81ab5959f96a8db
+grype_database_url=https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.11_2027-01-01T00:21:05Z_1798870707.tar.zst
+grype_database_sha256=235df896b6272c7cea57eb6845c0ea013d4768afbf25e904fb900ad8bbd01469
 jq -n --arg image "$image_hex" --arg base "$base_hex" --arg frontend "$frontend_hex" \
   --arg subject "$subject" \
   --arg builder "$builder_identity" --arg build_type "$build_type" \

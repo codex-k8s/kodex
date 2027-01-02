@@ -1,6 +1,6 @@
 ---
 status: approved
-updated: 2026-12-14
+updated: 2027-01-02
 ---
 
 # Каталог внешних зависимостей
@@ -103,7 +103,7 @@ promoted system role image и always-hot runtime contract.
 | `cosign` | `v3.1.3` | owner-side generation of image-signing material and runtime OCI verification |
 | `syft` | `v1.51.0` | формирование SBOM при admission role image |
 | `grype` | `v0.117.0` | полный vulnerability report и policy `fix-available-high-or-critical/v1` при admission role image |
-| Grype vulnerability database | `v6.1.10`, built `2026-12-02T06:27:14Z`, `sha256:a9fa80d51dad02ae5848335942f20fb336eda603972a6af8d81ab5959f96a8db` | закреплённая offline-база admission; runtime-обновление запрещено, допустимый возраст ограничен 720 часами |
+| Grype vulnerability database | `v6.1.11`, built `2027-01-02T06:18:27Z`, `sha256:235df896b6272c7cea57eb6845c0ea013d4768afbf25e904fb900ad8bbd01469` | закреплённая offline-база admission; runtime-обновление запрещено, допустимый возраст ограничен 720 часами |
 | `regctl` | `v0.11.5` | OCI readback, evidence artifacts и promotion role image |
 | Kubernetes Secrets | Kubernetes API + encryption at rest | exact RBAC и workload-bound delivery без значений в manifests |
 | Keycloak/OIDC provider | environment contract | browser identity; конкретный public domain задаёт deploy owner |

@@ -38,8 +38,8 @@ COPY --from=cosign --chmod=0555 /ko-app/cosign /usr/local/bin/cosign
 COPY --from=syft --chmod=0555 /syft /usr/local/bin/syft
 COPY --from=grype --chmod=0555 /grype /usr/local/bin/grype
 COPY --from=regctl --chmod=0555 /regctl /usr/local/bin/regctl
-ADD --checksum=sha256:a9fa80d51dad02ae5848335942f20fb336eda603972a6af8d81ab5959f96a8db \
-    https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.10_2026-12-02T00:25:02Z_1796192834.tar.zst \
+ADD --checksum=sha256:235df896b6272c7cea57eb6845c0ea013d4768afbf25e904fb900ad8bbd01469 \
+    https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.11_2027-01-01T00:21:05Z_1798870707.tar.zst \
     /tmp/grype-db.tar.zst
 RUN install -d -m 0755 "$GRYPE_DB_CACHE_DIR" \
     && grype db import /tmp/grype-db.tar.zst \
