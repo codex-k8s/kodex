@@ -16,14 +16,22 @@ type integrationClaimInterleave struct{}
 // integrationClaimRace records an actual committed lease and the serialization failure of a stale snapshot.
 // integrationClaimRace отмечает реальную выдачу аренды и конфликт устаревшего снимка.
 type integrationClaimRace struct {
+	query     string
 	win       func()
 	conflicts int
 }
 
-// TraceQueryStart commits competing work after the pending check but before the candidate lock.
-// TraceQueryStart выдаёт работу конкуренту между проверкой наличия заданий и блокировкой кандидата.
+// TraceQueryStart commits competing work immediately before the selected lock.
+// TraceQueryStart фиксирует изменение конкурентом перед выбранной блокировкой.
 func (key integrationClaimInterleave) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if race, ok := ctx.Value(key).(*integrationClaimRace); ok && race.win != nil && data.SQL == queryWorkersClaimintegrationinvocationsSelectIntegrationInvocationsOrganizationIdState {
+	if race, ok := ctx.Value(key).(*integrationClaimRace); ok && race.win != nil {
+		query := race.query
+		if query == "" {
+			query = queryWorkersClaimintegrationinvocationsSelectIntegrationInvocationsOrganizationIdState
+		}
+		if data.SQL != query {
+			return ctx
+		}
 		win := race.win
 		race.win = nil
 		win()

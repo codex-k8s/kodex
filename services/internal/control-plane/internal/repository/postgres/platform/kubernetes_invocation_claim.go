@@ -117,19 +117,21 @@ func (repository *Repository) ClaimManagedKubernetesInvocations(ctx context.Cont
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	current, tx, route, err := repository.beginIntegrationClaimTransaction(ctx, principal)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	claims, err := repository.claimManagedKubernetesInvocationsTx(ctx, tx, current, principal, instance, limit, route)
-	if err != nil {
-		return nil, err
-	}
-	if tx.Commit(ctx) != nil {
-		return nil, errs.ErrUnavailable
-	}
-	return claims, nil
+	return retrySerializableTransaction(ctx, func() ([]map[string]any, error) {
+		current, tx, route, err := repository.beginIntegrationClaimTransaction(ctx, principal)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		claims, err := repository.claimManagedKubernetesInvocationsTx(ctx, tx, current, principal, instance, limit, route)
+		if err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return nil, serializableTransactionError(err, errs.ErrUnavailable)
+		}
+		return claims, nil
+	})
 }
 
 // claimManagedKubernetesInvocationsTx preserves canonical fair discovery inside the single Runtime owner transaction.
@@ -142,15 +144,20 @@ func (repository *Repository) claimManagedKubernetesInvocationsTx(ctx context.Co
 	}
 	var afterCreatedAt time.Time
 	var afterRef string
-	if tx.QueryRow(ctx, queryKubernetesInvocationCursor, pgx.StrictNamedArgs{"organization_id": current.organizationID}).Scan(&afterCreatedAt, &afterRef) != nil {
-		return nil, errs.ErrUnavailable
+	if err := tx.QueryRow(ctx, queryKubernetesInvocationCursor, pgx.StrictNamedArgs{"organization_id": current.organizationID}).Scan(&afterCreatedAt, &afterRef); err != nil {
+		// A peer holds this queue. Other delivery classes remain eligible.
+		// Эту очередь обходит другая реплика. Остальные очереди остаются доступны.
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	if _, err := tx.Exec(ctx, queryWorkersClaimintegrationinvocationsExpireStaleInvocationLeases, current.organizationID, principal.CallerWorkload); err != nil {
-		return nil, errs.ErrUnavailable
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	rows, err := tx.Query(ctx, queryKubernetesInvocationCandidates, pgx.StrictNamedArgs{"organization_id": current.organizationID, "limit": kubernetesInvocationDiscoveryLimit, "after_created_at": afterCreatedAt, "after_ref": afterRef})
 	if err != nil {
-		return nil, errs.ErrUnavailable
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	// discoveredInvocation retains the keyset position without supplying any eligibility fact.
 	// discoveredInvocation хранит keyset position без eligibility facts.
@@ -161,15 +168,15 @@ func (repository *Repository) claimManagedKubernetesInvocationsTx(ctx context.Co
 	refs := make([]discoveredInvocation, 0, kubernetesInvocationDiscoveryLimit)
 	for rows.Next() {
 		var ref discoveredInvocation
-		if rows.Scan(&ref.ref, &ref.createdAt) != nil {
+		if err := rows.Scan(&ref.ref, &ref.createdAt); err != nil {
 			rows.Close()
-			return nil, errs.ErrUnavailable
+			return nil, serializableTransactionError(err, errs.ErrUnavailable)
 		}
 		refs = append(refs, ref)
 	}
 	rows.Close()
-	if rows.Err() != nil {
-		return nil, errs.ErrUnavailable
+	if err := rows.Err(); err != nil {
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	claims := make([]map[string]any, 0, limit)
 	processed := 0
@@ -201,7 +208,7 @@ func (repository *Repository) claimManagedKubernetesInvocationsTx(ctx context.Co
 			continue
 		}
 		if err != nil {
-			return nil, errs.ErrUnavailable
+			return nil, serializableTransactionError(err, errs.ErrUnavailable)
 		}
 		claim, err := repository.claimIntegrationInvocationCandidateTx(ctx, tx, current, principal, instance, false, candidate)
 		if err != nil {
@@ -221,7 +228,7 @@ func (repository *Repository) claimManagedKubernetesInvocationsTx(ctx context.Co
 		afterCreatedAt, afterRef = time.Unix(0, 0).UTC(), ""
 	}
 	if _, err := tx.Exec(ctx, queryKubernetesInvocationCursorAdvance, pgx.StrictNamedArgs{"organization_id": current.organizationID, "after_created_at": afterCreatedAt, "after_ref": afterRef}); err != nil {
-		return nil, errs.ErrUnavailable
+		return nil, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	return claims, nil
 }
