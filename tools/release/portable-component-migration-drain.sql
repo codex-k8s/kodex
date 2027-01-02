@@ -48,11 +48,26 @@ SELECT jsonb_build_object('profile','PORTABLE_COMPONENT_DRAIN_V1','database',cur
         WHERE r.id=i.run_id AND n.id=i.node_id AND i.organization_id=r.organization_id
           AND r.parent_run_id IS NULL AND r.state IN ('SUCCEEDED','CANCELLED','FAILED')
           AND n.state IN ('SUCCEEDED','CANCELLED','FAILED')
-          AND i.state='UNKNOWN_OUTCOME' AND i.generation=4 AND i.claimed_recovery_read_only
-          AND i.operation=i.capability_key
-          AND i.operation IN ('jira.issue.create','jira.issue.comment.write','jira.issue.description.update',
-            'confluence.page.create','confluence.page.update','gitlab.issue.create','gitlab.merge_request.create',
-            'github.git.push','github.git.propose','gitlab.git.push','gitlab.git.propose')
+          AND i.state='UNKNOWN_OUTCOME' AND i.operation=i.capability_key
+          AND (
+            (i.generation=4 AND i.claimed_recovery_read_only
+             AND i.operation IN ('jira.issue.create','jira.issue.comment.write','jira.issue.description.update',
+               'confluence.page.create','confluence.page.update','gitlab.issue.create','gitlab.merge_request.create',
+               'github.git.push','github.git.propose','gitlab.git.push','gitlab.git.propose'))
+            -- Потерянное чтение ssh-managed не выдаётся повторно. После снятия
+            -- аренды выжидаем ещё максимальный срок намерения (30 секунд).
+            -- Команды записи и произвольное исполнение сюда не входят.
+            OR (i.generation=1 AND i.claimed_recovery_read_only IS FALSE
+             AND r.root_run_id=r.id AND n.root_run_id=r.id
+             AND i.risk='READ' AND i.approval_policy='NONE' AND i.resource_kind='SSH_TARGET'
+             AND i.safe_error_code='INTEGRATION_OUTCOME_UNKNOWN'
+             AND i.updated_at < now()-interval '30 seconds'
+             AND i.claimed_lease_ref<>'' AND i.claimed_fence_digest~'^[0-9a-f]{64}$'
+             AND i.operation IN ('ssh.target.inspect','ssh.system.read','ssh.process.list',
+               'ssh.file.list','ssh.file.stat','ssh.file.read','ssh.service.read','ssh.receipt.read','ssh.journal.read')
+             AND EXISTS (SELECT 1 FROM control_plane.integration_connections c
+               WHERE c.id=i.connection_id AND c.organization_id=i.organization_id AND c.definition_key='ssh-managed'))
+          )
           AND i.claimed_workload='integration-gateway' AND i.effect_receipt_id IS NULL
           AND i.lease_ref IS NULL AND i.effect_fence_digest IS NULL
           AND i.lease_expires_at IS NULL AND i.workload_instance IS NULL))
