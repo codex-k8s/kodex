@@ -165,7 +165,15 @@ func (repository *Repository) projectGateIntent(ctx context.Context, runner quer
 				if !ok || capability.Operation != intent.Operation {
 					return errs.ErrUnavailable
 				}
-				scopePreview, scopeErr := integrationScopedGatePreview(capability, input, approvalScopePaths, showScopeValues)
+				if definition.Metadata.Key == integrationpackage.SSHManagedDefinitionKey {
+					canonicalScopeInput, scopeInputErr := storedSSHScopeInput(input, inputDigest)
+					if scopeInputErr != nil {
+						return scopeInputErr
+					}
+					defer clear(canonicalScopeInput)
+					input = canonicalScopeInput
+				}
+				scopePreview, scopeErr := integrationScopedGatePreview(definition.Metadata.Key, capability, input, approvalScopePaths, showScopeValues)
 				if scopeErr != nil {
 					return scopeErr
 				}

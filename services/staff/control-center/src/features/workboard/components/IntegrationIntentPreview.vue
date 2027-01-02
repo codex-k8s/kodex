@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import {
+  approvalDisplayValue,
   canApproveIntegrationPreview,
   integrationEffectPreview,
 } from "@/features/workboard/integration-effect-preview";
@@ -52,7 +53,14 @@ const approvalScope = computed<ApprovalScopePreview | undefined>(() => {
     !scope.mutablePaths.every((path) => typeof path === "string")
   )
     return undefined;
-  return scope as ApprovalScopePreview;
+  return {
+    selected: scope.selected.map(({ path, type, value }) => ({
+      path,
+      type,
+      value: approvalDisplayValue(props.intent, path, value),
+    })),
+    mutablePaths: scope.mutablePaths,
+  };
 });
 const effect = computed(() => integrationEffectPreview(props.intent));
 const jiraDescription = computed(
@@ -67,6 +75,11 @@ const hasTechnicalPreview = computed(
   () => Object.keys(effect.value.technical).length > 0,
 );
 function approvalPathLabel(path: string): string {
+  if (
+    path === "/content_base64" &&
+    props.intent.definitionKey === "ssh-managed"
+  )
+    return t("decisions.approvalFileFingerprint");
   return path
     .split("/")
     .filter(Boolean)
@@ -245,8 +258,11 @@ function effectFieldLabel(key: string): string {
           </dd>
         </div>
       </dl>
-      <p>{{ $t("decisions.approvalScopeMutable") }}</p>
-      <ul>
+      <p v-if="!approvalScope.mutablePaths.length">
+        {{ $t("decisions.approvalScopeFixed") }}
+      </p>
+      <p v-else>{{ $t("decisions.approvalScopeMutable") }}</p>
+      <ul v-if="approvalScope.mutablePaths.length">
         <li v-for="path in approvalScope.mutablePaths" :key="path">
           <code>{{ approvalPathLabel(path) }}</code>
         </li>

@@ -78,7 +78,7 @@ func TestScopedGatePreviewRedactsValuesWithoutDecisionPermission(t *testing.T) {
 		t.Fatal("synthetic write capability is missing")
 	}
 	input := []byte(`{"action":"UPDATE","value":"private-approval-parameter"}`)
-	redacted, err := integrationScopedGatePreview(capability, input, []string{"/value"}, false)
+	redacted, err := integrationScopedGatePreview("synthetic", capability, input, []string{"/value"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestScopedGatePreviewRedactsValuesWithoutDecisionPermission(t *testing.T) {
 	if !ok || len(selected) != 1 || selected[0]["path"] != "/value" || selected[0]["type"] != "string" {
 		t.Fatalf("redacted scope descriptor is incomplete: %v", redacted["selected"])
 	}
-	visible, err := integrationScopedGatePreview(capability, input, []string{"/value"}, true)
+	visible, err := integrationScopedGatePreview("synthetic", capability, input, []string{"/value"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,6 +282,52 @@ func TestManagedPatchGatePreview(t *testing.T) {
 		fields, err := json.Marshal(preview["fields"])
 		if err != nil || strings.Contains(string(fields), "never-visible") || !strings.Contains(string(fields), tc.mode) || strings.Contains(string(fields), "/metadata/labels/review") != (tc.mode == "JSON") {
 			t.Fatal("patch preview exposed protected data or omitted declared parameters")
+		}
+	}
+}
+
+// TestScopedSSHFilePreview pins the original bytes while restricting the summary to a reviewer of the managed file operation.
+// TestScopedSSHFilePreview проверяет привязку исходных байтов и доступность сводки только принимающему решение по управляемому файлу.
+func TestScopedSSHFilePreview(t *testing.T) {
+	defs, err := integrationpackage.LoadShipped()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{"ssh.file.create", "ssh.file.replace"} {
+		cap, ok := defs[integrationpackage.SSHManagedDefinitionKey].Capability(op)
+		if !ok {
+			t.Fatal("missing operation")
+		}
+		paths := []string{"/resource", "/path", "/content_base64"}
+		fields := map[string]any{"resource": "documents", "path": "dispatch.txt", "content_base64": "dGVzdA=="}
+		if op == "ssh.file.replace" {
+			fields["expected"] = strings.Repeat("a", 64)
+			paths = append(paths, "/expected")
+		}
+		raw, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected, err := cap.ResolveApprovalScope(paths, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte("test"))
+		for _, scenario := range []struct {
+			key             string
+			viewer, visible bool
+		}{{integrationpackage.SSHManagedDefinitionKey, true, true}, {integrationpackage.SSHManagedDefinitionKey, false, false}, {"unrelated", true, false}} {
+			preview, err := integrationScopedGatePreview(scenario.key, cap, raw, paths, scenario.viewer)
+			if err != nil || preview["scopeDigest"] != expected.Digest || preview["valuesComplete"] != scenario.visible {
+				t.Fatal("unexpected file consent projection", err)
+			}
+			encoded, err := json.Marshal(preview)
+			if err != nil || strings.Contains(string(encoded), "dGVzdA==") || strings.Contains(string(encoded), hex.EncodeToString(sum[:])) != scenario.visible || strings.Contains(string(encoded), `"bytes":4`) != scenario.visible {
+				t.Fatal("incorrect file disclosure")
+			}
+		}
+		if _, err := storedSSHScopeInput(raw, strings.Repeat("0", 64)); err == nil {
+			t.Fatal("mismatched stored file digest accepted")
 		}
 	}
 }

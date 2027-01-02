@@ -183,6 +183,28 @@ const connectionsUnavailable = computed(
     !platform.realtimeAvailableKinds.includes("INTEGRATION_GRANT"),
 );
 
+// Выдача поиска и последующие страницы могут не входить в первый снимок.
+// Сохраняем подтверждённую версию уже видимой строки, не расширяя состав каталога.
+function acceptConnectionReadback(receipt: IntegrationConnection): void {
+  if (
+    !connectionActive ||
+    connectionOwner.aborted ||
+    connectionsUnavailable.value
+  )
+    return;
+  const index = connectionEntries.value.findIndex(
+    (entry) => entry.ref === receipt.ref,
+  );
+  const current = connectionEntries.value[index];
+  if (
+    !current ||
+    current.version > receipt.version ||
+    (platform.connections[receipt.ref]?.version ?? 0) > receipt.version
+  )
+    return;
+  connectionEntries.value[index] = receipt;
+}
+
 function applyConnectionSnapshot(): boolean {
   if (connectionSearch.value.trim()) return false;
   const snapshot = platform.realtimeSnapshot(
@@ -868,6 +890,7 @@ function applyConnectionDetails(snapshot: IntegrationConnection): void {
     snapshot.version < (platform.connections[snapshot.ref]?.version ?? 0)
   )
     return;
+  acceptConnectionReadback(snapshot);
   detailsConnection.value = snapshot;
   platform.connections[snapshot.ref] = snapshot;
 }
@@ -1632,6 +1655,7 @@ async function submit(): Promise<void> {
         name: form.name,
         publicConfiguration,
       });
+      acceptConnectionReadback(updated);
       selectSection("CONNECTIONS");
       operationSuccess.value = t("integrationsRedesign.connectionUpdated", {
         name: updated.name,
@@ -1742,6 +1766,7 @@ async function confirmDelete(): Promise<void> {
   problem.value = undefined;
   try {
     const deleted = await platform.deleteConnection(current);
+    acceptConnectionReadback(deleted);
     operationSuccess.value = t("integrationsRedesign.connectionDeleted", {
       name: deleted.name,
     });
@@ -1814,6 +1839,7 @@ async function command(
   pendingTest.value = undefined;
   try {
     const updated = await platform.changeConnection(connection, action);
+    acceptConnectionReadback(updated);
     if (detailsConnection.value?.ref === updated.ref)
       detailsConnection.value = updated;
     if (action === "TEST" && updated.state === "TESTING")
@@ -1948,6 +1974,7 @@ async function saveGrant(
     throw new Error(
       "Integration grant receipt does not match the reviewed connection",
     );
+  acceptConnectionReadback(receipt);
   wizard.accept(receipt);
   grantFilter.accept(receipt);
   const cached = platform.connections[receipt.ref];
@@ -2014,6 +2041,7 @@ async function revokeGrant(item: IntegrationGrantPresentation): Promise<void> {
           }
         : {}),
     });
+    acceptConnectionReadback(fresh);
     wizard.accept(fresh);
     grantFilter.accept(fresh);
   } catch (error) {

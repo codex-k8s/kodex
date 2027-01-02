@@ -60,6 +60,31 @@ function boundedText(
   return { value: text, bytes, truncated: text.length !== value.length };
 }
 
+// Из поля файла показываем только проверенные размер и хеш. Содержимое
+// целиком и неизвестные свойства ответа в карточку решения не попадают.
+export function approvalDisplayValue(
+  intent: IntegrationIntent,
+  path: string,
+  value: unknown,
+): unknown {
+  if (!privateField.test(path)) return value;
+  if (
+    intent.definitionKey !== "ssh-managed" ||
+    intent.resourceScope.kind !== "SSH_TARGET" ||
+    intent.capabilityKey !== intent.operation ||
+    !["ssh.file.create", "ssh.file.replace"].includes(intent.operation) ||
+    path !== "/content_base64" ||
+    !record(value) ||
+    typeof value.bytes !== "number" ||
+    !Number.isSafeInteger(value.bytes) ||
+    value.bytes < 0 ||
+    typeof value.sha256 !== "string" ||
+    !/^[0-9a-f]{64}$/.test(value.sha256)
+  )
+    return null;
+  return { bytes: value.bytes, sha256: value.sha256 };
+}
+
 export function integrationEffectPreview(
   intent: IntegrationIntent | undefined,
 ) {

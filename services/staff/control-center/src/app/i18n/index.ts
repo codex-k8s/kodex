@@ -4360,6 +4360,9 @@ const ru = {
     requestedBy: "Запросил",
     consequences: "Что произойдёт",
     approvalScopeTitle: "Что одобряется повторно",
+    approvalFileFingerprint: "Размер в байтах и SHA-256 нового файла",
+    approvalScopeFixed:
+      "Все параметры закреплены. Любое изменение потребует нового решения.",
     approvalScopeExplanation:
       "Следующие значения закрепляются за этим сотрудником и запуском. Повторные вызовы с ними не потребуют нового решения, пока право действует.",
     approvalScopeMutable:
@@ -11069,6 +11072,9 @@ const en = {
     requestedBy: "Requested by",
     consequences: "What happens next",
     approvalScopeTitle: "What this approval covers",
+    approvalFileFingerprint: "New file size in bytes and SHA-256",
+    approvalScopeFixed:
+      "All parameters are fixed. Any change requires a new decision.",
     approvalScopeExplanation:
       "These values are bound to this agent and run. Repeated calls with them need no new decision while the grant remains valid.",
     approvalScopeMutable:

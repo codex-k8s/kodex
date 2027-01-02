@@ -367,8 +367,8 @@ PASS в столбце «Контракт» не подтверждает под
 | `ssh.file.stat` | READ | PASS | PASS | NOT RUN | NOT RUN | [Сверка](beta4-application-release.md#сверка-версии-и-содержимого-ведомости) |
 | `ssh.file.read` | READ | PASS | PASS | NOT RUN | NOT RUN | [Сверка](beta4-application-release.md#сверка-версии-и-содержимого-ведомости) |
 | `ssh.file.create` | WRITE | PASS | PASS | NOT RUN | NOT RUN | [Согласование](beta4-application-release.md#создание-ведомости-после-завершения-хода) |
-| `ssh.file.replace` | WRITE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
-| `ssh.file.delete` | DESTRUCTIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.file.replace` | WRITE | PASS | FAIL | NOT RUN | NOT RUN | [Замена](beta4-application-release.md#временное-разрешение-на-замену-ведомости) |
+| `ssh.file.delete` | DESTRUCTIVE | PASS | PASS | NOT RUN | NOT RUN | [Удаление](beta4-application-release.md#удаление-проверенной-ведомости) |
 | `ssh.service.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `ssh.service.restart` | SENSITIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `ssh.service.reload` | SENSITIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |

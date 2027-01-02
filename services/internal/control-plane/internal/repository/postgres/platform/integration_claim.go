@@ -103,6 +103,14 @@ func (repository *Repository) claimIntegrationInvocationCandidateTx(ctx context.
 		return nil, nil
 	}
 	if item.approvalPolicy == string(integrationpackage.ApprovalHumanScoped) {
+		if definition.Metadata.Key == integrationpackage.SSHManagedDefinitionKey {
+			canonicalScopeInput, scopeInputErr := storedSSHScopeInput(item.boundedInput, item.inputDigest)
+			if scopeInputErr != nil {
+				return nil, errs.ErrForbidden
+			}
+			defer clear(canonicalScopeInput)
+			item.boundedInput = canonicalScopeInput
+		}
 		resolvedScope, scopeErr := capability.ResolveApprovalScope(item.approvalScopePaths, item.boundedInput)
 		schemaDigest, digestErr := capability.InputSchemaDigest()
 		if scopeErr != nil || digestErr != nil || resolvedScope.Digest != item.approvalScopeDigest ||

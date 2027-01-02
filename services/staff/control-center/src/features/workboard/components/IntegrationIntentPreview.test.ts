@@ -472,3 +472,37 @@ it.each(["ru", "en"] as const)(
     }
   },
 );
+
+it.each(["ru", "en"] as const)(
+  "решение SSH показывает размер и хеш без содержимого (%s)",
+  async (locale) => {
+    const item = intent();
+    item.definitionKey = "ssh-managed";
+    item.operation = item.capabilityKey = "ssh.file.replace";
+    item.resourceScope.kind = "SSH_TARGET";
+    const file = {
+      path: "/content_base64",
+      type: "string",
+      value: {
+        bytes: 85,
+        sha256: "f".repeat(64),
+        extra: "private-file-data",
+      } as unknown,
+    };
+    item.effectPreview.approvalPolicy = "HUMAN_SCOPED";
+    item.effectPreview.approvalScope = { selected: [file], mutablePaths: [] };
+    const html = await render(item, locale);
+    expect(html).toContain(
+      locale === "ru" ? "Размер в байтах" : "New file size",
+    );
+    expect(html).toContain(
+      locale === "ru" ? "Все параметры закреплены" : "All parameters are fixed",
+    );
+    expect(html).toContain("f".repeat(64));
+    expect(html).not.toContain("private-file-data");
+    file.value = "private-file-data";
+    expect(await render(item, locale)).not.toContain("private-file-data");
+    file.value = { bytes: 85, sha256: "private-file-data" };
+    expect(await render(item, locale)).not.toContain("private-file-data");
+  },
+);

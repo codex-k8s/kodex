@@ -321,3 +321,13 @@ func (OperationInput) String() string { return "[SSH private operation input]" }
 // GoString preserves the same redaction for detailed formatting.
 // GoString сохраняет ту же redaction при detailed formatting.
 func (input OperationInput) GoString() string { return input.String() }
+
+// FileContentSummary binds a decision to the exact decoded bytes of a managed create or replacement without exposing the file, stdin or the encoded request.
+// FileContentSummary связывает решение с точными байтами создаваемого или заменяемого файла без раскрытия содержимого, стандартного ввода или исходного запроса.
+func (input OperationInput) FileContentSummary() (int, string, error) {
+	if input.kind != ManagedInput || (input.managed.Operation != FileCreate && input.managed.Operation != FileReplace) {
+		return 0, "", ErrProtocol
+	}
+	sum := sha256.Sum256(input.managed.Content)
+	return len(input.managed.Content), hex.EncodeToString(sum[:]), nil
+}
