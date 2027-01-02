@@ -19,13 +19,13 @@ import (
 //go:embed testdata/sql/ssh_execution_test__touch_root.sql
 var querySSHExecutionTestTouchRoot string
 
-// sshPublicationTrace commits one independent update after the owner has acquired its snapshot and counts aborted transactions.
-// sshPublicationTrace фиксирует независимое обновление после получения снимка владельцем и считает прерванные транзакции.
+// sshPublicationTrace commits independent updates in successive snapshots and counts aborted transactions.
+// sshPublicationTrace фиксирует независимые обновления в последовательных снимках и считает прерванные транзакции.
 type sshPublicationTrace struct {
 	pool                 *pgxpool.Pool
 	organization, root   string
 	snapshots, conflicts atomic.Int32
-	changed              atomic.Bool
+	changed              atomic.Int32
 }
 
 // TraceQueryStart tags only the fixed lookup without retaining private arguments.
@@ -40,11 +40,13 @@ func (tr *sshPublicationTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, q
 	if serializableTransactionConflict(q.Err) {
 		tr.conflicts.Add(1)
 	}
-	if q.Err != nil || ctx.Value(tr) != true || tr.snapshots.Add(1) != 1 {
+	if q.Err != nil || ctx.Value(tr) != true || tr.snapshots.Add(1) > 3 {
 		return
 	}
 	tag, err := tr.pool.Exec(ctx, querySSHExecutionTestTouchRoot, tr.organization, tr.root)
-	tr.changed.Store(err == nil && tag.RowsAffected() == 1)
+	if err == nil && tag.RowsAffected() == 1 {
+		tr.changed.Add(1)
+	}
 }
 
 // completeSSHWithConcurrentRunUpdate forces a conflict after the single dispatch and verifies that the final observation publishes exactly one receipt.
@@ -66,8 +68,8 @@ func completeSSHWithConcurrentRunUpdate(t *testing.T, f *sshSetupNativeFixture, 
 	repo := *f.repository
 	repo.pool = pool
 	receipt, err := repo.CompleteSSHExecution(f.ctx, broker, input)
-	if err != nil || !tr.changed.Load() || tr.conflicts.Load() != 1 || tr.snapshots.Load() != 2 {
-		t.Fatalf("SSH publication: changed=%t conflicts=%d snapshots=%d err=%v", tr.changed.Load(), tr.conflicts.Load(), tr.snapshots.Load(), err)
+	if err != nil || tr.changed.Load() != 3 || tr.conflicts.Load() != 3 || tr.snapshots.Load() != 4 {
+		t.Fatalf("SSH publication: changed=%d conflicts=%d snapshots=%d err=%v", tr.changed.Load(), tr.conflicts.Load(), tr.snapshots.Load(), err)
 	}
 	var state, summary string
 	var count int

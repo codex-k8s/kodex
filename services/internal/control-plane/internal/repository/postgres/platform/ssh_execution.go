@@ -295,9 +295,15 @@ func readSSHExecutionRowTx(ctx context.Context, tx pgx.Tx, organization string, 
 
 // GetSSHExecution exposes metadata only, so an unreported intent or historical receipt cannot become a new dispatch grant or output-publication channel.
 // GetSSHExecution выдаёт лишь metadata; unreported intent либо historical receipt не превращается в новый dispatch grant или output-publication channel.
-func (repository *Repository) GetSSHExecution(ctx context.Context, p value.Principal, binding managedssh.Binding) (result entity.SSHExecutionReceipt, resultErr error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
+func (repository *Repository) GetSSHExecution(ctx context.Context, p value.Principal, binding managedssh.Binding) (entity.SSHExecutionReceipt, error) {
+	return retryAssistantLockedRead(ctx, func(ctx context.Context) (entity.SSHExecutionReceipt, error) {
+		return repository.getSSHExecution(ctx, p, binding)
+	})
+}
+
+// getSSHExecution reads the original intent and revalidates the lease in one fresh snapshot without dispatching a command.
+// getSSHExecution читает исходное намерение и проверяет аренду в одном новом снимке без отправки команды.
+func (repository *Repository) getSSHExecution(ctx context.Context, p value.Principal, binding managedssh.Binding) (result entity.SSHExecutionReceipt, resultErr error) {
 	current, tx, err := repository.beginSSHExecutionOwner(ctx, p, binding, "platform.runtime.ssh.execution.get")
 	if err != nil {
 		return entity.SSHExecutionReceipt{}, err
@@ -307,7 +313,7 @@ func (repository *Repository) GetSSHExecution(ctx context.Context, p value.Princ
 	if err := tx.QueryRow(ctx, querySSHInvocationLocator, pgx.StrictNamedArgs{"organization_id": current.organizationID, "invocation_ref": binding.InvocationRef}).Scan(&connection); errors.Is(err, pgx.ErrNoRows) {
 		return entity.SSHExecutionReceipt{}, errs.ErrNotFound
 	} else if err != nil {
-		return entity.SSHExecutionReceipt{}, errs.ErrUnavailable
+		return entity.SSHExecutionReceipt{}, assistantLockedReadError(err, errs.ErrUnavailable)
 	}
 	if _, err := repository.lockIntegrationConnection(ctx, tx, current.organizationID, connection); err != nil {
 		return entity.SSHExecutionReceipt{}, err
@@ -377,6 +383,10 @@ func decodeSSHExecutionSnapshot(row sshExecutionRow) (managedssh.ExecutionAdmiss
 	return admission, nil
 }
 
+// sshPublicationAttempts allows a fresh snapshot after successive conflicts on the invocation, effect receipt and run sequence. The broker's deadline still bounds the entire publication.
+// sshPublicationAttempts допускает новый снимок после последовательных конфликтов записи вызова, квитанции и номера события. Срок брокера ограничивает всю публикацию.
+const sshPublicationAttempts = 6
+
 // CompleteSSHExecution retries only an aborted publication of the same captured observation within one deadline. No SSH command or admission is replayed.
 // CompleteSSHExecution повторяет только отменённую публикацию того же наблюдения в пределах общего срока. Команда и допуск SSH не повторяются.
 func (repository *Repository) CompleteSSHExecution(ctx context.Context, p value.Principal, input command.SSHExecutionComplete) (entity.SSHExecutionReceipt, error) {
@@ -385,7 +395,7 @@ func (repository *Repository) CompleteSSHExecution(ctx context.Context, p value.
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return retrySerializableTransaction(ctx, func() (entity.SSHExecutionReceipt, error) {
+	return retrySerializableTransactionWithin(ctx, sshPublicationAttempts, func() (entity.SSHExecutionReceipt, error) {
 		return repository.completeSSHExecution(ctx, p, input)
 	})
 }

@@ -49,9 +49,22 @@ func TestInstallationFileLimitsComponent(t *testing.T) {
 	}
 	readOwner := owner
 	readOwner.Permission = "platform.query.administration.get"
-	state, err := service.GetAdministration(ctx, readOwner)
-	if err != nil || state.FileLimits == nil || *state.FileLimits != first || state.ArtifactScanning != nil {
-		t.Fatalf("scanner-independent settings not visible: %v", err)
+	for _, mode := range []string{"required", "disabled"} {
+		if err := repository.ConfigureArtifactAntivirusMode(mode); err != nil {
+			t.Fatal(err)
+		}
+		state, err := service.GetAdministration(ctx, readOwner)
+		if err != nil || state.FileLimits == nil || *state.FileLimits != first {
+			t.Fatalf("file limits with mode %s: got %+v, want %+v, error %v", mode, state.FileLimits, first, err)
+		}
+		scanning := state.ArtifactScanning
+		if scanning == nil || scanning.ArtifactMode != mode || scanning.Version != 0 ||
+			scanning.Scanner.ScannerStatus != "UNAVAILABLE" || scanning.Scanner.UpdaterStatus != "UNKNOWN" {
+			t.Fatalf("unexpected scanner diagnostics without settings store for mode %s", mode)
+		}
+	}
+	if err := repository.ConfigureArtifactAntivirusMode("required"); err != nil {
+		t.Fatal(err)
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {

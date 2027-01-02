@@ -97,7 +97,19 @@ func assertProjectAssistantPurgeGraph(t *testing.T, ctx context.Context, pool *p
 	}
 	t.Logf("project purge graph: nodes=%d digest=%s edges=%d digest=%s", nodes, nodeDigest, edges, edgeDigest)
 	switch version {
-	case supportViewsFixtureVersion, roomOutputsFixtureVersion, localProvidersFixtureVersion, gatePauseFixtureVersion, textReviewFixtureVersion, jiraDescriptionFixtureVersion, continuationRevisionFixtureVersion, workflowJournalEffectFixtureVersion, modelChoiceFixtureVersion, githubReviewURLFixtureVersion, gitWorkspaceFixtureVersion:
+	case coordinatorRetryFixtureVersion:
+		if nodes != 165 || nodeDigest != "5935d333f08d6dfc44e3b22a391cb0df" ||
+			edges != 416 || edgeDigest != "1c8bf2129c72c5b4c587c15aef10a5c4" {
+			t.Fatal("coordinator failure purge graph differs from its verified catalog")
+		}
+		assertWorkspaceReleaseCatalog(t, ctx, admin, version, true)
+	case automationsFixtureVersion, gitTransferFixtureVersion:
+		if nodes != 164 || nodeDigest != "279cf4d5fc08b4e897428cf1eab3422b" ||
+			edges != 414 || edgeDigest != "d7cdf7dfcb05b85e8028973d47145173" {
+			t.Fatal("automation purge graph differs from its verified catalog")
+		}
+		assertWorkspaceReleaseCatalog(t, ctx, admin, version, true)
+	case supportViewsFixtureVersion, roomOutputsFixtureVersion, localProvidersFixtureVersion, gatePauseFixtureVersion, textReviewFixtureVersion, jiraDescriptionFixtureVersion, continuationRevisionFixtureVersion, workflowJournalEffectFixtureVersion, modelChoiceFixtureVersion, githubReviewURLFixtureVersion, gitWorkspaceFixtureVersion, applicationReleaseFixtureVersion, gitWorkflowFixtureVersion:
 		if nodes != 158 || nodeDigest != "582917772831c9b6edf4cb843c21a186" ||
 			edges != 406 || edgeDigest != "91c807ff5899c14d030a40c8785c7758" ||
 			serverEdges != 381 || serverDigest != "6e7958577656dffb18c6da2d8bde538a" {
