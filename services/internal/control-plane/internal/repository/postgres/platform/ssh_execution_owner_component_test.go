@@ -183,9 +183,9 @@ func TestSSHExecutionOwnerComponent(t *testing.T) {
 	completion := command.SSHExecutionComplete{Binding: binding, AttemptRef: admission.AttemptRef, SnapshotDigest: admission.SnapshotDigest,
 		Observation: managedssh.ExecutionObservation{Outcome: managedssh.ExecutionSucceeded, Result: result, ResultDigest: sshHealthHash(result)}}
 	broker.Permission = "platform.runtime.ssh.execution.complete"
-	completed, err := f.repository.CompleteSSHExecution(f.ctx, broker, completion)
-	if err != nil || !completed.Recorded || !completed.Applied || completed.OwnerState != "SUCCEEDED" {
-		t.Fatal("complete original SSH execution", err)
+	completed := completeSSHWithConcurrentRunUpdate(t, f, run.Ref, broker, completion)
+	if !completed.Recorded || !completed.Applied || completed.OwnerState != "SUCCEEDED" {
+		t.Fatal("complete original SSH execution")
 	}
 	runtimeReader := worker
 	runtimeReader.Permission = "platform.runtime.ssh.invocation.read"

@@ -280,7 +280,7 @@ func readSSHExecutionRowTx(ctx context.Context, tx pgx.Tx, organization string, 
 		return row, errs.ErrNotFound
 	}
 	if err != nil {
-		return row, errs.ErrUnavailable
+		return row, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	if row.instance != binding.WorkloadInstance || row.lease != binding.LeaseRef || row.fenceDigest != sshHealthHash([]byte(binding.Fence)) || row.generation != binding.Generation || row.inputDigest != binding.InputDigest {
 		return row, errs.ErrForbidden
@@ -377,15 +377,23 @@ func decodeSSHExecutionSnapshot(row sshExecutionRow) (managedssh.ExecutionAdmiss
 	return admission, nil
 }
 
-// CompleteSSHExecution preserves a joined private observation independently of publication, rolls back infrastructure failures, and uses the canonical receipt/event/continuation persistence only for the exact still-current original lease.
-// CompleteSSHExecution сохраняет joined private observation отдельно от publication, откатывает infrastructure failures и использует canonical receipt/event/continuation persistence лишь для exact still-current original lease.
-func (repository *Repository) CompleteSSHExecution(ctx context.Context, p value.Principal, input command.SSHExecutionComplete) (result entity.SSHExecutionReceipt, resultErr error) {
-	var empty entity.SSHExecutionReceipt
+// CompleteSSHExecution retries only an aborted publication of the same captured observation within one deadline. No SSH command or admission is replayed.
+// CompleteSSHExecution повторяет только отменённую публикацию того же наблюдения в пределах общего срока. Команда и допуск SSH не повторяются.
+func (repository *Repository) CompleteSSHExecution(ctx context.Context, p value.Principal, input command.SSHExecutionComplete) (entity.SSHExecutionReceipt, error) {
 	if !managedssh.OwnerReference(input.AttemptRef) || !managedssh.Digest(input.SnapshotDigest) || input.Observation.Validate() != nil {
-		return empty, errs.ErrInvalid
+		return entity.SSHExecutionReceipt{}, errs.ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	return retrySerializableTransaction(ctx, func() (entity.SSHExecutionReceipt, error) {
+		return repository.completeSSHExecution(ctx, p, input)
+	})
+}
+
+// completeSSHExecution rechecks the original authority and lease in each fresh snapshot before publishing the receipt, continuation and event atomically.
+// completeSSHExecution в каждом новом снимке заново проверяет исходные полномочия и аренду перед атомарной публикацией квитанции, продолжения и события.
+func (repository *Repository) completeSSHExecution(ctx context.Context, p value.Principal, input command.SSHExecutionComplete) (result entity.SSHExecutionReceipt, resultErr error) {
+	var empty entity.SSHExecutionReceipt
 	current, tx, err := repository.beginSSHExecutionOwner(ctx, p, input.Binding, "platform.runtime.ssh.execution.complete")
 	if err != nil {
 		return empty, err
@@ -395,7 +403,7 @@ func (repository *Repository) CompleteSSHExecution(ctx context.Context, p value.
 	if err := tx.QueryRow(ctx, querySSHInvocationLocator, pgx.StrictNamedArgs{"organization_id": current.organizationID, "invocation_ref": input.Binding.InvocationRef}).Scan(&connection); errors.Is(err, pgx.ErrNoRows) {
 		return empty, errs.ErrNotFound
 	} else if err != nil {
-		return empty, errs.ErrUnavailable
+		return empty, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	if _, err := repository.lockIntegrationConnection(ctx, tx, current.organizationID, connection); err != nil {
 		return empty, err
@@ -496,7 +504,7 @@ func (repository *Repository) publishSSHExecutionTx(ctx context.Context, tx pgx.
 			return false, nil
 		}
 		if err != nil {
-			return false, errs.ErrUnavailable
+			return false, serializableTransactionError(err, errs.ErrUnavailable)
 		}
 		if id != row.invocationID {
 			return false, errs.ErrUnavailable
@@ -587,7 +595,7 @@ func (repository *Repository) sshExecutionEligibleTx(ctx context.Context, tx pgx
 		return false, time.Time{}, nil
 	}
 	if err != nil {
-		return false, time.Time{}, errs.ErrUnavailable
+		return false, time.Time{}, serializableTransactionError(err, errs.ErrUnavailable)
 	}
 	deadline := leaseStarted.Add(row.expires.Sub(now))
 	if !candidate.authorizedUntil.IsZero() && candidate.authorizedUntil.Before(deadline) {

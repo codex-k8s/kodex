@@ -361,18 +361,18 @@ PASS в столбце «Контракт» не подтверждает под
 | Операция | Действие | Контракт | Стенд | Отказ | Повтор | Доказательство |
 | --- | --- | --- | --- | --- | --- | --- |
 | `ssh.target.inspect` | READ | PASS | PASS | NOT RUN | NOT RUN | [Инженер](beta4-application-release.md#вызов-ssh-сотрудником-и-отзыв-доступа) |
-| `ssh.system.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
-| `ssh.process.list` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.system.read` | READ | PASS | PASS | NOT RUN | NOT RUN | [Система последовательно](beta4-application-release.md#восьмая-проверка-ssh) |
+| `ssh.process.list` | READ | PASS | PASS | NOT RUN | NOT RUN | [Процессы последовательно](beta4-application-release.md#восьмая-проверка-ssh) |
 | `ssh.file.list` | READ | PASS | PASS | NOT RUN | NOT RUN | [Пустая папка](beta4-application-release.md#седьмая-проверка-ssh) |
 | `ssh.file.stat` | READ | PASS | PASS | NOT RUN | NOT RUN | [Сверка](beta4-application-release.md#сверка-версии-и-содержимого-ведомости) |
 | `ssh.file.read` | READ | PASS | PASS | NOT RUN | NOT RUN | [Сверка](beta4-application-release.md#сверка-версии-и-содержимого-ведомости) |
 | `ssh.file.create` | WRITE | PASS | PASS | NOT RUN | NOT RUN | [Согласование](beta4-application-release.md#создание-ведомости-после-завершения-хода) |
-| `ssh.file.replace` | WRITE | PASS | FAIL | NOT RUN | NOT RUN | [Замена](beta4-application-release.md#временное-разрешение-на-замену-ведомости) |
+| `ssh.file.replace` | WRITE | PASS | PASS | NOT RUN | NOT RUN | [Замена](beta4-application-release.md#восьмая-проверка-ssh) |
 | `ssh.file.delete` | DESTRUCTIVE | PASS | PASS | NOT RUN | NOT RUN | [Удаление](beta4-application-release.md#удаление-проверенной-ведомости) |
 | `ssh.service.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `ssh.service.restart` | SENSITIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 | `ssh.service.reload` | SENSITIVE | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
-| `ssh.receipt.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
+| `ssh.receipt.read` | READ | PASS | PASS | NOT RUN | NOT RUN | [Квитанция](beta4-application-release.md#восьмая-проверка-ssh) |
 | `ssh.journal.read` | READ | PASS | NOT RUN | NOT RUN | NOT RUN | [Каталог](#проверка-контрактов) |
 
 ## Произвольная SSH-команда
