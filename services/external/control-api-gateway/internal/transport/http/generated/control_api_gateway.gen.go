@@ -3819,13 +3819,16 @@ func (e IntegrationGrantCandidateContextRecipientKind) Valid() bool {
 
 // Defines values for IntegrationGrantConnectionCandidateCredentialKind.
 const (
-	IntegrationGrantConnectionCandidateCredentialKindPASSWORD IntegrationGrantConnectionCandidateCredentialKind = "PASSWORD"
-	IntegrationGrantConnectionCandidateCredentialKindTOKEN    IntegrationGrantConnectionCandidateCredentialKind = "TOKEN"
+	IntegrationGrantConnectionCandidateCredentialKindBROKERIDENTITY IntegrationGrantConnectionCandidateCredentialKind = "BROKER_IDENTITY"
+	IntegrationGrantConnectionCandidateCredentialKindPASSWORD       IntegrationGrantConnectionCandidateCredentialKind = "PASSWORD"
+	IntegrationGrantConnectionCandidateCredentialKindTOKEN          IntegrationGrantConnectionCandidateCredentialKind = "TOKEN"
 )
 
 // Valid indicates whether the value is a known member of the IntegrationGrantConnectionCandidateCredentialKind enum.
 func (e IntegrationGrantConnectionCandidateCredentialKind) Valid() bool {
 	switch e {
+	case IntegrationGrantConnectionCandidateCredentialKindBROKERIDENTITY:
+		return true
 	case IntegrationGrantConnectionCandidateCredentialKindPASSWORD:
 		return true
 	case IntegrationGrantConnectionCandidateCredentialKindTOKEN:

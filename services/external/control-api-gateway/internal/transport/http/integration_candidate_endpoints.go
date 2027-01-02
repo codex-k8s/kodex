@@ -249,6 +249,19 @@ func (s *Server) writeCandidatePage(w http.ResponseWriter, v candidatePage, c *c
 	writeJSON(w, 200, result)
 }
 
+// validCandidateCredential checks the package-specific credential hint before exposing a
+// candidate. It never selects credentials or confers permission to use a connection.
+// validCandidateCredential проверяет тип реквизитов пакета перед показом кандидата.
+// Проверка не выбирает реквизиты и не даёт права использовать подключение.
+func validCandidateCredential(key, kind string) bool {
+	switch key {
+	case integrationpackage.SSHManagedDefinitionKey, integrationpackage.SSHExecuteDefinitionKey, integrationpackage.KubernetesDefinitionKey:
+		return kind == string(integrationpackage.CredentialDeliveryBrokerIdentity)
+	default:
+		return kind == "" || kind == "TOKEN" || kind == "PASSWORD"
+	}
+}
+
 // candidatePageView requires a valid concrete protobuf reply matching the selected stage and exact request context, then checks page/item pins, reason flags, unique identities and count bounds. It allocates ordered public items and forwards a shape-valid cursor; it does not recompute the digest, compare cursor advancement or issue a grant.
 // candidatePageView требует допустимый конкретный protobuf reply нужного stage и точный request context, затем сверяет page/item pins, reason flags, уникальные identity и count bounds. Выделяет упорядоченные публичные items и передаёт cursor допустимой формы; digest не пересчитывает, продвижение cursor не сравнивает и grant не выдаёт.
 func (s *Server) candidatePageView(v candidatePage, c *cp.IntegrationGrantCandidateContext, purpose string, stage, limit int) (map[string]any, bool) {
@@ -292,7 +305,7 @@ func (s *Server) candidatePageView(v candidatePage, c *cp.IntegrationGrantCandid
 			return nil, false
 		}
 		for _, i := range x.Items {
-			if i == nil || !fileTargetRef(i.ConnectionRef) || !validSearchText(i.Name, 1, 500) || !validSearchText(i.DefinitionKey, 1, 500) || !validSearchText(i.ProviderName, 0, 500) || (i.CredentialKind != "" && i.CredentialKind != "TOKEN" && i.CredentialKind != "PASSWORD") || (i.ProjectRef != "" && !fileTargetRef(i.ProjectRef)) || len(i.ResourceScope) > 9 || i.DefinitionKey != "ssh-compose" && len(i.ResourceScope) > 8 {
+			if i == nil || !fileTargetRef(i.ConnectionRef) || !validSearchText(i.Name, 1, 500) || !validSearchText(i.DefinitionKey, 1, 500) || !validSearchText(i.ProviderName, 0, 500) || !validCandidateCredential(i.DefinitionKey, i.CredentialKind) || (i.ProjectRef != "" && !fileTargetRef(i.ProjectRef)) || len(i.ResourceScope) > 9 || i.DefinitionKey != "ssh-compose" && len(i.ResourceScope) > 8 {
 				return nil, false
 			}
 			if i.DefinitionKey == "ssh-compose" && len(i.ResourceScope) != 0 {

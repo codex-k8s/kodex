@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -104,6 +105,23 @@ END $$`); err != nil {
 			}
 			if err = tx.QueryRow(ctx, `SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM pg_temp.candidate_visibility_calls`).Scan(&calls); err != nil {
 				t.Fatal("read isolated visibility count")
+			}
+			if fixture.stage == "CONNECTION" {
+				// На том же снимке сопоставляем всю страницу с полным разворачиванием операций.
+				full := strings.Replace(queryIntegrationGrantCandidates, "input.capability_filter", "@capability_key", 1)
+				var fullRows []byte
+				var fullTotal, expanded, reduced int64
+				if full == queryIntegrationGrantCandidates || tx.QueryRow(ctx, full, args).Scan(&fullTotal, &fullRows) != nil || fullTotal != total || !bytes.Equal(fullRows, raw) {
+					t.Fatal("connection candidates differ from full admission")
+				}
+				const sourceCount = "SELECT (SELECT count(*) FROM admission_source),"
+				const totalCount = "SELECT (SELECT count(*) FROM candidates),"
+				if tx.QueryRow(ctx, strings.Replace(full, totalCount, sourceCount, 1), args).Scan(&expanded, &fullRows) != nil ||
+					tx.QueryRow(ctx, strings.Replace(queryIntegrationGrantCandidates, totalCount, sourceCount, 1), args).Scan(&reduced, &fullRows) != nil ||
+					reduced != 6 || expanded <= reduced {
+					t.Fatalf("unexpected admission cardinality: reduced=%d expanded=%d", reduced, expanded)
+				}
+				t.Logf("connection admission rows: %d instead of %d", reduced, expanded)
 			}
 			var rows []integrationCandidateRow
 			if json.Unmarshal(raw, &rows) != nil || calls != fixture.calls || fixture.total > 0 && total != fixture.total || fixture.stage == "CAPABILITY" && total < 2 {

@@ -66,6 +66,11 @@ const ru = {
   modelMeasurements: modelMeasurementMessages.ru,
   integrationConsents: approvalConsentMessages.ru,
   credentialPolicy: {
+    kinds: {
+      TOKEN: "Токен",
+      PASSWORD: "Пароль",
+      BROKER_IDENTITY: "Защищённое хранилище",
+    },
     title: "Чей ключ использовать",
     choose: "Выбрать режим ключа",
     description:
@@ -6773,6 +6778,11 @@ const en = {
   modelMeasurements: modelMeasurementMessages.en,
   integrationConsents: approvalConsentMessages.en,
   credentialPolicy: {
+    kinds: {
+      TOKEN: "Token",
+      PASSWORD: "Password",
+      BROKER_IDENTITY: "Secure storage",
+    },
     title: "Whose key to use",
     choose: "Choose credential mode",
     description:

@@ -5545,7 +5545,7 @@ export type IntegrationGrantConnectionCandidate = {
     name: string;
     definitionKey: string;
     providerName: string;
-    credentialKind?: 'TOKEN' | 'PASSWORD';
+    credentialKind?: 'TOKEN' | 'PASSWORD' | 'BROKER_IDENTITY';
     projectRef?: OpaqueRef;
     resourceScope: {
         [key: string]: string;

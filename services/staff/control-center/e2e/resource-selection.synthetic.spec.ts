@@ -535,7 +535,7 @@ for (const [operation, namespace, width] of [
             definitionKey: "kubernetes-managed",
             providerName: "Kubernetes",
             credentialKind: "BROKER_IDENTITY",
-            resourceScope: { target_ref: "target_example" },
+            resourceScope: {},
             grantable: true,
             usable: false,
             reason: "READY",
@@ -602,6 +602,14 @@ for (const [operation, namespace, width] of [
     const modal = page.getByRole("dialog");
     const fields = modal.locator(".grant-form > .field");
     const next = modal.getByRole("button", { name: "Далее", exact: true });
+    await fields
+      .first()
+      .getByRole("button", { name: "Подключение", exact: true })
+      .click();
+    const candidate = page.getByRole("option", { name: /Кластер/ });
+    await expect(candidate).toContainText("Защищённое хранилище");
+    await expect(candidate).not.toContainText("BROKER_IDENTITY");
+    await page.keyboard.press("Escape");
     await next.click();
     await choose(fields.nth(0), "Проект");
     await choose(fields.nth(2), "Агент", true);

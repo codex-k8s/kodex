@@ -164,6 +164,13 @@ const connectionCandidate = computed(() => {
     ? candidate
     : undefined;
 });
+function credentialLabel(
+  candidate: IntegrationGrantConnectionCandidate,
+): string {
+  return candidate.credentialKind
+    ? t(`credentialPolicy.kinds.${candidate.credentialKind}`)
+    : "";
+}
 function scopeLabel(candidate: IntegrationGrantConnectionCandidate): string {
   return scopeSummary(candidate.resourceScope);
 }
@@ -505,7 +512,7 @@ const connectionOption = computed(() =>
         description: connectionCandidate.value
           ? [
               connectionCandidate.value.providerName,
-              connectionCandidate.value.credentialKind,
+              credentialLabel(connectionCandidate.value),
             ]
               .filter(Boolean)
               .join(" · ")
@@ -587,7 +594,7 @@ async function loadConnections(
       title: item.name,
       description: [
         item.providerName,
-        item.credentialKind,
+        credentialLabel(item),
         item.projectRef,
         scopeLabel(item),
       ]

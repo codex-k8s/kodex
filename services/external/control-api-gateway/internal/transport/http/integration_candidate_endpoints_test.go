@@ -278,3 +278,44 @@ func TestIntegrationCandidateDependentRowsKeepSelectedPins(t *testing.T) {
 		t.Fatal("unspecified approval policy accepted")
 	}
 }
+
+// TestIntegrationCandidateBrokerDelivery checks both list purposes against the exact
+// broker definitions. A mixed page must never expose an inconsistent credential hint.
+// TestIntegrationCandidateBrokerDelivery проверяет обе цели чтения для точных пакетов
+// брокера. В смешанной выдаче недопустима противоречивая подсказка о реквизитах.
+func TestIntegrationCandidateBrokerDelivery(t *testing.T) {
+	for _, definition := range []string{"ssh-managed", "ssh-execute", "kubernetes-managed", "github"} {
+		for _, purpose := range []string{"GRANT", "USE"} {
+			t.Run(definition+"/"+purpose, func(t *testing.T) {
+				v := fixtureConnectionCandidatePage()
+				i := v.Items[0]
+				i.DefinitionKey = definition
+				if purpose == "USE" {
+					v.Context = &cp.IntegrationGrantCandidateContext{ProjectRef: "prj_fixture01", RecipientKind: cp.IntegrationGrantRecipientKind_INTEGRATION_GRANT_RECIPIENT_KIND_AGENT, RecipientRef: "agt_fixture01", CapabilityKey: "ssh.target.inspect"}
+					v.Pins = fixtureCandidatePins(v.Context)
+					ic := proto.Clone(v.Context).(*cp.IntegrationGrantCandidateContext)
+					ic.ConnectionRef = i.ConnectionRef
+					i.Pins = fixtureCandidatePins(ic)
+					i.Grantable = false
+					i.Usable = true
+				}
+				for _, kind := range []string{"BROKER_IDENTITY", "TOKEN", "PASSWORD", "", "UNKNOWN"} {
+					i.CredentialKind = kind
+					out, ok := new(Server).candidatePageView(v, v.Context, purpose, 0, 100)
+					want := kind != "UNKNOWN" && (definition != "github") == (kind == "BROKER_IDENTITY")
+					if ok != want {
+						t.Errorf("credential kind %q: accepted %t, want %t", kind, ok, want)
+						continue
+					}
+					if !ok {
+						continue
+					}
+					item := out["items"].([]any)[0].(map[string]any)
+					if kind != "" && item["credentialKind"] != kind || item["grantable"] != i.Grantable || item["usable"] != i.Usable {
+						t.Fatal("candidate metadata mismatch")
+					}
+				}
+			})
+		}
+	}
+}

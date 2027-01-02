@@ -24129,6 +24129,13 @@ components:
       not:
         anyOf:
           - properties:
+              definitionKey: { enum: [ssh-managed, ssh-execute, kubernetes-managed] }
+              credentialKind: { not: { enum: [BROKER_IDENTITY] } }
+          - required: [credentialKind]
+            properties:
+              definitionKey: { not: { enum: [ssh-managed, ssh-execute, kubernetes-managed] } }
+              credentialKind: { enum: [BROKER_IDENTITY] }
+          - properties:
               definitionKey: { enum: [ssh-compose] }
               resourceScope:
                 not:
@@ -24143,7 +24150,7 @@ components:
         name: { type: string, maxLength: 500 }
         definitionKey: { type: string, maxLength: 500 }
         providerName: { type: string, maxLength: 500 }
-        credentialKind: { type: string, enum: [TOKEN, PASSWORD] }
+        credentialKind: { type: string, enum: [TOKEN, PASSWORD, BROKER_IDENTITY] }
         projectRef: { $ref: "#/components/schemas/OpaqueRef" }
         resourceScope:
           {
